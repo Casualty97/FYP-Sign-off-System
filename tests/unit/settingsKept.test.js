@@ -149,6 +149,25 @@ for (const store of STORES) {
         assert.deepEqual(store.read(), store.saved, 'read as soon as it opens');
     });
 
+    test(`${store.name}: a broken file that somebody deletes is missed, also when this server never had a good one`, async (t) => {
+        for (const broken of ['damaged', 'held']) {
+            clear();
+            put(store, broken === 'held' ? store.ours : '{"cut');
+            const letGo = broken === 'held' ? hold(t, store) : () => {};
+            store.read();
+            letGo();
+            fs.rmSync(at(store.name));
+            for (let i = 0; i < 2; i++) {
+                assert.deepEqual(store.read(), store.builtIn);
+                assert.match((await store.page()).body.problem, /is not there any more\. The built in .* Save .* to make a new file\.$/, broken);
+            }
+            if (store === VISITORS) assert.ok(archive.forRun().problem);
+        }
+        clear();
+        store.read();
+        assert.deepEqual([store.read(), (await store.page()).body.problem], [store.builtIn, null], 'a new kiosk');
+    });
+
     test(`${store.name}: a save over a held file is refused with the reason, and one over a damaged file keeps a copy`, async (t) => {
         clear();
         put(store);
@@ -173,7 +192,7 @@ for (const store of STORES) {
 }
 
 test('a file that breaks before anything used it still has settings to go on with: it is read when the server starts', () => {
-    const code = `const fs = require('fs'); const [, backend, dir] = process.argv;
+    const code = `const fs = require('fs'); const [, backend, dir, then] = process.argv;
         Object.assign(require(backend + '/core/paths'), { dataFile: (name) => dir + '/' + name, DATA: dir });
         console.error = console.warn = () => {};
         require(backend + '/core/settingsFile').problems(); // System Health looked first, before the rules of each file are known
@@ -182,11 +201,12 @@ test('a file that breaks before anything used it still has settings to go on wit
         const out = {};
         for (const [name, [file, show]] of Object.entries(readers)) {
             const loaded = require(backend + file);
-            fs.writeFileSync(dir + '/' + name, '{"cut');
+            if (then === 'cut') fs.writeFileSync(dir + '/' + name, '{"cut'); else fs.rmSync(dir + '/' + name);
             out[name] = show(loaded);
+            if (then === 'deleted') out[name] = require(backend + '/core/settingsFile').open(name).state();
         }
         process.stdout.write(JSON.stringify(out)); process.reallyExit(0);`;
-    const start = () => JSON.parse(spawnSync(process.execPath, ['-e', code, BACKEND, DIR], { encoding: 'utf8', env: { ...process.env, DB_HOST: '127.0.0.1', DB_PORT: '1', DB_NAME: 'dp_kiosk_db_citest' } }).stdout);
+    const start = (then = 'cut') => JSON.parse(spawnSync(process.execPath, ['-e', code, BACKEND, DIR, then], { encoding: 'utf8', env: { ...process.env, DB_HOST: '127.0.0.1', DB_PORT: '1', DB_NAME: 'dp_kiosk_db_citest' } }).stdout);
     clear();
     for (const store of STORES) put(store);
     assert.deepEqual(Object.values(start()), [40, 36, 77, 5]);
@@ -194,6 +214,9 @@ test('a file that breaks before anything used it still has settings to go on wit
     const words = (value) => (typeof value === 'boolean' ? String(value) : value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, words(v)])) : value);
     for (const store of STORES) put(store, words(store.ours));
     assert.deepEqual(Object.values(start()), [40, 36, 77, 5]);
+    // the file was broken when the server started and deleted before anything used it
+    for (const store of STORES) put(store, '{"cut');
+    assert.deepEqual(Object.values(start('deleted')), ['gone', 'gone', 'gone', 'gone']);
 });
 
 // every switch of a file: the places where these settings hold true or false

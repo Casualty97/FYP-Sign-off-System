@@ -8,7 +8,7 @@
 // A file that cannot be opened (another program holds it) is not damaged: nothing is saved until it opens again. A page
 // opened in the meantime shows other settings and may save them later, so the first save after it copies the good
 // file too, as <name>.good-<date>-<time>.json. The newest 3 copies of each kind are kept.
-// A file that is not there is a new kiosk, unless this server had read it before. Nothing written or answered here quotes
+// A file that is not there is a new kiosk, unless this server saw it before, also a broken one. Nothing written or answered here quotes
 // a file, because one of them holds the mail login.
 // A file can also be fine but for one value that means nothing, such as the word "false" for a switch. That is never read
 // as on or off: only this value is the one read last or the built in one, and staff are told its name.
@@ -126,7 +126,7 @@ function keep(entry, bytes, filled) {
 }
 
 // { state: 'ok', data, bytes }, { state: 'wrong', data, bytes } when single values cannot be used (entry.wrong names them),
-// { state: 'missing' }, { state: 'gone' } when this server had read it before, { state: 'damaged', bytes } or
+// { state: 'missing' }, { state: 'gone' } when this server knows that it was there, { state: 'damaged', bytes } or
 // { state: 'unreadable', error }
 function look(entry) {
     let bytes;
@@ -134,7 +134,7 @@ function look(entry) {
     const tries = entry.told === 'unreadable' ? 1 : READ_TRIES;
     for (let attempt = 1; ; attempt++) {
         try { bytes = readBytes(entry.file); break; } catch (error) {
-            if (error.code === 'ENOENT') return { state: entry.seen ? 'gone' : 'missing' };
+            if (error.code === 'ENOENT') return { state: entry.seen || ['damaged', 'unreadable', 'gone'].includes(entry.last) ? 'gone' : 'missing' };
             if (attempt >= tries || !HELD.includes(error.code)) return { state: 'unreadable', error };
             pause(10);
         }
@@ -340,7 +340,7 @@ function open(name, wrongIn = null, builtIn = {}) {
     // read at once, so a file that breaks before its first use still has settings to go on with
     if (wrongIn) {
         Object.assign(file.entry, { wrongIn, builtIn });
-        look(file.entry);
+        file.entry.last ??= look(file.entry).state; // a file that is broken now and deleted later is missed
     }
     return file;
 }
