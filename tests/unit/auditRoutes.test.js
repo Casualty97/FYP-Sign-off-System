@@ -172,6 +172,22 @@ test('a route of OWN writes the rows named there, and no other route writes one 
     for (const route of [...places[0], ...places[2]]) assert.doesNotMatch(live.get(route) || '', /\blogAudit\(|INTO audit_logs/, `${route} writes a row itself`);
 });
 
+test('the rows from outside are watched in front of the first route of the admin page, once the sign in is known', () => {
+    const places = ["app.use('/api/pledgeboard/admin', rememberRestore);", "app.use(require('./core/auditActions').watch);", "app.use('/api/admin/remember', rememberRoutes);"].map((line) => read('backend/server.js').indexOf(line));
+    assert.ok(places[0] > 0 && places[0] < places[1] && places[1] < places[2], places.join(', '));
+});
+
+test('the name in a sentence stays as it was typed, and is left out when the row has none', () => {
+    const page = read('frontend/admin/js/audit.js');
+    const say = require('vm').runInNewContext(`(() => { ${page.slice(page.indexOf('const AUDIT_SENTENCES'), page.indexOf('// tag colour'))} return auditSentence; })()`);
+    const text = (action, target_type, target_id = null) => say({ action, target_type, target_id }).text;
+    assert.equal(text('EDIT_POLICY', "policy:$& {id} constructor_2: a-b"), 'edited the operating hours policy "$& {id} constructor_2: a-b"');
+    assert.equal(text('DELETE_POLICY', 'policy'), 'deleted the operating hours policy');
+    assert.equal(text('SAVE_ASSET', 'asset:AA:BB'), 'saved the Bluetooth asset "AA:BB"');
+    assert.deepEqual([text('PLEDGE_TOPICS_UPDATED', 'pledge_topics', 5), text('PLEDGE_TOPICS_UPDATED', 'pledge_topics'), text('SERVER_MODE_UPDATED', 'server_mode:auto'), text('ADD_USER', 'user', 12), text('ADD_USER', 'user')],
+        ['saved the 5 pledge topics', 'saved the pledge topics', 'switched the kiosk to auto mode', 'added a user #12', 'added a user']);
+});
+
 test('every action has a sentence on the Audit Logs page and a kind for the Maintenance page', () => {
     const page = read('frontend/admin/js/audit.js');
     const SENTENCES = require('vm').runInNewContext(`(() => { ${/const AUDIT_SENTENCES = \{[^]*?\n\};/.exec(page)[0]} return AUDIT_SENTENCES; })()`);

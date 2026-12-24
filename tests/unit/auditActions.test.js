@@ -222,11 +222,18 @@ test('a request that is refused, finds no record or changes nothing leaves no ro
         ['POST /api/admin/users', { ...USER, password: 'x' }, {}, 400],
         ['DELETE /api/admin/users/%E0%A4%A', {}, {}, 400],
         ['PUT /api/pledgeboard/admin/topics', { topics: [] }, {}, 400],
-        ['DELETE /api/admin/assets/11:22:33:44:55:66', {}, {}, 200]
+        ['DELETE /api/admin/assets/11:22:33:44:55:66', {}, {}, 200],
+        ['OPTIONS /api/admin/users/5', {}, {}, 200]
     ]) {
         assert.equal((await send(route, body, headers)).status, status, route);
         assert.deepEqual(rows(), [], route);
     }
+    const asked = await fetch(`${base}/api/admin/questions`, { method: 'OPTIONS' });
+    assert.match(asked.headers.get('allow'), /GET/, 'the routes themselves answer which methods they have');
+    odd = (req, res) => res.json({ success: true }); // an open route by mistake: without a name there is no row
+    await send('PUT /api/admin/health/layout', {}, { 'x-admin': '' });
+    assert.deepEqual(rows(), []);
+    odd = null;
     world.changes = 0; // the database found no such record
     for (const [route, body] of [['PUT /api/admin/feedback/7', { comment: 'x' }], ['PUT /api/admin/questions/8', { question_text: 'How?', question_type: 'text' }], ['DELETE /api/admin/questions/8', {}]]) {
         assert.equal((await send(route, body)).status, 200, route);
@@ -319,6 +326,15 @@ test('no row holds a password, an address, a name of a visitor or more than its 
     const [first, ...rest] = entries();
     assert.ok(first.targetType.startsWith('policy:<img src=x') && first.targetType.length === 50);
     assert.deepEqual(rest.map((e) => [e.action, e.targetId]), [['EDIT_POLICY', null], ['EDIT_POLICY', null], ['EDIT_POLICY', null]], 'without its text, but there');
+    // a route with more than one action, and an answer that does not say which one it was
+    for (const [route, answer, row] of [['PUT /api/pledgeboard/admin/pledges/7/status', { success: true, feedbackId: 7 }, []], ['PUT /api/admin/server-schedules/404/toggle', { success: true }, ['EDIT_POLICY policy by staff']],
+        ['PUT /api/pledgeboard/admin/pledges/7/status', { success: true, status: 'toString' }, []],
+        ['DELETE /api/admin/server-schedules/404', { success: true }, ['DELETE_POLICY policy by staff']], ['POST /api/admin/assets', { success: true, assets: [] }, ['SAVE_ASSET asset by staff']],
+        [`DELETE /api/admin/assets/${MAC}`, { success: true, assets: [{ bluetoothId: MAC }] }, []]]) {
+        odd = (req, res) => res.json(answer);
+        await send(route, { bluetoothId: 'mei@example.test' });
+        assert.deepEqual(rows(), row, route);
+    }
     for (const [url, id] of [['99999999999', null], ['5abc', null], ['2147483647', null], ['7', 7]]) {
         odd = (req, res) => res.json({ success: true, changes: 1 });
         await send(`PUT /api/admin/feedback/${url}`, {});

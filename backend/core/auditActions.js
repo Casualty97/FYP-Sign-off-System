@@ -112,9 +112,11 @@ function writeRow(entry, req, res, facts, who, at) {
     // changes: 0 means that there was no such record
     const worked = res.statusCode >= 200 && res.statusCode <= 299 && answer.success !== false && answer.changes !== 0;
     if (!worked && !(entry.partly && entry.partly(answer))) return;
-    // a text that cannot be made is left out, the row stays. Not where the action itself comes with it
+    // a text that cannot be made is left out, the row stays. Not where the route has more than one action: which one it was
+    // has to be known
     const target = attempt(() => entry.about(facts));
-    if (target === null || (!target && entry.actions.length > 1) || isTwice(entry, req, who, at)) return;
+    if (entry.actions.length > 1 && !(target && entry.actions.includes(target[2]))) return;
+    if (target === null || isTwice(entry, req, who, at)) return;
     const [type, id, action] = target || [];
     logForRoute(action || entry.actions[0], who, type, id, req);
 }
@@ -139,5 +141,6 @@ for (const [route, entry] of Object.entries(ACTIONS)) {
     });
 }
 
-module.exports = { ACTIONS, watch: (req, res, next) => router(req, res, next) };
+const READS = new Set(['GET', 'HEAD', 'OPTIONS']); // an express router would answer OPTIONS by itself
+module.exports = { ACTIONS, watch: (req, res, next) => (READS.has(req.method) ? next() : router(req, res, next)) };
 // <Jun Kai end>
