@@ -136,11 +136,15 @@ test('a record that did not go keeps its photo, and a refused delete leaves no n
     assert.equal(notes().length, 0);
 });
 
-test('a server that stopped in the middle: the note is enough, and a record that is still there keeps its photo', async () => {
+test('a server that stopped in the middle: the note is enough, and a record that is still there keeps its photo', async (t) => {
     db.add('feedback', { id: 8, photo_path: DONE });
     photosOfDeleted([{ id: 7, photo_path: RAW }, { id: 8, photo_path: DONE }]); // never finished
     assert.deepEqual(await tryAgain(query), { deleted: 1, left: 0 });
-    assert.deepEqual([isThere(RAW), isThere(DONE), notes().length], [false, true, 0]);
+    assert.deepEqual([isThere(RAW), isThere(DONE), noted()], [false, true, [DONE]], 'the delete may still be running, so the note stays');
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 11 * 60 * 1000);
+    assert.deepEqual(await tryAgain(query), { deleted: 0, left: 0 });
+    assert.deepEqual([isThere(DONE), notes().length], [true, 0]);
 });
 
 test('both servers go through the same notes at once', async () => {
@@ -154,15 +158,20 @@ test('both servers go through the same notes at once', async () => {
     assert.deepEqual([isThere(DONE), notes().length], [false, 0]);
 });
 
-test('a path out of the uploads folder deletes nothing and says that nobody tries again; one from an older folder is found', async () => {
+test('a path out of the uploads folder deletes nothing and says that nobody tries again', async () => {
     const outside = path.join(folder, 'keep.png');
     fs.writeFileSync(outside, 'not a photo of a visitor');
     const answer = await photosOfDeleted([{ id: 7, photo_path: '../keep.png' }]).finish(query);
     assert.match(answer.note, /^1 photo could not be deleted \(outside the uploads folder\) and will not be tried again, so somebody has to delete it by hand/);
     assert.deepEqual([fs.existsSync(outside), notes().length], [true, 0]);
-    const moved = await photosOfDeleted([{ id: 7, photo_path: `D:\\old kiosk\\uploads\\photos\\${path.basename(RAW)}` }, { id: 8, processed_photo_path: path.basename(DONE) }]).finish(query);
-    assert.deepEqual([moved.deleted, isThere(RAW), isThere(DONE)], [2, false, false]);
-    assert.deepEqual(await photosOfDeleted([ROW]).finish(query), { deleted: 0, left: 0, note: '' }, 'a photo that is gone already is not told as deleted');
+    const only = await photosOfDeleted([{ id: 8, processed_photo_path: path.basename(DONE) }]).finish(query);
+    assert.deepEqual([only.deleted, isThere(DONE)], [1, false], 'a path that is only a name is in the folder of its column');
+    assert.deepEqual(await photosOfDeleted([{ id: 8, processed_photo_path: DONE }]).finish(query), { deleted: 0, left: 0, note: '' }, 'a photo that is gone already is not told as deleted');
+});
+
+test('the photo of a full path from before the kiosk was moved is found in the folder of today', { skip: process.platform !== 'win32' && 'a full path of Windows' }, async () => {
+    const moved = await photosOfDeleted([{ id: 7, photo_path: `D:\\old kiosk\\uploads\\photos\\${path.basename(RAW)}` }]).finish(query);
+    assert.deepEqual([moved.deleted, isThere(RAW)], [1, false]);
 });
 
 test('when the note cannot be saved, the answer does not promise another try', async () => {

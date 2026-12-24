@@ -34,6 +34,7 @@ async function deletePhoto(file) {
 
 const AT_ONCE = 50;    // a photo that is held takes 200 ms, and a whole folder can be held
 const IN_ONE_QUESTION = 500;
+const DELETE_MAX_MS = 10 * 60 * 1000; // a delete waits up to a minute for the saves of the kiosk, so it is long over by then
 const OUTSIDE = 'outside the uploads folder';
 // the columns that show a photo, with their table and the folder of a path that is only a name
 const COLUMNS = {
@@ -87,10 +88,12 @@ function saveNote(note, photos) {
 }
 
 // Deletes the photos that no record shows any more. A photo that another record shows goes with the last of them.
-// deleted: how many went now. left: { id, why, again } of each one that is still there, again: it is in the note
-async function deleteAll(query, note, photos) {
+// deleted: how many went now. left: { id, why, again } of each one that is still there, again: it is in the note.
+// running: the delete may not have come to the records yet, so a photo that is still shown stays in the note
+async function deleteAll(query, note, photos, running = false) {
     const byFile = new Map();
     const left = [];
+    const waiting = [];
     for (const photo of photos) {
         const file = fileOf(photo);
         if (file) byFile.set(sameFile(file), { photo, file });
@@ -104,14 +107,14 @@ async function deleteAll(query, note, photos) {
     let deleted = 0;
     for (let i = 0; i < wanted.length; i += AT_ONCE) {
         await Promise.all(wanted.slice(i, i + AT_ONCE).map(async ({ photo, file }) => {
-            if (shown && shown.has(sameFile(file))) return;
+            if (shown && shown.has(sameFile(file))) { if (running) waiting.push(photo); return; }
             const wasThere = fs.existsSync(file);
             const why = shown ? await deletePhoto(file) : noAnswer;
             if (why) left.push({ ...photo, why });
             else if (wasThere) deleted++;
         }));
     }
-    const waiting = left.filter(({ why }) => why !== OUTSIDE);
+    waiting.push(...left.filter(({ why }) => why !== OUTSIDE));
     const again = saveNote(note, waiting.map(({ id, column, path: stored }) => ({ id, column, path: stored })));
     return { deleted, left: left.map(({ id, why }) => ({ id, why, again: again && why !== OUTSIDE })) };
 }
@@ -161,7 +164,8 @@ async function tryAgain(query) {
         try {
             photos = JSON.parse(await fs.promises.readFile(note, 'utf8')).photos.filter((photo) => COLUMNS[photo.column] && typeof photo.path === 'string');
         } catch { continue; } // the other server is done with it, or is writing it right now
-        const { deleted, left } = await deleteAll(query, note, photos);
+        const running = Date.now() - parseInt(name, 10) < DELETE_MAX_MS; // the name starts with its time
+        const { deleted, left } = await deleteAll(query, note, photos, running);
         total.deleted += deleted;
         total.left += left.length;
     }

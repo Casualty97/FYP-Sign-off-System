@@ -15,12 +15,15 @@ for (const name of ['debug', 'log', 'info', 'warn', 'error']) console[name] = (.
 
 const NAME = 'Zebraquokka Tan';
 const EMAIL = 'Zebraquokka.TAN@example.org';
+const RAW = 'photos/Zebraquokka_Tan_mobile_2026-11-24T12-25-54-178Z_f57285e4b7ee1bc8.png';
+const DONE = 'processed/Zebraquokka_Tan_mobile_nature_processed_2026-11-24T12-25-55-178Z_f57285e4b7ee1bc9.png';
 const PNG = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a00000000', 'hex').toString('base64')}`;
 const down = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' });
 
 // the feedback table: enough for the routes that delete from it
 const table = new Map();
 let fails = null; // the statements that get an error
+let listed = []; // what every list of sign offs, visitors and VIPs shows
 const has = (value, list) => list.flat().some((other) => String(other).toLowerCase() === String(value).toLowerCase());
 function answer(sql, params) {
     const s = sql.trim();
@@ -29,6 +32,8 @@ function answer(sql, params) {
     if (/^SELECT\s+f\.id,\s+f\.user_id,\s+f\.photo_path/.test(s)) return [...table.values()].filter((row) => /created_at <|AND f.created_at/.test(s) || has(row.id, params));
     if (/^SELECT id(, created_at, is_active, comment)? FROM feedback WHERE/.test(s)) return [...table.values()].filter((row) => has(row.id, params));
     if (/^DELETE FROM feedback WHERE id IN/.test(s)) return { affectedRows: params.flat().filter((id) => table.delete(id)).length };
+    if (listed.length && /information_schema\.tables/i.test(s)) return [{ name: 'it is there' }];
+    if (listed.length && /^SELECT[^]* FROM (feedback f\b|users\b|vip_management)/.test(s)) return listed;
     const asked = s.match(/^SELECT (\w+) AS path FROM feedback /);
     if (asked) return [...table.values()].filter((row) => has(row[asked[1]], params)).map((row) => ({ path: row[asked[1]] }));
     return undefined;
@@ -50,6 +55,10 @@ const kept = () => fs.readFileSync(events.file, { encoding: 'utf8', flag: 'a+' }
 const upload = (stored) => path.join(kiosk.uploads, stored);
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
 const notes = () => fs.readdirSync(path.join(paths.DATA, 'photos-to-delete'));
+const later = async (t, work) => { // eleven minutes on: a younger note can belong to a delete that is still running
+    const clock = t.mock.method(Date, 'now', () => performance.timeOrigin + performance.now() + 11 * 60 * 1000);
+    try { return await work(); } finally { clock.mock.restore(); }
+};
 const ADMIN = { user: { id: 1, username: 'admin7', role: 'system_admin' } };
 // what was printed and kept since the last call; none of it may show the visitor
 function lines() {
@@ -60,6 +69,7 @@ function lines() {
 
 test.beforeEach(() => {
     fails = null;
+    listed = [];
     table.clear();
     for (const name of ['photos', 'processed']) {
         fs.rmSync(upload(name), { recursive: true, force: true });
@@ -69,7 +79,7 @@ test.beforeEach(() => {
 
 test('a sign off with failing files, mail and database statements leaves no line with the visitor', async () => {
     const session = {};
-    const ask = (url, body) => request(kiosk, 'POST', `/api/feedback/${url}`, { session, body, waitMs: 8000 });
+    const ask = (url, body) => request(kiosk, 'POST', `/api/feedback/${url}`, { session, body, ip: '10.1.2.3', waitMs: 8000 });
     const photo = { photo: PNG, userName: NAME, device: 'mobile', theme: 'nature' };
     const raw = await ask('save-photo', photo);
     const done = await ask('save-processed-photo', photo);
@@ -88,6 +98,13 @@ test('a sign off with failing files, mail and database statements leaves no line
     assert.equal(sent.status, 200, sent.text);
     await settle(200);
     assert.match(lines(), /550 5\.1\.1 <<email>>: user unknown/, 'the mail failed and was told');
+
+    listed = [{ id: 3, name: NAME, email_encrypted: auth.encryptEmail(EMAIL), visit_count: 2, photo_path: `photos/${raw.body.photoId}`, created_at: new Date() }];
+    await ask('submit-feedback', signOff);
+    const { body } = await ask('visitor-passport', { email: EMAIL });
+    assert.ok(body.passport, 'the visitor is found again');
+    await settle(200);
+    assert.match(lines(), /Updated user 3, visit count: 3/);
 
     for (const statement of [/FROM users/, /^INSERT INTO users/, /^INSERT INTO feedback \(/, /^INSERT INTO feedback_answers/, /^UPDATE/, /./]) {
         fails = statement;
@@ -112,16 +129,25 @@ test('a sign off with failing files, mail and database statements leaves no line
 
 test('an admin who sends, looks up or removes something of a visitor leaves no line with the visitor', async () => {
     const ask = (method, url, body) => request(kiosk, method, url, { session: structuredClone(ADMIN), body, waitMs: 8000 });
+    listed = [
+        { id: 7, name: NAME, email_encrypted: auth.encryptEmail(EMAIL), photo_path: RAW, processed_photo_path: DONE, comment: '', data_retention: 'longterm', created_at: new Date(), date: new Date() },
+        { id: 8, name: NAME, email_encrypted: 'cannot be read', created_at: new Date(), date: new Date() }
+    ];
+    for (const stored of [RAW, DONE]) fs.writeFileSync(upload(stored), 'photo');
     for (fails of [null, /./]) {
         await ask('POST', '/api/feedback/send-email', { email: EMAIL, userName: NAME, photoPath: `photos/${NAME}.png` });
         await ask('POST', '/api/feedback/test-email', { email: EMAIL });
         await ask('POST', '/api/feedback/feedback/7/retry-email', {});
         for (const url of ['feedback', 'archive', 'vips', 'users']) await ask('GET', `/api/admin/${url}?search=${encodeURIComponent(EMAIL)}`);
+        for (const url of ['download-excel', 'download-archive-excel', 'download-photos']) await ask('POST', `/api/admin/${url}`, { password: 'made up' });
+        await ask('POST', '/api/admin/decrypt-email', { feedbackId: 8, password: 'made up' });
         await ask('POST', '/api/admin/vips', { name: NAME });
         await ask('DELETE', `/api/admin/vips/${encodeURIComponent(NAME)}`);
         await settle(200);
     }
-    assert.match(lines(), /ECONNREFUSED/);
+    const said = lines();
+    for (const line of [/Decrypted email of feedback 7/, /Failed to decrypt email of feedback 8/, /Decrypted email of archived feedback 7/, /Image file found \(\.png\)/, /VIP deleted/, /550 5\.1\.1/, /ECONNREFUSED/]) assert.match(said, line);
+    assert.equal(kept().filter((line) => line.includes('Failed to decrypt email of feedback 8')).length, 2, 'one for each of the two lists');
 });
 
 const ROUTES = {
@@ -129,8 +155,6 @@ const ROUTES = {
     'the chosen archived ones': () => ['POST', '/api/admin/archive/delete-selected', { feedbackIds: [7, 8], password: 'made up' }],
     'the archived ones before a day': () => ['POST', '/api/admin/archive/delete-by-date', { beforeDate: '2026-12-01', password: 'made up' }]
 };
-const RAW = 'photos/Zebraquokka_Tan_mobile_2026-11-24T12-25-54-178Z_f57285e4b7ee1bc8.png';
-const DONE = 'processed/Zebraquokka_Tan_mobile_nature_processed_2026-11-24T12-25-55-178Z_f57285e4b7ee1bc9.png';
 for (const [what, route] of Object.entries(ROUTES)) {
     const send = () => {
         const [method, url, body] = route();
@@ -163,7 +187,7 @@ for (const [what, route] of Object.entries(ROUTES)) {
         assert.deepEqual([fs.existsSync(upload(RAW)), notes()], [false, []]);
     });
 
-    test(`the delete of ${what}: nothing is told when both photos went, and a delete that failed keeps them`, async () => {
+    test(`the delete of ${what}: nothing is told when both photos went, and a delete that failed keeps them`, async (t) => {
         for (const error of [Object.assign(new Error("Table 'x' doesn't exist"), { code: 'ER_NO_SUCH_TABLE' }), down()]) {
             signOff();
             fails = Object.assign(/^DELETE FROM feedback WHERE id IN/, { error });
@@ -171,7 +195,8 @@ for (const [what, route] of Object.entries(ROUTES)) {
             assert.equal(refused.status, error.code === 'ECONNREFUSED' ? 500 : 503);
             fails = null;
             if (refused.status === 503) assert.deepEqual(notes(), [], 'the record is surely still there');
-            assert.deepEqual(await tryAgain(query), { deleted: 0, left: 0 });
+            assert.deepEqual(await later(t, () => tryAgain(query)), { deleted: 0, left: 0 });
+            assert.deepEqual(notes(), []);
             assert.ok(fs.existsSync(upload(RAW)) && fs.existsSync(upload(DONE)) && table.size === 1);
         }
         const gone = await send();
