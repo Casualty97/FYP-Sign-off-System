@@ -40,7 +40,8 @@ function aiPledgeRuns(pledge) {
     return `Word rules first; an unclear pledge goes to ${online ? `${online}, then ` : ''}Xenova on this PC`;
 }
 
-let aiSettingsData = null;
+let aiSettingsData = null; // null while nobody knows how the switches stand
+let aiSettingsUnread = { text: 'Loading the AI settings', failed: false }; // what the page says then
 let aiSettingsBusy = false;
 
 function aiSettingsCanChange() {
@@ -58,9 +59,13 @@ function renderAiSettings() {
     const data = aiSettingsData;
     const rows = document.getElementById('ai-settings-rows');
     const master = document.getElementById('ai-settings-all');
-    if (!data || !rows || !master) return;
-    const all = data.settings.all !== false;
+    if (!rows || !master) return;
     const can = aiSettingsCanChange() && !aiSettingsBusy;
+    if (!data) {
+        aiSettingsNotKnown(rows, master, can);
+        return;
+    }
+    const all = data.settings.all !== false;
     master.checked = all;
     master.disabled = !can;
     document.getElementById('ai-settings-all-state').innerHTML = all ? uiPill('ok', 'On') : uiPill('muted', 'Off');
@@ -98,11 +103,9 @@ function renderAiSettings() {
 // Before the first answer, and after an answer without the settings, nobody knows how the switches stand. The main
 // switch would show off then, which may be wrong, so it is locked. After a failed read it says "Not known" beside it,
 // and a System Admin can still ask for off.
-function aiSettingsUnknown(html, failed) {
-    const rows = document.getElementById('ai-settings-rows');
-    const master = document.getElementById('ai-settings-all');
-    if (rows) rows.innerHTML = `<p class="ui-empty">${html}</p>`;
-    if (!master) return;
+function aiSettingsNotKnown(rows, master, can) {
+    const { text, failed } = aiSettingsUnread;
+    rows.innerHTML = `<p class="ui-empty">${escapeHtmlSafe(text)}</p>`;
     master.checked = false;
     master.disabled = true;
     document.getElementById('ai-settings-all-state').innerHTML = failed ? uiPill('muted', 'Not known') : '';
@@ -110,16 +113,25 @@ function aiSettingsUnknown(html, failed) {
     uiFileProblem('ai-settings-held', '');
     uiFileProblem('ai-settings-problem', '');
     document.getElementById('ai-settings-off-again').hidden = !failed || !aiSettingsCanChange();
-    document.getElementById('ai-settings-off-btn').disabled = false;
+    document.getElementById('ai-settings-off-btn').disabled = !can;
 }
 
+// what the page showed before may have changed since, so it does not stay
+function aiSettingsForget(text, failed) {
+    aiSettingsData = null;
+    aiSettingsUnread = { text, failed };
+    renderAiSettings();
+}
+
+const AI_UNREAD = 'Could not read the AI settings';
 async function loadAiSettingsPage() {
-    if (!aiSettingsData) aiSettingsUnknown('Loading the AI settings', false);
+    if (!aiSettingsBusy) aiSettingsSay(''); // the line is about the last visit
+    if (!aiSettingsData) aiSettingsForget('Loading the AI settings', false);
     const data = await refreshAdminAiState();
-    if (data && data.old) return; // a switch was saved in the meantime, and the page already shows that answer
+    if (data && data.old) return; // a switch was saved in the meantime, and that save shows its own answer
     if (!data || !data.success) {
-        aiSettingsData = null; // what the page showed before may have changed since
-        aiSettingsUnknown(`Could not read the AI settings${data && data.error ? `: ${escapeHtmlSafe(data.error).replace(/[.]$/, '')}` : ''}.`, true);
+        const why = data && data.error ? String(data.error).replace(/[.]$/, '') : '';
+        aiSettingsForget(why && !why.startsWith(AI_UNREAD) ? `${AI_UNREAD}: ${why}.` : `${AI_UNREAD}.`, true);
         return;
     }
     aiSettingsData = data;
@@ -134,6 +146,7 @@ async function saveAiSetting(key, value) {
     const label = feature.name || key;
     const [is, it, has] = feature.many ? ['are', 'they are', 'They'] : ['is', 'it is', 'It'];
     const asked = value ? 'on' : 'off';
+    if (aiSettingsBusy) return;
     aiSettingsBusy = true;
     renderAiSettings();
     aiSettingsSay(`Saving: ${label} ${asked}`);
@@ -157,6 +170,7 @@ async function saveAiSetting(key, value) {
         const now = answer || told || await refreshAdminAiState();
         if (!now || !(now.success || told)) {
             aiSettingsSay(`Could not check whether this was saved. ${reason} Open this page again before changing a switch.`, 'error');
+            if (!aiSettingsData) aiSettingsForget(`${AI_UNREAD}.`, true); // else the switches stay as they were before the press
             return;
         }
         aiSettingsData = now;
