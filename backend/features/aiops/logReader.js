@@ -127,7 +127,7 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
     };
 
     function take(found) {
-        for (const event of found) events.push(event);
+        for (const event of found) if (event.level !== 'info') events.push(event); // those are only for the page that counts them (readBack)
     }
 
     // the 7-day cut, oldest first, and a ceiling so a flood of errors cannot fill the memory
