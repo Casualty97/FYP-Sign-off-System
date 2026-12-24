@@ -336,11 +336,19 @@ function miEndedHow(inc) {
     // the title of a restart already says what happened
     if (miIsRestart(inc)) return miRestartHeld(inc) ? 'the restart worked' : 'not counted as fixed';
     if (miIsPutBack(inc)) return 'the previous version is back';
+    if (miEndUnknown(inc)) return 'when it ended is not known';
     if (inc.resolved_by && inc.resolved_by !== 'auto') return 'closed by ' + inc.resolved_by;
     return miFixEnded(inc) ? 'a fix ran and its checks passed' : 'the incident closed';
 }
 
 const miWaits = (fix) => { const { self } = miNext(fix); return self ? ' is set to run by itself' : self === null ? ' is ready' : ' waits for approval'; };
+// What the playback calls the moment 5 minutes after an incident (pin: the stretch it shows). The closing of an outage
+// whose end nobody saw is its last failed check. A row only tells that about its newest closing.
+function miStopAfter(pin) {
+    const inc = miIncident(pin.id), newest = inc && miMs(inc.resolved_at) === pin.closedAt;
+    return '5 minutes after the ' + (!inc || (!newest && inc.detector === 'services' && inc.subject === 'database') ? 'closing time on record' : miEndUnknown(inc) ? 'last failed check' : 'incident closed') + '. ';
+}
+
 function miFixResult(inc, data) {
     const fix = miFix(inc, data);
     if (!fix) return inc.fixRun && inc.fixRun.earlier && miRanFix(inc.fixRun) ? 'A fix ran before it came back, and none since' : 'No fix ran' + miSinceBack(inc);
@@ -666,7 +674,7 @@ function miPartView(fault) {
     const last = incidentsList.filter((i) => miDone(i) && miPartOf(i) === id && (miMs(i.resolved_at) || 0) >= since)
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
     const past = !incidentsLoadedAt ? '' : last
-        ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
+        ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + (miEndUnknown(last) ? 'last failed check ' : '') + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
         : '<p class="mt-soft">' + miEsc(miNoPastFault()) + '</p>';
     miSet(P.body, '<section class="mt-sec"><h4>What it means</h4><p>' + miEsc(about) + '</p></section><section class="mt-sec"><div class="mt-flag">' + flag + again + '</div>' + past + '</section>');
     miSet(P.foot, id === 'pc' ? '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hardware">Open Hardware</button></div>' : '');
@@ -1559,7 +1567,7 @@ function miFileGuidance(extra) {
 }
 
 // section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)
-const miImpactCtx = (inc) => ({ test: Boolean(inc.test || inc.detector === 'test'), short: incidentShort, clock: (ms) => miClock(new Date(ms).toISOString()) });
+const miImpactCtx = (inc) => ({ test: Boolean(inc.test || inc.detector === 'test'), short: incidentShort, clock: (ms) => miClock(new Date(ms).toISOString()), at: (ms) => miAt(new Date(ms).toISOString()) });
 function miFileImpact(extra, inc) {
     const wrap = (inner) => '<section class="mt-fsec mt-imp"><h4><i>5</i>What visitors met</h4>' + inner + '</section>';
     if (inc.test || inc.detector === 'test') return '';

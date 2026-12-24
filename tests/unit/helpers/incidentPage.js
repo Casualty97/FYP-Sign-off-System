@@ -38,7 +38,8 @@ function incidentRoutes() {
 }
 
 // The Maintenance page of a System Admin in Singapore at the moment now. show(row, card) puts one incident on it, as the
-// two routes send it, and gives what the page says about it in every place. stale: the row changed after the card was read
+// two routes send it, and gives what the page says about it in every place. stale: the row changed after the card was read.
+// card.file: the incident file as its route sends it, or nothing while it loads
 function incidentPage(now) {
     const element = () => ({ innerHTML: '', textContent: '', hidden: true, dataset: {}, style: {}, offsetWidth: 0, offsetHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
         contains: () => false, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, setAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
@@ -51,7 +52,7 @@ function incidentPage(now) {
         sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null },
         document: { activeElement: null, body: { appendChild() {} }, addEventListener() {}, createElement: element, getElementById: (id) => parts[id] || null, querySelector: (selector) => (selector.includes('mt-record') ? record : null) },
         maintenanceDependencies: require('../../../backend/features/maintenance/dependencies'), mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
-        MT_NODES: { kiosk: { name: 'Kiosk server', about: '' } }, mt: { failed: false, overview: { week: { from: new Date(now - 7 * 86400000).toISOString(), passed: 5 }, faults: [] }, health: [] }
+        MT_NODES: { kiosk: { name: 'Kiosk server', about: '' }, database: { name: 'Database', about: '' } }, mt: { failed: false, overview: { week: { from: new Date(now - 7 * 86400000).toISOString(), passed: 5 }, faults: [] }, health: [] }
     });
     const run = (code) => vm.runInContext(code, page);
     run('Date = class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } };');
@@ -62,7 +63,8 @@ function incidentPage(now) {
     function look(row, card, stale) {
         Object.assign(page, { row, card, id: String(row.id) });
         run(`incidentsDetailStale.${stale ? 'add' : 'delete'}(id); incidentsList = [row]; incidentsLoadedAt = Date.now(); incidentsDetail.set(id, { data: card }); mi.html = new WeakMap(); mi.files.clear(); mi.faultId = mi.fileId = id;
-            miFaultView(document.getElementById('mt-fault')); miLoadFile(id); miPaintFile(); mtPaintRecord();
+            miFaultView(document.getElementById('mt-fault'));
+            ${card.file ? 'mi.files.set(id, { file: card.file, ep: miMs(card.file.to), epAt: Date.now(), at: Date.now(), flight: 0, failed: false, mark: miRowMark(row), cur: miFileCur(id) });' : 'miLoadFile(id);'} miPaintFile(); mtPaintRecord();
             mtlIncTip({ dataset: { mtl: id }, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });`);
         const [kind, title, sentence] = run('miEnding(row)');
         const open = row.status !== 'resolved' && run('mtKioskDown()');
@@ -74,13 +76,21 @@ function incidentPage(now) {
         // the incident's mark as the timeline draws it, or null when the incident is older than its 7 days
         const mark = (run(`mtl.built = mtl.open = true; mtl.marks = ''; mtl.from = Date.now() - MTL_SPAN; mtl.el = { lanes: { hidden: false }, marks: { clientWidth: 1000, offsetTop: 0, contains: () => false, querySelector: () => null }, inc: { offsetHeight: 20, offsetTop: 0 } };
             mtlMarks(); mtl.marks`).match(/<button[^>]*>/) || [null])[0];
-        return {
+        const said = {
             // before the story of the incident is loaded, with a row from before the fix ran, and with a story from before that
             story: run("miFixResult(row, { ...card, fix: { label: 'The fix', status: { state: 'offer' } } })"), early: words(run('miFixHtml(row, null)')), stale: words(run('miFixHtml({ ...row, fixRun: null }, card)')),
             kind, title, sentence, band, tag: words(parts['mt-f-tag'].innerHTML), panel: words(parts['mt-f-sub'].textContent + ' ' + parts['mt-f-body'].innerHTML), fix: words(fix), box: (fix.match(/^<div class="mt-do" data-s="(\w+)"/) || ['', ''])[1],
             file: words(parts['mt-file'].innerHTML), feed: run('miFeedRows()')[0].text, tip: words(run('mtl.tipHtml')), last: run('miEndedHow(row)'),
-            dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent
+            dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent,
+            // the playback on its moment after the closing
+            stop: open ? '' : run('miStopAfter({ id: row.id, closedAt: miMs(row.resolved_at) })')
         };
+        // the box of the map this incident belongs to, which names its last fault
+        if (!open && run('MT_NODES[miPartOf(row)]')) {
+            run("mi.faultId = null; mi.part = miPartOf(row); miPartView(document.getElementById('mt-fault')); mi.part = null;");
+            said.part = words(parts['mt-f-body'].innerHTML);
+        }
+        return said;
     }
     function show(row, card, stale) {
         const zone = process.env.TZ;

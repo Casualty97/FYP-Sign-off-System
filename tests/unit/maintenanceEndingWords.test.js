@@ -234,6 +234,51 @@ test('a database outage with a pause of the checks in the middle never says that
     assert.equal((await saved([outage(35, 3, 12, false), outage(35, 20, 35)], old))[0].title, 'Working again 15 min after it went down again');
 });
 
+test('no place calls the last failed check of a database outage its end, also when its closing is not recorded', async () => {
+    const OUTAGE = { fingerprint: 'services:down:database', subject: 'database', title: 'Database down (last failed check 10:02)', opened_at: at(3), last_seen_at: at(62), closed: 62, now: 700, evidence: { since: at(3), until: at(62), runs: 60, endKnown: false } };
+    const CLOSED = [62, 'resolved', { auto: true, reason: 'database-back', endKnown: false }];
+    for (const events of [[[3, 'opened', { past: true }], CLOSED], [[3, 'opened', { past: true }]]]) {
+        const said = await shown(events, OUTAGE);
+        assert.deepEqual([said.title, said.last, said.stop], ['Closed, end time not known', 'when it ended is not known', '5 minutes after the last failed check. ']);
+        assert.ok(said.panel.includes('Last failed check at 10:02 am.') && said.panel.includes('Flagged: database did not answer, 60 failed checks in a row, the last at 10:02 am'), said.panel);
+        assert.ok(said.part.includes('Last fault: Database down (last failed check 10:02), last failed check 10:02 am, when it ended is not known.'), said.part);
+        assert.doesNotMatch(Object.values(said).join(' '), /Closed (at|after)|incident closed|59 min|not recorded/);
+    }
+    // an admin or a quiet alarm closed it, so the closing time is a real one
+    const jane = await shown([[62, 'resolved', { by: 'jane' }]], { ...OUTAGE, resolved_by: 'jane' });
+    assert.deepEqual([jane.last, jane.stop], ['closed by jane', '5 minutes after the incident closed. ']);
+    // the playback of an earlier closing of this incident, which the row says nothing about
+    const page = await shown([CLOSED], { ...OUTAGE, resolved_at: at(63) });
+    assert.equal(page.stop, '5 minutes after the last failed check. ');
+    const play = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenance.js'), 'utf8');
+    assert.ok(play.includes("stop === 'after' ? miStopAfter(p.pin)") && !play.includes('minutes after the incident closed'), 'the playback asks for these words');
+});
+
+test('what visitors prove after an outage whose end nobody saw is only that the database answered by then', async () => {
+    const impact = require('../../backend/features/maintenance/impact');
+    // down from 9:03, the last failed check at 10:02, then the PC was off. rows: [came in, saved], a walk: [passed, its save test]
+    const file = async (rows, walks, now = 600, endKnown = false) => {
+        const store = memoryStore(), engine = createEngine({ store, now: () => new Date(Date.parse(at(540))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30 }) });
+        const id = await engine.recordOutage({ since: Date.parse(at(3)), until: Date.parse(at(62)), lastFailedAt: Date.parse(at(62)), failures: 60, endKnown });
+        const data = { walks: walks.map(([t, tested]) => ({ t: Date.parse(at(t)), state: 'ok', steps: [{ key: 'save', state: 'ok', testedAt: at(tested) }] })), snaps: [], health: [], incidents: [], journeysCut: null,
+            journeys: rows.map(([t, saved]) => ({ t: Date.parse(at(t)), outcome: 'saved', feedback_id: 1, server: 'main', email_state: 'sent', committed_at: saved ? at(saved) : null })) };
+        const receipt = await impact.forIncident(await store.get(id), { load: async () => data, oldest: async () => START - 5 * 86400000, events: store.events, tracing: () => true, snapEvery: () => 300000, now: Date.parse(at(now)), timing: null });
+        const clock = Date.now;
+        Date.now = () => Date.parse(at(now));
+        try {
+            const card = await routes.card(store, id);
+            const said = incidentPage(Date.now()).show((await routes.list(store))[0], { ...card, file: { to: card.started, impact: receipt, changes: [], reading: null } }).file;
+            return said.slice(said.indexOf('Proof from visitors'), said.indexOf(' 5 What visitors met'));
+        } finally { Date.now = clock; }
+    };
+    assert.equal(await file([[99, 100]], []), 'Proof from visitors A visitor sign off was saved at 10:40 am, so the database answered again by then. No passed visitor path check is recorded in the hour after the last failed check (10:02 am).');
+    assert.equal(await file([[99, null]], [[105, 40]]), 'Proof from visitors A visitor sign off that came in at 10:39 am was saved, so the database answered again. The visitor path check passed at 10:45 am, so the database answered again by then.');
+    assert.equal(await file([], []), 'Proof from visitors No saved visitor sign off is recorded in the hour after the last failed check (10:02 am). No passed visitor path check is recorded in the hour after the last failed check (10:02 am). When the database answered again is not known.');
+    assert.equal(await file([], [], 82), 'Proof from visitors No saved visitor sign off is recorded in the 20 min after the last failed check (10:02 am) so far. No passed visitor path check is recorded in the 20 min after the last failed check (10:02 am) so far. When the database answered again is not known.');
+    // an end that a check saw keeps its words
+    assert.match(await file([[99, 100]], [], 600, true), /^Proof from visitors The first visitor sign off was saved 37 min after it ended \(10:39 am\), and the thank you email was sent\./);
+});
+
 test('the list with every incident is not headed "by itself", because it also has the ones a person closed', async () => {
     const jane = await shown([[20, 'resolved', { by: 'jane' }]], { resolved_by: 'jane' });
     assert.equal(jane.feed, 'Kiosk server down. Closed by jane after 20 min.');
