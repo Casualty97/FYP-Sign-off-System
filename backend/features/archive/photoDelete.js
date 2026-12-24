@@ -48,7 +48,7 @@ const sameFile = (file) => file.toLowerCase(); // Windows and MySQL both take no
 // { id, column, path } for every photo that these rows name. The path is exactly as it is stored, because the records are
 // asked for it again: with a space taken away it would not be found, and the photo of a record that stays would go
 const photosOf = (rows) => rows.flatMap((row) => Object.keys(COLUMNS)
-    .filter((column) => String(row[column] ?? '').trim())
+    .filter((column) => /[^\\/.\s][^\\/]*$/.test(String(row[column] ?? ''))) // a path that ends with a folder ("photos/") names no photo
     .map((column) => ({ id: row.id, column, path: String(row[column]) })));
 
 // Two slashes in front: a folder of another PC. The disk is never asked about it, because the answer can take minutes
@@ -146,8 +146,7 @@ const couldNot = (left, yet) => [true, false].map((held) => {
 // For the administrator: '' when every photo is gone. withPaths: only for the answer to the one who deletes, never for the
 // log or the history of the archive, because a path holds the name of the visitor
 function leftText(left, withPaths = false) {
-    const again = left.filter((photo) => photo.again);
-    const never = left.filter((photo) => !photo.again);
+    const [again, never] = [true, false].map((yes) => left.filter((photo) => photo.again === yes));
     const one = never.length === 1;
     const files = never.slice(0, 3).map((photo) => photo.file).join(', ') + (never.length > 3 ? ` and ${never.length - 3} more` : '');
     return [

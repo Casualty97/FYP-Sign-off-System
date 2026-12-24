@@ -152,7 +152,7 @@ test('every address that the form takes goes, and what stands around it stays', 
         ['553 5.1.3 <Zebraquokka@gmail,com.sg>: rejected', '553 5.1.3 <<email>>: rejected'], ['<Zebraquokka@my_mail.example.org>', '<<email>>'], ['Zebraquokka@mail.123.', '<email>.'],
         ['<Zebraquokka@(home).example.org>: rejected', '<<email>>: rejected'], ['(to Zebraquokka@mail.(home).org)', '(to <email>)'], ['Zebraquokka/Tan=1@example.org', '<email>'], ['"Zebraquokka":(Tan@example.org', '<email>'], ['"Zebraquokka":(@example).org', '<email>'],
         ['<a@b,com>: rejected', '<<email>>: rejected'], ['to a@b.com.', 'to <email>.'], ['a@b.com, c@d.com', '<email>, <email>'], ['a@b.com,Zebraquokka@d.com;e@f.com', '<email>,<email>;<email>'],
-        ['["a@b.com","Zebraquokka@d.com"]', '["<email>","<email>"]'], ["'Zebraquokka@x'y.com'", "'<email>'"], ['Zebraquokka@x.y)z.com (kept)', '<email> (kept)'], ["to 'Zebraquokka'@'mail.org'", "to '<email>'"], ['/npm/Zebraquokka@10.0.0.5', '<email>'],
+        ['["a@b.com","Zebraquokka@d.com"]', '["<email>","<email>"]'], ["'Zebraquokka@x'y.com'", "'<email>'"], ['Zebraquokka@x.y)z.com (kept)', '<email> (kept)'], ["to 'Zebraquokka'@'mail.org'", "to '<email>'"], ['/npm/Zebraquokka@10.0.0.5', '<email>'], ['Zebraquokka%40example.org,Zebraquokka%40example.org', '<email>,<email>'],
         [JSON.stringify({ email: 'Zebraquokka"Tan@example.org', n: 1 }), '{"email":"<email>","n":1}'], [`${'z'.repeat(300)}@example.org`, `${'z'.repeat(46)}<email>`]
     ]) assert.equal(withoutVisitor(line), clean);
     const start = performance.now(); // 200 KB of odd text take no minute

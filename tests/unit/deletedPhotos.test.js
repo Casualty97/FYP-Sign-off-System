@@ -35,7 +35,7 @@ const makeStuck = (stored) => { fs.rmSync(upload(stored), { force: true }); fs.m
 const makeFree = (stored) => { fs.rmdirSync(upload(stored)); put(stored); };
 // that gives another code on Linux than on Windows, and only the one of Windows gets words
 const STUCK = /^1 photo could not be deleted yet(?:, because another program may have it open \(EPERM\)| \(EISDIR\))\. The clean up tries again at every start of a server and every 6 hours\.$/;
-const noNotes = () => { fs.mkdirSync(paths.DATA, { recursive: true }); fs.writeFileSync(notesFolder, 'a file in the place of the folder'); };
+const noNotes = () => { fs.rmSync(notesFolder, { recursive: true, force: true }); fs.mkdirSync(paths.DATA, { recursive: true }); fs.writeFileSync(notesFolder, 'a file in the place of the folder'); };
 const errorOf = (code) => Object.assign(new Error(`${code}: made up`), { code });
 // photos/Mei_1.png and so on. The delete of the first one fails with the first code
 const many = (count) => Array.from({ length: count }, (none, n) => { put(`photos/Mei_${n + 1}.png`); return { id: n + 1, photo_path: `photos/Mei_${n + 1}.png` }; });
@@ -59,19 +59,21 @@ test.beforeEach((t) => {
 test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
 
 test('the photos of a deleted record go, and nothing stays noted', async () => {
-    const photos = photosOfDeleted([ROW, { id: 8, photo_path: null, processed_photo_path: ' ' }]);
+    const photos = photosOfDeleted([ROW, { id: 8, photo_path: null, processed_photo_path: ' ' }, { id: 9, photo_path: 'photos/', processed_photo_path: '.' }]);
     assert.deepEqual(noted(), [RAW, DONE], 'noted before the record is deleted, so a server that stops now leaves the note');
     assert.ok(!notes().join().includes('Mei'), 'the name of the note says nothing about the visitor');
     assert.deepEqual(await photos.finish(query), { deleted: 2, left: 0, note: '' });
     assert.deepEqual([isThere(RAW), isThere(DONE), notes().length, printed.length], [false, false, 0, 0]);
 });
 
-test('a photo that cannot be deleted is told without its name, and the clean up tries it until it is gone', async () => {
+test('a photo that cannot be deleted is told without its name, and the clean up tries it until it is gone', async (t) => {
     makeStuck(RAW);
-    const answer = await photosOfDeleted([ROW]).finish(query);
+    const photos = photosOfDeleted([ROW]);
+    t.mock.method(fs, 'mkdirSync', () => { throw errorOf('ENOSPC'); }, { times: 1 }); // the shorter note is not saved, so the older one counts
+    const answer = await photos.finish(query);
     assert.deepEqual([answer.deleted, answer.left, isThere(DONE)], [1, 1, false]);
     assert.match(answer.note, STUCK);
-    assert.deepEqual(noted(), [RAW]);
+    assert.deepEqual(noted(), [RAW, DONE]);
     assert.equal(printed.length, 1);
     assert.match(printed[0].text, /^⚠️ Photos of deleted records that are still there: 1 \(E[A-Z]+\), not tried again: 0\. The first one belonged to record 7$/);
 
@@ -208,7 +210,7 @@ test('an address or a full path from before: the photo of that name in the folde
         assert.deepEqual([await gone(stored), notes()], [NOTHING, []], 'it is in neither place');
     }
     fs.renameSync(upload('photos'), upload('away'));
-    assert.equal((await gone('/api/uploads/photos/Mei_1.png')).left, 1, 'the folder is away, so nobody knows');
+    for (const stored of ['/api/uploads/photos/Mei_1.png', 'Mei_1.png']) assert.equal((await gone(stored)).left, 1, 'the folder is away, so nobody knows');
 });
 
 test('the path is noted and asked for as it is stored, so the photo of a record that stays is found in it', async (t) => {
@@ -253,7 +255,6 @@ test('when the note cannot be saved, only the answer names the photos that someb
     for (const stored of ['', 'photos/Mei_1.png']) await gone(stored); // a record without a photo does not start it again
     fs.rmSync(notesFolder);
     await gone('photos/Mei_1.png');
-    fs.rmSync(notesFolder, { recursive: true });
     noNotes();
     await gone('photos/Mei_1.png');
     const said = printed.map(({ text }) => text).join('\n');
