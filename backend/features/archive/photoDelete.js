@@ -141,8 +141,9 @@ function photosOfDeleted(rows) {
         async finish(query) {
             const { deleted, left } = await deleteAll(query, note, photos);
             const text = leftText(left);
-            // the id of the record and never the name of the file, because that holds the name of the visitor
-            if (text) console.warn(`⚠️ Photos of deleted records: ${text} Record id ${[...new Set(left.map(({ id }) => id))].slice(0, 10).join(', ')}`);
+            // the id of a record and never the name of the file, because that holds the name of the visitor. The words are the
+            // same for one photo and for many, so the detection counts them as one kind of line
+            if (left.length) console.warn(`⚠️ Photos of deleted records that are still there: ${left.length} (${reasonsOf(left)}), not tried again: ${left.filter((photo) => !photo.again).length}. The first one belonged to record ${left[0].id}`);
             return { deleted, left: left.length, note: text };
         }
     };

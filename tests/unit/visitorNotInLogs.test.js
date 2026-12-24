@@ -154,7 +154,7 @@ for (const [what, route] of Object.entries(ROUTES)) {
         assert.match(stuck.body.photoNote, /^1 photo could not be deleted yet \(E[A-Z]+\)\./);
         assert.ok(stuck.body.message.endsWith(stuck.body.photoNote), stuck.body.message);
         assert.doesNotMatch(stuck.text, /quokka|uploads/i);
-        assert.match(lines(), /⚠️ Photos of deleted records: 1 photo could not be deleted yet .* Record id 7/);
+        assert.match(lines(), /⚠️ Photos of deleted records that are still there: 1 .* belonged to record 7/);
         assert.equal(fs.existsSync(upload(DONE)), false);
 
         fs.rmdirSync(upload(RAW));

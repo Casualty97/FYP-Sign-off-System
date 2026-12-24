@@ -20,6 +20,7 @@ paths.DATA = path.join(folder, 'data');
 paths.dataFile = (name) => path.join(paths.DATA, name);
 const { photosOfDeleted, tryAgain } = require('../../backend/features/archive/photoDelete');
 const { cleanupExpiredData } = require('../../backend/features/archive/retention');
+const { templateOf } = require('../../backend/features/aiops/detectors');
 const runner = require('../../backend/features/archive/visitorRunner');
 
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
@@ -63,7 +64,7 @@ test('a photo that cannot be deleted is told without its name, and the clean up 
     assert.match(answer.note, /^1 photo could not be deleted yet \(E[A-Z]+\)\. The clean up tries again at every start of a server and every 6 hours\.$/);
     assert.deepEqual(noted(), [RAW]);
     assert.equal(printed.length, 1);
-    assert.match(printed[0].text, /Record id 7$/);
+    assert.match(printed[0].text, /^⚠️ Photos of deleted records that are still there: 1 \(E[A-Z]+\), not tried again: 0\. The first one belonged to record 7$/);
 
     printed.length = 0;
     for (let run = 0; run < 3; run++) await cleanupExpiredData();
@@ -75,6 +76,15 @@ test('a photo that cannot be deleted is told without its name, and the clean up 
     await cleanupExpiredData();
     assert.deepEqual([isThere(RAW), notes().length], [false, 0]);
     assert.match(printed.map(({ text }) => text).join('\n'), /1 photo of deleted records, which could not be deleted before, is gone now/);
+});
+
+test('the detection sees one kind of line, however many photos stay', async () => {
+    makeStuck(RAW);
+    makeStuck(DONE);
+    await photosOfDeleted([{ id: 7, photo_path: RAW }]).finish(query);
+    await photosOfDeleted([{ id: 8, photo_path: RAW }, { id: 12, processed_photo_path: DONE }]).finish(query);
+    assert.match(printed[1].text, /still there: 2 /);
+    assert.equal(templateOf(printed[1].text), templateOf(printed[0].text));
 });
 
 test('the notes are gone through also while the number of days is not known', async () => {
