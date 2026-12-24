@@ -393,7 +393,7 @@ In the incident file. Section 7, "What staff checked with the guide", is the las
 - the newest check of the database with its time. A better answer after a step is told as an answer after a step, never as the work of that step;
 - "The cause was not confirmed." This is always the last line, because no path through the steps can prove a cause.
 
-When nobody used the help the section is one line that says so. That line is not shown when a saved step could not be read, when a step was still being saved, or when an earlier opening has saved steps: the section says that instead. No name is in section 7. Who pressed is only in Audit Logs. The file can be read days later, so it leaves out the advice for the next minutes ("Try again in a moment.") that stands beside the buttons in the box. In print the section may run over a page break, but each step, each result and the newest check stays in one piece.
+When nobody used the help the section is one line that says so. That line is not shown when a saved step could not be read, when a step was still being saved, or when an earlier opening has saved steps: the section says that instead. No name is in section 7. Who pressed is only in Audit Logs. The file can be read days later, so it leaves out the advice for the next minutes ("Try again in a moment.") that stands beside the buttons in the box. In print the section may run over a page break, but each step, each result and the newest check stays in one piece, and the last line never stands alone on a page. A file that is open in dark mode prints black on white as well, because colorScheme.js makes no dark copy of a rule that is only for the print.
 
 What the help says about an archive depends on two times in its records:
 
