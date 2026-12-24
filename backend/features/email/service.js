@@ -1081,11 +1081,10 @@ async function checkMailAccount(cfg) {
         return null;
     } catch (error) {
         const code = /^[A-Z_]{3,40}$/.test(error.code) ? ` (${error.code})` : '';
-        const later = error.responseCode >= 400 && error.responseCode < 500; // "try again later" in the language of mail servers
-        if (['EAUTH', 'ENOAUTH'].includes(error.code) && !later) return 'Not saved: the mail server refused this login. Check the address and the password.';
-        const answered = later || /certificate|wrong version number/i.test(error.message) || !['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS'].includes(error.code);
-        if (answered) return `The mail server answered, but the login could not be checked${code}, so nothing was saved. Check the server, the port and the secure setting, or try again later.`;
-        return `The mail server could not be reached${code}, so nothing was saved. Try again when the internet works.`;
+        // 400 to 499 means "try again later" in the language of mail servers
+        if (['EAUTH', 'ENOAUTH'].includes(error.code) && !(error.responseCode >= 400 && error.responseCode < 500)) return 'Not saved: the mail server refused this login. Check the address and the password.';
+        const check = cfg.provider === 'custom' ? 'the server name, the port and the secure setting, and then the internet' : 'the internet'; // the others have no server to type in
+        return `The sign in to the mail server did not work${code}, so nothing was saved. Check ${check}, or try again later.`;
     } finally {
         clearTimeout(timer);
         transporter.close();

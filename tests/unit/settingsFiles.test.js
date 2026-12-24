@@ -527,13 +527,10 @@ test('a login the mail server does not accept is not saved, and the page says wh
     const ours = fs.readFileSync(at(MAIL.name));
     asked.length = 0;
     const REFUSED = /^Not saved: the mail server refused this login\./;
-    const AWAY = /^The mail server could not be reached \([A-Z]+\), so nothing was saved\. Try again when the internet works\.$/;
-    const ANSWERED = /^The mail server answered, but the login could not be checked( \([A-Z]+\))?, so nothing was saved\./;
+    const FAILED = /^The sign in to the mail server did not work( \([A-Z]+\))?, so nothing was saved\. Check the internet, or try again later\.$/;
     for (const [answer, words] of [
         [failure('EAUTH', { responseCode: 535 }), REFUSED], [failure('EAUTH'), REFUSED], [failure('ENOAUTH'), REFUSED],
-        [failure('ECONNECTION'), AWAY], [failure('ETIMEDOUT'), AWAY], [failure('ESOCKET'), AWAY], [failure('EDNS'), AWAY],
-        [failure('EAUTH', { responseCode: 454 }), ANSWERED], [failure('ESOCKET', { message: 'self-signed certificate' }), ANSWERED],
-        [failure('EPROTOCOL'), ANSWERED], [failure('made-up-typo'), ANSWERED], [failure(undefined), ANSWERED]
+        [failure('ECONNECTION'), FAILED], [failure('EAUTH', { responseCode: 454 }), FAILED], [failure('made-up-typo'), FAILED], [failure(undefined), FAILED]
     ]) {
         mailServer = answer;
         loginsAsked.length = closed = 0;
@@ -565,7 +562,7 @@ test('a mail server that never answers holds a save up for 15 seconds, and the l
     assert.equal(result, undefined);
     t.mock.timers.tick(1);
     await saving;
-    assert.match(result.body.error, /could not be reached \(ETIMEDOUT\)/);
+    assert.match(result.body.error, /did not work \(ETIMEDOUT\)/);
     assert.ok(!fs.existsSync(at(MAIL.name)));
     const [options] = loginsAsked;
     for (const limit of ['connectionTimeout', 'dnsTimeout', 'greetingTimeout', 'socketTimeout']) assert.equal(options[limit], 10000, limit);
@@ -601,6 +598,9 @@ test('the saved password is not sent to another mail server until it is typed ag
     assert.equal(email.getEmailConfig().custom.host, 'other.example.com');
     const incomplete = custom('other.example.com', 'made-up-new');
     incomplete.custom.user = '';
+    mailServer = failure('ECONNECTION');
+    assert.equal((await put(custom('other.example.com', 'made-up-new'))).body.error,
+        'The sign in to the mail server did not work (ECONNECTION), so nothing was saved. Check the server name, the port and the secure setting, and then the internet, or try again later.');
     assert.deepEqual(await put(incomplete), { status: 400, body: { success: false, error: 'Not saved: Custom config missing host/port/user/pass' } });
 });
 
