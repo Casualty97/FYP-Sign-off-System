@@ -129,8 +129,11 @@ test('a server that holds a large part of the memory all the time is said to be 
     const moved = (s) => ({ rssMb: s < -600 ? 600 : 4300, ...(s >= 0 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {}) });
     const cut = causeOf(diagnose(memorySpike, { admin: series({ from: -660, to: 180, change: moved }), kiosk: series({ pid: 20, from: -660, to: 180 }) }, NOW), 'memoryShare');
     assert.match(cut.for[1], /^Its \d+ readings in these minutes were all 4300 MB, so they do not show it rising\.$/);
-    const cpu = causeOf(diagnose(cpuSpike, { admin: series({ change: (s) => ({ cores: 4, cpu: s === -90 ? 104 : 5 }) }), kiosk: series({ pid: 20, change: () => ({ cores: 4 }) }) }, NOW), 'cpuShare');
-    assert.deepEqual([cpu.verdict, cpu.title, cpu.for.length], ['seen', "The kiosk servers used a quarter or more of the PC's CPU in a reading", 1]);
+    // a CPU share says nothing about memory, also when one server alone made it
+    for (const kiosk of [series({ pid: 20, change: () => ({ cores: 4 }) }), []]) {
+        const cpu = causeOf(diagnose(cpuSpike, { admin: series({ change: (s) => ({ cores: 4, cpu: s === -90 ? 104 : 5 }) }), kiosk }, NOW), 'cpuShare');
+        assert.deepEqual([cpu.verdict, cpu.title, cpu.for.length], ['seen', "The kiosk servers used a quarter or more of the PC's CPU in a reading", 1]);
+    }
 });
 
 test('a start of the kiosk server that this incident\'s own fix made is said as that, and is nothing to find out', () => {
