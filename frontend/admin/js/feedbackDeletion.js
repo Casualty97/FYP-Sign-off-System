@@ -3,6 +3,7 @@
 // ==================== 16. FEEDBACK DELETION ====================
 
 let currentDeleteSource = 'feedback';
+let deletePhotoNote = ''; // <Jun Kai/> the server's sentence when a photo of the deleted feedback is still there
 
 // Delete feedback with password verification
 async function deleteFeedback(feedbackId) {
@@ -45,7 +46,7 @@ function showDeletePasswordModal() {
     ask.then(() => dialogClosed(dialog)).then(() => running.catch(() => null)).then(() => {
         if (currentDeleteFeedbackId === feedbackId) currentDeleteFeedbackId = null;
         if (!deleted) return;
-        if (source === 'archive') archiveDeleted(feedbackId); else feedbackDeleted(feedbackId);
+        if (source === 'archive') archiveDeleted(feedbackId, deletePhotoNote); else feedbackDeleted(feedbackId, deletePhotoNote);
     });
 }
 
@@ -69,6 +70,7 @@ async function performFeedbackDeletion(feedbackId) {
         const response = await fetch(`/api/admin/feedback/${feedbackId}`, { method: 'DELETE' });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) return `The feedback could not be deleted: ${data.error || 'unknown error'}.`;
+        deletePhotoNote = data.photoNote || '';
         return null;
     } catch (error) {
         console.error('Error deleting feedback:', error);
