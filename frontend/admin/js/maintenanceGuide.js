@@ -337,11 +337,12 @@ const maintenanceGuide = (() => {
     const after = (step, view) => [step.archive ? say('archive', step.archive.code, step.archive, view) : '', step.waits ? say('waits', step.waits.code, step.waits, view) : ''];
     const lastRead = (steps) => arr(steps).filter((step) => step.reading).pop() || null;
 
-    // The sentences that the panel and the incident file both show. named: with the time the incident opened
+    // The sentences that the panel and the incident file both show. named: with the time the incident opened, and in the
+    // file with its day
     const slowText = (guide, named, view) => {
-        const n = guide.summary.slowInRow;
+        const n = guide.summary.slowInRow, day = named && view.file && view.day ? view.day(guide.opening) : '';
         return (num(n) && n > 0 ? 'Confirmed: at least ' + count(n, 'database check') + ' in a row ' + (n === 1 ? 'was' : 'were') + ' slow' : 'How many database checks in a row were slow is not recorded') +
-            (named ? ', and the incident opened at ' + clockOf(view)(guide.opening) : '') + '.';
+            (named ? ', and the incident opened ' + (day ? 'on ' + day : 'at ' + clockOf(view)(guide.opening)) : '') + '.';
     };
     // when the slow answers began, as the first press found it. Before that press there is nothing to say here
     function beganText(a, view) {
@@ -558,10 +559,11 @@ const maintenanceGuide = (() => {
 
     // part 7 of the incident file, from the same guide as the fault panel. data: the detail of the incident from miData()
     function file(id, data) {
-        const { clock } = viewOf(String(id));
+        const { clock } = viewOf(String(id)), guide = newestGuide(String(id), data), dayOf = (ms) => new Date(ms).toDateString();
         // an incident can open again within the hour, so an earlier opening has its time too
         const day = (ms) => (clock(ms) ? new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'long' }) + ' at ' + maintenanceVerdict.when(ms, ms) : '');
-        return filePart(newestGuide(String(id), data), { clock, day });
+        // the first line names the day of the opening, so only a time of another day has its day beside it
+        return filePart(guide, { day, clock: (ms) => (clock(ms) && dayOf(ms) === dayOf(guide.opening) ? maintenanceVerdict.when(ms, ms) : clock(ms)) });
     }
 
     // the guide of an incident for the fault panel, with what this page knows about its presses. data: its detail from miData()

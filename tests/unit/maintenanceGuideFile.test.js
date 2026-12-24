@@ -73,7 +73,7 @@ test('that nobody used the guide is only said when no step can be missing', () =
 test('a file with every kind of step tells what is confirmed, what was found, each step with its time, and ends with the cause that was not confirmed', () => {
     const out = html(guideOf(FULL(), CLOSED));
     assert.ok(out.startsWith(WRAP[0]) && out.endsWith(LAST));
-    has(words(out), 'Confirmed: at least 3 database checks in a row were slow, and the incident opened at 06:16. The slowest answer that the alarm saw was 1,310 ms. Usual answer: 11 ms. Confirmed: requests waited for a free database connection. Confirmed: an archive ran from 06:11 to 06:24.',
+    has(words(out), 'Confirmed: at least 3 database checks in a row were slow, and the incident opened on 2026-12-17 at 06:16. The slowest answer that the alarm saw was 1,310 ms. Usual answer: 11 ms. Confirmed: requests waited for a free database connection. Confirmed: an archive ran from 06:11 to 06:24.',
         'This incident closed at 06:56, because the alarm had been quiet for long enough (10 minutes with today\'s setting). That does not say why it was slow. The slow answers began between 06:09 and 06:14.', '5 leads so far. A lead is not proof.',
         'The app keeps no record of these, so none of them is ruled out: whether a MySQL backup ran,', 'Restart of MySQL: left out, because the newest check of the database was under the alarm line.');
     assert.deepEqual(foundOf(out).map(([v, tag, text]) => [v, tag, text.slice(0, 40)]), [['lead', 'A lead, not proven', 'An archive ran from 06:11 to 06:24. Whic'], ['lead', 'A lead, not proven', 'An export was started at 06:12. Its end '], ['lead', 'A lead, not proven', 'The readings from inside the kiosk serve'],
@@ -90,7 +90,8 @@ test('a file with every kind of step tells what is confirmed, what was found, ea
     hasNot(open, 'closed at', 'still open');
     has(open, 'One answer under the alarm line does not show that it will last. The incident closes by itself after 10 minutes without the alarm.');
     // what the evidence does not hold is said as that
-    has(part(guideOf([opened(), started()], { evidence: null })), 'How many database checks in a row were slow is not recorded, and the incident opened at 06:16. The slowest answer that the alarm saw was not recorded. The usual answer time is not recorded.');
+    has(part(guideOf([opened(), started()], { evidence: null })), 'How many database checks in a row were slow is not recorded, and the incident opened on 2026-12-17 at 06:16. The slowest answer that the alarm saw was not recorded. The usual answer time is not recorded.');
+    has(part(guideOf([opened(), started()]), { day: () => '' }), 'and the incident opened at 06:16.');
 });
 
 test('part 7 says what the panel says: the same line for each check, the same newest check, and the closing in the words of its code', () => {
@@ -237,9 +238,15 @@ test('part 7 stands last in the incident file, over its full width, and only for
     assert.ok(at7 > file.indexOf('<h4><i>6</i>') && file.indexOf('<h4><i>6</i>') > 0);
     assert.ok(file.slice(at7).startsWith(WRAP[0]) && file.includes(LAST + '</div><div class="mt-file-foot">'));
     // the times are written by the page, in Singapore
-    has(words(file.slice(at7)), 'the incident opened at 2:16 pm', '2:31 pm Started the checks', '2:46 pm Checked the database again', 'The check at 2:46 pm: 14 ms.');
-    // a week later each time has its day
-    has(words((await wholeFile(CLOSED, { guide: g }, { now: at(9 * 24 * 60) })).html()), '17 Dec, 2:31 pm Started the checks');
+    has(words(file.slice(at7)), 'the incident opened on 17 December at 2:16 pm.', '2:31 pm Started the checks', '2:46 pm Checked the database again', 'The check at 2:46 pm: 14 ms.');
+    // read days later it says the same, because the day stands in the first line. Only a time of another day has its own
+    const late = reading(14 * 60, 900);
+    const past = guideOf([opened(), started(), step(14 * 60, 'recheck', { reading: late, result: rules.compare(reading(31, 1240), late, 5000) }), closing()], CLOSED);
+    for (const [days, midnight] of [[2, 'Fri 4:00 am'], [9, '18 Dec, 4:00 am']]) {
+        const read = async (guideNow) => words((await wholeFile(CLOSED, { guide: guideNow }, { now: at(days * 24 * 60) })).html().split(WRAP[0])[1]);
+        assert.equal(await read(g), words(file.slice(at7 + WRAP[0].length)));
+        has(await read(past), 'opened on 17 December at 2:16 pm.', '2:31 pm Started the checks', `${midnight} Checked the database again`);
+    }
     // an earlier opening of the same day has its time too
     has(words((await wholeFile(CLOSED, { guide: { ...g, summary: { ...g.summary, others: { [at(-120)]: 2 } } } })).html()), 'An earlier opening on 17 December at 12:00 pm also has 2 saved steps.');
     // a start that is a number and no date is left out
@@ -253,6 +260,22 @@ test('part 7 stands last in the incident file, over its full width, and only for
     const person = (await wholeFile({ ...CLOSED, resolved_by: 'Mei Ling' }, { guide: guideOf([opened(), started(), closing({ by: 'Mei Ling' })], { ...CLOSED, resolved_by: 'Mei Ling' }) })).html();
     assert.ok(count(person.split(WRAP[0])[0], 'Mei Ling') > 0);
     hasNot(person.split(WRAP[0])[1], 'Mei Ling');
+});
+
+test('part 7 is about the opening it names, also while the page still reads the file of an incident that opened again', async () => {
+    const page = await wholeFile(CLOSED, { guide: guideOf(FULL(), CLOSED) });
+    const seven = () => words(page.html().split(WRAP[0])[1]);
+    const back = at(70);
+    page.clock.now = at(75);
+    page.setRow({ status: 'open', resolved_at: null, resolved_by: null, occurrences: 2, last_seen_at: iso(at(74)) });
+    page.run('miPaintFile()');
+    has(seven(), 'opened on 17 December at 2:16 pm.', 'This incident closed at 2:56 pm');
+    const events = [...FULL(), event(back, 'reopened')];
+    const now = guideOf(events, { last_seen_at: iso(at(74)) });
+    page.ctx.next = JSON.parse(JSON.stringify(now));
+    page.run('miData("7").guide = next; miPaintFile()');
+    has(seven(), 'Nobody has worked through the newest opening of this incident with the guide. An earlier opening on 17 December at 2:16 pm also has 4 saved steps.');
+    hasNot(seven(), 'closed at');
 });
 
 test('part 7 and part 4 of one file say the same about how the incident closed', async () => {
