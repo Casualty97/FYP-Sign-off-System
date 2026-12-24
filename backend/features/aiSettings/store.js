@@ -8,7 +8,8 @@
 //   pledgeCheck    the check of each pledge when a visitor submits it (word rules first, then an online service or
 //                  Xenova, as PLEDGE_SENTIMENT_MODE in backend/.env says). Off: word rules only
 //   translate      Translate to English on the admin page (Google Translate, online)
-// Forecasts and anomaly detection are statistics, not AI, so they are not here.
+// Forecasts and anomaly detection are statistics, not AI, so they are not here. The face check before a photo and the
+// photo props use small AI models in the visitor's browser: no switch here covers them.
 // Fails closed (16 Dec 2026): a missing file is written with everything off, and a file that cannot be read, a value
 // that is not true or false, or a feature the store does not know counts as off. An existing file is never changed.
 // A missing file that cannot be written counts as all off too, and nothing is saved until it can be (23 Dec 2026).
@@ -20,6 +21,8 @@
 // ai-settings-off.json, holds AI off in both servers and after a restart. When that one cannot be written either, this
 // server holds AI off in its memory and tries the small file again. A save that works lets go of both. The small file is
 // looked for on every call.
+// The advisor's switch is in the incident settings. While that file cannot be used and this server never read a good one,
+// nobody knows how the switch is saved, so no change of it is taken: the built in settings never count as the saved ones.
 const fs = require('fs');
 const { writeJsonAtomic } = require('../../core/jsonFile');
 const paths = require('../../core/paths');
@@ -34,6 +37,7 @@ const HOLD_RETRY_MS = 60 * 1000;
 // What the page says while a switch is held off and the settings file does not say so itself. all: every AI feature.
 // some: what a failed save switched on. file: the small file holds it. memory: only this server does
 const HELD_ASK = 'Ask the person who looks after this PC to check the free space on the disk and the file backend\\data\\ai-settings.json.';
+const HOLD_PLACE = 'backend\\data\\ai-settings-off.json';
 const HELD_TEXT = {
     all: {
         file: `Every AI feature is off, and stays off after a restart. The AI settings file could not be saved, so a second small file on the server keeps AI off. ${HELD_ASK}`,
@@ -42,9 +46,19 @@ const HELD_TEXT = {
     some: {
         file: 'A save failed, and the AI settings file could not be put back. A second small file on the server keeps off what that save switched on, also after a restart.',
         memory: 'A save failed, and the AI settings file could not be put back. What that save switched on is off in this server, but the file says on: after a restart it can be on, and the kiosk server (port 3003) follows the file already. Open this page again after a minute: the server then tries again to save it.'
-    }
+    },
+    // nobody knows what the small file says, so nothing is promised
+    unsure: `Every AI feature counts as off now, because the small file that can hold AI off, ${HOLD_PLACE}, cannot be read. AI can be on again as soon as it can. Ask the person who looks after this PC to look at that file.`,
+    missing: 'Every AI feature is off, and stays off after a restart: there is no AI settings file on the server, and AI only works when that file says so.'
 };
-const HOLD_STUCK = 'The small file that holds AI off, backend\\data\\ai-settings-off.json, could not be opened or removed. Another program may be using it.';
+const NOT_MADE = 'It could not be made. Ask the person who looks after this PC to check the free space on the disk and the folder backend\\data.';
+const NEEDS_DETECTION = 'It can only be made once the detection settings file (aiops-settings.json) can be saved.';
+const HOLD_STUCK = `The small file that holds AI off, ${HOLD_PLACE}, could not be opened or removed. Another program may be using it.`;
+// ai-settings.json itself cannot be read, and nothing else keeps AI off
+const FILE_HELD = 'The AI settings file (ai-settings.json) cannot be opened right now, so this page cannot show the saved switches. Nothing in it was changed. Every AI feature is off in this server until the file can be opened. Then the saved switches count again. The kiosk server (port 3003) may go by them already, so its pledge check may use AI.';
+const FILE_DAMAGED = 'The AI settings file (ai-settings.json) could not be read: it is cut off or damaged. Every AI feature counts as off, also after a restart. The next switch that is saved here makes a new file.';
+const TRY_AGAIN = 'The AI settings file (ai-settings.json) cannot be opened right now. Another program may be using it. Try again in a minute.';
+const ADVISOR_UNKNOWN = 'The detection settings file (aiops-settings.json) cannot be opened right now, so the server cannot see whether the Incident advisor is switched on. Try again in a minute.';
 
 function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSettings, writeJson = writeJsonAtomic, removeFile = fs.unlinkSync, now = Date.now } = {}) {
     // { stored } from the file, { missing } when there is none, { damaged } when it holds something else than settings,
@@ -52,15 +66,17 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     let warned = false;
     let setupWarned = false;
     let setupTriedAt = 0;
+    let setupWhy = null; // why the incident settings did not let the first file be made, in words for staff
     let kept = null; // the last good reading, and how the file looked just before it
     // when the file was written and changed, how long it is, and which file it is
     function lookOf(target) {
         const { mtimeNs, ctimeNs, size, ino } = fs.statSync(target, { bigint: true });
         return [mtimeNs, ctimeNs, size, ino].join(' ');
     }
-    // anew opens the file in any case. A reading that fails is not kept, so the next call opens the file again
+    // anew opens the file in any case. A reading that fails is not kept, so the next call opens the file again. A file that
+    // looks as it did at the last good reading is only held by another program: that reading still counts
     function load(anew = false) {
-        const last = anew ? null : kept;
+        const last = kept;
         kept = null;
         let target = null;
         let look;
@@ -68,13 +84,17 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         try {
             target = file();
             look = lookOf(target); // before the reading, so a save in between is seen by the next call
-            if (last && last.look === look) {
+            if (!anew && last && last.look === look) {
                 kept = last;
                 return { target, stored: last.stored };
             }
             text = fs.readFileSync(target, 'utf8');
         } catch (error) {
             if (target && error.code === 'ENOENT') return { target, missing: true };
+            if (last && last.look === look) {
+                kept = last;
+                return { target, unreadable: true };
+            }
             if (!warned) console.error(`⚠️ Could not open ${FILE_NAME} (${error.message}), so every AI feature counts as off`);
             warned = true;
             return { target, unreadable: true };
@@ -142,22 +162,47 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         if (needed && listed(target).length) throw Object.assign(failure || new Error('the small file that holds AI off is still there'), { say: HOLD_STUCK });
         inMemory = [];
     }
-    // the switches of this file as they count now
-    function ownNow(found) {
+    // the switches of this file as they count now, with the small file as it was read before when that is given
+    function ownNow(found, small = null) {
         const own = ownOf(found.stored);
-        for (const key of heldKeys(found.target)) own[key] = false;
+        for (const key of small ? [...small.keys, ...inMemory] : heldKeys(found.target)) own[key] = false;
         return own;
     }
     // { by, switches, text } while a switch is only off because it is held, or null. A settings file that cannot be read
-    // can be there again a moment later, so the hold is told then too
+    // can be there again a moment later, so the hold is told then too. by: 'file', 'memory', or 'unsure' for a small file
+    // that cannot be read
     function held() {
-        const { target, stored } = load();
+        const { target, stored, missing } = load();
         const switches = heldKeys(target).filter((key) => !stored || stored[key] === true);
         if (!switches.length) return null;
         const { keys, sure } = smallFile(target);
-        const lasts = (key) => sure && (keys.includes('all') || keys.includes(key));
-        const by = switches.some((key) => inMemory.includes(key) && !lasts(key)) ? 'memory' : 'file';
-        return { by, switches, text: HELD_TEXT[switches.includes('all') ? 'all' : 'some'][by] };
+        const loose = switches.filter((key) => inMemory.includes(key) && !(sure && (keys.includes('all') || keys.includes(key))));
+        const by = loose.length ? 'memory' : sure ? 'file' : 'unsure';
+        const textOf = (list, place) => HELD_TEXT[list.includes('all') ? 'all' : 'some'][place];
+        const texts = [];
+        if (missing) texts.push(HELD_TEXT.missing, ...(setupWhy ? [NEEDS_DETECTION, aiops.note().problem ? '' : setupWhy] : [NOT_MADE]));
+        else {
+            if (!sure && !loose.includes('all')) texts.push(HELD_TEXT.unsure);
+            if (loose.length) texts.push(textOf(loose, 'memory')); else if (sure) texts.push(textOf(switches, 'file'));
+        }
+        return { by, switches, text: texts.filter(Boolean).join(' ') };
+    }
+    // When AI only counts as off and no file makes sure that it stays off: offAgain, so the page lets all AI be switched off
+    // although it shows off already, and fileNote, why the switches cannot be read
+    function unsureOff() {
+        const { target, stored, missing, damaged } = load();
+        const { keys, sure } = smallFile(target);
+        // a small file that holds all AI off although the settings file says on: one more press saves it where it belongs
+        if (missing || (sure && keys.includes('all') && !stored) || (stored && stored.all !== true)) return {};
+        if (heldKeys(target).includes('all')) return { offAgain: true };
+        return stored ? {} : { offAgain: true, fileNote: damaged ? FILE_DAMAGED : FILE_HELD };
+    }
+    // Why the incident settings, where the advisor's switch is, cannot be used, in words for the page. Asked after a reading
+    function advisorProblem() {
+        const { problem, held: locked, builtIn } = aiops.note();
+        if (!problem) return {};
+        const stuck = locked || aiops.partProblem() ? `, so it ${builtIn ? 'shows off and ' : ''}cannot be changed here until the file can be used` : '';
+        return { problem: `${problem} The switch of the Incident advisor is in that file${stuck}.` };
     }
 
     // A PC with no file yet starts with every AI feature off. The incident advisor's switch lives in the incident
@@ -165,8 +210,14 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     // The incident settings are written first, so the file only exists once the advisor has been switched off.
     // Throws when a write fails.
     function takeOver(target) {
-        const current = aiops.read() || {};
-        aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } }, { part: true });
+        setupWhy = null;
+        try {
+            const current = aiops.read() || {};
+            aiops.write({ ...current, localAi: true, advisor: { ...current.advisor, enabled: false } }, { part: true });
+        } catch (error) {
+            setupWhy = error.forStaff || null;
+            throw error;
+        }
         writeJson(target, { ...DEFAULTS });
         setupWarned = false;
     }
@@ -231,10 +282,11 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     }
 
     // Saves what changed; returns { settings, changed, held } (what is saved now, which of the asked switches changed, for
-    // the audit log, and who holds AI off when the settings file does not: 'file', 'memory' or null), or { error, field }
+    // the audit log, and who holds all AI off when the settings file does not: 'file', 'memory' or null), or { error, field }
     // for a request it refuses. Throws when a save failed: then error.changed says which of the asked switches changed
     // all the same. It is empty, unless the save asked for all AI off or a file could not be put back. error.say is the
-    // reason in words for the page, when there is more to say than that a file could not be written.
+    // reason in words for the page, when there is more to say than that a file could not be written. error.loose are the
+    // switches that the settings file still says on because it could not be put back, and that only this server holds off.
     function save(changes) {
         const refused = refusal(changes);
         if (refused) return refused;
@@ -244,7 +296,7 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
         allOff();
         const others = { ...changes };
         delete others.all;
-        const by = () => (held() || { by: null }).by;
+        const by = () => { const hold = held(); return hold && hold.switches.includes('all') ? hold.by : null; };
         try {
             const rest = Object.keys(others).length ? saveSwitches(others) : { settings: saved(), changed: [] };
             return { settings: rest.settings, changed: [...turned, ...rest.changed], held: by() };
@@ -276,21 +328,30 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
     // request does not switch on: when the switch for all AI goes on, the advisor's switch first and this file (with all
     // on) after it; otherwise this file first. When a step fails, the finished ones are taken back, so everything is as it
     // was before the request. A PC's first file is made before anything is saved, so an advisor left on from before can
-    // never start working with the switch for all AI. It throws before it writes anything when that file cannot be made or
-    // a file cannot be opened (nothing is written over a value nobody has seen).
+    // never start working with the switch for all AI. It throws before it writes anything when that file cannot be made, a
+    // file cannot be opened, or the advisor's switch is asked for or would start with all AI and nobody knows how it is saved.
     function saveSwitches(changes) {
         const found = load(true);
-        if (found.unreadable) throw new Error(`${FILE_NAME} could not be opened`);
+        const refuse = (message, say) => { throw Object.assign(new Error(message), { say }); };
+        if (found.unreadable) refuse(`${FILE_NAME} could not be opened`, TRY_AGAIN);
         const target = found.target;
-        if (smallFile(target).locked) throw Object.assign(new Error('the small file that holds AI off could not be opened'), { say: HOLD_STUCK });
+        if (smallFile(target).locked) refuse('the small file that holds AI off could not be opened', HOLD_STUCK);
         if (found.missing) takeOver(target);
-        const before = { ...ownNow(found), incidentAdvisor: advisorOf(aiops.read()) };
+        const problem = aiops.partProblem(); // asked before the reading: after a good answer the reading is never the built in one
+        // one look at the small file for the question and for before: a file that gets locked in between counts as "all off",
+        // and that would be saved
+        const small = smallFile(target);
+        if (small.locked) refuse('the small file that holds AI off could not be opened', HOLD_STUCK);
+        const before = { ...ownNow(found, small), incidentAdvisor: advisorOf(aiops.read()) };
         const next = { ...before, ...changes };
+        if (problem && 'incidentAdvisor' in changes) refuse(problem, problem);
+        const note = aiops.note();
+        if (next.all && !before.all && note.held && note.builtIn) refuse('the incident settings could not be opened', ADVISOR_UNKNOWN);
         let known = before; // what the finished writes have saved
         // the switches as the two files hold them now: the kiosk server can make the first file in the same moment
         const ownSaved = () => {
             const own = load(true);
-            return own.unreadable ? ownOf(known) : ownNow(own);
+            return ownNow(own.unreadable ? { target, stored: known } : own); // what is held off stays off here too
         };
         const result = () => {
             const advisor = advisorSaved();
@@ -319,23 +380,34 @@ function createStore({ file = () => paths.dataFile(FILE_NAME), aiops = aiopsSett
             for (const step of done.reverse()) {
                 try { step(before); } catch (again) { console.error(`⚠️ Could not put the AI settings back after a failed save (${again.message})`); }
             }
-            // what the file still says on because it could not be put back is held off
-            const now = ownSaved();
+            // what the file itself still says on because it could not be put back is held off
+            const own = load(true);
+            const now = ownOf(own.unreadable ? known : own.stored);
             const left = OWN.filter((key) => now[key] && !before[key]);
             if (left.length) hold(target, left);
+            const was = ownOf(found.stored);
+            error.loose = left.filter((key) => !was[key] && inMemory.includes(key));
             error.changed = result().changed;
             throw error;
         }
         return result();
     }
 
-    // what the page and the other admin pages read
+    // what the page and the other admin pages read. The answer reads the file several times: when it could be opened again
+    // in the middle, the answer is made once more, or it would show all AI off without a word
     function status() {
+        for (let tries = 0; ; tries++) {
+            const before = unreadable();
+            const answer = statusNow();
+            if (before === unreadable() || tries > 2) return answer;
+        }
+    }
+    function statusNow() {
         const settings = saved();
         const effective = {};
         for (const key of KEYS.filter((k) => k !== 'all')) effective[key] = on(key);
         const holding = held();
-        return { settings, effective, pledge: pledgeEngine(), ...(unreadable() ? { unreadable: true } : {}), ...(holding ? { held: holding } : {}) };
+        return { settings, effective, pledge: pledgeEngine(), ...(unreadable() ? { unreadable: true } : {}), ...(holding ? { held: holding } : {}), ...unsureOff(), ...advisorProblem() };
     }
 
     return { read, saved, on, allOn, ollamaInUse, save, unreadable, status };
