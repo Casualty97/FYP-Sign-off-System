@@ -29,17 +29,23 @@ function templateOf(message) {
 function statOf(file) {
     try {
         const stat = fs.statSync(file, { bigint: true });
+        if (!stat.isFile()) return null;
         return { size: Number(stat.size), id: stat.ino ? String(stat.ino) : null };
     } catch {
         return null;
     }
+}
+// for a file statOf() gives nothing for: not there at all, or there and not readable
+function whyNot(file) {
+    try { fs.statSync(file); } catch (error) { if (error.code === 'ENOENT') return 'missing'; }
+    return 'unread';
 }
 const sizeOf = (file) => {
     const stat = statOf(file);
     return stat ? stat.size : -1;
 };
 
-// bytes [from, to) of a file; empty when it cannot be read
+// bytes [from, to) of a file; null when it cannot be read
 function readBytes(file, from, to) {
     let fd = null;
     try {
@@ -53,7 +59,7 @@ function readBytes(file, from, to) {
         }
         return buffer.subarray(0, total);
     } catch {
-        return Buffer.alloc(0);
+        return null;
     } finally {
         if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } }
     }
@@ -70,9 +76,11 @@ function parseLine(line) {
 }
 
 // The whole lines in bytes [from, to): { events, end } where end is the byte after the last complete line, so a line
-// still being written is read whole next time. midLine drops the part of a line the window starts in.
+// still being written is read whole next time. midLine drops the part of a line the window starts in. failed: the file
+// could not be read, so there may be lines that are not in events
 function readLines(file, from, to, midLine) {
     const buffer = readBytes(file, from, to);
+    if (!buffer) return { events: [], end: from, failed: true };
     let begin = 0;
     if (midLine) {
         const first = buffer.indexOf(NEWLINE);
@@ -93,8 +101,11 @@ function readLines(file, from, to, midLine) {
 // milliseconds or a Date
 function createLogReader(files, { now = () => Date.now() } = {}) {
     const list = Array.isArray(files) ? files : [files];
-    const tracked = new Map(); // file -> { offset: byte after the last line read, id }
+    // file -> { offset: byte after the last line read, id, why: 'missing' or 'unread' when the last read failed, start: the
+    // time of the first line read (ms) when older ones may have been left out, else null }
+    const tracked = new Map();
     let events = [];
+    let dropped = null; // the time of the oldest line left (ms) after the ceiling cut older ones
     const nowMs = () => {
         const t = now();
         return t instanceof Date ? t.getTime() : Number(t);
@@ -108,31 +119,39 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
     function settle() {
         const cutoff = nowMs() - KEEP_MS;
         events = events.filter((e) => e.ms >= cutoff).sort((a, b) => a.ms - b.ms);
-        if (events.length > MAX_EVENTS) events = events.slice(events.length - MAX_EVENTS);
+        if (events.length > MAX_EVENTS) {
+            events = events.slice(events.length - MAX_EVENTS);
+            dropped = events[0].ms;
+        }
     }
 
     function tail(file) {
         const stat = statOf(file);
-        if (!stat) return { events: [], end: 0, id: null };
+        if (!stat) return { events: [], end: 0, id: null, why: whyNot(file), cut: false };
         const from = Math.max(0, stat.size - TAIL_BYTES);
-        return { ...readLines(file, from, stat.size, from > 0), id: stat.id };
+        const found = readLines(file, from, stat.size, from > 0);
+        return { ...found, id: stat.id, why: found.failed ? 'unread' : null, cut: from > 0 };
     }
 
     function load() {
         for (const file of list) {
-            if (sizeOf(`${file}.1`) > 0) take(tail(`${file}.1`).events);
+            const older = sizeOf(`${file}.1`) > 0 ? tail(`${file}.1`).events : null;
+            if (older) take(older);
             const result = tail(file);
             take(result.events);
-            tracked.set(file, { offset: result.end, id: result.id });
+            // lines are left out in front of a tail, and an older file means that the one before it was removed
+            const first = result.cut || !older || !older.length ? result.events[0] : older[0];
+            tracked.set(file, { offset: result.end, id: result.id, why: result.why, start: result.cut || older ? (first ? first.ms : nowMs()) : null });
         }
         settle();
     }
 
     function readNew() {
         for (const file of list) {
-            const seen = tracked.get(file) || { offset: 0, id: null };
+            const seen = tracked.get(file) || { offset: 0, id: null, start: null };
             const stat = statOf(file);
             let offset = seen.offset;
+            let why = stat ? null : whyNot(file);
             const replaced = !stat || stat.size < offset || (!!stat.id && !!seen.id && stat.id !== seen.id);
             if (replaced && offset > 0) {
                 // rotated by captureEvents (or gone): the lines written since the last read are in the .1 file now
@@ -144,15 +163,27 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
                 const result = readLines(file, offset, stat.size, false);
                 take(result.events);
                 offset = result.end;
+                if (result.failed) why = 'unread';
             }
-            tracked.set(file, { offset, id: stat ? stat.id : null });
+            tracked.set(file, { offset, id: stat ? stat.id : null, why, start: seen.start });
         }
         settle();
     }
 
+    // what the lines can miss, for a page that says nothing was logged. from: lines before this moment may have been left
+    // out (ms; null when all of the last 7 days were read). historyHours() cannot tell: one old line of the other server is enough for it
+    function reach() {
+        const files = list.map((file) => [file, tracked.get(file) || { why: 'unread', start: null }]);
+        const starts = [dropped, ...files.map(([, f]) => f.start)].filter((ms) => ms !== null);
+        const named = (why) => files.filter(([, f]) => f.why === why).map(([file]) => file);
+        return { from: starts.length ? Math.max(...starts) : null, missing: named('missing'), unread: named('unread') };
+    }
+
+    // reach is a hidden property, so the list stays a plain one for the detectors
     function eventsSince(hours = 24) {
         const from = nowMs() - hours * 60 * 60 * 1000;
-        return events.filter((e) => e.ms >= from).map((e) => ({ at: e.at, process: e.process, level: e.level, message: e.message }));
+        const found = events.filter((e) => e.ms >= from).map((e) => ({ at: e.at, process: e.process, level: e.level, message: e.message }));
+        return Object.defineProperty(found, 'reach', { value: reach() });
     }
 
     // the templates (message with its numbers and ids masked) seen before this moment

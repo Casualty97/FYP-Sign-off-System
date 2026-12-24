@@ -40,8 +40,12 @@ function filePage(now = T + 20 * MIN) {
     return page;
 }
 const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').trim();
-const part1 = async (logs = [], now = T + 20 * MIN) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), logs, now) }, {})).split('10:00 ')[1];
-const NOTHING = 'Nothing changed: no admin action and no error in the server logs.';
+// the log lines as the log reader hands them over: every line was read unless a test says otherwise
+const WHOLE = { from: null, missing: [], unread: [] };
+const NOT_LISTED = ' This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
+const wholePart1 = async (logs, now, reach) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), Object.assign([...logs], { reach }), now) }, {})).split('10:00 ')[1];
+const part1 = async (logs = [], now = T + 20 * MIN, reach = WHOLE) => (await wholePart1(logs, now, reach)).replace(NOT_LISTED, '');
+const NOTHING = 'No changed setting and no logged error was found in these 30 minutes.';
 
 test('a change of a setting stays in part 1 whatever number of sign ins, forgotten passwords and views follows it', async () => {
     for (const [action, n] of [['VIEW_ENCRYPTED_EMAIL', 59], ['VIEW_ENCRYPTED_EMAIL', 60], ['LOGIN_FAILED', 600], ['PASSWORD_RESET_REQUESTED', 600], ['DOWNLOAD_EXCEL', 60], ['DECRYPT_EMAIL_DENIED', 60]]) {
@@ -52,7 +56,32 @@ test('a change of a setting stays in part 1 whatever number of sign ins, forgott
     assert.equal(await part1(), NOTHING);
 });
 
+test('part 1 says what its list does not hold and which log lines it could not read, with and without a row', async () => {
+    const NO_CHANGE = 'No changed setting was found in these 30 minutes.', ROW = '09:40 Save theme by staff1 Admin actions';
+    const from = (before) => ({ ...WHOLE, from: T - before * MIN });
+    const unsure = [
+        [{ ...WHOLE, unread: ['logs/app-events-server.jsonl'] }, 'The log file of the admin server could not be read, so its warnings and errors may be missing here.'],
+        [{ ...WHOLE, missing: ['logs/app-events-kiosk.jsonl'] }, 'The kiosk server has no log file (it is made at its first warning), so its warnings and errors may be missing here.'],
+        [{ ...WHOLE, unread: ['app-events-server.jsonl', 'app-events-kiosk.jsonl'] }, 'The log file of the admin server could not be read, so its warnings and errors may be missing here. The log file of the kiosk server could not be read, so its warnings and errors may be missing here.'],
+        [from(29), 'The server log lines that could be read start at 09:31, so warnings and errors before that may be missing here.'],
+        [from(-5), 'The server log lines that could be read start at 10:05, so warnings and errors before that may be missing here.'],
+        [undefined, 'It is not known which server log lines could be read, so warnings and errors may be missing here.']
+    ];
+    for (const rows of [[], [audit('SAVE_THEME', 20)]]) {
+        tables.audit = rows;
+        assert.ok((await wholePart1([], T + 20 * MIN, WHOLE)).endsWith(NOT_LISTED), 'the line stays with a full list too');
+        for (const [reach, text] of unsure) assert.equal(await wholePart1([], T + 20 * MIN, reach), `${rows.length ? ROW : NO_CHANGE} ${text}${NOT_LISTED}`);
+        for (const reach of [from(30), from(31)]) assert.equal(await part1([], T + 20 * MIN, reach), rows.length ? ROW : NOTHING);
+    }
+    // the days the lines are kept say it already
+    tables.audit = [];
+    assert.doesNotMatch(await part1([], T + 8 * DAY, from(-60)), /start /);
+});
+
 test('one list of prefixes decides what is left out, in the query and in the rows it gives', async () => {
+    // unlocking, downloading and reading a visitor archive change nothing in it; clearing it does
+    for (const action of ['UNLOCK', 'DOWNLOAD', 'DECRYPT']) assert.deepEqual(changesOf([audit(`VISITOR_ARCHIVE_${action}`, 5)], [], T - 30 * MIN, T), [], action);
+    for (const action of ['RUN', 'SETTINGS', 'DELETE_FILE', 'DELETE_PHOTOS_STARTED']) assert.equal(changesOf([audit(`VISITOR_ARCHIVE_${action}`, 5)], [], T - 30 * MIN, T).length, 1, action);
     assert.ok(NOISE.length >= 9 && NOISE.every((prefix) => /^[A-Z_]+$/.test(prefix)), String(NOISE));
     for (const prefix of [...NOISE, 'ANYTHING_DENIED', 'ANYTHING_FAILED']) {
         const flood = many(600, () => audit(`${prefix}${NOISE.includes(prefix) ? '_X' : ''}`, 5));
@@ -85,7 +114,7 @@ test('records that no longer reach back to those minutes never read as "nothing 
     tables.audit = [];
     const LOGS = 'The server log lines are kept for 7 days, so warnings and errors of that time may be missing here.';
     assert.equal(await part1([], T + 6 * DAY), NOTHING);
-    assert.equal(await part1([], T + 8 * DAY), `No admin action was recorded. ${LOGS}`);
+    assert.equal(await part1([], T + 8 * DAY), `No changed setting was found in these 30 minutes. ${LOGS}`);
     assert.equal(await part1([], T + 400 * DAY), `No record of a change is left. The admin actions are kept for 365 days, so older ones may be missing here. ${LOGS}`);
     tables.audit = [audit('AIOPS_SETTINGS_UPDATE', 20)];
     assert.ok((await part1([], T + 8 * DAY)).endsWith(`Detection settings were saved by staff1 Admin actions ${LOGS}`));
