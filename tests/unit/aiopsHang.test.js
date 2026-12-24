@@ -312,7 +312,9 @@ test('a hang that ends with a restart of MySQL (every held statement gets a lost
         await s.wake('reset');
         await s.advance(MINUTE - 1000);
         assert.equal((await s.check()).skipped, null);
-        assert.deepEqual((await s.memory.list({ status: 'all' })).map((row) => row.title), ['Database not answering for 3 minutes']);
+        const rows = await s.memory.list({ status: 'all' }), { since, until } = rows[0].evidence;
+        assert.deepEqual([since.slice(11, 19), until.slice(11, 19)], ['01:10:59', '01:14:06']);
+        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 4 minutes'], 'counted between the two times as the page shows them');
         assert.equal(s.guard.late(), null);
     } finally { s.cleanup(); }
 });
