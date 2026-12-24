@@ -455,13 +455,13 @@ const maintenanceGuide = (() => {
         sending: st.out ? (st.out.key === key ? st.out.act : 'other') : null,
         unsaved: st.unsaved.get(key) || null, notice: st.notice.get(key) || null,
         // only while the page shows that the database does not answer. In its other states a press is left to the server
-        local: typeof mt !== 'undefined' && mt.localMode === 'down'
+        local: mt.localMode === 'down'
     });
 
-    // the guide of an answer takes the place of the old one in both places that keep the incident
+    // The guide of an answer takes the place of the old one where the page reads the incident. The next paint copies
+    // that same object into the other place that keeps it (miData)
     function put(key, guide) {
-        const entry = incidentsDetail.get(key);
-        for (const data of [entry && entry.data, mi.seen.get(key)]) if (data) data.guide = guide;
+        (stored(key) || {}).guide = guide;
         st.newest.set(key, guide);
     }
 
