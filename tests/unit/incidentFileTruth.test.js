@@ -116,7 +116,7 @@ test('the busiest programmes are the ones saved for the opening the file is abou
     assert.equal(part(twice, OPEN2, { now: OPEN2 + 59000 }), '');
     assert.equal(part(twice, OPEN2, { now: OPEN2 + 60000 }), none('10:20'));
     // only a CPU or memory incident of a reading keeps a list, and never a test
-    for (const incident of [{ subject: 'gpu' }, { detector: 'services', subject: 'database' }, { test: true }]) assert.equal(part(twice.slice(3), OPEN2, { incident }), '', JSON.stringify(incident));
+    for (const incident of [{ subject: 'gpu' }, { detector: 'services', subject: 'database' }, { detector: 'patterns' }, { test: true }]) assert.equal(part(twice.slice(3), OPEN2, { incident }), '', JSON.stringify(incident));
     for (const incident of [{ detector: 'drift', subject: 'memory' }, { detector: 'timeOfDay' }]) assert.equal(part(twice.slice(3), OPEN2, { incident }), none('10:20'), JSON.stringify(incident));
     assert.equal(words(filePage().miFileProgrammes({ events: null, incident: { detector: 'spike', subject: 'cpu' } }, { file: { to: iso(T) } })), '', 'a history that could not be read');
 });

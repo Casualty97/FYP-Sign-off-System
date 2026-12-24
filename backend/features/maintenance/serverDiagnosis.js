@@ -396,7 +396,7 @@ function dbChecksOf(incident, startMs) {
     const evidence = incident.evidence || {}, slow = String(incident.kind) === 'slow';
     const since = timeOf(evidence.since);
     if (!(since <= startMs)) return null;
-    const later = (slow && Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null && t > since);
+    const later = (slow && Array.isArray(evidence.points) ? evidence.points : []).map((p) => num(p && p.t)).filter((t) => t !== null);
     return { word: slow ? 'slow' : 'failed', since, slow: slow ? [since, ...later] : [] };
 }
 const isEarly = (l, checks, shift) => Date.parse(l.at) + shift < checks.since - ROUND_MS;

@@ -107,6 +107,11 @@ test('a block of the admin server explains a database incident only when a slow 
     assert.equal(words(slow({ points: [null, { t: 'x' }, { t: O }] }), 0), fits('12:00 pm'));
     // another kind of incident and the kiosk server's own block say nothing about the check
     assert.equal(words({ ...slow(), detector: 'logs', kind: 'new', subject: null }, 0), '');
+    assert.equal(words({ ...slow(), subject: 'kiosk' }, 0), '');
+    // the PC's clock moved 40 s ahead at 12:00, so a reading saved at 11:54:30 may be of the check saved at 11:55:00
+    const moved = (more = {}) => series({ from: -660, to: 180, change: (s) => ({ ...(s >= 0 ? { at: at(s + 40) } : {}), ...(s === -330 ? more : {}) }), pid: 10 });
+    const unsure = causeOf(diagnose(slow(), { admin: moved({ loopMaxMs: 1800, cpu: 0 }), kiosk: series({ pid: 20, from: -660, to: 180 }) }, NOW), 'blocked');
+    assert.deepEqual([unsure.for.at(-1), unsure.early], [fits('11:55 am'), undefined]);
     assert.equal(words(slow(), 999, { kiosk: series({ pid: 20, change: (s) => (s === 0 ? { loopMaxMs: 1800, cpu: 0 } : {}) }) }), '');
 });
 
@@ -120,8 +125,12 @@ test('a server that holds a large part of the memory all the time is said to be 
     // one whole percent of the PC's 16 GB is 164 MB
     assert.equal(share((s) => ({ rssMb: s < 0 ? 4300 : 4464 })).for.length, 1);
     assert.equal(share((s) => ({ rssMb: s < 0 ? 600 : 4300 })).for.length, 1);
+    // with the PC's clock moved 40 s, the readings just outside these minutes are read as well, and are not counted
+    const moved = (s) => ({ rssMb: s < -600 ? 600 : 4300, ...(s >= 0 ? { at: new Date(O + s * 1000 + 40000).toISOString() } : {}) });
+    const cut = causeOf(diagnose(memorySpike, { admin: series({ from: -660, to: 180, change: moved }), kiosk: series({ pid: 20, from: -660, to: 180 }) }, NOW), 'memoryShare');
+    assert.match(cut.for[1], /^Its \d+ readings in these minutes were all 4300 MB, so they do not show it rising\.$/);
     const cpu = causeOf(diagnose(cpuSpike, { admin: series({ change: (s) => ({ cores: 4, cpu: s === -90 ? 104 : 5 }) }), kiosk: series({ pid: 20, change: () => ({ cores: 4 }) }) }, NOW), 'cpuShare');
-    assert.deepEqual([cpu.verdict, cpu.title], ['seen', "The kiosk servers used a quarter or more of the PC's CPU in a reading"]);
+    assert.deepEqual([cpu.verdict, cpu.title, cpu.for.length], ['seen', "The kiosk servers used a quarter or more of the PC's CPU in a reading", 1]);
 });
 
 test('a start of the kiosk server that this incident\'s own fix made is said as that, and is nothing to find out', () => {
@@ -698,6 +707,12 @@ test('a reopened incident is read around its latest opening, not its first', asy
         assert.deepEqual([result.from, result.to], [new Date(O + 15 * min).toISOString(), new Date(O + 27 * min).toISOString()]);
         assert.equal(causeOf(result, 'blocked').verdict, 'seen');
         assert.deepEqual([result.readings.admin, result.readings.kiosk], [25, 25]);
+        // the fix is on the same history: its own start of the kiosk server is told as that
+        const ran = [...events, { id: 4, type: 'fix', at: new Date(O + 1540000).toISOString(), detail: { fix: 'start-kiosk', attempt: 'a' } },
+            { id: 5, type: 'fix-done', at: new Date(O + 1552000).toISOString(), detail: { fix: 'start-kiosk', ok: true, attempt: 'a' } }];
+        const both = [...series({ pid: 20, from: -600, to: 1500 }), ...series({ pid: 21, started: new Date(O + 1545000).toISOString(), from: 1575, to: 1800 })];
+        fs.writeFileSync(path.join(dir, 'kiosk-2026-12-17.jsonl'), both.map((l) => JSON.stringify(l)).join('\n') + '\n');
+        assert.equal(causeOf(await forIncident(incident, at, dir, async () => ran), 'restart').byFix, true);
         // events that cannot be read: nothing is claimed
         assert.equal(await forIncident(incident, at, dir, async () => { throw new Error('no database'); }), null);
     } finally {

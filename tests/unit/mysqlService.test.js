@@ -240,6 +240,8 @@ test('a proven service loses its proof when the database answers while another p
     assert.deepEqual(await later(out([MYSQL84, stopped], [on(50)], hand)), both, 'the service is stopped and a mysqld.exe started by hand answers');
     assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(4444)])), both, 'the service runs, another program than mysqld.exe holds the port');
     assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(50)], hand)), both, 'the service runs, another mysqld.exe holds the port');
+    assert.deepEqual(await later(out([MYSQL84, stopped], [on(50)], [{ ProcessId: 50, ParentProcessId: null, Started: T0 }])), both, 'a stopped service has no program, so the one on the port is not its own');
+    assert.deepEqual(await later(out([MYSQL84], [on(50)], hand)), found(MYSQL84), 'the service is not on this PC any more');
     // and it can be proven again
     assert.deepEqual(await check(out([MYSQL84, KIOSK], [on(901)])), SERVICE);
     // nothing of this rules the service out
