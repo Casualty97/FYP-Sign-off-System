@@ -43,7 +43,8 @@ function setup(overrides = {}) {
         db: 'ok', lock: null, slowMs: 0, held: [], sent: 0, downMails: [], backMails: [], sweeps: 0, conf: structuredClone(settings.DEFAULTS), healthRuns: [],
         // slowFixMs: the automatic fixes of a check take this long. mailJob: a fault email job takes 2 seconds to send
         // and then writes to the database; mailEnded counts the jobs that came to an end
-        slowFixMs: 0, mailJob: false, mailEnded: 0
+        slowFixMs: 0, mailJob: false, mailEnded: 0,
+        clockBackMs: 0 // how far the clock of the PC was set back. The timers do not follow it
     };
     const clock = {
         setTimeout(fn, ms) { const timer = { at: at + ms, fn, unref() {} }; timers.push(timer); return timer; },
@@ -115,7 +116,7 @@ function setup(overrides = {}) {
         settings: () => w.conf,
         audit: () => {},
         files: () => [path.join(dir, 'app-events-server.jsonl'), path.join(dir, 'app-events-kiosk.jsonl')],
-        now: () => new Date(at),
+        now: () => new Date(at - w.clockBackMs),
         outage: () => createOutage({ file: outageFile }),
         restarts: () => ({ pending: () => false }),
         putBacks: () => ({ pending: () => false }),
@@ -770,7 +771,58 @@ test('a sleep of the PC that begins while a check is in flight is noticed as a w
         await s.advance(MINUTE - 10000);
         const woke = await s.check();
         assert.equal(woke.states.spike, 'muted');
-        assert.match(woke.notes.spike, /^The PC started or woke up 1 min ago/);
+        assert.match(woke.notes.spike, /^The PC started or woke up 0 min ago/);
+    } finally { s.cleanup(); }
+});
+
+test('a sleep of the PC inside the first failed check is no part of the outage, and the start grace begins again after it', async () => {
+    // hangMs: how long the database goes on giving no answer after the wake up
+    for (const [hangMs, minutes] of [[90 * 1000, null], [10 * MINUTE, 10]]) {
+        const s = setup();
+        try {
+            for (let i = 0; i < 10; i++) { await s.advance(MINUTE - 1000); await s.check(); }
+            await s.advance(MINUTE - 1000);
+            // the database stops answering, and 2 seconds into the check the PC sleeps for 8 hours
+            s.w.db = 'hang';
+            const inFlight = s.runner.runNow().then((result) => result, (error) => error);
+            await s.advance(2000);
+            s.sleep(8 * 60 * MINUTE);
+            const wokeAt = s.now();
+            await s.advance(10000);
+            assert.equal((await inFlight).code, 'ETIMEDOUT');
+            while (s.now() - wokeAt < hangMs) { await s.advance(MINUTE - 1000); await s.check(); }
+            // a database that is slow after a wake up is normal for 5 minutes, as after a start
+            const early = s.w.downMails.filter((mail) => mail.at - wokeAt < 5 * MINUTE);
+            assert.deepEqual(early, [], 'no email in the first 5 minutes after the wake up');
+            assert.equal(s.w.downMails.length > 0, minutes !== null);
+            await s.wake();
+            await s.advance(MINUTE - 1000);
+            await s.check();
+            const rows = await s.memory.list({ status: 'all' });
+            assert.deepEqual(rows.map((row) => row.title), minutes === null ? [] : [`Database not answering for ${minutes} minutes`]);
+            if (rows.length) assert.ok(Date.parse(rows[0].opened_at) > wokeAt, 'it begins at the first failed check after the wake up');
+        } finally { s.cleanup(); }
+    }
+});
+
+test('the PC clock is set back an hour: the start grace does not wait for that hour, so an outage is still told', async () => {
+    const s = setup();
+    try {
+        s.runner.start();
+        await s.advance(20 * MINUTE);
+        assert.notEqual((await s.check()).states.spike, 'muted');
+        s.w.clockBackMs = 60 * MINUTE;
+        await s.advance(MINUTE - 1000);
+        assert.match((await s.check()).notes.spike, /^The PC started or woke up 0 min ago/);
+        const from = s.now();
+        s.w.db = 'refuse';
+        while (s.now() - from < 10 * MINUTE) { await s.advance(MINUTE - 1000); await s.check(); }
+        assert.equal(s.w.downMails.length > 0, true, 'the fault email is asked for');
+        assert.equal(Math.round((s.w.downMails[0].at - from) / MINUTE), 5, 'after the 5 minutes of the grace');
+        await s.wake();
+        await s.advance(MINUTE - 1000);
+        await s.check();
+        assert.deepEqual((await s.memory.list({ status: 'all' })).map((row) => row.title), ['Database down for 10 minutes']);
     } finally { s.cleanup(); }
 });
 

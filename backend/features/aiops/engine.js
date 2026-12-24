@@ -65,7 +65,8 @@ function createRunner(overrides = {}) {
         lastTickAt: null, nextTickAt: null, lastResult: null, lastError: null,
         states: {}, notes: {}, sampleHours: 0, namedTablets: 0, lastPrune: 0, logged: new Set(),
         // awakeSince: when the server started or the PC last woke up; quietEndedAt: when quiet hours last ended
-        // aliveMs: when a check last ended, or the interval was last changed, whichever came last
+        // aliveMs: when a check last ended (began, when the PC slept inside it), or the interval was last changed,
+        // whichever came last
         awakeSince: d.now().getTime(), aliveMs: null, quietWas: false, quietEndedAt: 0,
         // databaseBackAt: when the database answered again after the last outage outage.js counted
         databaseBackAt: 0
@@ -416,7 +417,9 @@ function createRunner(overrides = {}) {
         // counts from the end of the last check, or from the last change of the interval when that came later. So a
         // check that took long, or a shorter interval set a while after the last check, is not taken for a wake up.
         const aliveMs = state.aliveMs;
-        if (aliveMs !== null && nowMs - aliveMs > gapMs()) state.awakeSince = nowMs;
+        // A wake up later than now is from before the PC clock was set back. The start grace of the outage counter would
+        // wait for that time, for up to as long as the clock went back, so it begins again now.
+        if ((aliveMs !== null && nowMs - aliveMs > gapMs()) || state.awakeSince > nowMs) state.awakeSince = nowMs;
         state.lastTickAt = now.toISOString();
         try {
             // a statement of an earlier round is still out: this check fails with what late() found by asking the
@@ -461,10 +464,11 @@ function createRunner(overrides = {}) {
             logOnce(state.lastError);
             throw error;
         } finally {
-            // a check that lasted longer than the pause of a wake up did not run all that time: the PC slept inside it
+            // A check that lasted longer than the pause of a wake up did not run all that time: the PC slept inside it.
+            // Its start then stays the last sign of life, so the next check sees the pause. It notes the wake up, and
+            // an outage does not go on through the sleep.
             const ended = d.now().getTime();
-            if (ended - nowMs > gapMs()) state.awakeSince = ended;
-            state.aliveMs = ended;
+            state.aliveMs = ended - nowMs > gapMs() ? nowMs : ended;
         }
     }
 
