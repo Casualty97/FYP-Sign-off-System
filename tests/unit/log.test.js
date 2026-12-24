@@ -155,9 +155,9 @@ test('every address that the form takes goes, and what stands around it stays', 
         ['["a@b.com","Zebraquokka@d.com"]', '["<email>","<email>"]'], ["'Zebraquokka@x'y.com'", "'<email>'"], ['Zebraquokka@x.y)z.com (kept)', '<email> (kept)'], ["to 'Zebraquokka'@'mail.org'", "to '<email>'"], ['/npm/Zebraquokka@10.0.0.5', '<email>'],
         [JSON.stringify({ email: 'Zebraquokka"Tan@example.org', n: 1 }), '{"email":"<email>","n":1}'], [`${'z'.repeat(300)}@example.org`, `${'z'.repeat(46)}<email>`]
     ]) assert.equal(withoutVisitor(line), clean);
-    const start = performance.now();
+    const start = performance.now(); // 200 KB of odd text take no minute
     for (const part of ['a@', '(".)', '%40.', `${'<(.'.repeat(84)}@${'.)>'.repeat(84)}`]) withoutVisitor(part.repeat(200 * 1024 / part.length));
-    assert.ok(performance.now() - start < 9000, '200 KB of odd text take no minute');
+    assert.ok(performance.now() - start < 9000);
 });
 
 test('the long line is cut after the name is out of it, not before', () => {

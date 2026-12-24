@@ -47,7 +47,6 @@ const OBJECT_TEXT = /^(?:"(?:\\.|[^"\\])*"(?=[:,\]}])|'(?:\\.|[^'\\])*'(?=[:,\]}
 const isPackage = (before, behind) => /(?:node_modules|npm)[\\/]+$/.test(before)
     || (/(?:\/npm|@[\w.-]+)\/[\w.-]+$/.test(before) && /^\d+\.\d+\.\d+(?!\.?\d)/.test(behind));
 const isAccount = (before, behind) => /\buser '[^']*'$/i.test(before) && behind.startsWith("'");
-
 // How far the address goes on behind its @. opened: the signs of PAIRS that stand in front of it. more: another @ follows
 function domainOf(behind, opened, more) {
     const own = []; // the brackets of the address itself that are still open

@@ -23,9 +23,8 @@ test('entries of the same second stand in the order they were written, and a del
     assert.deepEqual(order('desc'), [9, 8, 7, 6, 5]);
     assert.deepEqual(order('asc'), [5, 6, 7, 8, 9]);
 
-    const said = (action, target_type, target_id) => { context.log = { action, target_type, target_id }; return vm.runInContext('auditSentence(log).text', context); };
-    assert.equal(said('DELETE_FEEDBACK', 'feedback:1 photo not deleted (EBUSY)', 7), 'deleted feedback #7, 1 photo not deleted (EBUSY)');
-    assert.equal(said('DELETE_FEEDBACK', 'feedback', 7), 'deleted feedback #7');
+    const said = (target_type) => { context.log = { action: 'DELETE_FEEDBACK', target_type, target_id: 7 }; return vm.runInContext('auditSentence(log).text', context); };
+    assert.deepEqual(['feedback:1 photo not deleted (EBUSY)', 'feedback'].map(said), ['deleted feedback #7, 1 photo not deleted (EBUSY)', 'deleted feedback #7']);
 });
 
 test('the line on the page about a photo that stays is not taken away after a few seconds, because it can hold a path', () => {
