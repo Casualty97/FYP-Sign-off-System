@@ -51,5 +51,46 @@ test('System Health says "All checks healthy" only when every shown check that i
     assert.deepEqual(health({ disk: 'ok', tablets: 'unknown' }).slice(0, 2), ['muted', 'No faults found, 1 check gave no result']);
     assert.deepEqual(health({ tablets: 'unknown' }).slice(0, 2), ['muted', 'No check has a result yet']);
     assert.deepEqual(health({ ollama: 'off' }).slice(0, 2), ['muted', 'Every check here is switched off']);
+    assert.deepEqual(health({ disk: 'ok', server: 'ok', ollama: 'off' }), ['ok', 'All checks healthy', '2 healthy, 1 switched off.']);
+    assert.equal(health({ disk: 'ok', tablets: 'unknown', email: 'unknown' })[1], 'No faults found, 2 checks gave no result');
+    assert.equal(health({ ollama: 'off', tablets: 'unknown' })[1], 'No check has a result yet');
+    assert.equal(health({}, { keys: ['disk', 'server'] })[1], 'No check has a result yet', 'an empty answer');
+    // a hidden card does not count, and a card that was switched on just now has no result yet
+    assert.equal(health({ disk: 'ok', tablets: 'unknown' }, { keys: ['disk'] })[1], 'All checks healthy');
+    assert.equal(health({ disk: 'ok' }, { keys: ['disk', 'server'] })[1], 'No faults found, 1 check gave no result');
+    // a fault or a warning comes first, as before
+    assert.deepEqual(health({ disk: 'down', tablets: 'unknown', server: 'ok' }), ['down', '1 check is down', '1 healthy, 1 down, 1 unknown. The ones to look at are listed first.']);
+    assert.deepEqual(health({ disk: 'warn', ollama: 'off' }).slice(0, 2), ['warn', '1 check needs attention']);
+    assert.equal(health({ tablets: 'unknown' }, { files: [{ text: 'A file is damaged.' }] })[1], '1 settings file needs a look');
+});
+
+test('results of System Health older than three rounds are told as old, also when the clock was set back', () => {
+    const time = new Date(NOW).toLocaleTimeString('en-SG', { hour12: false }), said = (state, now) => health({ disk: state }, { now });
+    assert.equal(said('ok', NOW + 90000)[0], 'ok');
+    for (const now of [NOW + 90001, NOW - 90001]) assert.deepEqual(said('ok', now), ['muted', `Last checked at ${time}`, `These results are from ${time}, no newer ones came since. All 1 checks on this page are healthy.`]);
+    const down = said('down', NOW + 90001);
+    assert.deepEqual(down.slice(0, 2), ['down', '1 check is down']);
+    assert.ok(down[2].startsWith(`These results are from ${time}`));
+    // the answer is stamped when it comes, and the 30 second timer looks at its age even while a request hangs
+    const page = read('health.js');
+    assert.match(page, /healthLast = \{ \.\.\.health, readAt: Date\.now\(\) \};/);
+    assert.match(/healthRefreshTimer = setInterval[\s\S]*?\}, 30000\)/.exec(page)[0], /renderHealthSummary\(\);/);
+});
+
+test('the Dashboard widgets say what was checked, not that all is well', async () => {
+    const draw = async (type, answers) => {
+        const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, escapeHtmlSafe: String, uiIcon: () => '', incidentAgoText: () => '',
+            fetch: async (url) => ({ ok: true, status: 200, json: async () => ({ success: true, ...answers(url) }) }) });
+        vm.runInContext(`${read('dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, page);
+        await page.widgets.load(page.widgets.needsOf({ type, size: 'S' }));
+        return page.widgets.html({ type, size: 'S' }, { w: 200, h: 200 }, type).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    };
+    const checks = (blocks) => draw('health', (url) => (url.includes('layout') ? { options: [], hidden: [] } : { history: { from: 0, slotMs: 1800000, slots: 48, checks: blocks } }));
+    const day = (end) => 'o'.repeat(48 - end.length) + end;
+    assert.match(await checks({ disk: day('o'), server: day('o-') }), /2 of 2 checks passing(?!,)/);
+    assert.match(await checks({ disk: day('o'), tablets: day('u'), email: day('----') }), /1 of 1 checks passing, 2 gave no result/);
+    assert.match(await checks({ disk: day('----') }), /No check gave a result lately\./);
+    assert.match(await draw('incidents', () => ({ incidents: [] })), /0 open incidents/);
+    assert.match(await draw('status', () => ({ kiosk_running: true, message: 'Database is working' })), /Both are working/);
 });
 // <Jun Kai end>
