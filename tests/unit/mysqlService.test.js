@@ -224,6 +224,36 @@ test('what a later lookup may change about a proven service', () => {
     for (const later of [none, unknown, SERVICE]) assert.equal(mysqlService.next(found(MYSQL84), later), later, 'nothing was proven before');
 });
 
+test('a proven service loses its proof when the database answers while another program holds its port, and only then', async () => {
+    const HOUR = 60 * 60 * 1000;
+    const hand = [...PROGRAMS, { ProcessId: 50, ParentProcessId: 40, Started: T0 }]; // a mysqld.exe that no service started
+    const stopped = { ...KIOSK, ProcessId: 0 };
+    let clock = T0;
+    const check = async (stdout, stillAnswers = good) => {
+        mysqlService.refresh(stillAnswers, { now: () => clock, live: true, exec: (script, done) => done(null, stdout), platform: 'win32', db: HERE });
+        await new Promise((r) => setImmediate(r));
+        clock += HOUR;
+        return mysqlService.current(HERE);
+    };
+    const later = async (stdout, stillAnswers) => { reset(); assert.deepEqual(await check(out([MYSQL84, KIOSK], [on(901)])), SERVICE); return check(stdout, stillAnswers); };
+    const both = found(MYSQL84, KIOSK);
+    assert.deepEqual(await later(out([MYSQL84, stopped], [on(50)], hand)), both, 'the service is stopped and a mysqld.exe started by hand answers');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(4444)])), both, 'the service runs, another program than mysqld.exe holds the port');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(50)], hand)), both, 'the service runs, another mysqld.exe holds the port');
+    // and it can be proven again
+    assert.deepEqual(await check(out([MYSQL84, KIOSK], [on(901)])), SERVICE);
+    // nothing of this rules the service out
+    assert.deepEqual(await later(out([MYSQL84, stopped], [on(50)], hand), bad), SERVICE, 'the database did not answer after the lookup');
+    assert.deepEqual(await later(out([MYSQL84, stopped], [])), SERVICE, 'nothing listens, so the lists are of a moment of a restart');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(50, '::'), on(901, '127.0.0.1')], hand)), SERVICE, 'two programs on the port, one of them the service\'s');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(50, '192.168.1.20')], hand)), SERVICE, 'an address the kiosk does not use');
+    const noTimes = PROGRAMS.map((p) => ({ ...p, Started: null }));
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(901)], noTimes)), SERVICE, 'its own second mysqld.exe, with no start times to prove it');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(900)], [])), SERVICE, 'its own program, which the list of programs missed');
+    assert.deepEqual(await later(out([MYSQL84, KIOSK], [on(901)], PROGRAMS.map((p) => ({ ...p, ParentProcessId: null })))), SERVICE, 'a mysqld.exe whose parent is not known');
+    reset();
+});
+
 test('only the admin server looks for real', () => {
     for (const main of ['C:\\Kiosk\\app\\backend\\server.js', '/srv/kiosk/backend/server.js']) assert.equal(mysqlService.isServer(main), true, main);
     for (const main of ['C:\\Kiosk\\app\\startAll.js', 'C:\\Kiosk\\app\\tests\\unit\\mysqlService.test.js', '/srv/kiosk/xbackend/server.js', '/srv/kiosk/backend/server.js.bak', undefined]) {
