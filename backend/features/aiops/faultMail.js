@@ -440,8 +440,8 @@ function createFaultMail(overrides = {}) {
                 }
                 continue;
             }
-            const openSince = Math.max(ms(rec.found), ms(at));
-            if (rec.found && !rec.reminder && !row.acknowledged_at && nowMs - openSince >= REMIND_AFTER_MS && inHour(fault, nowMs) < EMAILS_AN_HOUR) {
+            const openSince = Math.max(ms(rec.found), ms(at)); // not a number, so no reminder, before the "Fault" email
+            if (!rec.reminder && !row.acknowledged_at && nowMs - openSince >= REMIND_AFTER_MS && inHour(fault, nowMs) < EMAILS_AN_HOUR) {
                 const lines = [
                     `${row.title}.`,
                     `This fault is still open ${minutesText(nowMs - ms(at))} after it was found.`,
@@ -556,9 +556,8 @@ function createFaultMail(overrides = {}) {
 
     // The database answered again (engine.js asks for this only after a query got an answer). As for the other faults, the
     // last email waits 10 minutes (an hour when it came back soon), so nobody reads "answering again" while it goes down
-    // again. While it waits, every other outage joins it, so there is one last email for all of them. When none waits, an
-    // outage that was over before its own first email was due gets none. An outage whose first email could not go out still
-    // gets its last one. With the emails switched off, only an outage that staff know about is kept.
+    // again. While it waits, every other outage joins it, so there is one last email for all of them. An outage whose first
+    // email could not go out still gets its last one. With the emails switched off, only one that staff know about does.
     function outageBack(record) {
         if (!record || !record.since) return;
         load();
@@ -570,7 +569,7 @@ function createFaultMail(overrides = {}) {
         const quietMs = Math.max(known && known.again ? CAME_BACK_QUIET_MS : FIXED_AFTER_MS, joins ? quietOf(waiting) : 0);
         const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: d.now().getTime() + quietMs, quietMs };
         if (joins) Object.assign(waiting, newest, { times: waiting.times + 1 });
-        else if (mailed || (on() && foundMayGo(DATABASE, record.lastFailedAt))) state.backs.push({ ...newest, first: record.since, times: 1 });
+        else if (mailed || on()) state.backs.push({ ...newest, first: record.since, times: 1 });
         save();
     }
 

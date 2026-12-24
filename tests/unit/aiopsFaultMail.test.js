@@ -399,6 +399,7 @@ test('"Fixed" goes out only when the newest check finds the fault gone; without 
         ['no check since the server started', {}, null, 0, ['Closed', none('check of the kiosk server')]],
         ['it is down again', {}, 'down', 0, ['Closed', `${kiosk} 9 Dec 2026, 11:16 am, got no answer, ${CANNOT_SAY}`]],
         ['the start screen loads', START_STEP, 'ok', 0, ['Fixed', `${step} 9 Dec 2026, 10:16 am, found this step working.`]],
+        ['a visitor path check that is 11 minutes old still counts', START_STEP, 'ok', 11, ['Fixed', `${step} 9 Dec 2026, 10:05 am, found this step working.`]],
         ['a visitor path check that is too old', START_STEP, 'ok', 12, ['Closed', none('visitor path check of this step')]],
         ['the start screen fails again', START_STEP, 'down', 0, ['Closed', `${step} 9 Dec 2026, 11:16 am, did not find this step working, ${CANNOT_SAY}`]],
         ['a step that shows a warning', START_STEP, 'warn', 0, ['Closed', `${step} 9 Dec 2026, 11:16 am, did not find this step working, ${CANNOT_SAY}`]],
@@ -475,6 +476,7 @@ test('a fault that comes back soon after its last email: "Fault" at once, and "F
     await s.resolve(id);
     await s.run(10);
     assert.deepEqual(s.words().slice(4), ['Fault', 'Fixed']);
+    assert.equal(s.saved().sentAt['services:down:kiosk'].length, 2, 'only the emails of the last hour are kept');
 });
 
 test('at most 3 emails an hour about one fault: the last email and the reminder wait, never the "Fault" email', async () => {
@@ -540,6 +542,34 @@ test('a fault that keeps coming back before its last email: one "Fault" email an
     await s.run(10);
     assert.equal(s.words()[3], 'Fixed');
     assert.match(s.last().text, /It closed and came back 4 times after the first email\. This email is about the last time\./);
+
+    // back for good at minute 10: the reminder at 40 says it, so no "Fault" email follows. Back again at minute 80, and
+    // the "Fault" email about that has a reminder of its own, but no second one
+    const t = await playing();
+    const other = await t.open();
+    await t.mail.sweep();
+    await t.run(5);
+    await t.resolve(other);
+    await t.run(5);
+    await t.reopen(other);
+    await t.run(65); // minute 75
+    assert.deepEqual(t.words(), ['Fault', 'Still open']);
+    await t.resolve(other);
+    await t.run(5);
+    await t.reopen(other);
+    await t.run(1);
+    assert.deepEqual(t.words(), ['Fault', 'Still open', 'Fault']);
+    await t.run(30);
+    assert.deepEqual(t.words(), ['Fault', 'Still open', 'Fault', 'Still open']);
+    await t.run(120);
+    assert.equal(t.world.sent.length, 4);
+    // the same with an incident that an admin acknowledged, so no reminder comes in between
+    await t.resolve(other);
+    await t.run(5);
+    await t.reopen(other);
+    await t.store.update(other, { acknowledged_at: iso(t.world.t) });
+    await t.run(130);
+    assert.deepEqual(t.words().slice(4), ['Fault']);
 });
 
 test('the fault comes back as a new incident before the last email of the old one: one last email speaks for both', async () => {
@@ -596,13 +626,29 @@ test('a new incident while the old one tells its closing: "Closed" names it, and
     await s.run(10);
     assert.deepEqual(s.words(), ['Fault', 'Closed']);
     assert.match(s.last().text, new RegExp(`The same fault is open again now, as incident ${second}\\.`));
+    s.world.ready = false;
+    await s.run(6);
+    s.world.ready = true;
     await s.run(1);
     assert.deepEqual(s.words(), ['Fault', 'Closed', 'Fault']);
+    assert.match(s.last().subject, / \(sent late\)$/, 'it was due right after the "Closed" email');
     await s.resolve(second);
     await s.run(59);
     assert.equal(s.world.sent.length, 3);
     await s.run(1);
     assert.equal(s.words()[3], 'Fixed');
+
+    // the new one is only a warning before its own email was due: the old one does not wait for it
+    const t = await playing();
+    const old = await t.open(START_STEP);
+    await t.mail.sweep();
+    await t.resolve(old);
+    const warning = await t.open(START_STEP);
+    await t.run(1);
+    await t.store.update(warning, { severity: 'warn' });
+    await t.run(9);
+    assert.deepEqual(t.words(), ['Fault', 'Closed']);
+    assert.match(t.last().text, new RegExp(`The same fault is open again now, as incident ${warning}\\.`));
 });
 
 test('Anomaly detection off: no "Fault" email and no reminder, because nobody looks whether the fault is still there', async () => {
@@ -697,12 +743,29 @@ test('damaged times in the state file are left out, and a file from before these
         await s.run(10);
         assert.deepEqual(s.words(), ['Fault', 'Fixed'], JSON.stringify(damaged));
     }
-    fs.writeFileSync(file, JSON.stringify({ ...s.saved(), ended: undefined, sentAt: undefined })); // sent at 0 and 10 minutes
-    s.mail.sweep = s.make().sweep;
+    for (const damaged of [{ ended: undefined, sentAt: undefined }, { ended: { [fault]: 'x' } }]) {
+        s.world.sent.length = 0;
+        fs.writeFileSync(file, JSON.stringify({ ...s.saved(), ...damaged })); // "Fault" 10 minutes ago, "Fixed" now
+        s.mail.sweep = s.make().sweep;
+        await s.reopen(id);
+        await s.run(49);
+        assert.deepEqual(s.words(), [], JSON.stringify(damaged));
+        await s.run(1);
+        assert.deepEqual(s.words(), ['Fault']);
+        await s.resolve(id);
+        await s.run(10);
+        assert.deepEqual(s.words(), ['Fault', 'Fixed']);
+    }
+    // a damaged list of the last hour: the last email still waits for its check
+    await s.run(60);
     await s.reopen(id);
-    await s.run(49);
-    assert.equal(s.world.sent.length, 2);
     await s.run(1);
-    assert.deepEqual(s.words(), ['Fault', 'Fixed', 'Fault']);
+    await s.resolve(id);
+    s.world.sent.length = 0;
+    fs.writeFileSync(file, JSON.stringify({ ...s.saved(), sentAt: { [fault]: ['x', s.world.t] } }));
+    s.mail.sweep = s.make().sweep;
+    s.world.check = 'down';
+    await s.run(20);
+    assert.deepEqual(s.words(), []);
 });
 // <Jun Kai end>

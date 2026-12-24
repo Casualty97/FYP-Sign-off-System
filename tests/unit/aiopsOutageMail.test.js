@@ -209,6 +209,8 @@ test('the last email is dropped after a day, and not one check sooner', async ()
             await k.run(2);
             assert.equal(k.backs().length, wanted, `${minutes} minutes after it was due`);
             assert.deepEqual(k.saved().backs, []);
+            await k.down(8); // the checks give MySQL 5 minutes after the jump
+            assert.equal(/said that the database was answering again/.test(k.w.sent[k.w.sent.length - 1].lines.join(' ')), wanted === 1, 'only an email that went out is named');
         });
     }
 });
