@@ -12,7 +12,7 @@ const { readWindow, KEEP_DAYS } = require('../aiops/serverReadings');
 const { forIncident: diagnose, coverOf } = require('./serverDiagnosis');
 const { forIncident: savedCopies, shownFor } = require('./incidentEvidence');
 const { createOneRead } = require('./oneRead');
-const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, RECORDS, ROUND_MS } = require('./guideRules');
+const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, RECORDS, ROUND_MS, JOB_ACTIONS } = require('./guideRules');
 
 const READ_WAIT_MS = 1500;
 // One place for each question that can be out at once: two for the rounds, then the archives, the audit rows and the PC
@@ -42,8 +42,10 @@ const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_ar
 // The exports, downloads, clean ups and deletes that the second check counts all write their row straight into the table.
 // None of them goes through core/audit.js, whose entries wait in files on this PC while the database does not answer. A
 // row that the database did not take is lost, and the clean up that runs by itself (archive/retention.js) writes none. So
-// an empty list only says that none is recorded
-const AUDIT_SQL = 'SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ? ORDER BY created_at LIMIT ?';
+// an empty list only says that none is recorded. Sign ins and other actions are not asked for: many of them would fill
+// the list and push out the one export that matters
+const AUDIT_SQL = `SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ?
+    AND (action IN (?) OR action LIKE 'DATA_EXPORT%') ORDER BY created_at LIMIT ?`;
 const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';
 
 // Why an incident gets no guide, or null. The guide is only for a real slow database incident, and its steps are kept
@@ -162,7 +164,10 @@ function createRecords(given) {
             return next < 0 ? rounds : rounds.slice(0, next);
         };
 
-        // 1. The time asked about. The table is only read when memory does not show the last normal check
+        // 1. The time asked about. The table is only read when memory does not show the last normal check, or begins after
+        // the earliest time asked about. The server started since then, and when the clock was set back at that start, only
+        // the older rounds show it: the rows from before it carry times that were never true. A clock that was behind and
+        // was set forward while no server ran leaves nothing that shows it
         const recorder = d.recorder();
         const askedOf = (rounds, unread) => timeAsked({
             runs: rounds, unread, openedAt: opening, since: incident.evidence && incident.evidence.since, closed,
@@ -172,7 +177,7 @@ function createRecords(given) {
         let runs = own(memory);
         let asked = askedOf(runs, false);
         let laterCut = false;
-        if (asked.lastNormal === null) {
+        if (asked.lastNormal === null || memory[0].at > asked.exportsFrom) {
             // The alarm compares with the day before, so the last normal check lies in it. The rounds since the opening are
             // asked for apart, or those of an incident that has been open for days would push that day out of the list. A
             // round dated later than now is read as well: it shows that the clock was set back
@@ -202,7 +207,7 @@ function createRecords(given) {
                 return { cut, rows, busy: before || runner.isBusy(), now: d.now() };
             },
             async exports() {
-                const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo], (row) => ({ at: timeOf(row.created_at), action: row.action }));
+                const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action }));
                 return { cut, rows, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
             },
             async servers() {

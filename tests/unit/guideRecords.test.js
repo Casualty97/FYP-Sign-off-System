@@ -464,6 +464,16 @@ test('a clock that was set back never leads to nothing found', async () => {
         const later = await kiosk({ rounds: SLOW, table: [...ahead, ...SLOW] }).ask();
         assert.deepEqual([later.asked.lastNormal, later.asked.reason], [null, 'not-recorded']);
     }
+    // the server started again at 1:59 pm, and until then the clock was 45 minutes ahead. Memory shows normal checks from
+    // before the slow ones, and an export of 1:50 pm stands in the table as 2:35 pm
+    const since = [...NORMAL.slice(-3), ...SLOW];
+    const started = { rounds: since, audit: [{ created_at: at(35), action: 'DATA_EXPORT_FEEDBACK_FULL' }] };
+    const says = async (more) => (await kiosk({ ...started, ...more }).ask()).checks.slice(0, 2).map((c) => [c.outcome, c.reason]);
+    assert.deepEqual(await says({ table: [round(at(38), 11), round(at(43), 11), ...since] }), Array(2).fill(['unknown', 'not-recorded']));
+    assert.deepEqual(await says({ table: [...NORMAL.slice(0, -3), ...since] }), Array(2).fill(['clear', null]), 'the same start with a right clock');
+    // the table is asked when memory begins after 1:39 pm, half an hour before the last normal check, and else not
+    const reads = async (from) => { const k = kiosk({ rounds: [...NORMAL.slice(from), ...SLOW] }); await k.ask(); return k.asked.includes('health_check_results'); };
+    assert.deepEqual([NORMAL[7].at, await reads(7), await reads(8)], [iso(at(-21)), false, true]);
     // it was closed by a clock that had been set back, and the event of the closing was not saved
     const closed = await kiosk({ rounds: [], table: [...NORMAL, ...SLOW] }).ask([], incident({ status: 'resolved', resolved_at: iso(at(-30)) }));
     assert.deepEqual([closed.asked.lastNormal, closed.asked.to, closed.serverOnly.runs.length], [at(9), at(21), 20]);
@@ -554,7 +564,11 @@ test('a question that hangs is not asked again while it is out, and its late row
 test('a list that was cut never says that nothing was found, and its count is only the least there were', async () => {
     const many = (n, row) => Array.from({ length: n }, (_, i) => row(i));
     const seen = async (more, key) => { const c = await kiosk(more).one(key); return [c.outcome, c.reason, c.cut]; };
-    const audit = (n, first) => ({ now: at(200), audit: many(n, (i) => ({ created_at: at(10) + i * 1000, action: i === 0 && first ? first : 'LOGIN_SUCCESS' })) });
+    const audit = (n, first, rest = 'DATA_EXPORT_UNLOCK_DENIED') => ({ now: at(200), audit: many(n, (i) => ({ created_at: at(10) + i * 1000, action: i === 0 && first ? first : rest })) });
+    // however many people sign in, an export after them is found and nothing is cut
+    const busy = audit(MOST + 1, 'DOWNLOAD_EXCEL', 'LOGIN_SUCCESS');
+    const found = await kiosk({ ...busy, audit: [...busy.audit, { created_at: at(190), action: 'DATA_EXPORT_FEEDBACK_FULL' }] }).one('exports');
+    assert.deepEqual([found.outcome, found.cut, found.count, found.jobs.map((j) => j.kind)], ['lead', undefined, 2, ['download-asked', 'export-started']]);
     assert.deepEqual(await seen(audit(MOST), 'exports'), ['clear', null, undefined], 'exactly as many as fit');
     assert.deepEqual(await seen(audit(MOST + 1), 'exports'), ['unknown', 'unreadable', undefined]);
     assert.deepEqual(await seen(audit(MOST + 1, 'DOWNLOAD_EXCEL'), 'exports'), ['lead', null, true], 'the oldest rows are kept, those nearest to the start');
