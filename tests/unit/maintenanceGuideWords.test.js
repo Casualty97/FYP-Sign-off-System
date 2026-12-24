@@ -110,8 +110,8 @@ const has = (text, ...parts) => parts.forEach((part) => assert.ok(text.includes(
 const hasNot = (text, ...parts) => parts.forEach((part) => assert.ok(!text.toLowerCase().includes(part.toLowerCase()), `"${part}" stands in: ${text}`));
 
 const count = (text, part) => text.split(part).length - 1;
-// what is drawn for one check: its tag, its sentence and its small lines
-const line = (check) => { const l = guide.checkLine(check, { every: EVERY }, VIEW); return [l.tag, l.text, ...l.small.filter(Boolean)].join(' '); };
+// what is drawn for one check: its tag, its sentence and its small lines. It is kept with the drawn pages too
+const line = (check) => { const l = guide.checkLine(check, { every: EVERY }, VIEW); shown.push([l.tag, l.text, ...l.small.filter(Boolean)].join(' ')); return shown[shown.length - 1]; };
 const FACTS = { start: at(11), end: at(43), readAt: at(31), at: at(46), from: at(31), to: at(46), closedAt: at(56), clearAfter: 10, retryAt: at(62), since: at(40), reason: 'test', n: 2, day: '12 December', around: at(14), first: 'no export' };
 // the codes of the routes and of the guide object that the rules do not list
 const CONTRACT = {
@@ -258,7 +258,8 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
     has(line(all), 'A lead, not proven An export was started at 06:12. Its end is not recorded. Whether that was before or after the slow answers began cannot be told.',
         'A download was asked for at 06:13. Whether it ran is not recorded.', 'A download was done at 06:16. Its start is not recorded.', 'A delete of archived records was done at 06:20. Its start is not recorded.',
         '6 are recorded for this time, and 4 of them are shown.');
-    hasNot(line(all), 'running', 'At least', 'only a part', 'DATA_EXPORT');
+    // a job whose row was written at its end has no place against the slow answers, and gets no sentence about one
+    hasNot(line(all), 'running', 'At least', 'only a part', 'DATA_EXPORT', guide.UNKNOWN, 'not recorded. That is');
     // a list that was cut is only a part of what there was
     has(line({ ...all, cut: true }), 'At least 6 are recorded for this time, and 4 of them are shown. There were more records of this time than were read, so this is only a part of them.');
     has(line(exported(jobs.slice(0, 2))), 'An export was started at 06:02. Its end is not recorded. That is before the slow answers began. A clean up was started at 06:05.');
@@ -279,8 +280,10 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
 });
 
 test('an archive run is worded by how its end is known and by where it lies against the slow answers', () => {
-    has(line(archive([run(at(-20), at(20))])), 'A lead, not proven An archive ran from 05:40 to 06:20. It was already running when the slow answers began.');
-    has(line(archive([run(at(-20), at(20), { restarted: null })])), 'An archive ran from 05:40 to 06:20 by its record. Nothing else confirms that end.');
+    has(line(archive([run(at(-20), at(20))])), 'A lead, not proven An archive ran from 05:40 to 06:20. It started before the last check that was not slow, and no end before the first slow check is recorded.');
+    // an end that only its record gives may be later than the real one, so it is never said to have run at that time
+    has(line(archive([run(at(-20), at(20), { restarted: null })])), 'An archive ran from 05:40 to 06:20 by its record. Nothing else confirms that end. It started before the last check that was not slow');
+    hasNot(line(archive([run(at(-20), at(20), { restarted: null })])), 'was running', 'was already');
     has(line(archive([run(at(10), at(12))])), 'By its record it ended before the first slow check, but not before the last check that was not slow. So it may still have run when the slow answers began.');
     // a start after the slow answers never clears it: an archive reads the database before its start is written
     const later = askedOf({ runs: [...HOUR, ...SLOW, round(at(19), 14)] });
@@ -291,7 +294,7 @@ test('an archive run is worded by how its end is known and by where it lies agai
     has(line(archive([run(at(25), at(28))], { asked: later })), 'after the first check that was not slow any more');
     // an end that is not sure is shown as that, and such a run is no lead
     has(line(archive([run(at(11), at(20), { restarted: true })])), 'Could not be established', 'An archive run started at 06:11. Its end is not known:');
-    hasNot(line(archive([run(at(11), at(20), { restarted: true })])), '06:20', 'not proven');
+    hasNot(line(archive([run(at(11), at(20), { restarted: true })])), '06:20', 'not proven', guide.UNKNOWN);
     has(line(archive([run(at(11), null, { live: false })])), 'Too early', 'An archive run started at 06:11 and has no end saved yet.');
     assert.deepEqual(rules.CODES.ended.filter((code) => !['known', 'record', 'not-known', 'not-saved', 'running'].includes(code)), []);
 });
@@ -348,12 +351,22 @@ test('two checks that cannot be compared give "Can\'t tell" with the reason and 
         hasNot(text, 'Better:', 'Worse:', 'The same:');
     }
     has(told(pairs.restarted[0]), 'the readings do not show that both checks came from the same run of the admin server, so they are not compared.');
+    // two checks that are not compared get no second sentence about a clock that nothing was read from
+    assert.equal(rules.compare(b, pairs.restarted[0], JUMP).clock, 'unknown');
+    hasNot(told(pairs.restarted[0]), "PC's clock");
     has(told(pairs['woke-up'][0]), 'the server PC has just woken up or the server has just started.', 'Check again in a few minutes.');
     // a regular health check is never called a check of the guide
     const regular = reading(31, 1240, { pid: null, steady: null });
     has(told(reading(46, 14), regular), "Can't tell: one of the two is a regular health check, which this guide did not take itself, so the two are not compared. The regular check at 06:31: 1,240 ms. The check at 06:46: 14 ms.");
     hasNot(told(reading(46, 14), regular), 'admin server, so they');
-    has(say(guideOf([opened(), startedWith(reading(59, 12, { pid: null, steady: null })), closing()], CLOSED)), 'The regular check at 06:59: 12 ms.');
+    // the reading of a closed incident, as the rules make it from a health round: no process, and saved as JSON
+    const round59 = JSON.parse(JSON.stringify(rules.readingOf({ check: { status: 'ok', latencyMs: 12 }, evidence: EVIDENCE, sensitivity: 3, runs: [...HOUR, ...SLOW], everySeconds: EVERY, maxAgeMs: MAX_AGE, at: at(59), started: STARTED })));
+    assert.deepEqual([round59.pid, round59.ms], [null, 12]);
+    const shut = guideOf([opened(), startedWith(round59), closing()], CLOSED);
+    assert.deepEqual(shut.next.leftOut.map((left) => left.reason), ['under-line', 'under-line']);
+    has(say(shut), 'The regular check at 06:59: 12 ms.');
+    hasNot(say(shut), 'The check at', 'does not show that it will last');
+    has(say(guideOf([opened(), startedWith({ ...round59, pid: undefined }), closing()], CLOSED)), 'The regular check at 06:59: 12 ms.');
     // a clock that was changed keeps the result and says so
     has(told(reading(46, 14, { steady: b.steady + 16 * MIN })), 'Better: under the alarm line', "The PC's clock was changed between the two checks. Both answer times are still right, but times of day are not put in order.");
     has(told(reading(46, 14), b, null), 'Better: under the alarm line', "Whether the PC's clock was changed between the two checks cannot be told, so times of day are not put in order.");
@@ -430,6 +443,7 @@ test('no button is offered while a press is out, no step can be saved, the datab
     assert.deepEqual(acts(failed({ readingAt: at(62) }, { now: undefined })), ['guide-checks'], 'without the time now nothing shows that the wait is over');
     assert.deepEqual(acts(html(guideOf([opened()], {}, { readingAt: at(62) }))), [], 'the first press of an open incident times the database too');
     assert.deepEqual(acts(html(guideOf([opened(), closing()], CLOSED, { readingAt: at(62) }))), ['guide-checks'], 'a closed incident is never timed');
+    hasNot(say(guideOf([opened(), closing()], CLOSED, { readingAt: at(62) })), 'The next one can start');
     // one press at a time: every button waits, and the pressed one says so
     const sent = html(g(), { sending: 'guide-recheck' });
     assert.equal(count(sent, ' disabled>'), 5);

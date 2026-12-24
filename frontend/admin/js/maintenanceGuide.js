@@ -49,7 +49,7 @@ const maintenanceGuide = (() => {
         },
         // where a run or a job lies against the slow answers. f.job: an export, a download or a clean up, which has one time only
         order: {
-            before: (f) => (f.job ? 'That is before the slow answers began.' : 'It was already running when the slow answers began.'),
+            before: (f) => (f.job ? 'That is before the slow answers began.' : 'It started before the last check that was not slow, and no end before the first slow check is recorded.'),
             unclear: (f) => (f.job ? 'Whether that was before or after the slow answers began' : 'Which came first') + ' cannot be told.',
             after: (f) => (f.job ? 'That is after the first slow check.'
                 : 'Its recorded start is after the first slow check. An archive already reads the database before that time is written, so this does not rule it out.'),
@@ -276,10 +276,11 @@ const maintenanceGuide = (() => {
         return { ...noResult, small: [...facts, c.waiting === true ? WORDS.note.waiting : '', later] };
     }
 
-    // one answer time with the time it was taken at. A check that the guide did not take itself is called a regular check
+    // One answer time with the time it was taken at. A reading without the process that took it is a regular health check,
+    // which the guide did not take itself
     function figure(r, view) {
         const got = r.failed === true ? 'no answer in time, or an error' : r.failed === false && num(r.ms) ? msText(r.ms) : 'no usable answer';
-        return (r.pid === null ? 'The regular check at ' : 'The check at ') + clockOf(view)(r.at) + ': ' + got + '.';
+        return (num(r.pid) ? 'The check at ' : 'The regular check at ') + clockOf(view)(r.at) + ': ' + got + '.';
     }
 
     // A reading with the one before it: the result when there is one, both figures, the alarm line and the usual answer.
@@ -290,7 +291,7 @@ const maintenanceGuide = (() => {
         let head = '';
         if (res) {
             const [was, is] = [say('band', res.before), say('band', res.after)];
-            const told = res.result === 'unknown' ? say('pair', res.reason, { regular: r.pid === null || Boolean(before && before.pid === null) })
+            const told = res.result === 'unknown' ? say('pair', res.reason, { regular: !num(r.pid) || Boolean(before && !num(before.pid)) })
                 : res.result === 'same' ? is + ' both times. ' + say('same', res.after) : is + ' at this check, ' + was + ' at the one before.';
             head = '<p><b>' + miEsc(say('result', res.result)) + ':</b> ' + miEsc(told) + '</p>';
         }
@@ -397,7 +398,7 @@ const maintenanceGuide = (() => {
 
         // the next step, one at a time
         const main = !own(WORDS.button, n.next);
-        if (n.next === 'start') html += p(say('next', 'start', { closed })) + row([button('guide-checks', 'Start the checks', true, !closed)]);
+        if (n.next === 'start') html += p(say('next', 'start', { closed })) + row([button('guide-checks', 'Start the checks', true, true)]);
         else if (own(WORDS.button, n.next)) {
             const facts = { around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, first: join(arr(n.askFirst).filter((key) => own(WORDS.first, key)).map((key) => WORDS.first[key])) };
             html += '<p><b>Next step:</b> ' + miEsc(say('next', n.next, facts, view)) + '</p>';
