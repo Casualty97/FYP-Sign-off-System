@@ -650,6 +650,7 @@ async function overview() {
 
 module.exports = {
     ACTIVE_STATUSES, httpError, formatSize, preview, criteriaFromSettings, startRun, ensureRecovered, isBusy: () => state.busy, progressFor,
-    getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, overview, readAutomationState, writeAutomationState
+    getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, overview, readAutomationState, writeAutomationState,
+    cleanUp, finishRun // for the unit tests
 };
 // <Jun Kai end>

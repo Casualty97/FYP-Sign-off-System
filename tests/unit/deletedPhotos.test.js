@@ -20,6 +20,7 @@ paths.DATA = path.join(folder, 'data');
 paths.dataFile = (name) => path.join(paths.DATA, name);
 const { photosOfDeleted, tryAgain } = require('../../backend/features/archive/photoDelete');
 const { cleanupExpiredData } = require('../../backend/features/archive/retention');
+const runner = require('../../backend/features/archive/visitorRunner');
 
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
 const upload = (stored) => path.join(paths.UPLOADS, stored);
@@ -176,5 +177,22 @@ test('more photos than one question or one round takes', async () => {
     db.add('feedback', { id: 900, photo_path: rows[129].photo_path });
     assert.deepEqual(await photosOfDeleted(rows).finish(query), { deleted: 129, left: 0, note: '' });
     assert.ok(isThere(rows[129].photo_path));
+});
+
+test('the visitor archive notes and tells a photo that stays, and its history never shows the name', async () => {
+    const sources = [{ table: 'feedback', id: 7, column: 'photo_path', path: RAW }, { table: 'lost_found_reports', id: 2, column: 'item_photo_path', path: 'lost-found/Mei_Lin_keys.png' }];
+    put('lost-found/Mei_Lin_keys.png');
+    makeStuck(RAW);
+    assert.match(await runner.cleanUp(sources, []), /^The records were deleted, but 1 photo could not be deleted yet \(E[A-Z]+\)\. The clean up tries again/);
+    assert.deepEqual([noted(), isThere('lost-found/Mei_Lin_keys.png')], [[RAW], false]);
+    makeFree(RAW);
+    assert.equal(await runner.cleanUp(sources, []), null);
+    assert.equal(isThere(RAW), false);
+
+    let saved;
+    db.before = (sql, params) => { if (/^UPDATE visitor_archives/.test(sql)) [saved] = params; return new Error('enough seen'); };
+    await runner.finishRun({ runId: 5, selection: { counts: {} } }, 'failed', `The archive could not be written: EIO: i/o error, read '${upload(RAW)}'`);
+    assert.equal(saved.status, 'failed');
+    assert.match(saved.error_message, /^The archive could not be written: EIO: i\/o error, read '.*photo-of-a-visitor'$/);
 });
 // <Jun Kai end>

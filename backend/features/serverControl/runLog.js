@@ -413,6 +413,6 @@ function reset() {
 
 module.exports = {
     STATE_FILE, BEAT_MS, GAP_MS, begin, beat, watchKiosk, reset, noteStop: stopNote.write, readState, classifyStop, describeStart, recoveryPlan, recover, recoveryPage, openUrl,
-    waitForKiosk, automationSetting, duration, stopDetail, ownRestart
+    waitForKiosk, automationSetting, duration, stopDetail, ownRestart, noteExits
 };
 // <Jun Kai end>
