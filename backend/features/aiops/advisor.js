@@ -280,9 +280,11 @@ function riseAdvice(advice, incident, subject) {
         const [low, high] = levelsText(before, after);
         summary = `${name} use went up ${shape === 'step' ? 'suddenly ' : ''}from about ${low} to ${high}${shape === 'jumps' ? ' in more than one jump' : ''} between ${span[0]} and ${span[1]}.`;
     }
+    // a rise that may still be a climb gets the cause of a climb as well
+    const either = !['step', 'jumps', 'level'].includes(shape);
     return disk
-        ? advice('free-disk-space', summary, [['A large file was copied or downloaded'], ['A backup, an export, an archive or an update wrote files']], 'What was written at that time shows what takes the space.')
-        : advice('close-heavy-apps', summary, [['A program was opened on the server PC, or has started a large task'], ['The kiosk had a large task of its own, for example an archive run or a data export']], 'Which program holds the memory shows where to look.');
+        ? advice('free-disk-space', summary, [['A large file was copied or downloaded'], ['A backup, an export, an archive or an update wrote files'], ...(either ? [['Visitor photos and records piling up']] : [])], 'What was written at that time shows what takes the space.')
+        : advice('close-heavy-apps', summary, [['A program was opened on the server PC, or has started a large task'], ['The kiosk had a large task of its own, for example an archive run or a data export'], ...(either ? [['A program slowly holding more memory']] : [])], 'Which program holds the memory shows where to look.');
 }
 function ruleAdvice(incident) {
     const detector = incident && incident.detector;

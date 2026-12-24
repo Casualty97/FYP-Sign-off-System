@@ -386,7 +386,7 @@ function riseText(metric, rise, { points, start, now, usual }) {
             facts: { baseline: round1(usual), ...(perHour > 0 ? { slopePerHour: perHour } : {}), hours: round1(hours), riseFrom: sgtStamp(rise.from.t, newest.t), riseTo: newestAt }
         };
     }
-    const until = Math.min(rise.to.t + gapOf(points), now);
+    const until = Math.max(rise.to.t, Math.min(rise.to.t + gapOf(points), now)); // now can lie before it when the clock was set back
     const facts = { before: round1(rise.from.v), after: round1(rise.to.v), riseFrom: sgtStamp(rise.from.t, until), riseTo: sgtStamp(until, 0) };
     const between = `between ${facts.riseFrom} and ${facts.riseTo}`;
     const averages = (part) => { const [a, b] = levelsText(part.from.v, part.to.v); return `from about ${a} (average from ${at(part.from)}) to about ${b} (average from ${at(part.to)})`; };

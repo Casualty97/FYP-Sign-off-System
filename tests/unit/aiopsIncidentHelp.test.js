@@ -181,6 +181,7 @@ test('one sudden rise of memory is called that, with the level before it and the
         assert.equal(one.help.action, 'close-heavy-apps', name);
         assert.equal(one.found.evidence.slopePerHour, undefined, `${name}: the page draws no "Rising" and no "Before the climb"`);
         assert.equal(one.found.evidence.baseline, undefined, name);
+        assert.doesNotMatch(adviceText(one.advice), /slowly/, name);
     }
 });
 
@@ -204,6 +205,7 @@ test('a rise of fewer than seven averages says from what to what and between whi
         assert.doesNotMatch(all, /restart/i, found.title);
         assert.equal(advice.summary, `${found.title.replace('Memory went up from', 'Memory use went up from about')}.`);
         assert.equal(help.action, 'close-heavy-apps');
+        assert.deepEqual(advice.causes.map((c) => /opened on the server PC|task of its own|slowly holding more/.test(c.cause)), [true, true, true], 'a cause for a jump and one for a climb');
         assert.doesNotMatch(texts(playbooks.helpFor(found, { action: 'none' })), IDLE, 'it may be the start of a climb');
     }
     assert.equal(memory([...flat(137, 50), 86, ...after(6, 86.2)]).found.evidence.shape, 'step', 'seven averages after the level before it');
@@ -362,10 +364,13 @@ test('a rise across a time without readings is not called sudden, because nobody
     const clean = drift('memory', slept([...flat(60, 50), 86, ...after(20, 86), 89, ...after(20, 89)], 81));
     assert.equal(clean.found.evidence.shape, 'step');
     assert.doesNotMatch(clean.found.explanation, /no readings/);
-    // two jumps of about the same size, and nobody measured the second one
-    const half = drift('memory', slept([...flat(60, 50), 66, ...after(20, 66), 81, ...after(20, 81)], 81));
+    // two jumps that make up most of the rise, and nobody measured the second one
+    const half = drift('memory', slept([...flat(40, 50), 62, ...after(19, 62), 73.5, ...ramp(40, 73.5, 86)], 60));
     assert.equal(half.found.evidence.shape, 'unsure');
     assert.match(half.found.explanation, /There are no readings for part of that time/);
+    // it names the time without readings, not the slow rise after it
+    const named = drift('memory', slept([...flat(60, 50), 80, ...ramp(30, 80, 88)], 60));
+    assert.match(named.found.title, /^Memory went up from 50 % to 80 % between/);
 });
 
 test('a rise that ended hours ago, and a level that is falling back, are not told as a climb that goes on', () => {
@@ -439,6 +444,8 @@ test('the words never say "now", and a title names the time of its newest averag
     const climb = series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE);
     const at = (points, minutes) => detectors.detectDrift({ series: points, metric: 'memory', now: NOW + minutes * MINUTE, sensitivity: 3 });
     // the average from 12:00 ends at 12:10, and two more averages end at 12:30
+    // the clock of the PC was set back: the two times stay in order
+    assert.match(at(series([...flat(143, 50), 86], 10 * MINUTE), -60).title, /between 11:50 and 12:00 on 17 Dec$/);
     assert.match(at(climb, 30).title, /^Memory creeping up: 84 %, about/);
     assert.equal(at(climb, 31).title, 'Memory crept up to 84 % by 12:00 on 17 Dec, about 2 % per hour');
     const back = series([...flat(100, 90), ...ramp(43, 92, 99), 85], 10 * MINUTE);
