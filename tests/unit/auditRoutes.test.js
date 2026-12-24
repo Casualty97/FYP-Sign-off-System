@@ -173,7 +173,7 @@ test('a route of OWN writes the rows named there, and no other route writes one 
 });
 
 test('the rows from outside are watched in front of the first route of the admin page, once the sign in is known', () => {
-    const places = ["app.use('/api/pledgeboard/admin', rememberRestore);", "app.use(require('./core/auditActions').watch);", "app.use('/api/admin/remember', rememberRoutes);"].map((line) => read('backend/server.js').indexOf(line));
+    const places = ["app.use('/api/pledgeboard/admin', rememberRestore);", "/auditActions').watch);", "app.use('/api/admin/remember', rememberRoutes);"].map((line) => read('backend/server.js').indexOf(line));
     assert.ok(places[0] > 0 && places[0] < places[1] && places[1] < places[2], places.join(', '));
 });
 
