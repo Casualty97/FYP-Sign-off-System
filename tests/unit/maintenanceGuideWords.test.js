@@ -88,7 +88,7 @@ const RESTART_STEP = 'If it stays slow for an hour, restart MySQL by hand at a q
 const newestAt = (events) => events.reduce((last, e) => Math.max(last, Date.parse(e.at)), at(31));
 function guideOf(events, row = {}, outer = {}, when = {}) {
     const incident = { ...INCIDENT, ...row }, closed = incident.status === 'resolved';
-    const now = when.now || newestAt(events), busy = when.busy || false;
+    const now = when.now || Math.max(newestAt(events), Date.parse(incident.last_seen_at)), busy = when.busy || false;
     const { start: opening, end: closedAt } = rules.openingOf(incident, events);
     const state = rules.stateOf(events, opening);
     return {
@@ -619,6 +619,12 @@ test('a press that was refused says so under the buttons, and one that was not s
             'Whether requests still wait for a database connection is not known yet: no whole reading from after the step before is saved so far.', 'A lead, not proven An archive ran from 06:11 to 06:20.');
     }
     has(say({ ...g, pressing: true }, { unsaved: { saved: 'not-sure', step: press } }), 'Another step for this incident is still being worked on or saved.');
+    // what the checks say about the archive stands beside it here too, or under the reading when the archive is not in this step
+    for (const [checks, place] of [[[archive([run(at(11), at(20))])], /<li data-v="lead">(?:(?!<\/li>).)*speaks against the lead\.<\/small><\/li>/], [[], /<p class="mt-soft">[^<]*speaks against the lead\.<\/p>/]]) {
+        const out = html(g, { unsaved: { saved: 'no', step: { ...press, checks, archive: { code: 'against', at: at(24) } } } });
+        assert.match(out, place);
+        assert.equal(count(out, 'speaks against the lead'), 1);
+    }
     // the copy goes once the saved steps hold a step with its time and its kind
     const later = guideOf([opened(), started(), rechecked(reading(46, 14))]);
     assert.deepEqual([later, g, null, { ...later, v: 2 }].map((had) => guide.isSaved(had, press)), [true, false, false, false]);

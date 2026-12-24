@@ -627,7 +627,8 @@ function summaryOf({ incident, events, busy, now, maxAgeMs }) {
         .map((key) => state.checks[key] || { key, outcome: 'unknown', reason: 'not-asked' });
     const newest = (part) => state.steps.map((step) => step[part]).filter(Boolean).pop() || null;
     const [last, lastSeen] = [newest('reading'), timeOf(incident.last_seen_at)];
-    const alarmAfter = last && lastSeen > last.at && !within(lastSeen - last.at, maxAgeMs) ? lastSeen : null;
+    // a time later than now was written before the clock of the PC was set back
+    const alarmAfter = last && lastSeen > last.at && !(lastSeen > timeOf(now) + ROUND_MS) && !within(lastSeen - last.at, maxAgeMs) ? lastSeen : null;
     const lasting = (part, settled) => { const said = newest(part); return alarmAfter !== null && said && settled.includes(said.code) ? null : said; };
     return {
         used: state.steps.length > 0, opening: start, closedAt: end, closing: closingOf(incident, endEvent),

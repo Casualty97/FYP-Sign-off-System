@@ -488,8 +488,10 @@ const maintenanceGuide = (() => {
         let html = '<div class="mt-next mt-walk" tabindex="-1" role="group" aria-label="Work through it"><h5>Work through it</h5>';
         const u = view.unsaved;
         if (u && u.step && u.saved !== 'yes' && !isSaved(guide, u.step)) {
+            // what it says about the archive stands beside the archive, as below
+            const about = u.step.archive && arr(u.step.checks).some((c) => c.key === 'archive' && c.outcome === 'lead') ? say('archive', u.step.archive.code, u.step.archive, view) : '';
             html += '<div class="mt-walk-unsaved"><p><b>' + miEsc(say('saved', u.saved)) + '</b> ' + miEsc(say('did', u.step.did) + ' at ' + t(u.step.at) + '.') + '</p>' +
-                readingHtml(u.step.reading, u.step.result, (lastRead(steps) || {}).reading, after(u.step, view), serversOf(u.step.checks), view) + listHtml(arr(u.step.checks), guide, view) + '</div>';
+                readingHtml(u.step.reading, u.step.result, (lastRead(steps) || {}).reading, after(about ? { ...u.step, archive: null } : u.step, view), serversOf(u.step.checks), view) + listHtml(arr(u.step.checks), guide, view, { archive: about }) + '</div>';
         }
 
         // first the state in one line

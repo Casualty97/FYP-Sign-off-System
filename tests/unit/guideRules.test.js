@@ -1132,7 +1132,7 @@ const INCIDENT = {
 };
 const CLOSED = { status: 'resolved', resolved_at: iso(at(56)), resolved_by: 'auto' };
 const timeline = (time, type, detail = {}) => ({ id: ++lastId, type, at: iso(time), detail });
-const summary = (events, row = {}, more = {}) => rules.summaryOf({ incident: { ...INCIDENT, ...row }, events, busy: false, now: newestAt(events), maxAgeMs: MAX_AGE, ...more });
+const summary = (events, row = {}, more = {}) => rules.summaryOf({ incident: { ...INCIDENT, ...row }, events, busy: false, now: Math.max(newestAt(events), Date.parse(row.last_seen_at) || 0), maxAgeMs: MAX_AGE, ...more });
 const keys = (checks) => checks.map((check) => check.key);
 const POOL = servers({ kiosk: lines(4200, (i) => (i === 15 ? { queued: { main: 3 } } : {})) });
 
@@ -1173,6 +1173,8 @@ test('what looked settled in the last reading is left out when the alarm was see
     const facts = (out) => [out.alarmAfter, out.archive, out.waits, out.last.ms];
     assert.deepEqual([facts(said(at(57), good)), facts(said(at(57, 1), good))], [[null, good.archive, good.waits, 13], [at(57, 1), null, null, 13]], 'up to 11 minutes later it may still be the old alarm');
     assert.equal(said(at(83), good, {}, { now: at(84) }).alarmAfter, at(83), 'the same while the incident is still open');
+    // the clock was set back since: an alarm that is later than now says nothing about the time after the check
+    assert.deepEqual([at(82, 45), at(82, 44)].map((now) => said(at(83), good, {}, { now }).alarmAfter), [at(83), null]);
     // only what the later alarm contradicts goes. What speaks against a lead stays
     const gone = (part) => rules.CODES[part].filter((code) => said(at(83), { [part]: { code } })[part] === null);
     assert.deepEqual([gone('archive'), gone('waits')], [['fits', 'fits-reading'], ['none-since', 'stopped']]);
