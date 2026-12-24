@@ -271,6 +271,7 @@ const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then
     res.status(500).json({ success: false, error: 'The database could not be updated for account emails. Run npm run db:migrate.' });
 });
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
+const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
 // <Jun Kai end>
 const bcrypt = require('bcrypt');
@@ -6389,6 +6390,21 @@ setTimeout(() => {
 }, 2 * 60 * 1000).unref();
 // <Jun Kai end>
 
+// <Jun Kai start>
+// A save of only some kiosk settings (the wall layout, a tree picture) writes all the others again too. While those are only
+// the built in ones, because the settings file cannot be used, it is refused. The Kiosk Settings page sends all its groups
+function onlySavedSettings(req, res, next) {
+  const { rest } = req.params; // what comes after /parameters/
+  const sent = rest ? {} : req.body || {};
+  const problem = String(rest) === 'tree-style-capture' ? null : parametersConfigStore.partProblem(sent); // that one saves a picture, no setting
+  if (problem) return res.status(409).json({ success: false, error: `Nothing was saved. ${problem}` });
+  next();
+}
+router.put(['/parameters', '/parameters/*rest'], auth.requireAdmin, onlySavedSettings);
+router.post('/parameters/*rest', auth.requireAdmin, onlySavedSettings);
+router.delete('/parameters/*rest', auth.requireAdmin, onlySavedSettings);
+// <Jun Kai end>
+
 // GET /api/admin/parameters
 // Load all system parameters
 router.get('/parameters', auth.requireAuth, (req, res) => {
@@ -6397,7 +6413,7 @@ router.get('/parameters', auth.requireAuth, (req, res) => {
     res.json({ 
         success: true, 
         parameters: config,
-        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why the page shows the built in settings, or null
+        ...parametersConfigStore.readNote() // <Jun Kai/> problem: why these may not be the saved settings, or null
     });
   } catch (error) {
     console.error('❌ Error reading parameters:', error);
@@ -7367,6 +7383,19 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     if (!need) return res.status(400).json({ success: false, error: `Unknown provider "${merged.provider}"` });
     const missing = need.filter((f) => !merged[merged.provider] || String(merged[merged.provider][f] ?? '').trim() === '');
     if (missing.length) return res.status(400).json({ success: false, error: `Missing ${merged.provider} settings: ${missing.join(', ')}` });
+    // <Jun Kai start> the mail server is asked first: only settings it accepts are saved and used
+    const typed = incoming.custom?.pass && incoming.custom.pass !== '********';
+    const sameHost = String(merged.custom?.host ?? '').trim().toLowerCase() === String(existing.custom?.host ?? '').trim().toLowerCase();
+    if (merged.provider === 'custom' && !typed && !sameHost && existing.custom?.pass) { // the saved password never goes to another server by itself
+      return res.status(400).json({ success: false, error: 'Not saved: the mail server is a different one now, so type its password again.' });
+    }
+    const refused = await emailService.checkMailAccount(merged);
+    if (refused) return res.status(400).json({ success: false, error: refused });
+    // the check can take 15 seconds: a change of the file in the meantime is not undone
+    if (![existing, merged].some((cfg) => isDeepStrictEqual(cfg, emailConfigStore.getEmailConfig()))) {
+      return res.status(409).json({ success: false, error: 'Not saved: the saved mail account changed in the meantime. Open this page again to see the new settings.' });
+    }
+    // <Jun Kai end>
     const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>
     // <Jun Kai/> who changed the mail account and when, never the account itself
     const logChange = () => logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req);
@@ -7381,7 +7410,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
       }
     }
     logChange(); // <Jun Kai/>
-    res.json({ success: true, message: 'Email config saved and reloaded.' });
+    res.json({ success: true, message: 'Saved. The mail server accepted the settings.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

@@ -961,6 +961,9 @@ What the code says:
   Detection settings. The fix code never reads the AI settings. Saving the AI settings writes the AI settings file,
   and in the incident settings it changes only the advisor's switch (`save` in
   `backend/features/aiSettings/store.js`). So switching AI on cannot change a fix mode.
+- When the AI settings file could not be saved while AI was switched off, a third file, `ai-settings-off.json` in the
+  same folder, keeps AI off. The first file can then still say `True`. The AI Settings page shows a yellow note while
+  that is so.
 - A change of a fix mode is written to Audit Logs with an action that starts with `AIOPS_FIX_MODE_`
   (`backend/features/aiops/routes.js`).
 

@@ -11,6 +11,23 @@ const BACKEND = path.join(ROOT, 'backend');
 const DATA = path.join(BACKEND, 'data'); // runtime copies the admin page rewrites; not in git
 const DEFAULTS = path.join(BACKEND, 'config', 'defaults'); // committed starting values
 
+// <Jun Kai start>
+// The files that every kiosk only gets when their page is opened for the first time
+const MADE_LATER = ['dashboard-layout.json', 'tablet-names.json'];
+// The files that both servers make as soon as they start, and that no install step makes
+const MADE_AT_START = ['parametersConfig.json', 'form-ui.json', 'pledge-topics.json'];
+// Said when a default took the place of a settings file on a kiosk that ran before: it was deleted, or an update brought a
+// new one. A kiosk is new until one of the files above was there an hour before this server started
+function tellCopied(name) {
+  const started = Date.now() - process.uptime() * 1000;
+  const wasThere = (other) => {
+    try { return fs.statSync(path.join(DATA, other)).birthtimeMs < started - 60 * 60 * 1000; } catch { return false; }
+  };
+  if (MADE_LATER.includes(name) || !MADE_AT_START.some(wasThere)) return;
+  console.warn(`⚠️ ${name} was not in the data folder of the kiosk, so the built in one was copied there. When the kiosk had this file before, its settings are lost: check them on the admin page and save them again, or put the file back from a backup.`);
+}
+// <Jun Kai end>
+
 /**
  * Path of a runtime JSON file in backend/data/. On first use the committed default from
  * backend/config/defaults/ is copied there, so a fresh clone starts with sane settings and
@@ -26,7 +43,7 @@ function dataFile(name) {
       // Both servers start at once and may seed the same file: the first copy wins, the other
       // sees EEXIST (or a transient EBUSY on Windows) and simply uses the file.
       for (let attempt = 0; attempt < 10; attempt++) {
-        try { fs.copyFileSync(seed, target, fs.constants.COPYFILE_EXCL); break; }
+        try { fs.copyFileSync(seed, target, fs.constants.COPYFILE_EXCL); tellCopied(name); break; }
         catch (error) {
           if (fs.existsSync(target) && error.code !== 'EBUSY') break;
           if (attempt === 9) throw error;

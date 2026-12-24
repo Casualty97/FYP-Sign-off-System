@@ -16,12 +16,13 @@ const INSTALLED = { name: 'RPXKioskMySQL', display: 'RP Xperience Centre Kiosk d
 const DEVELOPMENT = { name: 'MySQL84', display: 'MySQL84' };
 // the lookup took 5 to 11 s on a development PC; nobody waits for it, so a slow PC gets plenty of time
 const TIMEOUT_MS = 30 * 1000;
-// a proven service, or a PC with no MySQL service, is looked up again after an hour. Anything else after 4 minutes, just
-// under the 5 minutes between two rounds of the health checks
+// a proven service, or a PC with no MySQL service, is looked up again after an hour. Anything else, and a proven service
+// that the last lookup ruled out, after 4 minutes, just under the 5 minutes between two rounds of the health checks
 const KEEP_MS = 60 * 60 * 1000;
 const RETRY_MS = 4 * 60 * 1000;
 const UNKNOWN = { kind: 'unknown' };
-const state = { answer: UNKNOWN, at: 0 };
+// doubted: the last lookup that worked ruled the proven service out
+const state = { answer: UNKNOWN, at: 0, doubted: false };
 
 // Stop makes a failed query end with an error; without it PowerShell prints empty lists and the failure reads as "none"
 const scriptFor = (port) => "$ErrorActionPreference = 'Stop'; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }; "
@@ -74,8 +75,9 @@ function parse(stdout) {
 // The service whose mysqld.exe is the one program that listens for the kiosk's address and port, or null. On Windows a
 // service's mysqld.exe starts a second one that does the listening, so its parent counts too, when the parent is known
 // to have started first (a pid can be used again)
+const onPort = (listeners, addresses) => [...new Set(listeners.filter((l) => addresses.includes(l.LocalAddress)).map((l) => l.OwningProcess))];
 function listening({ services, listeners, programs }, addresses) {
-    const pids = [...new Set(listeners.filter((l) => addresses.includes(l.LocalAddress)).map((l) => l.OwningProcess))];
+    const pids = onPort(listeners, addresses);
     const program = pids.length === 1 ? programs.find((p) => p.ProcessId === pids[0]) : null;
     if (!program) return null;
     const parent = programs.find((p) => p.ProcessId === program.ParentProcessId);
@@ -84,27 +86,41 @@ function listening({ services, listeners, programs }, addresses) {
     return services.find((s) => s.pid > 0 && (s.pid === program.ProcessId || s.pid === starter)) || null;
 }
 
+// Whether the lists rule a service out: one program listens for the kiosk's address and port, and it is not that
+// service's own nor one it started. No listener, two, or one whose parent is not known does not say it
+function heldByOther({ services, listeners, programs }, addresses, name) {
+    const pids = onPort(listeners, addresses), service = services.find((s) => s.name === name);
+    if (pids.length !== 1 || !service) return false;
+    const program = programs.find((p) => p.ProcessId === pids[0]);
+    return !(service.pid > 0) || (pids[0] !== service.pid && (!program || (program.ParentProcessId > 0 && program.ParentProcessId !== service.pid)));
+}
+
 const runPowerShell = (script, done) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
     { windowsHide: true, timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 }, done);
 
 // One lookup, right after a good database check. stillAnswers asks the kiosk's database again when the lists are read; when
-// that fails, nothing is proven. exec, platform and db are for tests, so no test runs a real PowerShell
-async function lookup({ stillAnswers, exec = runPowerShell, platform = process.platform, db = target() } = {}) {
+// that fails, nothing is proven. before: the answer until now. ruledOut in the new answer: the name of its proven service,
+// when that one cannot be the kiosk's any more. exec, platform and db are for tests, so no test runs a real PowerShell
+async function lookup({ stillAnswers, before = UNKNOWN, exec = runPowerShell, platform = process.platform, db = target() } = {}) {
     if (!db?.addresses || platform !== 'win32') return UNKNOWN;
     try {
         const facts = parse(await new Promise((resolve, reject) => exec(scriptFor(db.port), (error, stdout) => (error ? reject(error) : resolve(stdout)))));
         const plain = ({ name, display }) => ({ name, display });
         const service = listening(facts, db.addresses);
-        if (service && await stillAnswers().then(() => true, () => false)) return { kind: 'service', ...plain(service) };
-        return facts.services.length > 0 ? { kind: 'found', services: facts.services.map(plain) } : { kind: 'none' };
+        const wrong = !service && before.kind === 'service' && heldByOther(facts, db.addresses, before.name);
+        const answers = (service || wrong) && await stillAnswers().then(() => true, () => false);
+        if (service && answers) return { kind: 'service', ...plain(service) };
+        return facts.services.length > 0 ? { kind: 'found', services: facts.services.map(plain), ...(wrong && answers ? { ruledOut: before.name } : {}) } : { kind: 'none' };
     } catch {
         return UNKNOWN;
     }
 }
 
-// A proven service stays until another one is proven, or until the services were read and none has its name any more.
-// Its display name follows the newest list
-function next(before, answer) {
+// A proven service stays until another one is proven, until the services were read and none has its name any more, or until
+// the database answered while another program held its port in two lookups in a row: the lists of one lookup are read one
+// after another, so a restart of the service in between looks the same. Its display name follows the newest list
+function next(before, answer, doubted = false) {
+    if (doubted && before.kind === 'service' && answer.ruledOut === before.name) return { kind: 'found', services: answer.services };
     if (before.kind !== 'service') return answer;
     if (answer.kind === 'unknown') return before;
     const same = (answer.services || []).find((s) => s.name === before.name);
@@ -120,11 +136,15 @@ function refresh(stillAnswers = null, { now = Date.now, live = isServer(), exec,
     if (!stillAnswers) { state.at = 0; return; }
     const at = now(), age = at - state.at;
     // a clock that was set back gives a negative age, which counts as due
-    const due = age < 0 || age >= (['service', 'none'].includes(state.answer.kind) ? KEEP_MS : RETRY_MS);
+    const due = age < 0 || age >= (['service', 'none'].includes(state.answer.kind) && !state.doubted ? KEEP_MS : RETRY_MS);
     if (!live || !due) return;
     state.at = at;
     // a newer lookup or a failed check in between has changed state.at, and then this answer is too old to keep
-    lookup({ stillAnswers, exec, platform, db }).then((answer) => { if (state.at === at) state.answer = next(state.answer, answer); });
+    lookup({ stillAnswers, before: state.answer, exec, platform, db }).then((answer) => {
+        if (state.at !== at) return;
+        state.answer = next(state.answer, answer, state.doubted);
+        if (answer.kind !== 'unknown') state.doubted = Boolean(answer.ruledOut);
+    });
 }
 
 function current(db = target()) {

@@ -565,7 +565,8 @@ const dashboardWidgets = (function () {
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one
-        // (a false alarm, a detector that was switched off), so its row says closed and has a plain dot
+        // (a false alarm, a detector that was switched off), so its row says closed and has a plain dot. The closing time of a
+        // database outage whose end nobody saw (closing.endKnown false) is its last failed check
         incidents: {
             icon: 'activity', tone: 'graphite', page: 'incidents', needs: (it) => (it.size === 'S' ? ['incidents'] : ['incidents', 'incidentsClosed']),
             render: (it, box) => {
@@ -577,7 +578,8 @@ const dashboardWidgets = (function () {
                 if (it.size === 'S') return lead;
                 const closed = got('incidentsClosed').status === 'ok' ? (got('incidentsClosed').value || []).filter(Boolean)[0] : null;
                 const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'acknowledged by ' + i.acknowledged_by : 'opened ' + ago(i.opened_at)), '', '', incidentTag(i)));
-                if (closed) rows.push(item('soft', plainText(closed.title) || 'Incident', (closed.verdict === 'false-alarm' ? 'False alarm, closed ' : 'Closed ') + ago(closed.resolved_at), '', '', incidentTag(closed)));
+                const ended = closed && closed.closing && closed.closing.endKnown === false ? 'last failed check' : 'closed';
+                if (closed) rows.push(item('soft', plainText(closed.title) || 'Incident', (closed.verdict === 'false-alarm' ? 'False alarm, ' + ended : ended[0].toUpperCase() + ended.slice(1)) + ' ' + ago(closed.resolved_at), '', '', incidentTag(closed)));
                 const list = rows.length ? '<div class="wg-list">' + rows.slice(0, rowsThatFit(box, 49, -2)).join('') + '</div>' : say('No incidents yet.');
                 return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + list + '</div></div>';
             }

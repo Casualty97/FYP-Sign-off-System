@@ -42,6 +42,7 @@ const AUTO = [1, 'fix', { fix: 'start-kiosk', by: 'automatic', automatic: true, 
 const JANE = [1, 'fix', { ...AUTO[2], by: 'jane', automatic: false }];
 const STARTED = [2, 'fix-done', { fix: 'start-kiosk', ok: true, message: 'Server started successfully' }];
 const RUNNING = [2, 'fix-done', { ...STARTED[2], message: 'Server is already running' }];
+const JOINED = [2, 'fix-done', { ...STARTED[2], joined: true }];
 const PASSED = [3, 'fix-verified', { fix: 'start-kiosk', ok: true, action: true, service: true, wall: true, rounds: [1, 2, 3], wanted: 3 }];
 const FAILED = [3, 'fix-verified', { ...PASSED[2], ok: false, service: false, wall: false }];
 const QUIET = [20, 'resolved', { auto: true }];
@@ -50,6 +51,7 @@ const GOOD = ', and the checks right after it found the kiosk server working. ';
 const TEST = { fingerprint: 'test:services:down:kiosk' };
 const OFF = 'The alarm was last on at 9:10 am. At 9:20 am it was off, so the incident closed by itself.';
 const CAUSE = ' The app cannot say what ended the fault.';
+const WHO = 'Who started the fix is not recorded.';
 const LOST = 'The incident closed at 9:20 am. Why it closed is not recorded.';
 const UNKNOWN = ', but no clear result is recorded, so it is not known whether it helped. ';
 const CHECKED = 'the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.';
@@ -57,8 +59,8 @@ const CHECKED = 'the kiosk server answers and serves the wall page and its data 
 for (const [name, events, more, title, sentence, inFile = [], short = ['Closed', '0 incidents closed after an automatic fix or restart', '', 'itself', 'done']] of [
     ['of an older version, without attempt ids and without a check after the fix', [AUTO, STARTED, QUIET], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am${UNKNOWN}${OFF}${CAUSE}`,
         ['No approval needed: the fix ran by itself Fix ran: Start the kiosk server, ran by itself (no clear result is recorded)', '9:02 am The start answered: Server started successfully 9:20 am The alarm was off, so the incident closed 4 How it ended'], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
-    ['whose details cannot be read', [[1, 'fix', {}], [2, 'fix-done', {}], [3, 'fix-verified', {}], [20, 'resolved', {}]], {}, 'Closed after 20 min', `A fix ran at 9:01 am${UNKNOWN}${LOST}`,
-        ['Who started the fix is not recorded Fix ran: The fix (no clear result is recorded)', '9:01 am A fix ran 9:02 am The start answered, but its result cannot be read 9:03 am The checks after the fix ran, but their result cannot be read 9:20 am The incident closed 4 How it ended'], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
+    ['whose details cannot be read', [[1, 'fix', {}], [2, 'fix-done', {}], [3, 'fix-verified', {}], [20, 'resolved', {}]], {}, 'Closed after 20 min', `A fix ran at 9:01 am${UNKNOWN}${WHO} ${LOST}`,
+        ['Who started the fix is not recorded Fix ran: The fix (no clear result is recorded)', '9:01 am A fix ran. Who started the fix is not recorded 9:02 am The start answered, but its result cannot be read 9:03 am The checks after the fix ran, but their result cannot be read 9:20 am The incident closed 4 How it ended'], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
     ['with only its row left, and a clock that was set back', [], { closed: -5 }, 'Closed', LOST.replace('9:20', '8:55'), ['No fix was approved No fix ran', 'Nothing is written down for this incident.'], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
     ['whose closing was never written down, after a fix that passed', [AUTO, STARTED, PASSED, [21, 'email', { kind: 'fixed', count: 2 }]], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am, and the checks right after it found the kiosk server working. ${LOST}`,
         ['(its checks passed, level 3 of 5)', '9:21 am Emailed how it ended to 2 admins'], ['Closed', '0 incidents closed after an automatic fix or restart', 'green', 'person', '']],
@@ -88,6 +90,10 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
             `What the checks found ${CHECKED[0].toUpperCase()}${CHECKED.slice(1)}`], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
     ['after an approval that found the kiosk server running, and the checks after that failed', [JANE, RUNNING, FAILED, QUIET], {}, 'Closed after 20 min', `jane approved the fix at 9:01 am, but the kiosk server was already running, so nothing was started. ${OFF}${CAUSE}`,
         ['Approved by jane Nothing was started, because the kiosk server was already running', '9:01 am jane approved: start the kiosk server (it was already running, nothing was started) 9:02 am The start answered: Server is already running 9:03 am The checks after that failed: the kiosk server did not answer every time 9:20 am'], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
+    ['after a run with the event of its beginning lost, that found the kiosk server running', [RUNNING, PASSED, QUIET], {}, 'Closed after 20 min', `A fix was asked for at 9:02 am, but the kiosk server was already running, so nothing was started. ${WHO} ${OFF}${CAUSE}`,
+        ['Who started the fix is not recorded Nothing was started, because the kiosk server was already running'], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
+    ['of a fix that got the answer of a start that something else had begun', [AUTO, JOINED, PASSED, QUIET].map(([minute, ...event]) => [minute < 20 ? minute + 7 : minute, ...event]), {}, 'Closed after 20 min',
+        `The kiosk ran the fix by itself at 9:08 am, but the kiosk server was already being started, so this fix started nothing itself. ${OFF}${CAUSE}`, [], ['Closed', '0 incidents closed after an automatic fix or restart', '', 'person', '']],
     // the fix is only told as what ended the fault when the times fit, by the rule of the fault emails (quietEnd in fixRuns.js)
     ['of a fix that passed 9 minutes before the alarm was last on', [AUTO, STARTED, PASSED, QUIET], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am${GOOD}${OFF}${CAUSE}`, [], ['Closed', '0 incidents closed after an automatic fix or restart', 'green', 'person', '']],
     ['of a fix that passed, closed 13 minutes after its alarm was last on, the longest that still counts', [...ran(5), [19, 'resolved', { auto: true }]], { closed: 19, last_seen_at: at(6) }, 'Closed after a fix, open for 19 min',
@@ -108,7 +114,7 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
         // the proof of a fix is only told next to the ending it belongs to, and the badge only for a fix that ran
         const proved = sentence.includes('found the kiosk server working');
         assert.equal(said.file.includes('Proof from the checks after the fix'), proved);
-        const badge = [['The kiosk ran the fix by itself', sentence.includes('nothing was started') ? 'By itself, nothing started ' : 'Fix ran by itself '], ['jane approved the fix', 'Approved by jane '], ['A fix ran', 'Fix ran ']].find(([start]) => sentence.startsWith(start)) || ['', ''];
+        const badge = [['The kiosk ran the fix by itself', /nothing was started|started nothing itself/.test(sentence) ? 'By itself, nothing started ' : 'Fix ran by itself '], ['jane approved the fix', 'Approved by jane '], ['A fix ran', 'Fix ran '], ['A fix was asked for', 'Nothing started ']].find(([start]) => sentence.startsWith(start)) || ['', ''];
         assert.equal(said.fix, title === 'False alarm' ? 'Marked as a false alarm by omar at 9:25 am.' : `${badge[1]}${title}. ${sentence}${proved ? ' Checked after the fix: ' + CHECKED : ''}`);
     });
 }
@@ -122,18 +128,29 @@ for (const [name, events, more, fix, band, inFile, dot] of [
     ['failed to start', [JANE, [2, 'fix-done', { ok: false, message: 'Failed to start server' }]], {}, 'Approved by jane The start is recorded as failed. Start the kiosk server ran at 9:02 am. Failed to start server.', [`Start the kiosk server: the start is recorded as failed.${NEEDS}`, ''],
         'Fix recorded as failed: Start the kiosk server, approved by jane', 'red'],
     ['started, but its checks failed', [JANE, STARTED, FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.', [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], ['(its checks failed)', '9:02 am The start answered: Server started successfully 9:03 am The checks after the fix failed: the kiosk server did not answer every time 4 How it ended'], 'red'],
-    ['has an answer that reads as failed, and checks that failed too', [JANE, [2, 'fix-done', { ok: false }], FAILED], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server did not answer every time.',
-        [`Start the kiosk server started. The kiosk server did not answer every time.${NEEDS}`, ''], '(its checks failed)', 'red'],
+    ['has an answer that reads as failed, and checks that failed too', [JANE, [2, 'fix-done', { ok: false }], FAILED], {}, 'Approved by jane The checks after it failed. It is not recorded whether the fix started anything. The kiosk server did not answer every time.',
+        [`The checks after Start the kiosk server failed. The kiosk server did not answer every time.${NEEDS}`, ''], '(its checks failed)', 'red'],
     ['started, but its wall page does not load', [JANE, STARTED, [3, 'fix-verified', { ...FAILED[2], service: true }]], {}, 'Approved by jane Fix ran, but the checks after it failed. Start the kiosk server ran at 9:02 am. The kiosk server answers, but the wall page or its data does not load from it.',
         [`Start the kiosk server started. The kiosk server answers, but the wall page or its data does not load from it.${NEEDS}`, ''], ['(its checks failed)', 'The checks after the fix failed: the kiosk server answers, but the wall page or its data does not load from it 4 How it ended'], 'red'],
     ['passed its checks', [JANE, STARTED, PASSED], {}, `Approved by jane Fix worked. Start the kiosk server ran at 9:02 am. Checked after it: ${CHECKED} The incident closes once the next health checks see it too, usually within 15 minutes.`, [`Start the kiosk server worked: ${CHECKED}`, 'Checks passed'], '(its checks passed, level 3 of 5)', 'green'],
-    ['passed its checks, but its answer was lost', [AUTO, PASSED], {}, 'Fix ran by itself Fix worked. Start the kiosk server ran at 9:01 am.', [`Start the kiosk server worked: ${CHECKED}`, 'Checks passed'], '(its checks passed, level 3 of 5)', 'green'],
+    ['passed its checks, but its answer was lost', [AUTO, PASSED], {}, `Fix ran by itself The checks after it passed. It is not recorded whether the fix started anything. Checked after it: ${CHECKED}`, ['The checks after Start the kiosk server passed. It is not recorded whether the fix started anything.', 'Checks passed'], '(its checks passed, level 3 of 5)', ''],
+    ['passed its checks, but its start was written down as failed', [JANE, [2, 'fix-done', { ok: false, message: 'connect ECONNRESET' }], PASSED], {}, 'Approved by jane The checks after it passed. It is not recorded whether the fix started anything.', ['The checks after Start the kiosk server passed. It is not recorded whether the fix started anything.', 'Checks passed'], '(its checks passed, level 3 of 5)', ''],
+    ['lost the answer of its start, and the wall page did not load after it', [AUTO, [3, 'fix-verified', { ...FAILED[2], service: true }]], {}, 'Fix ran by itself The checks after it failed. It is not recorded whether the fix started anything. The kiosk server answers, but the wall page or its data does not load from it.', [`The checks after Start the kiosk server failed. The kiosk server answers, but the wall page or its data does not load from it.${NEEDS}`, ''], '(its checks failed)', 'red'],
+    ['found the kiosk server running, and nothing checked it after that', [JANE, RUNNING], {}, 'Approved by jane Nothing was started: the kiosk server was already running. The incident closes once', ['The kiosk server was already running, so nothing was started. The next checks show whether the kiosk server works.', ''], 'Nothing was started, because the kiosk server was already running', ''],
+    ['got the answer of a start that something else had begun', [AUTO, JOINED, PASSED], {}, `By itself, nothing started This fix started nothing itself: the kiosk server was already being started. Checked after it: ${CHECKED}`, [`The kiosk server was already being started: ${CHECKED}`, 'Checks passed'],
+        ['No approval needed: the fix was due by itself This fix started nothing itself, because the kiosk server was already being started', 'Due by itself: start the kiosk server (it was already being started, this fix started nothing itself) 9:02 am The start answered'], ''],
+    ['got that answer, and the checks after that failed', [AUTO, JOINED, FAILED], {}, 'By itself, nothing started This fix started nothing itself, and the checks after that failed. The kiosk server was already being started at 9:02 am.', [`The kiosk server was already being started, so this fix started nothing itself. The kiosk server did not answer every time.${NEEDS}`, ''], 'This fix started nothing itself', ''],
+    ['shared a start that failed', [AUTO, [2, 'fix-done', { ok: false, message: 'Failed to start server', joined: true }]], {}, 'Fix ran by itself The start is recorded as failed. Start the kiosk server ran at 9:02 am. Failed to start server.', [`Start the kiosk server: the start is recorded as failed.${NEEDS}`, ''], 'Fix recorded as failed', 'red'],
+    ['found it running, with the event of its beginning lost', [RUNNING, PASSED], {}, 'Nothing started Nothing was started: the kiosk server was already running.', [`The kiosk server was already running: ${CHECKED}`, 'Checks passed'],
+        ['Who started the fix is not recorded Nothing was started, because', '9:02 am The start answered: Server is already running. Who started the fix is not recorded 9:03 am The checks after that passed'], ''],
+    ['found it running, with a damaged event of its beginning', [[1, 'fix', {}], RUNNING], {}, 'Nothing started Nothing was started: the kiosk server was already running.', ['The kiosk server was already running, so nothing was started. The next checks show whether the kiosk server works.', ''],
+        ['Who started the fix is not recorded Nothing was started, because', '9:01 am A fix was asked for (it was already running, nothing was started). Who started the fix is not recorded 9:02 am'], ''],
     ['has a check nobody can read', [JANE, STARTED, [3, 'fix-verified', {}]], {}, 'Approved by jane Fix ran. Start the kiosk server finished at 9:02 am. The incident closes once the next checks see it working', ['Start the kiosk server finished. The next checks show whether it worked.', 'Fixing'], '(no clear result is recorded)', ''],
     ['found the kiosk server running', [JANE, RUNNING, PASSED], {}, `Approved by jane Nothing was started: the kiosk server was already running. Checked after it: ${CHECKED}`, [`The kiosk server was already running: ${CHECKED}`, 'Checks passed'], 'Nothing was started, because the kiosk server was already running', ''],
-    ['found it running and is still checking', [JANE, RUNNING], { checking: true }, 'Approved by jane The kiosk server was already running, so nothing was started. Checking that the kiosk server answers', [/^The kiosk server was already running, so nothing was started\. Checking that/, 'Fixing'], 'Nothing was started', ''],
+    ['found it running and is still checking', [JANE, RUNNING], { checking: true }, 'Approved by jane The kiosk server was already running, so nothing was started. Checking that the kiosk server answers', [/^The kiosk server was already running, so nothing was started\. Checking that/, 'Checking'], 'Nothing was started', ''],
     ['found it running, but its checks failed', [JANE, RUNNING, FAILED], {}, 'Approved by jane Nothing was started, and the checks after that failed. The kiosk server was already running at 9:02 am. The kiosk server did not answer every time.',
         [`The kiosk server was already running, so nothing was started. The kiosk server did not answer every time.${NEEDS}`, ''], 'Nothing was started', ''],
-    ['is a dry run with a lost answer', [[1, 'fix', { ...AUTO[2], dryRun: true }]], {}, 'Dry run Dry run: nothing was started.', WAITS, ['No fix was approved Dry run: nothing was started', '9:01 am Ran by itself: start the kiosk server (dry run, nothing was started) 4 How it ended'], ''],
+    ['is a dry run with a lost answer', [[1, 'fix', { ...AUTO[2], dryRun: true }]], {}, 'Dry run Dry run: nothing was started.', WAITS, ['No fix was approved Dry run: nothing was started', '9:01 am Due by itself: start the kiosk server (dry run, nothing was started) 4 How it ended'], ''],
     ['is a test with a lost answer', [[1, 'fix', { ...JANE[2], test: true }]], TEST, 'Approved by jane Test: nothing was started.', [undefined, undefined], 'Approved by jane Test: nothing was started', ''],
     ['ran, and the incident is still open long after it', [JANE, STARTED, FAILED], { now: 40 }, 'Start the kiosk server is ready. Fixes need approval, so it waits for you. The incident is still open after the run at 9:02 am.', WAITS, 'Start the kiosk server waits for approval', 'red'],
     ['ran before the incident came back', [JANE, STARTED, PASSED, QUIET, [30, 'reopened', {}]], { now: 32 }, 'Start the kiosk server is ready. Fixes need approval, so it waits for you. Approve and start', WAITS, 'No fix was approved since it came back Start the kiosk server waits for approval', 'green']
@@ -144,13 +161,14 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.equal(said.fix.slice(0, fix.length), fix);
         assert.equal(said.stale, said.fix);
         assert.ok(said.fix.startsWith(said.early.replace(/ (Try again|Approve and start)$/, '')), said.early);
-        assert.equal(said.box, /failed|no clear result/.test(fix) ? 'bad' : /is running|Checking that|is ready/.test(fix) ? '' : 'done');
+        assert.equal(said.box, /failed|no clear result/.test(fix) ? 'bad' : /is running|Checking that|is ready|othing was started: the|started nothing itself|It is not recorded/.test(fix) ? '' : 'done');
         assert.equal(said.band[1], band[1]);
         if (band[0] instanceof RegExp) assert.match(said.band[0], band[0]);
         else assert.equal(said.band[0], band[0]);
         for (const words of [].concat(inFile)) assert.ok(said.file.includes(words), said.file);
         assert.equal(said.dot, dot);
         assert.equal(said.title, 'Still open');
+        if (events.length === 1 && !events[0][2].dryRun && !more.fingerprint) assert.equal(said.ran, false, 'a fix that is still being started did not run yet, so the filter Fixes leaves it out');
         if (!/is running|Checking that|is ready/.test(fix)) { // reads the same when Offer fixes is switched off after it, only the band then has no fix to offer after a dry run
             const off = await shown(events, { now: 5, closed: null, conf: { offerFixes: false }, ...more });
             assert.deepEqual([off.fix.slice(0, fix.length), /Failed to start/.test(off.fix), /^Dry run/.test(fix) ? said.band : off.band, off.box, off.dot], [fix, /Failed to start/.test(fix), said.band, said.box, dot]);
@@ -158,6 +176,14 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.doesNotMatch(Object.values(said).join(' '), /did not help|did not work|did not bring|still does not answer/);
     });
 }
+
+test('a dry run says that the fix still waits, and the minutes until an incident closes follow the settings, also before its story is read', async () => {
+    const dry = [[1, 'fix', { ...AUTO[2], dryRun: true }]], text = 'Dry run Dry run: nothing was started. This PC only writes down what it would run by itself.';
+    assert.equal((await shown(dry, { now: 5, closed: null })).fix, text + ' Fixes need approval, so it waits for you. Approve and start');
+    assert.equal((await shown(dry, { now: 5, closed: null, conf: { offerFixes: false } })).fix, text);
+    const said = await shown([JANE, STARTED, PASSED], { now: 5, closed: null, conf: { clearAfterMinutes: 20 } });
+    for (const words of [said.fix, said.early]) assert.ok(words.includes('usually within 25 minutes.'), words);
+});
 
 test('a fix that ran and may run by itself: the incident is still open, and what ran is not called useless', async () => {
     const before = process.env.KIOSK_AUTOMATION, conf = (mode) => ({ fixes: { 'start-kiosk': mode }, fixDelayMinutes: 30 });
@@ -187,15 +213,140 @@ test('a database outage that came back is timed from then, and one whose end nob
     for (const text of [again.title, again.file, again.feed, again.tip, again.band]) assert.ok(text.includes('orking again 4 min after it went down again'), text);
     // down from 9:03, the last check that failed at 10:02, then the PC was off: the database answered again hours later
     const off = db(), dark = await onPage(off.store, await off.outage(3, 62, false), 800);
-    assert.deepEqual([dark.title, dark.sentence], ['Closed, end time not known', 'The last check that failed was at 10:02 am. The database answered again later, and when is not known. No fix was run.']);
-    assert.ok(dark.file.includes('10:02 am The last check that failed. When the database answered again is not known 4 How it ended'), dark.file);
+    assert.deepEqual([dark.title, dark.sentence], ['Closed, end time not known', 'The last failed check on record was at 10:02 am. The database answered again later, and when is not known. No fix was run.']);
+    assert.ok(dark.file.includes('10:02 am The last failed check on record. When the database answered again is not known 4 How it ended'), dark.file);
     assert.ok(dark.panel.includes('Last failed check at 10:02 am.'), dark.panel);
     for (const text of [dark.file, dark.feed, dark.tip, dark.band]) assert.match(text, /losed, end time not known\./);
     assert.doesNotMatch([dark.file, dark.feed, dark.tip, dark.band, dark.panel].join(' '), /Working again|59 min|so the incident closed|Closed at/);
     assert.ok((await shown([QUIET], { evidence: { endKnown: false } })).panel.includes('Closed at 9:20 am.'), 'another closing of such an incident has a known time');
     // only the outage whose end nobody saw is told that way
     assert.equal(await outage(63, 70, false), id);
-    assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last check that failed.'));
+    assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last failed check on record.'));
+});
+
+test('the number of an open incident is told as the worst one so far, because a lower reading after it is not kept', async () => {
+    const said = async (metric, name, values, detector, more) => {
+        const store = memoryStore();
+        let minute = 0;
+        const detect = () => ({ anomalies: [{ fingerprint: `${detector}:high:${metric}`, detector, kind: 'high', subject: metric, severity: 'warn', title: `${name} high`, explanation: '', evidence: { metric, value: values[minute], unit: '%', ...more } }], detectors: {} });
+        const engine = createEngine({ store, detect, now: () => new Date(Date.parse(at(minute))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10 }) });
+        for (; minute < values.length; minute++) await engine.tick();
+        const [row] = await store.list({});
+        return [row.evidence.value, (await onPage(store, row.id, values.length)).panel];
+    };
+    for (const [metric, name, detector, more, words] of [
+        ['memory', 'Memory', 'spike', { baseline: 40 }, 'Flagged: worst memory so far 86 %, usually 40 %'],
+        ['cpu', 'CPU', 'timeOfDay', { baseline: 12 }, 'Flagged: worst CPU so far 86 %, usually at this hour 12 %'],
+        ['disk', 'Disk', 'drift', { slopePerHour: 2 }, 'Flagged: worst disk so far 86 %, rose 2 % an hour']
+    ]) {
+        const [kept, panel] = await said(metric, name, [80, 86, 51], detector, more); // 51 % is the newest reading
+        assert.equal(kept, 86);
+        assert.ok(panel.includes(words), panel);
+    }
+    const closed = await shown([QUIET], { fingerprint: 'spike:high:memory', detector: 'spike', kind: 'high', subject: 'memory', title: 'Memory high', evidence: { metric: 'memory', value: 86, unit: '%', baseline: 40 } });
+    assert.ok(closed.panel.includes('Flagged: memory 86 %, usually 40 %'), closed.panel);
+});
+
+test('a database outage with a pause of the checks in the middle never says that the database answered in that pause', async () => {
+    // one failed check a minute from 9:03, the PC asleep from 9:12 to 9:20, and the database back at 9:35: two parts are saved then
+    const outage = (written, since, until, endKnown = true) => ({ written, record: { since: Date.parse(at(since)), until: Date.parse(at(until)), lastFailedAt: Date.parse(at(until - (endKnown ? 1 : 0))), failures: 9, endKnown } });
+    const saved = async (parts, store = memoryStore()) => {
+        let clock = 0, id = null;
+        const engine = createEngine({ store, now: () => new Date(Date.parse(at(clock))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10 }) });
+        for (const { written, record } of parts) { clock = written; id = await engine.recordOutage(record); }
+        return [await onPage(store, id, 60), (await store.events(id)).map((e) => e.detail)];
+    };
+    const PAUSE = 'The first failed check was at 9:03 am. After 9:12 am the checks paused, and at 9:20 am the database still did not answer. ';
+    const [said] = await saved([outage(35, 3, 12, false), outage(35, 20, 35)]);
+    assert.deepEqual([said.title, said.sentence], ['Working again at 9:35 am', PAUSE + 'It answered again at 9:35 am, so the incident closed by itself. No fix was run.']);
+    assert.ok(said.file.includes('9:12 am The last failed check on record. The checks paused after it 9:20 am The checks went on, and the database still did not answer 9:35 am The database answered again, so the incident closed 4 How it ended'), said.file);
+    assert.ok(said.panel.includes('Flagged: database did not answer at 9:03 am, and answered again at 9:35 am'), said.panel);
+    for (const text of [said.file, said.feed, said.tip, said.band]) assert.ok(text.includes('orking again at 9:35 am.'), text);
+    assert.doesNotMatch([said.file, said.feed, said.tip, said.band, said.panel].join(' '), /went down again|came back|15 min|did not answer for/);
+    assert.ok(said.feed.startsWith('Database down until 09:35'), said.feed);
+    // the second part went on after it was saved, and comes again with a later end
+    const [longer] = await saved([outage(35, 3, 12, false), outage(35, 20, 35), outage(50, 20, 50)]);
+    assert.deepEqual([longer.title, longer.sentence], ['Working again at 9:50 am', PAUSE + 'It answered again at 9:50 am, so the incident closed by itself. No fix was run.']);
+    // the end after a second pause was not seen either
+    const [twice] = await saved([outage(60, 3, 12, false), outage(60, 20, 30, false), outage(60, 38, 45, false)]);
+    assert.deepEqual([twice.title, twice.sentence], ['Closed, end time not known', 'The first failed check was at 9:03 am. The checks paused 2 times after that, and each time they went on the database still did not answer. The last failed check on record was at 9:45 am. The database answered again later, and when is not known. No fix was run.']);
+    // an outage after that, which no pause belongs to
+    const [third] = await saved([outage(35, 3, 12, false), outage(35, 20, 35), outage(60, 50, 60)]);
+    assert.deepEqual([third.title, third.sentence], ['Working again 10 min after it went down again', 'The database answered again, so the incident closed by itself. No fix was run.']);
+    // the first check that failed again came when the database had answered (the first part was saved then), or it is the last failed check itself: no pause is told
+    for (const parts of [[outage(20, 3, 12, false), outage(35, 20, 35)], [outage(35, 3, 12, false), outage(35, 12, 35)]]) assert.doesNotMatch((await saved(parts))[0].sentence, /paused|still did not answer/);
+    // the PC woke up at 9:20 and the database answered then, so the outage from 9:25 is another one
+    const [other] = await saved([outage(20, 3, 12, false), outage(40, 25, 40)]);
+    assert.deepEqual([other.title, other.sentence], ['Working again 15 min after it went down again', 'The database answered again, so the incident closed by itself. No fix was run.']);
+    assert.ok(other.panel.includes('Flagged: database did not answer for 15 min, until 9:40 am'), other.panel);
+    assert.ok(other.file.includes('9:12 am The last failed check on record. When the database answered again is not known 9:25 am Found it again 9:40 am The database answered'), other.file);
+    // the database went away while the first part was written at 9:20: its row was saved then, and its history when it came back
+    const store = memoryStore(), add = store.addEvent;
+    store.addEvent = async () => { throw new Error('Connection lost'); };
+    await assert.rejects(saved([outage(20, 3, 12, false)], store), /Connection lost/);
+    store.addEvent = add;
+    assert.equal((await saved([outage(40, 3, 12, false), outage(40, 25, 40)], store))[0].title, 'Working again 15 min after it went down again');
+    // saved before the marks were written
+    const old = memoryStore(), write = old.addEvent;
+    old.addEvent = (id, type, { endKnown, answeredBy, stillDown, ...detail }, when) => write(id, type, detail, when);
+    assert.equal((await saved([outage(35, 3, 12, false), outage(35, 20, 35)], old))[0].title, 'Working again 15 min after it went down again');
+});
+
+test('no place calls the last failed check of a database outage its end, also when its closing is not recorded', async () => {
+    const OUTAGE = { fingerprint: 'services:down:database', subject: 'database', title: 'Database down (last failed check 10:02)', opened_at: at(3), last_seen_at: at(62), closed: 62, now: 700, evidence: { since: at(3), until: at(62), runs: 60, endKnown: false } };
+    const CLOSED = [62, 'resolved', { auto: true, reason: 'database-back', endKnown: false }];
+    for (const events of [[[3, 'opened', { past: true }], CLOSED], [[3, 'opened', { past: true }]]]) {
+        const said = await shown(events, OUTAGE);
+        assert.deepEqual([said.title, said.last, said.stop], ['Closed, end time not known', 'when it ended is not known', '5 minutes after the last failed check. ']);
+        assert.ok(said.panel.includes('Last failed check at 10:02 am.') && said.panel.includes('Flagged: database did not answer, 60 failed checks in a row, the last at 10:02 am'), said.panel);
+        assert.ok(said.part.includes('Last fault: Database down (last failed check 10:02), last failed check 10:02 am, when it ended is not known.'), said.part);
+        assert.doesNotMatch(Object.values(said).join(' '), /Closed (at|after)|incident closed|59 min|not recorded/);
+    }
+    // an admin or a quiet alarm closed it, so the closing time is a real one
+    const jane = await shown([[62, 'resolved', { by: 'jane' }]], { ...OUTAGE, resolved_by: 'jane' });
+    assert.deepEqual([jane.last, jane.stop], ['closed by jane', '5 minutes after the incident closed. ']);
+    // the playback of an earlier closing of this incident, which the row says nothing about
+    const page = await shown([CLOSED], { ...OUTAGE, resolved_at: at(63) });
+    assert.equal(page.stop, '5 minutes after the last failed check. ');
+    assert.equal(page.stops, '5 minutes after the closing time on record. '.repeat(2));
+    const kiosk = await shown([QUIET], {});
+    assert.equal(kiosk.stops, '5 minutes after the incident closed. 5 minutes after the closing time on record. ', 'only an outage of the database can close at its last failed check');
+    const once = await shown([CLOSED], { ...OUTAGE, evidence: { ...OUTAGE.evidence, runs: 1 } });
+    assert.ok(once.panel.includes('Flagged: database did not answer, one failed check at 10:02 am'), once.panel);
+    const play = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenance.js'), 'utf8');
+    assert.ok(play.includes("stop === 'after' ? miStopAfter(p.pin)") && !play.includes('minutes after the incident closed'), 'the playback asks for these words');
+});
+
+test('what visitors prove after an outage whose end nobody saw is only that the database answered by then', async () => {
+    const impact = require('../../backend/features/maintenance/impact');
+    // down from 9:03, the last failed check at 10:02, then the PC was off. rows: [came in, saved], a walk: [passed, its save test, its database step]
+    const file = async (rows, walks, now = 600, endKnown = false) => {
+        const store = memoryStore(), engine = createEngine({ store, now: () => new Date(Date.parse(at(540))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30 }) });
+        const id = await engine.recordOutage({ since: Date.parse(at(3)), until: Date.parse(at(62)), lastFailedAt: Date.parse(at(62)), failures: 60, endKnown });
+        const data = { walks: walks.map(([t, tested, db = 'ok']) => ({ t: Date.parse(at(t)), state: 'ok', steps: [{ key: 'kiosk', state: 'ok' }, { key: 'db', state: db }, ...(tested === null ? [] : [{ key: 'save', state: 'ok', testedAt: at(tested) }])] })), snaps: [], health: [], incidents: [], journeysCut: null,
+            journeys: rows.map(([t, saved]) => ({ t: Date.parse(at(t)), outcome: 'saved', feedback_id: 1, server: 'main', email_state: 'sent', committed_at: saved ? at(saved) : null })) };
+        const receipt = await impact.forIncident(await store.get(id), { load: async () => data, oldest: async () => START - 5 * 86400000, events: store.events, tracing: () => true, snapEvery: () => 300000, now: Date.parse(at(now)), timing: null });
+        const clock = Date.now;
+        Date.now = () => Date.parse(at(now));
+        try {
+            const card = await routes.card(store, id);
+            const said = incidentPage(Date.now()).show((await routes.list(store))[0], { ...card, file: { to: card.started, impact: receipt, changes: [], reading: null } }).file;
+            return said.slice(said.indexOf('Proof from visitors'), said.indexOf(' 5 What visitors met'));
+        } finally { Date.now = clock; }
+    };
+    assert.equal(await file([[99, 100]], []), 'Proof from visitors A visitor sign off was saved at 10:40 am, so the database answered again by then. No passed visitor path check is recorded in the hour after the last failed check (10:02 am).');
+    assert.equal(await file([[99, null]], [[105, 40]]), 'Proof from visitors A visitor sign off that came in at 10:39 am was saved, so the database answered again. The visitor path check passed at 10:45 am, so the database answered again by then.');
+    for (const tested of [null, 40]) assert.equal(await file([], [[105, tested, 'unknown']]), await file([], []), 'a check that did not reach the database proves nothing, also with a save test from before the last failed check');
+    assert.ok((await file([], [[105, 104, 'unknown']])).includes('passed at 10:45 am'), 'its own save test reached the database');
+    assert.equal(await file([], []), 'Proof from visitors No saved visitor sign off is recorded in the hour after the last failed check (10:02 am). No passed visitor path check is recorded in the hour after the last failed check (10:02 am). When the database answered again is not known.');
+    assert.equal(await file([], [], 82), 'Proof from visitors No saved visitor sign off is recorded in the 20 min after the last failed check (10:02 am) so far. No passed visitor path check is recorded in the 20 min after the last failed check (10:02 am) so far. When the database answered again is not known.');
+    // the same incident came back at 11:10 and its alarm went quiet, so its closing at 11:30 is a real end although the row still tells about the old one
+    const row = { id: 1, detector: 'services', kind: 'down', subject: 'database', status: 'resolved', resolved_by: 'auto', opened_at: at(3), last_seen_at: at(140), resolved_at: at(150), evidence: { endKnown: false } };
+    const events = [[1, 3, 'opened', {}], [2, 62, 'resolved', { auto: true, reason: 'database-back' }], [3, 130, 'reopened', {}], [4, 150, 'resolved', { auto: true }], [5, 151, 'email', {}]].map(([id, minute, type, detail]) => ({ id, at: at(minute), type, detail }));
+    const known = async (told) => (await impact.forIncident(row, { load: async () => ({ walks: [], snaps: [], health: [], incidents: [], journeysCut: null, journeys: [] }), oldest: async () => START - 5 * 86400000, events: async () => told, tracing: () => true, snapEvery: () => 300000, now: Date.parse(at(600)), timing: null })).after.endKnown;
+    assert.deepEqual([await known(events), await known([...events].reverse()), await known([])], [undefined, undefined, false]);
+    // an end that a check saw keeps its words
+    assert.match(await file([[99, 100]], [], 600, true), /^Proof from visitors The first visitor sign off was saved 37 min after it ended \(10:39 am\), and the thank you email was sent\./);
 });
 
 test('the list with every incident is not headed "by itself", because it also has the ones a person closed', async () => {

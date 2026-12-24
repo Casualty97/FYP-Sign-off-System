@@ -16,6 +16,8 @@ const none = (sql, params, done) => done(new Error('no database in this test'));
 const db = { get: none, all: none, run: none };
 require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: { get: (...q) => db.get(...q), all: (...q) => db.all(...q), run: (...q) => db.run(...q), sidePool: () => ({ query: none }) } };
 
+// how long this process ran before guide.js was loaded, which works out the start of the process once
+const UP_AT_LOAD_MS = process.uptime() * 1000;
 const { createGuide, REFUSALS, MAX_BYTES, MAX_STEPS, MAX_INCIDENT_STEPS, MAX_READS, READ_WAIT_MS, SAVE_WAIT_MS } = require('../../backend/features/maintenance/guide');
 const { memoryStore } = require('../../backend/features/aiops/incidents');
 const healthRecorder = require('../../backend/features/aiops/healthRecorder');
@@ -49,8 +51,9 @@ const checked = (ms) => (ms === null
 //           'hang' never answers, a number is after how many ms it answers, a function gives the answer, and a list is
 //           used up one by one
 //   calls:  how often each was asked, and the checks each record read was for. order: the same as one list
+//   saves:  what was handed to the store for each step. readers: what the guide is made of, for a guide without one
 async function world({ one, events = [], given, ...more } = {}) {
-    const w = { k: kiosk(more), store: memoryStore(), ms: 1240, how: {}, calls: { get: 0, events: 0, save: 0, check: 0, records: [] }, order: [], skew: 0, mysql: { kind: 'unknown' }, learned: {} };
+    const w = { k: kiosk(more), store: memoryStore(), ms: 1240, how: {}, calls: { get: 0, events: 0, save: 0, check: 0, records: [] }, saves: [], order: [], skew: 0, mysql: { kind: 'unknown' }, learned: {} };
     w.add = async (fields, extra = []) => {
         const id = await w.store.insert(incident({ evidence: EVIDENCE, ...fields }));
         for (const [type, time, detail = null] of [['opened', OPENED], ...extra]) await w.store.addEvent(id, type, detail, iso(time));
@@ -66,17 +69,18 @@ async function world({ one, events = [], given, ...more } = {}) {
         if (typeof how === 'function') return Promise.resolve().then(how);
         return typeof how === 'number' ? new Promise((resolve) => { setTimeout(resolve, how); }).then(answer) : Promise.resolve().then(answer);
     };
-    w.make = (other) => createGuide({
+    w.readers = () => ({
         now: () => w.k.now, steady: () => 1000 + w.k.now - at(0) + w.skew, pid: ADMIN, started: STARTED,
         store: () => ({
             get: (id) => acted('get', () => w.store.get(id)), events: (id) => acted('events', () => w.store.events(id)),
-            addEvent: (...step) => acted('save', () => w.store.addEvent(...step))
+            addEvent: (...step) => { w.saves.push(step); return acted('save', () => w.store.addEvent(...step)); }
         }),
         check: () => acted('check', () => { w.k.now += w.ms === null ? 5000 : w.ms; return checked(w.ms); }),
         records: (incidentRow, eventRows, keys) => { w.calls.records.push(keys); w.order.push('records'); return w.k.ask(keys, incidentRow, eventRows); },
         busy: () => w.k.busy(), recorder: () => ({ runs: () => w.k.rounds, maxAgeMs: () => 11 * MIN }),
-        settings: () => SETTINGS, learned: () => w.learned, mysql: () => w.mysql, ...given, ...other
+        settings: () => SETTINGS, learned: () => w.learned, mysql: () => w.mysql, ...given
     });
+    w.make = (other) => createGuide({ ...w.readers(), ...other });
     w.guide = w.make();
     w.press = (route, body, id = w.id) => w.guide.press(route, id, { opening: OPENED, ...body });
     w.steps = async (id = w.id) => (await w.store.events(id)).filter((e) => e.type === 'guide');
@@ -87,6 +91,17 @@ async function world({ one, events = [], given, ...more } = {}) {
 function clock(t, w) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     return async (ms) => { w.k.now += ms; t.mock.timers.tick(ms); for (let i = 0; i < 5; i++) await turn(); };
+}
+// Lets the clock run in steps of 10 ms until the press has its answer, and gives that answer. The readers that work on
+// real files are waited for first, so the time that passes is only that of the statements and of the time limits
+async function answerOf(pass, w, press) {
+    let out = null;
+    press.then((answer) => { out = answer; });
+    for (let n = 0; !out && n < 3000; n++) {
+        for (let i = 0; i < 3; i++) { await turn(); await Promise.allSettled(w.k.work); }
+        if (!out) await pass(10);
+    }
+    return out;
 }
 // [status, code or saved] of an answer
 const said = ({ status, body }) => [status, body.success ? body.saved : body.code];
@@ -110,6 +125,8 @@ test('the first press times the database before it reads a record, and saves one
     // the step is dated after its reads, so never before its reading
     assert.deepEqual(body.step, { at: NOW + 1240, did: 'start', checks: event.detail.checks, reading: event.detail.reading, result: null, archive: null, waits: null });
     assert.equal(Date.parse(event.at), body.step.at);
+    // the store gets the time of the step as a date, which is what the table of the events takes
+    assert.deepEqual([w.saves.length, w.saves[0].slice(0, 2), w.saves[0][3] instanceof Date && w.saves[0][3].getTime()], [1, [w.id, 'guide'], body.step.at]);
     const after = await w.load();
     assert.deepEqual(body.guide, after.guide, 'the answer of a press and the page load give the same guide');
     assert.deepEqual(after.guide.summary.steps, [body.step]);
@@ -202,13 +219,23 @@ test('a wait that a clock change made longer than a minute is dropped', async ()
     assert.deepEqual([(await w.load()).guide.readingAt, said(await w.press('recheck'))], [null, [200, 'yes']]);
 });
 
+test('a reading carries the start of this process when no other start is given', async () => {
+    const w = await world();
+    const readers = w.readers();
+    delete readers.started;
+    const { body } = await createGuide(readers).press('checks', w.id, { opening: OPENED });
+    // the same start at every press: the time now less the time this process has run
+    const off = Math.abs(Date.now() - process.uptime() * 1000 - body.step.reading.started);
+    assert.ok(off < Math.min(50, UP_AT_LOAD_MS), `${off} ms off, ${UP_AT_LOAD_MS} ms at the load`);
+});
+
 test('a step is never dated before its own reading', async () => {
     const w = await world({ given: { check: async () => { w.k.now -= 3000; return checked(1240); } } });
     const { body } = await w.press('checks');
     assert.deepEqual([body.step.reading.at, body.step.at, Date.parse((await w.steps())[0].at)], [NOW, NOW, NOW]);
 });
 
-test('a read of the saved steps that hangs is given up after 1.5 s, and no press piles a second question on it', async (t) => {
+test('a question at the start of a press that hangs is given up after 5 s, and no press piles a second question on it', async (t) => {
     const w = await world();
     const pass = clock(t, w);
     w.how.get = [60000];
@@ -222,9 +249,67 @@ test('a read of the saved steps that hangs is given up after 1.5 s, and no press
     // the question is still out: every press is refused at once and asks nothing
     for (const route of ['checks', 'recheck', 'checks']) assert.deepEqual(said(await w.press(route)), [503, 'unreadable']);
     assert.deepEqual([w.calls.get, w.calls.events, w.calls.check, w.calls.records, await w.steps()], [1, 0, 0, [], []]);
-    // its late answer goes to nobody, and the next press reads again
+    // its late answer goes to nobody: the saved steps are not asked for after it, and the next press reads again
     await pass(60000);
-    assert.deepEqual([said(await w.press('checks')), w.calls.get], [[200, 'yes'], 2]);
+    assert.deepEqual([w.calls.get, w.calls.events], [1, 0]);
+    assert.deepEqual([said(await w.press('checks')), w.calls.get, w.calls.events], [[200, 'yes'], 2, 1]);
+
+    // the saved steps have 5 s of their own, counted from their own question
+    Object.assign(w.how, { get: [READ_WAIT_MS - 1], events: [60000] });
+    const second = w.press('recheck');
+    await until(() => w.calls.get === 3);
+    await pass(READ_WAIT_MS - 1);
+    await until(() => w.calls.events === 2);
+    await pass(READ_WAIT_MS - 1);
+    assert.equal(await waiting(second), true);
+    await pass(1);
+    assert.deepEqual(said(await second), [503, 'unreadable']);
+    // while they are out the incident is not asked for again either, so one incident never has two questions out
+    for (const route of ['answer', 'recheck']) assert.deepEqual(said(await w.press(route, route === 'answer' ? BACKUP : {})), [503, 'unreadable']);
+    assert.deepEqual([w.calls.get, w.calls.events, w.calls.check, (await w.steps()).length], [3, 2, 1, 1]);
+    await pass(60000);
+    assert.deepEqual([said(await w.press('recheck')), w.calls.get, w.calls.events, w.calls.check], [[200, 'yes'], 4, 3, 2]);
+});
+
+// what a press takes when every statement of the database needs the same time: the two questions at the start, the
+// check, the record reads (all at once, each given up after 1.5 s) and the save
+const pressTime = (route, ms) => (route === 'answer' ? 3 : 4) * ms + (route === 'answer' || (route === 'recheck' && ms < 1500) ? 0 : Math.min(ms, 1500));
+
+test('a database that answers every statement in 500 ms to 4.9 s lets all three presses through, each with one saved step', async (t) => {
+    let slowest = 0;
+    for (const ms of [500, 750, 1240, 2000, 3000, 4900]) {
+        const w = await world({ waitMs: 0, how: { visitor_archives: ms, audit_logs: ms, hardware_samples: ms }, given: { check: () => new Promise((resolve) => { w.calls.check += 1; setTimeout(resolve, ms, checked(ms)); }) } });
+        const pass = clock(t, w);
+        Object.assign(w.how, { get: ms, events: ms, save: ms });
+        for (const [i, route] of ['checks', 'recheck', 'answer'].entries()) {
+            const from = w.k.now;
+            const out = await answerOf(pass, w, w.press(route, route === 'answer' ? BACKUP : {}));
+            assert.deepEqual([said(out), w.k.now - from, (await w.steps()).length, w.calls.get, w.calls.events, w.calls.save], [[200, 'yes'], pressTime(route, ms), i + 1, i + 1, i + 1, i + 1], `${route} at ${ms} ms`);
+            if (route !== 'answer') assert.deepEqual([out.body.step.reading.ms, out.body.step.reading.failed, w.calls.check], [ms, false, i + 1], `${route} at ${ms} ms`);
+            slowest = Math.max(slowest, w.k.now - from);
+            // the record reads that were given up are left to end before the next press
+            await pass(5000);
+        }
+        t.mock.timers.reset();
+    }
+    assert.equal(slowest, 21100, 'the page waits 30 s for the answer of a press');
+});
+
+test('a database that needs 6 s, 60 s or for ever for a statement is given up after 5 s, with one question out', async (t) => {
+    for (const ms of [6000, 60000, 'hang']) {
+        for (const route of ['checks', 'recheck', 'answer']) {
+            const w = await world();
+            const pass = clock(t, w);
+            Object.assign(w.how, { get: ms, events: ms, save: ms, check: ms });
+            const from = w.k.now;
+            const out = await answerOf(pass, w, w.press(route, route === 'answer' ? BACKUP : {}));
+            assert.deepEqual([said(out), w.k.now - from, w.calls.get, w.calls.events, w.calls.check, w.calls.records, w.calls.save], [[503, 'unreadable'], READ_WAIT_MS, 1, 0, 0, [], 0], `${route} at ${ms}`);
+            // the late answer starts nothing
+            await pass(120000);
+            assert.deepEqual([w.calls.get, w.calls.events, w.calls.check, w.calls.save, await w.steps()], [1, 0, 0, 0, []], `${route} at ${ms}`);
+            t.mock.timers.reset();
+        }
+    }
 });
 
 test('steps that could not be read are never taken as no steps', async () => {
@@ -337,8 +422,8 @@ test('the fullest press that the records can make is saved whole', async (t) => 
     const unreadable = records.map((key) => `${key} unknown unreadable`);
     const start = await w.press('checks');
     assert.deepEqual([said(start), outcomes(start.body.step.checks), start.body.guide.next.again], [[200, 'yes'], unreadable, records]);
-    const retry = await w.press('checks');
-    assert.deepEqual([retry.body.step.did, outcomes(retry.body.step.checks), retry.body.step.reading], ['retry', unreadable, null]);
+    // a second try that reads nothing either is not saved
+    assert.deepEqual([said(await w.press('checks')), (await w.steps()).length], [[409, 'nothing-new'], 1]);
     w.k = kiosk({ ...full(at(25)), rounds: [...NORMAL, ...SLOW, round(at(24), 1150)] });
     w.ms = 1500;
     const recheck = await w.press('recheck');
@@ -351,7 +436,7 @@ test('the fullest press that the records can make is saved whole', async (t) => 
     const moved = await w.press('recheck');
     assert.deepEqual([moved.body.step.result.clock, moved.body.step.waits], ['changed', { code: 'not-known', from: null, to: null }]);
     const bytes = (await w.steps()).map((e) => Buffer.byteLength(JSON.stringify(e.detail)));
-    assert.ok(bytes[2] > 2000 && bytes[2] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
+    assert.ok(bytes.length === 3 && bytes[1] > 2000 && bytes[1] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
 });
 
 test('no more than 40 steps for one opening and 200 for one incident, counting the ones that cannot be read', async () => {
@@ -466,6 +551,81 @@ test('a second try of an open incident reads only what gave no answer, takes no 
     assert.deepEqual(said(await w.press('checks')), [409, 'nothing-to-check']);
 });
 
+test('a second try that reads no record either is not saved, 45 times in a row, and the first one that reads them is', async (t) => {
+    t.mock.method(console, 'debug', () => {});
+    const w = await world({ samples: minutes(-60, 30), how: { visitor_archives: 'fail', audit_logs: 'fail', hardware_samples: 'fail' } });
+    const start = await w.press('checks');
+    const unreadable = ['archive unknown unreadable', 'exports unknown unreadable', 'servers clear', 'pc unknown unreadable'];
+    assert.deepEqual([said(start), outcomes(start.body.step.checks), start.body.guide.next.again], [[200, 'yes'], unreadable, ['archive', 'exports', 'pc']]);
+    for (let i = 0; i < 45; i++) {
+        w.k.now += 7000;
+        // the last normal round comes from the table from here on, where its time is kept to the second: the time asked
+        // about begins 400 ms later, and nothing else is new
+        if (i === 20) w.k.rounds = [...NORMAL.slice(0, -1), round(at(9) + 400, 11), ...SLOW];
+        const { status, body } = await w.press('checks');
+        assert.deepEqual([status, body], [409, { success: false, code: 'nothing-new', error: REFUSALS['nothing-new'][1], guide: (await w.load()).guide }], `try ${i + 1}`);
+    }
+    assert.deepEqual([(await w.steps()).length, w.calls.save, w.calls.records.length, w.calls.check], [1, 1, 46, 1]);
+    const { guide } = await w.load();
+    assert.deepEqual([guide.stepsLeft, guide.next.next, guide.next.again, guide.next.recheck, guide.pressing], [MAX_STEPS - 1, 'backup', ['archive', 'exports', 'pc'], true, false]);
+    // the records can be read again: that try is saved, and the other steps were never closed
+    w.k.how = {};
+    const retry = await w.press('checks');
+    assert.deepEqual([said(retry), retry.body.step.did, outcomes(retry.body.step.checks), (await w.steps()).length], [[200, 'yes'], 'retry', ['archive clear', 'exports clear', 'pc clear'], 2]);
+    assert.deepEqual([said(await w.press('checks')), said(await w.press('answer', BACKUP)), said(await w.press('recheck'))], [[409, 'nothing-to-check'], [200, 'yes'], [200, 'yes']]);
+});
+
+test('a second try is saved as soon as one of its checks came out differently, and only then', async (t) => {
+    t.mock.method(console, 'debug', () => {});
+    const w = await world({ how: { visitor_archives: Array(3).fill('fail'), audit_logs: Array(4).fill('fail'), hardware_samples: ['fail'] } });
+    await w.press('checks');
+    const tries = [];
+    for (let i = 0; i < 5; i++) {
+        w.k.now += 7000;
+        const { status, body } = await w.press('checks');
+        tries.push([status, status === 200 ? outcomes(body.step.checks).join(', ') : body.code, (await w.steps()).length]);
+    }
+    assert.deepEqual(tries, [
+        [200, 'archive unknown unreadable, exports unknown unreadable, pc clear', 2],
+        [409, 'nothing-new', 2],
+        [200, 'archive clear, exports unknown unreadable', 3],
+        [200, 'exports clear', 4],
+        [409, 'nothing-to-check', 4]
+    ]);
+    assert.deepEqual(w.calls.records.slice(1), [['archive', 'exports', 'pc'], ['archive', 'exports'], ['archive', 'exports'], ['exports']]);
+});
+
+test('an archive that is still running is not saved again at each try, but its end is, and so is the one look that could not read it', async (t) => {
+    t.mock.method(console, 'debug', () => {});
+    const w = await world({ archives: [{ id: 31, started_at: at(12), finished_at: null, status: 'running' }], busy: () => true, live: 31 });
+    const start = await w.press('checks');
+    assert.deepEqual([outcomes(start.body.step.checks)[0], start.body.step.checks[0].runs.map((run) => run.ended), start.body.guide.next.again], ['archive lead', ['running'], ['archive']]);
+    for (let i = 0; i < 3; i++) {
+        w.k.now += 30000;
+        assert.deepEqual(said(await w.press('checks')), [409, 'nothing-new']);
+    }
+    // one look cannot read the table. That is new, the next look like it is not, and the lead stays
+    w.k.how.visitor_archives = ['fail', 'fail'];
+    const failed = await w.press('checks');
+    assert.deepEqual([said(failed), outcomes(failed.body.step.checks), failed.body.guide.summary.leads.map((c) => c.key)], [[200, 'yes'], ['archive unknown unreadable'], ['archive']]);
+    assert.deepEqual([said(await w.press('checks')), (await w.steps()).length], [[409, 'nothing-new'], 2]);
+    // the archive has ended. Its outcome is a lead as before and its reason is the same, but its end is new
+    w.k = kiosk({ now: at(26), archives: [{ id: 31, started_at: at(12), finished_at: at(25), status: 'done' }], admin: series(ADMIN, at(-60, 10), at(26)), wall: series(4300, at(-60, 10), at(26)) });
+    const ended = await w.press('checks');
+    const [archive] = ended.body.step.checks;
+    assert.deepEqual([said(ended), archive.outcome, archive.reason, archive.runs.map((run) => [run.end, run.ended]), ended.body.guide.next.again], [[200, 'yes'], 'lead', null, [[at(25), 'known']], []]);
+    assert.deepEqual([said(await w.press('checks')), (await w.steps()).length], [[409, 'nothing-to-check'], 3]);
+
+    // the same end right after a look that saw it running: outcome and reason are the same in both, and it is saved
+    const other = await world({ archives: [{ id: 31, started_at: at(12), finished_at: null, status: 'running' }], busy: () => true, live: 31 });
+    await other.press('checks');
+    other.k.now += 30000;
+    assert.deepEqual(said(await other.press('checks')), [409, 'nothing-new']);
+    other.k = kiosk({ now: at(26), archives: [{ id: 31, started_at: at(12), finished_at: at(25), status: 'done' }], admin: series(ADMIN, at(-60, 10), at(26)), wall: series(4300, at(-60, 10), at(26)) });
+    const over = await other.press('checks');
+    assert.deepEqual([said(over), outcomes(over.body.step.checks), over.body.step.checks[0].runs.map((run) => run.ended), (await other.steps()).length], [[200, 'yes'], ['archive lead'], ['known'], 2]);
+});
+
 test('a closed incident is never timed: the newest regular round stands in once, while no reading is saved, and a second look takes none', async () => {
     const closed = { status: 'resolved', last_seen_at: iso(at(16)), resolved_at: iso(at(27)) };
     const rounds = [...NORMAL, ...SLOW.slice(0, 3), round(at(19), 12), round(at(24), 12)];
@@ -503,6 +663,20 @@ test('a closed incident is never timed: the newest regular round stands in once,
     early.k.rounds.push(round(at(29), 13));
     const second = await early.press('checks');
     assert.deepEqual([second.body.step.did, second.body.step.reading, second.body.step.result], ['retry', { ...regular, ms: 13, at: at(29) }, null]);
+
+    // and that try is saved for its reading alone, also when its checks say what they said before. The next one is not
+    const same = await world({ one: { ...closed, last_seen_at: iso(at(26)) }, events: ended, now: at(28), rounds: [...rounds], how: { audit_logs: 'fail' } });
+    assert.deepEqual([(await same.press('checks')).body.step.reading, said(await same.press('checks'))], [null, [409, 'nothing-new']]);
+    same.k.now = at(30);
+    same.k.rounds.push(round(at(29), 13));
+    const taken = await same.press('checks');
+    assert.deepEqual([said(taken), taken.body.step.did, outcomes(taken.body.step.checks), taken.body.step.reading], [[200, 'yes'], 'retry', ['exports unknown unreadable'], { ...regular, ms: 13, at: at(29) }]);
+    assert.deepEqual([said(await same.press('checks')), (await same.steps()).length], [[409, 'nothing-new'], 2]);
+
+    // The round in which the alarm was last seen is not one after it: it has the time of the alarm to the millisecond
+    const exact = await world({ one: { ...closed, last_seen_at: iso(at(24)) }, events: ended, now: at(28), rounds: [...rounds] });
+    const before = await world({ one: { ...closed, last_seen_at: iso(at(24) - 1) }, events: ended, now: at(28), rounds: [...rounds] });
+    assert.deepEqual([(await exact.press('checks')).body.step.reading, (await before.press('checks')).body.step.reading], [null, regular]);
 
     // no round after the alarm was last seen, a newest round without a database answer, or no such time: no reading
     const quiet = { at: iso(at(27, 30)), results: [{ key: 'kiosk', status: 'ok', latencyMs: 4 }] };
@@ -627,11 +801,11 @@ test('the page load gets the guide and the other events as they are, and null ev
 });
 
 test('no sentence of a refusal says what caused the slowdown or that it is over', () => {
-    const codes = ['bad-request', 'not-found', 'busy', 'unreadable', 'no-guide', 'other-opening', 'full', 'nothing-to-check', 'answered', 'not-offered', 'closed', 'not-started', 'wait', 'failed'];
+    const codes = ['bad-request', 'not-found', 'busy', 'unreadable', 'no-guide', 'other-opening', 'full', 'nothing-to-check', 'answered', 'not-offered', 'closed', 'not-started', 'wait', 'nothing-new', 'failed'];
     assert.deepEqual(Object.keys(REFUSALS), codes);
-    assert.deepEqual(codes.map((code) => REFUSALS[code][0]), [400, 404, 409, 503, 409, 409, 409, 409, 409, 409, 409, 409, 409, 500]);
+    assert.deepEqual(codes.map((code) => REFUSALS[code][0]), [400, 404, 409, 503, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409, 500]);
     for (const [, sentence] of Object.values(REFUSALS)) assert.doesNotMatch(sentence, /caused by|fixed|solved|back to normal/i);
-    assert.deepEqual([READ_WAIT_MS, SAVE_WAIT_MS, MAX_BYTES, MAX_STEPS, MAX_INCIDENT_STEPS], [1500, 5000, 4096, 40, 200]);
+    assert.deepEqual([READ_WAIT_MS, SAVE_WAIT_MS, MAX_BYTES, MAX_STEPS, MAX_INCIDENT_STEPS], [5000, 5000, 4096, 40, 200]);
 });
 
 // The real checkDatabase() of health/checks.js over a stand in database: what the guide reads of its answer
@@ -645,13 +819,14 @@ test('the health check gives the status and the time that a reading is made of, 
     t.mock.method(process.hrtime, 'bigint', () => { tick += BigInt(takes) * 1000000n; return tick; });
     t.mock.timers.enable({ apis: ['setTimeout'] });
     t.after(() => { Object.assign(db, { get: none, all: none }); keyCheck.resetCache(); });
-    db.all = (sql, params, done) => done(null, []);
+    const sampled = [];
+    db.all = (sql, params, done) => { sampled.push(sql); done(null, []); };
     const asked = [];
-    const one = async (ms, get) => {
+    const one = async (ms, get, how) => {
         keyCheck.resetCache();
         takes = ms;
         db.get = (sql, params, done) => { asked.push(sql); get(done); };
-        const check = checks.checkDatabase();
+        const check = checks.checkDatabase(how);
         for (let i = 0; i < 5; i++) await turn();
         t.mock.timers.tick(5000);
         const { status, latencyMs, ...rest } = await check;
@@ -661,6 +836,11 @@ test('the health check gives the status and the time that a reading is made of, 
     const fast = await one(14, answers);
     assert.deepEqual([fast.check, fast.reading.ms, fast.reading.failed, Object.keys(fast.rest)], [{ status: 'ok', latencyMs: 14 }, 14, false, ['key', 'label', 'summary', 'detail']]);
     assert.deepEqual([asked[0], asked.every((sql) => /^SELECT /.test(sql))], ['SELECT VERSION() AS version, DATABASE() AS name', true], 'a guide reading only reads');
+    // a health round also takes the sample of stored emails when it is due. The guide asks for the check without it,
+    // and gets the same status and time
+    assert.deepEqual([sampled.length, /^SELECT email_encrypted FROM users /.test(sampled[0])], [1, true]);
+    const bare = await one(14, answers, { keySample: false });
+    assert.deepEqual([bare.check, bare.rest.detail.hint, sampled.length, asked.length], [fast.check, undefined, 1, 2]);
     const slow = await one(1240, answers);
     assert.deepEqual([slow.check, slow.reading.ms, slow.reading.failed], [{ status: 'warn', latencyMs: 1240 }, 1240, false]);
     const refused = await one(3, (done) => done(denied()));
@@ -670,6 +850,21 @@ test('the health check gives the status and the time that a reading is made of, 
     assert.deepEqual([silent.check, silent.reading.failed, silent.rest.detail.error], [{ status: 'down', latencyMs: null }, true, 'MySQL timed out after 5000 ms']);
     // the wait after a reading that failed is the follow up time of the health rounds, and the guide reads these of the recorder
     assert.deepEqual([healthRecorder.FOLLOW_UP_MS, typeof healthRecorder.runs, typeof healthRecorder.maxAgeMs('database')], [60000, 'function', 'number']);
+});
+
+test('the reading of a press asks the database one question, and none about a stored email', async (t) => {
+    const keyCheck = require('../../backend/core/keyCheck');
+    const asked = [];
+    db.get = (sql, params, done) => { asked.push(sql); done(null, { version: '8.4.0', name: 'dp_kiosk_db_citest' }); };
+    db.all = (sql, params, done) => { asked.push(sql); done(null, []); };
+    t.after(() => { Object.assign(db, { get: none, all: none }); keyCheck.resetCache(); });
+    // the sample is due, so a health round would take it now
+    keyCheck.resetCache();
+    const w = await world();
+    const readers = w.readers();
+    delete readers.check;
+    const { body } = await createGuide(readers).press('checks', w.id, { opening: OPENED });
+    assert.deepEqual([body.saved, body.step.reading.failed, asked], ['yes', false, ['SELECT VERSION() AS version, DATABASE() AS name']]);
 });
 
 test('the incident route sends the guide, and leaves the saved steps out of its events', async (t) => {

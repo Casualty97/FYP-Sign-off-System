@@ -238,6 +238,7 @@ const AUDIT_SENTENCES = {
     RETENTION_CLEANUP_RUN: 'ran the data retention clean up',
     AI_SETTING_ON: 'switched on {name}',
     AI_SETTING_OFF: 'switched off {name}',
+    AI_ALL_OFF_NOT_SAVED: 'switched off all AI features, but it could not be saved',
     AIOPS_SETTINGS_UPDATE: 'changed the incident settings',
     AIOPS_FIXES_ON: 'switched on fix suggestions for incidents',
     AIOPS_FIXES_OFF: 'switched off fix suggestions for incidents',

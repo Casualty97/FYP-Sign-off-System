@@ -41,6 +41,13 @@ What a boomerang may cost the server (backend/features/feedback/boomerangLimits.
 - A frame has to be a PNG or JPEG by its first bytes, whatever it is called. A JPEG may have 200 passes, far more than a real photo has (`tooManyParts` in backend/core/photoFiles.js, the small pictures of the Feedback list use it too).
 - Two boomerangs are made at a time, and the next one waits for its turn. Each one uses one of the four threads the server also needs to read files.
 - The GIF is made with effort 4 of 10. With 7, as before, it took five times as long and looked the same.
+
+Who gets the visitor passport of an email (backend/features/feedback/recentSignOff.js, 24 Dec 2026):
+
+- The thank you page asks for the earlier visits of the visitor's email. Only the device that signed off with this email in the last 15 minutes gets it (the address of the connection, never one from a header). Everybody else gets the answer for an email without a passport. All addresses of the kiosk PC count as one device.
+- To know this, the server keeps a hash of the email together with the address, only in memory. The hash is made with a key that is new at every start and is never written anywhere. It is gone after 15 minutes or when the server stops. After a restart in between, the page shows the current visit only.
+- The answer holds only what the page shows: the numbers of visits and stamps, the badges, and the last five visits with date, badge, topic and the start of the pledge. The name on the page is the one the visitor just typed.
+- Known limits: somebody can still sign off with the email of another person and then see that person's last five visits. That leaves a sign off on the Feedback page and sends an email to that person. Devices behind one shared address, and all visitors who use the same kiosk within 15 minutes, count as one device.
 <!-- <Jun Kai end> -->
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
@@ -72,7 +79,7 @@ What a boomerang may cost the server (backend/features/feedback/boomerangLimits.
 - The on-screen keepsake shows the raw unframed capture because processedPhoto is nulled before the thank-you page (old 3880, 5146).
 - An empty allowedPhotoFormats list rejects every upload: the shipped config was repaired on 31 Oct, but config.js still has no fallback for an empty array (old 3043).
 - Empty feedbackMessages blank the page text; setText has no fallback and runs again after translations (old 6028, 6774). The shipped blanks were restored on 31 Oct.
-- The photoRequired rule never takes effect: Skip Photo is always offered and the server accepts photoSkipped (old 2968; validationRules).
+- The photoRequired rule does not make a photo required: the page always offers to go on without one, and the server accepts photoSkipped (validationRules.js). It only matters while taking photos is switched off for the device: with the rule on, the button for a photo shows a message, with the rule off it goes on without a photo (startPhotoFlow in submit.js). The Photo step of Kiosk Settings says so.
 - Returning to the landing page depends on an async /form-ui fetch: blank kiosk when it fails (old 1018, 5864).
 - initializeCamera has no in-flight guard: double taps leak a MediaStream, Back during getUserMedia leaves the camera on (old 3648).
 - The capture countdown is never cancelled on navigation and fires on a hidden page (old 3740).
@@ -91,7 +98,7 @@ What a boomerang may cost the server (backend/features/feedback/boomerangLimits.
 - With pledge disabled, Back from the photo-choice page returns to the disabled pledge page (old 5783).
 - Lost and Found is unreachable: both openers are inside HTML comments (html 155, 944).
 - MediaPipe and face-api load from CDNs: keep local copies for the day the centre has no internet.
-- overlaySettings and photoSettings.supportedFormats are saved by the admin but read by nothing (admin/js/parameters.js 14586 old layout).
+- overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are in the settings file but read by nothing. Kiosk Settings has no fields for the size and type limits among them any more (the Upload limits card is gone); a save sends them back unchanged. What counts: validationRules.maxPhotoFileSizeMb and allowedPhotoFormats for a photo, and the fixed limit of the overlay upload (PNG or GIF, 10 MB, backend/features/admin/routes.js).
 - Fixed: submit-feedback answered "success" before anything was saved. It now answers after the save, and a failed save gives an error.
 - The "Photo Thank You Email" toggle cannot stop the email (OR with badgeEmailEnabled, 706); the photo is attached unconditionally (743).
 - Fixed: device and theme went unsanitised into saved filenames, and a userName that is not text gave status 500.
@@ -100,7 +107,7 @@ What a boomerang may cost the server (backend/features/feedback/boomerangLimits.
 - Fixed 23 Dec 2026: both servers read at most 1 MB of JSON for a request, and 50 MB only for the routes that get pictures as text (save-photo, save-processed-photo, lost-found and the tree pictures of the admin page). A page that starts sending pictures inside its JSON needs its route in the list of backend/core/bodyLimit.js. A body that cannot be read is answered with a short JSON text; before, the answer was a page that showed folders of the server.
 - Fixed 26 Nov 2026: POST /send-email, /test-email and /feedback/:id/retry-email need an admin sign-in, a photo name with a folder part is ignored, and an empty photo name no longer marks every row as sent. Still no caller in the pages.
 - Visitors are told the email is on its way before the transporter is known to work; failures leave no trace and retry-email has no UI (706-712).
-- Retention is hard-coded to long-term on both ends (634; LONG_TERM_RETENTION) so temporaryRetentionDays never applies; stale privacy texts.
+- Every new sign off is saved as `longterm`: the page sends that value and the server sets it again, whatever the request says. Nothing removes such a sign off by itself, because the automatic runs of the Visitor Data Archive are off until an admin switches them on (see [archive.md](archive.md)). temporaryRetentionDays only counts for older sign offs that were saved as temporary. The texts about a number of days belong to the consent screen, which visitors no longer see.
 - Required questions are enforced client-side only (validationRules never checks answers).
 - Unmatched data URLs are decoded as garbage and saved as .png (282-298); allowedPhotoFormats is never enforced server-side.
 
