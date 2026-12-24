@@ -824,6 +824,7 @@ async function vaSaveSettings(event) {
     }
     const back = await uiFileIsBack('va-problem', '/api/admin/visitor-archive/overview', vaLoad);
     if (back) {
+        if (document.getElementById('va-problem').hidden) vaFillForm(vaData.settings); // the page says that it shows the saved ones
         showNotification(back, 'error');
         return;
     }
