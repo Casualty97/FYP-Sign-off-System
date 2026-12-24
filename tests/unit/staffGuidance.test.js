@@ -93,6 +93,13 @@ test('each cause that is seen gets the step written for it', () => {
     const byFix = (value) => { const servers = found('requests', { restart: 'seen' }); servers.causes.find((c) => c.key === 'restart').byFix = value; return stepFor(guidanceFor(servers), 'restart'); };
     assert.equal(byFix(true), 'The kiosk server started again because the fix of this incident started it. Find out why it had stopped before that: a crash, an update, or a person stopping it.');
     for (const other of [false, 'yes', 1, null]) assert.equal(byFix(other), step('requests', 'restart'), String(other));
+    // other programs are only named when neither server's memory went up
+    const trend = (value) => { const servers = found('memory', { memoryShare: 'seen' }); servers.causes.find((c) => c.key === 'memoryShare').trend = value; return stepFor(guidanceFor(servers), 'memoryShare'); };
+    const base = trend(undefined);
+    assert.doesNotMatch(base, /another program|went up/);
+    assert.equal(trend('flat'), `${base} Neither server's memory went up in these readings, so look for another program that took more memory at that time too.`);
+    assert.equal(trend('rose'), `${base} Start with the server whose memory that finding says went up.`);
+    for (const other of ['Flat', true, 1, null]) assert.equal(trend(other), base, String(other));
     // and a block that was over before the first bad database check is no work either
     const early = (value) => { const servers = found('requests', { blocked: 'seen' }); servers.causes.find((c) => c.key === 'blocked').early = value; return stepFor(guidanceFor(servers), 'blocked'); };
     assert.equal(early(true), 'The server had stopped answering and was back before the first slow or failed database check of this incident, so that finding does not explain it. Look at the possible explanations listed here.');

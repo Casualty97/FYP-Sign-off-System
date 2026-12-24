@@ -105,13 +105,18 @@ const STEPS = {
     cpuShare: "The two kiosk servers used a large part of the PC's CPU, so the kiosk's own work added to the load. " +
         'Find out what the kiosk was doing at that time: many sign offs at once, a data export or an archive run.',
     memoryShare: "The two kiosk servers held a large part of the PC's memory, so the kiosk's own work added to the load. " +
-        'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once. ' +
-        'When that finding says its readings do not show it rising, look for another program that took more memory at that time too.',
+        'Find out what the kiosk was doing at that time: a data export, an archive run or many photos at once.',
     // the finding is CPU time of one server process over one reading, so the step says no more than that
     busy: "A server named in that finding used about a full core's worth of CPU over a reading, all its threads together. " +
         "Node.js runs a server's JavaScript on one thread, so a server near a full core can answer slowly even when the PC has idle cores. " +
         'The reading alone does not show how busy the whole PC was, or that this caused the incident. ' +
         'Find out what the kiosk was doing at that time: many sign offs at once, or a data export.'
+};
+
+// what the memory step adds: other programs are only named when neither server's memory went up
+const TREND = {
+    flat: " Neither server's memory went up in these readings, so look for another program that took more memory at that time too.",
+    rose: ' Start with the server whose memory that finding says went up.'
 };
 
 // the other programs can be the kiosk's own database or local AI, which are not the two kiosk servers
@@ -247,7 +252,8 @@ function read(diagnosis) {
         // a full core and a large share of the CPU lead to the same step, so it is given once
         if (key === 'busy' && is('cpuShare', 'seen')) continue;
         const [cause] = causes.filter((c) => c.key === key);
-        out.steps.push({ key, text: key === 'restart' && cause.byFix === true ? STEPS.byFix : key === 'blocked' && cause.early === true ? STEPS.early : STEPS[key] });
+        const text = key === 'restart' && cause.byFix === true ? STEPS.byFix : key === 'blocked' && cause.early === true ? STEPS.early : STEPS[key];
+        out.steps.push({ key, text: text + ((key === 'memoryShare' && Object.hasOwn(TREND, String(cause.trend)) && TREND[cause.trend]) || '') });
     }
     // where to look for what those steps ask is given once, however many causes share it
     if (is('restart', 'seen')) out.steps.push({ key: 'log', text: LOG });
