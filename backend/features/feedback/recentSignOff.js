@@ -6,13 +6,16 @@
 // <Jun Kai start>
 const crypto = require('crypto');
 const { plain } = require('../../core/requestAddress');
+const { isOwnAddress } = require('../../core/localPc');
 
 const KEPT_MS = 15 * 60 * 1000;
 const key = crypto.randomBytes(32);
 const recent = new Map(); // hash -> the timer that forgets it
 
 function hashOf(req, email) {
-    const text = JSON.stringify([plain(req.socket?.remoteAddress), String(email).trim().toLowerCase()]);
+    const address = plain(req.socket?.remoteAddress);
+    // the PC has several addresses of its own, and a browser on it may take another one for the next request
+    const text = JSON.stringify([isOwnAddress(address) ? 'this PC' : address, String(email).trim().toLowerCase()]);
     return crypto.createHmac('sha256', key).update(text).digest('base64');
 }
 

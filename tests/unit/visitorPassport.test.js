@@ -61,6 +61,33 @@ test('the passport of an email is only for the device that just signed off with 
     assert.ok((await ask(kiosk, ELSEWHERE)).passport);
 });
 
+test('every address of the PC itself is one device', async (t) => {
+    const kiosk = kioskWithHistory();
+    t.mock.method(require('os'), 'networkInterfaces', () => ({ made: [{ address: '192.168.50.5', family: 'IPv4', internal: false }] }));
+    assert.equal(await signOff(kiosk, '127.0.0.1'), 200);
+    for (const address of ['::1', '::ffff:127.0.0.1', '192.168.50.5']) assert.ok((await ask(kiosk, address)).passport, address);
+    assert.deepEqual(await ask(kiosk, HERE), NOBODY);
+});
+
+test('what is kept of a sign off is not the email address, and another start keeps something else', (t) => {
+    const file = require.resolve('../../backend/features/feedback/recentSignOff');
+    const kept = [];
+    const set = Map.prototype.set;
+    for (let start = 0; start < 2; start++) {
+        delete require.cache[file];
+        const { watch } = require(file);
+        const spy = t.mock.method(Map.prototype, 'set', function (key, value) { if (typeof key === 'string') kept.push(key); return set.call(this, key, value); });
+        const res = { json() {} };
+        watch({ method: 'POST', socket: { remoteAddress: HERE } }, res, () => {});
+        res.json({ success: true, data: { email: EMAIL } });
+        spy.mock.restore();
+    }
+    assert.equal(kept.length, 2);
+    for (const key of kept) assert.match(key, /^[A-Za-z0-9+/]{43}=$/);
+    assert.doesNotMatch(kept.join(), /siti|example|192/i);
+    assert.notEqual(kept[0], kept[1]);
+});
+
 test('a sign off that was refused or could not be saved opens no passport', async () => {
     const kiosk = kioskWithHistory();
     assert.equal(await signOff(kiosk, HERE, { name: ['a list'] }), 400);
