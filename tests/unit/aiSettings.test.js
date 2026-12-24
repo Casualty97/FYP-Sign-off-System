@@ -216,10 +216,12 @@ test('an incident settings file without a saved true keeps the adviser off, even
     }
 });
 
-// A store whose two writes can be made to fail: failOwn() for ai-settings.json, failAiops() for the incident settings.
+// A store whose writes can be made to fail: failOwn() for ai-settings.json, failAiops() for the incident settings, and
+// failHold() for ai-settings-off.json, the small file that holds AI off. failRemove() makes the removal of that one fail.
 // failRead() makes every read of the incident settings fail, afterOwn(file) runs after each write of ai-settings.json,
-// and clock.now is the time the store sees.
-function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops = () => false, failRead = () => false, afterOwn = () => {}, file: other = null }) {
+// and clock.now is the time the store sees. other() is a second store on the same files: the kiosk server, or this one
+// after a restart.
+function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops = () => false, failHold = () => false, failRemove = () => false, failRead = () => false, afterOwn = () => {}, file: other = null }) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-settings-fail-'));
     const file = other ? other(dir) : path.join(dir, 'ai-settings.json');
     if (own) fs.writeFileSync(file, JSON.stringify(own));
@@ -237,10 +239,20 @@ function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops
             aiops = JSON.parse(JSON.stringify(next));
         }
     };
-    const writeJson = (target, value) => {
+    const holdFile = path.join(dir, 'ai-settings-off.json');
+    const writeJson = (target, value, options) => {
+        if (target === holdFile) {
+            count.holdOptions = options;
+            if (failHold()) throw new Error('the small file could not be written (test)');
+            return fs.writeFileSync(target, JSON.stringify(value));
+        }
         if (failOwn()) throw new Error('ai-settings.json could not be written (test)');
         fs.writeFileSync(target, JSON.stringify(value));
         afterOwn(target);
+    };
+    const removeFile = (target) => {
+        if (failRemove()) throw new Error('the small file could not be removed (test)');
+        fs.unlinkSync(target);
     };
     const ownText = () => {
         try {
@@ -250,8 +262,8 @@ function failingSetup({ own = null, aiopsStart, failOwn = () => false, failAiops
             throw error;
         }
     };
-    const store = aiSettings.createStore({ file: () => file, aiops: fake, writeJson, now: () => clock.now });
-    return { store, file, ownText, clock, count, aiops: () => aiops, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+    const make = () => aiSettings.createStore({ file: () => file, aiops: fake, writeJson, removeFile, now: () => clock.now });
+    return { store: make(), other: make, file, holdFile, ownText, clock, count, aiops: () => aiops, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 // the console.error lines written while fn runs
@@ -280,16 +292,17 @@ test('a save that switches all AI on and the advisor off never leaves the adviso
     } finally { t.done(); }
 });
 
-test('the switch for all AI going on is written last: when that write fails, all AI stays off and the advisor switch saved before it is reported', () => {
+test('the switch for all AI going on is written last: when that write fails, all AI stays off and the advisor switch saved before it is taken back', () => {
     const t = failingSetup({ own: OWN_OFF, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, failOwn: () => true });
     try {
         assert.throws(() => t.store.save({ all: true, incidentAdvisor: true }), (error) => {
-            assert.deepEqual(error.changed, [['incidentAdvisor', true]]);
+            assert.deepEqual(error.changed, []);
             return true;
         });
-        assert.deepEqual(t.store.saved(), { ...ALL_OFF, incidentAdvisor: true });
+        assert.deepEqual(t.store.saved(), ALL_OFF);
+        assert.equal(t.aiops().advisor.enabled, false);
         assert.equal(t.store.allOn(), false);
-        assert.equal(t.store.on('incidentAdvisor'), false, 'saved on, but it only works with all AI on');
+        assert.equal(t.store.on('incidentAdvisor'), false);
     } finally { t.done(); }
 });
 
@@ -304,14 +317,16 @@ test('the switch for all AI going off is written first: when the advisor write f
     } finally { t.done(); }
 });
 
-test('when the switch for all AI cannot be written off, the advisor switch is not written on either', () => {
+test('when the switch for all AI cannot be written off, AI is off all the same and the advisor switch is not written on', () => {
     const t = failingSetup({ own: { ...OWN_OFF, all: true }, aiopsStart: { localAi: true, advisor: { enabled: false, model: MODEL } }, failOwn: () => true });
     try {
-        assert.throws(() => t.store.save({ all: false, incidentAdvisor: true }), (error) => {
-            assert.deepEqual(error.changed, []);
+        const lines = quietErrors(() => assert.throws(() => t.store.save({ all: false, incidentAdvisor: true }), (error) => {
+            assert.deepEqual(error.changed, [['all', false]]);
             return true;
-        });
+        }));
+        assert.equal(lines.length, 1);
         assert.equal(t.aiops().advisor.enabled, false);
+        assert.equal(t.store.allOn(), false);
         assert.equal(t.store.on('incidentAdvisor'), false);
     } finally { t.done(); }
 });
@@ -572,15 +587,20 @@ test('a save that does not change the advisor never writes the incident settings
 });
 
 // The AI Settings page script in a sandbox. The fake fetch answers the save (PUT) with put and the read again (GET)
-// with get; an Error is thrown like a lost connection.
-function pageSetup({ put, get, hold = null }) {
+// with get; an Error is thrown like a lost connection. drawn: the page has its elements, so the switches are drawn too.
+function pageSetup({ put, get, hold = null, drawn = false }) {
     const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/aiSettings.js'), 'utf8');
     const status = { textContent: '', error: false, classList: { toggle: (name, on) => { if (name === 'is-error') status.error = Boolean(on); } } };
     const rows = { innerHTML: '' };
     const calls = [];
+    const master = {};
+    const notes = {}; // what stands in each note of a settings file, or null
+    const elements = { 'ai-settings-status': status, 'ai-settings-rows': rows };
+    if (drawn) Object.assign(elements, { 'ai-settings-all': master, 'ai-settings-all-state': {}, 'ai-settings-page': { classList: { toggle: () => {} } } });
     const page = vm.createContext({
         console,
-        document: { getElementById: (id) => ({ 'ai-settings-status': status, 'ai-settings-rows': rows }[id] || null), addEventListener: () => {} },
+        document: { getElementById: (id) => elements[id] || null, addEventListener: () => {} },
+        uiFileProblem: (id, text) => { notes[id] = text || null; },
         sessionStorage: { getItem: () => 'system_admin' },
         uiPill: () => '',
         escapeHtmlSafe: (text) => String(text),
@@ -594,7 +614,7 @@ function pageSetup({ put, get, hold = null }) {
         }
     });
     vm.runInContext(`${source}\nthis.saveAiSetting = saveAiSetting;\nthis.state = () => ({ data: aiSettingsData, ai: adminAiState, busy: aiSettingsBusy });\nthis.refresh = refreshAdminAiState;\nthis.load = loadAiSettingsPage;\nthis.setData = (data) => { aiSettingsData = data; };`, page, { filename: 'aiSettings.js' });
-    return { page, status, rows, calls };
+    return { page, status, rows, calls, master, notes };
 }
 const EFFECTIVE_OFF = { reportModels: false, pledgeCheck: false, translate: false, incidentAdvisor: false };
 const pageAnswer = (settings, effective = EFFECTIVE_OFF) => ({ success: true, settings, effective, pledge: {} });
@@ -739,7 +759,7 @@ test('the save route writes no audit row when nothing was saved, and no row for 
     try {
         const failed = putAiSettings(t, { translate: true });
         assert.equal(failed.status, 500);
-        assert.equal(failed.body.error, 'Could not save the AI settings.');
+        assert.equal(failed.body.error, 'Could not save the AI settings, so nothing was changed.');
         assert.deepEqual(failed.body.changed, []);
         assert.deepEqual(failed.body.settings, ALL_OFF);
         assert.deepEqual(failed.rows, []);
@@ -755,7 +775,7 @@ test('a first save that fails after the old advisor went off is not called a par
     try {
         const out = putAiSettings(t, { all: true });
         assert.equal(out.status, 500);
-        assert.equal(out.body.error, 'Could not save the AI settings.');
+        assert.equal(out.body.error, 'Could not save the AI settings, so nothing was changed.');
         assert.deepEqual(out.body.changed, []);
         assert.deepEqual(out.rows, []);
         assert.deepEqual(out.body.settings, ALL_OFF);
@@ -862,7 +882,7 @@ test('a save opens the file itself, so it never writes over one it cannot open, 
         assert.equal(t.store.on('translate'), true);
         const locked = () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
         const lines = quietErrors(() => {
-            opens(t.file, () => assert.throws(() => t.store.save({ incidentAdvisor: true, all: false }), /could not be opened/), locked);
+            opens(t.file, () => assert.throws(() => t.store.save({ incidentAdvisor: true }), /could not be opened/), locked);
             assert.deepEqual([JSON.parse(t.ownText()), t.aiops()], [TRANSLATE, ADVISOR_OFF]);
             assert.equal(t.store.on('translate'), true, 'the lock is gone');
             fs.writeFileSync(t.file, '{');
@@ -870,5 +890,543 @@ test('a save opens the file itself, so it never writes over one it cannot open, 
         });
         assert.deepEqual(lines.map((line) => line.match(/Could not \w+/)[0]), ['Could not open', 'Could not read']);
     } finally { t.done(); }
+});
+
+// ---------------------------------------------------------------- "All AI off" when the settings file cannot be saved
+
+const ALL_WORK = { all: true, reportModels: true, pledgeCheck: true, translate: true };
+const ADVISOR_ON = { localAi: true, advisor: { enabled: true, model: MODEL } };
+const FEATURES = aiSettings.KEYS.filter((key) => key !== 'all');
+const working = (store) => FEATURES.filter((key) => store.on(key));
+// a stand in for a program that does not let the settings file be opened
+const busy = () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
+
+test('all AI off with a settings file that cannot be written: a small file holds it off in both servers and after a restart, until a save works', () => {
+    let full = true;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => full });
+    try {
+        const kiosk = t.other(); // the kiosk server: it has read the switches before
+        assert.deepEqual(working(kiosk), FEATURES);
+        let result;
+        const lines = quietErrors(() => { result = t.store.save({ all: false }); });
+        assert.deepEqual([result.changed, result.held, result.settings.all], [[['all', false]], 'file', false]);
+        assert.equal(lines.length, 1);
+        assert.match(lines[0], /Could not save "All AI off" in ai-settings\.json \(.*\), so a small file next to it holds every AI feature off/);
+        assert.deepEqual(JSON.parse(t.ownText()), ALL_WORK, 'the settings file still says on');
+        assert.deepEqual(JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off, ['all']);
+        for (const store of [t.store, kiosk, t.other()]) {
+            assert.deepEqual(working(store), []);
+            assert.deepEqual([store.allOn(), store.ollamaInUse(), store.saved().all, store.read().all], [false, false, false, false]);
+            const { held } = store.status();
+            assert.deepEqual([held.by, held.switches], ['file', ['all']]);
+            assert.match(held.text, /^Every AI feature is off, and stays off after a restart\. .*could not be saved, so a second small file/);
+        }
+        // the file can be written again: any save puts "off" into it and lets go of the small file
+        full = false;
+        assert.deepEqual(t.store.save({ translate: false }).changed, [['translate', false]]);
+        assert.deepEqual(JSON.parse(t.ownText()), { ...ALL_WORK, all: false, translate: false });
+        assert.equal(fs.existsSync(t.holdFile), false);
+        assert.equal(t.store.status().held, undefined);
+        assert.deepEqual(working(kiosk), []);
+        // and switched on it works again, everywhere
+        assert.deepEqual(t.store.save({ all: true }).changed, [['all', true]]);
+        assert.deepEqual([working(t.store), working(kiosk)], [['reportModels', 'pledgeCheck', 'incidentAdvisor'], ['reportModels', 'pledgeCheck', 'incidentAdvisor']]);
+    } finally { t.done(); }
+});
+
+test('all AI off with no file that can be written: this server holds it off, says that the kiosk server and a restart do not, and tries again once a minute', () => {
+    let tries = 0;
+    let full = true;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => full, failHold: () => { tries += 1; return full; } });
+    try {
+        const kiosk = t.other();
+        let result;
+        const lines = quietErrors(() => { result = t.store.save({ all: false }); });
+        assert.deepEqual([result.changed, result.held], [[['all', false]], 'memory']);
+        assert.match(lines[0], /so this server holds every AI feature off in its memory$/);
+        assert.deepEqual([working(t.store), t.store.allOn()], [[], false]);
+        assert.deepEqual(working(kiosk), FEATURES, 'nothing tells the other server, and the page says so');
+        const { held } = t.store.status();
+        assert.equal(held.by, 'memory');
+        assert.match(held.text, /could not be saved\. If the server restarts now, the switches saved before count again, and AI can be on\./);
+        assert.match(held.text, /kiosk server \(port 3003\) follows the saved switches too, so its pledge check may still use AI\./);
+        assert.equal(tries, 1, 'one try, not one per question');
+        t.clock.now += 59999;
+        assert.equal(t.store.allOn(), false);
+        assert.equal(tries, 1, 'not yet a minute');
+        t.clock.now += 1;
+        assert.equal(t.store.allOn(), false);
+        assert.equal(tries, 2);
+        t.clock.now -= 3600000;
+        assert.equal(t.store.allOn(), false);
+        assert.equal(tries, 3, 'a clock set back an hour does not stop the tries');
+        full = false;
+        t.clock.now += 60000;
+        assert.equal(t.store.status().held.by, 'file', 'saved now, in the small file');
+        assert.deepEqual([working(t.store), working(kiosk), working(t.other())], [[], [], []]);
+        t.clock.now += 60000;
+        assert.equal(t.store.allOn(), false);
+        assert.equal(tries, 4, 'no try once it is saved');
+    } finally { t.done(); }
+});
+
+test('all AI off held in memory ends with a save that works, and not with one that fails', () => {
+    let full = true;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => full, failHold: () => full });
+    try {
+        quietErrors(() => {
+            t.store.save({ all: false });
+            assert.throws(() => t.store.save({ all: true }), (error) => { assert.deepEqual(error.changed, []); return true; });
+        });
+        assert.deepEqual(working(t.store), []);
+        full = false;
+        assert.deepEqual(t.store.save({ all: true }).changed, [['all', true]], 'an admin switched it on again');
+        assert.deepEqual([working(t.store), t.store.status().held], [FEATURES, undefined]);
+    } finally { t.done(); }
+});
+
+test('all AI off holds when the settings file cannot be opened, when a new PC cannot make it, and when the incident settings cannot be read', () => {
+    const locked = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+    try {
+        assert.deepEqual(working(locked.store), FEATURES);
+        quietErrors(() => opens(locked.file, () => {
+            assert.equal(locked.store.save({ all: false }).held, 'file');
+            assert.deepEqual([locked.store.status().held.by, locked.store.status().unreadable], ['file', true], 'told while the file cannot be read too');
+        }, busy));
+        assert.deepEqual(JSON.parse(locked.ownText()), ALL_WORK, 'nothing is written over it');
+        assert.deepEqual([working(locked.store), working(locked.other())], [[], []], 'AI does not come back when the other program lets go of the file');
+    } finally { locked.done(); }
+
+    const fresh = failingSetup({ aiopsStart: ADVISOR_ON, failOwn: () => true });
+    try {
+        quietErrors(() => assert.equal(fresh.store.save({ all: false }).held, 'file'));
+        fs.writeFileSync(fresh.file, JSON.stringify(ALL_WORK)); // the old settings come back, from a backup for example
+        assert.deepEqual([working(fresh.store), working(fresh.other())], [[], []]);
+    } finally { fresh.done(); }
+
+    const blind = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failRead: () => true, failAiops: () => true });
+    try {
+        const result = blind.store.save({ all: false });
+        assert.deepEqual([result.changed, result.held], [[['all', false]], null]);
+        assert.equal(JSON.parse(blind.ownText()).all, false, 'saved in the settings file: this switch does not need the incident settings');
+    } finally { blind.done(); }
+});
+
+test('a small file that is damaged, empty or no file at all holds every AI feature off', () => {
+    for (const [name, make] of [
+        ['cut off', (file) => fs.writeFileSync(file, '{"off":["al')],
+        ['empty', (file) => fs.writeFileSync(file, '')],
+        ['null', (file) => fs.writeFileSync(file, 'null')],
+        ['no switches', (file) => fs.writeFileSync(file, '{"off":[]}')],
+        ['a switch nobody knows', (file) => fs.writeFileSync(file, '{"off":["reportModels","faceCheck"]}')],
+        ['a word in place of the list', (file) => fs.writeFileSync(file, '{"off":"reportModels"}')],
+        ['a folder', (file) => fs.mkdirSync(file)]
+    ]) {
+        const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+        try {
+            make(t.holdFile);
+            assert.deepEqual([working(t.store), t.store.allOn(), t.store.status().held.switches], [[], false, ['all']], name);
+            assert.deepEqual(JSON.parse(t.ownText()), ALL_WORK, `${name}: a read changes nothing`);
+            if (name === 'a folder') continue;
+            assert.deepEqual(t.store.save({ all: true }).changed, [['all', true]], name);
+            assert.deepEqual(working(t.store), FEATURES, `${name}: switched on by an admin`);
+        } finally { t.done(); }
+    }
+});
+
+test('AI is not switched on while the small file that holds it off cannot be removed, and nothing is changed then', () => {
+    let stuck = true;
+    const t = failingSetup({ own: { ...ALL_WORK, translate: false }, aiopsStart: ADVISOR_OFF, failRemove: () => stuck });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['all'] }));
+        const before = t.store.saved();
+        assert.throws(() => t.store.save({ all: true, translate: true, incidentAdvisor: true }), (error) => {
+            assert.match(error.message, /could not be removed/);
+            assert.deepEqual(error.changed, []);
+            return true;
+        });
+        assert.deepEqual([t.store.saved(), working(t.store), working(t.other())], [before, [], []]);
+        assert.equal(t.aiops().advisor.enabled, false);
+        // a save that switches nothing held on does not need it gone: the settings file says off by now
+        assert.deepEqual(t.store.save({ translate: true }).changed, [['translate', true]]);
+        assert.deepEqual([JSON.parse(t.ownText()).all, t.store.status().held, fs.existsSync(t.holdFile)], [false, undefined, true]);
+        stuck = false;
+        t.store.save({ all: true });
+        assert.deepEqual(working(t.store), ['reportModels', 'pledgeCheck', 'translate']);
+    } finally { t.done(); }
+});
+
+test('a small file that is still there after its removal seemed to work stops the save too', () => {
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+    const real = fs.unlinkSync;
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['all'] }));
+        fs.unlinkSync = () => {}; // Windows takes a file away only when the last program lets go of it
+        assert.throws(() => t.store.save({ all: true }), (error) => { assert.match(error.message, /still there/); assert.deepEqual(error.changed, []); return true; });
+        assert.deepEqual(working(t.store), []);
+    } finally { fs.unlinkSync = real; t.done(); }
+});
+
+test('a feature that is held off stays held when "All AI off" has to be held too, and is not switched on with all AI', () => {
+    let full = true;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_OFF, failOwn: () => full });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['reportModels'] }));
+        assert.deepEqual(working(t.store), ['pledgeCheck', 'translate']);
+        quietErrors(() => t.store.save({ all: false }));
+        assert.deepEqual(JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off, ['reportModels', 'all']);
+        full = false;
+        t.store.save({ all: true });
+        assert.deepEqual([working(t.store), working(t.other())], [['pledgeCheck', 'translate'], ['pledgeCheck', 'translate']]);
+    } finally { t.done(); }
+});
+
+test('"All AI off" still holds after a small file that another program had locked can be read again', () => {
+    // it lists one feature only, and while it is locked nobody can know that
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => true });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['reportModels'] }));
+        quietErrors(() => opens(t.holdFile, () => {
+            assert.equal(t.store.save({ all: false }).held, 'memory');
+            assert.deepEqual([working(t.store), t.store.status().held.by], [[], 'memory']);
+        }, busy));
+        assert.deepEqual(JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off, ['reportModels'], 'not written over');
+        assert.deepEqual(working(t.store), [], 'AI does not come back when the other program lets go of it');
+        t.clock.now += 60000;
+        assert.deepEqual([working(t.store), t.store.status().held.by, working(t.other())], [[], 'file', []]);
+        assert.deepEqual(JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off, ['reportModels', 'all'], 'both are held now');
+    } finally { t.done(); }
+});
+
+test('"All AI off" that is saved while the small file is locked leaves that file, so what it holds off stays off', () => {
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_OFF });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['reportModels'] }));
+        opens(t.holdFile, () => assert.equal(t.store.save({ all: false }).held, null), busy);
+        assert.deepEqual([JSON.parse(t.ownText()).all, fs.existsSync(t.holdFile)], [false, true]);
+        t.store.save({ all: true });
+        assert.deepEqual([working(t.store), working(t.other())], [['pledgeCheck', 'translate'], ['pledgeCheck', 'translate']]);
+    } finally { t.done(); }
+});
+
+test('a small file that is locked for a moment does not turn "one feature is held off" into "all AI is held off"', () => {
+    let broken = true;
+    let writes = 0;
+    const t = failingSetup({ own: ONLY_TRANSLATE, aiopsStart: ADVISOR_OFF, failAiops: () => broken, failOwn: () => broken && ++writes > 1, failHold: () => broken });
+    try {
+        quietErrors(() => assert.throws(() => t.store.save({ reportModels: true, incidentAdvisor: true })));
+        assert.deepEqual([t.store.status().held.by, working(t.store)], ['memory', ['translate']]);
+        broken = false;
+        t.clock.now += 60000;
+        opens(t.holdFile, () => assert.deepEqual(working(t.store), [], 'nobody can know what it holds'), busy);
+        assert.deepEqual(working(t.store), ['translate'], 'only the feature of the failed save stays off');
+        t.clock.now += 60000;
+        assert.deepEqual([working(t.store), JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off], [['translate'], ['reportModels']]);
+    } finally { t.done(); }
+});
+
+test('a save is refused while the small file is locked, before anything is written, and the answer says why', () => {
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['all'] }));
+        opens(t.holdFile, () => {
+            const out = putAiSettings(t, { all: true, incidentAdvisor: false });
+            assert.deepEqual([out.status, out.body.changed, out.rows], [500, [], []]);
+            assert.match(out.body.error, /^Could not save the AI settings, so nothing was changed\. The small file that holds AI off, .*ai-settings-off\.json, could not be opened or removed\. Another program may be using it\.$/);
+        }, busy);
+        assert.deepEqual([JSON.parse(t.ownText()), t.aiops().advisor.enabled, working(t.store)], [ALL_WORK, true, []]);
+    } finally { t.done(); }
+    const stuck = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failRemove: () => true });
+    try {
+        fs.writeFileSync(stuck.holdFile, JSON.stringify({ off: ['all'] }));
+        assert.match(putAiSettings(stuck, { all: true }).body.error, /nothing was changed\. The small file .* could not be opened or removed\./);
+    } finally { stuck.done(); }
+});
+
+test('a small file that says it already is not written again', () => {
+    let writes = 0;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => true, failHold: () => { writes += 1; return false; } });
+    try {
+        quietErrors(() => { for (let i = 0; i < 3; i++) assert.equal(t.store.save({ all: false }).held, 'file'); });
+        assert.equal(writes, 1);
+        fs.writeFileSync(t.holdFile, '{"off":["al'); // damaged: it holds AI off, but it is made good again
+        quietErrors(() => t.store.save({ all: false }));
+        assert.deepEqual([writes, JSON.parse(fs.readFileSync(t.holdFile, 'utf8')).off], [2, ['all']]);
+    } finally { t.done(); }
+});
+
+test('"All AI off" pressed again once the settings file can be written is saved there, and the small file goes', () => {
+    let full = true;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => full });
+    try {
+        quietErrors(() => t.store.save({ all: false }));
+        assert.equal(fs.existsSync(t.holdFile), true);
+        full = false;
+        assert.equal(t.store.save({ all: false }).held, null);
+        assert.deepEqual([fs.existsSync(t.holdFile), JSON.parse(t.ownText()).all, working(t.store)], [false, false, []]);
+    } finally { t.done(); }
+});
+
+test('"All AI off" as the first save of a new PC switches off an advisor left on from before, so it does not come on with all AI later', () => {
+    const t = failingSetup({ aiopsStart: ADVISOR_ON });
+    try {
+        assert.deepEqual([t.store.save({ all: false }).changed, t.aiops().advisor.enabled], [[], false]);
+        t.store.save({ all: true });
+        assert.deepEqual(working(t.store), []);
+    } finally { t.done(); }
+});
+
+test('"All AI off" without the folder of the settings is held in memory, and still holds when the folder is back', () => {
+    let gone = false;
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON });
+    const store = aiSettings.createStore({ file: () => { if (gone) throw new Error('the folder is gone (test)'); return t.file; }, aiops: { read: t.aiops, write: () => {} }, now: () => t.clock.now });
+    try {
+        assert.deepEqual(working(store), FEATURES);
+        gone = true;
+        quietErrors(() => {
+            assert.equal(store.status().held, undefined, 'nothing is held yet, so the page names no small file');
+            assert.equal(store.save({ all: false }).held, 'memory');
+            assert.equal(store.status().held.by, 'memory', 'there is no small file, so the page does not name one');
+        });
+        gone = false;
+        assert.deepEqual([working(store), fs.existsSync(t.holdFile)], [[], false]);
+        t.clock.now += 60000;
+        assert.deepEqual([working(store), store.status().held.by, working(t.other())], [[], 'file', []]);
+    } finally { t.done(); }
+});
+
+test('the small file is flushed to the disk, so a power cut does not lose it', () => {
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => true });
+    try {
+        quietErrors(() => t.store.save({ all: false }));
+        assert.deepEqual(t.count.holdOptions, { flush: true });
+    } finally { t.done(); }
+});
+
+test('while the small file holds all AI off, a feature that only this server could hold off is not told as one that a restart brings back', () => {
+    let writes = 0;
+    const t = failingSetup({ own: OWN_OFF, aiopsStart: ADVISOR_OFF, failOwn: () => ++writes > 1, failHold: () => true, failRemove: () => true });
+    try {
+        fs.writeFileSync(t.holdFile, JSON.stringify({ off: ['all'] }));
+        quietErrors(() => assert.throws(() => t.store.save({ all: true, reportModels: true }), (error) => { assert.deepEqual(error.changed, []); return true; }));
+        assert.deepEqual(JSON.parse(t.ownText()), { ...OWN_OFF, all: true, reportModels: true }, 'it could not be put back');
+        assert.deepEqual([t.store.status().held.by, working(t.store), working(t.other())], ['file', [], []]);
+    } finally { t.done(); }
+});
+
+// ---------------------------------------------------------------- a save of several switches is all or nothing
+
+// the example of a save that failed half way: the first file was written, the second was not
+const TWO_FILES = { reportModels: true, translate: false, incidentAdvisor: true };
+const ONLY_TRANSLATE = { ...OWN_OFF, all: true, translate: true };
+
+test('a save of several switches that fails half way leaves every switch as it was', () => {
+    const t = failingSetup({ own: ONLY_TRANSLATE, aiopsStart: ADVISOR_OFF, failAiops: () => true });
+    try {
+        assert.throws(() => t.store.save(TWO_FILES), (error) => { assert.deepEqual(error.changed, []); return true; });
+        assert.deepEqual([JSON.parse(t.ownText()), working(t.store), working(t.other())], [ONLY_TRANSLATE, ['translate'], ['translate']]);
+        assert.equal(fs.existsSync(t.holdFile), false);
+    } finally { t.done(); }
+});
+
+test('what a failed save switched on and could not take back is held off, in the small file or in this server', () => {
+    for (const by of ['file', 'memory']) {
+        let writes = 0;
+        let broken = true;
+        const t = failingSetup({ own: ONLY_TRANSLATE, aiopsStart: ADVISOR_OFF, failAiops: () => broken, failOwn: () => broken && ++writes > 1, failHold: () => by === 'memory' });
+        try {
+            const lines = quietErrors(() => assert.throws(() => t.store.save(TWO_FILES), (error) => {
+                assert.deepEqual(error.changed, [['translate', false]], `${by}: what went off stays off, and that is said`);
+                return true;
+            }));
+            assert.equal(lines.filter((line) => /Could not put the AI settings back/.test(line)).length, 1, by);
+            assert.equal(JSON.parse(t.ownText()).reportModels, true, `${by}: the settings file could not be put back`);
+            assert.deepEqual(working(t.store), [], by);
+            assert.deepEqual(working(t.other()), by === 'file' ? [] : ['reportModels'], by);
+            const { held, settings } = t.store.status();
+            assert.deepEqual([held.by, held.switches, settings.reportModels, settings.all], [by, ['reportModels'], false, true]);
+            assert.match(held.text, by === 'file' ? /small file on the server keeps off what that save switched on, also after a restart/ : /off in this server, but the file says on: after a restart it can be on, and the kiosk server/);
+            broken = false;
+            assert.deepEqual(t.store.save({ reportModels: true }).changed, [['reportModels', true]]);
+            assert.deepEqual([working(t.store), working(t.other()), t.store.status().held], [['reportModels'], ['reportModels'], undefined], by);
+        } finally { t.done(); }
+    }
+});
+
+// the store on two files that are kept in memory, so thousands of saves take a second. failing.now(n) says whether the
+// n-th write or removal fails, failing.after() runs after each one
+function memorySetup(own, advisorOn, holding) {
+    const FILE = 'memory:ai-settings.json';
+    const files = new Map();
+    let stamp = 1n;
+    const put = (name, value) => files.set(name, { text: JSON.stringify(value), at: stamp++ });
+    const real = { read: fs.readFileSync, stat: fs.statSync };
+    const missing = Object.assign(new Error('no such file (test)'), { code: 'ENOENT' });
+    const found = (name) => { if (!files.has(name)) throw missing; return files.get(name); };
+    const ours = (name) => String(name).startsWith('memory:');
+    fs.readFileSync = (name, ...rest) => (ours(name) ? found(name).text : real.read(name, ...rest));
+    fs.statSync = (name, ...rest) => (ours(name) ? { mtimeNs: found(name).at, ctimeNs: 1n, size: 1n, ino: 1n } : real.stat(name, ...rest));
+    put(FILE, own);
+    if (holding) put('memory:ai-settings-off.json', { off: holding });
+    let aiops = { localAi: true, advisor: { enabled: advisorOn, model: MODEL } };
+    let n = 0;
+    const failing = { now: () => false, after: () => {} };
+    const step = (write) => {
+        if (failing.now(n++)) throw new Error('could not be written (test)');
+        write();
+        failing.after();
+    };
+    const make = () => aiSettings.createStore({
+        file: () => FILE, now: () => 1e12,
+        aiops: { read: () => aiops, write: (next) => step(() => { aiops = JSON.parse(JSON.stringify(next)); }) },
+        writeJson: (name, value) => step(() => put(name, value)),
+        removeFile: (name) => { found(name); step(() => files.delete(name)); }
+    });
+    return { store: make(), other: make, failing, done: () => { fs.readFileSync = real.read; fs.statSync = real.stat; } };
+}
+
+test('no fault of any write lets a feature work that was off and not asked for, and a failed save switches nothing on', () => {
+    const keys = ['all', 'reportModels', 'incidentAdvisor'];
+    const faults = [];
+    for (let i = 0; i < 5; i++) faults.push([`only write ${i}`, (n) => n === i], [`every write from ${i} on`, (n) => n >= i]);
+    const seen = { runs: 0, failed: 0, file: 0, memory: 0 };
+    quietErrors(() => {
+        for (const holding of [null, ['all'], ['reportModels']]) for (let b = 0; b < 8; b++) for (let r = 1; r < 27; r++) for (const [name, fault] of faults) {
+            const own = { ...OWN_OFF, all: Boolean(b & 1), reportModels: Boolean(b & 2) };
+            const request = {};
+            keys.forEach((key, i) => { const pick = Math.floor(r / 3 ** i) % 3; if (pick) request[key] = pick === 2; });
+            const t = memorySetup(own, Boolean(b & 4), holding);
+            try {
+                const label = JSON.stringify({ own, advisor: Boolean(b & 4), holding, request, name });
+                const before = { saved: t.store.saved(), works: working(t.store) };
+                // a feature may only come on when the request and the switches from before it say so together
+                const next = { ...before.saved, ...request };
+                const asked = (key) => next.all && next[key];
+                const fresh = (list) => list.filter((key) => !before.works.includes(key));
+                const kiosk = t.other(); // it can be asked between two writes
+                const moments = new Set();
+                t.failing.now = fault;
+                t.failing.after = () => { for (const key of fresh(working(kiosk))) moments.add(key); };
+                let error = null;
+                try { t.store.save(request); } catch (e) { error = e; }
+                t.failing.after = () => {};
+                assert.deepEqual([...moments].filter((key) => !asked(key)), [], `not asked for, between two writes: ${label}`);
+                const by = (t.store.status().held || {}).by;
+                const after = { saved: t.store.saved(), works: working(t.store) };
+                const restarted = working(t.other());
+                assert.deepEqual(fresh(after.works).filter((key) => !asked(key)), [], `not asked for: ${label}`);
+                assert.deepEqual(fresh(restarted).filter((key) => !asked(key)), [], `not asked for, after a restart: ${label}`);
+                if (error) assert.deepEqual(fresh(after.works), [], `left on by a failed save: ${label}`);
+                if (error && by !== 'memory') assert.deepEqual(fresh(restarted), [], `left on after a restart, without a word: ${label}`);
+                if (request.all === false) assert.deepEqual(after.works, [], `all AI off did not work: ${label}`);
+                if (request.all === false && by !== 'memory') assert.deepEqual(restarted, [], `all AI off did not last, without a word: ${label}`);
+                if (error && request.all !== false && name.startsWith('only')) assert.deepEqual([after, error.changed], [before, []], `not as before: ${label}`);
+                if (error) assert.deepEqual(error.changed.map(([key]) => key), aiSettings.KEYS.filter((key) => key in request && after.saved[key] !== before.saved[key]), `changed says something else: ${label}`);
+                if (!error && !by) for (const [key, value] of Object.entries(request)) assert.deepEqual([after.saved[key], t.other().saved()[key]], [value, value], `answered as saved: ${label}`);
+                seen.runs += 1;
+                if (error) seen.failed += 1;
+                if (by) seen[by] += 1;
+            } finally { t.done(); }
+        }
+    });
+    assert.equal(seen.runs, 3 * 8 * 26 * 10);
+    assert.ok(seen.failed > 1000 && seen.file > 100 && seen.memory > 50, `every kind of outcome was met: ${JSON.stringify(seen)}`);
+});
+
+// ---------------------------------------------------------------- what the route answers for it
+
+test('the route answers "All AI off" held by the small file as done, with what that means, and writes its audit row', () => {
+    const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => true });
+    try {
+        const out = putAiSettings(t, { all: false });
+        assert.deepEqual([out.status, out.body.success, out.body.held.by, out.body.settings.all, out.body.changed], [200, true, 'file', false, ['all']]);
+        assert.deepEqual(out.body.effective, EFFECTIVE_OFF);
+        assert.deepEqual(out.rows, [['AI_SETTING_OFF', 'tester', 'ai_settings:all', null]]);
+    } finally { t.done(); }
+});
+
+test('the route never answers "All AI off" as saved when only this server holds it, and the audit row says so too', () => {
+    for (const body of [{ all: false }, { all: false, incidentAdvisor: false }]) {
+        const t = failingSetup({ own: ALL_WORK, aiopsStart: ADVISOR_ON, failOwn: () => true, failHold: () => true });
+        try {
+            const out = putAiSettings(t, body);
+            assert.deepEqual([out.status, out.body.success, out.body.held.by, out.body.settings.all, out.body.changed], [500, false, 'memory', false, ['all']]);
+            assert.equal(out.body.error, 'Every AI feature is off in this server now, but that could not be saved.');
+            assert.deepEqual(out.body.effective, EFFECTIVE_OFF);
+            assert.deepEqual(out.rows, [['AI_ALL_OFF_NOT_SAVED', 'tester', 'ai_settings:all', null]]);
+        } finally { t.done(); }
+    }
+});
+
+test('every press on "All AI off" writes one audit row, also when AI was off already', () => {
+    const t = failingSetup({ own: { ...OWN_OFF, reportModels: true }, aiopsStart: ADVISOR_OFF });
+    try {
+        for (const body of [{ all: false }, { ...OWN_OFF, reportModels: true, incidentAdvisor: false }]) {
+            const out = putAiSettings(t, body);
+            assert.deepEqual([out.status, out.body.changed], [200, []], 'nothing changed');
+            assert.deepEqual(out.rows, [['AI_SETTING_OFF', 'tester', 'ai_settings:all', null]]);
+        }
+    } finally { t.done(); }
+});
+
+test('Audit Logs has a sentence for the press that could not be saved', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/audit.js'), 'utf8');
+    const lists = source.slice(source.indexOf('const AUDIT_SENTENCES'), source.indexOf('};', source.indexOf('const AUDIT_NAMES')) + 2);
+    const page = vm.createContext({});
+    vm.runInContext(`${lists}\n${/function auditTargetText[\s\S]*?\n\}/.exec(source)[0]}\n${/function auditSentence[\s\S]*?\n\}/.exec(source)[0]}`, page);
+    const say = (action) => ({ ...vm.runInContext(`auditSentence(${JSON.stringify({ action, target_type: 'ai_settings:all', target_id: null })})`, page) });
+    assert.deepEqual(say('AI_SETTING_OFF'), { text: 'switched off all AI features', known: true });
+    assert.deepEqual(say('AI_ALL_OFF_NOT_SAVED'), { text: 'switched off all AI features, but it could not be saved', known: true });
+});
+
+test('the route says that nothing was changed after a save of several switches failed half way, and writes no audit row', () => {
+    const t = failingSetup({ own: ONLY_TRANSLATE, aiopsStart: ADVISOR_OFF, failAiops: () => true });
+    try {
+        const out = putAiSettings(t, TWO_FILES);
+        assert.deepEqual([out.status, out.body.error, out.body.changed, out.rows], [500, 'Could not save the AI settings, so nothing was changed.', [], []]);
+        assert.deepEqual(out.body.settings, { ...ALL_OFF, all: true, translate: true });
+    } finally { t.done(); }
+});
+
+// ---------------------------------------------------------------- what the page says for it
+
+const heldAnswer = (by, more = {}) => ({ ...pageAnswer({ ...ALL_OFF, translate: true }), held: { by, switches: ['all'], text: `the note for ${by}` }, ...more });
+
+test('after "All AI off" that is not in the settings file the page never says saved, and shows the note of the server', async () => {
+    for (const [name, put, calls] of [
+        ['the small file holds it', { status: 200, body: { ...heldAnswer('file'), changed: ['all'] } }, ['PUT']],
+        ['only this server holds it', { status: 500, body: { ...heldAnswer('memory'), success: false, error: 'Every AI feature is off in this server now, but that could not be saved.', changed: ['all'] } }, ['PUT']],
+        ['the answer was lost', new TypeError('Failed to fetch'), ['PUT', 'GET']]
+    ]) {
+        const t = pageSetup({ put, get: { status: 200, body: heldAnswer('memory') }, drawn: true });
+        t.page.setData(pageAnswer({ ...ALL_OFF, all: true, translate: true }, { ...EFFECTIVE_OFF, translate: true }));
+        await t.page.saveAiSetting('all', false);
+        assert.deepEqual(t.calls, calls, name);
+        assert.equal(t.status.textContent, 'All AI features is off now, but not in the settings file. Read the note at the top of this page.', name);
+        assert.equal(t.status.error, true, name);
+        assert.deepEqual([t.master.checked, t.master.disabled], [false, false], `${name}: the switch shows off and can be used`);
+        assert.deepEqual(t.page.state().ai, EFFECTIVE_OFF, name);
+        assert.equal(t.notes['ai-settings-held'], name === 'the small file holds it' ? 'the note for file' : 'the note for memory', name);
+    }
+});
+
+test('the note is there when the page is opened, stays after a save that failed, and goes with the first save that works', async () => {
+    const t = pageSetup({ put: { status: 500, body: { ...heldAnswer('file'), success: false, error: 'Could not save the AI settings, so nothing was changed.', changed: [] } }, get: { status: 200, body: heldAnswer('file') }, drawn: true });
+    await t.page.load();
+    assert.equal(t.notes['ai-settings-held'], 'the note for file');
+    await t.page.saveAiSetting('all', true);
+    assert.equal(t.status.textContent, 'Not saved. Could not save the AI settings, so nothing was changed. Read the note at the top of this page.');
+    assert.deepEqual([t.master.checked, t.notes['ai-settings-held']], [false, 'the note for file']);
+    const works = pageSetup({ put: { status: 200, body: { ...pageAnswer({ ...ALL_OFF, all: true }), changed: ['all'] } }, get: { status: 200, body: heldAnswer('file') }, drawn: true });
+    await works.page.load();
+    await works.page.saveAiSetting('all', true);
+    assert.equal(works.status.textContent, 'Saved: All AI features is on.');
+    assert.equal(works.notes['ai-settings-held'], null);
+});
+
+test('the place for the note is on the AI Settings page, hidden until it is needed', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
+    const page = html.slice(html.indexOf('<div id="ai-settings-page"'), html.indexOf('id="ai-settings-rows"'));
+    assert.match(page, /<p id="ai-settings-held" class="ui-note ui-note-warn ui-note-file" role="status" hidden><\/p>/);
 });
 // <Jun Kai end>

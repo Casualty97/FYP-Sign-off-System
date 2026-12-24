@@ -35,6 +35,7 @@ const MIN_NEWER = 4;
 // new action cannot stay off the lists unseen.
 const SETTINGS = new Set(['ACTIVATE_THEME', 'ADD_OVERLAY', 'ADMIN_IDLE_SIGNOUT_UPDATE', 'AIOPS_FIXES_OFF', 'AIOPS_FIXES_ON',
     'AIOPS_LOCAL_AI_OFF', 'AIOPS_LOCAL_AI_ON', 'AIOPS_SETTINGS_UPDATE', 'AI_SETTING_OFF', 'AI_SETTING_ON', 'BADGE_EMAIL_TEMPLATES_UPDATED',
+    'AI_ALL_OFF_NOT_SAVED',
     'DEACTIVATE_ALL_THEMES', 'DELETE_OVERLAY', 'DELETE_QUESTION', 'DELETE_THEME', 'EMAIL_CONFIG_UPDATED', 'FORM_UI_UPDATED', 'HARDWARE_ALERT_LINES_UPDATE',
     'HEALTH_SETTINGS_UPDATE', 'KEEP_POLICY_CHANGE', 'PARAMETERS_RESET', 'PARAMETERS_UPDATED', 'SAVE_THEME', 'UNDO_POLICY_CHANGE',
     'UPDATE_THEME', 'VISITOR_ARCHIVE_SETTINGS']);
@@ -99,6 +100,8 @@ const finite = (v) => v !== null && v !== undefined && Number.isFinite(Number(v)
 // raw rows -> sorted lists with times in ms. incidents: { id, detector, kind, subject, evidence, openedAt, closedAt };
 // rounds: full health rounds { at, dbMs, dbDown }; minutes: hardware minute averages { at, cpu, memory }; audits: { at, action }.
 // An incident an admin marked as a false alarm goes to falseAlarms: it is not an episode and not another open incident.
+// open: the incidents that count as "another one was open", which also holds the ones from before the first round that
+// were still open after it
 function prepare(raw) {
     const byAt = (a, b) => a.at - b.at;
     const rounds = (raw.rounds || []).map((r) => ({ at: Number(r.at), dbMs: finite(r.dbMs) ? Number(r.dbMs) : null, dbDown: r.dbDown === true }))
@@ -110,11 +113,13 @@ function prepare(raw) {
     const first = rounds.length ? rounds[0].at : Infinity;
     // A test incident is sent by hand, so it says nothing about the kiosk. An incident from before the first stored
     // health round is left out too: nothing normal was recorded around it to compare it with.
-    const kept = (raw.incidents || []).filter((i) => i.detector !== 'test')
+    const all = (raw.incidents || []).filter((i) => i.detector !== 'test')
         .map((i) => ({ ...i, openedAt: Number(i.openedAt), closedAt: finite(i.closedAt) ? Number(i.closedAt) : null }))
-        .filter((i) => Number.isFinite(i.openedAt) && i.openedAt >= first).sort((a, b) => a.openedAt - b.openedAt);
+        .filter((i) => Number.isFinite(i.openedAt)).sort((a, b) => a.openedAt - b.openedAt);
+    const kept = all.filter((i) => i.openedAt >= first);
     return {
         incidents: kept.filter((i) => i.verdict !== 'false-alarm'),
+        open: all.filter((i) => i.verdict !== 'false-alarm' && (i.openedAt >= first || i.closedAt === null || i.closedAt > first)),
         falseAlarms: kept.filter((i) => i.verdict === 'false-alarm'),
         rounds,
         minutes: (raw.minutes || []).map((m) => ({ at: Number(m.at), cpu: finite(m.cpu) ? Number(m.cpu) : null, memory: finite(m.memory) ? Number(m.memory) : null }))
@@ -269,7 +274,7 @@ function conditionsAt(ms, family, data, limits) {
     // a database found down counts as yes with or without a usual answer time
     if (found.down) out.database = true;
     else out.database = limits.database === null || found.slowest === null ? null : found.slowest > limits.database;
-    out.other = otherOpenAt(ms, data.incidents, family);
+    out.other = otherOpenAt(ms, data.open, family);
     out.admin = found.admin;
     out.job = found.job;
     const hour = Math.floor(((((ms + SGT_MS) % DAY) + DAY) % DAY) / HOUR);
@@ -425,7 +430,7 @@ function detailsAt(ms, family, data, limits) {
         const slowest = earlier.reduce((best, round) => (!best || round.dbMs > best.dbMs ? round : best), null);
         out.database = { checks: earlier.length, down, limit, slowest: slowest ? { at: slowest.at, ms: slowest.dbMs } : null };
     }
-    out.other = data.incidents.filter((i) => i.openedAt < ms && (i.closedAt === null || i.closedAt > ms) && familyOf(i) !== family)
+    out.other = data.open.filter((i) => i.openedAt < ms && (i.closedAt === null || i.closedAt > ms) && familyOf(i) !== family)
         .slice(0, 5).map((i) => ({ id: i.id, title: i.title || null, openedAt: i.openedAt }));
     const audits = between(data.audits, ms - BEFORE_MS, ms);
     for (const [key, kind] of [['admin', 'setting'], ['job', 'job']]) {

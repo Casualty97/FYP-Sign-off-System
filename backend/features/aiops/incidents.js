@@ -12,7 +12,11 @@ const { testIncident, testKinds, TEST_KIND_DEFAULT } = require('./testIncidents'
 const SEVERITIES = ['info', 'warn', 'critical'];
 const VERDICTS = ['correct', 'not-useful', 'false-alarm'];
 const SEEN_EVERY_MS = 10 * 60 * 1000;      // a "seen" line every 10 minutes in the first hour of an incident
-const SEEN_LATER_MS = 60 * 60 * 1000;      // then once an hour, so an incident open for days keeps a short timeline
+const SEEN_LATER_MS = 60 * 60 * 1000;      // then once an hour for a day
+// after that one each time the incident became a 24th older, so 30 days give about 110 lines and a year about 175. Nothing
+// is lost by it: the page takes the last time and the count from the incident's row, which every check updates
+const DAY_MS = 24 * 60 * 60 * 1000;
+const seenStep = (age) => Math.floor(Math.log(Math.max(1, age) / DAY_MS) / Math.log(25 / 24));
 const TEST_RESOLVE_MS = 10 * 60 * 1000;
 // the "service down" faults of the two servers (detectors.js) whose false alarm stops keeping them quiet after this
 const DOWN_QUIET_MS = 60 * 60 * 1000;
@@ -83,7 +87,12 @@ const OUTAGE_FINGERPRINT = 'services:down:database';
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (value) => { const d = new Date(ms(value) + SGT_OFFSET); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+const dateOf = (value) => new Date(ms(value) + SGT_OFFSET).toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+// two times of one text; both get their date when they are not on the same day in Singapore
+const clocks = (a, b) => [a, b].map((value) => (dateOf(a) === dateOf(b) ? clock(value) : `${clock(value)} on ${dateOf(value)}`));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// over 2 hours, minutes are hard to read
+const lengthOf = (minutes) => (minutes <= 120 ? plural(minutes, 'minute') : plural(Math.floor(minutes / 60), 'hour') + (minutes % 60 ? ` ${plural(minutes % 60, 'minute')}` : ''));
 const count = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
 function outageAnomaly(record) {
@@ -91,14 +100,16 @@ function outageAnomaly(record) {
     const endKnown = record.endKnown !== false;
     const failures = count(record.failures);
     const pathFailures = count(record.pathFailures);
-    const minutes = Math.max(1, Math.round((until - since) / 60000));
+    // between the two times as they are shown, which are cut to the minute
+    const minutes = Math.max(1, Math.floor(until / 60000) - Math.floor(since / 60000));
     const message = String(record.message || '').trim().slice(0, 140);
     const timedOut = Math.min(failures, count(record.timedOut));
     const waited = Math.round(count(record.waitedMs) / 1000);
     const found = timedOut ? 'got no answer from' : 'could not reach';
+    const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown
-        ? `The anomaly detection ${found} the MySQL database from ${clock(since)} to ${clock(until)} Singapore time (${plural(failures, 'failed check')}).`
-        : `The anomaly detection ${found} the MySQL database from ${clock(since)} Singapore time. The last failed check was at ${clock(lastFailedAt)}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
+        ? `The anomaly detection ${found} the MySQL database from ${from} to ${to} Singapore time (${plural(failures, 'failed check')}).`
+        : `The anomaly detection ${found} the MySQL database from ${from} Singapore time. The last failed check was at ${to}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
     if (timedOut) {
         const which = timedOut < failures ? `${timedOut} of these checks` : failures === 1 ? 'That check' : 'Each of these checks';
         const longest = waited ? ` (the longest wait for an answer was ${waited < 120 ? plural(waited, 'second') : plural(Math.round(waited / 60), 'minute')})` : '';
@@ -109,7 +120,7 @@ function outageAnomaly(record) {
     if (message) parts.push(`Last error: ${message}`);
     return {
         detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
-        title: `Database ${timedOut ? 'not answering' : 'down'} ${endKnown ? `for ${plural(minutes, 'minute')}` : `(last failed check ${clock(lastFailedAt)})`}`,
+        title: `Database ${timedOut ? 'not answering' : 'down'} ${endKnown ? `for ${lengthOf(minutes)}` : `(last failed check ${to})`}`,
         explanation: parts.join(' '),
         evidence: {
             metric: 'database', status: 'down', runs: failures, since: iso(since), until: iso(until), minutes, value: minutes, unit: 'minutes',
@@ -168,11 +179,12 @@ function putBackAnomaly(record) {
     const restored = record.restored === true;
     const summary = String(record.summary || '').trim().replace(/\.$/, '').slice(0, 600);
     const reason = String(record.reason || '').trim().replace(/\.$/, '').slice(0, 300);
+    const [began, ended] = clocks(since, until);
     const parts = [
-        `An update from ${from} to ${to} started at ${clock(since)} Singapore time.`,
+        `An update from ${from} to ${to} started at ${began} Singapore time.`,
         regression
-            ? `The new version failed a visitor path step that worked before the update, so the installer put ${from} back at ${clock(until)}.`
-            : `The update did not finish, so the installer put ${from} back at ${clock(until)}.`
+            ? `The new version failed a visitor path step that worked before the update, so the installer put ${from} back at ${ended}.`
+            : `The update did not finish, so the installer put ${from} back at ${ended}.`
     ];
     if (regression && summary) parts.push(`${summary}.`);
     else if (!regression && reason) parts.push(`What stopped it: ${reason}.`);
@@ -234,8 +246,12 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity }, at);
             seenAt.set(incident.id, ms(at));
         }
-        const seenEvery = ms(at) - ms(incident.opened_at) < SEEN_LATER_MS ? SEEN_EVERY_MS : SEEN_LATER_MS;
-        if (ms(at) - (seenAt.get(incident.id) || 0) >= seenEvery) {
+        const lastSeen = ms(incident.last_seen_at), age = ms(at) - ms(incident.opened_at);
+        // after a server restart the last line is not known: counted from the last check that saw it, so a restart adds none
+        if (!seenAt.has(incident.id)) seenAt.set(incident.id, lastSeen);
+        const due = age < DAY_MS ? ms(at) - seenAt.get(incident.id) >= (age < SEEN_LATER_MS ? SEEN_EVERY_MS : SEEN_LATER_MS)
+            : seenStep(age) > seenStep(lastSeen - ms(incident.opened_at));
+        if (due) {
             const detail = { occurrences: fields.occurrences };
             if (anomaly.evidence && typeof anomaly.evidence.value === 'number') detail.value = anomaly.evidence.value;
             await store.addEvent(incident.id, 'seen', detail, at);
