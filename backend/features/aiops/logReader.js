@@ -97,6 +97,32 @@ function readLines(file, from, to, midLine) {
     return { events, end: from + last + 1 };
 }
 
+// One look at the lines of a file since a moment, for a page that counts them: { events, complete }, or null when the file
+// cannot be read. complete is false when the lines that are left do not reach back to that moment. first is the time of the
+// first line, or null when there is none.
+function readBack(file, sinceMs) {
+    const look = (name) => {
+        try {
+            const stat = fs.statSync(name);
+            const { size, mtimeMs } = stat;
+            if (!stat.isFile()) return null;
+            const from = Math.max(0, size - TAIL_BYTES);
+            const { events } = readLines(name, from, size, from > 0);
+            if (size > 0 && !events.length) return null;
+            return { events, whole: from === 0, reaches: size > 0 ? events.some((e) => e.ms < sinceMs) : mtimeMs < sinceMs };
+        } catch {
+            return null;
+        }
+    };
+    const newest = look(file);
+    if (!newest) return null;
+    // the older file continues the newer one only when that one was read from its first line
+    const older = newest.whole && sizeOf(`${file}.1`) > 0 ? look(`${file}.1`) : null;
+    const events = [...(older ? older.events : []), ...newest.events].filter((e) => e.ms >= sinceMs);
+    const first = ((older && older.events[0]) || newest.events[0] || { ms: null }).ms;
+    return { events, first, complete: newest.reaches || !!(older && older.reaches) };
+}
+
 // files: the event files to follow (each may have a .1 next to it, the one captureEvents rotated out); now may return
 // milliseconds or a Date
 function createLogReader(files, { now = () => Date.now() } = {}) {
@@ -113,7 +139,7 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
     };
 
     function take(found) {
-        for (const event of found) events.push(event);
+        for (const event of found) if (event.level !== 'info') events.push(event); // those are only for the page that counts them (readBack)
     }
 
     // the 7-day cut, oldest first, and a ceiling so a flood of errors cannot fill the memory
@@ -204,5 +230,5 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
     return { load, readNew, events: eventsSince, known, historyHours };
 }
 
-module.exports = { createLogReader, TAIL_BYTES, KEEP_MS, MAX_EVENTS };
+module.exports = { createLogReader, readBack, TAIL_BYTES, KEEP_MS, MAX_EVENTS };
 // <Jun Kai end>

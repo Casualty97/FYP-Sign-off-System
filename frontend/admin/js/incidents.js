@@ -253,7 +253,7 @@ function incidentOrder(a, b) {
 // ---- the numbers of an incident ----
 
 // The numbers that matter for each kind of incident, as up to four tiles. A resolved incident's numbers are from when
-// it was open, so they lose "now" and the red (the page puts "At the time" above them).
+// it was open, so they lose "Worst so far" and the red (the page puts "At the time" above them).
 function incidentFacts(incident) {
     const e = incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {};
     const unit = typeof e.unit === 'string' ? e.unit : '';
@@ -261,18 +261,19 @@ function incidentFacts(incident) {
     const tiles = [];
     const add = (label, value, hint = '', tone = '') => { if (value !== '' && value !== null && value !== undefined) tiles.push({ label, value: String(value), hint, tone: past ? '' : tone }); };
     const metric = INCIDENT_METRIC_LABEL[e.metric] || 'Reading';
-    const now = past ? metric : `${metric} now`;
+    // an open incident keeps its worst state, so its number is not the one of this moment
+    const worst = past ? metric : `Worst ${/^[A-Z][a-z]/.test(metric) ? metric.toLowerCase() : metric} so far`;
     const spread = incidentIsNumber(e.spread) && e.spread > 0 ? `± ${incidentWithUnit(e.spread, unit)}` : '';
     switch (incident.detector) {
         case 'spike':
         case 'timeOfDay':
-            if (incidentIsNumber(e.value)) add(now, incidentWithUnit(e.value, unit));
+            if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
             if (incidentIsNumber(e.baseline)) add(incident.detector === 'timeOfDay' ? 'Usually at this hour' : 'Usually', incidentWithUnit(e.baseline, unit), spread);
             if (incidentIsNumber(e.z)) add('How far off', `${Math.abs(e.z) >= 10 ? Math.round(Math.abs(e.z)) : incidentNumber(Math.abs(e.z))}×`, 'its usual swing');
             if (incidentIsNumber(e.windowSeconds)) add('For', incidentShort(e.windowSeconds), incidentIsNumber(e.samples) && incidentIsNumber(e.above) ? `${e.above} of ${e.samples} readings` : '');
             break;
         case 'drift':
-            if (incidentIsNumber(e.value)) add(now, incidentWithUnit(e.value, unit));
+            if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
             if (incidentIsNumber(e.slopePerHour)) add('Rising', `${incidentWithUnit(e.slopePerHour, unit)} an hour`);
             if (incidentIsNumber(e.hours)) add('For', incidentShort(e.hours * 3600));
             // the detector's baseline is the level of the first third of the window, before the climb began

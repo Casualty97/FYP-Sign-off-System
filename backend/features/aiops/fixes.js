@@ -72,16 +72,18 @@ function triesOf(events, sinceMs = 0) {
 
 // How far the runs by itself on one incident are, from its full timeline, for the incident card. Read only: the fixer
 // decides with its own checks (above), and these add to them, so notBefore is the earliest time, never a promise.
-// tries left, and notBefore only while a run by itself can still come: automation on, an automatic mode, the incident
-// open (not acknowledged), not a test, and tries left.
-function fixLimits(incident, events, { mode, automation, sinceMs = 0, delayMs = DELAY_MS, gapMs = 5 * 60 * 1000 } = {}) {
+// tries left, and notBefore only while a run by itself can still come: automation on, an automatic mode, and not a test.
+// stop says what holds such runs back: 'acknowledged', 'tries' (none left), 'off' (checking: no checks run, so no fix
+// either) or 'closed' (wanted: Operating Hours keep the kiosk closed). lastStartMs: the last kiosk start of any kind.
+function fixLimits(incident, events, { mode, automation, sinceMs = 0, delayMs = DELAY_MS, gapMs = 5 * 60 * 1000, lastStartMs = 0, checking = true, wanted = true } = {}) {
     const { newest, runs } = triesOf(events, sinceMs);
     const left = Math.max(0, MAX_AUTO_TRIES - runs);
     const out = { max: MAX_AUTO_TRIES, used: Math.min(runs, MAX_AUTO_TRIES), left, notBefore: null };
-    const can = automation === 'on' && (mode === 'auto' || mode === 'delayed') && incident && incident.status === 'open' && !isTest(incident) && left > 0;
-    if (!can) return out;
-    let at = 0;
-    if (mode === 'delayed') at = Math.max(Date.parse(incident.opened_at) || 0, sinceMs || 0) + delayMs;
+    if (automation !== 'on' || (mode !== 'auto' && mode !== 'delayed') || !incident || isTest(incident)) return out;
+    const stop = incident.status !== 'open' ? 'acknowledged' : !left ? 'tries' : !checking ? 'off' : !wanted ? 'closed' : null;
+    if (stop) return { ...out, stop };
+    let at = lastStartMs ? lastStartMs + gapMs : 0;
+    if (mode === 'delayed') at = Math.max(at, Math.max(Date.parse(incident.opened_at) || 0, sinceMs || 0) + delayMs);
     if (newest) at = Math.max(at, (Date.parse(newest.at) || 0) + (newest.detail.automatic ? RETRY_MS : gapMs));
     out.notBefore = at ? new Date(at).toISOString() : null;
     return out;
@@ -188,7 +190,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
             .then(() => actions[fixKey]())
             .then((result) => {
                 started = !!(result && result.success);
-                return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300), attempt }, iso());
+                return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300), attempt, ...(result && result.joined ? { joined: true } : {}) }, iso());
             })
             .catch((error) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300), attempt }, iso()))
             .catch((error) => console.warn(`[aiops] could not record the fix result of incident ${incident.id}: ${error.message}`))
@@ -228,6 +230,8 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         const since = (e) => (Date.parse(e && e.at) || 0) >= sinceMs;
         const { newest, runs } = triesOf(events, sinceMs);
         if (newest && now().getTime() - (Date.parse(newest.at) || 0) < (newest.detail.automatic ? RETRY_MS : gap())) return true;
+        // a dry run starts nothing, so it is written down once for each time the incident opened, in the order of the events
+        if (automation() === 'dry-run' && [...events].sort((a, b) => a.id - b.id).reduce((ran, e) => e.type !== 'reopened' && (ran || !!(e.detail && e.detail.dryRun)), false)) return true;
         if (runs < MAX_AUTO_TRIES) return false;
         if (!(events || []).some((e) => e && e.type === 'fix-stopped' && since(e))) {
             await store.addEvent(id, 'fix-stopped', { fix: fixKey, tries: runs }, iso());
