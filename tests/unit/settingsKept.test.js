@@ -122,6 +122,7 @@ for (const store of STORES) {
             const { status, body } = await store.page();
             assert.equal(status, 200);
             assert.ok(body.problem.includes(`(${store.name}) could not be read: it is cut off or damaged. ${LAST}. After a restart it uses the built in ones.`), body.problem);
+            if (store === VISITORS) assert.equal(body.builtIn, false, 'the page shows the settings read last');
             put(store);
             assert.equal((await store.page()).body.problem, null, 'the note goes when the file is good again');
         }
@@ -578,6 +579,7 @@ test('a save of only some kiosk settings never writes others that nobody saved',
         if (kind === 'held') continue;
         // the Kiosk Settings page sends every group it shows
         const { parameters: shown } = (await PARAMS.page()).body;
+        assert.equal((await send(adminRoutes, 'PUT', '/parameters/layoutSettings', shown)).status, 409, 'an address that saves one group');
         assert.equal((await send(adminRoutes, 'PUT', '/parameters', shown)).status, 200, kind);
         assert.equal((await PARAMS.page()).body.problem, null);
         assert.equal((await send(adminRoutes, 'PUT', '/parameters/layoutSettings', { landingTextScale: 1 })).status, 200);
