@@ -25,6 +25,7 @@ const { spawn } = require('child_process');
 const paths = require('../../core/paths');
 const { writeJsonAtomic } = require('../../core/jsonFile');
 const stopNote = require('../../core/stopNote');
+const { withoutVisitor } = require('../../core/log');
 const control = require('./control');
 const policies = require('./policies');
 const powerEvents = require('./powerEvents');
@@ -319,7 +320,8 @@ function noteExits(proc = process) {
     proc.once('SIGINT', stop('ctrl-c'));
     proc.once('SIGHUP', stop('window-closed')); // Windows sends this when the console window is closed
     proc.once('SIGTERM', stop('terminated'));
-    proc.on('uncaughtExceptionMonitor', (error) => stopNote.write('crash', error && error.message ? error.message : String(error)));
+    // the activity log keeps this text, so it goes in without the name of a photo or an email address
+    proc.on('uncaughtExceptionMonitor', (error) => stopNote.write('crash', withoutVisitor(error && error.message ? error.message : error)));
     proc.on('exit', (code) => stopNote.write('exit', `exit code ${code}`));
 }
 
@@ -411,6 +413,6 @@ function reset() {
 
 module.exports = {
     STATE_FILE, BEAT_MS, GAP_MS, begin, beat, watchKiosk, reset, noteStop: stopNote.write, readState, classifyStop, describeStart, recoveryPlan, recover, recoveryPage, openUrl,
-    waitForKiosk, automationSetting, duration, stopDetail, ownRestart
+    waitForKiosk, automationSetting, duration, stopDetail, ownRestart, noteExits
 };
 // <Jun Kai end>
