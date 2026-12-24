@@ -559,6 +559,9 @@ test('a second try that reads no record either is not saved, 45 times in a row, 
     assert.deepEqual([said(start), outcomes(start.body.step.checks), start.body.guide.next.again], [[200, 'yes'], unreadable, ['archive', 'exports', 'pc']]);
     for (let i = 0; i < 45; i++) {
         w.k.now += 7000;
+        // the last normal round comes from the table from here on, where its time is kept to the second: the time asked
+        // about begins 400 ms later, and nothing else is new
+        if (i === 20) w.k.rounds = [...NORMAL.slice(0, -1), round(at(9) + 400, 11), ...SLOW];
         const { status, body } = await w.press('checks');
         assert.deepEqual([status, body], [409, { success: false, code: 'nothing-new', error: REFUSALS['nothing-new'][1], guide: (await w.load()).guide }], `try ${i + 1}`);
     }

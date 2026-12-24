@@ -67,7 +67,7 @@ const lookOf = (state, key) => state.steps.flatMap((step) => step.checks).filter
 // Whether a look found what the saved one found. The time asked about and the time of the look are left out, because
 // they move with the clock
 const found = (check) => ({ ...check, from: null, to: null, readAt: null });
-const same = (check, look) => Boolean(look) && isDeepStrictEqual(found(check), found(look));
+const same = (check, look) => isDeepStrictEqual(found(check), found(look));
 
 // given can replace every reader, the clock, the process and the time limits (the unit tests)
 function createGuide(given) {
