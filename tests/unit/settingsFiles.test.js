@@ -577,7 +577,7 @@ test('two saves of the mail account at the same moment: the later one does not u
     const both = async (a, b) => { waiting.length = 0; const saves = [put(a), put(b)]; await until(2); waiting[1](); const second = await saves[1]; waiting[0](); return [await saves[0], second]; };
     const [slow, quick] = await both(gmail('made-up-1', 'one@example.com'), gmail('made-up-2', 'two@example.com'));
     assert.deepEqual([quick.status, slow.status], [200, 409]);
-    assert.match(slow.body.error, /^Not saved: another save changed the mail account in the meantime\./);
+    assert.match(slow.body.error, /^Not saved: the saved mail account changed in the meantime\./);
     assert.equal(MAIL.read(), 'two@example.com');
     const same = await both(gmail('made-up-3'), gmail('made-up-3')); // a double click on Save
     assert.deepEqual(same.map((r) => r.status), [200, 200]);

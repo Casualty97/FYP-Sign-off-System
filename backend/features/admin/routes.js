@@ -7376,9 +7376,9 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     }
     const refused = await emailService.checkMailAccount(merged);
     if (refused) return res.status(400).json({ success: false, error: refused });
-    // the check can take 15 seconds: a save that finished in the meantime is not undone
+    // the check can take 15 seconds: a change of the file in the meantime is not undone
     if (![existing, merged].some((cfg) => isDeepStrictEqual(cfg, emailConfigStore.getEmailConfig()))) {
-      return res.status(409).json({ success: false, error: 'Not saved: another save changed the mail account in the meantime. Open this page again to see the new settings.' });
+      return res.status(409).json({ success: false, error: 'Not saved: the saved mail account changed in the meantime. Open this page again to see the new settings.' });
     }
     // <Jun Kai end>
     const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>
