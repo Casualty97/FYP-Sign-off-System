@@ -2190,9 +2190,11 @@ function vaUnusedText(answer) {
         return `${start} Usually the photo was saved, but the submission after it did not go through.`;
     }
     if (state === 'tooMany') {
-        return `${vaNum(count)} of ${vaPlural(older, 'photo')} older than 7 days ${count === 1 ? 'belongs' : 'belong'} to no submission. `
-            + `That is more than half, so ${count === 1 ? 'it' : 'they'} cannot be deleted here: either the submissions were cleared, this is a wrong or older database, `
-            + 'or there are only a few older photos yet. After the submissions were cleared on purpose, delete the photos by hand in the uploads folder of the kiosk (photos and processed).';
+        const start = `${vaNum(count)} of ${vaPlural(older, 'photo')} older than 7 days ${count === 1 ? 'belongs' : 'belong'} to no submission.`;
+        if (older < 10) return `${start} There are too few photos yet to be sure, so nothing can be deleted here for now.`;
+        return `${start} That is more than half, so nothing can be deleted here: the kiosk may be using a wrong or older database. `
+            + 'Check first that the Feedback page shows the submissions you expect, the newest ones too. If it does, or if the submissions were cleared on purpose, '
+            + 'ask the person who looks after the kiosk PC. Do not delete files in the uploads folder yourself.';
     }
     if (state === 'busy') return 'Photos that belong to no submission are counted after the archive has finished.';
     return state === 'none' ? '' : 'It could not be checked whether there are photos that belong to no submission. Press Refresh to try again.';

@@ -34,6 +34,7 @@ function memoryDb() {
             await new Promise((resolve) => setImmediate(resolve)); // a real answer never comes in the same moment
             const error = await db.before(sql, params);
             if (error) throw error;
+            if (/^SET /.test(sql)) return [];
             const values = params.flat().map((value) => (value instanceof Date ? value.getTime() : value));
             let nth = 0; // IN (?) takes a list, as in mysql2
             const statement = lite.prepare(fromMysql(sql).replace(/\?/g, () => [params[nth++]].flat().map(() => '?').join(', ')));
@@ -53,7 +54,13 @@ function memoryDb() {
         ask(sql, params).then((result) => done.call({ lastID: null, changes: result.affectedRows }, null), (error) => done.call({ lastID: null, changes: 0 }, error));
     };
     db.query = db.all;
-    db.pool = { promise: () => ({ query }) };
+    db.held = 0;      // the connections that were taken from the pool and not given back
+    db.destroyed = 0; // the ones that were closed instead
+    const getConnection = async () => {
+        db.held++;
+        return { query, release: () => { db.held--; }, destroy: () => { db.held--; db.destroyed++; } };
+    };
+    db.pool = { promise: () => ({ query, getConnection }) };
 
     // for the tests themselves: never counted in asked, never stopped by before
     db.add = (table, row) => {
