@@ -183,7 +183,7 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const day = `${sgtTime(episodeAt).split(',')[0]}, `;
     // "9:05 am", with the date when it is another day than the start of the episode
     const clock = (at) => { const text = sgtTime(at); return text.startsWith(day) ? text.slice(day.length) : text; };
-    const joined = mine.filter((event) => event.type === 'fix-done' && detailOf(event).joined === true).map((event) => event.id);
+    const joined = mine.filter((event) => detailOf(event).joined === true).map((event) => event.id);
     const runs = fixRuns(mine).map((run) => ({ ...run, joined: run.ids.some((id) => joined.includes(id)) }));
     const lines = runs.slice(-2).map((run) => runLine(run, clock(run.at)));
     if (runs.length > 2) lines.unshift(countLine(runs));

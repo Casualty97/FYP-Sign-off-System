@@ -566,6 +566,12 @@ test('the events of one opening are found by the order they were written, and by
     assert.match(howFixed({ ...auto, verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(30), resolved_at: at(30) }, [opened, end(30)], at(0)), /^The alarm stayed quiet, so .* At 9:30 am an admin marked it as a false alarm\.$/);
     // the event of a reopening was never written: the last closing counts
     assert.equal(howFixed({ resolved_by: 'jane' }, [opened, { ...end(15), id: 5 }, end(40, { by: 'jane' })], at(0)), 'At 9:40 am an admin marked it as fixed.');
+    assert.equal(howFixed(auto, [opened, { ...end(15), id: 5 }, end(40)], at(0)), `The alarm stayed quiet, so the incident closed by itself. ${NONE}`);
+    // an admin closed it and it was marked later. Only without the event of the closing is it not known what the admin said
+    for (const [verdict, detail, fixed, starts] of [['correct', { by: 'jane' }, true, 'At 9:15 am an admin marked it as fixed.'], ['false-alarm', { by: 'jane' }, false, 'At 9:15 am an admin marked it as fixed. At 9:20 am an admin marked it as a false alarm.'], ['correct', null, false, 'At 9:15 am an admin closed the incident.']]) {
+        const told = ending({ resolved_by: 'jane', resolved_at: at(15), verdict, verdict_at: at(20) }, [opened, ...(detail ? [end(15, detail)] : [])], at(0));
+        assert.deepEqual([told.fixed, told.lines.join(' ')], [fixed, starts]);
+    }
     // a time on another day carries its date
     assert.equal(howFixed({ resolved_by: 'jane' }, [opened, end(24 * 60, { by: 'jane' })], at(0)), 'At 24 Dec 2026, 9:00 am an admin marked it as fixed.');
 });
