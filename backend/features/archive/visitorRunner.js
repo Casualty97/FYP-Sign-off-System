@@ -75,7 +75,7 @@ function orphanGuard(criteria, collectedAt) {
     return criteria.feedbackBefore && criteria.feedbackBefore < recent ? criteria.feedbackBefore : recent;
 }
 
-// VIP leaves stay out of the archive (supervisor, 18 Nov 2026): a submission the tree draws in gold is never saved to a
+// VIP leaves stay out of the archive (supervisor, 18 Nov 2026): a submission of a name on the VIP list is never saved to a
 // zip or deleted, so the leaf stays on the tree with its name. Returns the ids of those submissions made before `before`
 // (the lookup itself is archivedLeaves.vipLeafIds, which Permanent Data Deletion uses too).
 const vipLeafIds = (before) => archivedLeaves.vipLeafIds('f.created_at < ?', [before]);

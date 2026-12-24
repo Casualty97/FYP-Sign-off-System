@@ -242,7 +242,7 @@ test('custom: switched off and on again, it counts from the switch-on, not from 
     assert.equal(iso(schedule.nextDueAt(custom, { lastAutomaticAt: '2026-11-09T01:00:00.000Z' }, NOW)), '2026-11-16T01:00:00.000Z', 'a run after the switch-on counts from that run');
 });
 
-test('a failed automatic run is tried again after an hour, at most 3 times per period', () => {
+test('a failed automatic run is tried again after an hour, at most 3 tries per period', () => {
     const key = schedule.periodKey(MONTHLY, {}, NOW);
     let state = schedule.afterFailure({}, key, NOW);
     assert.equal(state.failures.count, 1);
