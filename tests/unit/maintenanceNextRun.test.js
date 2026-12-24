@@ -119,6 +119,12 @@ test('a story from before the last runs gives way to the newer row, and what cou
     assert.equal(band, `Whether ${LABEL} still runs by itself could not be read. A System Admin can approve it.`);
 });
 
+test('at the very minute a run by itself is due, it is told as the next check', async () => {
+    const { said, ran } = await play({ mode: 'delayed', automation: 'on' }, 25);
+    assert.equal(ran, 25);
+    for (const text of [said.band[0], said.fix]) assert.match(text, /runs by itself at the next check/);
+});
+
 test('what the older story knows about a run stays while the row tells the same run, and goes with the next one', async () => {
     const { row, card, page, said } = await play({ mode: 'auto', automation: 'on', runs: 'one' });
     assert.match(said.fix, /Failed to start server\. What to try next Open the logs folder .* It runs by itself at the next check, if the kiosk server still does not answer\./);
