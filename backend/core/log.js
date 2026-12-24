@@ -26,15 +26,70 @@ const SKIP_PREFIX = '[aiops]';
 // No line holds the email address of a visitor or the name of a photo, which starts with the name of the visitor. They are
 // taken out of the finished text, so it does not matter in which field of an error they stand (message, path, dest, stack).
 // The word for a photo has no signs that end a path in templateOf (aiops/detectors.js): the same fault stays the same kind.
-// An address that emailForLog made shorter stays as it is.
-const EMAIL = /(?!\S{0,2}\*{3}@)[^\s@<>()[\]{},;:"'`=*|\\/][^\s@<>()[\]{},;:"=|\\/]{0,253}(?:@|%40)[\p{L}\p{N}.-]{1,253}\.\p{L}+/giu;
+// A name that is only a number belongs to no visitor and stays: the archive check tells "photos/lost-found/12.png" that way.
 const PHOTO = 'photo-of-a-visitor';
-const PHOTO_IN_FOLDER = /(?<=^|[^\w-]|%2F|%5C)((?:uploads|photos|processed|lost-found)(?:[\\/]|%2F|%5C)+)[^\r\n"<>|:*?\\/]{1,255}?\.(?:png|jpe?g|gif|webp)\b/gi;
+const PHOTO_IN_FOLDER = /(?<=^|[^\w-]|%2F|%5C)((?:uploads|photos|processed|lost-found)(?:[\\/]|%2F|%5C)+)(?!\d+\.(?:png|jpe?g|gif|webp)\b)[^\r\n"<>|:*?\\/]{1,255}?\.(?:png|jpe?g|gif|webp)\b/gi;
 // without its folder: the two photo routes end every name with the time (feedback/routes.js)
 const PHOTO_ALONE = /[\w%.-]{0,255}\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z(?:_[0-9a-f]+)?\.(?:png|jpe?g|gif|webp)\b/gi;
 // a path that was cut off somewhere in the name
-const PHOTO_CUT_OFF = /(uploads(?:[\\/]|%2F|%5C)+(?:photos|processed|lost-found)(?:[\\/]|%2F|%5C)+)[^\s"'<>|:*?\\/]+/gi;
-const withoutVisitor = (text) => String(text).replace(EMAIL, '<email>').replace(PHOTO_IN_FOLDER, `$1${PHOTO}`).replace(PHOTO_ALONE, PHOTO)
+const PHOTO_CUT_OFF = /(uploads(?:[\\/]|%2F|%5C)+(?:photos|processed|lost-found)(?:[\\/]|%2F|%5C)+)(?!\d+\.(?:png|jpe?g|gif|webp)\b)[^\s"'<>|:*?\\/]+/gi;
+
+// The form takes any address without a space that has one @ and a dot behind it, so every sign on both sides can belong to
+// it. An address begins behind a quote or a bracket that opens around it and ends in front of the one that closes it. The
+// signs that end a sentence stay too, and so does an address that emailForLog made shorter.
+const PAIRS = { '"': '"', "'": "'", '`': '`', '<': '>', '(': ')', '[': ']', '{': '}' };
+const LONGEST = 254; // the form takes no longer one
+const isDomain = (text) => /.[.,]./.test(text); // a comma is a dot with a typing mistake
+const withoutEnd = (text) => text.replace(/[.,;:!?\\]+$/, '');
+// What can stand in front of the opening quote or bracket and stays, like {"id":7,"email": in front of "a@b.com". Anything
+// else belongs to the address, because the form takes quotes and brackets in it too
+const OBJECT_TEXT = /^(?:"(?:\\.|[^"\\])*"(?=[:,\]}])|'(?:\\.|[^'\\])*'(?=[:,\]}])|true|false|null|[[\]{}(),:<>\d.+-])*$/;
+// "@scope/package@1.2.3" and the folders of such a package, also in the address of a file, and an account of the database
+const isPackage = (before, behind) => /(?:node_modules|npm)[\\/]+$/.test(before)
+    || (/(?:\/npm|@[\w.-]+)\/[\w.-]+$/.test(before) && /^\d+\.\d+\.\d+(?!\.?\d)/.test(behind));
+const isAccount = (before, behind) => /\buser '[^']*'$/i.test(before) && behind.startsWith("'");
+
+// How far the address goes on behind its @. opened: the signs of PAIRS that stand in front of it. more: another @ follows
+function domainOf(behind, opened, more) {
+    const own = []; // the brackets of the address itself that are still open
+    for (let i = 0; i < behind.length; i++) {
+        if (own.at(-1) === behind[i]) own.pop();
+        else if ('<([{'.includes(behind[i])) own.push(PAIRS[behind[i]]);
+        else if (opened.some((sign) => PAIRS[sign] === behind[i])) {
+            const domain = withoutEnd(behind.slice(0, i));
+            if (isDomain(domain)) return domain;
+        }
+    }
+    const first = more ? withoutEnd(behind.replace(/[,;][^,;]*$/, '')) : ''; // "a@b.com,c@d.com"
+    return isDomain(first) ? first : withoutEnd(behind);
+}
+
+function withoutEmails(text) {
+    const firsts = Object.keys(PAIRS).map((sign) => [sign, text.indexOf(sign)]).filter(([, at]) => at >= 0);
+    let clean = '';
+    let done = 0; // clean holds the text up to here
+    let from = 0; // behind the last @ or the last address
+    for (const { 0: sign, index } of text.matchAll(/@|%40/g)) {
+        const before = text.slice(Math.max(0, index - LONGEST), index);
+        const run = before.slice(Math.max(0, from - index + before.length)).split(/\s/).pop();
+        from = index + sign.length;
+        const [behind] = text.slice(from, from + LONGEST).split(/\s|@|%40/, 1);
+        if (!run || !isDomain(behind) || isPackage(before, behind) || isAccount(before, behind)) continue;
+        let start = 0;
+        for (const { 0: opens, index: at } of run.matchAll(/["'`<([{]/g)) {
+            if (at + 1 < run.length && behind.includes(PAIRS[opens]) && OBJECT_TEXT.test(run.slice(0, at))) start = at + 1;
+        }
+        const name = run.slice(start);
+        if (/^.{0,2}\*{3}$/.test(name)) continue;
+        const opened = firsts.filter(([, at]) => at < index).map(([opens]) => opens);
+        const more = /^(?:@|%40)/.test(text.slice(from + behind.length, from + behind.length + 3));
+        clean += `${text.slice(done, index - name.length)}<email>`;
+        done = from + domainOf(behind, opened, more).length;
+        from = done + /^["'`>)\]}]*[,;]?/.exec(text.slice(done, done + 9))[0].length; // in a list without spaces the next one begins behind the comma
+    }
+    return clean + text.slice(done);
+}
+const withoutVisitor = (text) => withoutEmails(String(text)).replace(PHOTO_IN_FOLDER, `$1${PHOTO}`).replace(PHOTO_ALONE, PHOTO)
     .replace(PHOTO_CUT_OFF, `$1${PHOTO}`);
 
 // The values given to console.log and the others. When there is nothing to take out, they go on as they are

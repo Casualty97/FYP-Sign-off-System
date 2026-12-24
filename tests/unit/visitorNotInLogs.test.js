@@ -14,7 +14,7 @@ const printed = []; // debug lines too: LOG_LEVEL=debug shows them
 for (const name of ['debug', 'log', 'info', 'warn', 'error']) console[name] = (...parts) => { printed.push(util.format(...parts)); };
 
 const NAME = 'Zebraquokka Tan';
-const EMAIL = 'Zebraquokka.TAN@example.org';
+const EMAIL = 'Zebraquokka.TAN@gmail,com.sg'; // a usual typing mistake that the form takes
 const RAW = 'photos/Zebraquokka_Tan_mobile_2026-11-24T12-25-54-178Z_f57285e4b7ee1bc8.png';
 const DONE = 'processed/Zebraquokka_Tan_mobile_nature_processed_2026-11-24T12-25-55-178Z_f57285e4b7ee1bc9.png';
 const PNG = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a00000000', 'hex').toString('base64')}`;

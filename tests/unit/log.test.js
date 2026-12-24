@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const util = require('util');
-const { setupLogging, captureEvents, eventFile, forLog, emailForLog } = require('../../backend/core/log');
+const { setupLogging, captureEvents, eventFile, forLog, emailForLog, withoutVisitor } = require('../../backend/core/log');
 
 test('forLog takes the line breaks out of a request value, so it cannot start a fake log line', () => {
     assert.equal(forLog('bob\r\n✅ Admin signed in: systemadmin'), 'bob✅ Admin signed in: systemadmin');
@@ -132,7 +132,7 @@ test('no line shows the name of a photo or an address of a visitor, wherever it 
     const photo = path.join(missing, 'photos', `Zebraquokka_Tan_mobile_${STAMP}.png`);
     const values = [
         [errorOf(() => fs.writeFileSync(photo, 'x'))], ['moving', errorOf(() => fs.renameSync(photo, path.join(missing, 'processed', 'Zebraquokka.gif')))],
-        [{ file: 'D:\\uploads\\photos\\Zebraquokka Tan.JPG' }], [`/srv/uploads/lost-found/Zebraquokka's keys.jpeg`], [`photos/Zebraquokka_${STAMP}.webp`], ['photos/Zebraquokka Tan.gif'],
+        [{ file: 'D:\\uploads\\photos\\Zebraquokka Tan.JPG' }], [`/srv/uploads/lost-found/Zebraquokka's keys.jpeg`], [`photos/Zebraquokka_${STAMP}.webp`], ['photos/Zebraquokka Tan.gif'], ['lost-found/Zebraquokka keys.png'],
         [`Zebraquokka_Tan_mobile_${STAMP}.png is not there`], [`/api?file=%2Fuploads%2Fphotos%2FZebraquokka%20Tan_${STAMP}.png&x=1`], ['file=%2Fphotos%2FZebraquokka.png'],
         ["open 'C:\\uploads\\processed\\Zebraquokka_Tan_mob"],
         ['ZEBRAQUOKKA.TAN@EXAMPLE.ORG'], ['to=zebraquokka@example.org;'], ['zebraquokka%40example.org'], ["o'zebraquokka@example.org"], ['zébraquokka@exämple.org'],
@@ -147,6 +147,21 @@ test('no line shows the name of a photo or an address of a visitor, wherever it 
     assert.match(kept[0], /ENOENT: no such file or directory, open '.*uploads.photos.photo-of-a-visitor'/, 'what went wrong and where stays');
 });
 
+test('every address that the form takes goes, and what stands around it stays', () => {
+    for (const [line, clean] of [
+        ['553 5.1.3 <Zebraquokka@gmail,com.sg>: rejected', '553 5.1.3 <<email>>: rejected'], ['<Zebraquokka@my_mail.example.org>', '<<email>>'], ['Zebraquokka@mail.123.', '<email>.'],
+        ['<Zebraquokka@(home).example.org>: rejected', '<<email>>: rejected'], ['(to Zebraquokka@example.org)', '(to <email>)'], ['Zebraquokka/Tan=1@example.org', '<email>'], ['Zebraquokka,(Tan)@example.org', '<email>'],
+        ['<a@b,com>: rejected', '<<email>>: rejected'], ['to a@b.com.', 'to <email>.'], ['a@b.com, c@d.com', '<email>, <email>'], ['a@b.com,Zebraquokka@d.com;e@f.com', '<email>,<email>;<email>'],
+        ['["a@b.com","Zebraquokka@d.com"]', '["<email>","<email>"]'], ["'Zebraquokka@x'y.com'", "'<email>'"], ['"Zebraquokka@x).com"', '"<email>"'],
+        [JSON.stringify({ email: 'Zebraquokka"Tan@example.org', n: 1 }), '{"email":"<email>","n":1}'], [`${'z'.repeat(300)}@example.org`, `${'z'.repeat(46)}<email>`]
+    ]) assert.equal(withoutVisitor(line), clean);
+    for (const part of ['a@', '(".)', '%40.', `${'<(.'.repeat(84)}@${'.)>'.repeat(84)}`]) {
+        const start = performance.now();
+        withoutVisitor(part.repeat(200 * 1024 / part.length));
+        assert.ok(performance.now() - start < 5000, `200 KB of ${part.slice(0, 9)}`);
+    }
+});
+
 test('the long line is cut after the name is out of it, not before', () => {
     const { kept } = captured(() => console.warn(`${'x'.repeat(380)} zebraquokka.tan@example.org`));
     assert.match(kept[0], /x <email>$/);
@@ -155,8 +170,9 @@ test('the long line is cut after the name is out of it, not before', () => {
 test('a line without a visitor is printed and kept as it was, and the masked address stays', () => {
     const error = new Error('no name in it');
     const texts = [
-        'Uploads folder: C:\\kiosk\\uploads\\photos', '[visitor email held back] the daily limit of the kiosk', `Email to ${emailForLog('jo.tan@example.org')} failed`,
-        "Access denied for user 'root'@'localhost'", 'npm @xenova/transformers@2.1.0', 'settings.json.damaged-2026-12-24T12-25-54-178Z', 'POST /api/admin/data-export/photos/all: 500'
+        'Uploads folder: C:\\kiosk\\uploads\\photos', '[visitor email held back] the daily limit of the kiosk', `Email to ${emailForLog('jo.tan@example.org')} failed`, `(${emailForLog('jo@(home).gmail,com')})`,
+        "Access denied for user 'root'@'localhost'", "Access denied for user 'kiosk'@'192.168.1.5'", 'npm @xenova/transformers@2.1.0', 'https://cdn.example/npm/chart.js@4.4.0/dist/chart.umd.js',
+        'photos/lost-found/12.png does not match its checksum.', '/uploads/photos/12.jpg 404', 'settings.json.damaged-2026-12-24T12-25-54-178Z', 'POST /api/admin/data-export/photos/all: 500'
     ];
     const { printed, kept } = captured(() => { texts.forEach((text) => console.warn(text)); console.error(error); });
     assert.deepEqual(printed.map(([, text]) => text), [...texts, util.format(error)]);
