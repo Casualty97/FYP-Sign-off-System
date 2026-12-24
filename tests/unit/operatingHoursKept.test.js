@@ -436,6 +436,8 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     const NOTES = ['policies-problem', 'policies-again', 'mode-problem', 'mode-again'];
 
     scene();
+    // a policy that is in force at any hour, so the page knows a kiosk that is open now
+    put(POLICIES, { schedules: [policy(1, 'Lunch', { action: 'stop', schedule_type: 'specific_date', specific_date: '2026-12-01' }), policy(2, 'Day', { start_time: '00:00', end_time: '00:00' })] });
     await send('POST', '/server-schedules', NEW);
     await open();
     assert.deepEqual([show('policies-problem', 'policies-again', 'mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].checked, elements['mode-status'].textContent], [[null, null, null], true, true, 'Automatic mode']);
@@ -445,7 +447,8 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     await open();
     assert.deepEqual([show('policies-again'), elements['policy-new'].disabled], [['Save these policies again'], false]);
     restart();
-    await open();
+    await page.loadAutomationStatus(); // what the page asks every minute
+    await settle();
     assert.match(show('policies-problem')[0], /The policies are not known, so the kiosk stays open\. Save the policies again/);
     assert.deepEqual([show('policies-again'), elements['policy-new'].disabled, elements['policy-mode'].textContent, elements['automation-next-stop-hint'].textContent, elements['policy-now-hint'].textContent, elements['automation-state'].innerHTML],
         [['Put 3 policies back'], true, 'Automatic', 'The policies are not known', 'The policies are not known', '<span class="ui-dot"></span>Not known']);
@@ -471,6 +474,7 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     await open();
     assert.match(show('mode-problem')[0], /The mode is not known, so the kiosk stays open and no policy runs\./);
     assert.deepEqual([elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden, elements['policy-mode'].textContent], [false, true, 'Mode not known', true, 'Not known']);
+    assert.deepEqual([elements['automation-next-stop-hint'].textContent, elements['automation-state'].innerHTML], ['The mode is not known', '<span class="ui-dot"></span>Not known']);
     assert.match(elements['policy-calendar'].innerHTML, /The mode is not known, so no policy runs now/);
     page.saveModeAgain('manual');
     await settle();

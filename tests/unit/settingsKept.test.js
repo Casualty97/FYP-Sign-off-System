@@ -1036,12 +1036,19 @@ test('a save of the sampling or of the alert lines never writes the other half w
         assert.equal((await send(hardwareRoutes, 'PUT', url, body)).status, 200);
         assert.deepEqual([hardware.read().retentionDays, hardware.readAlerts().disk], [url === '/settings' ? 60 : 90, { warn: 70, critical: 80 }], 'a running server knows the other half');
     }
+    for (const [alerts, place] of [[{ disk: { warn: 'x', critical: 80 } }, 'alerts\\.disk'], ['none', 'alerts'], [null, 'alerts']]) {
+        clear();
+        put(HARD);
+        hardware.read();
+        put(HARD, { ...HARD.ours, retentionDays: 60, alerts });
+        assert.deepEqual([hardware.read().retentionDays, hardware.readAlerts().disk.warn], [60, 70], `${place} cannot be used`);
+        assert.match(hardware.note().problem, new RegExp(`has no usable value for ${place}\\.`));
+    }
     clear();
-    put(HARD);
-    hardware.read();
-    put(HARD, { ...HARD.ours, retentionDays: 60, alerts: { disk: { warn: 'x', critical: 80 } } });
-    assert.deepEqual([hardware.read().retentionDays, hardware.readAlerts().disk.warn], [60, 70], 'one line that cannot be used');
-    assert.match(hardware.note().problem, /has no usable value for alerts\.disk\./);
+    put(HEALTH);
+    health.read();
+    put(HEALTH, { tabletOfflineMinutes: 'ten' });
+    assert.equal(health.read().tabletOfflineMinutes, 15);
 });
 
 test('no hardware sample is deleted while the saved number of days cannot be read, and the saved one counts after that', async (t) => {
@@ -1087,6 +1094,17 @@ test('the Hardware page tells that its file is broken, and its Settings never sa
         function fillHardwareDrawer() { filled++; form = { ...hardwareSaved }; formAlerts = JSON.parse(JSON.stringify(hardwareAlerts)); uiFileProblem('hardware-drawer-problem', hardwareProblem); }
         ${parts('hardware.js', 'refillHardwareDrawer', 'saveHardwareSettings', 'hardwarePut', 'hardwareSaveAll')}`);
     clear();
+    // the page itself: its line on top, and the drawer filled from the same answer
+    const real = openPage();
+    real.run(`let hardwareLimits = {}; let hardwareRetentionDays = 0; let hardwareIntervalSeconds = 0; let hardwareSaved = null; let hardwareProblem = null; let hardwareAlerts = null; let hardwareDrawerWaiting = false; const HARDWARE_SETTING_FIELDS = {};
+        function hardwareSpell() { return ''; } function hardwareDrawerStatus() {} function hardwareDrawerChanged() {} function fillHardwareAlertRows() {} function hardwareIsSystemAdmin() { return true; }
+${real.parts('hardware.js', 'fillHardwareDrawer')} ${real.parts('hardware.js', 'renderHardwareSettings').replace("getElementById('hardware-sampler-details')", "getElementById('')")}`);
+    for (const [body, shown] of [['{"cut', true], [HARD.ours, false]]) {
+        put(HARD, body);
+        const overview = (await send(hardwareRoutes, 'GET', '/settings')).body;
+        real.run(`renderHardwareSettings(${JSON.stringify(overview)}); fillHardwareDrawer();`);
+        for (const id of ['hardware-problem', 'hardware-drawer-problem']) assert.equal(Boolean(noteOf(real.elements, id)), shown, id);
+    }
     put(HARD);
     await run('refillHardwareDrawer()');
     await run('saveHardwareSettings()');
@@ -1130,5 +1148,14 @@ test('the same minutes before a tablet counts as offline can be chosen again whi
     assert.deepEqual(show(false), ['15', '2 min, 3 min, 15 min']);
     for (let i = 0; i < 2; i++) assert.deepEqual(show(true), ['', '15 min, choose again, 2 min, 3 min, 15 min']);
     assert.deepEqual(show(false), ['15', '2 min, 3 min, 15 min']);
+    const sent = [];
+    Object.assign(page, { fetch: async (url, options) => { sent.push(options.body); return { ok: true, json: async () => ({ success: true }) }; }, showNotification() {}, loadHealth() {} });
+    vm.runInContext(/^async function saveHealthOfflineAfter[\s\S]*?\n\}$/m.exec(js)[0], page);
+    show(true);
+    await page.saveHealthOfflineAfter();
+    assert.deepEqual(sent, [], 'the first line is no choice');
+    select.value = '15';
+    await page.saveHealthOfflineAfter();
+    assert.deepEqual(sent, ['{"tabletOfflineMinutes":15}']);
 });
 // <Jun Kai end>
