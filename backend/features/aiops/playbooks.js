@@ -100,8 +100,8 @@ function diskRiseSteps(incident) {
 // A visitor path fault, by step and by what the check saw (runner.js). First what it means for visitors, then where to
 // look, then when to get help. A restart is never a step here: the check does not show which program is at fault
 const TRY_AGAIN = 'Press **Check again** on this incident to try the step now. The text after **Flagged** is the last answer of the failed step.';
-const PATH_LOG = 'If it still fails, open the **logs** folder in the project folder, open **app-events-server.jsonl** with Notepad and find the lines from the time this incident started.';
-const PATH_HELP = 'Tell the team straight away and send them those lines and the text after **Flagged**. Do not wait for it to pass: visitors can meet this fault until the step works again. This incident then closes by itself.';
+const PATH_LOG = 'If it still fails, open the **logs** folder in the project folder, open **app-events-server.jsonl** with Notepad and look for error lines from the time this incident started.';
+const PATH_HELP = 'If the step still fails, tell the team straight away and send them the text after **Flagged** and the lines you found. Do not wait for it to pass: visitors can meet this fault until the step works again. This incident then closes by itself.';
 const DB_CARDS = 'Open **System Health** in the sidebar, press **Check now** and look at the cards **MySQL database** and **Disk space**: the kiosk cannot save when the database is down or the disk is full.';
 const PATH_STEPS = {
     start: () => [
