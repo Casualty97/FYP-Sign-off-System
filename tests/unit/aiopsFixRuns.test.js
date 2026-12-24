@@ -6,7 +6,7 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fixRun, closingOf, quietEnd } = require('../../backend/features/aiops/fixRuns');
+const { fixRun, fixRuns, closingOf, quietEnd, shownEvents } = require('../../backend/features/aiops/fixRuns');
 const { howFixed } = require('../../backend/features/aiops/faultMail');
 const { memoryStore, sqlStore } = require('../../backend/features/aiops/incidents');
 const { incidentRoutes } = require('./helpers/incidentPage');
@@ -125,11 +125,28 @@ test('a fix is only told as what ended the fault when its start is recorded as g
     assert.equal(byFix({ started: null }), false, 'the answer of the start was lost: it could have found the server running');
     assert.equal(byFix({ started: false }), false, 'the start is recorded as failed');
     assert.equal(byFix({ nothing: true }), false, 'the server was already running');
+    assert.equal(byFix({ joined: true }), false, 'something else had begun the start');
     assert.equal(byFix({ check: 'unknown' }), false, 'no check result');
     // 10 minutes quiet, two checks and a minute: the longest a watched alarm can take to close its incident
     assert.deepEqual([byFix({}, 4, 17), byFix({}, 4, 17.1), byFix({}, 4, 3.9)], [true, false, false], 'closed at 13 minutes, later, and before the alarm was last on');
     assert.deepEqual([byFix({}, 5.9), byFix({}, 6), byFix({}, -1, 9), byFix({}, -1.1, 9)], [true, false, true, false], 'the alarm stopped within one health check of the fix');
     assert.equal(quietEnd({ last_seen_at: at(4) }, at(14), null).byFix, false, 'no run');
+});
+
+test('a run that started nothing is marked on every one of its events, also when the clock was set back or its own event is lost', () => {
+    const RUNNING = { message: 'Server is already running' };
+    const marks = (events) => shownEvents(events).map((e) => [e.id, !!e.nothing, !!e.joined, !!e.lost]);
+    // the clock went back during the start, so a list in the order of the times has the answer first
+    assert.deepEqual(marks([done(3, 2, null, RUNNING), check(4, 3, null), fix(2, 4, null)]), [[3, true, false, false], [4, true, false, false], [2, true, false, false]]);
+    assert.deepEqual(marks([fix(1, 1, 'a'), done(2, 2, 'a'), done(3, 12, 'b', RUNNING), check(4, 13, 'b')]), [[1, false, false, false], [2, false, false, false], [3, true, false, true], [4, true, false, false]]);
+    assert.deepEqual(marks([fix(1, 1, 'a'), done(2, 2, 'a', { joined: true })]), [[1, true, true, false], [2, true, true, false]]);
+    // the emails are only about a run whose own event is there
+    assert.deepEqual(fixRuns([done(3, 12, 'b', RUNNING), check(4, 13, 'b')]), []);
+    // the newest run is the one that was written last, and the start of a lost one stays unknown
+    const newest = (events) => { const run = fixRun(events); return [run.began, run.label, run.by, run.proof]; };
+    assert.deepEqual(newest({ fix: fix(1, 1, 'a'), done: done(3, 12, 'b', RUNNING), verified: check(4, 13, 'b') }), [at(12), null, null, 'nothing']);
+    assert.deepEqual(newest({ done: done(3, 12, 'b'), verified: check(4, 13, 'b') }), [at(12), null, null, 'unknown']);
+    assert.equal(closingOf({ status: 'resolved', resolved_by: 'auto', opened_at: at(0), last_seen_at: at(12), resolved_at: at(22) }, { done: done(3, 12, 'b'), verified: check(4, 13, 'b'), resolved: { id: 5, at: at(22), type: 'resolved', detail: { auto: true } } }).byFix, false);
 });
 
 test('a run from before the incident opened again is marked as earlier, also when the PC clock was set back', () => {

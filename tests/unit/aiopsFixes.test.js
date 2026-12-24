@@ -334,6 +334,41 @@ test('a fix runs by itself at most 2 times on one incident, then stops once, say
     assert.equal(s.calls.start, runs + 1, 'an admin can still approve the fix');
 });
 
+test('a dry run that is due by itself is written down once for each time the incident opened, also after a restart of the admin server', async () => {
+    const s = setup({ automation: 'dry-run', conf: { fixes: { 'start-kiosk': 'auto' } } });
+    const id = await s.store.insert(kioskDown());
+    const later = async (minutes, fixer = s.fixer) => { let runs = 0; for (let i = 0; i < minutes; i++) { s.advance(MINUTE); runs += await fixer.sweep(); } return runs; };
+    assert.equal(await later(45), 1);
+    assert.deepEqual(await s.types(id), ['fix', 'fix-done']);
+    assert.equal(s.calls.audits.length, 1);
+    // another process with the same history, and a clock that was set back before the incident came back
+    s.advance(-30 * MINUTE);
+    await s.store.addEvent(id, 'reopened', {}, new Date(START + 5 * MINUTE).toISOString());
+    const next = fixes.createFixer({ store: s.store, settings: () => ({ offerFixes: true, fixes: { 'start-kiosk': 'auto' } }), automation: () => 'dry-run', now: () => new Date(START + 50 * MINUTE), actions: {}, audit: () => {} });
+    assert.equal(await next.sweep(), 1, 'it opened again');
+    const again = fixes.createFixer({ store: s.store, settings: () => ({ offerFixes: true, fixes: { 'start-kiosk': 'auto' } }), automation: () => 'dry-run', now: () => new Date(START + 90 * MINUTE), actions: {}, audit: () => {} });
+    assert.equal(await again.sweep(), 0);
+    assert.equal(s.calls.start, 0);
+    // a real run is not held back by it
+    const on = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
+    await on.store.insert(kioskDown());
+    await on.store.addEvent(1, 'fix', { fix: 'start-kiosk', automatic: true, dryRun: true }, new Date(START - MINUTE).toISOString());
+    assert.equal(await on.fixer.sweep(), 1);
+});
+
+test('a start that something else had begun is marked on the timeline', async () => {
+    const s = setup();
+    const id = await s.store.insert(kioskDown());
+    for (const [result, detail] of [[{ success: true, message: 'Server started successfully', joined: true }, { ok: true, message: 'Server started successfully', joined: true }], [{ success: true, message: 'Server started successfully' }, { ok: true, message: 'Server started successfully' }]]) {
+        await s.fixer.run(id, 'start-kiosk', 'systemadmin');
+        await flush();
+        s.settle(result);
+        await flush();
+        const { attempt, fix, ...said } = (await s.store.events(id)).at(-1).detail;
+        assert.deepEqual(said, detail);
+    }
+});
+
 test('the 2 tries count from the newest reopening, survive a restart of the admin server and skip test and dry runs', async () => {
     const s = setup({ conf: { fixes: { 'start-kiosk': 'auto' } } });
     const id = await s.store.insert(kioskDown());

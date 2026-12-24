@@ -167,6 +167,7 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         for (const words of [].concat(inFile)) assert.ok(said.file.includes(words), said.file);
         assert.equal(said.dot, dot);
         assert.equal(said.title, 'Still open');
+        if (events.length === 1 && !events[0][2].dryRun && !more.fingerprint) assert.equal(said.ran, false, 'a fix that is still being started did not run yet, so the filter Fixes leaves it out');
         if (!/is running|Checking that|is ready/.test(fix)) { // reads the same when Offer fixes is switched off after it, only the band then has no fix to offer after a dry run
             const off = await shown(events, { now: 5, closed: null, conf: { offerFixes: false }, ...more });
             assert.deepEqual([off.fix.slice(0, fix.length), /Failed to start/.test(off.fix), /^Dry run/.test(fix) ? said.band : off.band, off.box, off.dot], [fix, /Failed to start/.test(fix), said.band, said.box, dot]);

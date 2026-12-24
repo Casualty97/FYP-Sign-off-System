@@ -82,6 +82,8 @@ function incidentPage(now) {
             kind, title, sentence, band, tag: words(parts['mt-f-tag'].innerHTML), panel: words(parts['mt-f-sub'].textContent + ' ' + parts['mt-f-body'].innerHTML), fix: words(fix), box: (fix.match(/^<div class="mt-do" data-s="(\w+)"/) || ['', ''])[1],
             file: words(parts['mt-file'].innerHTML), feed: run('miFeedRows()')[0].text, tip: words(run('mtl.tipHtml')), last: run('miEndedHow(row)'),
             dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent,
+            // whether the filter Fixes of the timeline lists it
+            ran: run('mtlRan(row)'),
             // the playback on its moment after the closing
             stop: open ? '' : run('miStopAfter({ id: row.id, closedAt: miMs(row.resolved_at) })')
         };
