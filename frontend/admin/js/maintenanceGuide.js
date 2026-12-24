@@ -446,7 +446,6 @@ const maintenanceGuide = (() => {
     const st = { out: null, unsaved: new Map(), notice: new Map(), newest: new Map(), quiet: 0, timer: 0 };
     // a refusal about something that is still running. It ends when the incident was loaded again and no press is out
     const running = (n) => Boolean(n) && (n.code === 'busy' || (n.code === 'wait' && !num(n.retryAt)));
-    const stored = (key) => { const entry = incidentsDetail.get(key); return entry && entry.data ? entry.data : mi.seen.get(key) || null; };
 
     const viewOf = (key) => ({
         now: Date.now(),
@@ -458,20 +457,16 @@ const maintenanceGuide = (() => {
         local: mt.localMode === 'down'
     });
 
-    // The guide of an answer takes the place of the old one where the page reads the incident. The next paint copies
-    // that same object into the other place that keeps it (miData)
+    // The guide of an answer takes the place of the old one in the detail of the incident, read the way the page reads
+    // it (miData), which keeps the same object in both places that hold the incident
     function put(key, guide) {
-        (stored(key) || {}).guide = guide;
+        miData(key).guide = guide;
         st.newest.set(key, guide);
     }
 
     // While a press of someone else or a save is still out, the incident is loaded again, so the buttons come back by themselves
     function again(key) {
-        if (st.timer) return;
-        st.timer = setTimeout(() => {
-            st.timer = 0;
-            if (mi.faultId === key && !st.out) loadIncidentDetail(key);
-        }, AGAIN_MS);
+        if (!st.timer) st.timer = setTimeout(() => { st.timer = 0; loadIncidentDetail(key); }, AGAIN_MS);
     }
 
     // Draws the page again, and nothing more for a reader who went elsewhere meanwhile. A reader whose button is gone
@@ -496,14 +491,11 @@ const maintenanceGuide = (() => {
         const key = String(id);
         // A load that was asked before the answer of a press can arrive after it, with an older guide: one of an
         // earlier opening, or one with more steps left for the same opening. The guide of the answer stays then
-        if (data && st.newest.has(key) && data.guide !== st.newest.get(key)) {
-            const kept = st.newest.get(key), g = data.guide;
-            if (isFull(g) && isFull(kept) && (g.opening < kept.opening || (g.opening === kept.opening && g.stepsLeft > kept.stepsLeft))) data.guide = kept;
-            else st.newest.delete(key);
-        }
+        const kept = st.newest.get(key), g = data ? data.guide : null;
+        if (g && kept && (g.opening < kept.opening || (g.opening === kept.opening && g.stepsLeft > kept.stepsLeft))) data.guide = kept;
         const guide = data ? data.guide : null, u = st.unsaved.get(key), n = st.notice.get(key);
-        // the copy of a step goes when the step is among the saved ones after all, and it is not shown under another opening
-        if (u && (isSaved(guide, u.step) || (isFull(guide) && guide.opening !== u.opening))) st.unsaved.delete(key);
+        // the step of a press is not shown under another opening
+        if (u && isFull(guide) && guide.opening !== u.opening) st.unsaved.delete(key);
         if (running(n) && guide !== n.had && !(guide && guide.pressing === true)) st.notice.delete(key);
         if ((guide && guide.pressing === true) || running(st.notice.get(key))) again(key);
         return panel(guide, viewOf(key));
@@ -511,15 +503,14 @@ const maintenanceGuide = (() => {
 
     // The answer of a press, for the incident it was asked for. got: { status, body }, or null when no answer came
     function take(key, got) {
-        const status = got ? got.status : 0, body = got && got.body && typeof got.body === 'object' ? got.body : {};
-        if (status === 200 && body.success === true && 'guide' in body) {
-            // the copy of a step that was not saved for sure goes with the next press that was done
-            st.unsaved.delete(key);
-            if (body.saved !== 'yes' && body.step) st.unsaved.set(key, { saved: body.saved, step: body.step, opening: body.guide && body.guide.opening });
+        const status = got ? got.status : 0, body = (got && got.body) || {};
+        if (status === 200 && body.guide) {
+            // The step of this press, in the place of the one before. The panel draws it only while it is not saved for sure
+            st.unsaved.set(key, { saved: body.saved, step: body.step, opening: body.guide.opening });
             put(key, body.guide);
-        } else if (typeof body.code === 'string' && body.code) {
+        } else if (body.code) {
             if ('guide' in body) put(key, body.guide);
-            st.notice.set(key, { code: body.code, reason: body.reason, since: body.since, saving: body.saving, retryAt: body.retryAt, had: (stored(key) || {}).guide });
+            st.notice.set(key, { code: body.code, reason: body.reason, since: body.since, saving: body.saving, retryAt: body.retryAt, had: miData(key).guide });
         } else if (status >= 400 && status < 500) {
             // refused before the press began. After a 401 the page signs the admin out by itself (core.js)
             if (status !== 401) showNotification(typeof body.error === 'string' && body.error ? body.error : 'The server refused the request (' + status + ').', 'error');
@@ -557,7 +548,7 @@ const maintenanceGuide = (() => {
     function press(id, el) {
         const act = el && el.dataset ? String(el.dataset.act) : '';
         if (act.indexOf('guide-') !== 0) return false;
-        const key = String(id), data = stored(key), guide = data ? data.guide : null;
+        const key = String(id), data = miData(key), guide = data ? data.guide : null;
         if (st.out || Date.now() < st.quiet || !panel(guide, viewOf(key)).includes(' data-act="' + act + '"')) return true;
         send(key, act, act.indexOf('guide-answer-') === 0 ? { opening: guide.opening, key: el.dataset.key, answer: el.dataset.answer } : { opening: guide.opening });
         return true;

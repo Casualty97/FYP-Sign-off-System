@@ -66,7 +66,7 @@ async function page(w, { guide = true } = {}) {
         setTimeout: (run, ms) => { p.timers.push({ id: ++p.made, run, due: w.k.now + ms, ms }); return p.made; },
         clearTimeout: (id) => { p.timers = p.timers.filter((timer) => timer.id !== id); },
         fetch: (url, options = {}) => {
-            const call = { url, method: options.method || 'GET', headers: options.headers, body: options.body, signal: options.signal };
+            const call = { url, method: options.method || 'GET', headers: options.headers, body: options.body, signal: options.signal, cache: options.cache };
             p.calls.push(call);
             const how = p.next[call.method].shift();
             if (how === 'hang') return new Promise(() => {});
@@ -140,16 +140,19 @@ test('the guide stands under the fix in the place of the list, and a panel witho
         p.paint();
         assert.equal(p.body(), old.body().slice(0, -'</section>'.length) + line + '</section>');
     }
-    // a click on another button of the panel still goes to the page's own handler
-    assert.equal(p.run('mi.faultId'), String(w.id));
-    p.stale({ act: 'hide-fault' });
-    assert.deepEqual([p.run('mi.faultId'), p.calls.length], [null, 0]);
+    // an incident of the list whose detail is not loaded yet is drawn without the guide, and a click there sends nothing
+    p.run('incidentsList = [miRowOf(mi.seen.get(id))]; incidentsDetail.delete(id); mi.seen.delete(id); mtIncidentsRepaint()');
+    p.stale({ act: 'guide-checks' });
+    assert.ok(p.body().endsWith('A person has to do it.</p></div></section>'));
+    // a click on another button of the panel still goes to the page's own handler, with and without the guide
+    for (const one of [old, p]) one.stale({ act: 'hide-fault' });
+    assert.deepEqual([old.run('mi.faultId'), p.run('mi.faultId'), p.calls.length], [null, null, 0]);
 });
 
 test('a press sends one request with the opening on the page, and its answer takes the place of the guide in both stores', async () => {
     const w = await world(), p = await page(w);
     p.click('guide-checks');
-    assert.deepEqual(p.posts().map((call) => [call.url, call.method, { ...call.headers }, call.body]), [[urlOf(w, 'checks'), 'POST', { 'Content-Type': 'application/json' }, JSON.stringify({ opening: OPENED })]]);
+    assert.deepEqual(p.posts().map((call) => [call.url, call.method, call.cache, { ...call.headers }, call.body]), [[urlOf(w, 'checks'), 'POST', 'no-store', { 'Content-Type': 'application/json' }, JSON.stringify({ opening: OPENED })]]);
     has(p.body(), 'data-act="guide-checks" aria-disabled="true">Checking</button>');
     hasNot(p.body(), ' disabled');
     await p.rest();
@@ -175,7 +178,9 @@ test('no second request goes out while one is on its way, right after an answer,
     p.click('guide-checks');
     p.click('guide-checks');
     p.stale({ act: 'guide-recheck' });
-    assert.equal(p.posts().length, 1);
+    // the guide of another incident says that the page is busy, and none of its buttons says Checking
+    const other = p.run("maintenanceGuide.html('2', mi.seen.get(id))");
+    assert.deepEqual([p.posts().length, count(other, 'A step for another incident is still being worked on.'), count(other, ' aria-disabled="true">'), count(other, '>Checking<')], [1, 1, 1, 0]);
     await p.release();
     // the second click of a double click lands on the question that came with the answer, and an answer is final
     p.click('guide-answer-backup-yes');
@@ -239,6 +244,7 @@ test('a step that was not saved for sure stays on the page with its results, unt
     await until(() => w.calls.save === 3);
     await tick(5000);
     await p.rest();
+    p.paint();
     has(p.body(), '<div class="mt-walk-unsaved"><p><b>It is not certain that this was saved.</b> Checked the database again at 2:22 pm.</p>', PRESSING);
     assert.deepEqual([p.acts(), p.gets(), p.timers.map((timer) => timer.ms)], [[], 0, [5000]]);
     await p.pass(4999);
@@ -256,6 +262,8 @@ test('a step that was not saved for sure stays on the page with its results, unt
     p.next.POST.push([200, { success: true, saved: 'too-big', step: guide.summary.steps[1], guide: { ...guide, summary: { ...guide.summary, steps: guide.summary.steps.slice(0, 1) } } }]);
     await p.press('guide-recheck');
     has(p.body(), '<b>Not saved, because the step is too large. Tell the team.</b> Checked the database again at 2:22 pm.');
+    // a guide that is gone, while the step and the guide of the last press are still kept
+    assert.equal(p.run('mi.seen.get(id).guide = null; mtIncidentsRepaint(); document.getElementById("mt-f-body").innerHTML.includes("mt-walk")'), false);
     // the results of one opening are not shown under the next one
     await reopen(w);
     p.run('loadIncidentDetail(id)');
@@ -336,7 +344,7 @@ test('an answer without a code: a refusal before the press is a notification, an
     const [body, steps] = [p.body(), (await w.steps()).length];
     const limit = 'Too many checks from this address. Wait a minute and try again.';
     for (const [status, sent, said] of [[429, { error: limit }, [[limit, 'error']]], [401, { error: 'Authentication required' }, []], [400, { error: 'The server could not read what was sent.' }, [['The server could not read what was sent.', 'error']]],
-        [404, undefined, [['The server refused the request (404).', 'error']]]]) {
+        [404, undefined, [['The server refused the request (404).', 'error']]], [413, { error: { text: 'too large' } }, [['The server refused the request (413).', 'error']]]]) {
         p.notes.length = 0;
         p.next.POST.push([status, sent]);
         await p.go('guide-recheck');
@@ -434,7 +442,7 @@ test('the page loads the guide above the incident panel, has a sentence for each
     const rules = css.split('\n').filter((line) => line.startsWith('.mt-walk'));
     for (const name of new Set(read('js/maintenanceGuide.js').match(/mt-walk[a-z-]*/g))) assert.ok(rules.some((line) => line.startsWith(`.${name} `) || line.startsWith(`.${name}:`)), name);
     has(rules.join('\n'), '.mt-walk-list li[data-v="lead"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }', '.mt-walk-list li[data-v="unknown"] .mt-inv-here { background: transparent; border: 1px dashed',
-        '.mt-walk .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }');
+        '.mt-walk .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }', '.mt-walk .mt-btns, .mt-walk-note { scroll-margin: 18px 0; }');
     hasNot(rules.join('\n'), '--wg-red', '--wg-green', 'data-v="clear"', 'data-v="said"');
     assert.ok(css.trimEnd().endsWith(rules[rules.length - 1] + '\n/* <Jun Kai end> */'), 'the rules of the guide close the block of the Maintenance page');
 });
