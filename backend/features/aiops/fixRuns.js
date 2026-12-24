@@ -113,12 +113,18 @@ function fixRun({ fix = null, done = null, verified = null, reopened = null } = 
 const closedAsFalseAlarm = (row, closing) => detailOf(closing).reason === 'false-alarm' ||
     (!closing && row.verdict === 'false-alarm' && ms(row.verdict_at) === ms(row.resolved_at));
 
+// A database outage whose end nobody saw: the PC was off or asleep when the database answered again. The row itself says
+// so, also when the event of its closing is lost. Only a closing by the app has the last failed check as its time.
+const endUnseen = (row) => row.resolved_by === 'auto' && !!row.evidence && row.evidence.endKnown === false;
+
 // How an incident closed, from its row and its newest 'resolved' and 'reopened' events, or null while it is open.
 // reason   'quiet' (its alarm stayed off), 'test' (a test incident, which closes after 10 minutes), 'person' (an admin
 //          marked it as fixed), 'false-alarm', the reason on the event ('detector-off', 'database-back' and so on), or null
 //          when it is not recorded for this closing. The event of an earlier closing has another time than the row.
 // from     when the opening that ended there began
 // byFix    its newest fix ran since it last opened and is told as what ended the fault (quietEnd). conf: the incident settings
+// endKnown false when nobody saw the end of a database outage (endUnseen): the closing time is its last failed check
+// stillDown what the opening of a database outage says about the pauses of the checks before it (addPastEvents in incidents.js)
 function closingOf(row, { fix = null, done = null, verified = null, resolved = null, reopened = null } = {}, conf) {
     if (!row || row.status !== 'resolved') return null;
     const closing = resolved && ms(resolved.at) === ms(row.resolved_at) ? resolved : null;
@@ -129,8 +135,12 @@ function closingOf(row, { fix = null, done = null, verified = null, resolved = n
     const why = closedAsFalseAlarm(row, closing) ? 'false-alarm' : reason || plain;
     const run = newestRun(fix, done, verified);
     const mine = run && !run.test && !run.dryRun && !(reopened && Number(fix.id) < Number(reopened.id)) ? run : null;
-    return { reason: why, from: reopened ? reopened.at : row.opened_at, byFix: why === 'quiet' && quietEnd(row, row.resolved_at, mine, conf).byFix };
+    const still = detailOf(reopened).stillDown, outage = why === 'database-back' || why === null;
+    return {
+        reason: why, from: reopened ? reopened.at : row.opened_at, byFix: why === 'quiet' && quietEnd(row, row.resolved_at, mine, conf).byFix,
+        ...(outage && endUnseen(row) ? { endKnown: false } : {}), ...(outage && still && Array.isArray(still.pauses) && still.pauses.length ? { stillDown: still } : {})
+    };
 }
 
-module.exports = { fixRuns, fixRun, shownEvents, quietEnd, closedAsFalseAlarm, closingOf, inOrder, detailOf };
+module.exports = { fixRuns, fixRun, shownEvents, quietEnd, closedAsFalseAlarm, closingOf, endUnseen, inOrder, detailOf };
 // <Jun Kai end>

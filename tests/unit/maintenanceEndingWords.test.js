@@ -187,15 +187,51 @@ test('a database outage that came back is timed from then, and one whose end nob
     for (const text of [again.title, again.file, again.feed, again.tip, again.band]) assert.ok(text.includes('orking again 4 min after it went down again'), text);
     // down from 9:03, the last check that failed at 10:02, then the PC was off: the database answered again hours later
     const off = db(), dark = await onPage(off.store, await off.outage(3, 62, false), 800);
-    assert.deepEqual([dark.title, dark.sentence], ['Closed, end time not known', 'The last check that failed was at 10:02 am. The database answered again later, and when is not known. No fix was run.']);
-    assert.ok(dark.file.includes('10:02 am The last check that failed. When the database answered again is not known 4 How it ended'), dark.file);
+    assert.deepEqual([dark.title, dark.sentence], ['Closed, end time not known', 'The last failed check on record was at 10:02 am. The database answered again later, and when is not known. No fix was run.']);
+    assert.ok(dark.file.includes('10:02 am The last failed check on record. When the database answered again is not known 4 How it ended'), dark.file);
     assert.ok(dark.panel.includes('Last failed check at 10:02 am.'), dark.panel);
     for (const text of [dark.file, dark.feed, dark.tip, dark.band]) assert.match(text, /losed, end time not known\./);
     assert.doesNotMatch([dark.file, dark.feed, dark.tip, dark.band, dark.panel].join(' '), /Working again|59 min|so the incident closed|Closed at/);
     assert.ok((await shown([QUIET], { evidence: { endKnown: false } })).panel.includes('Closed at 9:20 am.'), 'another closing of such an incident has a known time');
     // only the outage whose end nobody saw is told that way
     assert.equal(await outage(63, 70, false), id);
-    assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last check that failed.'));
+    assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last failed check on record.'));
+});
+
+test('a database outage with a pause of the checks in the middle never says that the database answered in that pause', async () => {
+    // one failed check a minute from 9:03, the PC asleep from 9:12 to 9:20, and the database back at 9:35: two parts are saved then
+    const outage = (written, since, until, endKnown = true) => ({ written, record: { since: Date.parse(at(since)), until: Date.parse(at(until)), lastFailedAt: Date.parse(at(until - (endKnown ? 1 : 0))), failures: 9, endKnown } });
+    const saved = async (parts, store = memoryStore()) => {
+        let clock = 0, id = null;
+        const engine = createEngine({ store, now: () => new Date(Date.parse(at(clock))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10 }) });
+        for (const { written, record } of parts) { clock = written; id = await engine.recordOutage(record); }
+        return [await onPage(store, id, 60), (await store.events(id)).map((e) => e.detail)];
+    };
+    const PAUSE = 'The first failed check was at 9:03 am. After 9:12 am the checks paused, and at 9:20 am the database still did not answer. ';
+    const [said] = await saved([outage(35, 3, 12, false), outage(35, 20, 35)]);
+    assert.deepEqual([said.title, said.sentence], ['Working again at 9:35 am', PAUSE + 'It answered again at 9:35 am, so the incident closed by itself. No fix was run.']);
+    assert.ok(said.file.includes('9:12 am The last failed check on record. The checks paused after it 9:20 am The checks went on, and the database still did not answer 9:35 am The database answered again, so the incident closed 4 How it ended'), said.file);
+    assert.ok(said.panel.includes('Flagged: database did not answer at 9:03 am, and answered again at 9:35 am'), said.panel);
+    for (const text of [said.file, said.feed, said.tip, said.band]) assert.ok(text.includes('orking again at 9:35 am.'), text);
+    assert.doesNotMatch([said.file, said.feed, said.tip, said.band, said.panel].join(' '), /went down again|came back|15 min|did not answer for/);
+    assert.ok(said.feed.startsWith('Database down until 09:35'), said.feed);
+    // the end after a second pause was not seen either
+    const [twice] = await saved([outage(60, 3, 12, false), outage(60, 20, 30, false), outage(60, 38, 45, false)]);
+    assert.deepEqual([twice.title, twice.sentence], ['Closed, end time not known', 'The first failed check was at 9:03 am. The checks paused 2 times after that, and each time they went on the database still did not answer. The last failed check on record was at 9:45 am. The database answered again later, and when is not known. No fix was run.']);
+    // the PC woke up at 9:20 and the database answered then, so the outage from 9:25 is another one
+    const [other] = await saved([outage(20, 3, 12, false), outage(40, 25, 40)]);
+    assert.deepEqual([other.title, other.sentence], ['Working again 15 min after it went down again', 'The database answered again, so the incident closed by itself. No fix was run.']);
+    assert.ok(other.file.includes('9:12 am The last failed check on record. When the database answered again is not known 9:25 am Found it again 9:40 am The database answered'), other.file);
+    // the database went away while the first part was written at 9:20: its row was saved then, and its history when it came back
+    const store = memoryStore(), add = store.addEvent;
+    store.addEvent = async () => { throw new Error('Connection lost'); };
+    await assert.rejects(saved([outage(20, 3, 12, false)], store), /Connection lost/);
+    store.addEvent = add;
+    assert.equal((await saved([outage(40, 3, 12, false), outage(40, 25, 40)], store))[0].title, 'Working again 15 min after it went down again');
+    // saved before the marks were written
+    const old = memoryStore(), write = old.addEvent;
+    old.addEvent = (id, type, { endKnown, answeredBy, stillDown, ...detail }, when) => write(id, type, detail, when);
+    assert.equal((await saved([outage(35, 3, 12, false), outage(35, 20, 35)], old))[0].title, 'Working again 15 min after it went down again');
 });
 
 test('the list with every incident is not headed "by itself", because it also has the ones a person closed', async () => {

@@ -275,7 +275,17 @@ const miFixEnded = (inc) => miDone(inc) && !!inc.closing && inc.closing.byFix ==
 
 // A database outage whose end nobody saw: the PC was off or asleep when the database answered again, so the closing time
 // of its incident is the last check that failed. No place gives it a length or calls that time its end
-const miEndUnknown = (inc) => !!inc.closing && inc.closing.reason === 'database-back' && miEv(inc).endKnown === false;
+const miEndUnknown = (inc) => !!inc.closing && inc.closing.endKnown === false;
+
+// A database outage that went on after a pause of the checks (closing.stillDown), or ''. Nothing is known about the time in
+// the pause, so it says when the first check failed and that the database still did not answer when the checks went on
+function miStillDown(inc) {
+    const still = inc.closing && inc.closing.stillDown;
+    if (!still) return '';
+    const [[ended, since]] = still.pauses, n = still.pauses.length;
+    return (still.since ? 'The first failed check was ' + miAt(still.since) + '. ' : '') + (n > 1 ? 'The checks paused ' + n + ' times after that, and each time they went on the database still did not answer. '
+        : 'After ' + miClock(ended) + ' the checks paused, and ' + miAt(since) + ' the database still did not answer. ');
+}
 
 // how an incident ended: [kind, short label, sentence]
 function miEnding(inc) {
@@ -287,12 +297,12 @@ function miEnding(inc) {
 }
 
 function miClosed(inc) {
-    const { reason, from } = inc.closing || {}, found = miFound(miRun(inc)), at = miAt(inc.resolved_at);
+    const { reason, from } = inc.closing || {}, found = miFound(miRun(inc)), at = miAt(inc.resolved_at), still = miStillDown(inc);
     const by = inc.resolved_by && inc.resolved_by !== 'auto' ? inc.resolved_by : '';
     const sec = ((miMs(inc.resolved_at) || 0) - (miMs(from || inc.opened_at) || 0)) / 1000;
     // the time beside these words is the first opening, so the length of an incident that came back says where it starts
     const back = miMs(from || inc.opened_at) === miMs(inc.opened_at) ? '' : reason === 'database-back' ? ' after it went down again' : ' after it came back';
-    const dur = sec >= 1 ? incidentShort(sec) : '', after = !dur ? '' : back ? ' ' + dur + back : ' after ' + dur;
+    const dur = sec >= 1 && !still ? incidentShort(sec) : '', after = !dur ? '' : back ? ' ' + dur + back : ' after ' + dur;
     const ran = found ? miRunWords(inc) + ' ' : '';
     if (miIsRestart(inc)) {
         const gap = miRestartGap(inc);
@@ -302,7 +312,8 @@ function miClosed(inc) {
     }
     // the installer's own account: the step that failed, the database, and whether the nightly update tries it again
     if (miIsPutBack(inc)) return ['itself', 'Previous version back' + after, inc.explanation ? String(inc.explanation) : 'The installer put the previous version back.'];
-    if (miEndUnknown(inc)) return ['itself', 'Closed, end time not known', 'The last check that failed was ' + at + '. The database answered again later, and when is not known. No fix was run.'];
+    if (miEndUnknown(inc)) return ['itself', 'Closed, end time not known', still + 'The last failed check on record was ' + at + '. The database answered again later, and when is not known. No fix was run.'];
+    if (reason === 'database-back' && still) return ['itself', 'Working again ' + at, still + 'It answered again ' + at + ', so the incident closed by itself. No fix was run.'];
     if (reason === 'database-back') return ['itself', 'Working again' + after, 'The database answered again, so the incident closed by itself. No fix was run.'];
     if (reason === 'detector-off') return ['person', 'Closed' + after, ran + 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'];
     if (by) {
@@ -412,7 +423,11 @@ function miFlag(inc) {
     }
     if (inc.detector === 'services' && inc.kind === 'down') {
         const name = miLower(INCIDENT_SERVICE_LABEL[inc.subject] || 'The service');
-        if (e.until && e.endKnown !== false && Number.isFinite(Number(e.minutes))) return name + ' did not answer for ' + incidentShort(Number(e.minutes) * 60) + ', until ' + miClock(e.until);
+        const still = inc.closing && inc.closing.stillDown;
+        // how long is not known for these two: nobody saw the end, or the checks paused in the middle
+        if (e.until && e.endKnown === false) return name + ' did not answer, ' + (runs > 1 ? runs + ' failed checks in a row, the last ' : 'one failed check ') + miAt(e.until);
+        if (e.until && still) return name + ' did not answer' + (still.since ? ' ' + miAt(still.since) : '') + ', and answered again ' + miAt(e.until);
+        if (e.until && Number.isFinite(Number(e.minutes))) return name + ' did not answer for ' + incidentShort(Number(e.minutes) * 60) + ', until ' + miClock(e.until);
         return name + ' does not answer' + (runs > 1 ? ', ' + runs + ' failed checks in a row' : '');
     }
     if (miIsRestart(inc)) {
@@ -1244,6 +1259,8 @@ function miFileSteps(inc, data) {
     events.sort((a, b) => (miMs(a.at) || 0) - (miMs(b.at) || 0));
     const out = [];
     let fixName = 'the fix';
+    // the opening right after this closing says that the outage went on
+    const wentOn = (ev) => { const next = events.slice(events.indexOf(ev) + 1).find((e) => ['reopened', 'resolved'].includes(e.type)); return !!next && !!(next.detail || {}).stillDown; };
     for (const ev of events) {
         const d = (ev && ev.detail) || {};
         switch (ev && ev.type) {
@@ -1251,7 +1268,7 @@ function miFileSteps(inc, data) {
                 out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : 'Found it: ' + miNoStop(incidentText(String(inc.title || 'a fault')))]);
                 break;
             case 'reopened':
-                out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : 'Found it again']);
+                out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : d.stillDown ? 'The checks went on, and the database still did not answer' : 'Found it again']);
                 break;
             case 'advice':
                 out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : d.advisorOff ? ', because the AI adviser is switched off' : d.offDuring ? ', because AI was switched off while the model was answering' : '')]);
@@ -1285,7 +1302,7 @@ function miFileSteps(inc, data) {
             case 'resolved':
                 if (d.reason === 'false-alarm') break;
                 out.push(['', ev.at, d.reason === 'detector-off' ? 'Closed, because its detector was switched off'
-                    : d.reason === 'database-back' ? (miEndUnknown(inc) && miMs(ev.at) === miMs(inc.resolved_at) ? 'The last check that failed. When the database answered again is not known' : 'The database answered again, so the incident closed')
+                    : d.reason === 'database-back' ? (d.endKnown === false || (miEndUnknown(inc) && miMs(ev.at) === miMs(inc.resolved_at)) ? 'The last failed check on record. ' + (wentOn(ev) ? 'The checks paused after it' : 'When the database answered again is not known') : 'The database answered again, so the incident closed')
                         : d.reason === 'starter-restart' ? 'startAll.js started the admin server again'
                             : d.reason === 'update-put-back' ? 'The installer put ' + miBuild(miEv(inc).from, 'the previous build') + ' back'
                             : d.by ? 'Closed by ' + d.by : !d.auto ? 'The incident closed' : inc.test ? 'The test incident closed by itself' : 'The alarm was off, so the incident closed']);
