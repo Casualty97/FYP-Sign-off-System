@@ -32,12 +32,18 @@ const WRITE = /^\s*(INSERT|UPDATE|DELETE|REPLACE)/i;
 function setup(overrides = {}) {
     let at = START;
     let timers = [];
-    const w = { db: 'ok', held: [], sent: 0, downMails: [], backMails: [], sweeps: 0, conf: structuredClone(settings.DEFAULTS), healthRuns: [] };
+    const w = {
+        db: 'ok', held: [], sent: 0, downMails: [], backMails: [], sweeps: 0, conf: structuredClone(settings.DEFAULTS), healthRuns: [],
+        // slowFixMs: the automatic fixes of a check take this long. mailJob: a fault email job takes 2 seconds to send
+        // and then writes to the database; mailEnded counts the jobs that came to an end
+        slowFixMs: 0, mailJob: false, mailEnded: 0
+    };
     const clock = {
         setTimeout(fn, ms) { const timer = { at: at + ms, fn, unref() {} }; timers.push(timer); return timer; },
         clearTimeout(timer) { timers = timers.filter((other) => other !== timer); },
         setImmediate
     };
+    const pause = (ms) => new Promise((resolve) => clock.setTimeout(resolve, ms));
     async function advance(ms) {
         const end = at + ms;
         for (;;) {
@@ -106,9 +112,16 @@ function setup(overrides = {}) {
         programmes: async () => [],
         localAiOn: () => false,
         advisor: () => ({ sweep: async () => 0, getStatus: () => ({}) }),
-        fixer: () => ({ sweep: async () => 0 }),
+        fixer: () => ({ sweep: async () => { if (w.slowFixMs) await pause(w.slowFixMs); return 0; } }),
         faultMail: () => ({
-            sweep: async () => { w.sweeps += 1; },
+            async sweep() {
+                w.sweeps += 1;
+                if (!w.mailJob) return;
+                await pause(2000);
+                try {
+                    await new Promise((resolve, reject) => db.run('UPDATE stand_in /* fault email sent */', [], (error) => (error ? reject(error) : resolve())));
+                } finally { w.mailEnded += 1; }
+            },
             outageDown: async (outage) => { w.downMails.push({ at, since: outage.since }); },
             outageBack: (record) => { w.backMails.push({ at, since: record.since, until: record.until }); }
         }),
@@ -355,6 +368,66 @@ test('a shorter check interval set during an outage does not cut the outage into
     } finally { s.cleanup(); }
 });
 
+test('a check that took long is not taken for a wake up: the pause counts from its end', async () => {
+    const s = setup();
+    try {
+        s.runner.start();
+        await s.advance(20 * MINUTE);
+        assert.notEqual((await s.check()).states.spike, 'muted');
+        // the fixes of one check take 6 minutes, longer than the pause allowed between two checks (5 minutes)
+        s.w.slowFixMs = 6 * MINUTE;
+        const long = s.runner.runNow();
+        await s.advance(6 * MINUTE);
+        assert.equal((await long).skipped, null);
+        s.w.slowFixMs = 0;
+        await s.advance(MINUTE - 1000);
+        assert.notEqual((await s.check()).states.spike, 'muted', 'the next check came a minute after the end of the long one');
+    } finally { s.cleanup(); }
+});
+
+test('a fault email job that goes on after its check is a round of its own, so its statement ends too', async () => {
+    const s = setup();
+    try {
+        for (let i = 0; i < 10; i++) { await s.advance(MINUTE - 1000); await s.check(); }
+        s.w.mailJob = true;
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).skipped, null, 'the check itself is over');
+        // while the email is being sent the database stops ending writes, and then the job writes
+        s.w.db = 'stuck';
+        await s.advance(1000);
+        assert.deepEqual(s.w.held.map((job) => job.text), ['UPDATE stand_in /* fault email sent */']);
+        await s.advance(19999);
+        assert.equal(s.w.mailEnded, 0, 'still waited for one millisecond before the limit');
+        await s.advance(1);
+        assert.equal(s.w.mailEnded, 1, 'the job ended, so the next fault emails are not held back by it');
+        assert.equal(s.guard.late().message, 'The database has not yet answered a statement of an earlier check');
+    } finally { s.cleanup(); }
+});
+
+test('a follow up reading of the database whose INSERT never ends does not hold back the next health round', async (t) => {
+    const s = setup();
+    // the recorder plans with the timers of Node, which this test moves together with the clock of the guard
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const both = async (ms) => { await s.advance(ms); t.mock.timers.tick(ms); await settle(); await s.advance(0); };
+    const database = (latencyMs) => ({ key: 'database', label: 'MySQL database', status: 'ok', summary: `MySQL 8.4 answered in ${latencyMs} ms`, detail: {}, latencyMs });
+    const recorder = createRecorder({
+        checks: () => ({ runAll: async () => ({ checkedAt: new Date(s.now()).toISOString(), checks: [database(800)] }), checkDatabase: async () => database(3), checkEmail: async () => null }),
+        db: () => s.db, now: () => s.now(), getSettings: () => s.w.conf
+    });
+    try {
+        recorder.start();
+        await both(20000);
+        assert.equal(recorder.runs().length, 1, 'the first round ran, with a slow database answer');
+        s.w.db = 'stuck';
+        await both(60000);
+        assert.deepEqual(recorder.runs().map((run) => run.followUp === true), [false, true], 'the follow up reading was taken a minute later');
+        assert.equal(s.w.held.length, 1, 'and its INSERT waits');
+        await both(20000);
+        await both(300000 - 80000);
+        assert.equal(recorder.runs().filter((run) => !run.followUp).length, 2, 'the next round ran on time, 5 minutes after the first');
+    } finally { t.mock.timers.reset(); s.cleanup(); }
+});
+
 test('the outage counter keeps how many failed checks were time limits, also over a restart, and a refused one has no such field', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-hang-outage-'));
     const file = path.join(dir, 'aiops-outage.json');
@@ -411,6 +484,11 @@ test('the pause that ends an outage counts from the later of the last failed che
         odd.failed(refused(), at(START)); odd.failed(refused(), at(START + MINUTE));
         odd.failed(refused(), at(START + 9 * MINUTE, null));
         assert.equal(odd.read().finished.length, 1);
+        const nan = make();
+        nan.failed(refused(), at(START)); nan.failed(refused(), at(START + MINUTE));
+        nan.failed(refused(), at(START + 9 * MINUTE, NaN));
+        assert.equal(nan.read().finished.length, 1);
+        assert.equal(nan.ready({ nowMs: START + 30 * MINUTE, gapMs, aliveMs: NaN })[0].endKnown, false);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -27,7 +27,8 @@ const EMAIL_CACHE_MS = 5 * 60 * 1000; // an SMTP verify talks to Gmail, so keep 
 const query = (fn, sql, params) => new Promise((resolve, reject) => db[fn](sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
 const withTimeout = (promise, ms, label) => Promise.race([
     promise,
-    new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms} ms`), { timedOut: true })), ms))
+    // timedOut marks the limit of this file itself, so a caller can tell it from an error of the database // <Jun Kai/>
+    new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms} ms`), { timedOut: true })), ms)) // <Jun Kai/>
 ]);
 async function timed(fn) {
     const started = process.hrtime.bigint();

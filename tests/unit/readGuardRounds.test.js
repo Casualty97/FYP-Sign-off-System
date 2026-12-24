@@ -362,7 +362,9 @@ async function smallMySql(t) {
             const client = new mysql.Connection({ config: new mysql.ConnectionConfig({ stream: socket, isServer: true }) });
             client._warnPacketsOutOfOrder = () => {};
             client.on('error', () => {});
-            client.on('query', (sql) => {
+            const said = (sql) => {
+                // what db.js sets on a new connection is answered at once, also during a hang, and not counted
+                if (/^SET /i.test(sql)) { client.sequenceId = 1; return client.writeOk(); }
                 my.asked.push(sql);
                 const answer = () => {
                     if (socket.destroyed) return;
@@ -374,7 +376,10 @@ async function smallMySql(t) {
                 if (/STUCK/.test(sql)) stuck.push(answer);
                 else if (my.hangs) held.push(answer);
                 else answer();
-            });
+                return undefined;
+            };
+            client.on('query', said);
+            client.on('stmt_prepare', said); // a SET statement of db.js comes in here
             client.serverHandshake({ protocolVersion: 10, serverVersion: '8.4.0', connectionId: open.size, statusFlags: 2, characterSet: 33, capabilityFlags: 0xffffff & ~0x800 & ~0x20 });
         };
         if (my.hangs) held.push(greet);
@@ -457,5 +462,27 @@ test('the real pool: a write of a round that MySQL does not end is given up, and
     my.finish();
     for (const end = Date.now() + 5000; page.late() !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
     assert.deepEqual(rowsOf(await inRound('INSERT INTO t VALUES (6)').wait()), ['INSERT INTO t VALUES (6)']);
+});
+
+test('db.js: round() and late() use the one guard that guardReads() hands out, and a write outside a round is not limited', async (t) => {
+    const my = await smallMySql(t);
+    Object.assign(process.env, { DB_HOST: '127.0.0.1', DB_PORT: String(my.options.port), DB_NAME: 'x' });
+    const db = require('../../backend/core/db');
+    t.after(() => new Promise((resolve) => { db.pool.end(() => resolve()); setTimeout(resolve, 200).unref(); }));
+    const page = db.guardReads({ waitMs: 150, stepMs: 50, everyMs: 150, log() {} });
+    assert.equal(db.guardReads(), page, 'the server and the monitoring share one guard');
+    const stuck = outcome((done) => { db.round(() => new Promise(() => { db.run('INSERT INTO t VALUES (1) /* STUCK */', [], done); })); });
+    gaveUp(await stuck.wait(), /^The database did not answer within/);
+    assert.deepEqual(my.asked.filter((sql) => sql !== 'SELECT 1'), ['INSERT INTO t VALUES (1) /* STUCK */'], 'the write of the round had reached MySQL');
+    assert.equal(my.asked.length, 5, 'and the guard asked its question after each of the 4 waits');
+    assert.equal(db.late().message, 'The database has not yet answered a statement of an earlier check');
+    assert.equal(page.late().message, db.late().message);
+    // db.run outside a round waits for the same kind of write for as long as it takes
+    const plain = outcome((done) => db.run('INSERT INTO t VALUES (2) /* STUCK */', [], done));
+    await sleep(1200);
+    assert.deepEqual([...plain], [], 'it is not given up');
+    my.finish();
+    assert.equal((await plain.wait())[0][0], null);
+    for (const end = Date.now() + 5000; db.late() !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
 });
 // <Jun Kai end>

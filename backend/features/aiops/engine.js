@@ -65,7 +65,7 @@ function createRunner(overrides = {}) {
         lastTickAt: null, nextTickAt: null, lastResult: null, lastError: null,
         states: {}, notes: {}, sampleHours: 0, namedTablets: 0, lastPrune: 0, logged: new Set(),
         // awakeSince: when the server started or the PC last woke up; quietEndedAt: when quiet hours last ended
-        // aliveMs: when a check last started or ended, or the interval was last changed, whichever came last
+        // aliveMs: when a check last ended, or the interval was last changed, whichever came last
         awakeSince: d.now().getTime(), aliveMs: null, quietWas: false, quietEndedAt: 0,
         // databaseBackAt: when the database answered again after the last outage outage.js counted
         databaseBackAt: 0
@@ -417,7 +417,6 @@ function createRunner(overrides = {}) {
         // check that took long, or a shorter interval set a while after the last check, is not taken for a wake up.
         const aliveMs = state.aliveMs;
         if (aliveMs !== null && nowMs - aliveMs > gapMs()) state.awakeSince = nowMs;
-        state.aliveMs = nowMs;
         state.lastTickAt = now.toISOString();
         try {
             // the database has still not answered a statement of an earlier round: this check fails with that, and sends
