@@ -465,7 +465,7 @@ function miFixHtml(inc, data) {
     }
     if (done) {
         const end = miEnding(inc), passed = !!fix && fix.found === 'passed';
-        return '<div class="mt-do"' + (end[0] === 'itself' || passed ? ' data-s="done"' : '') + '>' + (fix && fix.found ? badge() : '') + '<p><b>' + miEsc(end[1]) + '.</b></p><p>' +
+        return '<div class="mt-do"' + (end[0] === 'itself' || miFixEnded(inc) ? ' data-s="done"' : '') + '>' + (fix && fix.found ? badge() : '') + '<p><b>' + miEsc(end[1]) + '.</b></p><p>' +
             miEsc(end[2] + (passed && fix.check ? ' Checked after the fix: ' + maintenanceVerdict.fixProof(fix.check) : '')) + '</p></div>';
     }
     if (fix && fix.state === 'running') {
