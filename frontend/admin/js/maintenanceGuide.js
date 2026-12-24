@@ -3,9 +3,10 @@
 // The step by step help for a "Database slow" incident. It is drawn in the fault panel of the Maintenance page, in the
 // place of the list "What to try". The server works out every result (backend/features/maintenance/guideRules.js) and
 // sends codes, numbers and times in the guide object of the incident. This file has the words, one for every code, and
-// draws them. It asks the server nothing and has no clock of its own: the time now and the way a time is written come
-// in with the view. The steps follow the same rules every time. No AI is used, nothing starts by itself, and no
-// sentence names a cause as proven.
+// draws them. The words and the drawing ask the server nothing and have no clock of their own: the time now and the way
+// a time is written come in with the view. The presses at the end of the file send the three requests of the guide.
+// The steps follow the same rules every time. No AI is used, nothing starts by itself, and no sentence names a cause
+// as proven.
 const maintenanceGuide = (() => {
     const VERSION = 1;
     const RECORDS = ['archive', 'exports', 'servers', 'pc'];
@@ -28,8 +29,9 @@ const maintenanceGuide = (() => {
     const WORDS = {
         check: { archive: 'Archive', exports: 'Exports and clean ups', servers: 'Kiosk servers', pc: 'Server PC', backup: 'Backup', disk: 'Task Manager', restart: 'Restart of MySQL' },
         did: { start: 'Started the checks', retry: 'Tried the checks without a result again', answer: 'Answered a question', recheck: 'Checked the database again' },
-        // the tag in front of a result. A lead always carries "not proven"
-        outcome: { lead: 'A lead, not proven', clear: 'Checked, nothing found', unknown: 'Could not be established', done: 'Done', 'not-done': 'Not done' },
+        // the tag in front of a result. A lead always carries "not proven", and a check that found nothing says what is
+        // recorded, never that nothing happened
+        outcome: { lead: 'A lead, not proven', clear: 'Nothing recorded', unknown: 'Could not be established', done: 'Done', 'not-done': 'Not done' },
         // why a check has no result. Each sentence holds for every way its check can end with that reason: a read that
         // failed, came late or was cut, a start of the slow answers that no kept check shows, a gap in what is recorded
         reason: {
@@ -267,9 +269,10 @@ const maintenanceGuide = (() => {
             return { v: 'lead', tag: WORDS.outcome.lead, text: text || UNKNOWN, small: [unclear, more, cut, open] };
         }
         if (c.outcome === 'clear') {
+            // what the records held when they were read. A record can still be written later, and a sample is one moment
             const found = key === 'servers' ? ': in their own readings ' + span + ' no request waited for a database connection, and neither server was blocked, at a full core or restarted.'
-                : key === 'pc' ? ': CPU and memory stayed under their amber lines (' + pct(c.lines && c.lines.cpu) + ' and ' + pct(c.lines && c.lines.memory) + ') ' + span + '.'
-                    : ': none is recorded ' + span + '.';
+                : key === 'pc' ? ': every sample that is recorded ' + span + ' was under the amber lines (CPU ' + pct(c.lines && c.lines.cpu) + ', memory ' + pct(c.lines && c.lines.memory) + ').'
+                    : ': none was recorded ' + span + ' when the app looked' + (num(c.readAt) ? ' at ' + t(c.readAt) : '') + '.';
             return { v: 'clear', tag: WORDS.outcome.clear, text: name + found, small: [] };
         }
         const later = key === 'servers' && num(c.retryAt) ? 'The readings of this time are saved by ' + t(c.retryAt) + '. Try again then.' : '';
@@ -328,7 +331,10 @@ const maintenanceGuide = (() => {
     // '' for an incident without a guide, so the panel stays as it is.
     function panel(guide, view) {
         view = view || {};
-        if (!guide || typeof guide !== 'object') return '';
+        // what the server said to the last press. An incident that lost its guide with that answer still shows it
+        const told = view.notice ? say('refusal', view.notice.code, view.notice, view) : '';
+        const note = told ? '<p class="mt-walk-note" role="status">' + miEsc(told) + '</p>' : '';
+        if (!guide || typeof guide !== 'object') return note;
         const p = (text, cls) => '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + miEsc(text) + '</p>';
         const soft = (text) => (text ? p(text, 'mt-soft') : '');
         // a guide that draws no steps is one grey line under what the panel shows anyway
@@ -345,12 +351,16 @@ const maintenanceGuide = (() => {
         // check that failed only holds back the presses that time the database
         const hold = guide.pressing === true ? WORDS.note.pressing : !(guide.stepsLeft > 0) ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
         const wait = !closed && num(guide.readingAt) && !(view.now >= guide.readingAt) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
+        // While a press is out the buttons stay in the tab order, so the reader keeps the place: they are only marked
+        // as not available, and press() sends nothing
         const button = (act, label, main, reads, more) => (hold || (reads && wait) ? '' : '<button type="button" class="mt-btn' + (main ? ' is-main' : '') + '" data-act="' + act + '"' + (more || '') +
-            (view.sending ? ' disabled' : '') + '>' + miEsc(view.sending === act ? 'Checking' : label) + '</button>');
+            (view.sending ? ' aria-disabled="true"' : '') + '>' + miEsc(view.sending === act ? 'Checking' : label) + '</button>');
         const row = (buttons) => (buttons.join('') ? '<div class="mt-btns">' + buttons.join('') + '</div>' : '');
 
-        let html = '<div class="mt-next mt-walk"><h5>Work through it</h5>';
-        if (view.notice) html += '<p class="mt-walk-note" role="status">' + miEsc(say('refusal', view.notice.code, view.notice, view)) + '</p>';
+        // the box can take the focus, for a reader whose button is gone with the answer
+        let html = '<div class="mt-next mt-walk" tabindex="-1" role="group" aria-label="Work through it"><h5>Work through it</h5>';
+        // a sentence that already stands where the button would be is not said twice
+        if (told !== (hold || wait)) html += note;
         const u = view.unsaved;
         if (u && u.step && u.saved !== 'yes' && !isSaved(guide, u.step)) {
             html += '<div class="mt-walk-unsaved"><p><b>' + miEsc(say('saved', u.saved)) + '</b> ' + miEsc(say('did', u.step.did) + ' at ' + t(u.step.at) + '.') + '</p>' +
@@ -425,6 +435,124 @@ const maintenanceGuide = (() => {
             .map((start) => say('note', 'earlier', { n: others[start], day: view && typeof view.day === 'function' ? view.day(start) : '' }));
     }
 
-    return { VERSION, UNKNOWN, WORDS, say, checkLine, isFull, isSaved, panel, earlier };
+    // The presses. From here down the file asks the server and reads the clock, for the three routes of the guide only.
+    const LIMIT_MS = 30000; // for one press. The server may take about 20 seconds
+    const QUIET_MS = 600; // after an answer was drawn: a double click must not answer the question that comes next
+    const AGAIN_MS = 5000; // between two loads of the incident while a press or a save is still out
+    // out: the press that is on its way, one at a time for the whole page. newest: the guide of the last answer to a press
+    const st = { out: null, unsaved: new Map(), notice: new Map(), newest: new Map(), quiet: 0, timer: 0 };
+    // a refusal about something that is still running. It ends when the incident was loaded again and no press is out
+    const running = (n) => Boolean(n) && (n.code === 'busy' || (n.code === 'wait' && !num(n.retryAt)));
+    const stored = (key) => { const entry = incidentsDetail.get(key); return entry && entry.data ? entry.data : mi.seen.get(key) || null; };
+
+    const viewOf = (key) => ({
+        now: Date.now(),
+        // a number that is no date gives no words, and the guide then says that the time is not recorded
+        clock: (ms) => (Number.isNaN(new Date(ms).getTime()) ? '' : miClock(new Date(ms).toISOString())),
+        sending: st.out ? (st.out.key === key ? st.out.act : 'other') : null,
+        unsaved: st.unsaved.get(key) || null, notice: st.notice.get(key) || null,
+        // only while the page shows that the database does not answer. In its other states a press is left to the server
+        local: typeof mt !== 'undefined' && mt.localMode === 'down'
+    });
+
+    // the guide of an answer takes the place of the old one in both places that keep the incident
+    function put(key, guide) {
+        const entry = incidentsDetail.get(key);
+        for (const data of [entry && entry.data, mi.seen.get(key)]) if (data) data.guide = guide;
+        st.newest.set(key, guide);
+    }
+
+    // While a press of someone else or a save is still out, the incident is loaded again, so the buttons come back by themselves
+    function again(key) {
+        if (st.timer) return;
+        st.timer = setTimeout(() => {
+            st.timer = 0;
+            if (mi.faultId === key && !st.out) loadIncidentDetail(key);
+        }, AGAIN_MS);
+    }
+
+    // Draws the page again. A reader whose button is gone with the answer is put at the start of the guide, and the
+    // page does not jump
+    function paint() {
+        const was = document.activeElement, held = Boolean(was && was.dataset && String(was.dataset.act).indexOf('guide-') === 0);
+        mtIncidentsRepaint();
+        const is = document.activeElement, box = held && !(is && is.dataset && is.dataset.act) ? document.querySelector('.mt-walk') : null;
+        if (box) box.focus({ preventScroll: true });
+    }
+
+    // The guide of an incident for the fault panel, with what this page knows about its presses. data: the detail of
+    // the incident as miData() gives it
+    function html(id, data) {
+        const key = String(id);
+        // A load that was asked before the answer of a press can arrive after it, with an older guide: one of an
+        // earlier opening, or one with more steps left for the same opening. The guide of the answer stays then
+        if (data && st.newest.has(key) && data.guide !== st.newest.get(key)) {
+            const kept = st.newest.get(key), g = data.guide;
+            if (isFull(g) && isFull(kept) && (g.opening < kept.opening || (g.opening === kept.opening && g.stepsLeft > kept.stepsLeft))) data.guide = kept;
+            else st.newest.delete(key);
+        }
+        const guide = data ? data.guide : null, u = st.unsaved.get(key), n = st.notice.get(key);
+        // the copy of a step goes when the step is among the saved ones after all, and it is not shown under another opening
+        if (u && (isSaved(guide, u.step) || (isFull(guide) && guide.opening !== u.opening))) st.unsaved.delete(key);
+        if (running(n) && guide !== n.had && !(guide && guide.pressing === true)) st.notice.delete(key);
+        if ((guide && guide.pressing === true) || running(st.notice.get(key))) again(key);
+        return panel(guide, viewOf(key));
+    }
+
+    // The answer of a press, for the incident it was asked for. got: { status, body }, or null when no answer came
+    function take(key, got) {
+        const status = got ? got.status : 0, body = got && got.body && typeof got.body === 'object' ? got.body : {};
+        if (status === 200 && body.success === true && 'guide' in body) {
+            // the copy of a step that was not saved for sure goes with the next press that was done
+            st.unsaved.delete(key);
+            if (body.saved !== 'yes' && body.step) st.unsaved.set(key, { saved: body.saved, step: body.step, opening: body.guide && body.guide.opening });
+            put(key, body.guide);
+        } else if (typeof body.code === 'string' && body.code) {
+            if ('guide' in body) put(key, body.guide);
+            st.notice.set(key, { code: body.code, reason: body.reason, since: body.since, saving: body.saving, retryAt: body.retryAt, had: (stored(key) || {}).guide });
+        } else if (status >= 400 && status < 500) {
+            // refused before the press began. After a 401 the page signs the admin out by itself (core.js)
+            if (status !== 401) showNotification(typeof body.error === 'string' && body.error ? body.error : 'The server refused the request (' + status + ').', 'error');
+        } else {
+            st.notice.set(key, { code: 'no-answer' });
+            loadIncidentDetail(key);
+        }
+        st.quiet = Date.now() + QUIET_MS;
+        paint();
+    }
+
+    async function send(key, act, body) {
+        st.out = { key, act };
+        st.notice.delete(key);
+        paint();
+        const id = encodeURIComponent(key);
+        const url = act === 'guide-checks' ? `/api/admin/maintenance/guide/${id}/checks` : act === 'guide-recheck' ? `/api/admin/maintenance/guide/${id}/recheck` : `/api/admin/maintenance/guide/${id}/answer`;
+        const stop = typeof AbortController === 'function' ? new AbortController() : null;
+        let timer = 0;
+        // after the time limit the press ends as one without an answer, and an answer that comes later is never used
+        const late = new Promise((resolve) => { timer = setTimeout(() => { resolve(null); if (stop) stop.abort(); }, LIMIT_MS); });
+        const asked = (async () => {
+            const res = await fetch(url, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(stop ? { signal: stop.signal } : {}) });
+            return { status: res.status, body: await res.json().catch(() => null) };
+        })().catch(() => null);
+        const got = await Promise.race([asked, late]);
+        clearTimeout(timer);
+        st.out = null;
+        take(key, got);
+    }
+
+    // A click on a button in the fault panel. true when the button is one of the guide's, whether or not a request went
+    // out. Nothing is sent while a press is out, right after an answer was drawn, or for a button that would not be
+    // drawn at this moment: what marks a button as not available only arrives with the next paint
+    function press(id, el) {
+        const act = el && el.dataset ? String(el.dataset.act) : '';
+        if (act.indexOf('guide-') !== 0) return false;
+        const key = String(id), data = stored(key), guide = data ? data.guide : null;
+        if (st.out || Date.now() < st.quiet || !panel(guide, viewOf(key)).includes(' data-act="' + act + '"')) return true;
+        send(key, act, act.indexOf('guide-answer-') === 0 ? { opening: guide.opening, key: el.dataset.key, answer: el.dataset.answer } : { opening: guide.opening });
+        return true;
+    }
+
+    return { VERSION, UNKNOWN, WORDS, say, checkLine, isFull, isSaved, panel, earlier, html, press };
 })();
 // <Jun Kai end>

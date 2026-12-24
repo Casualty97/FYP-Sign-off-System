@@ -195,7 +195,7 @@ test('before the first press: how many checks were slow and when it opened, and 
     const [out, text] = [html(guideOf([opened()])), say(guideOf([opened()]))];
     has(text, 'Work through it', 'Confirmed: at least 3 database checks in a row were slow, and the incident opened at 06:16. The cause is not known.', 'It changes no setting and stops nothing.');
     hasNot(text, 'began', '06:14', 'Next step', 'keeps no record of these', 'no further step');
-    has(out, '<div class="mt-next mt-walk"><h5>Work through it</h5>', '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="guide-checks">Start the checks</button></div>');
+    has(out, '<div class="mt-next mt-walk" tabindex="-1" role="group" aria-label="Work through it"><h5>Work through it</h5>', '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="guide-checks">Start the checks</button></div>');
     assert.deepEqual(acts(out), ['guide-checks']);
     has(say(guideOf([opened()], { evidence: { ...EVIDENCE, runs: 1 } })), 'at least 1 database check in a row was slow');
     has(say(guideOf([opened()], { evidence: null })), 'How many database checks in a row were slow is not recorded, and the incident opened at 06:16.');
@@ -241,9 +241,9 @@ test('with nothing found the records do not explain it, the four checks stand as
     const g = guideOf([opened(), started()]);
     const [out, text] = [html(g), say(g)];
     has(text, 'Confirmed: at least 3 database checks in a row were slow. The slow answers began between 06:09 and 06:14. The records do not explain it.',
-        'Checked, nothing found Archive: none is recorded from 06:09 to 06:31.', 'Checked, nothing found Exports and clean ups: none is recorded from 05:39 to 06:31.',
+        'Nothing recorded Archive: none was recorded from 06:09 to 06:31 when the app looked at 06:31.', 'Nothing recorded Exports and clean ups: none was recorded from 05:39 to 06:31 when the app looked at 06:31.',
         'Kiosk servers: in their own readings from 06:06 to 06:18 no request waited for a database connection, and neither server was blocked, at a full core or restarted.',
-        'Server PC: CPU and memory stayed under their amber lines (70% and 80%) from 06:09 to 06:31.',
+        'Nothing recorded Server PC: every sample that is recorded from 06:09 to 06:31 was under the amber lines (CPU 70%, memory 80%).',
         'Next step: Ask IT whether a backup or other work on the database was planned around 06:14. Why this step: A backup reads the whole database, and the app keeps no record of backups.',
         'The app keeps no record of these, so none of them is ruled out:', 'These steps follow the same rules every time. They use no AI, start nothing by themselves and prove no cause.');
     hasNot(text, 'none ran', 'lead', 'gave no result', 'opened at', 'Not asked', 'not looked at', 'no further step');
@@ -272,7 +272,7 @@ test('a check that could not be read has its own words and colour, and can be tr
         'Restart of MySQL: left out, because it is not known whether an archive is running, and a restart would break one off.');
     hasNot(text, 'The records do not explain it', 'being prepared');
     assert.deepEqual([count(out, 'data-v="unknown"'), count(out, 'data-v="clear"')], [3, 1]);
-    for (const [, li] of out.matchAll(/<li data-v="unknown">(.*?)<\/li>/g)) hasNot(li, 'nothing found', 'none is recorded', 'stayed under');
+    for (const [, li] of out.matchAll(/<li data-v="unknown">(.*?)<\/li>/g)) hasNot(li, 'Nothing recorded', 'none was recorded', 'was under');
     assert.deepEqual(acts(out), ['guide-checks', 'guide-answer-backup-yes', 'guide-answer-backup-no', 'guide-answer-backup-not-found-out', 'guide-recheck']);
     assert.ok(out.indexOf('Try these again') > 0 && out.indexOf('Try these again') < out.indexOf('Next step:'), 'what can be tried again stands above the next step');
     // the reasons that are final are not offered again
@@ -314,7 +314,7 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
     has(line(BUSY), 'A lead, not proven The server PC was busy: CPU reached 91% at 06:19 (amber line 70%) and memory reached 85% at 06:19 (amber line 80%).');
     // a figure that did not come with the check is said as missing
     assert.equal(line({ key: 'pc', outcome: 'lead', over: ['cpu'] }), 'A lead, not proven The server PC was busy: CPU reached a value that is not recorded at a time that is not recorded (amber line a value that is not recorded).');
-    assert.equal(line({ key: 'pc', outcome: 'clear', from: at(9), to: at(31) }), 'Checked, nothing found Server PC: CPU and memory stayed under their amber lines (a value that is not recorded and a value that is not recorded) from 06:09 to 06:31.');
+    assert.equal(line({ key: 'pc', outcome: 'clear', from: at(9), to: at(31) }), 'Nothing recorded Server PC: every sample that is recorded from 06:09 to 06:31 was under the amber lines (CPU a value that is not recorded, memory a value that is not recorded).');
     has(say(guideOf([opened(), started(1240, { exports: all, servers: POOL, pc: BUSY })])), '3 leads so far. A lead is not proof.');
 });
 
@@ -502,8 +502,8 @@ test('no button is offered while a press is out, no step can be saved, the datab
     hasNot(say(guideOf([opened(), closing()], CLOSED, { readingAt: at(62) })), 'The next one can start');
     // one press at a time: every button waits, and the pressed one says so
     const sent = html(g(), { sending: 'guide-recheck' });
-    assert.equal(count(sent, ' disabled>'), 5);
-    has(sent, 'data-act="guide-recheck" disabled>Checking</button>', 'data-act="guide-checks" disabled>Try these again</button>');
+    assert.equal(count(sent, ' aria-disabled="true">'), 5);
+    has(sent, 'data-act="guide-recheck" aria-disabled="true">Checking</button>', 'data-act="guide-checks" aria-disabled="true">Try these again</button>');
     hasNot(html(g()), 'disabled', 'Checking');
 });
 
@@ -543,7 +543,7 @@ test('a press that was refused, or that was not saved for sure, says so above th
     assert.equal(count(answer, 'The check at'), 1);
     // the first press, not saved: its reading and its checks stand above the page as it was before the press
     const first = say(guideOf([opened()]), { unsaved: { saved: 'no', step: rules.stateOf([started()], OPENED).steps[0] } });
-    has(first, "Try again. Started the checks at 06:31. The check at 06:31: 1,240 ms. Alarm line: 500 ms with today's setting. Usual answer: 11 ms. The answer is timed inside the admin server, so a busy server also makes it look slow. Checked, nothing found Archive:",
+    has(first, "Try again. Started the checks at 06:31. The check at 06:31: 1,240 ms. Alarm line: 500 ms with today's setting. Usual answer: 11 ms. The answer is timed inside the admin server, so a busy server also makes it look slow. Nothing recorded Archive:",
         'Confirmed: at least 3 database checks in a row were slow, and the incident opened at 06:16.');
     hasNot(first, guide.UNKNOWN);
 });
@@ -616,13 +616,13 @@ test('nothing from the server is drawn as HTML, a lead is never drawn as a fault
         for (const [, v, tag] of out.matchAll(/<li data-v="([^"]*)"><span class="mt-inv-here">([^<]*)<\/span>/g)) {
             assert.ok(['lead', 'clear', 'unknown', 'said'].includes(v), v);
             assert.equal(v === 'lead', tag.includes('not proven'), `${v}: ${tag}`);
-            assert.equal(v === 'clear' && tag !== 'Backup' && tag !== 'Task Manager', tag === 'Checked, nothing found', `${v}: ${tag}`);
+            assert.equal(v === 'clear' && tag !== 'Backup' && tag !== 'Task Manager', tag === 'Nothing recorded', `${v}: ${tag}`);
         }
         assert.equal(count(out, '<li data-v='), count(out, '<span class="mt-inv-here">'));
     }
 });
 
-test('no sentence of the guide names a cause as proven or a fault as over, and the file asks the server nothing', () => {
+test('no sentence of the guide names a cause as proven or a fault as over, and the words and the drawing ask the server nothing', () => {
     const strings = [];
     const time = (ms) => (Number.isFinite(ms) ? clock(ms) : 'a time');
     const collect = (entry) => {
@@ -636,6 +636,12 @@ test('no sentence of the guide names a cause as proven or a fault as over, and t
         assert.equal(typeof text, 'string');
         hasNot(text, 'caused by', 'fixed', 'solved', 'back to normal', 'normal', '\u2014', '\u2013', 'undefined', 'NaN', '[object', 'you checked', 'certainly', 'probably', 'likely');
     }
-    for (const banned of ['/api/', 'Date.now', 'new Date', 'fetch(', 'XMLHttpRequest', '\u2014', '\u2013']) assert.equal(count(SOURCE, banned), 0, banned);
+    // the words and the drawing ask nothing and read no clock. The presses below them send one request, to the three routes of the guide
+    const [drawing, presses] = SOURCE.split('\n    // The presses. ');
+    assert.ok(drawing.includes('function panel(guide, view)') && presses.includes('function press(id, el)') && !presses.includes('function panel('));
+    for (const banned of ['/api/', 'Date.now', 'new Date', 'fetch(', 'XMLHttpRequest', 'setTimeout', 'incidentsDetail']) assert.equal(count(drawing, banned), 0, banned);
+    for (const banned of ['\u2014', '\u2013', 'XMLHttpRequest']) assert.equal(count(SOURCE, banned), 0, banned);
+    assert.equal(count(presses, 'fetch('), 1);
+    assert.deepEqual(presses.match(/\/api\/[^`'"]*/g), ['checks', 'recheck', 'answer'].map((route) => '/api/admin/maintenance/guide/${id}/' + route));
 });
 // <Jun Kai end>
