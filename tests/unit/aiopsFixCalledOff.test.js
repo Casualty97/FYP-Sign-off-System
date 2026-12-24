@@ -383,7 +383,7 @@ test('the incident store on MySQL hands the error of its write on as it came, wi
 });
 
 // One kiosk incident of 9:00 am Singapore time with these events ([minute, type, detail]) on the real page at the
-// minute now, and what the last fault email says about how it ended
+// minute now, and for a closed one what the last fault email says about how it ended
 const NINE = Date.parse('2026-12-23T01:00:00Z');
 const minute = (n) => new Date(NINE + n * MINUTE).toISOString();
 const routes = incidentRoutes();
@@ -400,7 +400,7 @@ async function shown(events, { now = 30, closed = null } = {}) {
     try {
         const row = (await routes.list(store)).find((i) => i.id === id);
         const card = await routes.card(store, id);
-        return { ...incidentPage(Date.now()).show(row, card), row, card, mail: endingOf(await store.get(id), await store.events(id), minute(0), {}).lines.join(' ') };
+        return { ...incidentPage(Date.now()).show(row, card), row, card, mail: closed === null ? null : endingOf(await store.get(id), await store.events(id), minute(0), {}).lines.join(' ') };
     } finally { Date.now = clock; }
 }
 const BY_ITSELF = { fix: 'start-kiosk', by: AUTO, automatic: true, test: false, dryRun: false };
