@@ -22,7 +22,7 @@ const COOLDOWN_SECONDS = 45;
 const CODE_TRY_MS = 60 * 1000; // how long one try of a code counts as running
 
 const TEXT = {
-    sent: `If that account exists and has an email, a 6 digit code and a link are on their way to it, at most ${HOURLY_CAP} times an hour. They work once, for ${TTL_MINUTES} minutes. Check the spam folder too.`,
+    sent: `If that account exists, has an email and got fewer than ${HOURLY_CAP} of these emails in the past hour, a 6 digit code and a link are on their way to it. They work once, for ${TTL_MINUTES} minutes. Check the spam folder too.`,
     noMail: 'Password reset by email is not set up on this kiosk yet. Ask a System Admin to set a new password for you on the Users page.',
     needIdentifier: 'Enter your username or the email of your account.',
     codeFormat: 'Enter the 6 digit code from the email.',
