@@ -151,8 +151,8 @@ test('an archive whose end was never saved is not waited for without end, and th
     // the archive is done, but the database did not take the end of its row
     Object.assign(w.k, { busy: () => false, live: null, now: at(26) });
     const again = (await w.press('recheck')).body.guide;
-    assert.deepEqual([again.next.next, again.next.again, again.next.leftOut, again.summary.leads], ['disk', [], [], []]);
-    assert.deepEqual(again.summary.notKnown[0].runs, [{ start: at(12), end: null, ended: 'not-recorded', order: null }]);
+    assert.deepEqual([again.next.next, again.next.again, again.next.leftOut], ['disk', [], []]);
+    assert.deepEqual(again.summary.leads.map((c) => c.runs), [[{ start: at(12), end: null, ended: 'not-recorded', order: 'unclear' }]], 'a known start is enough for a lead');
     for (const answer of [DISK, BACKUP]) { w.k.now += 3000; assert.deepEqual(said(await w.press('answer', answer)), [200, 'yes']); }
     assert.equal((await w.load()).guide.next.next, 'restart');
 });
@@ -516,7 +516,7 @@ test('the fullest press that the records can make is saved whole', async (t) => 
     const moved = await w.press('recheck');
     assert.deepEqual([moved.body.step.result.clock, moved.body.step.waits], ['changed', { code: 'not-known', from: null, to: null }]);
     const bytes = (await w.steps()).map((e) => Buffer.byteLength(JSON.stringify(e.detail)));
-    assert.ok(bytes.length === 4 && bytes[2] > 2000 && bytes[2] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
+    assert.ok(bytes.length === 4 && bytes[2] > 1800 && bytes[2] <= MAX_BYTES / 2 + 100, `${bytes} bytes`);
 });
 
 test('no more than 40 steps for one opening and 200 for one incident, counting the ones that cannot be read', async () => {

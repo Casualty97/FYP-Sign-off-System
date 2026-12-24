@@ -303,14 +303,15 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
     const jobs = [job(at(2), 'DATA_EXPORT_PLEDGES'), job(at(5), 'RETENTION_CLEANUP_RUN'), job(at(12), 'DATA_EXPORT_FEEDBACK_FULL'), job(at(13), 'DOWNLOAD_EXCEL'), job(at(16), 'DOWNLOAD_LOST_FOUND_CSV'), job(at(20), 'DELETE_ARCHIVE_BY_DATE')];
     const all = exported(jobs);
     assert.deepEqual([all.count, all.jobs.map((j) => j.kind)], [6, ['export-started', 'download-asked', 'download-done', 'delete-done']]);
-    has(line(all), 'A lead, not proven An export was started at 06:12. Its end is not recorded. Whether that was before or after the slow answers began cannot be told.',
-        'A download was asked for at 06:13. Whether it ran is not recorded.', 'A download was done at 06:16. Its start is not recorded.', 'A delete of archived records was done at 06:20. Its start is not recorded.',
+    // two with the same place in a row get its sentence once
+    has(line(all), 'A lead, not proven An export was started at 06:12. Its end is not recorded. A download was asked for at 06:13. Whether it ran is not recorded. Whether that was before or after the slow answers began cannot be told.',
+        'A download was done at 06:16. Its start is not recorded.', 'A delete of archived records was done at 06:20. Its start is not recorded.',
         '6 are recorded for this time, and 4 of them are shown.');
     // a job whose row was written at its end has no place against the slow answers, and gets no sentence about one
     hasNot(line(all), 'running', 'At least', 'only a part', 'DATA_EXPORT', guide.UNKNOWN, 'not recorded. That is');
     // a list that was cut is only a part of what there was
     has(line({ ...all, cut: true }), 'At least 6 are recorded for this time, and 4 of them are shown. There were more records of this time than were read, so this is only a part of them.');
-    has(line(exported(jobs.slice(0, 2))), 'An export was started at 06:02. Its end is not recorded. That is before the slow answers began. A clean up was started at 06:05.');
+    has(line(exported(jobs.slice(0, 2))), 'An export was started at 06:02. Its end is not recorded. A clean up was started at 06:05. Its end is not recorded. That is before the slow answers began: the database was still quick at 06:09.');
     has(line(exported([job(at(20), 'DATA_EXPORT_PLEDGES')])), 'An export was started at 06:20. Its end is not recorded. That is after the first slow check.');
     hasNot(line(exported(jobs.slice(0, 2))), 'are recorded for this time');
     const kind = (code) => guide.say('kind', code, FACTS, VIEW);
@@ -345,14 +346,47 @@ test('an archive run is worded by how its end is known and by where it lies agai
         hasNot(text, 'did not', 'cannot have', 'too late');
     }
     has(line(archive([run(at(25), at(28))], { asked: later })), 'after the first check that was not slow any more');
-    // an end that is not sure is shown as that, and such a run is no lead
-    has(line(archive([run(at(11), at(20), { restarted: true })])), 'Could not be established', 'An archive run started at 06:11. Its end is not known:');
-    hasNot(line(archive([run(at(11), at(20), { restarted: true })])), '06:20', 'not proven', guide.UNKNOWN);
-    has(line(archive([run(at(11), null, { live: false })])), 'Too early', 'An archive run started at 06:11 and has no end saved yet.');
+    // an end that is not sure is shown as that, and the start is enough for a lead
+    has(line(archive([run(at(11), at(20), { restarted: true })])), 'A lead, not proven An archive run started at 06:11. Its end is not known:');
+    hasNot(line(archive([run(at(11), at(20), { restarted: true })])), '06:20', guide.UNKNOWN);
+    has(line(archive([run(at(11), null, { live: false })])), 'A lead, not proven An archive run started at 06:11 and has no end saved yet.');
+    hasNot(line(archive([run(at(11), null, { live: false })])), 'being prepared');
+    has(line(archive([run(at(11), at(12))], { busy: true })), 'An archive is being prepared, or one has no end saved yet. Try again in a moment.');
+    const day = line(archive([run(at(-26 * 60), null, { live: false })], { starting: false }));
+    has(day, 'Could not be established Whether a visitor data archive ran at the time: cannot be told, because', 'and no end is recorded for it.');
     const never = line(archive([run(at(11), null, { live: false })], { starting: false }));
-    has(never, 'Could not be established Whether a visitor data archive ran at the time: cannot be told, because', 'An archive run started at 06:11 and no end is recorded for it. The app was not working on an archive any more when it looked.');
+    has(never, 'A lead, not proven An archive run started at 06:11 and no end is recorded for it. The app was not working on an archive any more when it looked.');
     hasNot(never, 'yet', 'try again', 'still running');
     assert.deepEqual(rules.CODES.ended.filter((code) => !['known', 'record', 'not-known', 'not-saved', 'running', 'not-recorded'].includes(code)), []);
+});
+
+test('what ran long after the start stands apart: it is no lead, and "nothing recorded" would be wrong', () => {
+    const now = at(200), asked = askedOf({ now });
+    const late = (rows) => archive(rows, { asked, now });
+    has(line(late([run(at(180), at(190))])), 'Also while it was slow An archive ran from 09:00 to 09:10. That is long after the first slow check, so it does not show how the slow answers began.');
+    // the sentence stands once behind several of them
+    const three = line(late([run(at(100), at(110)), run(at(180), at(190)), run(at(192), null)]));
+    has(three, 'An archive ran from 07:40 to 07:50. An archive ran from 09:00 to 09:10. An archive run started at 09:12 and was still running');
+    assert.equal(count(three, 'does not show how the slow answers began'), 1);
+    const jobs = exported([job(at(-15), 'DATA_EXPORT_PLEDGES'), job(at(180), 'DATA_EXPORT_PLEDGES')], { asked });
+    has(line(jobs), 'A lead, not proven An export was started at 05:45. Its end is not recorded. That is before the slow answers began: the database was still quick at 06:09. ' +
+        'An export was started at 09:00. Its end is not recorded. That is long after the first slow check, so');
+    const over = askedOf({ now, runs: [...HOUR, ...SLOW, round(at(74), 12)], closed: true, lastSeenAt: at(69), closedAt: at(90) });
+    has(line(archive([run(at(80), at(85))], { asked: over, now })), 'After the slow answers An archive ran from 07:20 to 07:25. That is long after the first slow check, and a check in between was not slow any more, so');
+    // in the panel it stands below the leads, and it is not among "Nothing recorded"
+    const g = guideOf([opened(), step(200, 'start', { asked, checks: [late([run(at(180), at(190))]), exported([], { asked }), servers({}), pc(EACH_MINUTE)], reading: reading(200, 1240) })], {}, {}, { now });
+    const text = say(g);
+    has(text, 'The records do not explain it.', 'Nothing recorded: Exports and clean ups (', 'Also while it was slow An archive ran from 09:00 to 09:10.');
+    hasNot(text, 'Nothing recorded: Archive', 'lead so far', 'These can be tried again');
+    // one that still runs then is waited for, and is asked again with the next check of the database
+    const runs = guideOf([opened(), step(200, 'start', { asked, checks: [late([run(at(180), null)]), exported([], { asked }), servers({}), pc(EACH_MINUTE)], reading: reading(200, 1240) })], {}, {}, { now, busy: true });
+    has(say(runs), 'Next step: A visitor data archive is running or being prepared');
+    assert.deepEqual([runs.next.again, acts(html(runs))], [['archive'], ['guide-recheck']]);
+});
+
+test('a PC that was over its line the whole time is not said to have reached it', () => {
+    const all = pc(EACH_MINUTE.map((s, i) => ({ ...s, memory: 82, cpu: i === 10 ? 91 : 10 })));
+    has(line(all), 'The server PC was busy: CPU reached 91% at 06:19 (amber line 70%) and memory was at or over its line the whole time, at most 82% (amber line 80%).');
 });
 
 test('when the start of the slow answers is not known exactly, the page says what is known', () => {
@@ -377,6 +411,11 @@ test('better, the same and worse come from the rules, with both figures, the ala
     has(after(reading(46, 480)), 'Better: The database was under the alarm line at the last check, at 06:46: 480 ms, usually 11 ms.');
     has(after(reading(46, 900)), 'The same: The database was slow at the last check, at 06:46: 900 ms', "Next step: Press Ctrl + Shift + Esc on the server PC to open Task Manager", 'One answer each is too little to say whether it is getting quicker or slower.');
     hasNot(after(reading(46, 900)), 'does not show that it will last');
+    // much faster is said, and so is that it is still slow
+    const [faster, slower] = [after(reading(46, 520), reading(31, 4900)), after(reading(46, 4900), reading(31, 520))];
+    has(faster, 'Still over the alarm line, but faster: The database was slow at the last check, at 06:46: 520 ms', 'The check at 06:31: 4,900 ms.', 'One answer each is too little to say that it stays that way.');
+    has(slower, 'Still over the alarm line, and slower: The database was slow at the last check, at 06:46: 4,900 ms');
+    for (const text of [faster, slower]) hasNot(text, 'The same:', 'getting quicker or slower');
     has(after(reading(46, 12), reading(31, 14)), 'The same: The database was under the alarm line', 'The slow answers may already have been over at the check before.');
     has(after(reading(46, 900), reading(31, null)), 'Better: The database was slow at the last check', 'The check at 06:31: no answer in time, or an error.');
     has(after(reading(46, null), reading(31, null)), 'The same: The database did not answer at the last check, at 06:46.', 'The check still fails.');
@@ -452,7 +491,9 @@ test('what the later checks say about the archive stands beside its lead, and ab
     for (const code of rules.CODES.waits) has(then({ waits: { code, from: at(31), to: at(46) } }), guide.say('waits', code, { from: at(31), to: at(46) }, VIEW));
     has(then({ archive: { code: 'fits', at: at(46) } }), 'Every check up to the end of the archive was slow, and the first one after it, at 06:46, was not. That fits the lead, but it does not prove it.');
     has(then({ archive: { code: 'against', at: at(40) } }), 'The database was already under the alarm line at 06:40, while the archive was still running, so this speaks against the lead.');
-    has(then({ archive: { code: 'not-known', at: null } }), 'Whether the slow answers stopped before or after the archive ended is not known.');
+    has(then({ archive: { code: 'not-known', at: null } }), 'Whether the slow answers stopped with the archive cannot be told from the checks.');
+    has(then({ archive: { code: 'too-early', at: at(46) } }), 'The archive ended only a few minutes before the check at 06:46, which was still slow. It is too early to say whether the archive explains it.');
+    has(then({ archive: { code: 'not-all', at: null } }), 'Only the archives nearest to the first slow check are listed.');
     has(then({ archive: { code: 'order-not-known', at: null } }), 'So the order of the archive and the checks cannot be told.');
     has(then({ waits: { code: 'not-yet', from: null, to: null } }), 'Whether requests still wait for a database connection is not known yet: no whole reading from after the step before is saved so far.');
     for (const code of ['still', 'stopped']) has(then({ waits: { code, from: at(31), to: at(46) } }), 'Requests, the check itself included,');
