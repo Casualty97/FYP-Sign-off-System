@@ -200,6 +200,8 @@ const CLIMB = /climb(?:s|ed|ing)? for|creeping|crept|steady climb rather|for (?:
 
 // the averages after a jump, moving a little so that the alarm goes on
 const after = (n, level) => Array.from({ length: n }, (_, i) => level + wob(i) + i * 0.02);
+// the PC slept for some hours: the last average before it and the first after it are next to each other
+const slept = (values, at, hours = 9) => series(values, 10 * MINUTE).map((p, i) => (i < at ? { ...p, t: p.t - hours * HOUR } : p));
 const NEUTRAL = /sudden|steady|at once and|jump/i;
 
 test('one sudden rise of memory is called that, with the level before it and the time, and leads to no restart', () => {
@@ -321,9 +323,9 @@ test('a climb keeps its words, and its advice takes the time from the incident',
     assert.equal(peak.found.evidence.shape, 'climb');
     assert.doesNotMatch(peak.found.explanation, /no readings/);
     // the PC slept for two hours in the middle of a long climb: said, but the climb itself was measured
-    const slept = drift('memory', series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE).map((p, i) => (i < 100 ? { ...p, t: p.t - 2 * HOUR } : p)));
-    assert.equal(slept.found.evidence.shape, 'climb');
-    assert.match(slept.found.explanation, /No sudden rise makes up most of it\. There are no readings for part of that time\. In the 6 hours before 12:00 on 17 Dec it went from 72 % to 84 %\.$/);
+    const asleep = drift('memory', slept([...flat(72, 60), ...ramp(72, 60, 84)], 100, 2));
+    assert.equal(asleep.found.evidence.shape, 'climb');
+    assert.match(asleep.found.explanation, /No sudden rise makes up most of it\. There are no readings for part of that time\. In the 6 hours before 12:00 on 17 Dec it went from 72 % to 84 %\.$/);
     // about an hour is not "hours"
     const short = memory([...flat(137, 50), 56, 62, 68, 74, 80, 86, 92]);
     assert.equal(short.advice.summary, 'At 12:00 on 17 Dec, memory use had been rising for about an hour.');
@@ -423,6 +425,43 @@ test('after a restart or a clean up a rise is told from there, with the rate and
     }
 });
 
+test('each rule for the words of a rise has a series that needs it', () => {
+    const even = (n, level) => Array(n).fill(level);
+    const cases = [
+        // where the rise starts
+        [memory, [...even(20, 74), 73, ...ramp(10, 73, 80)], /for about an hour, from about 74 % to 80 %/],
+        [memory, [...flat(10, 77), ...after(7, 73), ...ramp(10, 73, 86)], /for about an hour, from about 77 % to 86 %/],
+        [memory, [...flat(60, 60), ...ramp(30, 60, 90), ...ramp(40, 70, 94)], /for 6 hours, from about 71 % to 94 %/],
+        [memory, [...even(30, 69), ...ramp(10, 69, 72), ...ramp(7, 72, 95)], /17\.5 % per hour for about an hour, from about 72 % to 95 %/],
+        // nearly nothing came after the last fall, and the level the rise began at
+        [disk, [...even(50, 76), ...ramp(45, 76, 96), ...after(10, 74)], /^Disk went up to 96 % from about 76 % earlier, 75 % at 12:00/],
+        [disk, [...even(40, 73), ...ramp(20, 73, 79), ...flat(7, 76)], /^Disk went up to 79 % from about 73 % earlier, 76 % at 12:00/],
+        [memory, [...flat(20, 60), ...flat(25, 90), ...flat(10, 20), ...ramp(10, 20, 88), ...flat(40, 88)], /^Memory went up to 88 % from about 20 % earlier/],
+        // what counts as a jump, and which ones are told
+        [memory, [...flat(10, 73), ...flat(5, 80), ...ramp(4, 80, 99)], /It did not go up evenly/],
+        [memory, [...even(10, 68), ...even(15, 71), ...ramp(8, 71, 84), 99], /It did not go up evenly/],
+        [disk, [...even(90, 47), ...ramp(20, 47, 74), ...flat(6, 99), ...even(30, 99)], /Part of it came at once and part of it at other times.*In the 6 hours before/],
+        [memory, [...flat(20, 73), ...after(11, 76), 98], /^Memory went up from 76 % to 98 %.*These averages do not show/],
+        [memory, [50, 58, 66, 74, 82, 90].flatMap((level) => flat(20, level)), /Part of it came at once and part of it at other times/],
+        [memory, [50, 60, 70, 80].flatMap((level) => flat(30, level)), /in more than one jump.*In the 6 hours before 12:00 on 17 Dec it went from 70 % to 80 %/],
+        // not even: most of it late, or in two averages
+        [memory, [...flat(60, 79), ...ramp(11, 79, 82), ...ramp(15, 82, 99), ...flat(10, 99)], /It did not go up evenly/],
+        [memory, [...flat(10, 47), ...ramp(11, 47, 71), ...after(6, 86)], /It did not go up evenly/],
+        [memory, [...flat(10, 52), ...ramp(5, 52, 80), 99, 99], /It did not go up evenly/],
+        // a slow climb keeps the sentence when it says more than the rate, and a faster one keeps "stayed"
+        [disk, [...flat(30, 73), ...ramp(40, 73, 78), ...ramp(6, 78, 79)], /about 0\.1 % per hour.*In the 6 hours before .* it went from 78 % to 79 %/],
+        [disk, [...even(10, 82), ...ramp(20, 82, 98), ...ramp(8, 98, 99)], /about 0\.6 % per hour.*In the 6 hours before .* it stayed at about 99 %/]
+    ];
+    for (const [read, values, words] of cases) { const { found } = read(values); assert.match(`${found.title} | ${found.explanation}`, words); }
+    // missing readings: a jump is never measured over them, and they are said once
+    for (const [values, at, hours] of [[[...flat(10, 64), ...after(8, 70), ...flat(5, 85)], 10, 3], [[...even(10, 75), ...ramp(3, 75, 99), ...even(5, 99)], 10, 2]]) {
+        const { found } = drift('memory', slept(values, at, hours));
+        assert.match(found.explanation, /Singapore time\. There are no readings for part of that time, so nobody can tell how fast it went up\. The newest average/);
+    }
+    // a level is told by its own two numbers
+    assert.doesNotMatch(memory([...flat(30, 55), ...ramp(20, 55, 90), ...flat(80, 90)]).found.explanation, /In the 6 hours/);
+});
+
 test('one sentence says what the last 6 hours did, from the averages of those hours only', () => {
     const last = (one) => (/ In the 6 hours before .*$/.exec(one.explanation) || [''])[0];
     const climb = series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE);
@@ -461,8 +500,6 @@ test('noise, and the end of a climb from before, are no jump; the biggest jump i
 });
 
 test('a rise across a time without readings is not called sudden, because nobody measured how fast it was', () => {
-    // the PC slept for nine hours: the last average before it and the first after it are next to each other
-    const slept = (values, at) => series(values, 10 * MINUTE).map((p, i) => (i < at ? { ...p, t: p.t - 9 * HOUR } : p));
     for (const values of [[...flat(60, 50), 86, 86.2], [...flat(60, 50), 86, ...after(20, 86)]]) {
         const one = drift('memory', slept(values, 60));
         assert.equal(one.found.evidence.shape, 'unsure');

@@ -155,10 +155,10 @@ const PATH_STEPS = {
 };
 // A warning has its own words only when its answer says which one it is. Any other one, for example about a
 // certificate, gets the words of the step
-const KNOWN_WARN = { [NO_QUESTIONS]: 'questions:warn', [MISSING_TABLE]: 'db:warn' };
+const KNOWN_WARN = new Map([[NO_QUESTIONS, 'questions:warn'], [MISSING_TABLE, 'db:warn']]);
 function pathCase(incident) {
     const { state, summary } = evidenceOf(incident);
-    const known = state === 'warn' && Object.hasOwn(KNOWN_WARN, String(summary)) ? KNOWN_WARN[summary] : '';
+    const known = (state === 'warn' && KNOWN_WARN.get(summary)) || '';
     const subject = String((incident && incident.subject) || '');
     return known.split(':')[0] === subject ? known : subject;
 }

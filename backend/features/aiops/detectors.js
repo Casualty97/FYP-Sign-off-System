@@ -375,11 +375,11 @@ function levelsText(a, b) {
 }
 
 // What the level did in the 6 hours before the newest average. Nothing when an average is missing in them, or when the
-// whole rise lies in them, because the text has those numbers already
+// whole rise lies in them, because the text has those numbers already (so it is when the averages are fewer hours)
 function lastHoursText(points, from) {
     const newest = points[points.length - 1];
     const part = points.slice(Math.max(0, points.findLastIndex((p) => p.t <= newest.t - 6 * HOUR)));
-    if (part[0].t > newest.t - 6 * HOUR || from.t >= part[0].t || part.some((p, i) => i && p.t - part[i - 1].t > 1.5 * gapOf(points))) return '';
+    if (from.t >= part[0].t || part.some((p, i) => i && p.t - part[i - 1].t > 1.5 * gapOf(points))) return '';
     const values = part.map((p) => p.v), min = Math.min(...values), max = Math.max(...values);
     const moved = Math.abs(newest.v - part[0].v) >= (max - min) / 2;
     const [a, b] = moved ? levelsText(part[0].v, newest.v) : levelsText(min, max);
