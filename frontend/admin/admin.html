@@ -4722,6 +4722,11 @@
                         </div>
                     </div>
 
+                    <div class="va-alert va-alert-note" id="va-unused" hidden>
+                        <span id="va-unused-text"></span>
+                        <button type="button" class="ui-btn ui-btn-secondary" id="va-unused-btn" onclick="vaOpenUnused()">Delete photos</button>
+                    </div>
+
                     <div class="ui-card">
                         <div class="ui-card-header va-history-head">
                             <div>
@@ -5176,6 +5181,36 @@
                             <div class="va-dialog-foot">
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="vaCloseDialog('va-delete-dialog')">Cancel</button>
                                 <button type="submit" class="ui-btn ui-btn-danger" id="va-delete-submit">Delete file</button>
+                            </div>
+                        </form>
+                    </dialog>
+
+                    <dialog class="va-dialog va-dialog-small" id="va-unused-dialog" aria-labelledby="va-unused-title">
+                        <form class="va-dialog-inner" novalidate onsubmit="vaSubmitUnused(event)">
+                            <div class="va-dialog-head">
+                                <div>
+                                    <h3 id="va-unused-title">Delete photos without a submission</h3>
+                                    <div class="va-dialog-sub">The photo files are removed from this PC. This cannot be undone.</div>
+                                </div>
+                                <button type="button" class="ui-btn ui-btn-icon va-dialog-close" onclick="vaCloseDialog('va-unused-dialog')" aria-label="Close" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+                            </div>
+                            <div class="va-dialog-body">
+                                <div class="va-delete-file">
+                                    <div class="va-cell-main" id="va-unused-count">Photos</div>
+                                    <div class="va-cell-sub" id="va-unused-dates"></div>
+                                </div>
+                                <div class="ui-note ui-note-warn">If the database was put back from an older copy, photos of submissions made after that copy are counted here too. Do not delete them then.</div>
+                                <input type="text" class="va-username" autocomplete="username" tabindex="-1" aria-hidden="true" hidden>
+                                <div class="ui-field va-password-field">
+                                    <label class="ui-label" for="va-unused-password">Your password</label>
+                                    <input class="ui-input" type="password" id="va-unused-password" autocomplete="current-password" aria-describedby="va-unused-password-hint">
+                                    <p class="ui-help" id="va-unused-password-hint">Needed to delete photos.</p>
+                                </div>
+                                <div class="va-form-error" id="va-unused-error" role="alert" hidden></div>
+                            </div>
+                            <div class="va-dialog-foot">
+                                <button type="button" class="ui-btn ui-btn-secondary" onclick="vaCloseDialog('va-unused-dialog')">Cancel</button>
+                                <button type="submit" class="ui-btn ui-btn-danger" id="va-unused-submit">Delete photos</button>
                             </div>
                         </form>
                     </dialog>
