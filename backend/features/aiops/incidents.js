@@ -488,7 +488,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         else if (ended !== null) {
             const opening = (before && before.type !== 'resolved' && before.detail) || {};
             const earlier = { since: opening.past ? before.at : null, pauses: [], ...opening.stillDown };
-            const still = since > ended && since < ms((last.detail || {}).answeredBy) ? { stillDown: { since: earlier.since, pauses: [].concat(earlier.pauses, [[iso(ended), iso(since)]]) } } : null;
+            // the same outage again with a later end keeps what its opening said
+            const still = since > ended && since < ms((last.detail || {}).answeredBy) ? { stillDown: { since: earlier.since, pauses: [].concat(earlier.pauses, [[iso(ended), iso(since)]]) } }
+                : opening.stillDown && ms(before.at) === since ? { stillDown: opening.stillDown } : null;
             const name = still ? title.replace(/ for .+$/, () => ` until ${clock(until)}`) : title;
             if (still) await store.update(row.id, { title: name });
             await store.addEvent(row.id, 'reopened', { severity, title: name, past: true, ...still }, iso(since));

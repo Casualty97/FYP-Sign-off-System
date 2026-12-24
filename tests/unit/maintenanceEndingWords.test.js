@@ -232,6 +232,9 @@ test('a database outage with a pause of the checks in the middle never says that
     for (const text of [said.file, said.feed, said.tip, said.band]) assert.ok(text.includes('orking again at 9:35 am.'), text);
     assert.doesNotMatch([said.file, said.feed, said.tip, said.band, said.panel].join(' '), /went down again|came back|15 min|did not answer for/);
     assert.ok(said.feed.startsWith('Database down until 09:35'), said.feed);
+    // the second part went on after it was saved, and comes again with a later end
+    const [longer] = await saved([outage(35, 3, 12, false), outage(35, 20, 35), outage(50, 20, 50)]);
+    assert.deepEqual([longer.title, longer.sentence], ['Working again at 9:50 am', PAUSE + 'It answered again at 9:50 am, so the incident closed by itself. No fix was run.']);
     // the end after a second pause was not seen either
     const [twice] = await saved([outage(60, 3, 12, false), outage(60, 20, 30, false), outage(60, 38, 45, false)]);
     assert.deepEqual([twice.title, twice.sentence], ['Closed, end time not known', 'The first failed check was at 9:03 am. The checks paused 2 times after that, and each time they went on the database still did not answer. The last failed check on record was at 9:45 am. The database answered again later, and when is not known. No fix was run.']);

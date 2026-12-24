@@ -149,6 +149,16 @@ test('a run that started nothing is marked on every one of its events, also when
     assert.equal(closingOf({ status: 'resolved', resolved_by: 'auto', opened_at: at(0), last_seen_at: at(12), resolved_at: at(22) }, { done: done(3, 12, 'b'), verified: check(4, 13, 'b'), resolved: { id: 5, at: at(22), type: 'resolved', detail: { auto: true } } }).byFix, false);
 });
 
+test('what the opening of an outage says about a pause is only passed on for an outage, and only when it can be read', () => {
+    const row = { status: 'resolved', resolved_by: 'auto', opened_at: at(0), last_seen_at: at(20), resolved_at: at(20), evidence: { endKnown: false } };
+    const told = (stillDown, reason, more = {}) => Object.keys(closingOf({ ...row, ...more }, { resolved: { id: 9, at: at(20), type: 'resolved', detail: { auto: true, reason } }, reopened: { id: 8, at: at(10), type: 'reopened', detail: { stillDown } } })).slice(3);
+    const still = { since: at(0), pauses: [[at(5), at(10)]] };
+    assert.deepEqual([told(still, 'database-back'), told(still), told(still, 'detector-off')], [['endKnown', 'stillDown'], [], []], 'the event without a reason says that a quiet alarm closed it');
+    for (const bad of [{}, { pauses: [] }, { pauses: 2 }, 'x', null]) assert.deepEqual(told(bad, 'database-back'), ['endKnown']);
+    assert.deepEqual(told(still, 'database-back', { evidence: null }), ['stillDown']);
+    assert.deepEqual(told(null, 'database-back', { resolved_by: 'jane' }), []);
+});
+
 test('a run from before the incident opened again is marked as earlier, also when the PC clock was set back', () => {
     const run = { fix: fix(2, 1, 'a'), done: done(3, 2, 'a'), verified: check(4, 3, 'a') };
     assert.deepEqual(proof({ ...run, reopened: reopened(6, 40) }), [true, 'passed', true]);
