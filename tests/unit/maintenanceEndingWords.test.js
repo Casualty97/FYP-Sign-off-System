@@ -177,6 +177,14 @@ for (const [name, events, more, fix, band, inFile, dot] of [
     });
 }
 
+test('a dry run says that the fix still waits, and the minutes until an incident closes follow the settings, also before its story is read', async () => {
+    const dry = [[1, 'fix', { ...AUTO[2], dryRun: true }]], text = 'Dry run Dry run: nothing was started. This PC only writes down what it would run by itself.';
+    assert.equal((await shown(dry, { now: 5, closed: null })).fix, text + ' Fixes need approval, so it waits for you. Approve and start');
+    assert.equal((await shown(dry, { now: 5, closed: null, conf: { offerFixes: false } })).fix, text);
+    const said = await shown([JANE, STARTED, PASSED], { now: 5, closed: null, conf: { clearAfterMinutes: 20 } });
+    for (const words of [said.fix, said.early]) assert.ok(words.includes('usually within 25 minutes.'), words);
+});
+
 test('a fix that ran and may run by itself: the incident is still open, and what ran is not called useless', async () => {
     const before = process.env.KIOSK_AUTOMATION, conf = (mode) => ({ fixes: { 'start-kiosk': mode }, fixDelayMinutes: 30 });
     process.env.KIOSK_AUTOMATION = 'on';
@@ -242,6 +250,7 @@ test('a database outage with a pause of the checks in the middle never says that
     // the PC woke up at 9:20 and the database answered then, so the outage from 9:25 is another one
     const [other] = await saved([outage(20, 3, 12, false), outage(40, 25, 40)]);
     assert.deepEqual([other.title, other.sentence], ['Working again 15 min after it went down again', 'The database answered again, so the incident closed by itself. No fix was run.']);
+    assert.ok(other.panel.includes('Flagged: database did not answer for 15 min, until 9:40 am'), other.panel);
     assert.ok(other.file.includes('9:12 am The last failed check on record. When the database answered again is not known 9:25 am Found it again 9:40 am The database answered'), other.file);
     // the database went away while the first part was written at 9:20: its row was saved then, and its history when it came back
     const store = memoryStore(), add = store.addEvent;
@@ -271,6 +280,11 @@ test('no place calls the last failed check of a database outage its end, also wh
     // the playback of an earlier closing of this incident, which the row says nothing about
     const page = await shown([CLOSED], { ...OUTAGE, resolved_at: at(63) });
     assert.equal(page.stop, '5 minutes after the last failed check. ');
+    assert.equal(page.stops, '5 minutes after the closing time on record. '.repeat(2));
+    const kiosk = await shown([QUIET], {});
+    assert.equal(kiosk.stops, '5 minutes after the incident closed. 5 minutes after the closing time on record. ', 'only an outage of the database can close at its last failed check');
+    const once = await shown([CLOSED], { ...OUTAGE, evidence: { ...OUTAGE.evidence, runs: 1 } });
+    assert.ok(once.panel.includes('Flagged: database did not answer, one failed check at 10:02 am'), once.panel);
     const play = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenance.js'), 'utf8');
     assert.ok(play.includes("stop === 'after' ? miStopAfter(p.pin)") && !play.includes('minutes after the incident closed'), 'the playback asks for these words');
 });

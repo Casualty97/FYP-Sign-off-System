@@ -85,7 +85,9 @@ function incidentPage(now) {
             // whether the filter Fixes of the timeline lists it
             ran: run('mtlRan(row)'),
             // the playback on its moment after the closing
-            stop: open ? '' : run('miStopAfter({ id: row.id, closedAt: miMs(row.resolved_at) })')
+            stop: open ? '' : run('miStopAfter({ id: row.id, closedAt: miMs(row.resolved_at) })'),
+            // the same for an earlier closing of this incident, and for one that is not in the list
+            stops: open ? '' : run('[miStopAfter({ id: row.id, closedAt: miMs(row.resolved_at) - 1 }), miStopAfter({ id: "gone", closedAt: 1 })]').join('')
         };
         // the box of the map this incident belongs to, which names its last fault
         if (!open && run('MT_NODES[miPartOf(row)]')) {

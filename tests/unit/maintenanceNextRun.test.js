@@ -85,6 +85,7 @@ test('the band and the panel say the same about the next run by itself, and it i
             }
             // the short words of the list and of the head of the file never say that it only waits for approval then
             for (const text of [said.feed, said.file]) assert.ok(due === null || !text.includes('waits for approval'), text);
+            if (row.fix && row.fix.state === 'offer') assert.ok(said.feed.endsWith(due === null ? `${LABEL} waits for approval.` : `${LABEL} is set to run by itself.`), said.feed);
         }
     assert.equal(states, 3 * 3 * 4 * 2 * 9);
     for (const words of [
@@ -111,7 +112,18 @@ test('a story from before the last runs gives way to the newer row, and what cou
     assert.ok(late.fix.includes('It ran by itself 2 times and the incident is still open') && late.fix.includes('How this fix works'), late.fix);
     const lost = await play({ ...auto, unread: true }), band = lost.page.show(lost.row, { ...lost.card, fix: null }, true).band[0];
     assert.equal(lost.row.fix.limits, null, 'the rest of the list still comes');
+    assert.ok(lost.said.feed.endsWith(`${LABEL} is ready.`), lost.said.feed);
     assert.equal(band, `Whether ${LABEL} still runs by itself could not be read. A System Admin can approve it.`);
+});
+
+test('what the older story knows about a run stays while the row tells the same run, and goes with the next one', async () => {
+    const { row, card, page, said } = await play({ mode: 'auto', automation: 'on', runs: 'one' });
+    assert.match(said.fix, /Failed to start server\. What to try next Open the logs folder .* It runs by itself at the next check, if the kiosk server still does not answer\./);
+    assert.equal(page.show(row, card, true).fix, said.fix);
+    const later = page.show({ ...row, fix: { ...row.fix, at: at(17) }, fixRun: { ...row.fixRun, at: at(17) } }, card, true).fix;
+    assert.ok(later.startsWith('Fix ran by itself The start is recorded as failed. Start the kiosk server ran at 9:17 am. What to try next'), later);
+    const omar = { ...row.fixRun, at: at(17), by: 'omar', automatic: false };
+    assert.match(page.show({ ...row, fix: { ...row.fix, at: at(17) }, fixRun: omar }, card, true).fix, /^Approved by omar The start is recorded as failed\./);
 });
 
 test('a dry run leaves the fix waiting for an approval, with its button', async () => {
