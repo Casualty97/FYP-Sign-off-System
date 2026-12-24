@@ -225,7 +225,7 @@ test('the maintenance window row says from when an old forecast is, and that a t
     const f = disk();
     const row = async (ms) => { const d = await f.at(ms); words.mtlWin.data = windowFor(d, f.now); return plain(words.mtlWindow().more); };
     assert.match(await row(0), /it ends before the disk is forecast to fill \(Wed 30 Dec\)\./);
-    assert.match(await row(2 * DAY), /forecast to fill \(Wed 30 Dec, by readings up to Fri 25 Dec\)\./);
+    assert.match(await row(2 * DAY), /forecast to fill \(Wed 30 Dec, from readings up to Fri 25 Dec\)\./);
     assert.match(await row(4 * DAY), /there is no recent disk forecast, so the disk was not checked\./);
 });
 
@@ -322,5 +322,31 @@ test('the Hardware page: after two days without a new sample the full date stays
     assert.deepEqual([longOld.fullAt, long.daysUntilFull - longOld.daysUntilFull, long.stale, longOld.stale], [long.fullAt, 2, false, true]);
     // the kept answer of the long forecast is counted again too
     assert.equal((await ask(2 * DAY + 5 * 60000, 720)).disk.fullAt, long.fullAt);
+    assert.equal((await ask(9 * DAY, 24)).disk.passed, true);
+});
+
+test('the Hardware page and the dashboard card say from when an old estimate is, and never give 0 days for a date that is over', async () => {
+    const page = vm.runInNewContext(fs.readFileSync(root('frontend/admin/js/hardware.js'), 'utf8') + '\n;({ hardwareForecastInfo, hardwareForecastFacts });',
+        { document: { addEventListener: () => {}, getElementById: () => null }, window: { addEventListener: () => {} }, localStorage: { getItem: () => null }, console });
+    const card = async (disk) => {
+        const context = vm.createContext({
+            window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, escapeHtmlSafe: String, uiIcon: () => '',
+            fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, points: [], forecast: { disk } }) })
+        });
+        vm.runInContext(fs.readFileSync(root('frontend/admin/js/dashboardWidgets.js'), 'utf8') + '\nthis.widgets = dashboardWidgets;', context);
+        const it = { type: 'forecast', size: 'M' };
+        await context.widgets.load(context.widgets.needsOf(it));
+        return plain(context.widgets.html(it, { w: 400, h: 170 }, 'Disk forecast'));
+    };
+    const fact = (disk) => page.hardwareForecastFacts('disk', page.hardwareForecastInfo({ disk, horizonHours: 24 }), 87)[1].join(' | ');
+    const base = { gbPerDay: 3, daysUntilFull: 6, spanDays: 8, totalGb: 141.5, lastUsedGb: 123.5, measuredAt: new Date(LAST).toISOString(), stale: false, usable: true, passed: false };
+    assert.equal(fact(base), 'Disk full in | 6 days | 18 of 142 GB free');
+    assert.match(await card(base), /6 days until the disk is full 18 of 142 GB free/);
+    const old = { ...base, daysUntilFull: 4, stale: true };
+    assert.equal(fact(old), 'Disk full in | 4 days | Last estimate from Fri 25 Dec, newer readings are not available');
+    assert.match(await card(old), /4 days until the disk is full, last estimate from 25 Dec 2026/);
+    const over = { ...old, daysUntilFull: 0, passed: true };
+    assert.match(fact(over), /\| Date has passed \| Last estimate from/);
+    assert.match(await card(over), /Date passed the estimated full date is over, last estimate from 25 Dec 2026/);
 });
 // <Jun Kai end>

@@ -682,7 +682,7 @@ function mtlWindow() {
     const upTo = w.diskFrom ? `readings up to ${mtlDay(at(w.diskFrom))}` : '';
     const said = [
         ck.archive === 'checked' ? 'it avoids the automatic archive runs' : ck.archive === 'off' ? 'automatic archive is off' : 'the automatic archive runs could not be read, so check Archive yourself',
-        ck.disk === 'checked' ? (w.fullAt ? `it ends before the disk is forecast to fill (${mtlDay(at(w.fullAt))}${upTo ? ', by ' + upTo : ''})` : `the disk is not forecast to fill${upTo ? ` (${upTo})` : ''}`) : ck.disk === 'learning' ? 'the disk forecast is still learning, so the disk was not checked' : 'there is no recent disk forecast, so the disk was not checked'
+        ck.disk === 'checked' ? (w.fullAt ? `it ends before the disk is forecast to fill (${mtlDay(at(w.fullAt))}${upTo ? ', from ' + upTo : ''})` : `the disk is not forecast to fill${upTo ? ` (${upTo})` : ''}`) : ck.disk === 'learning' ? 'the disk forecast is still learning, so the disk was not checked' : 'there is no recent disk forecast, so the disk was not checked'
     ];
     parts.push(`<p class="mt-why">Also checked: ${said.join('; ')}. Sign offs are not a count of visitors. This only recommends: nothing is scheduled.</p>`);
     const value = c ? `closed ${mtlDay(at(c.start))}, ${mtlClock(at(c.start))}` : quiet.length ? `quiet ${mtlDay(at(quiet[0].start))}, ${mtlClock(at(quiet[0].start))}` : 'none ranked yet';

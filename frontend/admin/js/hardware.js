@@ -235,7 +235,7 @@ function hardwareDiskWait(wait) {
 
 // when the disk is full, and what says that the estimate is an old one (disk.stale: no reading for more than a day)
 const hardwareDiskFull = (disk) => (disk.daysUntilFull === null ? 'Not growing' : disk.passed ? 'Date has passed' : hardwareDaysWords(disk.daysUntilFull));
-const hardwareDiskOld = (disk) => (disk && disk.stale ? `Last estimate from ${new Date(disk.measuredAt).toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' })}, newer readings are not available` : '');
+const hardwareDiskOld = (disk) => (disk && disk.stale ? `Last estimate from ${new Date(disk.measuredAt).toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}, newer readings are not available` : '');
 
 function hardwareDaysWords(days) {
     return days > 3650 ? '10+ years' : `${days} day${days === 1 ? '' : 's'}`;
