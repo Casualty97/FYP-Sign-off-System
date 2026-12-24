@@ -27,7 +27,7 @@ const fs = require('fs');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const fixes = require('./fixes');
-const { fixRuns, quietEnd, closedAsFalseAlarm, inOrder, detailOf } = require('./fixRuns');
+const { fixRuns, quietEnd, closingOf, inOrder, detailOf } = require('./fixRuns');
 const { latestStart } = require('./episodes');
 const { unreachable } = require('./outage');
 
@@ -114,20 +114,25 @@ function episodeEvents(events, episodeAt) {
     return written.filter((event) => !(ms(event.at) < since));
 }
 
+// A run that started nothing itself: the kiosk server was running, or something else was starting it (joined). A shared
+// start that failed is told as failed
+const idle = (run) => run.nothing || (run.joined && run.started !== false);
+const busy = (run) => `the kiosk server was already ${run.nothing ? 'running, so nothing was started' : 'being started, so this fix started nothing itself'}`;
+
 // No email names a person, because a login name does not belong in a mailbox: it says "an admin", and only when the event
-// names one. A run that found the kiosk server running started nothing, so it is told as a request and not as a run
+// names one. A run that started nothing is told as a request and not as a run
 function runLine(run, at) {
     const fix = run.label ? `the fix "${run.label}"` : 'a fix (its name is not recorded)';
-    const did = run.automatic ? `the app ${run.nothing ? 'was about to run' : 'ran'} ${fix} by itself` : run.by ? `an admin approved ${fix}` : `${fix} ${run.nothing ? 'was asked for' : 'ran'}`;
-    const who = run.automatic || run.by ? '' : ` Who ${run.nothing ? 'asked for' : 'started'} it is not recorded.`;
+    const did = run.automatic ? `the app ${idle(run) ? 'was about to run' : 'ran'} ${fix} by itself` : run.by ? `an admin approved ${fix}` : `${fix} ${idle(run) ? 'was asked for' : 'ran'}`;
+    const who = run.automatic || run.by ? '' : ` Who ${idle(run) ? 'asked for' : 'started'} it is not recorded.`;
     return `At ${at} ${did}${resultOf(run)}${who}`;
 }
 
 function resultOf(run) {
     const why = run.answered === false ? ': the kiosk server did not answer every time' : run.answered === true ? ': the kiosk server answered, but its wall page or the data for it did not load' : '';
-    if (run.nothing) {
+    if (idle(run)) {
         const after = { passed: ' The checks right after that found it working.', failed: ` The checks right after that failed${why}.` };
-        return `, but the kiosk server was already running, so nothing was started.${after[run.check] || ''}`;
+        return `, but ${busy(run)}.${after[run.check] || ''}`;
     }
     if (run.check === 'passed') return `, and the checks right after it found the kiosk server working.`;
     if (run.check === 'failed') return `, but the checks right after it failed${why}.`;
@@ -140,7 +145,7 @@ function resultOf(run) {
 function countLine(runs) {
     const many = {};
     for (const run of runs) {
-        const what = run.nothing ? 'the kiosk server was already running, so nothing was started' : run.started === true ? 'the start went through' : 'the start failed or its result is not recorded';
+        const what = idle(run) ? busy(run) : run.started === true ? 'the start went through' : 'the start failed or its result is not recorded';
         many[what] = (many[what] || 0) + 1;
     }
     return `A fix was asked for ${runs.length} times. ${Object.entries(many).map(([what, n]) => `${n === 1 ? 'Once' : `${n} times`} ${what}.`).join(' ')} These are the last 2 times.`;
@@ -157,16 +162,15 @@ function quietLines(row, closedAt, run, { gone, late, byFix }, mine, clock) {
         ? `The alarm was last on at ${clock(row.last_seen_at)}. ${looked}, so the incident closed by itself`
         : 'The alarm stayed quiet, so the incident closed by itself';
     const unknown = `The app does not know whether somebody did something on the PC. ${wallFailed(run) ? 'The alarm only asks whether the kiosk server answers, so please look at the wall screen.' : 'Please check that the kiosk works.'}`;
-    if (!mine.length) return `${quiet}. Its timeline is empty, so the app cannot say what was done about it.`;
     const cannot = 'The app cannot say what ended the fault.';
     const back = mine[0].type === 'reopened';
     // the answer or the check of a fix without its beginning. After a reopening it can belong to a run from before that
     const result = !back && !mine.some((event) => event.type === 'fix') && mine.find((event) => ['fix-done', 'fix-verified'].includes(event.type) && !detailOf(event).dryRun);
     if (!run) return `${quiet}. ${result ? `At ${clock(result.at)} the result of a fix was recorded, but its beginning is not, so who started it is not known.` : `No fix was run from this incident${back ? ' since it came back' : ''}.`} ${cannot} ${unknown}`;
     const span = spanText(run.at, closedAt);
-    // a run that found the kiosk server running started nothing, so there is no fix to name
-    const story = `${quiet}${span ? `, ${span} after ${run.nothing ? 'it was found running' : 'the fix ran'}` : ''}.`;
-    return byFix ? story : `${story} ${run.nothing ? cannot : 'The app cannot say that the fix ended the fault.'} ${unknown}`;
+    // a run that started nothing itself leaves no fix to name
+    const story = `${quiet}${span ? `, ${span} after ${run.nothing ? 'it was found running' : idle(run) ? 'the fix was asked for' : 'the fix ran'}` : ''}.`;
+    return byFix ? story : `${story} ${idle(run) ? cannot : 'The app cannot say that the fix ended the fault.'} ${unknown}`;
 }
 
 // How an incident ended, as far as this episode's events and its row record it: the runs of a fix, then what closed the
@@ -179,33 +183,37 @@ function endingOf(row, events, episodeAt, conf = {}) {
     const day = `${sgtTime(episodeAt).split(',')[0]}, `;
     // "9:05 am", with the date when it is another day than the start of the episode
     const clock = (at) => { const text = sgtTime(at); return text.startsWith(day) ? text.slice(day.length) : text; };
-    const runs = fixRuns(mine);
+    const joined = mine.filter((event) => event.type === 'fix-done' && detailOf(event).joined === true).map((event) => event.id);
+    const runs = fixRuns(mine).map((run) => ({ ...run, joined: run.ids.some((id) => joined.includes(id)) }));
     const lines = runs.slice(-2).map((run) => runLine(run, clock(run.at)));
     if (runs.length > 2) lines.unshift(countLine(runs));
 
-    // the event is written after the row, so it can be missing while the row already says who closed the incident
-    const closing = mine.filter((event) => event.type === 'resolved').pop();
-    const closedAt = closing ? closing.at : row.resolved_at;
-    const detail = detailOf(closing);
+    // The event is written after the row, so it can be missing while the row already says that the incident closed. The page
+    // goes by closingOf too: without the event only the row's own mark can say why it closed
+    const closedAt = row.resolved_at;
+    const { reason } = closingOf(row, { resolved: mine.filter((event) => event.type === 'resolved').pop() }, conf);
     const by = row.resolved_by === 'auto' ? null : row.resolved_by;
     const falseAlarm = row.verdict === 'false-alarm';
-    const closedAsFalse = closedAsFalseAlarm(row, closing);
+    const closedAsFalse = reason === 'false-alarm';
     let fixed = !falseAlarm;
     let measured = fixed;
     if (closedAsFalse) {
         fixed = measured = false;
         lines.push(`At ${clock(closedAt)} an admin marked it as a false alarm, so the incident closed.${falseAlarm ? '' : ' That mark was changed later.'}`);
-    } else if (detail.reason === 'detector-off') {
+    } else if (reason === 'detector-off') {
         fixed = measured = false;
         lines.push('Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.');
     } else if (by) {
-        lines.push(`At ${clock(closedAt)} an admin marked it as fixed.${row.resolve_note ? ` Their note: "${row.resolve_note}"` : ''}`);
+        fixed = fixed && reason === 'person';
+        lines.push(`At ${clock(closedAt)} an admin ${reason === 'person' ? 'marked it as fixed' : 'closed the incident'}.${row.resolve_note ? ` Their note: "${row.resolve_note}"` : ''}`);
     } else {
         const last = runs[runs.length - 1] || null;
         const end = quietEnd(row, closedAt, last, conf || {});
+        end.byFix = end.byFix && reason === 'quiet' && !idle(last);
         fixed = !falseAlarm && end.byFix;
         measured = !falseAlarm && !wallFailed(last);
-        lines.push(quietLines(row, closedAt, last, end, mine, clock));
+        lines.push(reason === 'quiet' ? quietLines(row, closedAt, last, end, mine, clock)
+            : `The incident closed at ${clock(closedAt)}. Why it closed is not recorded. The app cannot say what ended the fault. Please check that the kiosk works.`);
     }
     if (falseAlarm && !closedAsFalse) {
         const line = `At ${clock(row.verdict_at)} an admin marked it as a false alarm.`;

@@ -14,7 +14,7 @@ const incidents = require('../../backend/features/aiops/incidents');
 const settings = require('../../backend/features/aiops/settings');
 const fixes = require('../../backend/features/aiops/fixes');
 const verifyFix = require('../../backend/features/aiops/verifyFix');
-const { createFaultMail, howFixed } = require('../../backend/features/aiops/faultMail');
+const { createFaultMail, endingOf } = require('../../backend/features/aiops/faultMail');
 const { incidentRoutes, incidentPage } = require('./helpers/incidentPage');
 
 const MINUTE = 60 * 1000;
@@ -77,7 +77,7 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {} } = {}) {
             w.pathRuns.push({ at: iso(w.t), steps: ['start', 'db', 'questions', 'save'].map((key) => ({ key, state: key === w.pathDown ? w.pathState : 'ok', summary: '' })) });
         }
         w.t += 1000;
-        await engine.tick();
+        await engine.tick().catch((error) => { if (error.message !== 'Connection lost') throw error; });
         await fixer.sweep();
         await flush();
         await mail.sweep();
@@ -123,6 +123,7 @@ const UNKNOWN = 'The app does not know whether somebody did something on the PC.
 const CANNOT = ` The app cannot say that the fix ended the fault. ${UNKNOWN}`;
 const NOBODY_KNOWS = `The app cannot say what ended the fault. ${UNKNOWN}`;
 const NONE = `No fix was run from this incident. ${NOBODY_KNOWS}`;
+const LOST = (closed) => `The incident closed at ${closed}. Why it closed is not recorded. The app cannot say what ended the fault. Please check that the kiosk works.`;
 const quiet = (seen, span) => `The alarm was last on at ${seen}. It stayed quiet after that, so the incident closed by itself${span ? `, ${span} after the fix ran` : ''}.`;
 
 // [what happens, the kiosk, how it is played, the first word of the subject, what the email says]
@@ -237,13 +238,17 @@ const ENDINGS = [
     ['a fix that is told as the end of the fault, and a false alarm mark after that', {}, async (k) => { const id = await k.down(); await k.approve(id); await k.run(15); await k.engine.setVerdict(id, 'false-alarm', 'omar'); await k.run(12); }, 'Closed',
         [`${JANE}${PASSED}`, quiet('9:14 am', '14 minutes'), 'At 9:25 am an admin marked it as a false alarm.']],
     ['a detector that was switched off', {}, async (k) => { await k.down(); k.w.off.push('services'); await k.run(12); }, 'Closed',
-        ['Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.']]
+        ['Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone. Please check that the kiosk works.']],
+    // the write of the 'resolved' event fails after the row was saved. Why the app closed it is then not known
+    ['the event of a closing by the app is lost, after a fix whose checks passed', { mode: 'auto' }, async (k) => { await k.down(); k.w.lose = (type) => type === 'resolved'; await k.run(30); }, 'Closed', [`${AUTO}${PASSED}`, LOST('9:24 am')]],
+    ['the event of a closing by the app is lost, without a fix', {}, async (k) => { await k.down(); k.w.up = true; k.w.lose = (type) => type === 'resolved'; await k.run(30); }, 'Closed', [LOST('9:24 am')]],
+    ['the event of a closing by the app is lost, for a detector that was switched off', {}, async (k) => { await k.down(); k.w.off.push('services'); k.w.lose = (type) => type === 'resolved'; await k.run(75); }, 'Closed', [LOST('9:11 am')]]
 ];
-// the write of the 'resolved' event fails after the row was saved: the row still says who closed it
+// the same for a person: the row still says who closed it, but not that it was marked as fixed once another mark is there
 for (const [name, close, subject, story] of [
     ['an admin', (k, id) => k.engine.resolve(id, 'jane', 'restarted it'), 'Fixed', ['At 9:15 am an admin marked it as fixed. Their note: "restarted it"']],
     ['a false alarm', (k, id) => k.engine.setVerdict(id, 'false-alarm', 'jane'), 'Closed', ['At 9:15 am an admin marked it as a false alarm, so the incident closed.']],
-    ['an admin, and another one marks it as a false alarm later', (k, id) => k.engine.resolve(id, 'jane', null), 'Closed', ['At 9:15 am an admin marked it as fixed.', 'At 9:17 am an admin marked it as a false alarm.'], true]
+    ['an admin, and another one marks it as a false alarm later', (k, id) => k.engine.resolve(id, 'jane', null), 'Closed', ['At 9:15 am an admin closed the incident.', 'At 9:17 am an admin marked it as a false alarm.'], true]
 ]) {
     ENDINGS.push([`the event of the closing is lost: ${name}`, {}, async (k) => {
         const id = await k.down();
@@ -301,6 +306,9 @@ const PAGE = {
     'a false alarm mark that was taken back: nobody said it was fixed': ['Closed by jane after 5 min', 'jane marked it as a false alarm at 9:15 am, so the incident closed. That mark was changed later.'],
     'a fix that is told as the end of the fault, and a false alarm mark after that': ['False alarm', `${APPROVED}${GOOD}${OFF} omar marked it as a false alarm at 9:25 am.`],
     'a detector that was switched off': ['Closed after 60 s', 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'],
+    'the event of a closing by the app is lost, after a fix whose checks passed': ['Closed after 14 min', `${RAN}${GOOD}The incident closed at 9:24 am. Why it closed is not recorded.`],
+    'the event of a closing by the app is lost, without a fix': ['Closed after 14 min', 'The incident closed at 9:24 am. Why it closed is not recorded.'],
+    'the event of a closing by the app is lost, for a detector that was switched off': ['Closed after 60 s', 'The incident closed at 9:11 am. Why it closed is not recorded.'],
     'the event of the closing is lost: an admin': ['Closed by jane after 5 min', 'jane marked it as fixed at 9:15 am.'],
     'the event of the closing is lost: a false alarm': ['False alarm', 'jane marked it as a false alarm at 9:15 am, so the incident closed.'],
     'the event of the closing is lost: an admin, and another one marks it as a false alarm later': ['False alarm', 'jane closed this incident at 9:15 am. omar marked it as a false alarm at 9:17 am.']
@@ -459,6 +467,9 @@ const end = (minute, detail = { auto: true }) => ({ id: 99, at: at(minute), type
 const fix = (id, minute, attempt, more = {}) => ({ id, at: at(minute), type: 'fix', detail: { fix: 'start-kiosk', by: 'jane', automatic: false, attempt, ...more } });
 const done = (id, minute, attempt, ok = true) => ({ id, at: at(minute), type: 'fix-done', detail: { fix: 'start-kiosk', ok, attempt } });
 const check = (id, minute, attempt, ok = true) => ({ id, at: at(minute), type: 'fix-verified', detail: { fix: 'start-kiosk', ok, service: ok, wall: ok, attempt } });
+// the row carries the time of its closing, like the app saves it
+const ending = (row, events, ...rest) => endingOf({ status: 'resolved', resolved_at: (events.filter((e) => e.type === 'resolved').pop() || {}).at, ...row }, events, ...rest);
+const howFixed = (...input) => ending(...input).lines.join(' ');
 const worked = (id, minute, more) => [fix(id, minute, `x${id}`, more), done(id + 1, minute, `x${id}`), check(id + 2, minute, `x${id}`)];
 
 test('the fix is left without "cannot say" only when the times fit, and no time is made up when the clock was set back', () => {
@@ -488,7 +499,13 @@ test('the fix is left without "cannot say" only when the times fit, and no time 
 test('the checks of one run never count for another, and two results that differ are not a success', () => {
     const ran = (minute) => `At 9:0${minute} am an admin approved ${FIX}`;
     const idle = (id, minute, more) => [fix(id, minute, `i${id}`, more), { ...done(id + 1, minute, `i${id}`), detail: { ok: true, attempt: `i${id}`, message: 'Server is already running' } }];
+    const JOINED = 'the kiosk server was already being started, so this fix started nothing itself';
+    const shared = (id, minute, attempt, more = {}) => ({ ...done(id, minute, attempt), detail: { ok: true, attempt, message: 'Server started successfully', joined: true, ...more } });
     const text = (...events) => howFixed({ resolved_by: 'auto', last_seen_at: at(12) }, [opened, ...events, end(20)], at(0));
+    // times that fit: only a fix that started something itself ended the fault, and only a quiet closing that is recorded says so
+    for (const [fixed, answer, closing] of [[true, done(3, 5, 'b'), end(19)], [false, shared(3, 5, 'b'), end(19)], [false, done(3, 5, 'b'), end(18)], [false, done(3, 5, 'b'), end(19, {})]]) {
+        assert.equal(ending({ resolved_by: 'auto', last_seen_at: at(6), resolved_at: at(19) }, [opened, fix(2, 5, 'b'), answer, check(4, 6, 'b'), closing], at(0)).fixed, fixed);
+    }
     for (const [starts, ...events] of [
         // the check of the first run arrives after the second run began
         [`${ran(1)}${PASSED} ${ran(7)}. The start went through, but no clear result`, fix(2, 1, 'a'), done(3, 1.5, 'a'), fix(4, 7, 'b'), check(5, 8, 'a'), done(6, 7.5, 'b')],
@@ -506,6 +523,14 @@ test('the checks of one run never count for another, and two results that differ
         [`A fix was asked for 3 times. 3 times the kiosk server was already running, so nothing was started. These are the last 2 times. ${ran(5)}, but the kiosk server was already running, so nothing was started. ${ran(7)}, but`, ...idle(2, 1), ...idle(4, 5), ...idle(6, 7)],
         [`A fix was asked for 5 times. 2 times the start failed or its result is not recorded. Once the kiosk server was already running, so nothing was started. 2 times the start went through. These are the last 2 times. ${ran(5)}${PASSED} ${ran(7)}`,
             fix(2, 1, 'a'), done(3, 1, 'a', false), fix(4, 2, 'b'), ...idle(5, 3), fix(7, 5, 'd'), done(8, 5, 'd'), check(9, 6, 'd'), fix(10, 7, 'e'), done(11, 7, 'e')],
+        // a start that something else had begun: the fix only got its answer
+        [`${ran(7)}, but ${JOINED}. The checks right after that found it working. The alarm was last on at 9:12 am. It stayed quiet after that, so the incident closed by itself, 13 minutes after the fix was asked for. ${NOBODY_KNOWS}`, fix(2, 7, 'b'), shared(3, 7, 'b'), check(4, 8, 'b')],
+        [`At 9:07 am the app was about to run ${FIX} by itself, but ${JOINED}. The alarm`, fix(2, 7, 'b', { by: null, automatic: true }), shared(3, 7, 'b')],
+        [`At 9:07 am ${FIX} was asked for, but ${JOINED}. The checks right after that failed: the kiosk server did not answer every time. Who asked for it is not recorded. The alarm`, fix(2, 7, 'b', { by: null }), shared(3, 7, 'b'), check(4, 8, 'b', false)],
+        [`${ran(7)}, but the start is recorded as failed: No answer. The alarm`, fix(2, 7, 'b'), shared(3, 7, 'b', { ok: false, message: 'No answer.' })],
+        [`${ran(7)}${PASSED}`, fix(2, 7, 'b'), shared(3, 7, 'b', { joined: 'true' }), check(4, 8, 'b')],
+        [`A fix was asked for 4 times. Once the start went through. 2 times ${JOINED}. Once the kiosk server was already running, so nothing was started. These are the last 2 times. ${ran(5)}, but ${JOINED}. ${ran(7)}, but the kiosk`,
+            ...worked(2, 1), fix(5, 3, 'b'), shared(6, 3, 'b'), fix(7, 5, 'c'), shared(8, 5, 'c'), ...idle(9, 7)],
         // nobody is guessed, and a run by itself is no person
         [`At 9:07 am ${FIX} ran${PASSED} Who started it is not recorded. The alarm`, fix(2, 7, 'b', { by: undefined }), done(3, 7, 'b'), check(4, 8, 'b')],
         [`At 9:07 am ${FIX} was asked for, but the kiosk server was already running, so nothing was started. Who asked for it is not recorded. The alarm`, ...idle(2, 7, { by: null })],
@@ -526,11 +551,13 @@ test('the events of one opening are found by the order they were written, and by
     // the event of the last opening was never written: a fix from hours before it is not told as a part of it
     assert.equal(howFixed(auto, [...worked(2, -300), end(15)], at(0)), `The alarm stayed quiet, so the incident closed by itself. ${NONE}`);
     assert.equal(howFixed(auto, [opened, ...worked(2, 1, { test: true }), end(15)], at(0)), `The alarm stayed quiet, so the incident closed by itself. ${NONE}`);
-    assert.equal(howFixed(auto, [], at(0)), 'The alarm stayed quiet, so the incident closed by itself. Its timeline is empty, so the app cannot say what was done about it.');
+    assert.equal(howFixed({ ...auto, resolved_at: at(15) }, [], at(0)), LOST('9:15 am'));
+    // the event of a closing before the last one does not count for it
+    assert.equal(howFixed({ ...auto, resolved_at: at(40) }, [opened, end(15)], at(0)), LOST('9:40 am'));
     // each opening has its own events
     const twice = [opened, ...worked(2, 1), { ...end(15), id: 5 }, { id: 6, at: at(20), type: 'reopened', detail: {} }, end(40)];
     assert.equal(howFixed(auto, twice, at(20)), `The alarm stayed quiet, so the incident closed by itself. No fix was run from this incident since it came back. ${NOBODY_KNOWS}`);
-    assert.match(howFixed(auto, twice, at(0)), /^At 9:01 am an admin approved the fix/);
+    assert.match(howFixed(auto, twice.slice(0, -2), at(0)), /^At 9:01 am an admin approved the fix/);
     // the check of a fix from before the reopening came after it
     assert.match(howFixed(auto, [...twice.slice(0, -1), check(7, 21, 'x2'), end(40)], at(20)), / No fix was run from this incident since it came back\. /);
     // marked as a false alarm, but the server stopped before the incident was closed: it closed by itself later

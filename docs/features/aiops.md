@@ -442,6 +442,7 @@ What it says about each fix that ran:
 | No check result, or one that cannot be read | "no clear result of the checks after it is recorded, so it is not known whether the kiosk server stayed up" |
 | The start failed, or its result was never recorded | "the start is recorded as failed" with the reason, or "no clear result of the start is recorded" |
 | The kiosk server was already running | "the app was about to run the fix ... by itself" or "an admin approved the fix ...", "but the kiosk server was already running, so nothing was started" |
+| Something else was already starting the kiosk server, so the fix only got the answer of that start (`joined: true` in `fix-done`) | the same, with "but the kiosk server was already being started, so this fix started nothing itself" |
 | Nothing about who started it | "the fix ... ran" with the same results, and "Who started it is not recorded" |
 | The result of a fix, but not its beginning | "the result of a fix was recorded, but its beginning is not, so who started it is not known" |
 
@@ -457,6 +458,7 @@ What it says about the closing, which also decides the first word of the subject
 | An admin | "an admin marked it as fixed" with the time and the note | Fixed |
 | A false alarm mark, also one set after the incident closed | that an admin set it, and when | Closed |
 | Its detector was switched off | that the app does not know whether the fault is gone | Closed |
+| Nothing says what closed it (the write of its `resolved` event failed) | when the incident closed and "Why it closed is not recorded", like on the Maintenance page | Closed |
 | Any of these, but the same fault is open again as a new incident (a short cooldown) | the number of the new incident as well | Closed |
 
 - When a fix is followed by a quiet closing, the email says when the alarm was last on and how long after the fix the incident closed. It adds "The app cannot say that the fix ended the fault" unless the record fits a start that worked: the start of the last run is recorded as gone through (a lost answer could have been "already running"), the check after it passed, the alarm was last on less than one health check interval after the fix (and not more than two checks before it), and the incident closed within the quiet time of "Close an incident once it has been normal for", two checks and one minute after the alarm was last on (13 minutes at the defaults).
@@ -476,7 +478,7 @@ The emails about the database:
 
 ### When the fault emails go out, 24 Dec 2026
 
-Staff act on the newest email about a fault, so it should fit what the app measures. Before this change a "Fault" email went out at most once an hour, also right after a last one. A kiosk server that went down again 13 minutes after it came back was never mailed again, and the newest email said "It has stayed closed since then". With a kiosk server that is down for 12 minutes and up for 18, for 48 hours, "Fixed" was the newest email during 833 of the 1152 minutes in which it was down. It is 6 of 1152 now. These are played hours with stand ins for the kiosk, the database and the mail service.
+Staff act on the newest email about a fault, so it should fit what the app measures. Before this change a "Fault" email went out at most once an hour, also right after a last one. A kiosk server that went down again 13 minutes after it came back was never mailed again, and the newest email said "It has stayed closed since then". With a kiosk server that is down for 12 minutes and up for 18, for 48 hours, a last email ("Fixed") was the newest one during 833 of the 1152 minutes in which it was down. Now a last email ("Fixed" or "Closed") is the newest one during 6 of them. These are played hours with stand ins for the kiosk, the database and the mail service.
 
 - A "Fault" email goes out at the check that opens the incident, or that counts the outage. It only waits when a "Fault" email about the same fault went out less than an hour before and no last email followed it. In that case the newest email already says that the fault is there.
 - One fault gets at most 3 emails an hour. The last email leaves one place free: it waits until at most one email about the fault went out in the past hour, so the "Fault" email that may have to follow it never waits. When a reminder went out, the last email can therefore come later than 10 minutes after the closing. A reminder waits when 3 emails went out in the hour.
