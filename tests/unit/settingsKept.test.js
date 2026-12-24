@@ -246,6 +246,10 @@ test('only the value that cannot be used is replaced: the rest of the file count
     put(PARAMS, { ...PARAMS.ours, featureFlags: { ...PARAMS.ours.featureFlags, photoUploadEnabled: 'false' }, treeParameters: { treeStage: 3 } });
     const read = parameters.readParametersConfig();
     assert.deepEqual([read.featureFlags.thankYouEmailEnabled, read.validationRules.nameMaxLength, read.treeParameters.treeStage, read.featureFlags.photoUploadEnabled], [false, 40, 3, true]);
+    // a number saved as text is no switch, so it counts as before
+    put(PARAMS, { ...PARAMS.ours, validationRules: { nameMaxLength: '40' } });
+    assert.equal(parameters.readParametersConfig().validationRules.nameMaxLength, '40');
+    assert.equal(parameters.readNote().problem, null);
     // a switch that only the default file has
     put(PARAMS, { ...PARAMS.ours, treeParameters: { treeTitleBox: { showTitleBox: 'false' } } });
     parameters.readParametersConfig();
