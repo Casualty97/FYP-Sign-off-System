@@ -134,12 +134,14 @@ async function dailyForecast(current) {
     // the daily summaries are kept for good, so the window is not cut to the keep period of the samples
     const windowDays = Math.max(30, 2 * days);
     const enough = Math.ceil(3600 / current.intervalSeconds);
-    const daily = (await longRows(windowDays * 86400, 86400)).filter((p) => p.n >= enough);
-    const diskPoints = daily.filter((p) => p.diskUsedGb !== null).map((p) => ({ t: p.t, v: p.diskUsedGb }));
+    const everyDay = await longRows(windowDays * 86400, 86400);
+    const daily = everyDay.filter((p) => p.n >= enough);
+    // used space needs no hour to average out, so the newest day counts from its first sample: it holds the newest reading
+    const diskPoints = everyDay.filter((p, i) => p.diskUsedGb !== null && (p.n >= enough || i === everyDay.length - 1)).map((p) => ({ t: p.t, v: p.diskUsedGb }));
     const diskTotal = diskPoints.length ? daily.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
-    // a daily average carries the start of its day, so the newest reading of that day comes from the hourly ones
+    // a daily average carries the start of its day, so the time of the newest reading comes from the hourly ones
     const lastDay = diskPoints.length ? diskPoints[diskPoints.length - 1].t : null;
-    const lastHour = lastDay === null ? null : (await hourlyDisk()).points.filter((p) => p.t >= lastDay && p.t < lastDay + 86400000).pop();
+    const lastHour = lastDay === null ? null : (await hourlyDisk()).points.pop();
     // <Jun Kai start> CPU, memory and GPU this far ahead cannot be replayed against enough past stretches (48 of them
     // would need months of history), so they get no forecast line, only the spread of the daily averages (17 Dec 2026)
     const replay = {};

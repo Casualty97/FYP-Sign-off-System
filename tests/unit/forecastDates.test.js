@@ -126,6 +126,8 @@ test('the limits: stale from 26 hours, no longer usable from 3 days, and no read
     const age = (ms) => { const a = forecast.ageOf({ measuredAt: new Date(LAST).toISOString() }, LAST + ms); return [a.stale, a.usable]; };
     assert.deepEqual([age(26 * HOUR - 1), age(26 * HOUR), age(3 * DAY - 1), age(3 * DAY)], [[false, true], [true, true], [true, true], [true, false]]);
     assert.deepEqual(forecast.ageOf(null, LAST), { stale: true, usable: false, passed: false });
+    const full = { measuredAt: new Date(LAST).toISOString(), fullAt: new Date(LAST).toISOString() };
+    assert.equal(forecast.ageOf(full, LAST + HOUR).passed, false, 'a disk that is full by fresh readings is full, not over');
     assert.equal(forecast.dateAfter(null, 3), null);
     assert.ok(Number.isFinite(Date.parse(forecast.dateAfter(new Date(LAST).toISOString(), 1e12))), 'a growth of almost zero still gives a date');
     assert.equal(windowFor({ state: 'filling', days: 2, daysLow: 1 }, LAST).checks.disk, 'unknown', 'days without dates are not counted from now');
@@ -219,6 +221,12 @@ test('the archive room keeps its two full dates and drops them after 3 days', as
     const gone = await row(4 * DAY);
     assert.deepEqual(gone.slice(0, 2), [null, null]);
     assert.match(gone[2], /There is no recent disk forecast, so no full date is shown\./);
+    // the limit is also kept inside the 10 minutes in which nothing is read again
+    down = false;
+    assert.ok(!/Last estimate/.test((await row(26 * HOUR - 60000))[2]));
+    assert.match((await row(26 * HOUR + 60000))[2], /Last estimate from Fri 25 Dec/);
+    const learning = { diskState: 'learning', diskMeasuredAt: new Date(LAST).toISOString() };
+    assert.equal(archiveRoom.atNow(learning, LAST + 9 * DAY).diskState, 'learning');
 });
 
 test('the maintenance window row says from when an old forecast is, and that a too old one was not checked', async () => {
@@ -259,6 +267,7 @@ test('an answer asked for at 3:59 that comes at 4:01 belongs to the old hour, an
     assert.equal(outlook.closedNow(got.visitors, { open: true }, now).old, true);
     assert.equal(words.mtlVisitors(got.visitors, at(15, 59, 59)).name, 'Sign offs at this hour');
     assert.equal(words.mtlVisitors(got.visitors, at(16)).name, 'Sign offs, 3 to 4 pm');
+    assert.equal(words.mtlVisitors(outlook.closedNow(got.visitors, null, now), at(15, 58)).name, 'Sign offs, 3 to 4 pm', 'a page whose clock is behind');
 });
 
 test('the hour at midnight, at the opening time and at the closing time', async () => {
@@ -277,29 +286,48 @@ test('the hour at midnight, at the opening time and at the closing time', async 
     assert.deepEqual([closed.name, closed.value], ['Sign offs at this hour', 'closed now'], 'an old number is not shown while closed');
 });
 
+test('the answer that the overview asks for changes with the hour', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: at(15, 59) });
+    let reads = 0;
+    const current = fresh(t, 'maintenance/outlook', { sidePool: () => ({ promise: () => ({ query: async () => { reads++; return [[]]; } }) }) }).current;
+    await current();
+    const once = reads;
+    await current();
+    assert.equal(reads, once);
+    t.mock.timers.setTime(at(16, 1));
+    assert.equal((await current()).visitors.hour, 16);
+    assert.equal(reads, 2 * once);
+});
+
+// a module loaded again with this database in the place of the real one
+function fresh(t, name, exports) {
+    const db = require.resolve(root('backend/core/db')), file = require.resolve(feature(name));
+    const kept = [db, file].map((f) => [f, require.cache[f]]);
+    require.cache[db] = { id: db, filename: db, loaded: true, exports };
+    delete require.cache[file];
+    t.after(() => { for (const [f, was] of kept) if (was) require.cache[f] = was; else delete require.cache[f]; });
+    return require(file);
+}
+
 // the Hardware page and the dashboard: GET /series over made up samples, with the database replaced
 function series(t, points) {
     let now = LAST;
     t.mock.timers.enable({ apis: ['Date'], now });
     const rows = (sql, p) => {
-        if (/AS used/.test(sql)) return points.map((x) => ({ t: x.t / 1000, used: x.v, total: TOTAL }));
+        if (/AS used/.test(sql)) return points.filter((x) => x.t >= now - p[0] * 1000).filter((x) => x.t <= now || !/sampled_at <= UTC_TIMESTAMP/.test(sql)).map((x) => ({ t: x.t / 1000, used: x.v, total: TOTAL }));
         if (/AS n,/.test(sql) && /hardware_samples/.test(sql)) {
             const sums = new Map();
-            for (const x of points.filter((q) => q.t >= now - p[2] * 1000)) {
+            for (const x of points.filter((q) => q.t >= now - p[2] * 1000 && q.t <= now)) {
                 const key = Math.floor(x.t / 1000 / p[0]) * p[0], s = sums.get(key) || { t: key, n: 0, sum: 0, k: 0 };
-                s.n += 60; s.sum += x.v; s.k++;
+                s.n += x.n || 60; s.sum += x.v; s.k++;
                 sums.set(key, s);
             }
             return [...sums.values()].map((s) => ({ t: s.t, n: s.n, disk: 50, diskUsedGb: s.sum / s.k, diskTotalGb: TOTAL }));
         }
         return [{ next: null, days: 0, oldest: null, newest: null }];
     };
-    const db = require.resolve(root('backend/core/db')), file = require.resolve(feature('hardware/routes'));
-    const kept = require.cache[db];
-    require.cache[db] = { id: db, filename: db, loaded: true, exports: { all: (sql, p, done) => done(null, rows(sql, p)), get: () => {}, run: () => {} } };
-    delete require.cache[file];
-    t.after(() => { delete require.cache[file]; if (kept) require.cache[db] = kept; else delete require.cache[db]; });
-    const handler = require(file).stack.find((layer) => layer.route && layer.route.path === '/series').route.stack.slice(-1)[0].handle;
+    const router = fresh(t, 'hardware/routes', { all: (sql, p, done) => done(null, rows(sql, p)), get: () => {}, run: () => {} });
+    const handler = router.stack.find((layer) => layer.route && layer.route.path === '/series').route.stack.slice(-1)[0].handle;
     return async (ms, horizon) => {
         now = LAST + ms;
         t.mock.timers.setTime(now);
@@ -323,6 +351,17 @@ test('the Hardware page: after two days without a new sample the full date stays
     // the kept answer of the long forecast is counted again too
     assert.equal((await ask(2 * DAY + 5 * 60000, 720)).disk.fullAt, long.fullAt);
     assert.equal((await ask(9 * DAY, 24)).disk.passed, true);
+    // only the daily summaries reach back 40 days: the start of the last day stands in for the hour
+    assert.equal((await ask(40 * DAY, 720)).disk.measuredAt, '2026-12-25T00:00:00.000Z');
+});
+
+test('the Hardware page: the first samples after a break count at once, and a reading from a time still to come never does', async (t) => {
+    const back = LAST + 3 * DAY;
+    const ask = series(t, [...readings(), { t: back, v: 130, n: 10 }, { t: back + 9 * DAY, v: 130 }]);
+    for (const horizon of [24, 720]) {
+        const disk = (await ask(3 * DAY + 10 * 60000, horizon)).disk;
+        assert.deepEqual([disk.measuredAt, disk.lastUsedGb, disk.stale], [new Date(back).toISOString(), 130, false], 'horizon ' + horizon);
+    }
 });
 
 test('the Hardware page and the dashboard card say from when an old estimate is, and never give 0 days for a date that is over', async () => {
