@@ -10,7 +10,7 @@
 // <Jun Kai/> The switches only decide whether Ollama may be asked, read right before the call and again when the answer
 // comes back; rule advice is written whatever they say.
 // <Jun Kai start>
-const { shapeOf, hoursText } = require('./detectors');
+const { shapeOf, hoursText, levelsText, riseSpan } = require('./detectors');
 
 const ACTIONS = {
     none: 'Nothing to do yet: keep an eye on it',
@@ -211,7 +211,7 @@ function withHistory(advice, history) {
     if (!fits.length) return advice;
     // the condition is cut, never the counts or "a pattern, not proof"
     const causes = fits.map((p) => {
-        const tail = `: seen more often before incidents like this (${p.beforeEpisodes} episodes, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
+        const tail = `${FROM_HISTORY}${p.beforeEpisodes} episodes, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
         return { cause: cut(p.condition, Math.max(20, MAX.cause - tail.length)) + tail, likelihood: 'medium' };
     });
     return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
@@ -221,8 +221,16 @@ function withHistory(advice, history) {
 // The rules had nothing for a visitor path fault before and told staff that it needs no action, which was wrong, so
 // that saved advice is shown as what it was: no advice
 const NO_ACTION_BEFORE = 'This incident needs no action yet.';
-function shownAdvice(detail) {
+const FROM_HISTORY = ': seen more often before incidents like this ('; // a cause that withHistory put first
+// incident: the incident this advice belongs to. The words of a rise change while it is open (a climb looks like a jump
+// at first), so the rules' advice for one is worked out from its evidence of now, and only what its history found stays
+function shownAdvice(detail, incident = null) {
     if (!detail || detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
+    if (incident && incident.detector === 'drift') {
+        const advice = ruleAdvice(incident);
+        const found = detail.causes.filter((c) => c && String(c.cause).includes(FROM_HISTORY));
+        return { ...detail, ...advice, causes: [...found, ...advice.causes].slice(0, MAX.causes), actionText: ACTIONS[advice.action] };
+    }
     if (detail.summary === NO_ACTION_BEFORE) return { ...detail, summary: 'The built in rules had no advice for this kind of incident at that time.', causes: detail.causes.filter((c) => c && c.cause !== 'A short-lived change'), why: '' };
     return { ...detail, causes: detail.causes.map((c) => (c && c.likelihood === 'high' ? { ...c, likelihood: 'medium' } : c)) };
 }
@@ -239,7 +247,7 @@ function savedEvidence(incident) {
 const checkSaid = (incident) => String(savedEvidence(incident).summary || '');
 
 // A visitor path fault: what the failed step showed (runner.js, probes.js, saveCheck.js), by step and by down or warning
-const PATH_WHY = 'Trying the step again shows whether it still fails, and the log says what the server could not do.';
+const PATH_WHY = 'Trying the step again shows whether it still fails.';
 const PATH_ADVICE = {
     start: ['The check could not load the start screen of the kiosk.', [['A page or a file of the start screen is missing or cannot be read'], ['The admin server is too busy to answer in time']]],
     db: ['The check could not save a test row in the database and read it back.', [['The database stopped, or does not answer in time'], ['The disk of the server PC is full']]],
@@ -255,16 +263,23 @@ function pathAdvice(incident, subject) {
 }
 
 // Memory or disk use that rose: only a climb that goes on may be told as one, with the time from the incident
+// The evidence is saved again only when the level goes up, so every summary says for which time it holds
 function riseAdvice(advice, incident, subject) {
     const disk = subject === 'disk', name = disk ? 'Disk' : 'Memory', shape = shapeOf(incident);
+    const { before, after, hours, ...times } = savedEvidence(incident);
+    const span = riseSpan(times);
     if (shape === 'climb') {
-        const hours = savedEvidence(incident).hours;
-        const summary = `${name} use has been rising${Number.isFinite(hours) ? ` for ${hoursText(hours)}` : ''}.`;
+        const rising = `${name} use had been rising${Number.isFinite(hours) ? ` for ${hoursText(hours)}` : ''}`;
+        const summary = span ? `At ${span[1]}, ${rising.toLowerCase()}.` : `${rising} when these readings were taken.`;
         return disk
             ? advice('run-archive-now', summary, [['Visitor photos and records piling up']], 'An archive frees space without losing records.')
             : advice('restart-kiosk-server', summary, [['A program slowly holding more memory'], ['Many browser tabs or apps left open']], 'A restart gives the memory back if the kiosk server is the one holding it.');
     }
-    const summary = shape === 'step' ? `${name} use went up suddenly and has been higher since.` : `${name} use went up before this incident opened.`;
+    let summary = `${name} use went up before this incident opened.`;
+    if (['step', 'jumps', 'unsure'].includes(shape) && span && Number.isFinite(before) && Number.isFinite(after)) {
+        const [low, high] = levelsText(before, after);
+        summary = `${name} use went up ${shape === 'step' ? 'suddenly ' : ''}from about ${low} to ${high}${shape === 'jumps' ? ' in more than one jump' : ''} between ${span[0]} and ${span[1]}.`;
+    }
     return disk
         ? advice('free-disk-space', summary, [['A large file was copied or downloaded'], ['A backup, an export, an archive or an update wrote files']], 'What was written at that time shows what takes the space.')
         : advice('close-heavy-apps', summary, [['A program was opened on the server PC, or has started a large task'], ['The kiosk had a large task of its own, for example an archive run or a data export']], 'Which program holds the memory shows where to look.');

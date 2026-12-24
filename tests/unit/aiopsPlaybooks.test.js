@@ -14,7 +14,7 @@ const texts = (steps) => steps.map((s) => s.text).join('\n');
 
 test('each detector only shows help that fits it; anything else from the advisor falls back to the default', () => {
     assert.deepEqual(playbooks.allowedFor(incident('spike', 'high', 'cpu')), ['close-heavy-apps', 'none']);
-    assert.deepEqual(playbooks.allowedFor(incident('drift', 'rising', 'disk', CLIMB)), ['run-archive-now', 'free-disk-space', 'none']);
+    assert.deepEqual(playbooks.allowedFor(incident('drift', 'rising', 'disk', CLIMB)), ['run-archive-now', 'free-disk-space']);
     assert.deepEqual(playbooks.allowedFor(incident('services', 'down', 'database')), ['check-mysql']);
     assert.equal(playbooks.chooseAction(incident('disk', 'filling'), { action: 'restart-kiosk-server' }), 'free-disk-space');
     assert.equal(playbooks.chooseAction(incident('disk', 'filling'), { action: 'run-archive-now' }), 'run-archive-now');
@@ -91,7 +91,7 @@ const ALL_CASES = [
     incident('services', 'down', 'kiosk'), incident('services', 'down', 'database'), incident('services', 'slow', 'database'),
     incident('services', 'down', 'email'), incident('services', 'down', 'other'), incident('tablets', 'offline', 't1'),
     incident('tablets', 'all-offline'), incident('logs', 'burst'), incident('logs', 'new'), incident('test', 'sample'),
-    incident('drift', 'rising', 'memory', CLIMB), incident('drift', 'rising', 'disk', CLIMB), incident('drift', 'rising', 'disk', { shape: 'step', when: '08:10' }),
+    incident('drift', 'rising', 'memory', CLIMB), incident('drift', 'rising', 'disk', CLIMB), incident('drift', 'rising', 'disk', { shape: 'step', riseFrom: '08:10', riseTo: '08:30 on 16 Dec' }),
     ...['start', 'db', 'questions', 'save', 'other'].flatMap((step) => ['down', 'warn'].map((state) => incident('path', 'fault', step, { state })))
 ];
 const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localAi) => playbooks.allowedFor(one).flatMap((action) => {
