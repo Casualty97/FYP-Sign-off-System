@@ -819,13 +819,14 @@ test('the health check gives the status and the time that a reading is made of, 
     t.mock.method(process.hrtime, 'bigint', () => { tick += BigInt(takes) * 1000000n; return tick; });
     t.mock.timers.enable({ apis: ['setTimeout'] });
     t.after(() => { Object.assign(db, { get: none, all: none }); keyCheck.resetCache(); });
-    db.all = (sql, params, done) => done(null, []);
+    const sampled = [];
+    db.all = (sql, params, done) => { sampled.push(sql); done(null, []); };
     const asked = [];
-    const one = async (ms, get) => {
+    const one = async (ms, get, how) => {
         keyCheck.resetCache();
         takes = ms;
         db.get = (sql, params, done) => { asked.push(sql); get(done); };
-        const check = checks.checkDatabase();
+        const check = checks.checkDatabase(how);
         for (let i = 0; i < 5; i++) await turn();
         t.mock.timers.tick(5000);
         const { status, latencyMs, ...rest } = await check;
@@ -835,6 +836,11 @@ test('the health check gives the status and the time that a reading is made of, 
     const fast = await one(14, answers);
     assert.deepEqual([fast.check, fast.reading.ms, fast.reading.failed, Object.keys(fast.rest)], [{ status: 'ok', latencyMs: 14 }, 14, false, ['key', 'label', 'summary', 'detail']]);
     assert.deepEqual([asked[0], asked.every((sql) => /^SELECT /.test(sql))], ['SELECT VERSION() AS version, DATABASE() AS name', true], 'a guide reading only reads');
+    // a health round also takes the sample of stored emails when it is due. The guide asks for the check without it,
+    // and gets the same status and time
+    assert.deepEqual([sampled.length, /^SELECT email_encrypted FROM users /.test(sampled[0])], [1, true]);
+    const bare = await one(14, answers, { keySample: false });
+    assert.deepEqual([bare.check, bare.rest.detail.hint, sampled.length, asked.length], [fast.check, undefined, 1, 2]);
     const slow = await one(1240, answers);
     assert.deepEqual([slow.check, slow.reading.ms, slow.reading.failed], [{ status: 'warn', latencyMs: 1240 }, 1240, false]);
     const refused = await one(3, (done) => done(denied()));
@@ -844,6 +850,21 @@ test('the health check gives the status and the time that a reading is made of, 
     assert.deepEqual([silent.check, silent.reading.failed, silent.rest.detail.error], [{ status: 'down', latencyMs: null }, true, 'MySQL timed out after 5000 ms']);
     // the wait after a reading that failed is the follow up time of the health rounds, and the guide reads these of the recorder
     assert.deepEqual([healthRecorder.FOLLOW_UP_MS, typeof healthRecorder.runs, typeof healthRecorder.maxAgeMs('database')], [60000, 'function', 'number']);
+});
+
+test('the reading of a press asks the database one question, and none about a stored email', async (t) => {
+    const keyCheck = require('../../backend/core/keyCheck');
+    const asked = [];
+    db.get = (sql, params, done) => { asked.push(sql); done(null, { version: '8.4.0', name: 'dp_kiosk_db_citest' }); };
+    db.all = (sql, params, done) => { asked.push(sql); done(null, []); };
+    t.after(() => { Object.assign(db, { get: none, all: none }); keyCheck.resetCache(); });
+    // the sample is due, so a health round would take it now
+    keyCheck.resetCache();
+    const w = await world();
+    const readers = w.readers();
+    delete readers.check;
+    const { body } = await createGuide(readers).press('checks', w.id, { opening: OPENED });
+    assert.deepEqual([body.saved, body.step.reading.failed, asked], ['yes', false, ['SELECT VERSION() AS version, DATABASE() AS name']]);
 });
 
 test('the incident route sends the guide, and leaves the saved steps out of its events', async (t) => {

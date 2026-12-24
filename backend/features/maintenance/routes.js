@@ -233,9 +233,9 @@ router.post('/policy-change/:id/keep', auth.requireAdmin, (req, res) => {
 // resolve. A press reads the incident, its saved steps and the records, and saves one step on the incident. The first
 // press of an open incident and every recheck also time the database once with checkDatabase(), the check of the health
 // rounds. As in a health round, that check can start the read only lookup of the MySQL service on this PC (a PowerShell
-// command, at most every 4 minutes) and read up to 20 stored email addresses to test the email key (at most every 10
-// minutes). A press changes nothing on the kiosk, and it never closes or marks an incident. The audit row is written for
-// every press that was carried out, also when its step could not be saved, and never for a refusal.
+// command, at most every 4 minutes). The sample of stored emails that a health round can take is left out. A press
+// changes nothing on the kiosk, and it never closes or marks an incident. The audit row is written for every press that
+// was carried out, also when its step could not be saved, and never for a refusal.
 const guide = require('./guide');
 const guidePress = (route, audit) => async (req, res) => {
     const out = await guide.press(route, req.params.id, req.body);

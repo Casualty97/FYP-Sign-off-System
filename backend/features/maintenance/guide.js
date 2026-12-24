@@ -4,8 +4,8 @@
 // them: one press at a time for one incident, one reading of the database started at a time for all incidents, a time
 // limit for each read at the start and for the save, and the limits that keep the saved steps small.
 // A press reads records, may time the database once with the check that every health round runs (checkDatabase() in
-// health/checks.js), and saves one event of the type 'guide' on the incident. It starts, stops and changes nothing else,
-// and it never closes or marks an incident. Fixed rules only. Everything here is in the memory of the admin server, so a
+// health/checks.js, without its sample of stored emails), and saves one event of the type 'guide' on the incident. It
+// starts, stops and changes nothing else, and it never closes or marks an incident. Fixed rules only. Everything here is in the memory of the admin server, so a
 // restart forgets it. The unit tests are in tests/unit/guide.test.js.
 // <Jun Kai start>
 const { performance } = require('perf_hooks');
@@ -76,7 +76,8 @@ function createGuide(given) {
         now: () => Date.now(), steady: () => performance.now(), pid: process.pid, started: STARTED,
         // loaded on first use, so the unit tests run without a database
         store: () => require('../aiops/engine').store,
-        check: () => require('../health/checks').checkDatabase(),
+        // without the key sample: a reading keeps only the status and the time, and the sample can take 5 s more
+        check: () => require('../health/checks').checkDatabase({ keySample: false }),
         busy: () => require('../archive/visitorRunner').isBusy(),
         recorder: () => require('../aiops/healthRecorder'),
         settings: () => require('../aiops/settings').read(),
