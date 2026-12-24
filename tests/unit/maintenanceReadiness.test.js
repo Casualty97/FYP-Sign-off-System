@@ -63,6 +63,7 @@ test('the lines staff read, word for word', () => {
     const last = clock(NOW - MIN - 660000);
     assert.deepEqual(said({}, 'online'), ['Visitors can sign off.', '2 tablets are online.', 'Visitors can sign off']);
     assert.deepEqual(said(PATHS.mailOld, 'online'), ['Visitors can sign off.', '2 tablets are online. Email could not be checked.', 'Visitors can sign off']);
+    assert.doesNotMatch(said({}, 'gap11')[1] + mv.verdict(answer(statusOf(), { tablets: TABLETS.gap11 }), { now: NOW }).sub, /Checked/, 'the band has room for the link');
     // the check called no tablet online (3 minutes), but a gap this short changes nothing
     assert.deepEqual(said({}, 'gap9'), ['Visitors can sign off.', `A tablet last reported at ${clock(NOW - MIN - 540000)}.`, 'Visitors can sign off']);
     assert.deepEqual(said({}, 'gap11'), ['No tablet is reporting.', `The last one reported at ${last}. The checks on the server passed.`, 'No tablet is reporting']);
@@ -104,6 +105,8 @@ test('the tablets: the edges of 10 minutes, the day in Singapore, the age of the
     // what checks.js answers when the heartbeats could not be read: an empty list, but not "no tablet"
     for (const detail of [{ devices: [], error: 'x' }, { devices: [] }, null]) assert.equal(tabletsOf({ key: 'tablets', at: iso(NOW), status: 'unknown', detail }, MAX_AGE_MS, NOW).state, 'unknown');
     assert.equal(tabletsOf(tabletsCheck([660], NOW), MAX_AGE_MS, NOW).lastAt, iso(NOW - 11 * MIN));
+    assert.equal(tabletsOf(tabletsCheck([-30], NOW), MAX_AGE_MS, NOW).lastAt, iso(NOW), 'never later than the check');
+    assert.deepEqual(tabletsOf(tabletsCheck([], NOW), MAX_AGE_MS, NOW), { state: 'never', online: 0, lastAt: null });
 });
 
 test('the strongest line needs all of it: the kiosk known to be open, no open fault and a run that is not from the future', () => {

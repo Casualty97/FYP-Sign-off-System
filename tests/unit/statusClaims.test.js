@@ -28,13 +28,49 @@ test('a passed path check without a tablet, and one whose email step gave no ans
     assert.match(mail.sub, /^No tablet has reported today\. Email is not set up\. /);
 });
 
-test('after a fault the page says that the sign off checks pass again, not that everything works', () => {
+// the incident part of the page, with stand-ins for what it reads and draws
+function incidentsPart() {
     const page = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml: String, incidentText: String, mt: {}, incidentsList: [], incidentsLoadedAt: 1 });
     vm.runInContext(read('maintenanceIncidents.js'), page, { filename: 'maintenanceIncidents.js' });
     vm.runInContext(`miAutoShow = miPolicyLoad = () => {}; miOpen = () => []; miAt = () => 'at 1:55 pm'; miRecentFalse = () => null; miEnding = () => ['', 'Closed at 1:55 pm']; miShowLink = (first, sub) => sub;`, page);
+    return page;
+}
+
+test('after a fault the page says that the sign off checks pass again, not that everything works', () => {
+    const page = incidentsPart();
     const said = (code) => { vm.runInContext(code, page); return vm.runInContext(`mtBandExtra({ s: 'ok', base: 'ok', text: 'x', sub: 'y' }).text`, page); };
     assert.equal(said('miRecentEnd = () => ({});'), 'The sign off checks pass again.');
     assert.equal(said(`miRecentEnd = () => null; mi.policy.undone = { at: '2026-12-05T05:55:00Z', who: 'systemadmin' };`), 'The sign off checks pass again.');
+});
+
+test('while no tablet reports, the band links to the Tablets list and still names an open incident', () => {
+    const page = incidentsPart(), went = [];
+    const band = (v) => { page.v = v; return vm.runInContext('mtBandExtra(v)', page); };
+    const quiet = { s: 'warn', base: 'warn', level: 'quiet', text: 'No tablet is reporting.', sub: 'y', link: 'tablets' };
+    assert.match(band(quiet).sub, /^y <button [^>]*data-act="tablets">View tablets<\/button>$/);
+    assert.equal(band({ ...quiet, link: undefined }).sub, 'y');
+    assert.equal(band(quiet).pill, '');
+    vm.runInContext('miOpen = () => [{ id: 3 }];', page);
+    assert.equal(band(quiet).pill, 'Fault open');
+    page.showPage = (name) => went.push(name);
+    page.press = { target: { closest: () => ({ dataset: { act: 'tablets' } }) } };
+    vm.runInContext('miAct(press)', page);
+    assert.deepEqual(went, ['health']);
+});
+
+test('the card of a closed kiosk says that the checks passed only when each of them did', () => {
+    const page = incidentsPart();
+    const card = (overview) => {
+        page.mt = { overview, failed: false };
+        page.fault = { dataset: {}, classList: { remove() {} } };
+        vm.runInContext(`uiIcon = () => ''; sessionStorage = { getItem: () => 'staff' }; html = ''; miPanelParts = () => ({}); miText = () => {}; miSet = (el, text) => { html += text; };
+            mi.policy.change = { id: 1, who: 'a', summary: 'b', at: '2026-12-05T05:55:00Z' }; miPolicyView(fault);`, page);
+        return page.html.includes('The latest sign off checks passed.');
+    };
+    assert.equal(card(status({}, { readiness: ready() })), true);
+    assert.equal(card(status({}, { readiness: ready({ noAnswer: [{ step: 'mail', why: 'too-old' }] }) })), true);
+    assert.equal(card(status({}, { readiness: ready({ noAnswer: [{ step: 'save', why: 'skipped' }] }) })), false);
+    for (const overview of [null, status(), status({}, { state: 'down', readiness: ready() })]) assert.equal(card(overview), false);
 });
 
 // the status line of System Health for these check states; keys: the cards this admin shows

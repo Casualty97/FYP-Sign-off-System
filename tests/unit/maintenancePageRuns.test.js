@@ -194,6 +194,24 @@ test('a request that ends while another page is open never changes the button in
     assert.deepEqual(changed, []);
 });
 
+test('an answer that nothing renewed for more than 3 minutes is told as old, and each kind of answer renews it', QUICK, async () => {
+    const renew = {
+        overview: async (p) => { p.run("mtLoad('overview')"); await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t - 120000) }); },
+        status: async (p) => { p.leave(); p.run('mt.overviewFrom = null; refreshMaintenanceDot(true)'); await p.last(STATUS).answer({ success: true, status: status(p.t - 120000) }); },
+        'Check now': async (p) => { p.run('mtCheckNow()'); await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t) }); }
+    };
+    for (const [name, answer] of Object.entries(renew)) {
+        const p = await goodPage();
+        p.t += 181000; // the PC slept: its clock moved on, but no timer ran
+        p.run('mtPaint()');
+        assert.match(p.head(), /^The last answer of the server is from /, name);
+        await answer(p);
+        p.id('maintenance-page').classList.add('active');
+        p.run('mtPaint()');
+        assert.equal(p.head(), FINE, name);
+    }
+});
+
 test('a click on a button that is not green never opens an old green page first', QUICK, async () => {
     const p = await goodPage();
     const red = await leaveAndFail(p);

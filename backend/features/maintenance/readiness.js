@@ -38,7 +38,7 @@ function noAnswer(run) {
 function tabletsOf(check, maxAgeMs, now) {
     const unknown = { state: 'unknown', online: 0, lastAt: null };
     const at = check ? Date.parse(check.at) : NaN;
-    if (!Number.isFinite(maxAgeMs) || !(now - at <= maxAgeMs) || at - now > AHEAD_MS) return unknown;
+    if (!(now - at <= maxAgeMs) || at - now > AHEAD_MS) return unknown;
     // a list that could not be read is empty too, but only a list that was read comes with its window
     const { devices, onlineWindowSeconds } = check.detail || {};
     if (!Array.isArray(devices) || !Number.isFinite(onlineWindowSeconds)) return unknown;
