@@ -225,7 +225,7 @@ async function loadEmailPreview() {
 
 async function saveEmailConfig() {
   try {
-    setEmailStatus('info', 'Saving email settings...');
+    setEmailStatus('info', 'Checking the login with the mail server, this can take 15 seconds...');
 
     const provider = document.getElementById('email-provider').value;
     const senderEmail = document.getElementById('sender-email').value.trim();

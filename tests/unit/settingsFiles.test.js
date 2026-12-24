@@ -513,6 +513,95 @@ test('a new mail account and a VIP added or removed each leave one line in Audit
     assert.deepEqual([say('EMAIL_CONFIG_UPDATED'), say('ADD_VIP', 41), say('DELETE_VIP')], ['changed the mail account', 'added VIP #41', 'removed a VIP']);
 });
 
+const put = (body) => quiet(() => send(adminRoutes, 'PUT', '/email-config', body));
+const gmail = (pass, sender = 'new@example.com') => ({ provider: 'gmail', senderEmail: sender, gmail: { user: 'made-up-login', pass } });
+const failure = (code, extra) => async () => { throw Object.assign(new Error('535 made-up-login made-up-typo'), { code, ...extra }); };
+test.afterEach(() => { mailServer = async () => true; });
+
+test('a login the mail server does not accept is not saved, and the page says why without quoting the server', async () => {
+    clear();
+    const service = require('../../backend/features/email/service');
+    await quiet(() => MAIL.save('kiosk@example.com'));
+    await quiet(() => service.reloadEmailService());
+    const ours = fs.readFileSync(at(MAIL.name));
+    asked.length = 0;
+    const REFUSED = /^Not saved: the mail server refused this login\./;
+    const AWAY = /^The mail server could not be reached \([A-Z]+\), so nothing was saved\. Try again when the internet works\.$/;
+    const ANSWERED = /^The mail server answered, but the login could not be checked( \([A-Z]+\))?, so nothing was saved\./;
+    for (const [answer, words] of [
+        [failure('EAUTH', { responseCode: 535 }), REFUSED], [failure('EAUTH'), REFUSED], [failure('ENOAUTH'), REFUSED],
+        [failure('ECONNECTION'), AWAY], [failure('ETIMEDOUT'), AWAY], [failure('ESOCKET'), AWAY], [failure('EDNS'), AWAY],
+        [failure('EAUTH', { responseCode: 454 }), ANSWERED], [failure('ESOCKET', { message: 'self-signed certificate' }), ANSWERED],
+        [failure('EPROTOCOL'), ANSWERED], [failure('made-up-typo'), ANSWERED], [failure(undefined), ANSWERED]
+    ]) {
+        mailServer = answer;
+        loginsAsked.length = 0;
+        const { status, body } = await put(gmail('made-up-typo'));
+        assert.deepEqual([status, body.success], [400, false]);
+        assert.match(body.error, words);
+        assert.doesNotMatch(body.error, /made-up|535/);
+        assert.deepEqual(loginsAsked.map((options) => options.auth), [{ user: 'made-up-login', pass: 'made-up-typo' }], 'the new login was tried');
+        assert.ok(fs.readFileSync(at(MAIL.name)).equals(ours), 'the old account is still in the file');
+    }
+    assert.equal(asked.filter((q) => /INSERT INTO audit_logs/.test(q.sql)).length, 0);
+    mailServer = async () => true;
+    assert.deepEqual(await put(gmail('made-up-new')), { status: 200, body: { success: true, message: 'Saved. The mail server accepted the settings.' } });
+    assert.equal(email.getEmailConfig().gmail.pass, 'made-up-new');
+});
+
+test('a mail server that never answers holds a save up for 15 seconds, and the library has its own shorter limits', async (t) => {
+    clear();
+    mailServer = () => new Promise(() => {});
+    loginsAsked.length = 0;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let result;
+    const saving = put(gmail('made-up-new')).then((r) => { result = r; });
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+    await settle();
+    t.mock.timers.tick(14999);
+    await settle();
+    assert.equal(result, undefined);
+    t.mock.timers.tick(1);
+    await saving;
+    assert.match(result.body.error, /could not be reached \(ETIMEDOUT\)/);
+    assert.ok(!fs.existsSync(at(MAIL.name)));
+    const [options] = loginsAsked;
+    for (const limit of ['connectionTimeout', 'dnsTimeout', 'greetingTimeout', 'socketTimeout']) assert.equal(options[limit], 10000, limit);
+});
+
+test('two saves of the mail account at the same moment: the later one does not undo the first', async () => {
+    clear();
+    await quiet(() => MAIL.save('kiosk@example.com'));
+    const waiting = [];
+    mailServer = () => new Promise((resolve) => waiting.push(resolve));
+    const until = async (n) => { while (waiting.length < n) await new Promise(setImmediate); };
+    const both = async (a, b) => { waiting.length = 0; const saves = [put(a), put(b)]; await until(2); waiting[1](); const second = await saves[1]; waiting[0](); return [await saves[0], second]; };
+    const [slow, quick] = await both(gmail('made-up-1', 'one@example.com'), gmail('made-up-2', 'two@example.com'));
+    assert.deepEqual([quick.status, slow.status], [200, 409]);
+    assert.match(slow.body.error, /^Not saved: another save changed the mail account in the meantime\./);
+    assert.equal(MAIL.read(), 'two@example.com');
+    const same = await both(gmail('made-up-3'), gmail('made-up-3')); // a double click on Save
+    assert.deepEqual(same.map((r) => r.status), [200, 200]);
+});
+
+test('the saved password is not sent to another mail server until it is typed again', async () => {
+    clear();
+    const custom = (host, pass, port = 587) => ({ provider: 'custom', senderEmail: 'kiosk@example.com', custom: { host, port, user: 'made-up-login', pass } });
+    assert.equal((await put(custom('mail.example.com', 'made-up-pass'))).status, 200);
+    loginsAsked.length = 0;
+    for (const pass of ['********', '', undefined]) {
+        const { status, body } = await put(custom('other.example.com', pass));
+        assert.deepEqual([status, body.error], [400, 'Not saved: the mail server is a different one now, so type its password again.']);
+    }
+    assert.equal(loginsAsked.length, 0);
+    assert.equal((await put(custom('Mail.example.com ', '********', 465))).status, 200, 'the same server at another port');
+    assert.equal((await put(custom('other.example.com', 'made-up-new'))).status, 200);
+    assert.equal(email.getEmailConfig().custom.host, 'other.example.com');
+    const incomplete = custom('other.example.com', 'made-up-new');
+    incomplete.custom.user = '';
+    assert.deepEqual(await put(incomplete), { status: 400, body: { success: false, error: 'Not saved: Custom config missing host/port/user/pass' } });
+});
+
 test('a mail account the mail service refuses is taken back, and one that could not be taken back is a change', async (t) => {
     clear();
     const service = require('../../backend/features/email/service');

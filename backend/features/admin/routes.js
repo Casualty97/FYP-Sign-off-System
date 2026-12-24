@@ -271,6 +271,7 @@ const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then
     res.status(500).json({ success: false, error: 'The database could not be updated for account emails. Run npm run db:migrate.' });
 });
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
+const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
 // <Jun Kai end>
 const bcrypt = require('bcrypt');
@@ -7367,6 +7368,19 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     if (!need) return res.status(400).json({ success: false, error: `Unknown provider "${merged.provider}"` });
     const missing = need.filter((f) => !merged[merged.provider] || String(merged[merged.provider][f] ?? '').trim() === '');
     if (missing.length) return res.status(400).json({ success: false, error: `Missing ${merged.provider} settings: ${missing.join(', ')}` });
+    // <Jun Kai start> the mail server is asked first: only settings it accepts are saved and used
+    const typed = incoming.custom?.pass && incoming.custom.pass !== '********';
+    const sameHost = String(merged.custom?.host ?? '').trim().toLowerCase() === String(existing.custom?.host ?? '').trim().toLowerCase();
+    if (merged.provider === 'custom' && !typed && !sameHost && existing.custom?.pass) { // the saved password never goes to another server by itself
+      return res.status(400).json({ success: false, error: 'Not saved: the mail server is a different one now, so type its password again.' });
+    }
+    const refused = await emailService.checkMailAccount(merged);
+    if (refused) return res.status(400).json({ success: false, error: refused });
+    // the check can take 15 seconds: a save that finished in the meantime is not undone
+    if (![existing, merged].some((cfg) => isDeepStrictEqual(cfg, emailConfigStore.getEmailConfig()))) {
+      return res.status(409).json({ success: false, error: 'Not saved: another save changed the mail account in the meantime. Open this page again to see the new settings.' });
+    }
+    // <Jun Kai end>
     const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>
     // <Jun Kai/> who changed the mail account and when, never the account itself
     const logChange = () => logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req);
@@ -7381,7 +7395,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
       }
     }
     logChange(); // <Jun Kai/>
-    res.json({ success: true, message: 'Email config saved and reloaded.' });
+    res.json({ success: true, message: 'Saved. The mail server accepted the settings.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
