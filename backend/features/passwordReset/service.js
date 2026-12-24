@@ -6,7 +6,7 @@
 // Rules:
 //   - the answer to a request is the same whether or not the account exists, and the work happens after the answer,
 //     so neither the words nor the time give an account away;
-//   - only an active account that has an email gets one; at most 5 emails per account per hour, 60 s apart;
+//   - only an active account that has an email gets one; at most 5 emails per account per hour, 45 s apart;
 //   - a reset lasts 15 minutes; a new request replaces it; after 5 wrong codes (or 10 in a day for the account) the
 //     code stops working, the link keeps working; every wrong or old code gets the same answer, so a code check never
 //     tells whether an account exists;
@@ -17,12 +17,12 @@ const tokens = require('./tokens');
 const { TTL_MINUTES, MAX_WRONG_CODES_PER_DAY } = require('./store');
 
 const HOURLY_CAP = 5;
-// shorter than the 60 s the page waits before "Send a new code", so a new code asked for there is always sent
+// shorter than the 60 s the page waits before "Send a new code", so only the hourly limit can hold back one asked for there
 const COOLDOWN_SECONDS = 45;
 const CODE_TRY_MS = 60 * 1000; // how long one try of a code counts as running
 
 const TEXT = {
-    sent: `If that account exists and has an email, a 6 digit code and a link are on their way to it. They work once, for ${TTL_MINUTES} minutes. Check the spam folder too.`,
+    sent: `If that account exists and has an email, look in that inbox for a 6 digit code and a link. They work once, for ${TTL_MINUTES} minutes. At most ${HOURLY_CAP} of these emails go out in an hour. Check the spam folder too.`,
     noMail: 'Password reset by email is not set up on this kiosk yet. Ask a System Admin to set a new password for you on the Users page.',
     needIdentifier: 'Enter your username or the email of your account.',
     codeFormat: 'Enter the 6 digit code from the email.',

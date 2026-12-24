@@ -3,7 +3,7 @@
 // Small pictures for the lists of the admin page (Feedback): GET /api/admin/feedback/:id/thumb/:kind, kind raw or
 // processed. A page of 25 rows used to need 50 full photos to show pictures at all, so the list had View buttons
 // instead. The browser only sends the record's id: the file path comes from the database, never from the request,
-// and it must still lie inside the uploads folder. A made picture is kept in memory until its file changes.
+// and it must still lie inside the uploads folder. The 400 made last stay in memory, each until its file changes.
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');

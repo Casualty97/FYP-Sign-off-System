@@ -71,7 +71,7 @@ function kiosk({ mode = 'ask', automation = 'on', conf = {} } = {}) {
         w.t = START + (w.minute++) * MINUTE;
         if ((w.minute - 1) % 5 === 0) {
             w.runs.push({ at: w.t, results: [{ key: 'kiosk', status: w.up ? 'ok' : 'down', summary: w.up ? 'Reachable' : 'Not reachable' }, { key: 'database', status: 'ok', latencyMs: 2 }] });
-            w.pathRuns.push({ at: iso(w.t), steps: ['start', 'db', 'questions', 'save'].map((key) => ({ key, state: key === w.pathDown ? w.pathState : 'ok', summary: '' })) });
+            w.pathRuns.push({ at: iso(w.t), steps: ['start', 'db', 'questions', 'save'].map((key) => ({ key, state: key === w.pathDown ? w.pathState : 'ok', summary: key === w.pathDown && w.pathState === 'warn' ? 'The feedback form has no questions to show' : '' })) });
         }
         w.t += 1000;
         await engine.tick();

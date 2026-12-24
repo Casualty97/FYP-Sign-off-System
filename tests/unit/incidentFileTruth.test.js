@@ -61,7 +61,7 @@ test('part 1 says what its list does not hold and which log lines it could not r
     const from = (before) => ({ ...WHOLE, from: T - before * MIN });
     const unsure = [
         [{ ...WHOLE, unread: ['logs/app-events-server.jsonl'] }, 'The log file of the admin server could not be read, so its warnings and errors may be missing here.'],
-        [{ ...WHOLE, missing: ['logs/app-events-kiosk.jsonl'] }, 'The kiosk server has no log file (it is made at its first warning), so its warnings and errors may be missing here.'],
+        [{ ...WHOLE, missing: ['logs/app-events-kiosk.jsonl'] }, 'The kiosk server has no log file (a server makes it when it starts, so it was removed, could not be made, or the server has not started since this was added), so its warnings and errors may be missing here.'],
         [{ ...WHOLE, unread: ['app-events-server.jsonl', 'app-events-kiosk.jsonl'] }, 'The log file of the admin server could not be read, so its warnings and errors may be missing here. The log file of the kiosk server could not be read, so its warnings and errors may be missing here.'],
         [from(29), 'The server log lines that could be read start at 09:31, so warnings and errors before that may be missing here.'],
         [from(-5), 'The server log lines that could be read start at 10:05, so warnings and errors before that may be missing here.'],

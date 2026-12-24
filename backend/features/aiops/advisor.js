@@ -10,6 +10,9 @@
 // <Jun Kai/> The switches only decide whether Ollama may be asked, read right before the call and again when the answer
 // comes back; rule advice is written whatever they say.
 // <Jun Kai start>
+const { shapeOf, hoursText, levelsText, riseSpan } = require('./detectors');
+const { pathCase } = require('./playbooks');
+
 const ACTIONS = {
     none: 'Nothing to do yet: keep an eye on it',
     // the key is kept because saved incidents use it; the busy program may be the kiosk, its database or a backup
@@ -20,7 +23,8 @@ const ACTIONS = {
     'run-archive-now': 'Archive old visitor records and their photos (Visitor Data Archive page)',
     'check-mail-login': 'Check the mail account (Mail Account page)',
     'check-tablet': 'Check the tablet: power, Wi-Fi and the kiosk page',
-    'review-server-log': 'Read the server log lines around the error (logs folder)'
+    'review-server-log': 'Read the server log lines around the error (logs folder)',
+    'check-visitor-path': 'Test the failed step of the visitor path again (Maintenance & Diagnostics page) and read the server log'
 };
 const LIKELIHOOD = ['high', 'medium', 'low'];
 const MAX = { summary: 400, cause: 200, why: 300, causes: 3, examples: 3, points: 12, events: 12, text: 300 };
@@ -208,15 +212,27 @@ function withHistory(advice, history) {
     if (!fits.length) return advice;
     // the condition is cut, never the counts or "a pattern, not proof"
     const causes = fits.map((p) => {
-        const tail = `: seen more often before incidents like this (${p.beforeEpisodes} episodes, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
+        const tail = `${FROM_HISTORY}${p.beforeEpisodes} episodes, against ${p.atNormalMoments} normal moments). A pattern, not proof`;
         return { cause: cut(p.condition, Math.max(20, MAX.cause - tail.length)) + tail, likelihood: 'medium' };
     });
     return { ...advice, causes: [...causes, ...advice.causes].slice(0, MAX.causes) };
 }
 
-// <Jun Kai/> Rule advice saved before the rules stopped saying "high" is shown with the same bar: "medium" at most
-function shownAdvice(detail) {
+// <Jun Kai/> Rule advice saved before the rules stopped saying "high" is shown with the same bar: "medium" at most.
+// The rules had nothing for a visitor path fault before and told staff that it needs no action, which was wrong, so
+// that saved advice is shown as what it was: no advice
+const NO_ACTION_BEFORE = 'This incident needs no action yet.';
+const FROM_HISTORY = ': seen more often before incidents like this ('; // a cause that withHistory put first
+// incident: the incident this advice belongs to. The words of a rise change while it is open (a climb looks like a jump
+// at first), so the rules' advice for one is worked out from its evidence of now, and only what its history found stays
+function shownAdvice(detail, incident = null) {
     if (!detail || detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
+    if (incident && incident.detector === 'drift') {
+        const advice = ruleAdvice(incident);
+        const found = detail.causes.filter((c) => c && String(c.cause).includes(FROM_HISTORY));
+        return { ...detail, ...advice, causes: [...found, ...advice.causes].slice(0, MAX.causes), actionText: ACTIONS[advice.action] };
+    }
+    if (detail.summary === NO_ACTION_BEFORE) return { ...detail, summary: 'The built in rules had no advice for this kind of incident at that time.', causes: detail.causes.filter((c) => c && c.cause !== 'A short-lived change'), why: '' };
     return { ...detail, causes: detail.causes.map((c) => (c && c.likelihood === 'high' ? { ...c, likelihood: 'medium' } : c)) };
 }
 
@@ -224,10 +240,51 @@ function shownAdvice(detail) {
 // none of them was checked against this one, so none is "high" ("Most likely"): the same bar as the model's answer,
 // where only a pattern the history found may rank a cause high. A cause is "medium" ("Possible") or "low". Where the
 // incident's own check says what failed (evidence.summary), the summary follows it.
-function checkSaid(incident) {
+function savedEvidence(incident) {
     let evidence = incident && incident.evidence;
     if (typeof evidence === 'string') { try { evidence = JSON.parse(evidence); } catch { evidence = null; } }
-    return evidence && typeof evidence === 'object' ? String(evidence.summary || '') : '';
+    return evidence && typeof evidence === 'object' ? evidence : {};
+}
+const checkSaid = (incident) => String(savedEvidence(incident).summary || '');
+
+// A visitor path fault: what the failed step showed (runner.js, probes.js, saveCheck.js), by step and by down or warning
+const PATH_WHY = 'Trying the step again shows whether it still fails.';
+const PATH_ADVICE = {
+    start: ['The check could not load the start screen of the kiosk.', [['A page or a file of the start screen is missing or cannot be read'], ['The admin server is too busy to answer in time']]],
+    db: ['The check could not save a test row in the database and read it back.', [['The database stopped, or does not answer in time'], ['The disk of the server PC is full']]],
+    'db:warn': ['The table that the database check writes to is missing, so this step cannot run.', [['The database changes of an update have not been run yet']]],
+    questions: ['The check could not load the questions of the feedback form.', [['The admin server or the database did not answer in time'], ['An error in the part of the server that reads the questions']]],
+    'questions:warn': ['The feedback form gets an empty list of questions.', [['Every question is switched off or deleted'], ['The questions could not be read from the database']]],
+    save: ['The check could not save a test sign off.', [['The database refused a part of the save, or took too long'], ['A table or a column is missing after an update', 'low']]]
+};
+function pathAdvice(incident) {
+    const known = pathCase(incident);
+    return Object.hasOwn(PATH_ADVICE, known) ? PATH_ADVICE[known] : ['A step that visitors need failed its check.', [['The admin server or the database did not answer in time']]];
+}
+
+// Memory or disk use that rose: only a climb that goes on may be told as one, with the time from the incident
+// The evidence is saved again only when the level goes up, so every summary says for which time it holds
+function riseAdvice(advice, incident, subject) {
+    const disk = subject === 'disk', name = disk ? 'Disk' : 'Memory', shape = shapeOf(incident);
+    const { before, after, hours, ...times } = savedEvidence(incident);
+    const span = riseSpan(times);
+    if (shape === 'climb') {
+        const rising = `${name} use had been rising${Number.isFinite(hours) ? ` for ${hoursText(hours)}` : ''}`;
+        const summary = span ? `At ${span[1]}, ${rising.toLowerCase()}.` : `${rising} when these readings were taken.`;
+        return disk
+            ? advice('run-archive-now', summary, [['Visitor photos and records piling up']], 'An archive frees space without losing records.')
+            : advice('restart-kiosk-server', summary, [['A program slowly holding more memory'], ['Many browser tabs or apps left open']], 'A restart gives the memory back if the kiosk server is the one holding it.');
+    }
+    let summary = `${name} use went up earlier.`;
+    if (['step', 'jumps', 'unsure'].includes(shape) && span && Number.isFinite(before) && Number.isFinite(after)) {
+        const [low, high] = levelsText(before, after);
+        summary = `${name} use went up ${shape === 'step' ? 'suddenly ' : ''}from about ${low} to ${high}${shape === 'jumps' ? ' in more than one jump' : ''} between ${span[0]} and ${span[1]}.`;
+    }
+    // a rise that may still be a climb gets the cause of a climb as well
+    const either = !['step', 'jumps', 'level'].includes(shape);
+    return disk
+        ? advice('free-disk-space', summary, [['A large file was copied or downloaded'], ['A backup, an export, an archive or an update wrote files'], ...(either ? [['Visitor photos and records piling up']] : [])], 'What was written at that time shows what takes the space.')
+        : advice('close-heavy-apps', summary, [['A program was opened on the server PC, or has started a large task'], ['The kiosk had a large task of its own, for example an archive run or a data export'], ...(either ? [['A program slowly holding more memory']] : [])], 'Which program holds the memory shows where to look.');
 }
 function ruleAdvice(incident) {
     const detector = incident && incident.detector;
@@ -257,10 +314,12 @@ function ruleAdvice(incident) {
     }
     if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down'], ['The server PC changed its address']] : [['The tablet is off, asleep or out of battery'], ['It lost the Wi-Fi'], ['The kiosk page was closed']], 'A tablet that does not report cannot take sign-offs.');
     if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again'], ['The database or a file was not reachable for a moment']], 'The log lines say which part failed.');
-    if (detector === 'drift' && subject === 'disk') return advice('run-archive-now', 'Disk use has been creeping up for hours.', [['Visitor photos and records piling up']], 'An archive frees space without losing records.');
-    if (detector === 'drift') return advice('restart-kiosk-server', 'Memory use has been creeping up for hours.', [['A program slowly holding more memory'], ['Many browser tabs or apps left open']], 'A restart gives the memory back if the kiosk server is the one holding it.');
+    if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident), PATH_WHY);
+    if (detector === 'drift') return riseAdvice(advice, incident, subject);
     if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC'], ['Windows updates or a virus scan'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
-    return advice('none', 'This incident needs no action yet.', [['A short-lived change']], 'Keep an eye on it; it resolves itself when the readings are normal again.');
+    if (detector === 'test') return advice('none', 'This is a test incident, so it needs no action.', [['Its numbers are made up']], 'It closes by itself.');
+    // a kind nobody wrote rules for: nothing is known about it, so it never reads as "nothing to do"
+    return advice('none', 'The built in rules do not know this kind of incident, so they cannot say what to do. Ask the team.', [], '');
 }
 
 // One question to Ollama's /api/chat in JSON mode; resolves to the parsed advice or throws

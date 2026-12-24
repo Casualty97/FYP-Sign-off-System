@@ -31,6 +31,10 @@ const MIN_BASELINE_HOURS = 2;
 const MIN_BASELINE_DAYS = 3;
 const WEEKDAY_SPAN_DAYS = 13.5;
 const MIN_DRIFT_POINTS = 12;
+const SHAPE_GAPS = 7; // averages: a shorter rise can be a jump or a climb
+const JUMP_TIMES = 6; // a jump is more than this many times the usual change between two averages
+const MAX_JUMPS = 4;
+const MOST = 0.85; // of a rise: nearly all of it
 const SIGMA_FLOOR = 1;
 const LATENCY_FLOOR_MS = 500;
 const MIN_LATENCY_HISTORY = 6;
@@ -42,6 +46,7 @@ const SETTLE_SECONDS = 15 * 60; // after a start or a wake-up from hibernation t
 
 const round1 = (n) => Math.round(n * 10) / 10;
 const pct = (n) => `${Math.round(n)} %`;
+const saidPct = (n) => pct(round1(n)); // the evidence keeps one decimal, so the title and the advice round the same number
 const pad = (n) => String(n).padStart(2, '0');
 const sens = (s) => Math.min(5, Math.max(1, Math.round(Number(s) || 3)));
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text);
@@ -117,8 +122,15 @@ const sgtTime = (t) => {
     const d = new Date(toMs(t) + SGT_OFFSET);
     return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// the time in Singapore, with the date when it is not today
+function sgtStamp(t, now) {
+    const d = new Date(toMs(t) + SGT_OFFSET);
+    return sgtDayKey(t) === sgtDayKey(now) ? sgtTime(t) : `${sgtTime(t)} on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
 
-const hoursText = (h) => (h < 1 ? 'under an hour' : h < 1.5 ? 'about an hour' : `${Math.round(h)} hours`);
+const gapOf = (points) => median(points.slice(1).map((p, i) => p.t - points[i].t)); // the usual time between two averages
+const hoursText = (h) => (h < 1 ? 'under an hour' : h < 1.5 ? 'about an hour' : `${h < 3 ? round1(h) : Math.round(h)} hours`);
 const daysText = (d) => (d < 1 ? 'less than a day' : d === 1 ? '1 day' : `${d} days`);
 const minutesText = (seconds) => `${Math.round(seconds / 60)} minutes`;
 const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
@@ -281,9 +293,179 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
         });
 }
 
+// How a level rose, from its averages (start: the first one above its usual level), so the words fit what was measured:
+//   level   it ended a while ago, or fell back since
+//   step    one jump holds nearly all of the rise
+//   jumps   up to MAX_JUMPS separate jumps do, and none of them more than half of it
+//   climb   the rise is spread out and still goes on
+//   unsure  not clearly one of these. why: short (fewer than SHAPE_GAPS averages), hole (much of it came while readings
+//           are missing), mixed (a jump, and more at other times) or uneven
+// Only a rise that lasted counts: low[i] is the lowest average from i to the newest, so a peak that fell back adds nothing
+function riseOf(points, start) {
+    const changes = (list) => median(list.slice(1).map((p, i) => Math.abs(p.v - list[i].v)));
+    // the last average before the rise. One that is already well above the average before it is a part of the rise
+    let before = Math.max(0, start - 1);
+    const more = Math.max(1, 3 * changes(points));
+    while (before && points[before].v - points[before - 1].v > more) before--;
+    // it starts after the last fall that took away more than half of the rise until then: a restart, a clean up
+    let from = before, top = points[before].v;
+    for (let i = before + 1; i < points.length; i++) {
+        if (top - points[i].v > (top - points[from].v) / 2) [from, top] = [i, points[i].v];
+        else top = Math.max(top, points[i].v);
+    }
+    const seg = points.slice(from);
+    const end = seg.length - 1;
+    const low = seg.map((p) => p.v);
+    for (let i = end - 1; i >= 0; i--) low[i] = Math.min(low[i], low[i + 1]);
+    const rise = low[end] - low[0];
+    // little came since that fall, against the whole rise or against what went away, or the level is falling back again
+    const run = points.slice(before).map((p) => p.v);
+    const earlier = points.slice(0, before + 1).map((p) => p.v).sort((a, b) => a - b)[before >> 1]; // the middle one, always a real average
+    const level = { shape: 'level', base: Math.min(points[before].v, earlier) };
+    if (rise <= Math.max((low[end] - Math.min(...run)) / 2, (Math.max(...run) - low[end]) / 4) || top - low[end] > rise / 2) return level;
+    const usualGap = gapOf(points);
+    const stretch = (i, j) => ({ i, j, from: seg[i], to: seg[j], part: low[j] - low[i], missing: seg.slice(i + 1, j + 1).some((p, k) => p.t - seg[i + k].t > 2 * usualGap) });
+    // an unsteady level before the rise, or a flat one after it, is no part of it
+    const ends = (part) => [low.findLastIndex((v) => v <= low[0] + part * rise), low.findIndex((v) => v >= low[end] - part * rise)];
+    const [begun, done] = ends(0.1), [first, last] = ends(0.03);
+    if (end - begun < SHAPE_GAPS) return { shape: 'unsure', why: 'short', ...stretch(begun, end) };
+    // a jump stands out from the usual change between two averages, and from readings in whole percent. One in the middle
+    // of an average shows in two gaps. alone: the averages around it hardly rose, and it goes clearly over the ones before
+    const biggest = (list) => list.reduce((best, one) => (one.part > best.part ? one : best), { part: 0 });
+    const gaps = seg.slice(1).map((p, i) => stretch(i, i + 1));
+    const least = Math.max(1, JUMP_TIMES * changes(seg));
+    const isJump = (i) => i < end && gaps[i].part > least && !gaps[i].missing;
+    const jumps = [];
+    for (let i = 0; i < end; i++) {
+        if (!isJump(i)) continue;
+        let to = i + 1;
+        while (isJump(to)) to++;
+        const one = biggest(gaps.slice(i, to)), two = biggest(gaps.slice(i, to - 1).map((gap) => stretch(gap.i, gap.i + 2)));
+        const jump = one.part >= 0.9 * two.part ? one : two;
+        const topBefore = Math.max(...seg.slice(Math.max(0, jump.i - 3), jump.i + 1).map((p) => p.v));
+        jumps.push({ ...jump, alone: jump.part > MOST * (low[Math.min(end, jump.j + 3)] - low[Math.max(0, jump.i - 3)]) && low[jump.j] - topBefore > 0.7 * jump.part });
+        i = to - 1;
+    }
+    jumps.sort((a, b) => b.part - a.part);
+    const [big] = jumps, sure = jumps.filter((jump) => jump.alone && jump.part > rise / 10 && end - jump.i >= SHAPE_GAPS);
+    const span = stretch(first, last), hole = biggest(gaps.filter((gap) => gap.missing));
+    const unsure = { shape: 'unsure', why: sure.length ? 'mixed' : hole.part > rise / 4 ? 'hole' : 'uneven', ...span };
+    if (hole.part > rise / 2) return { ...unsure, why: 'hole', ...(hole.part >= MOST * rise ? hole : {}) };
+    // a jump near the first reading can be the end of a climb from before it
+    if (big && big.part >= MOST * rise) {
+        if (from + big.i < SHAPE_GAPS || end - big.i < SHAPE_GAPS) return { shape: 'unsure', why: 'short', ...stretch(big.i, end) };
+        return { shape: 'step', ...big };
+    }
+    const few = sure.slice(0, MAX_JUMPS).reduce((sum, jump) => sum + jump.part, 0);
+    if (few >= MOST * rise && sure[0].part <= rise / 2) return { shape: 'jumps', ...span, biggest: sure[0] };
+    if (big && big.alone && big.part > rise / 4) return unsure;
+    // spread out: no part of the time it rose in holds a third more of the rise than its share, or a third less, and no
+    // two gaps hold a quarter more, or half of the rise. A slow start may be left out
+    const even = (at) => {
+        const off = seg.slice(at, last + 1).map((p, i) => (low[at + i] - low[at]) / (low[last] - low[at]) - (p.t - seg[at].t) / (seg[last].t - seg[at].t));
+        return off.every((v, i) => v - Math.min(...off.slice(0, i + 1)) <= 1 / 3 && Math.max(...off.slice(0, i + 1)) - v <= 1 / 3 && v - Math.min(...off.slice(Math.max(0, i - 2), i + 1)) <= 1 / 4)
+            && low.every((v, i) => i < at + 2 || v - low[i - 2] <= (low[end] - low[at]) / 2);
+    };
+    const climb = [first, begun].find(even);
+    if (seg[end].t - seg[done].t > (seg[end].t - seg[climb === undefined ? first : climb].t) / 3) return { ...level, over: top < Math.max(...run) ? null : seg[done] }; // no time when the top came before that fall
+    return climb === undefined ? unsure : { shape: 'climb', ...stretch(climb, end) };
+}
+
+// Two levels in whole percent, or with a decimal when they would read the same
+function levelsText(a, b) {
+    return saidPct(a) === saidPct(b) ? [`${round1(a)} %`, `${round1(b)} %`] : [saidPct(a), saidPct(b)];
+}
+
+// What the level did in the 6 hours before the newest average. Nothing when an average is missing in them, or when the
+// whole rise lies in them, because the text has those numbers already (so it is when the averages are fewer hours)
+function lastHoursText(points, from) {
+    const newest = points[points.length - 1];
+    const part = points.slice(Math.max(0, points.findLastIndex((p) => p.t <= newest.t - 6 * HOUR)));
+    if (from.t >= part[0].t || part.some((p, i) => i && p.t - part[i - 1].t > 1.5 * gapOf(points))) return '';
+    const values = part.map((p) => p.v), min = Math.min(...values), max = Math.max(...values);
+    const moved = Math.abs(newest.v - part[0].v) >= (max - min) / 2;
+    const [a, b] = moved ? levelsText(part[0].v, newest.v) : levelsText(min, max);
+    const did = max - min < 1 ? `stayed at about ${saidPct(newest.v)}` : moved ? `went from ${a} to ${b}` : `was between ${a} and ${b}`;
+    return ` In the 6 hours before ${sgtStamp(newest.t, 0)} it ${did}.`;
+}
+
+// The words and the numbers of a rise, by its shape. Each average is named by the time it starts at, and the time the
+// level went up in ends with the last of its averages. The text is saved and read hours or days later, so it never says
+// "now", and the newest time in it carries its day
+function riseText(metric, rise, { points, start, now }) {
+    const name = label(metric);
+    const newest = points[points.length - 1];
+    const at = (p) => sgtStamp(p.t, now);
+    const newestAt = sgtStamp(newest.t, 0);
+    const newestText = (text = saidPct(newest.v)) => `The newest average, from ${newestAt}, is ${text}.`;
+    if (rise.shape === 'level') {
+        const top = Math.max(...points.slice(start).map((p) => p.v));
+        const [low, high] = levelsText(rise.base, top);
+        const last = saidPct(top) === saidPct(newest.v) ? high : saidPct(newest.v);
+        return {
+            title: `${name} went up to ${high} from about ${low} earlier${last === high ? '' : `, ${last} at ${newestAt}`}`,
+            text: `The averages of ${name.toLowerCase()} use reached ${high} since ${at(points[start])}, Singapore time. Earlier in these readings the level was about ${low}. ${newestText(last)}${rise.over ? ` Most of that rise was over by ${at(rise.over)}.` : ''}`,
+            facts: { before: round1(rise.base), after: round1(top) }
+        };
+    }
+    const [low, high] = levelsText(rise.from.v, rise.to.v);
+    let lastHours = lastHoursText(points, rise.from);
+    if (rise.shape === 'climb') {
+        const hours = (newest.t - rise.from.t) / HOUR;
+        // from the two levels the text names, so the three numbers always fit each other. A slow rise lasts for days, and
+        // with one decimal its rate could be twice the real one
+        const speed = (newest.v - rise.from.v) / hours;
+        const perHour = speed < 0.3 ? Math.round(speed * 100) / 100 : round1(speed);
+        if (perHour < 0.2 && /stayed/.test(lastHours)) lastHours = ''; // the rate says as much
+        const rate = `about ${perHour} % per hour for ${hoursText(hours)}`;
+        const old = now - newest.t > 3 * gapOf(points); // the newest average ended more than two averages ago
+        return {
+            title: old ? `${name} crept up to ${high} by ${newestAt}, ${rate.split(' for ')[0]}` : `${name} creeping up: ${high}, ${rate}`,
+            text: `${name} has risen ${rate}, from about ${low} to ${high} in the average from ${newestAt}, Singapore time. No sudden rise makes up most of it.${rise.missing ? ' There are no readings for part of that time.' : ''}${lastHours}`,
+            facts: { baseline: round1(rise.from.v), slopePerHour: perHour, hours: round1(hours), riseFrom: sgtStamp(rise.from.t, newest.t), riseTo: newestAt }
+        };
+    }
+    const until = Math.max(rise.to.t, Math.min(rise.to.t + gapOf(points), now)); // now can lie before it when the clock was set back
+    const facts = { before: round1(rise.from.v), after: round1(rise.to.v), riseFrom: sgtStamp(rise.from.t, until), riseTo: sgtStamp(until, 0) };
+    const between = `between ${facts.riseFrom} and ${facts.riseTo}`;
+    const averages = (part) => { const [a, b] = levelsText(part.from.v, part.to.v); return `from about ${a} (average from ${at(part.from)}) to about ${b} (average from ${at(part.to)})`; };
+    const rest = saidPct(rise.to.v) === saidPct(newest.v) ? high : saidPct(newest.v);
+    if (rise.shape === 'unsure') {
+        const hole = 'There are no readings for part of that time';
+        const why = rise.why === 'mixed' ? 'Part of it came at once and part of it at other times.' : rise.why === 'uneven' ? 'It did not go up evenly.'
+            : rise.missing ? `${hole}, so nobody can tell how fast it went up.` : 'These averages do not show whether it went up at once or bit by bit.';
+        const also = rise.missing && ['mixed', 'uneven'].includes(rise.why) ? ` ${hole}.` : '';
+        return { title: `${name} went up from ${low} to ${high} ${between}`, text: `${name} went up from about ${low} to about ${high} ${between}, Singapore time. ${why}${also} ${newestText(rest)}${lastHours}`, facts };
+    }
+    if (rise.shape === 'jumps') {
+        return {
+            title: `${name} went up from about ${low} to ${high} in more than one jump`,
+            text: `${name} went up from about ${low} to about ${high} ${between}, Singapore time, and most of it came in separate jumps. The biggest was ${averages(rise.biggest)}. ${newestText(rest)}${lastHours}`,
+            facts
+        };
+    }
+    return {
+        title: `${name} went up suddenly from about ${low} to ${high}${rest === high ? '' : `, ${rest} at ${newestAt}`}`,
+        text: `${name} went up ${averages(rise)}, Singapore time. ${newestText(rest)} This is a sudden rise, not a steady one.${lastHours}`,
+        facts
+    };
+}
+
+// The two ends of the time a level went up in, as they are saved on the incident; null when they do not read like times
+const RISE_TIME = /^\d\d:\d\d(?: on \d{1,2} [A-Z][a-z]{2})?$/;
+const riseSpan = ({ riseFrom, riseTo }) => (RISE_TIME.test(String(riseFrom)) && RISE_TIME.test(String(riseTo)) ? [riseFrom, riseTo] : null);
+
+// The shape saved on a drift incident, for its help (advisor.js, playbooks.js): null when it was saved before the shape
+// was kept, and then nothing may be said about how it rose
+function shapeOf(incident) {
+    let evidence = incident && incident.evidence;
+    if (typeof evidence === 'string') { try { evidence = JSON.parse(evidence); } catch { evidence = null; } }
+    return (evidence && evidence.shape) || null;
+}
+
 // series: evenly spaced means (memory: 10-minute means over 24 h; disk: hourly % over 7 days). CUSUM against the
 // mean of the first third; fires when the cumulative rise passes H sigmas, the fitted slope is up and the level
-// is over the floor.
+// is over the floor. A sudden rise fires too, so riseOf decides what the incident says.
 function detectDrift({ series, metric, now, sensitivity }) {
     const points = clean(series || []);
     if (!points.length) return noData(`No ${label(metric)} averages yet`);
@@ -300,21 +482,19 @@ function detectDrift({ series, metric, now, sensitivity }) {
         s = Math.max(0, s + values[i] - mu0 - k);
         if (s === 0) runStart = i + 1;
     }
-    const run = points.slice(Math.min(runStart, points.length - 1));
+    const start = Math.min(runStart, points.length - 1);
+    const run = points.slice(start);
     const fit = forecast.linearTrend(run.length >= 3 ? run : points);
     const slopePerHour = fit ? fit.slope * HOUR : 0;
     const last = values[values.length - 1];
     const floor = DRIFT_FLOORS[metric] === undefined ? 70 : DRIFT_FLOORS[metric];
     if (s <= h || slopePerHour <= 0 || last < floor) return null;
-    const hours = (points[points.length - 1].t - run[0].t) / HOUR;
-    const from = run[0].v;
-    return anomaly('drift', 'rising', metric, 'warn',
-        `${label(metric)} creeping up: ${pct(last)}, about ${round1(slopePerHour)} % per hour for ${hoursText(hours)}`,
-        `${label(metric)} has risen about ${round1(slopePerHour)} % per hour for ${hoursText(hours)}, from about ${pct(from)} to ${pct(last)}. This is a steady climb rather than a brief spike.`,
-        {
-            metric, value: round1(last), baseline: round1(mu0), slopePerHour: round1(slopePerHour), hours: round1(hours),
-            cusum: round1(s), limit: round1(h), unit: '%', points: thin(points)
-        });
+    const rise = riseOf(points, start);
+    const said = riseText(metric, rise, { points, start, now: toMs(now) });
+    return anomaly('drift', 'rising', metric, 'warn', said.title, said.text, {
+        metric, value: round1(last), shape: rise.shape, ...said.facts,
+        cusum: round1(s), limit: round1(h), unit: '%', points: thin(points)
+    });
 }
 
 // points: 30 days of hourly used GB; percent: disk_percent now. Straight-line forecast from forecast.diskForecast,
@@ -664,7 +844,7 @@ function levels() {
     return {
         spike: { short: times(K), sentence: `Alarms when a reading is {v} its usual swing above normal (${floors}).` },
         timeOfDay: { short: times(K), sentence: `Alarms when this hour is {v} its usual swing above the same hour on earlier days (${floors}).` },
-        drift: { short: times(H), sentence: `Alarms after a steady climb of {v} the usual swing (memory over ${DRIFT_FLOORS.memory} %, disk over ${DRIFT_FLOORS.disk} %).` },
+        drift: { short: times(H), sentence: `Alarms when memory or disk use stays above its usual level after a slow climb or a sudden rise: {v} its usual swing, added up over the averages (memory over ${DRIFT_FLOORS.memory} %, disk over ${DRIFT_FLOORS.disk} %).` },
         disk: { short: steps.map((s) => `${D[s]} d`), long: steps.map((s) => `${D[s]} days`), sentence: 'Alarms when the disk will be full within {v} at the current growth, and always at 90 % full.' },
         services: { short: times(K), sentence: `Down after 2 failed checks in a row at any level. Slow when 2 database checks in a row answer {v} its usual swing slower than normal and take at least ${LATENCY_FLOOR_MS} ms. The first check after the PC wakes up or the server starts is not counted for the slow alarm or the mail login.` },
         tablets: { short: steps.map((s) => `${M[s]} min`), long: steps.map((s) => `${M[s]} minutes`), sentence: 'Alarms when a named tablet has not reported for {v}.' },
@@ -681,7 +861,7 @@ function levels() {
 
 module.exports = {
     levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS,
-    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, namedTablets, markRounds,
+    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, namedTablets, markRounds, hoursText, shapeOf, levelsText, riseSpan,
     detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
 };
 // <Jun Kai end>
