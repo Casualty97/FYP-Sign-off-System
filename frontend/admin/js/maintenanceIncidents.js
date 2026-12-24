@@ -614,7 +614,7 @@ function miShell() {
     if (!fault || fault.dataset.built) return fault;
     fault.dataset.built = '1';
     fault.innerHTML = '<div class="mt-fault-head"><span class="mt-fault-tag" id="mt-f-tag"></span><button type="button" class="mt-x" data-act="hide-fault" aria-label="Close this panel">' + uiIcon('close', 14) +
-        '</button><strong id="mt-f-title"></strong><span class="mt-fault-sub" id="mt-f-sub"></span></div><div class="mt-fault-body" id="mt-f-body"></div><div class="mt-fault-foot" id="mt-f-foot"></div>';
+        '</button><strong id="mt-f-title"></strong><span class="mt-fault-sub" id="mt-f-sub"></span><p class="ui-sr-only" id="mt-f-say" role="status"></p></div><div class="mt-fault-body" id="mt-f-body"></div><div class="mt-fault-foot" id="mt-f-foot"></div>';
     return fault;
 }
 

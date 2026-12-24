@@ -17,7 +17,7 @@ const { mysqlSlowStep } = require('../aiops/playbooks');
 const { CLOCK_JUMP_MS } = require('./incidentEvidence');
 const { createOneRead } = require('./oneRead');
 const { recordsFor, refusalOf } = require('./guideRecords');
-const { readingOf, compare, archiveThen, waitsSince, answerOutcome, mayAsk, stateOf, nextStep, openingOf, summaryOf, RULES_VERSION, RECORDS } = require('./guideRules');
+const { readingOf, compare, archiveThen, waitsSince, answerOutcome, mayAsk, askLater, unreadInRow, stateOf, nextStep, openingOf, summaryOf, RULES_VERSION, RECORDS, HOLDS } = require('./guideRules');
 
 const READ_WAIT_MS = 5000; // for the incident, and then for its saved steps, at the start of a press
 const SAVE_WAIT_MS = 5000; // after this the page is told that the save is not certain
@@ -180,13 +180,13 @@ function createGuide(given) {
             if (refused === 'unreadable') throw new Error('the events are no list');
             if (refused) return null;
             const [now, closed, conf, mysql] = [d.now(), incident.status === 'resolved', d.settings(), d.mysql()];
-            const opening = openingOf(incident, events).start;
+            const { start: opening, end: closedAt } = openingOf(incident, events);
             const state = stateOf(events, opening);
             const world = { busy: d.busy(), now, maxAgeMs: d.recorder().maxAgeMs('database') };
             return {
                 v: RULES_VERSION, refused: null, opening, closed, pressing: pressing === undefined ? held.has(Number(incident.id)) : pressing,
                 stepsLeft: stepsLeft(state, events), readingAt: readingAt(now), every: conf.healthEverySeconds, clearAfter: conf.clearAfterMinutes,
-                mysql: mysql.kind, restartStep: mysqlSlowStep(mysql), next: nextStep(state, { closed, ...world }), summary: summaryOf({ incident, events, ...world })
+                mysql: mysql.kind, restartStep: mysqlSlowStep(mysql), next: nextStep(state, { closed, closedAt, ...world }), summary: summaryOf({ incident, events, ...world })
             };
         } catch (error) {
             console.error(`[maintenance] guide: the state of incident ${incident && incident.id} could not be worked out: ${error.code || error.message}`);
@@ -207,13 +207,13 @@ function createGuide(given) {
         const back = (code, more) => refuse(code, { ...more, guide: guideOf(incident, events, false) });
         const reason = refusalOf(incident, events);
         if (reason) return back('no-guide', { reason });
-        const opening = openingOf(incident, events).start;
+        const { start: opening, end: closedAt } = openingOf(incident, events);
         if (opening !== body.opening) return back('other-opening');
         const state = stateOf(events, opening);
         if (!stepsLeft(state, events)) return back('full');
         const closed = incident.status === 'resolved';
         const maxAgeMs = d.recorder().maxAgeMs('database');
-        const next = nextStep(state, { closed, busy: d.busy(), now: d.now(), maxAgeMs });
+        const next = nextStep(state, { closed, closedAt, busy: d.busy(), now: d.now(), maxAgeMs });
 
         let did = route === 'checks' ? 'start' : route;
         if (route === 'checks' && state.steps.length) {
@@ -221,8 +221,12 @@ function createGuide(given) {
             did = 'retry';
         }
         if (route === 'recheck' && !next.recheck) return back(closed ? 'closed' : 'not-started');
-        // an answer is final, and only the step on offer can be answered
-        if (route === 'answer' && next.next !== body.key) return back(state.checks[body.key] ? 'answered' : 'not-offered');
+        // An answer is final, and only a question that is open can be answered. "Could not find out" makes way for a real
+        // answer, so the same words again say nothing new
+        if (route === 'answer') {
+            const had = state.checks[body.key];
+            if (!next.answers.includes(body.key) || (askLater(had) && had.answer === body.answer)) return back(had ? 'answered' : 'not-offered');
+        }
 
         let [asked, checks, reading, result, archive, waits, now] = [null, [], null, null, null, null, 0];
         if (did === 'answer') [checks, now] = [[answerOutcome(body.key, body.answer)], d.now()];
@@ -256,8 +260,10 @@ function createGuide(given) {
         // as it is read back from the table
         const detail = JSON.parse(JSON.stringify({ v: RULES_VERSION, opening, did, asked, checks, reading, result, archive, waits }));
         // A second try that took no reading and found for each check what its newest saved look found brings nothing new.
-        // It is not saved: tries on records that stay unreadable would use up the steps of this opening
-        if (did === 'retry' && !detail.reading && detail.checks.every((check) => same(check, lookOf(state, check.key)))) return back('nothing-new');
+        // It is not saved: tries on records that stay unreadable would use up the steps of this opening. The second time
+        // that a check which holds the restart back cannot be read is saved, because the next step depends on it
+        const second = (check) => HOLDS.includes(check.key) && check.reason === 'unreadable' && unreadInRow(state.steps, check.key) === 1;
+        if (did === 'retry' && !detail.reading && detail.checks.every((check) => same(check, lookOf(state, check.key)) && !second(check))) return back('nothing-new');
         const { saved, eventId } = await save(id, detail, now, own);
         const kept = saved === 'yes' ? [...events, { id: eventId, type: 'guide', at: new Date(now).toISOString(), detail }] : events;
         const step = { at: now, did, checks: detail.checks, reading: detail.reading, result: detail.result, archive: detail.archive, waits: detail.waits };

@@ -38,10 +38,11 @@ const foundOf = (out) => [...out.split('mt-walk-list">')[1].split('</ul>')[0].ma
 const FULL = () => [opened(), started(1240, { archive: archive([run(at(11), at(24))]), exports: exported([job(at(12), 'DATA_EXPORT_FEEDBACK_FULL')]), servers: POOL, pc: BUSY }),
     answered(33, 'backup', 'not-found-out'), answered(35, 'disk', 'mysql'), rechecked(reading(46, 14)), closing()];
 
-test('an incident without a guide has no part 7, and one that nobody worked through has one line', () => {
+test('an incident without a guide has no part 7, and one without a saved step has one line', () => {
     for (const none of [null, undefined, '', 0]) assert.equal(html(none), '');
-    assert.equal(html(guideOf([opened()])), only('Nobody worked through this incident with the guide.'));
-    assert.equal(html(guideOf([opened(), closing()], CLOSED)), only('Nobody worked through this incident with the guide.'));
+    // it says what is saved, and not what staff did: a save can have failed
+    assert.equal(html(guideOf([opened()])), only('No step of the guide is saved for this incident.'));
+    assert.equal(html(guideOf([opened(), closing()], CLOSED)), only('No step of the guide is saved for this incident.'));
     // a guide that cannot be shown is the line of the panel
     for (const [g, code] of [[{ v: 1, refused: 'no-opening' }, 'no-opening'], [{ v: 1, refused: 'error' }, 'error'], [{ v: 1, refused: 'new-code' }, 'error'], [{ v: 1, refused: null }, 'error']]) {
         assert.equal(html(g), only(guide.WORDS.refused[code]), code);
@@ -50,8 +51,8 @@ test('an incident without a guide has no part 7, and one that nobody worked thro
     assert.equal(html({ ...guideOf([opened(), started()]), v: 2 }), only(guide.WORDS.note.newer));
 });
 
-test('that nobody used the guide is only said when no step can be missing', () => {
-    const NOBODY = 'Nobody worked through this incident with the guide.';
+test('that no step is saved is only said when no step can be missing', () => {
+    const NOBODY = 'No step of the guide is saved for this incident.';
     // a saved step that cannot be read, a press that is still out, and steps of an opening before this one
     const broken = guideOf([opened(), event(at(31), 'guide', { v: 1, opening: OPENED, did: 'start', reading: 'soon' })]);
     assert.deepEqual([broken.summary.used, broken.summary.unread], [false, 1]);
@@ -61,7 +62,7 @@ test('that nobody used the guide is only said when no step can be missing', () =
     const before = at(-7 * 24 * 60), again = guideOf([event(before, 'opened'), { ...step(31, 'start'), detail: { v: 1, opening: before, did: 'recheck', asked: null, checks: [], reading: null, result: null, archive: null, waits: null } },
         event(at(-6 * 24 * 60), 'resolved', { auto: true }), event(OPENED, 'reopened')]);
     assert.deepEqual([again.summary.used, { ...again.summary.others }], [false, { [before]: 1 }]);
-    assert.equal(html(again), only('Nobody has worked through the newest opening of this incident with the guide.', `An earlier opening on ${DAY(before)} also has 1 saved step.`));
+    assert.equal(html(again), only('No step of the guide is saved for the newest opening of this incident.', `An earlier opening on ${DAY(before)} also has 1 saved step.`));
     for (const g of [broken, pressing, again]) hasNot(part(g), NOBODY);
     // beside saved steps the same lines stand at the end, so the file does not read as complete
     const full = { ...guideOf(FULL(), CLOSED), pressing: true };
@@ -75,7 +76,12 @@ test('a file with every kind of step tells what is confirmed, what was found, ea
     assert.ok(out.startsWith(WRAP[0]) && out.endsWith(LAST));
     has(words(out), 'Confirmed: at least 3 database checks in a row were slow, and the incident opened on 2026-12-17 at 06:16. The slowest answer that the alarm saw was 1,310 ms. Usual answer: 11 ms. Confirmed: requests waited for a free database connection. Confirmed: an archive ran from 06:11 to 06:24.',
         'This incident closed at 06:56, because the alarm had been quiet for long enough (10 minutes with today\'s setting). That does not say why it was slow. The slow answers began between 06:09 and 06:14.', '5 leads so far. A lead is not proof.',
-        'The app keeps no record of these, so none of them is ruled out: whether a MySQL backup ran,', 'Restart of MySQL: left out, because the newest check of the database was under the alarm line.');
+        'The app keeps no record of these, so none of them is ruled out: MySQL backups,');
+    // the restart was offered and nobody said whether it was done: that is not a step that was left out
+    hasNot(words(out), 'left out');
+    // two steps with one reason stand in one line
+    assert.equal(part(guideOf([opened(), started(), closing()], CLOSED)).split('left out').length - 1, 1);
+    has(part(guideOf([opened(), started(), closing()], CLOSED)), 'Task Manager and Restart of MySQL: left out, because the incident is closed,');
     assert.deepEqual(foundOf(out).map(([v, tag, text]) => [v, tag, text.slice(0, 40)]), [['lead', 'A lead, not proven', 'An archive ran from 06:11 to 06:24. Whic'], ['lead', 'A lead, not proven', 'An export was started at 06:12. Its end '], ['lead', 'A lead, not proven', 'The readings from inside the kiosk serve'],
         ['lead', 'A lead, not proven', 'The server PC was busy: CPU reached 91% '], ['lead', 'A lead, not proven', 'Staff said that MySQL (mysqld) used the '], ['unknown', 'Not known', 'Staff could not find out whether a backu']]);
     assert.deepEqual(stepsOf(out), [
@@ -94,7 +100,7 @@ test('a file with every kind of step tells what is confirmed, what was found, ea
     has(part(guideOf([opened(), started()]), { day: () => '' }), 'and the incident opened at 06:16.');
 });
 
-test('part 7 says what the panel says: the same line for each check, the same newest check, and the closing in the words of its code', () => {
+test('part 7 says what the panel says: each check, the same newest check, and the closing in the words of its code', () => {
     const gone = archive([run(at(11), null, { live: false })], { starting: false });
     const states = {
         'one step': guideOf([opened(), started()]), 'a running archive': guideOf([opened(), started(1240, RUNNING)], {}, {}, { busy: true }), 'every kind': guideOf(FULL().slice(0, -1)), 'an end that was never saved': guideOf([opened(), started(1240, { archive: gone })]),
@@ -112,13 +118,19 @@ test('part 7 says what the panel says: the same line for each check, the same ne
         const out = html(g), file = words(out), panel = words(guide.panel(g, { ...VIEW, now: at(60) }));
         for (const c of [...g.summary.leads, ...g.summary.notKnown, ...g.summary.clear]) {
             const line = guide.checkLine(c, { every: EVERY }, VIEW), said = words([line.tag, line.text, ...line.small].join(' '));
-            if (c.reason !== 'not-asked') has(panel, words(guide.checkLine(c, { every: EVERY }, VIEW).text));
+            // the panel has the checks that found nothing in one line, and the ones that could not be read in another
+            const name = guide.WORDS.check[c.key], record = rules.RECORDS.includes(c.key);
+            if (record && c.outcome === 'clear') has(panel, `${name} (${clock(c.from)} to ${clock(c.to)})`);
+            else if (record && c.reason === 'unreadable') assert.match(panel, new RegExp('Could not be read: [^.]*' + name));
+            else if (c.reason !== 'not-asked') has(panel, words(line.text));
             has(file, asFile(said));
             for (const part of now) if (said.includes(part)) seen.add(part);
         }
         assert.equal(foundOf(out).length, g.summary.leads.length + g.summary.notKnown.length + g.summary.clear.length, name);
-        const read = (text) => words((text.match(/<div class="mt-walk-read">.*?<\/div>/) || [''])[0]);
-        assert.equal(read(out), asFile(read(guide.panel(g, { ...VIEW, now: at(60) }))), name);
+        // the panel says the newest answer in its first line, so what is left of its reading is a part of the one in the file
+        const read = (text) => words((text.match(/<div class="mt-walk-read">.*?<\/div>/) || [''])[0]), short = asFile(read(guide.panel(g, { ...VIEW, now: at(60) })));
+        assert.equal(short === '', read(out) === '', name);
+        for (const sentence of short.split(/(?<=\.) /).filter(Boolean)) has(read(out), sentence);
         if (words(guide.panel(g, VIEW)).includes(now[2])) seen.add(now[2]);
         for (const part of now) hasNot(file, part.trim());
         assert.equal(stepsOf(out).length, g.summary.steps.length, name);
@@ -187,9 +199,9 @@ test('part 7 takes every word from the list of the panel: another word there is 
     });
     mark(marked.WORDS, []);
     const g = guideOf(FULL(), CLOSED);
-    const out = words(marked.filePart({ ...g, pressing: true, summary: { ...g.summary, unread: 1, others: { [at(-99)]: 2 } } }, VIEW));
+    const out = words(marked.filePart({ ...g, pressing: true, summary: { ...g.summary, leftOut: [{ key: 'restart', reason: 'closed' }], unread: 1, others: { [at(-99)]: 2 } } }, VIEW));
     for (const part of ['file/title', 'file/worst', 'file/found', 'file/steps', 'file/then', 'file/newest', 'file/saving', 'file/cause', 'closing/quiet', 'cause/pool', 'ended/known', 'did/start', 'did/recheck', 'result/better', 'band/under', 'backup/not-found-out', 'disk/mysql',
-        'leftOut/under-line', 'blindSpots/mysql-backup', 'note/unread', 'note/earlier', 'note/timed', 'outcome/lead', 'tag/staff', 'kind/export-started', 'order/unclear', 'check/archive']) has(out, `[${part}]`);
+        'leftOut/closed', 'blindSpots/mysql-backup', 'note/unread', 'note/earlier', 'note/timed', 'outcome/lead', 'tag/staff', 'kind/export-started', 'order/unclear', 'check/archive']) has(out, `[${part}]`);
     // with the marks away, no sentence of the list is left that was typed a second time
     for (const [place, entry] of places) {
         const text = typeof entry === 'function' ? entry({}, () => 'a time') : entry;
@@ -251,7 +263,7 @@ test('part 7 stands last in the incident file, over its full width, and only for
     has(words((await wholeFile(CLOSED, { guide: { ...g, summary: { ...g.summary, others: { [at(-120)]: 2 } } } })).html()), 'An earlier opening on 17 December at 12:00 pm also has 2 saved steps.');
     // a start that is a number and no date is left out
     has(words((await wholeFile(CLOSED, { guide: { ...g, summary: { ...g.summary, others: { 9e15: 1 } } } })).html()), 'An earlier opening also has 1 saved step.');
-    has(words((await wholeFile({}, { guide: guideOf([opened()]) })).html()), '7 What staff checked with the guide Nobody worked through this incident with the guide. Print the report');
+    has(words((await wholeFile({}, { guide: guideOf([opened()]) })).html()), '7 What staff checked with the guide No step of the guide is saved for this incident. Print the report');
     // no guide, a story that is still being read, and a page without the script
     const bare = await wholeFile({}, { guide: null }), old = await wholeFile({}, {}), other = await wholeFile({}, { guide: g }, { without: true });
     for (const page of [bare, old, other]) assert.equal(count(page.html(), 'What staff checked'), 0);
@@ -274,7 +286,7 @@ test('part 7 is about the opening it names, also while the page still reads the 
     const now = guideOf(events, { last_seen_at: iso(at(74)) });
     page.ctx.next = JSON.parse(JSON.stringify(now));
     page.run('miData("7").guide = next; miPaintFile()');
-    has(seven(), 'Nobody has worked through the newest opening of this incident with the guide. An earlier opening on 17 December at 2:16 pm also has 4 saved steps.');
+    has(seven(), 'No step of the guide is saved for the newest opening of this incident. An earlier opening on 17 December at 2:16 pm also has 4 saved steps.');
     hasNot(seven(), 'closed at');
 });
 

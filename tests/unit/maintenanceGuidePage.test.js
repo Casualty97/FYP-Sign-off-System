@@ -49,7 +49,7 @@ async function page(w, { guide = true } = {}) {
         Object.defineProperty(el, 'innerHTML', { get: () => html, set(value) { if (doc.activeElement.home === el) doc.activeElement = doc.body; html = value; ctx.window.scrollY += p.drift; } });
         return el;
     }
-    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot'].map((id) => [id, part(id)]));
+    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-f-say'].map((id) => [id, part(id)]));
     const answer = (status, body) => ({ status, ok: status === 200, json: async () => { if (body === undefined) throw new SyntaxError('not JSON'); return JSON.parse(JSON.stringify(body)); } });
     const card = async () => ({ success: true, incident: await w.store.get(w.id), help: HELP, fix: null, fixKind: null, ...await w.load() });
     const real = (method, url, body) => {
@@ -87,6 +87,7 @@ async function page(w, { guide = true } = {}) {
         ctx, run, mt: ctx.mt, doc, body: () => parts['mt-f-body'].innerHTML, text: () => words(parts['mt-f-body'].innerHTML), paint: () => run('mtIncidentsRepaint()'),
         acts: () => [...parts['mt-f-body'].innerHTML.matchAll(/<button[^>]* data-act="(guide-[^"]*)"/g)].map((m) => m[1]),
         posts: () => p.calls.filter((call) => call.method === 'POST'), gets: () => p.calls.filter((call) => call.method === 'GET').length,
+        said: () => parts['mt-f-say'].textContent, shell: () => parts['mt-fault'].innerHTML,
         stores: () => JSON.parse(run('JSON.stringify([incidentsDetail.get(id).data.guide, mi.seen.get(id).guide])')),
         stale: (dataset) => run('miAct')({ target: { closest: () => ({ dataset }) } }),
         rest: () => until(() => !p.body().includes('aria-disabled="true"')),
@@ -123,6 +124,7 @@ const reopen = async (w) => { for (const [type, detail, min] of [['resolved', { 
 const NO_ANSWER = 'No answer from the server. It is not certain that this step was saved.';
 const PRESSING = 'Another step for this incident is still being worked on or saved. The buttons come back when it has ended.';
 const BACKUP = ['guide-answer-backup-yes', 'guide-answer-backup-no', 'guide-answer-backup-not-found-out', 'guide-recheck'];
+const DISK = ['guide-answer-disk-mysql', 'guide-answer-disk-other', 'guide-answer-disk-nothing', 'guide-answer-disk-not-checked', 'guide-recheck'];
 
 test('the guide stands under the fix in the place of the list, and a panel without a guide is drawn as before', async () => {
     const w = await world();
@@ -131,7 +133,7 @@ test('the guide stands under the fix in the place of the list, and a panel witho
     hasNot(old.body(), 'mt-walk');
     has(p.body(), 'A person has to do it.</p></div>' + BOX + '<h5>Work through it</h5>');
     hasNot(p.body(), LIST);
-    assert.deepEqual([p.body().endsWith('prove no cause.</p></div></section>'), p.acts()], [true, ['guide-checks']]);
+    assert.deepEqual([p.body().endsWith('proves no cause.</p></div></section>'), p.acts()], [true, ['guide-checks']]);
     const grey = (words) => `<p class="mt-soft mt-gap">${words}</p>`;
     const drawn = [[null, ''], [undefined, ''], [{ v: 1, refused: 'error' }, grey('The step by step help is not available for this incident right now.')],
         [{ ...p.ctx.card.guide, v: 2 }, grey('The steps of this incident were saved by a newer version of the kiosk than this page knows, so they are not shown. Reload the page.')]];
@@ -158,18 +160,54 @@ test('a press sends one request with the opening on the page, and its answer tak
     await p.rest();
     const saved = JSON.parse(JSON.stringify((await w.load()).guide));
     assert.deepEqual([saved.summary.steps.length, p.stores()], [1, [saved, saved]]);
-    has(p.text(), 'The records do not explain it.', 'Nothing recorded Archive: none was recorded from 2:09 pm to 2:22 pm when the app looked at 2:22 pm.', 'Next step: Ask IT whether a backup');
-    assert.deepEqual(p.acts(), BACKUP);
-    await p.go('guide-answer-backup-no');
+    has(p.text(), 'The records do not explain it.', 'Nothing recorded: Archive (2:09 pm to 2:22 pm)', 'Next step: Press Ctrl + Shift + Esc');
+    assert.deepEqual(p.acts(), DISK);
+    await p.go('guide-answer-disk-nothing');
     await p.pass(600);
     // the incident file path keeps an incident in the second store only, and the panel is drawn from there
     p.run('incidentsDetail.delete(id)');
     await p.press('guide-recheck');
-    assert.deepEqual(p.posts().slice(1).map((call) => [call.url, JSON.parse(call.body)]), [[urlOf(w, 'answer'), { opening: OPENED, key: 'backup', answer: 'no' }], [urlOf(w, 'recheck'), { opening: OPENED }]]);
+    assert.deepEqual(p.posts().slice(1).map((call) => [call.url, JSON.parse(call.body)]), [[urlOf(w, 'answer'), { opening: OPENED, key: 'disk', answer: 'nothing' }], [urlOf(w, 'recheck'), { opening: OPENED }]]);
     assert.deepEqual((await w.steps()).map((step) => step.detail.did), ['start', 'answer', 'recheck']);
     assert.deepEqual(JSON.parse(p.run('JSON.stringify(mi.seen.get(id).guide)')), JSON.parse(JSON.stringify((await w.load()).guide)));
-    has(p.text(), 'The same: slow both times.', 'Staff said that no backup or other work on the database was planned around that time.', 'Next step: Press Ctrl + Shift + Esc');
+    has(p.text(), 'The same: The database was slow at the last check, at 2:22 pm: 1,240 ms', 'Staff said that nothing stood out in the use of the disk when they looked.', 'Next step: Ask IT whether a backup');
     assert.equal(p.gets(), 0);
+});
+
+test('a line for screen readers is in the head of the panel from the start, and says the next step after a press', async () => {
+    const w = await world(), p = await page(w);
+    // it is made once with the panel, because a reader may not hear a line that comes in together with its words
+    p.run('miShell()');
+    assert.equal(count(p.shell(), '<p class="ui-sr-only" id="mt-f-say" role="status"></p>'), 1);
+    p.paint();
+    assert.equal(p.said(), '', 'a paint alone says nothing');
+    p.next.POST.push('late');
+    p.click('guide-checks');
+    assert.equal(p.said(), '');
+    await p.release();
+    assert.match(p.said(), /^Next step: Press Ctrl \+ Shift \+ Esc on the server PC/);
+    p.next.POST.push('late');
+    await p.pass(600);
+    p.click('guide-answer-disk-nothing');
+    assert.equal(p.said(), '', 'emptied while a press is out, so the same sentence is said a second time too');
+    await p.release();
+    assert.match(p.said(), /^Next step: Ask IT whether a backup/);
+    // nothing in it is HTML, and no other line of the panel says it a second time
+    assert.equal(count(p.body(), 'role="status"'), 0);
+});
+
+test('the way to the incident file opens it from the last step, also when no step can be saved', async () => {
+    const w = await world(), p = await page(w);
+    await p.press('guide-checks');
+    for (const act of ['guide-answer-disk-nothing', 'guide-answer-backup-no', 'guide-answer-restart-not-done']) await p.go(act);
+    has(p.text(), 'Next step: It is still slow, and this help has nothing more to try. Open the incident file and give it to IT. Open the incident file Check the database again');
+    const FILE = '<button type="button" class="mt-btn is-main" data-act="file">Open the incident file</button>';
+    assert.equal(count(p.body(), FILE), 1);
+    // the guide leaves that button to the page, which has the same act under the panel
+    assert.equal(p.run("maintenanceGuide.press(id, { dataset: { act: 'file' } })"), false);
+    p.ctx.card.guide = { ...p.ctx.card.guide, stepsLeft: 0 };
+    p.paint();
+    assert.deepEqual([count(p.body(), FILE), p.acts()], [1, []]);
 });
 
 test('no second request goes out while one is on its way, right after an answer, or for a button that is not offered now', async () => {
@@ -185,19 +223,19 @@ test('no second request goes out while one is on its way, right after an answer,
     assert.deepEqual([p.posts().length, count(other, 'A step for another incident is still being worked on.'), count(other, ' aria-disabled="true">'), count(other, '>Checking<'), count(p.body(), 'aria-disabled="true">Checking</button>'), p.text().includes(PRESSING), p.run("maintenanceGuide.html('2', mi.seen.get(id))").includes(PRESSING)], [1, 1, 1, 0, 1, false, true]);
     await p.release();
     // the second click of a double click lands on the question that came with the answer, and an answer is final
-    p.click('guide-answer-backup-yes');
+    p.click('guide-answer-disk-mysql');
     await p.pass(599);
-    p.click('guide-answer-backup-yes');
+    p.click('guide-answer-disk-mysql');
     assert.equal(p.posts().length, 1);
     await p.pass(1);
-    await p.press('guide-answer-backup-no');
+    await p.press('guide-answer-disk-nothing');
     assert.equal(p.posts().length, 2);
     await p.pass(600);
     // buttons of an older paint: the first press, a question that was answered, and one that is not asked yet
-    for (const dataset of [{ act: 'guide-checks' }, { act: 'guide-answer-backup-no', key: 'backup', answer: 'no' }, { act: 'guide-answer-restart-done', key: 'restart', answer: 'done' }, { act: 'guide-answer-disk-x"', key: 'disk', answer: 'x"' }]) p.stale(dataset);
+    for (const dataset of [{ act: 'guide-checks' }, { act: 'guide-answer-disk-nothing', key: 'disk', answer: 'nothing' }, { act: 'guide-answer-restart-done', key: 'restart', answer: 'done' }, { act: 'guide-answer-backup-x"', key: 'backup', answer: 'x"' }]) p.stale(dataset);
     assert.equal(p.posts().length, 2);
     const guide = p.ctx.card.guide, offered = p.acts();
-    assert.ok(offered.includes('guide-recheck') && offered.includes('guide-answer-disk-mysql'));
+    assert.deepEqual(offered, BACKUP);
     const held = [[{ pressing: true }, PRESSING, []], [{ stepsLeft: 0 }, 'No more steps can be saved for this incident.', []],
         [{ readingAt: w.k.now + 1000 }, 'The last check of the database failed. The next one can start at 2:22 pm.', offered.filter((act) => act !== 'guide-recheck')]];
     for (const [change, sentence, left] of held) {
@@ -206,7 +244,7 @@ test('no second request goes out while one is on its way, right after an answer,
         assert.deepEqual(p.acts(), left, sentence);
         has(p.text(), sentence);
         p.stale({ act: 'guide-recheck' });
-        if (!left.length) p.stale({ act: 'guide-answer-disk-mysql', key: 'disk', answer: 'mysql' });
+        if (!left.length) p.stale({ act: 'guide-answer-backup-yes', key: 'backup', answer: 'yes' });
         assert.equal(p.posts().length, 2, sentence);
     }
     // the wait ends by the clock of the page, with the next paint
@@ -234,6 +272,8 @@ test('a step that was not saved for sure stays on the page with its results, unt
     const box = '<div class="mt-walk-unsaved"><p><b>Not saved, so the incident file will not show this. Try again.</b> Started the checks at 2:22 pm.</p>';
     has(p.body(), box);
     has(p.text(), 'Try again. Started the checks at 2:22 pm. The check at 2:22 pm: 1,240 ms.', 'Nothing recorded Archive:');
+    // the line for screen readers says that too
+    assert.match(p.said(), /^Not saved, so the incident file will not show this\. Try again\. Next step: Let the app look/);
     assert.deepEqual([p.acts(), (await w.steps()).length], [['guide-checks'], 0]);
     p.paint();
     has(p.body(), box);
@@ -257,7 +297,7 @@ test('a step that was not saved for sure stays on the page with its results, unt
     // the save arrives: the step is among the saved ones, so the copy goes and the buttons come back
     await tick(1000);
     await p.pass(5000);
-    assert.deepEqual([p.gets(), p.acts(), p.timers.length, (await w.steps()).length], [2, BACKUP, 0, 2]);
+    assert.deepEqual([p.gets(), p.acts(), p.timers.length, (await w.steps()).length], [2, DISK, 0, 2]);
     hasNot(p.body(), 'mt-walk-unsaved', PRESSING);
     // a step that is too large for the store
     const guide = p.stores()[0];
@@ -276,20 +316,20 @@ test('a step that was not saved for sure stays on the page with its results, unt
 
 test('a press that the server refused says why, and the page shows the state that came with the refusal', async (t) => {
     const w = await world(), tick = clock(t, w), p = await page(w);
-    const note = () => (p.body().match(/<p class="mt-walk-note" role="status">([^<]*)<\/p>/) || [])[1];
+    const note = () => (p.body().match(/<p class="mt-walk-note">([^<]*)<\/p>/) || [])[1];
     await p.press('guide-checks');
     // another admin answered the question first
-    await w.press('answer', { key: 'backup', answer: 'yes' });
-    await p.go('guide-answer-backup-no');
-    assert.equal(note(), 'This question was already answered. The saved answer is shown.');
+    await w.press('answer', { key: 'disk', answer: 'mysql' });
+    await p.go('guide-answer-disk-nothing');
+    assert.deepEqual([note(), p.said()], Array(2).fill('This question was already answered. The saved answer is shown.'));
     assert.deepEqual(p.shown.pop(), ['note', { block: 'nearest' }]);
-    has(p.text(), 'Staff said that a backup or other work on the database was planned around that time.', 'Next step: Press Ctrl + Shift + Esc');
+    has(p.text(), 'Staff said that MySQL (mysqld) used the disk most when they looked.', 'Next step: Ask IT whether a backup');
     assert.deepEqual(p.stores()[0], JSON.parse(JSON.stringify((await w.load()).guide)));
     // the next press takes the sentence away. The saved steps cannot be read: nothing changes on the page
     w.how.get = ['fail'];
     const shown = p.acts();
     await p.go('guide-recheck');
-    assert.deepEqual([note(), p.acts(), p.gets(), count(p.body(), 'role="status"')], ['The saved steps could not be read, so nothing was done and nothing was saved. Try again.', shown, 0, 1]);
+    assert.deepEqual([note(), p.acts(), p.gets(), count(p.body(), 'role="status"')], ['The saved steps could not be read, so nothing was done and nothing was saved. Try again.', shown, 0, 0]);
     // a press of another admin is still out: the page looks again by itself until that press has ended, but not in the middle of a press of its own
     w.how.check = [8000];
     const other = w.press('recheck');
@@ -340,7 +380,7 @@ test('a press that the server refused says why, and the page shows the state tha
     // it was marked as a false alarm meanwhile: the guide goes, the sentence stays, and the list of the playbook is back
     await w.store.update(w.id, { verdict: 'false-alarm', status: 'resolved' });
     await p.go('guide-recheck');
-    has(p.body(), LIST, '</div><p class="mt-walk-note" role="status">This incident has no step by step help, because it was marked as a false alarm.</p></section>');
+    has(p.body(), LIST, '</div><p class="mt-walk-note">This incident has no step by step help, because it was marked as a false alarm.</p></section>');
     hasNot(p.body(), BOX);
     assert.deepEqual(p.stores(), [null, null]);
 });
@@ -362,8 +402,8 @@ test('an answer without a code: a refusal before the press is a notification, an
     for (const [i, how] of ['fail', [502, undefined], [200, { success: true, saved: 'yes' }]].entries()) {
         p.next.POST.push(how);
         await p.go('guide-recheck');
-        has(p.body(), `Check the database again</button></div><p class="mt-walk-note" role="status">${NO_ANSWER}</p>`);
-        assert.deepEqual([p.gets(), p.acts(), p.notes], [i + 1, BACKUP, []]);
+        has(p.body(), `Check the database again</button></div><p class="mt-walk-note">${NO_ANSWER}</p>`);
+        assert.deepEqual([p.gets(), p.acts(), p.notes, p.said()], [i + 1, DISK, [], NO_ANSWER]);
     }
     // no answer at all: the press ends after 30 seconds, and what comes later is not used
     let land = null;
@@ -376,7 +416,7 @@ test('an answer without a code: a refusal before the press is a notification, an
     assert.equal(p.posts().pop().signal.aborted, false);
     await p.pass(1);
     has(p.body(), NO_ANSWER);
-    assert.deepEqual([p.posts().pop().signal.aborted, p.gets(), p.acts(), p.timers.length], [true, 4, BACKUP, 0]);
+    assert.deepEqual([p.posts().pop().signal.aborted, p.gets(), p.acts(), p.timers.length], [true, 4, DISK, 0]);
     await p.pass(600);
     p.click('guide-recheck');
     await p.pass(30000);
@@ -394,16 +434,16 @@ test('a load of the incident that was asked before the answer of a press and arr
     await p.pass(0);
     await p.press('guide-checks');
     await p.release();
-    assert.deepEqual([p.stores()[0].summary.steps.length, p.stores()[0].stepsLeft, p.acts()], [1, 39, BACKUP]);
-    has(p.text(), 'Nothing recorded Archive:');
+    assert.deepEqual([p.stores()[0].summary.steps.length, p.stores()[0].stepsLeft, p.acts()], [1, 39, DISK]);
+    has(p.text(), 'Nothing recorded: Archive');
     // nor in part 7 of the incident file, which is drawn from the same guide
     const older = { opening: OPENED, stepsLeft: 40, v: 1, refused: 'error' };
     has(words(p.run(`maintenanceGuide.file(id, { guide: ${JSON.stringify(older)} })`)), 'Started the checks', 'The cause was not confirmed.');
     // a load that was asked after it is taken as it is
-    await w.press('answer', { key: 'backup', answer: 'no' });
+    await w.press('answer', { key: 'disk', answer: 'nothing' });
     p.run('loadIncidentDetail(id)');
     await p.pass(0);
-    assert.deepEqual([p.stores()[0].summary.steps.length, p.acts().includes('guide-answer-disk-mysql')], [2, true]);
+    assert.deepEqual([p.stores()[0].summary.steps.length, p.acts()], [2, BACKUP]);
     // a guide of the opening before is older too
     p.next.GET.push('late');
     p.run('loadIncidentDetail(id)');
@@ -422,18 +462,18 @@ test('the reader keeps the place: the pressed button holds the focus while it is
     assert.deepEqual([p.doc.activeElement.dataset.act, p.shown, p.moved, p.ctx.window.scrollY], ['guide-checks', [], [[0, 0]], 0]);
     await p.rest();
     p.drift = 0;
-    // the paint of the answer does not: it brings the lowest row of buttons that came with the answer into view by the shortest way
-    assert.deepEqual([p.focused, p.shown, p.doc.activeElement.home.id, p.ctx.window.scrollY > 0], [[{ preventScroll: true }], [[1, { block: 'nearest' }]], 'mt-f-body', true]);
+    // the paint of the answer does not: it brings the buttons of the next step into view by the shortest way
+    assert.deepEqual([p.focused, p.shown, p.doc.activeElement.home.id, p.ctx.window.scrollY > 0], [[{ preventScroll: true }], [[0, { block: 'nearest' }]], 'mt-f-body', true]);
     // a button that is still there after the answer keeps the focus itself
     await p.go('guide-recheck');
     assert.deepEqual([p.doc.activeElement.dataset.act, p.focused.length, p.shown.length], ['guide-recheck', 1, 2]);
     // a reader who went elsewhere while the press was out is left there
     await p.pass(600);
     p.next.POST.push('late');
-    p.click('guide-answer-backup-no');
+    p.click('guide-answer-disk-nothing');
     p.doc.activeElement = p.doc.body;
     await p.release();
-    assert.deepEqual([p.doc.activeElement === p.doc.body, p.focused.length, p.shown.length, p.moved.length, p.acts().includes('guide-answer-disk-mysql')], [true, 1, 2, 1, true]);
+    assert.deepEqual([p.doc.activeElement === p.doc.body, p.focused.length, p.shown.length, p.moved.length, p.acts()], [true, 1, 2, 1, BACKUP]);
     // a number that is no date is written as a time that is not recorded
     p.ctx.card.guide = { ...p.ctx.card.guide, readingAt: 1e20 };
     p.paint();
