@@ -1016,7 +1016,7 @@ async function miPolicyDo(kind, id) {
         if (kind === 'undo') {
             mi.policy.change = null;
             mi.policy.undone = { at: data.change.at, who: data.change.who };
-            showNotification('Operating Hours are back as they were before the change.', 'success');
+            showNotification('Operating Hours are back as they were before the change.' + (data.note ? ' ' + data.note : ''), data.note ? 'warning' : 'success');
         } else {
             mi.policy.change = { ...mi.policy.change, kept: data.kept };
         }

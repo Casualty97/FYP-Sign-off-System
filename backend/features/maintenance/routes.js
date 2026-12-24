@@ -224,7 +224,7 @@ router.post('/policy-change/:id/undo', auth.requireAdmin, (req, res) => {
     console.log(`↩️ Operating Hours change ${changeId(req)} undone by ${who}`);
     // the visitor path is checked again, so the page shows the open kiosk straight away
     if (runner.isStarted()) runner.runNow({ trigger: 'undo', by: who }).catch(() => {});
-    res.json({ success: true, change: result.change });
+    res.json({ success: true, change: result.change, note: result.note });
 });
 
 // POST /api/admin/maintenance/policy-change/:id/keep  the close was meant: nothing changes, the page stops asking

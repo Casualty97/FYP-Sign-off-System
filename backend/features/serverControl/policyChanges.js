@@ -101,9 +101,14 @@ function lastUndo({ now = new Date(), file = FILE } = {}) {
     return { at: change.at, who: change.who };
 }
 
-// Undo: the list before the save goes back, only while this save is still the newest and nothing changed since
+// Undo and Keep while another program holds the list of changes: it is still kept, so staff can try again
+const HELD = { status: 503, error: 'The list of Operating Hours changes cannot be opened just now. Try again in a moment.' };
+
+// Undo: the list before the save goes back, only while this save is still the newest and nothing changed since. note: the
+// policies are back, but the list of changes does not say so
 function undo(id, who, { file = FILE, at = Date.now() } = {}) {
-    const list = readAll(file);
+    let list;
+    try { list = load(file) || []; } catch { return HELD; }
     const change = list.find((c) => c.id === id);
     if (!change) return { status: 404, error: 'That Operating Hours change is no longer kept.' };
     if (change.undoneBy) return { status: 409, error: 'That change was already undone.' };
@@ -116,19 +121,27 @@ function undo(id, who, { file = FILE, at = Date.now() } = {}) {
         return { status: error.status || 500, error: error.forStaff || 'The policies could not be saved.' };
     }
     openState.reset();
-    const entry = record({ who, before: change.after, after: change.before, at, undoOf: change.id, file });
-    return { status: 200, change: entry };
+    try {
+        return { status: 200, change: record({ who, before: change.after, after: change.before, at, undoOf: change.id, file }) };
+    } catch (error) {
+        console.error('⚠️ Could not record the Undo of an Operating Hours change:', error.message);
+        return { status: 200, change: { at: new Date(at).toISOString(), who }, note: 'The list of changes could not be updated, so this Undo is not in it.' };
+    }
 }
 
 // Keep: the close was meant. Nothing changes, the page stops asking.
 function keep(id, who, { file = FILE, at = Date.now() } = {}) {
-    const list = readAll(file);
+    let list;
+    try { list = load(file) || []; } catch { return HELD; }
     const change = list.find((c) => c.id === id);
     if (!change) return { status: 404, error: 'That Operating Hours change is no longer kept.' };
     if (change.undoneBy) return { status: 409, error: 'That change was already undone.' };
     if (list[list.length - 1] !== change) return { status: 409, error: 'A newer Operating Hours change exists.' };
     if (!change.kept) change.kept = { by: String(who || 'unknown'), at: new Date(at).toISOString() };
-    writeAll(list, file);
+    try { writeAll(list, file); } catch (error) {
+        console.error('⚠️ Could not save the Keep of an Operating Hours change:', error.message);
+        return { status: 500, error: 'The list of Operating Hours changes could not be saved. Try again in a moment.' };
+    }
     return { status: 200, kept: change.kept };
 }
 

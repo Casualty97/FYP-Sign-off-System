@@ -322,6 +322,66 @@ test('an Undo never writes over policies that are not known, and a damaged list 
     assert.deepEqual(data(CHANGES).changes.map((c) => c && c.who), ['tester'], 'an entry that cannot be used');
 });
 
+test('Undo and Keep say what happened while the list of changes cannot be opened or saved', async (t) => {
+    const maintenance = require('../../backend/features/maintenance/routes');
+    const post = (url) => new Promise((resolve, reject) => {
+        const res = { statusCode: 200, status(code) { res.statusCode = code; return res; }, json: (body) => resolve({ status: res.statusCode, body: copy(body) }) };
+        maintenance.handle({ method: 'POST', url, originalUrl: url, body: {}, query: {}, headers: {}, ip: '127.0.0.1', connection: {}, get() { return undefined; }, session }, res, (error) => reject(error || new Error('no route')));
+    });
+    // what the Maintenance page says after a press of its button
+    const toasts = [];
+    const js = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceIncidents.js'), 'utf8').replace(/\r\n/g, '\n');
+    const page = vm.createContext({
+        mi: { policy: { change: { id: 1 }, doing: null } }, mtPaint() {}, mtCheckNow() {}, miPolicyLoad() {}, showNotification: (words, kind) => toasts.push([words, kind]),
+        incidentsFetch: async (url) => {
+            const { status, body } = await post(url.replace('/api/admin/maintenance', ''));
+            if (status !== 200) throw Object.assign(new Error(body.error), { status });
+            return body;
+        }
+    });
+    vm.runInContext(/^async function miPolicyDo[\s\S]*?\n\}$/m.exec(js)[0], page);
+    // the file can be read, and Windows does not let anybody replace it
+    const lock = () => {
+        const real = fs.renameSync;
+        const locked = t.mock.method(fs, 'renameSync', (from, to) => {
+            if (String(to) === at(CHANGES)) throw Object.assign(new Error('EPERM: made up'), { code: 'EPERM', syscall: 'rename' });
+            return real(from, to);
+        });
+        return () => locked.mock.restore();
+    };
+    const added = async () => { scene(); page.mi.policy = { change: { id: 1 }, doing: null }; await send('POST', '/server-schedules', NEW); };
+
+    await added();
+    const onRecord = text(CHANGES);
+    let letGo = hold(t, CHANGES);
+    for (const kind of ['undo', 'keep']) {
+        const { status, body } = await post(`/policy-change/1/${kind}`);
+        assert.deepEqual([status, body.error, names().length], [503, 'The list of Operating Hours changes cannot be opened just now. Try again in a moment.', 3], kind);
+    }
+    await page.miPolicyDo('undo', 1);
+    assert.deepEqual(toasts.pop(), ['The list of Operating Hours changes cannot be opened just now. Try again in a moment.', 'error']);
+    letGo();
+    assert.equal(text(CHANGES), onRecord);
+    letGo = lock();
+    const kept = await post('/policy-change/1/keep');
+    letGo();
+    assert.deepEqual([kept.status, kept.body.error, text(CHANGES)], [500, 'The list of Operating Hours changes could not be saved. Try again in a moment.', onRecord]);
+
+    letGo = lock();
+    await page.miPolicyDo('undo', 1);
+    letGo();
+    assert.deepEqual([names().sort(), text(CHANGES)], [['Day', 'Lunch'], onRecord]);
+    assert.deepEqual(toasts.pop(), ['Operating Hours are back as they were before the change. The list of changes could not be updated, so this Undo is not in it.', 'warning']);
+    assert.deepEqual([page.mi.policy.change, page.mi.policy.undone.who, Date.now() - Date.parse(page.mi.policy.undone.at) < 60000], [null, 'tester', true]);
+
+    await added();
+    await page.miPolicyDo('undo', 1);
+    assert.deepEqual(toasts.pop(), ['Operating Hours are back as they were before the change.', 'success']);
+    assert.deepEqual([names().sort(), data(CHANGES).changes[1].undoOf, page.mi.policy.undone.at], [['Day', 'Lunch'], 1, data(CHANGES).changes[1].at]);
+    fs.rmSync(at(CHANGES));
+    assert.equal((await post('/policy-change/1/undo')).body.error, 'That Operating Hours change is no longer kept.');
+});
+
 test('a running server keeps the mode and the Close kiosk mark', async (t) => {
     for (const [kind, broken] of [...Object.entries(BROKEN), ['a mark that is a word', '{"mode": "manual", "kioskClosed": "false"}']]) {
         scene();
