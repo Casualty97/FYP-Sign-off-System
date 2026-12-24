@@ -107,15 +107,15 @@ function wrongSwitches(data, builtIn, before = '') {
     });
 }
 
-// Takes the values that cannot be used out of data and puts the ones read last in their place, when there are any
+// Puts the values read last, or else the built in ones, in the place of the values that cannot be used
 function mend(entry, data) {
     const places = entry.wrongIn ? entry.wrongIn(data) : [];
     if (!places.length) return null;
     const last = entry.kept ? parseJson(entry.kept) : {};
     for (const place of places) putAt(data, place, valueAt(last, place));
-    const still = entry.wrongIn(data);
-    for (const place of still) putAt(data, place, undefined);
-    return { places, fromLast: !still.length && places.every((place) => valueAt(data, place) !== undefined) };
+    const still = [...entry.wrongIn(data), ...places.filter((place) => valueAt(data, place) === undefined)];
+    for (const place of still) putAt(data, place, structuredClone(valueAt(entry.builtIn, place)));
+    return { places, fromLast: !still.length };
 }
 
 // The settings just read from the file become the ones to go on with. When something else was given out in the meantime,
@@ -327,7 +327,7 @@ function lately(entry, now) {
 // a page: problem is trouble(), and held says that the file cannot be opened, so it can be fine again at any moment.
 // lastGood() is read(), but while the file cannot be used it gives the settings this server read last, when there are any.
 // wrongIn(data) gives the places of the values that cannot be used, such as ['feedback.enabled'].
-function open(name, wrongIn = null) {
+function open(name, wrongIn = null, builtIn = {}) {
     let file = opened.get(name);
     if (!file) {
         const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, stale: false, wrong: null };
@@ -339,7 +339,7 @@ function open(name, wrongIn = null) {
     }
     // read at once, so a file that breaks before its first use still has settings to go on with
     if (wrongIn) {
-        file.entry.wrongIn = wrongIn;
+        Object.assign(file.entry, { wrongIn, builtIn });
         look(file.entry);
     }
     return file;

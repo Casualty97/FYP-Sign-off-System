@@ -224,7 +224,7 @@ const DEFAULT_CONFIG = {
 // <Jun Kai start>
 // A switch saved as anything else than true or false, such as the word "false", is told to staff and never guessed
 const settingsFile = openSettings('parametersConfig.json', (saved) => [...new Set([DEFAULT_CONFIG, require('../../config/defaults/parametersConfig.json')]
-  .flatMap((builtIn) => wrongSwitches(saved, builtIn)))]);
+  .flatMap((builtIn) => wrongSwitches(saved, builtIn)))], DEFAULT_CONFIG);
 
 // The centre was renamed from RP ESG Centre to RP Xperience Centre (18 Nov 2026). The texts below are saved on each
 // PC, so an installed PC would keep the old name. A saved text that is still exactly the old default becomes the new
