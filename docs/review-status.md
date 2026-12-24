@@ -135,7 +135,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | no touch-reachable language switcher | feedback.html 147 | |
 | open | kiosk page | with pledge disabled, Back from the photo choice reaches the disabled pledge page | old 5783 | |
 | open | kiosk page | Lost and Found openers are inside HTML comments | feedback.html 155, 944 | |
-| open | kiosk page | overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are saved by the admin but read by nothing (the Upload limits card says so) | parameters.js | |
+| open | kiosk page | overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are in the settings file but read by nothing (the Upload limits card of Kiosk Settings is gone) | parameters.js | |
 | fixed | feedback routes | submit-feedback answered "success" before anything was saved; DB failures were only logged | old 718 | 586b308 |
 | open | feedback routes | the "Photo Thank You Email" toggle cannot stop the email; photo attached unconditionally | old 706, 743 | |
 | fixed | feedback routes | device and theme went unsanitised into filenames (path traversal); a userName that is not text was a 500 | old 474, 556 | 18a6f41, 87b5907 |

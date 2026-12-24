@@ -98,7 +98,7 @@ Who gets the visitor passport of an email (backend/features/feedback/recentSignO
 - With pledge disabled, Back from the photo-choice page returns to the disabled pledge page (old 5783).
 - Lost and Found is unreachable: both openers are inside HTML comments (html 155, 944).
 - MediaPipe and face-api load from CDNs: keep local copies for the day the centre has no internet.
-- overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are saved by the admin page (admin/js/parameters.js) but read by nothing. The Upload limits card of Kiosk Settings says so. What counts: validationRules.maxPhotoFileSizeMb and allowedPhotoFormats for a photo, and the fixed limit of the overlay upload (PNG or GIF, 10 MB, backend/features/admin/routes.js).
+- overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are in the settings file but read by nothing. Kiosk Settings has no fields for the size and type limits among them any more (the Upload limits card is gone); a save sends them back unchanged. What counts: validationRules.maxPhotoFileSizeMb and allowedPhotoFormats for a photo, and the fixed limit of the overlay upload (PNG or GIF, 10 MB, backend/features/admin/routes.js).
 - Fixed: submit-feedback answered "success" before anything was saved. It now answers after the save, and a failed save gives an error.
 - The "Photo Thank You Email" toggle cannot stop the email (OR with badgeEmailEnabled, 706); the photo is attached unconditionally (743).
 - Fixed: device and theme went unsanitised into saved filenames, and a userName that is not text gave status 500.

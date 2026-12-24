@@ -3658,41 +3658,6 @@
                                 </div>
                             </section>
 
-                            <!-- Behind the scenes: size and type limits that are saved with the settings but used by nothing -->
-                            <section class="ui-card pa-group" id="pa-group-limits" data-pa-group="limits" data-pa-name="Upload limits" hidden>
-                                <div class="ui-card-header"><div><h3>Behind the scenes: Upload limits</h3><p>These values are only saved. Nothing in the kiosk uses them, so changing them has no effect. The limits for the photo a visitor uploads are in the Photo step. An overlay must be a PNG or GIF of at most 10 MB.</p></div></div>
-                                <div class="ui-card-body">
-                                    <div class="ui-form-grid pa-form">
-                                        <div class="ui-field">
-                                            <label class="ui-label" for="param-maxPhotoFileSize">Max photo file size (MB)</label>
-                                            <input type="number" id="param-maxPhotoFileSize" class="ui-input" min="1" max="100" step="1" placeholder="5">
-                                            <span class="ui-help">Not used. The limit that counts is in the Photo step</span>
-                                        </div>
-                                        <div class="ui-field">
-                                            <span class="ui-label" id="pa-photo-format-label">Supported photo formats</span>
-                                            <div class="pa-choice" role="group" aria-labelledby="pa-photo-format-label">
-                                                <label class="ui-check"><input type="checkbox" name="photo-format" value="jpeg" checked>JPEG</label>
-                                                <label class="ui-check"><input type="checkbox" name="photo-format" value="png" checked>PNG</label>
-                                                <label class="ui-check"><input type="checkbox" name="photo-format" value="webp">WebP</label>
-                                            </div>
-                                        </div>
-                                        <div class="ui-field">
-                                            <span class="ui-label" id="pa-overlay-upload-label">Overlay upload</span>
-                                            <div class="pa-choice" role="radiogroup" aria-labelledby="pa-overlay-upload-label">
-                                                <label class="ui-check"><input type="radio" name="overlay-upload" value="true" onchange="updateOverlayUploadOption()">Enabled</label>
-                                                <label class="ui-check"><input type="radio" name="overlay-upload" value="false" onchange="updateOverlayUploadOption()">Disabled</label>
-                                            </div>
-                                            <span class="ui-help">Not used. Overlays can be uploaded with either choice</span>
-                                        </div>
-                                        <div class="ui-field">
-                                            <label class="ui-label" for="param-maxOverlayFileSize">Max overlay file size (MB)</label>
-                                            <input type="number" id="param-maxOverlayFileSize" class="ui-input" min="1" max="100" step="1" placeholder="10">
-                                            <span class="ui-help">Not used. The limit is always 10 MB</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </section>
-
                             <!-- Behind the scenes: Smart campaign mode (was part of the Consent & Pledge Text tab) -->
                             <section class="ui-card pa-group" id="pa-group-campaign" data-pa-group="campaign" data-pa-name="Smart campaign mode" hidden>
                                 <div class="ui-card-header"><div><h3>Behind the scenes: Smart campaign mode</h3><p>When it is on, the kiosk uses the campaign pledge examples, tree subtitle, pulse goal and campaign alerts on the dashboard.</p></div></div>
@@ -3886,7 +3851,6 @@
                         <div class="ui-card-header"><div><h3 id="pa-behind-title">Behind the scenes</h3><p>Settings that are not about one screen.</p></div></div>
                         <div class="ui-card-body pa-behind-list">
                             <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="look" aria-controls="pa-group-look" onclick="showParameterStep('look', true)"><span data-fb-icon="droplet"></span>Backgrounds &amp; look<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
-                            <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="limits" aria-controls="pa-group-limits" onclick="showParameterStep('limits', true)"><span data-fb-icon="file"></span>Upload limits<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
                             <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="campaign" aria-controls="pa-group-campaign" onclick="showParameterStep('campaign', true)"><span data-fb-icon="star"></span>Smart campaign mode<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
                             <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="archive" aria-controls="pa-group-archive" onclick="showParameterStep('archive', true)"><span data-fb-icon="archive"></span>Auto archive<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
                         </div>
