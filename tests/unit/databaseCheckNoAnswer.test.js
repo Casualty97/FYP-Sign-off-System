@@ -1,7 +1,9 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for what the database check of System Health says when MySQL gives no answer in time
 // (backend/features/health/checks.js, checkDatabase): that is not the same as a database that cannot be reached, so the
-// card and the incident say what was measured. PowerShell and the database are faked before the file loads.
+// card and the incident say what was measured. A check that only waited for a free connection or a lock, while the
+// database answers a question on a connection of its own, is a warning. PowerShell and the database are faked before
+// the file loads.
 // Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -11,7 +13,10 @@ require('node:child_process').execFile = (file, args, options, done) => { setImm
 // checks.js loads db.js, which connects at once; a stand-in keeps this test away from every database
 const dbPath = require.resolve('../../backend/core/db');
 let dbAnswer = (cb) => cb(new Error('connect ECONNREFUSED'));
-require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { get: (sql, params, cb) => dbAnswer(cb) } };
+// what the read guard finds when it asks its question now (db.answers): false is no answer
+let dbQuestion = async () => false;
+const standIn = { get: (sql, params, cb) => dbAnswer(cb), answers: () => dbQuestion() };
+require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: standIn };
 const checks = require('../../backend/features/health/checks');
 const detectors = require('../../backend/features/aiops/detectors');
 
@@ -49,6 +54,53 @@ test('a connection that failed stays "Not reachable" and carries no mark (the co
     // only the limit of this check itself counts as its 5 seconds: another error with the word in it does not
     dbAnswer = (cb) => cb(Object.assign(new Error('Lock wait timed out'), { timedOut: 'yes' }));
     assert.equal((await checks.checkDatabase()).summary, 'Not reachable');
+});
+
+const HELD_SUMMARY = 'Answers, but the connections of the app are busy or wait for a lock';
+
+test('a check that waited its 5 seconds while the database answers the question is a warning, and two of them open no incident', async (t) => {
+    dbAnswer = () => {};
+    dbQuestion = async () => true;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const runs = [];
+    for (const minute of [0, 5]) {
+        const asked = checks.checkDatabase();
+        t.mock.timers.tick(5000);
+        runs.push({ at: new Date(START + minute * MINUTE).toISOString(), results: [await asked] });
+    }
+    t.mock.timers.reset();
+    dbQuestion = async () => false;
+    const [result] = runs[0].results;
+    assert.deepEqual([result.status, result.summary, result.latencyMs, result.detail.held], ['warn', HELD_SUMMARY, null, true]);
+    assert.equal('noAnswer' in result.detail, false, 'it is not marked as a check with no answer');
+    assert.deepEqual(detectors.detectServices({ runs, now: START + 6 * MINUTE, sensitivity: 3, quiet: false, everySeconds: 300 }), []);
+});
+
+test('a statement the read guard did not send after one that waits: a warning when the question is answered, "No answer" when it is not', async () => {
+    const held = () => Object.assign(new Error('The database answers, but a statement of the monitoring has waited'), { held: true });
+    dbAnswer = (cb) => cb(held());
+    dbQuestion = async () => true;
+    const warn = await checks.checkDatabase();
+    assert.deepEqual([warn.status, warn.summary, warn.detail.held], ['warn', HELD_SUMMARY, true]);
+    // the database stopped answering since: the card says so, and does not repeat that it answers
+    dbQuestion = async () => false;
+    const silent = await checks.checkDatabase();
+    assert.deepEqual([silent.status, silent.summary, silent.detail.noAnswer, 'held' in silent.detail], ['down', 'No answer', true, false]);
+    // a question that fails, and a database module without the question, prove no answer either
+    dbQuestion = async () => { throw new Error('the question failed'); };
+    assert.deepEqual([(await checks.checkDatabase()).status, (await checks.checkDatabase()).summary], ['down', 'No answer']);
+    delete standIn.answers;
+    try {
+        dbQuestion = async () => true;
+        assert.equal((await checks.checkDatabase()).status, 'down');
+    } finally { standIn.answers = () => dbQuestion(); dbQuestion = async () => false; }
+    // only the two kinds of waiting ask the question: a refused connection stays "Not reachable" whatever it would say
+    dbAnswer = (cb) => cb(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    dbQuestion = async () => true;
+    assert.deepEqual([(await checks.checkDatabase()).status, (await checks.checkDatabase()).summary], ['down', 'Not reachable']);
+    dbAnswer = (cb) => cb(Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' }));
+    assert.deepEqual([(await checks.checkDatabase()).status, (await checks.checkDatabase()).summary], ['down', 'No answer']);
+    dbQuestion = async () => false;
 });
 
 test('two rounds with no answer in time open "Database not answering", with the words of the check itself', async (t) => {

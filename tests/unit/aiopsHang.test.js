@@ -469,6 +469,370 @@ test('a shorter check interval set just before the database answers again keeps 
     } finally { s.cleanup(); }
 });
 
+// The two reasons a check ends without its work: the database is silent (an outage), or it answers and a statement of
+// the monitoring is held (no outage). The next tests give it locks, a pool with no free connection and slow statements.
+const tenQuietMinutes = async (s) => { for (let i = 0; i < 10; i++) { await s.advance(MINUTE - 1000); await s.check(); } };
+
+test('a table locked for 90 seconds, or a pool with no free connection, is no outage: no email, no incident, and the status says why', async () => {
+    const cases = [
+        ['a lock on hardware_samples', (s) => { s.w.lock = /hardware_samples/; }, (s) => { s.w.lock = null; }],
+        ['no free connection', (s) => { s.w.db = 'busy'; }, () => {}]
+    ];
+    for (const [what, begin, end] of cases) {
+        const s = setup();
+        try {
+            await tenQuietMinutes(s);
+            begin(s);
+            await s.advance(MINUTE - 1000);
+            const first = s.runner.runNow().then((result) => result, (error) => error);
+            await s.advance(19999);
+            assert.equal(s.runner.getStatus().lastError, null, `${what}: still waited for one millisecond before the 20 seconds`);
+            await s.advance(1);
+            const error = await first;
+            assert.deepEqual([error.message, error.held, error.code], [HELD, true, undefined], what);
+            assert.equal(s.runner.getStatus().lastError, HELD, what);
+            // a minute after the first check began: its statements are still out, and the database answers the question
+            const sent = s.w.sent, sweeps = s.w.sweeps;
+            await s.advance(MINUTE - 20000 - 1000);
+            assert.equal((await s.check()).message, HELD, what);
+            assert.equal(s.w.sent, sent, `${what}: the second check sent nothing after the statements that wait`);
+            assert.deepEqual(s.outage(), { current: null, finished: [] }, `${what}: no failed check was counted`);
+            assert.deepEqual([s.w.downMails.length, s.w.sweeps - sweeps], [0, 0], `${what}: no fault email, and no email job behind the lock`);
+            // 90 seconds after it began the wait is over: the statements get their answers, and the checks go on
+            await s.advance(30000 - 1000);
+            end(s);
+            await s.wake();
+            await s.advance(30000);
+            assert.equal((await s.check()).skipped, null, what);
+            assert.equal(s.runner.getStatus().lastError, null, what);
+            assert.deepEqual(await s.memory.list({ status: 'all' }), [], `${what}: no incident`);
+            assert.deepEqual([s.w.downMails.length, s.w.backMails.length], [0, 0], what);
+            assert.equal(await s.late(), null, what);
+        } finally { s.cleanup(); }
+    }
+});
+
+test('statements that take 25 seconds for 7 minutes, while the question is answered at once, are no outage', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        s.w.slowMs = 25000;
+        for (let i = 0; i < 7; i++) {
+            await s.advance(MINUTE - (i ? 20000 : 1000));
+            const failed = await s.check(20000);
+            assert.deepEqual([failed.message, failed.held], [HELD, true], `check ${i + 1}`);
+        }
+        assert.deepEqual(s.outage(), { current: null, finished: [] });
+        assert.equal(s.w.downMails.length, 0);
+        s.w.slowMs = 0;
+        await s.advance(MINUTE - 20000);
+        assert.equal((await s.check()).skipped, null);
+        assert.deepEqual(await s.memory.list({ status: 'all' }), []);
+        assert.equal(s.w.backMails.length, 0);
+    } finally { s.cleanup(); }
+});
+
+test('a lock, and then the database stops answering: the outage is counted from the first check whose question got no answer', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        s.w.lock = /hardware_samples/;
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check(20000)).message, HELD);
+        for (let i = 0; i < 2; i++) { await s.advance(MINUTE - 1000); assert.equal((await s.check()).message, HELD); }
+        assert.deepEqual(s.outage(), { current: null, finished: [] }, 'three minutes of a lock counted nothing');
+        // MySQL freezes: the reads are still out, and now the question gets no answer either
+        s.w.db = 'hang';
+        await s.advance(MINUTE - 1000);
+        const silentAt = s.now();
+        const silent = await s.check(3000);
+        assert.deepEqual([silent.message, silent.code, silent.held], ['The database has not yet answered a statement of an earlier check', 'ETIMEDOUT', undefined]);
+        assert.deepEqual([s.outage().current.since, s.outage().current.failures, s.outage().current.timedOut], [silentAt, 1, 1]);
+        await s.advance(MINUTE - 3000);
+        assert.equal((await s.check()).code, 'ETIMEDOUT');
+        assert.deepEqual(s.w.downMails.map((mail) => mail.since), [silentAt], 'the fault email is asked for after the second check with no answer');
+        for (let i = 0; i < 3; i++) { await s.advance(MINUTE - 1000); assert.equal((await s.check()).code, 'ETIMEDOUT'); }
+        // MySQL goes on and the lock is gone
+        s.w.lock = null;
+        await s.wake();
+        await s.advance(MINUTE - 1000);
+        const backAt = s.now();
+        assert.equal((await s.check()).skipped, null);
+        const rows = await s.memory.list({ status: 'all' });
+        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 5 minutes']);
+        assert.deepEqual([Date.parse(rows[0].opened_at), Date.parse(rows[0].resolved_at), rows[0].evidence.runs], [silentAt, backAt, 5], 'the three checks of the lock are no part of it');
+    } finally { s.cleanup(); }
+});
+
+test('the database answers again while a write of the monitoring is still out: the outage ends at that check, and is written when the write is back', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        const down = (at) => ({ at: new Date(at).toISOString(), results: [{ key: 'kiosk', status: 'down', latencyMs: 3, summary: 'Not reachable', detail: {} }] });
+        s.w.healthRuns = [down(s.now() - 6 * MINUTE), down(s.now() - MINUTE)];
+        // the INSERT of the kiosk incident is held, then MySQL freezes for three checks
+        s.w.db = 'stuck';
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check(20000)).message, HELD);
+        s.w.db = 'hang';
+        await s.advance(MINUTE - 1000);
+        const silentAt = s.now();
+        assert.equal((await s.check(3000)).code, 'ETIMEDOUT');
+        for (let i = 0; i < 2; i++) { await s.advance(MINUTE - 1000); assert.equal((await s.check()).code, 'ETIMEDOUT'); }
+        const asked = s.w.downMails.length;
+        assert.deepEqual([s.outage().current.failures, asked], [3, 2], 'the fault email was asked for at the second and the third check');
+        // MySQL answers again, but the INSERT of the incident still waits (writes are stuck)
+        s.w.db = 'stuck';
+        const question = s.w.held.find((job) => job.text === 'SELECT 1');
+        s.w.held = s.w.held.filter((job) => job !== question);
+        question.done(null, []);
+        await s.advance(MINUTE - 1000);
+        const answeredAt = s.now();
+        assert.equal((await s.check()).message, HELD);
+        assert.equal(s.outage().current, null, 'the outage is over: the database answered');
+        assert.deepEqual(s.outage().finished.map((outage) => [outage.since, outage.until, outage.endKnown, outage.failures]), [[silentAt, answeredAt, true, 3]]);
+        for (let i = 0; i < 3; i++) { await s.advance(MINUTE - 1000); assert.equal((await s.check()).message, HELD); }
+        assert.deepEqual([s.outage().finished.length, s.w.downMails.length, s.w.backMails.length], [1, asked, 0], 'held checks add nothing to it, and it waits to be saved');
+        await s.wake();
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).skipped, null);
+        const rows = await s.memory.list({ status: 'all' });
+        const outage = rows.find((row) => row.fingerprint === 'services:down:database');
+        assert.deepEqual(rows.map((row) => row.fingerprint).sort(), ['services:down:database', 'services:down:kiosk']);
+        assert.deepEqual([outage.title, Date.parse(outage.opened_at), Date.parse(outage.resolved_at)], ['Database not answering for 3 minutes', silentAt, answeredAt]);
+        assert.deepEqual(s.w.backMails.map((mail) => [mail.since, mail.until]), [[silentAt, answeredAt]]);
+    } finally { s.cleanup(); }
+});
+
+test('one failed check with no answer, then a held one: too few to count, so it is dropped and no email follows', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        s.w.db = 'hang';
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check(8000)).message, 'The database did not answer within 8 seconds');
+        assert.equal(s.outage().current.failures, 1);
+        // the question is answered, the statements of the first check are not
+        s.w.db = 'busy';
+        const question = s.w.held.find((job) => job.text === 'SELECT 1');
+        s.w.held = s.w.held.filter((job) => job !== question);
+        question.done(null, []);
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).message, HELD);
+        assert.deepEqual(s.outage(), { current: null, finished: [] });
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).message, HELD);
+        assert.equal(s.w.downMails.length, 0, 'a silent check and a held check are never added up');
+    } finally { s.cleanup(); }
+});
+
+test('a lock of 16 minutes: the reads of the first check stay counted, so no later check sends more reads after them', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        s.w.lock = /hardware_samples/;
+        await s.advance(MINUTE - 1000);
+        assert.ok((await s.check(20000)) instanceof Error);
+        const waiting = s.w.held.length;
+        assert.equal(waiting, 6, 'the six reads of hardware_samples');
+        for (let i = 0; i < 16; i++) { await s.advance(MINUTE - 1000); assert.ok((await s.check()) instanceof Error); }
+        assert.equal(s.w.held.length, waiting, 'after 16 minutes the same six reads wait, each on its connection, and not six more');
+        assert.equal((await s.late()).message, HELD);
+        s.w.lock = null;
+        await s.wake();
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).skipped, null);
+        assert.deepEqual(await s.memory.list({ status: 'all' }), []);
+    } finally { s.cleanup(); }
+});
+
+test('an outage that is over is kept while its incident cannot be saved because a write waits', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        s.w.db = 'refuse';
+        const downAt = [];
+        for (let i = 0; i < 3; i++) { await s.advance(MINUTE - 1000); downAt.push(s.now()); assert.equal((await s.check()).code, 'ECONNREFUSED'); }
+        // MySQL is back, but its writes do not end: the first check that reaches it cannot save the outage
+        s.w.db = 'stuck';
+        await s.advance(MINUTE - 1000);
+        const backAt = s.now();
+        assert.equal((await s.check(20000)).message, HELD);
+        assert.deepEqual(s.outage().finished.map((outage) => [outage.since, outage.until, outage.endKnown]), [[downAt[0], backAt, true]], 'the outage is still there to be saved');
+        assert.equal(s.w.backMails.length, 0, 'and no email says it is over before it is saved');
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).message, HELD);
+        await s.wake();
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).skipped, null);
+        const rows = await s.memory.list({ status: 'all' });
+        assert.deepEqual(rows.map((row) => row.title), ['Database down for 3 minutes']);
+        assert.deepEqual((await s.memory.events(rows[0].id)).map((event) => event.type), ['opened', 'resolved'], 'saved once, with its history');
+        assert.deepEqual(s.w.backMails.map((mail) => mail.since), [downAt[0]]);
+        assert.deepEqual(s.outage(), { current: null, finished: [] });
+    } finally { s.cleanup(); }
+});
+
+test('a hang, then MySQL is stopped and refuses the connection: the later checks carry the refusal, and the incident tells the two apart', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        s.w.db = 'hang';
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check(8000)).message, 'The database did not answer within 8 seconds');
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).code, 'ETIMEDOUT');
+        // MySQL is ended: every statement that waited gets a lost connection, and a new connection is refused
+        s.w.db = 'refuse';
+        for (const job of s.w.held.splice(0)) job.done(lost());
+        const errors = [];
+        for (let i = 0; i < 3; i++) { await s.advance(MINUTE - 1000); errors.push(await s.check()); }
+        assert.deepEqual(errors.map((error) => [error.message, error.code]), Array(3).fill(['connect ECONNREFUSED 127.0.0.1:3306', 'ECONNREFUSED']));
+        assert.equal(new Set(errors).size, 3, 'each check has an error of its own');
+        assert.deepEqual([s.outage().current.failures, s.outage().current.timedOut, s.outage().current.code], [5, 2, 'ECONNREFUSED']);
+        s.w.db = 'ok';
+        await s.advance(MINUTE - 1000);
+        assert.equal((await s.check()).skipped, null);
+        const [row] = await s.memory.list({ status: 'all' });
+        assert.match(row.explanation, /\(5 failed checks\)\. 2 of these checks ended because the database did not answer in time \(the longest wait for an answer was 67 seconds\); in the others the connection to the database failed\./);
+        assert.equal(row.evidence.timedOut, 2);
+    } finally { s.cleanup(); }
+});
+
+test('a refused connection, then a hang: the checks of the hang are time limits again', async () => {
+    const s = setup();
+    try {
+        await tenQuietMinutes(s);
+        s.w.db = 'refuse';
+        for (let i = 0; i < 2; i++) { await s.advance(MINUTE - 1000); assert.equal((await s.check()).code, 'ECONNREFUSED'); }
+        s.w.db = 'hang';
+        await s.advance(MINUTE - 1000);
+        const first = await s.check(8000);
+        assert.deepEqual([first.message, first.code], ['The database did not answer within 8 seconds', 'ETIMEDOUT']);
+        await s.advance(MINUTE - 8000);
+        const second = await s.check();
+        assert.deepEqual([second.message, second.code], ['The database has not yet answered a statement of an earlier check', 'ETIMEDOUT']);
+        assert.deepEqual([s.outage().current.failures, s.outage().current.timedOut], [4, 2]);
+    } finally { s.cleanup(); }
+});
+
+test('a sleep of the PC that begins while a check is in flight is noticed as a wake up', async () => {
+    const s = setup();
+    try {
+        s.runner.start();
+        await s.advance(20 * MINUTE);
+        assert.notEqual((await s.check()).states.spike, 'muted');
+        // a read of the next check takes 5 seconds, and 2 seconds into it the PC sleeps for 8 hours
+        await s.advance(MINUTE - 1000);
+        s.w.slowMs = 5000;
+        const inFlight = s.runner.runNow().then((result) => result, (error) => error);
+        await s.advance(2000);
+        s.sleep(8 * 60 * MINUTE);
+        await s.advance(10000);
+        assert.equal((await inFlight).skipped, null, 'the check that was in flight ended after the wake up');
+        s.w.slowMs = 0;
+        await s.advance(MINUTE - 10000);
+        const woke = await s.check();
+        assert.equal(woke.states.spike, 'muted');
+        assert.match(woke.notes.spike, /^The PC started or woke up 1 min ago/);
+    } finally { s.cleanup(); }
+});
+
+test('a check counts as slept through only when it lasted longer than the pause of a wake up, 5 minutes', async () => {
+    for (const [lastedMs, slept] of [[5 * MINUTE, false], [5 * MINUTE + 1, true]]) {
+        const s = setup();
+        try {
+            s.runner.start();
+            await s.advance(20 * MINUTE);
+            await s.check();
+            s.w.slowFixMs = lastedMs;
+            const long = s.runner.runNow();
+            await s.advance(lastedMs);
+            assert.equal((await long).skipped, null);
+            s.w.slowFixMs = 0;
+            await s.advance(MINUTE - 1000);
+            assert.equal((await s.check()).states.spike === 'muted', slept, `a check of ${lastedMs} ms`);
+        } finally { s.cleanup(); }
+    }
+});
+
+test('a check with very slow statements, 19 seconds each, lasts about two minutes and is not taken for a sleep', async () => {
+    const s = setup();
+    try {
+        s.runner.start();
+        await s.advance(20 * MINUTE);
+        await s.check();
+        // the kiosk server is down in the last two health rounds, so this check also saves an incident
+        const down = (at) => ({ at: new Date(at).toISOString(), results: [{ key: 'kiosk', status: 'down', latencyMs: 3, summary: 'Not reachable', detail: {} }] });
+        s.w.healthRuns = [down(s.now() - 6 * MINUTE), down(s.now() - MINUTE)];
+        s.w.slowMs = 19000;
+        const from = s.now();
+        const slow = s.runner.runNow().then((result) => result, (error) => error);
+        let result = 'still running';
+        while (result === 'still running' && s.now() - from < 10 * MINUTE) {
+            await s.advance(1000);
+            result = await Promise.race([slow, new Promise((resolve) => setImmediate(resolve, 'still running'))]);
+        }
+        assert.equal(result.opened, 1, 'the check ended with its work done');
+        assert.ok(s.now() - from > 90000 && s.now() - from < 3 * MINUTE, `it lasted ${(s.now() - from) / 1000} s`);
+        s.w.slowMs = 0;
+        await s.advance(MINUTE - 1000);
+        assert.notEqual((await s.check()).states.spike, 'muted');
+    } finally { s.cleanup(); }
+});
+
+test('settings saved with the same interval do not hide a wake up', async () => {
+    const s = setup();
+    try {
+        s.runner.start();
+        await s.advance(20 * MINUTE);
+        assert.notEqual((await s.check()).states.spike, 'muted');
+        // the PC sleeps for 8 hours, and right after the wake up an admin saves the settings without changing the interval
+        s.sleep(8 * 60 * MINUTE);
+        s.runner.applySettings(s.w.conf);
+        await s.advance(4000);
+        const woke = await s.check();
+        assert.equal(woke.states.spike, 'muted');
+        assert.match(woke.notes.spike, /^The PC started or woke up 0 min ago/);
+    } finally { s.cleanup(); }
+});
+
+test('the outage counter: a check that found the database answering ends the outage, and never counts as a failed one', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-hang-held-'));
+    const make = () => createOutage({ file: path.join(dir, `${Math.random()}.json`) });
+    const gapMs = 5 * MINUTE;
+    const at = (nowMs) => ({ nowMs, awakeSince: START - 10 * MINUTE, gapMs });
+    const held = Object.assign(new Error('held'), { held: true });
+    try {
+        const outage = make();
+        assert.equal(outage.failed(held, at(START)), false, 'a held check is not the database not answering');
+        assert.equal(outage.read().current, null);
+        assert.equal(require('../../backend/features/aiops/outage').unreachable(held), false);
+        assert.deepEqual([held, refused(), new Error('a broken table')].map(require('../../backend/features/aiops/outage').notThrough), [true, true, false]);
+        // two failed checks, then the database answers: over at that check, and the end is known
+        outage.failed(refused(), at(START)); outage.failed(refused(), at(START + MINUTE));
+        outage.answered({ nowMs: START + 2 * MINUTE, gapMs });
+        assert.deepEqual(outage.read().current, null);
+        assert.deepEqual(outage.read().finished.map((one) => [one.since, one.until, one.endKnown, one.failures]), [[START, START + 2 * MINUTE, true, 2]]);
+        outage.answered({ nowMs: START + 3 * MINUTE, gapMs });
+        assert.equal(outage.read().finished.length, 1, 'with no outage being counted it changes nothing');
+        // one failed check is too few: dropped
+        const few = make();
+        few.failed(refused(), at(START));
+        few.answered({ nowMs: START + MINUTE, gapMs });
+        assert.deepEqual(few.read(), { current: null, finished: [] });
+        // after a pause longer than the gap nobody saw the end: it ended at its last failed check
+        const paused = make();
+        paused.failed(refused(), at(START)); paused.failed(refused(), at(START + MINUTE));
+        paused.answered({ nowMs: START + MINUTE + gapMs + 1, gapMs });
+        assert.deepEqual(paused.read().finished.map((one) => [one.until, one.endKnown]), [[START + MINUTE, false]]);
+        const alive = make();
+        alive.failed(refused(), at(START)); alive.failed(refused(), at(START + MINUTE));
+        alive.answered({ nowMs: START + MINUTE + gapMs + 1, gapMs, aliveMs: START + MINUTE + gapMs });
+        assert.deepEqual(alive.read().finished.map((one) => [one.until, one.endKnown]), [[START + MINUTE + gapMs + 1, true]], 'the engine was alive just before it');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the outage counter keeps how many failed checks were time limits, also over a restart, and a refused one has no such field', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-hang-outage-'));
     const file = path.join(dir, 'aiops-outage.json');
