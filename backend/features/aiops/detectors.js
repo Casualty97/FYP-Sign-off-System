@@ -499,11 +499,17 @@ function detectDrift({ series, metric, now, sensitivity }) {
 
 // points: 30 days of hourly used GB; percent: disk_percent now. Straight-line forecast from forecast.diskForecast,
 // trusted once the points span forecast.DISK_READY_DAYS (6 days, the same wait as every page that shows a full date;
-// a day was enough before 16 Dec 2026); the percent rules need no history.
-function detectDisk({ points, totalGb, percent, sensitivity }) {
+// a day was enough before 16 Dec 2026); the percent rules need no history. now: when the newest point is too old for the
+// pages that show a full date (forecast.ageOf, 26 hours), nothing is known about the disk now, however full it was then. An
+// open incident is held, or it would be closed as if the disk had recovered.
+function detectDisk({ points, totalGb, percent, sensitivity, now }) {
     const list = clean(points || []);
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
     const last = list.length ? list[list.length - 1] : null;
+    const nowMs = toMs(now);
+    if (Number.isFinite(nowMs) && last && forecast.ageOf({ measuredAt: new Date(last.t).toISOString() }, nowMs).stale) {
+        return { ...noData('No disk sample for more than a day'), held: ['disk:'] };
+    }
     const given = percent === null || percent === undefined || percent === '' ? NaN : Number(percent);
     const percentNow = Number.isFinite(given) ? given : last && total ? (last.v / total) * 100 : null;
     if (percentNow === null) return noData('No disk samples yet');
@@ -770,7 +776,10 @@ function runAll(input, settings) {
             ? { anomalies: [], state: 'muted', note: settleNote, held: ['timeOfDay:'] }
             : metrics(data.hourSeries, ['cpu', 'memory', 'gpu'], detectTimeOfDay, sensitivity)),
         drift: (sensitivity) => metrics(data.driftSeries, ['memory', 'disk'], detectDrift, sensitivity),
-        disk: (sensitivity) => combine([{ metric: 'disk', result: detectDisk({ ...(data.disk || {}), sensitivity }) }]),
+        disk: (sensitivity) => {
+            const result = detectDisk({ ...(data.disk || {}), sensitivity, now });
+            return { ...combine([{ metric: 'disk', result }]), held: result ? result.held : null };
+        },
         services: (sensitivity) => {
             const runs = (data.health && data.health.runs) || [];
             const found = detectServices({ runs, now, sensitivity, quiet, everySeconds: data.health && data.health.everySeconds });

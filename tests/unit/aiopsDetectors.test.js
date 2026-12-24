@@ -260,6 +260,27 @@ test('disk warns on days left according to the sensitivity', () => {
     assert.equal(d.detectDisk({ points, totalGb: 200, sensitivity: 4 }).evidence.percent, 80, 'percent derived from the last point');
 });
 
+test('without a disk reading for 26 hours nothing is said about the disk, and an open incident is held, not closed', () => {
+    const points = diskPoints(30, 100, 2);
+    const disk = { points, totalGb: 200, percent: 96 };
+    const run = (input) => { const seen = d.runAll(input, { detectors: { disk: { enabled: true, sensitivity: 4 } } }); return { ...seen, held: seen.held.filter((prefix) => prefix.startsWith('disk')) }; };
+    const at = (hours) => run({ now: NOW + hours * HOUR, disk });
+    for (const hours of [-2, 0, 25.9]) {
+        const seen = at(hours);
+        assert.deepEqual([seen.anomalies.map((a) => a.fingerprint), seen.held], [['disk:full:-'], []], `${hours} hours after the last reading`);
+    }
+    for (const hours of [26, 96]) {
+        const seen = at(hours);
+        assert.deepEqual([seen.anomalies, seen.held, seen.states.disk], [[], ['disk:'], 'no-data'], `${hours} hours after the last reading`);
+        assert.equal(seen.notes.disk, 'Disk: No disk sample for more than a day');
+    }
+    // the same for a disk that was filling up: four days without a reading are no "full in about 20 days"
+    assert.equal(d.detectDisk({ points, totalGb: 200, percent: 80, sensitivity: 4, now: NOW + 96 * HOUR }).state, 'no-data');
+    assert.equal(d.detectDisk({ points, totalGb: 200, percent: 80, sensitivity: 4, now: NOW }).fingerprint, 'disk:filling:-');
+    // a new PC without any reading has nothing to hold
+    assert.deepEqual([run({ now: NOW, disk: { points: [] } }).held, run({ now: NOW, disk: { points: [] } }).states.disk], [[], 'no-data']);
+});
+
 test('disk reports a nearly full drive with or without a forecast', () => {
     const full = d.detectDisk({ points: diskPoints(30, 100, 2), totalGb: 200, percent: 96, sensitivity: 3 });
     assert.equal(full.fingerprint, 'disk:full:-');
