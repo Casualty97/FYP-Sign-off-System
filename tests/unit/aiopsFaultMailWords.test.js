@@ -309,8 +309,8 @@ for (const [name, options, play] of ENDINGS) {
         // green only for an ending with no person in it: no fix was started at all, or a fix by itself is told as what ended the fault
         const itself = passed ? options.mode === 'auto' : title.startsWith('Closed by itself');
         assert.deepEqual([said.kind, said.box], [itself ? 'itself' : 'person', itself || passed ? 'done' : '']);
-        // the dot of the fix on the timeline: none while its result is not known
-        assert.equal(said.dot, sentence.includes('failed') ? 'red' : sentence.includes(GOOD) ? 'green' : '');
+        // the dot of the fix on the timeline: none while its result is not known, or when no record says that its start went through
+        assert.equal(said.dot, sentence.includes('failed') ? 'red' : sentence.includes(GOOD) && !name.includes('written down as a failed one') ? 'green' : '');
         for (const text of [said.file, said.feed, said.tip]) assert.ok(text.includes(`${title}.`), text);
         assert.equal(said.band.startsWith(`${title.replace('Closed', 'Incident closed')}.`), title !== 'False alarm', said.band);
         if (title !== 'False alarm') for (const text of [said.file, said.panel]) assert.ok(text.includes(`${title}. ${sentence}`), text);

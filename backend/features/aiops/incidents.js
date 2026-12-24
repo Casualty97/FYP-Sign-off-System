@@ -441,18 +441,22 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // within that time opens and closes again (0: never), unless it was marked a false alarm: its verdict would sit on a
     // new problem. open: the incident of the same fault that is still open; it takes the times and closes
     async function savePast(anomaly, { since, until, lastSeen = until, reason, cooldownMs = 0, open = null }) {
+        // An outage whose end nobody saw (endKnown false) keeps when it was saved: the database answered then (answeredBy)
+        const evidence = anomaly.evidence.endKnown === false ? { ...anomaly.evidence, answeredBy: iso(now()) } : anomaly.evidence;
+        const closing = (from) => ({ auto: true, reason, ...(from && from.endKnown === false ? { endKnown: false, answeredBy: from.answeredBy || null } : {}) });
         const facts = {
-            severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence, last_seen_at: iso(lastSeen),
+            severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence, last_seen_at: iso(lastSeen),
             status: 'resolved', resolved_at: iso(until), resolved_by: 'auto', resolve_note: null
         };
-        const back = { auto: true, reason };
+        let back = closing(evidence);
         let row = open || await store.findResolvedSince(anomaly.fingerprint, since - cooldownMs, iso(since)), end = until;
         if (row && row.evidence && row.evidence.since === iso(since)) {
             const savedEnd = ms(row.resolved_at);
+            if (lastSeen >= savedEnd && savedEnd < until) await store.update(row.id, facts);
+            else back = closing(row.evidence);
             if (lastSeen < savedEnd) end = savedEnd;
-            else if (savedEnd < until) await store.update(row.id, facts);
         } else if (open || (row && cooldownMs > 0 && row.verdict !== 'false-alarm')) {
-            if (!open) await finishHistory(row, back);
+            if (!open) await finishHistory(row, closing(row.evidence));
             const fresh = open ? {} : { acknowledged_at: null, acknowledged_by: null };
             await store.update(row.id, { ...facts, ...fresh, occurrences: (Number(row.occurrences) || 1) + 1 });
         } else {
@@ -473,13 +477,25 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     // What the history of that incident still owes, in the order it is saved: how it opened, then that it closed. With an
     // end of its own already (an earlier outage, one that went on, a closing by hand in the middle) it opens again at the
-    // start of this one. Times that overlap count once (episodes.js)
+    // start of this one. Times that overlap count once (episodes.js). An outage that began before the one before it was
+    // saved (answeredBy) went on through a pause of the checks: no check found the database answering in between. Its
+    // opening says so in stillDown: the first failed check, and each pause as [last failed check before it, first after it].
+    // Its title then names the end and no length, because the length of the last part is not how long it was down
     async function addPastEvents(row, { severity, title }, since, until, closing) {
-        const last = (await store.events(row.id)).filter((event) => ['opened', 'reopened', 'resolved'].includes(event.type)).sort((a, b) => a.id - b.id).pop();
+        const [last, before] = (await store.events(row.id)).filter((event) => ['opened', 'reopened', 'resolved'].includes(event.type)).sort((a, b) => b.id - a.id);
         const ended = last && last.type === 'resolved' ? ms(last.at) : null;
         if (ended === until) return;
         if (!last) await store.addEvent(row.id, 'opened', { severity, title, past: true }, iso(row.opened_at));
-        else if (ended !== null) await store.addEvent(row.id, 'reopened', { severity, title, past: true }, iso(since));
+        else if (ended !== null) {
+            const opening = (before && before.type !== 'resolved' && before.detail) || {};
+            const earlier = { since: opening.past ? before.at : null, pauses: [], ...opening.stillDown };
+            // the same outage again with a later end keeps what its opening said
+            const still = since > ended && since < ms((last.detail || {}).answeredBy) ? { stillDown: { since: earlier.since, pauses: [].concat(earlier.pauses, [[iso(ended), iso(since)]]) } }
+                : opening.stillDown && ms(before.at) === since ? { stillDown: opening.stillDown } : null;
+            const name = still ? title.replace(/ for .+$/, () => ` until ${clock(until)}`) : title;
+            if (still) await store.update(row.id, { title: name });
+            await store.addEvent(row.id, 'reopened', { severity, title: name, past: true, ...still }, iso(since));
+        }
         await store.addEvent(row.id, 'resolved', closing, iso(until));
     }
 
