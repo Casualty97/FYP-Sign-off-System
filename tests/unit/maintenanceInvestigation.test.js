@@ -41,6 +41,11 @@ test('a history left out while the database was slow or down says so, and does n
     assert.match(down.lead, /At its last check the database was not answering, and/);
 });
 
+test('an incident from before the days that are read says so, and shows no measurement as missing', () => {
+    const r = mi.report({ state: 'too-old', days: 90 }, ctx);
+    assert.deepEqual(r, { state: 'too-old', lead: 'Not compared with earlier incidents. This part reads the last 90 days, and this incident opened before them.' });
+});
+
 test('not enough history names what is missing, and still shows what was measured', () => {
     const r = mi.report(base({ state: 'not-enough-history', episodes: 6, incidents: 7, normal: 3105, limits: null, splitAt: null, details: { wake: { at: T + 1000, pause: 27 * HOUR, after: true }, other: [], admin: [] } }), ctx);
     assert.equal(r.lead, 'Not enough history yet to compare this incident with earlier ones: 6 of the 8 episodes of this kind it needs' +
