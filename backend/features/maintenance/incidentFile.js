@@ -1,9 +1,12 @@
 // Owner: Role 3, Jun Kai.
 // The incident file on the Maintenance page: what changed in the 30 minutes before an incident opened (admin actions
-// from audit_logs, and the warnings and errors the servers logged) and the hardware reading closest to that moment.
+// from audit_logs and those that still wait for it on this PC, and the warnings and errors the servers logged) and the
+// hardware reading closest to that moment.
 // changesOf and readingOf are pure and unit-tested in tests/unit/maintenanceIncidentFile.test.js.
 // <Jun Kai start>
 const { firstLine } = require('../aiops/detectors');
+const pendingAudit = require('../../core/pendingAudit');
+const auditSince = require('../../core/auditSince');
 // loaded on first use, so the unit tests run without a database
 const db = () => require('../../core/db');
 
@@ -43,7 +46,48 @@ const PLAIN = {
     AIOPS_INCIDENT_VERDICT: 'An incident was marked real or a false alarm',
     AIOPS_INCIDENT_RESOLVE: 'An incident was closed',
     AIOPS_INCIDENT_ACKNOWLEDGE: 'An incident was acknowledged',
-    HEALTH_SETTINGS_UPDATE: 'Health settings were saved'
+    HEALTH_SETTINGS_UPDATE: 'Health settings were saved',
+    // the rows of core/auditActions.js
+    EDIT_FEEDBACK: 'A feedback record was edited',
+    UPDATE_ARCHIVE_STATUS: 'The archive update was run',
+    ADD_USER: 'A user was added',
+    EDIT_USER: 'A user was edited',
+    DELETE_USER: 'A user was deleted',
+    RESTORE_USER: 'A user was restored',
+    PERMANENT_DELETE_USER: 'A user was permanently deleted',
+    ADD_OVERLAY: 'A photo overlay was added',
+    DELETE_OVERLAY: 'A photo overlay was deleted',
+    ADD_QUESTION: 'A question was added',
+    EDIT_QUESTION: 'A question was edited',
+    DELETE_QUESTION: 'A question was deleted',
+    COUNTDOWN_UPDATED: 'The photo countdown was saved',
+    ANALYSIS_STORAGE_UPDATED: 'The storage mode of the feedback analysis was saved',
+    SEND_TEST_EMAIL: 'A test email was sent',
+    SEND_VISITOR_EMAIL: 'The kiosk email was sent to a visitor by hand',
+    RESEND_VISITOR_EMAIL: 'The email of a feedback record was sent again',
+    ADD_POLICY: 'An operating hours policy was added',
+    EDIT_POLICY: 'An operating hours policy was edited',
+    DELETE_POLICY: 'An operating hours policy was deleted',
+    SWITCH_ON_POLICY: 'An operating hours policy was switched on',
+    SWITCH_OFF_POLICY: 'An operating hours policy was switched off',
+    REORDER_POLICIES: 'The order of the operating hours policies was saved',
+    ENABLE_ALL_POLICIES: 'All operating hours policies were switched on',
+    DISABLE_ALL_POLICIES: 'All operating hours policies were switched off',
+    START_KIOSK: 'Start kiosk was pressed',
+    CLOSE_KIOSK: 'The kiosk page was closed',
+    HIBERNATE_PC: 'Hibernate was pressed for the server PC',
+    RESTART_SERVERS: 'Restart application was pressed',
+    SERVER_MODE_UPDATED: 'The mode of the kiosk was saved',
+    HARDWARE_SETTINGS_UPDATE: 'Hardware settings were saved',
+    RENAME_TABLET: 'The name of a tablet was changed',
+    DELETE_TABLET: 'A tablet was removed from System Health',
+    ASSET_SETTINGS_UPDATE: 'Bluetooth detection settings were saved',
+    SAVE_ASSET: 'A Bluetooth asset was saved',
+    DELETE_ASSET: 'A Bluetooth asset was deleted',
+    APPROVE_PLEDGE: 'A pledge was approved',
+    REJECT_PLEDGE: 'A pledge was rejected',
+    HOLD_PLEDGE: 'A pledge was put back to waiting for approval',
+    PLEDGE_TOPICS_UPDATED: 'The pledge topics were saved'
 };
 
 // "HEALTH_SETTINGS_UPDATE" -> "Health settings were saved", "SAVE_THEME" -> "Save theme"
@@ -80,7 +124,8 @@ function listOf(auditRows, logEvents, fromMs, toMs) {
     const actions = newest(rows, MAX_ROWS);
     const logged = newest([...lines.values()], MAX_ROWS - actions.length);
     return {
-        changes: [...actions, ...logged].sort((a, b) => a.ms - b.ms)
+        // the rows come newest first, so turned round the ones of the same second stand in the order they were made
+        changes: [...actions, ...logged].reverse().sort((a, b) => a.ms - b.ms)
             .map((r) => ({ at: new Date(r.ms).toISOString(), text: r.times > 1 ? `${r.text} (${r.times} times)` : r.text, tag: r.tag })),
         leftOut: { actions: rows.length - actions.length, logs: lines.size - logged.length }
     };
@@ -106,29 +151,50 @@ function logsOf(reach, fromMs, toMs) {
     return { from: iso(reach.from, reach.from > fromMs), until: iso(reach.to, reach.to < toMs), missing: servers(reach.missing), unread: servers(reach.unread) };
 }
 
-// openedAt: when the incident opened; logEvents: the engine's saved warnings and errors. changes is null and readingFailed
-// true when that table cannot be read, so the page says so instead of "nothing changed" or "no reading was kept".
+// The waiting entries that are not among the rows of the table, as such rows. One row stands for one entry with the same
+// action, admin and second, so two equal changes within a second stay two
+function notAmong(rows, entries) {
+    const keyOf = (action, who, at) => JSON.stringify([action, who, Math.floor(at / 1000)]);
+    const there = rows.map((row) => keyOf(row.action, row.admin_username, new Date(row.created_at).getTime()));
+    return entries.filter(({ action, username, at }) => {
+        const i = there.indexOf(keyOf(action, username, at));
+        if (i >= 0) there.splice(i, 1);
+        return i < 0;
+    }).map(({ action, username, at }) => ({ action, admin_username: username, created_at: at }));
+}
+
+// openedAt: when the incident opened; logEvents: the engine's saved warnings and errors. changes is null when the table
+// cannot be read and no change waits, and readingFailed is true when that table cannot be read, so the page says so
+// instead of "nothing changed" or "no reading was kept".
+// waiting: what could not be read of the changes that wait on this PC, and only: true when the table could not be read
+// allSince: from when on every change has a row (core/auditSince.js), null when that is not known
 // notKept: which of the two sources no longer reaches back to those 30 minutes, with the days it is kept
 async function fileFor(openedAt, logEvents, now = Date.now()) {
     const toMs = new Date(openedAt).getTime();
     if (!Number.isFinite(toMs)) throw new Error('the incident has no start time');
     const fromMs = toMs - BEFORE_MS;
+    // before the table: an entry that lands in between is in both then, and never in none. One more than is shown, so the
+    // page can say that there are more
+    const { entries, more, ...waiting } = pendingAudit.between(fromMs, toMs, { max: MAX_ROWS + 1, wanted: (action) => !isNoise(action) });
     const [audit, samples] = await Promise.all([
         all('SELECT action, admin_username, created_at FROM audit_logs WHERE created_at >= ? AND created_at <= ? AND action NOT REGEXP ? ORDER BY created_at DESC LIMIT ?',
             [new Date(fromMs), new Date(toMs), NOISE_PATTERN, MAX_ACTIONS + 1]).catch(() => null),
         all('SELECT sampled_at, cpu_percent, memory_percent, gpu_percent, disk_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at DESC LIMIT 1', [new Date(toMs - READING_MS), new Date(toMs + 60 * 1000)]).catch(() => null)
     ]);
+    const late = notAmong(audit || [], entries);
     return {
         from: new Date(fromMs).toISOString(),
         to: new Date(toMs).toISOString(),
-        ...(audit === null ? { changes: null, leftOut: null } : listOf(audit, logEvents, fromMs, toMs)),
+        ...(audit === null && !late.length ? { changes: null, leftOut: null } : listOf([...late, ...(audit || [])], logEvents, fromMs, toMs)),
+        waiting: { ...waiting, only: audit === null },
+        allSince: auditSince.allSince(),
         logs: logsOf(logEvents && logEvents.reach, fromMs, toMs),
-        atLeast: audit !== null && audit.length > MAX_ACTIONS,
+        atLeast: more || (audit !== null && audit.length > MAX_ACTIONS),
         notKept: Object.fromEntries(Object.entries(KEPT_DAYS).filter(([, days]) => fromMs < now - days * DAY_MS)),
         reading: samples === null ? null : readingOf(samples[0]),
         readingFailed: samples === null
     };
 }
 
-module.exports = { fileFor, changesOf, readingOf, NOISE, BEFORE_MS };
+module.exports = { fileFor, changesOf, readingOf, PLAIN, NOISE, BEFORE_MS };
 // <Jun Kai end>

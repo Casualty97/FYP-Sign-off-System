@@ -1347,6 +1347,24 @@ function miFileLogsNote(file) {
     ].join(' ');
 }
 
+// what could not be read of the changes themselves, '' when all of them were
+function miFileUnreadNote(file) {
+    const { readable, damaged, unread, only } = file.waiting || {}, some = (n, one, more) => (n ? [n + (n === 1 ? ' entry of this time ' + one : ' entries of this time ' + more)] : []);
+    return [
+        ...(only ? ['Only changes that are not saved in the database yet are shown.'] : []),
+        ...(readable ? [] : ['Changes that are not saved yet could not be read.']),
+        ...some(damaged, 'is damaged and cannot be shown.', 'are damaged and cannot be shown.'),
+        ...some(unread, 'was not opened and is not shown.', 'were not opened and are not shown.')
+    ].join(' ');
+}
+
+// older versions wrote no row for many changes, so for an incident from before that a missing row proves nothing
+function miFileSinceNote(file) {
+    const what = 'Changes of the operating hours, Start, Close, the mode and some other settings ';
+    if (!Number.isFinite(file.allSince)) return what + 'may be missing for older incidents.';
+    return miMs(file.from) < file.allSince ? what + 'have rows only since ' + miStamp(new Date(file.allSince).toISOString()) + '.' : '';
+}
+
 // under the list of changes: how many rows are not shown, which records do not reach back to those 30 minutes, and what
 // the list never holds
 function miFileChangesNote(file) {
@@ -1354,6 +1372,7 @@ function miFileChangesNote(file) {
     const left = [...some(cut.actions, 'admin action', 'admin actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
     return [
         left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, admin actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
+        miFileUnreadNote(file), miFileSinceNote(file),
         kept.actions ? 'The admin actions are kept for ' + kept.actions + ' days, so older ones may be missing here.' : '',
         kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : '',
         miFileLogsNote(file), MI_NOT_LISTED
@@ -1367,7 +1386,7 @@ function miFileChanges(extra, inc) {
     else if (!Array.isArray(extra.file.changes)) body = '<p class="mt-soft">What changed could not be read.</p>';
     else {
         const { changes, notKept = {} } = extra.file, note = miFileChangesNote(extra.file);
-        const none = notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
+        const none = miFileUnreadNote(extra.file) ? 'No changed setting was found in the part that could be read.' : notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
             : 'No changed setting and no logged error was found in these 30 minutes.';
         if (!changes.length) body = '<p class="mt-soft">' + miEsc(none + ' ' + note) + '</p>';
         else body = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>' + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');

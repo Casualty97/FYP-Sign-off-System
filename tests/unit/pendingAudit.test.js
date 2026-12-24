@@ -826,6 +826,55 @@ test('the open password reset routes write no entry while the database is down, 
     assert.deepEqual([s.files().length, straight.length], [102, 1], 'an admin and the server itself still have their places');
 });
 
+// ---------------------------------------------------------------- what waits, for a page that shows what changed
+const ALL = { max: 13, wanted: () => true };
+const seen = { action: ENTRY.action, username: ENTRY.username, at: T - 750 };
+const FOUND = { readable: true, entries: [seen], damaged: 0, unread: 0, more: false };
+test('the entries of a time are read without a started server, and nothing is made or changed', (t) => {
+    const s = setup(t), box = s.make();
+    assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [] });
+    assert.equal(fs.existsSync(s.dir), false);
+    s.put(nameOf(1), fileOf(1));
+    s.put(nameOf(2, T + 1000), fileOf(2, T + 1000));
+    assert.deepEqual([box.between(T - 750, T, ALL), box.between(T - 749, T, ALL).entries], [FOUND, []], 'the second of the entry decides, as in the table');
+    assert.deepEqual([s.files().length, s.my.connects], [2, 0]);
+    pendingAudit.stop();
+    assert.equal(pendingAudit.between(0, 1, ALL).readable, true);
+});
+
+test('an entry that the database has does not wait, also while its file cannot be deleted', async (t) => {
+    const s = setup(t), box = s.make();
+    s.put(nameOf(1), fileOf(1));
+    const busy = t.mock.method(fs, 'unlinkSync', () => { throw held('EBUSY', 'unlink'); });
+    await box.run();
+    busy.mock.restore();
+    assert.deepEqual([s.my.rows.length, s.files().length, box.between(T - MINUTE, T, ALL).entries], [1, 1, []]);
+    // the other server cannot know it, and then the row of the table takes it out
+    assert.deepEqual(s.make().between(T - MINUTE, T, ALL), FOUND);
+});
+
+test('a file that gets its next name or is sent while it is read is found under that name, or not at all', (t) => {
+    const s = setup(t), box = s.make(), name = nameOf(1), real = fs.readFileSync;
+    for (const [from, to, found] of [[`${name}.77.tmp`, name, FOUND], [name, `${name}.damaged`, FOUND], [name, null, { ...FOUND, entries: [] }]]) {
+        s.put(from, fileOf(1));
+        const read = t.mock.method(fs, 'readFileSync', (file, ...more) => {
+            if (fs.existsSync(path.join(s.dir, from))) fs.renameSync(path.join(s.dir, from), to ? path.join(s.dir, to) : path.join(s.dir, '..', 'gone'));
+            return real(file, ...more);
+        });
+        assert.deepEqual(box.between(T - MINUTE, T, ALL), found, `${from} to ${to}`);
+        read.mock.restore();
+        for (const file of s.files()) fs.rmSync(path.join(s.dir, file));
+    }
+});
+
+test('a file that the other server is still writing is not called damaged, one that was left half written is', (t) => {
+    const s = setup(t), box = s.make();
+    s.put(`${nameOf(1)}.77.tmp`, '{"id":');
+    assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [], unread: 1 });
+    s.clock.at = T + MINUTE;
+    assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [], damaged: 1 });
+});
+
 // ---------------------------------------------------------------- where it is switched on
 test('both servers start it, with a pool of one connection that never queues, and the AI settings use it', async (t) => {
     const source = (file) => fs.readFileSync(path.join(__dirname, '..', '..', 'backend', file), 'utf8');
