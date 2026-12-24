@@ -273,6 +273,8 @@ test('a check that could not be read has its own words and colour, and can be tr
         'Could not be established Whether an export, a download or a clean up started near it: cannot be told, because the records of that time may already be deleted.',
         'These can be tried again: Kiosk servers.');
     hasNot(say(final), 'by hand', 'are saved by');
+    // only the check of the servers waits for readings to be saved
+    hasNot(line({ ...archive(null), retryAt: at(40) }), 'are saved by');
     has(line(archive([], { busy: true })), 'Too early Whether a visitor data archive ran at the time: cannot be told yet. An archive is being prepared, or one has no end saved yet. Try again in a moment.');
 });
 
@@ -302,6 +304,9 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
     has(line(blocked), 'show that a server was blocked and could not answer. The database is timed inside the admin server, so the slow answers may not come from MySQL.', 'Not known from the readings: whether ');
     has(say(guideOf([opened(), started(1240, { servers: blocked })])), 'Restart of MySQL: left out, because the readings show a blocked server that may be the admin server, and the database is timed inside that server, so MySQL may not be what was slow.');
     has(line(BUSY), 'A lead, not proven The server PC was busy: CPU reached 91% at 06:19 (amber line 70%) and memory reached 85% at 06:19 (amber line 80%).');
+    // a figure that did not come with the check is said as missing
+    assert.equal(line({ key: 'pc', outcome: 'lead', over: ['cpu'] }), 'A lead, not proven The server PC was busy: CPU reached a value that is not recorded at a time that is not recorded (amber line a value that is not recorded).');
+    assert.equal(line({ key: 'pc', outcome: 'clear', from: at(9), to: at(31) }), 'Checked, nothing found Server PC: CPU and memory stayed under their amber lines (a value that is not recorded and a value that is not recorded) from 06:09 to 06:31.');
     has(say(guideOf([opened(), started(1240, { exports: all, servers: POOL, pc: BUSY })])), '3 leads so far. A lead is not proof.');
 });
 
@@ -387,6 +392,9 @@ test('two checks that cannot be compared give "Can\'t tell" with the reason and 
     hasNot(told(pairs.restarted[0]), "PC's clock");
     has(told(pairs['woke-up'][0]), 'the server PC has just woken up or the server has just started.', 'Check again in a few minutes.');
     assert.equal(count(told(pairs['woke-up'][0]), 'has just woken up'), 1, 'the reason is said once');
+    // a check with no readable check before it stands alone
+    assert.equal(rules.compare(null, reading(46, 14), JUMP).reason, 'no-reading');
+    has(say(guideOf([opened(), step(31, 'start', { v: 2 }), rechecked(reading(46, 14), null)])), "there is no check before it, so there is nothing to compare. The check at 06:46: 14 ms. Alarm line: 500 ms with today's setting.");
     // a regular health check is never called a check of the guide
     const regular = reading(31, 1240, { pid: null, steady: null });
     has(told(reading(46, 14), regular), "Can't tell: one of the two is a regular health check, which this guide did not take itself, so the two are not compared. The regular check at 06:31: 1,240 ms. The check at 06:46: 14 ms.");
@@ -433,6 +441,8 @@ test('the steps for a person come one at a time, and the restart of MySQL comes 
         'Next step: Press Ctrl + Shift + Esc on the server PC to open Task Manager, click the Disk column and look at what uses the disk most right now. Do not end any programme because of it.',
         'Why this step: What is busy on the disk now may be what slows the database. It shows this moment only, not the time the incident opened.');
     assert.deepEqual(acts(html(guideOf(disk))), ['guide-answer-disk-mysql', 'guide-answer-disk-other', 'guide-answer-disk-nothing', 'guide-answer-disk-not-checked', 'guide-recheck']);
+    // an answer has no check of the database, so the newest check stays the one before it
+    has(say(guideOf(disk)), 'The check at 06:31: 1,240 ms.');
     const far = say(guideOf(disk, {}, { mysql: 'elsewhere' }));
     has(far, "Next step: The kiosk's database does not run on this PC. Ask IT what is using the disk on the PC that runs the database.");
     hasNot(far, 'Ctrl');
@@ -523,6 +533,11 @@ test('a press that was refused, or that was not saved for sure, says so above th
     const answer = say(g, { unsaved: { saved: 'no', step: rules.stateOf([answered(33, 'backup', 'yes')], OPENED).steps[0] } });
     has(answer, 'Try again. Answered a question at 06:33. A lead, not proven Staff said that a backup or other work on the database was planned around that time. Confirmed:');
     assert.equal(count(answer, 'The check at'), 1);
+    // the first press, not saved: its reading and its checks stand above the page as it was before the press
+    const first = say(guideOf([opened()]), { unsaved: { saved: 'no', step: rules.stateOf([started()], OPENED).steps[0] } });
+    has(first, "Try again. Started the checks at 06:31. The check at 06:31: 1,240 ms. Alarm line: 500 ms with today's setting. Usual answer: 11 ms. The answer is timed inside the admin server, so a busy server also makes it look slow. Checked, nothing found Archive:",
+        'Confirmed: at least 3 database checks in a row were slow, and the incident opened at 06:16.');
+    hasNot(first, guide.UNKNOWN);
 });
 
 test('an incident without a guide keeps its panel, and a guide that cannot be shown is one grey line without a button', () => {
@@ -588,7 +603,7 @@ test('nothing from the server is drawn as HTML, a lead is never drawn as a fault
     assert.ok(shown.length > 150, 'the pages drawn by the tests above are looked through too');
     const ACTS = ['guide-checks', 'guide-recheck', ...['backup', 'disk', 'restart'].flatMap((key) => rules.CODES[key].map((answer) => `guide-answer-${key}-${answer}`))];
     for (const out of shown) {
-        hasNot(out, '<a ', 'href', 'onclick', '<script', '<form', '<input', 'javascript:', 'data-page', 'fix-');
+        hasNot(out, '<a ', 'href', 'onclick', '<script', '<form', '<input', 'javascript:', 'data-page', 'fix-', '<ul class="mt-inv-list mt-walk-list"></ul>');
         for (const act of acts(out)) assert.ok(ACTS.includes(act), act);
         for (const [, v, tag] of out.matchAll(/<li data-v="([^"]*)"><span class="mt-inv-here">([^<]*)<\/span>/g)) {
             assert.ok(['lead', 'clear', 'unknown', 'said'].includes(v), v);
