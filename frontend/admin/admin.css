@@ -11099,9 +11099,11 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     /* section 5 can be longer than a page, so only each finding is kept together */
     html.mt-print-file #mt-file .mt-fsec.mt-inv { break-inside: auto; }
     html.mt-print-file #mt-file .mt-inv-find { break-inside: avoid; }
-    /* section 7 can have 40 steps, so each step and each result is kept together, and a title stays with what follows it */
+    /* section 7 can have 40 steps, so each step and each result is kept together, a title stays with what follows it, and
+       the last line, that the cause was not confirmed, never stands alone on a page */
     html.mt-print-file #mt-file .mt-checked :is(li, .mt-walk-read) { break-inside: avoid; }
-    html.mt-print-file #mt-file .mt-checked :is(h4, h5) { break-after: avoid; }
+    html.mt-print-file #mt-file .mt-checked :is(h4, h5, h5 + p) { break-after: avoid; }
+    html.mt-print-file #mt-file .mt-checked p:last-child { break-before: avoid; }
 }
 /* the "Database not reachable" panel under the band (maintenanceLocal.js), shown only while the database does not answer.
    It takes a bounded part of the window and scrolls inside, so the map under it stays in reach */

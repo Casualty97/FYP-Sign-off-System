@@ -249,7 +249,7 @@ test('part 7 stands last in the incident file, over its full width, and only for
 test('the print view holds part 7: it may run over a page, and no step, result or title is torn from what belongs to it', () => {
     const css = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.css'), 'utf8').split('\r\n').join('\n');
     const print = css.split('@media print {').slice(1).map((block) => block.split('\n}')[0]).filter((block) => block.includes('mt-print-file')).join('\n');
-    has(print, '#mt-file .mt-fsec.mt-inv { break-inside: auto; }', '#mt-file .mt-checked :is(li, .mt-walk-read) { break-inside: avoid; }', '#mt-file .mt-checked :is(h4, h5) { break-after: avoid; }');
+    has(print, '#mt-file .mt-fsec.mt-inv { break-inside: auto; }', '#mt-file .mt-checked :is(li, .mt-walk-read) { break-inside: avoid; }', '#mt-file .mt-checked :is(h4, h5, h5 + p) { break-after: avoid; }', '#mt-file .mt-checked p:last-child { break-before: avoid; }');
     // nothing hides it, and each class it draws has a rule on the page
     for (const line of print.split('\n').filter((l) => l.includes('display: none'))) hasNot(line, 'mt-file-wide', 'mt-checked', 'mt-walk', 'mt-log');
     // paper is white: the dark colours, which the page makes from each rule of the screen, are not made from a rule for the print
