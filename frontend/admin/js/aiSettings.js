@@ -25,7 +25,7 @@ async function refreshAdminAiState() {
 
 const AI_FEATURES = [
     { key: 'incidentAdvisor', name: 'Incident advisor', detail: 'Explains each incident and suggests one step', runs: () => 'Ollama on this PC', off: 'Each incident gets rule based advice instead.' },
-    { key: 'reportModels', name: 'Feedback Reports AI modes', detail: 'Xenova AI, Qwen AI, Gemma AI and LocalGPT', runs: () => 'This PC (Xenova, and Ollama for the other three)', off: 'Only Rule-Based Analysis can be picked.' },
+    { key: 'reportModels', name: 'Feedback Reports AI modes', many: true, detail: 'Xenova AI, Qwen AI, Gemma AI and LocalGPT', runs: () => 'This PC (Xenova, and Ollama for the other three)', off: 'Only Rule-Based Analysis can be picked.' },
     { key: 'pledgeCheck', name: 'Pledge check at submission', detail: 'Decides if a pledge goes on the pledgeboard or to the review queue', runs: aiPledgeRuns, off: 'Only the word list checks each pledge, so a negative pledge without a listed word is not caught.' },
     { key: 'translate', name: 'Translate to English', detail: 'The Translate button on pledges and typed answers', runs: () => 'Google Translate (online)', off: 'The Translate buttons are left out.' },
 ];
@@ -84,8 +84,15 @@ function renderAiSettings() {
     }).join('');
     const who = document.getElementById('ai-settings-who');
     if (who) who.hidden = aiSettingsCanChange();
-    // AI is held off, because the settings file could not be saved: the server says what that means
-    uiFileProblem('ai-settings-held', data.held && data.held.text);
+    // AI is held off because the settings file could not be saved, or that file cannot be read: the server says what it means
+    uiFileProblem('ai-settings-held', [data.held && data.held.text, data.fileNote].filter(Boolean).join(' '));
+    uiFileProblem('ai-settings-problem', data.problem); // the file with the switch of the incident advisor
+    // the main switch shows off already then, so a click on it would only ask for on
+    const again = document.getElementById('ai-settings-off-again');
+    if (again) {
+        again.hidden = !data.offAgain || !aiSettingsCanChange();
+        document.getElementById('ai-settings-off-btn').disabled = !can;
+    }
 }
 
 async function loadAiSettingsPage() {
@@ -99,21 +106,21 @@ async function loadAiSettingsPage() {
     }
     aiSettingsData = data;
     renderAiSettings();
-    // a damaged ai-settings.json counts as all off on the server; saving any switch writes a new file
-    if (data.unreadable) aiSettingsSay('The AI settings file on the server could not be read, so every AI feature counts as off. Switching one on saves a new file.', 'error');
 }
 
 // one switch flipped: saved at once. When the answer says it failed, or no answer comes, the server may still have
 // saved it, so the page reads the settings again: the switches always show what is saved, with a line that says only
 // what the page knows
 async function saveAiSetting(key, value) {
-    const label = key === 'all' ? 'All AI features' : (AI_FEATURES.find((f) => f.key === key) || {}).name || key;
+    const feature = key === 'all' ? { name: 'All AI features', many: true } : AI_FEATURES.find((f) => f.key === key) || {};
+    const label = feature.name || key;
+    const [is, it, has] = feature.many ? ['are', 'they are', 'They'] : ['is', 'it is', 'It'];
     const asked = value ? 'on' : 'off';
     aiSettingsBusy = true;
     renderAiSettings();
     aiSettingsSay(`Saving: ${label} ${asked}`);
     let answer = null; // the server's answer when it says the save worked
-    let told = null; // its answer when AI is off now but that could not be saved: it says all the page needs to know
+    let told = null; // its answer when it failed but carries the switches: it says all the page needs to know
     let reason = 'No usable answer came back from the server.';
     try {
         const response = await fetch('/api/admin/ai-settings', {
@@ -124,7 +131,7 @@ async function saveAiSetting(key, value) {
         const data = await response.json();
         if (response.ok && data.success) answer = data;
         else reason = data.error || `The server answered ${response.status}`;
-        if (!answer && data.held && data.settings && data.effective) told = data;
+        if (!answer && data.settings && data.effective && Array.isArray(data.changed) && (data.held || !data.changed.includes(key))) told = data;
     } catch { /* no answer, or one that cannot be read */ }
     if (!/[.!?]$/.test(reason)) reason += '.';
     aiSettingsSaves += 1;
@@ -137,11 +144,13 @@ async function saveAiSetting(key, value) {
         aiSettingsData = now;
         adminAiState = now.effective;
         const matches = now.settings[key] === value;
-        if (key === 'all' && matches && now.held) aiSettingsSay(`${label} is ${asked} now, but not in the settings file. Read the note at the top of this page.`, 'error');
-        else if (answer && matches) aiSettingsSay(`Saved: ${label} is ${asked}.`);
-        else if (matches) aiSettingsSay(`${label} is ${asked} now. The first answer of the server failed, so the page checked again.`);
-        else if (answer) aiSettingsSay(`The server saved ${label} as ${asked}, but it is ${value ? 'off' : 'on'} now. It may have been changed again.`, 'error');
-        else aiSettingsSay(`Not saved. ${reason} ${now.held ? 'Read the note at the top of this page.' : 'The switches show what is saved now.'}`, 'error');
+        // a server that cannot read the switches shows them all off, so off can match although nothing was changed
+        const refused = told && !told.changed.includes(key);
+        if (key === 'all' && matches && now.held) aiSettingsSay(`${label} ${is} ${asked} now, but not in the settings file. Read the note at the top of this page.`, 'error');
+        else if (answer && matches) aiSettingsSay(`Saved: ${label} ${is} ${asked}.`);
+        else if (matches && !refused) aiSettingsSay(`${label} ${is} ${asked} now. The first answer of the server failed, so the page checked again.`);
+        else if (answer) aiSettingsSay(`The server saved ${label} as ${asked}, but ${it} ${value ? 'off' : 'on'} now. ${has} may have been changed again.`, 'error');
+        else aiSettingsSay(`Not saved. ${reason} ${now.held || now.fileNote || now.problem ? 'Read the note at the top of this page.' : 'The switches show what is saved now.'}`, 'error');
     } finally {
         aiSettingsBusy = false;
         renderAiSettings();

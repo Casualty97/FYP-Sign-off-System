@@ -198,5 +198,5 @@ function write(settings, { part = false } = {}) {
 // (loaded on call, because aiSettings/store.js loads this file)
 const localAiOn = () => require('../aiSettings/store').ollamaInUse();
 
-module.exports = { read, note: file.note, validate, write, repair, localAiOn, FILE_NAME, DETECTORS, DEFAULTS, LIMITS };
+module.exports = { read, note: file.note, partProblem: file.partProblem, validate, write, repair, localAiOn, FILE_NAME, DETECTORS, DEFAULTS, LIMITS };
 // <Jun Kai end>
