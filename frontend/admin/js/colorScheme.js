@@ -203,6 +203,8 @@ function adminDarkRules(rules) {
         if (rule.type === 1) {
             const css = adminDarkRule(rule);
             if (css) out.push(css);
+        } else if (rule.type === 4 && rule.media.mediaText === 'print') {
+            continue; // paper is white, so a page that is printed in dark mode keeps the colours of the print rules
         } else if (rule.type === 4 || rule.type === 12) {
             const inner = adminDarkRules(rule.cssRules);
             if (inner.length) out.push(`@${rule.type === 4 ? 'media' : 'supports'} ${rule.type === 4 ? rule.media.mediaText : rule.conditionText} { ${inner.join(' ')} }`);

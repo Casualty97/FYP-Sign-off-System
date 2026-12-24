@@ -252,6 +252,11 @@ test('the print view holds part 7: it may run over a page, and no step, result o
     has(print, '#mt-file .mt-fsec.mt-inv { break-inside: auto; }', '#mt-file .mt-checked :is(li, .mt-walk-read) { break-inside: avoid; }', '#mt-file .mt-checked :is(h4, h5) { break-after: avoid; }');
     // nothing hides it, and each class it draws has a rule on the page
     for (const line of print.split('\n').filter((l) => l.includes('display: none'))) hasNot(line, 'mt-file-wide', 'mt-checked', 'mt-walk', 'mt-log');
+    // paper is white: the dark colours, which the page makes from each rule of the screen, are not made from a rule for the print
+    const scheme = read('colorScheme.js').split('\r\n').join('\n'), from = scheme.indexOf('function adminDarkRules(rules) {');
+    const dark = vm.runInNewContext(`${scheme.slice(from, scheme.indexOf('\n}', from) + 2)} const adminDarkRule = (rule) => 'dark ' + rule.of; adminDarkRules`);
+    const media = (mediaText, of) => ({ type: 4, media: { mediaText }, cssRules: [{ type: 1, of }] });
+    assert.deepEqual([...dark([{ type: 1, of: 'screen' }, media('print', 'paper'), media('(max-width: 900px)', 'narrow')])], ['dark screen', '@media (max-width: 900px) { dark narrow }']);
     for (const name of new Set([...shown.join('').matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1].split(' ')))) assert.ok(new RegExp(`\\.${name}(?![\\w-])`).test(css), name);
 });
 // <Jun Kai end>
