@@ -66,6 +66,15 @@ test('readNew picks up only whole new lines, follows a file that appears later a
     assert.deepEqual(messages(reader, 24 * 7), ['first', 'second', 'third', 'fourth'], 'the 7-day cut applies to new lines too');
 });
 
+test('a line that is only for the count on the Email page is handed to nobody', () => {
+    const file = fileWith('server', line(3 * HOUR, 'held back', { level: 'info' }) + line(2 * HOUR, 'a warning'));
+    const reader = createLogReader([file], { now: () => NOW });
+    reader.load();
+    fs.appendFileSync(file, line(1 * HOUR, 'held back', { level: 'info' }) + line(1 * HOUR, 'an error', { level: 'error' }));
+    reader.readNew();
+    assert.deepEqual(messages(reader, 24), ['a warning', 'an error']);
+});
+
 test('a rotated file is followed: the lines written before the rotation come from the .1 file', () => {
     const server = fileWith('server', line(5 * HOUR, 'a'));
     const reader = createLogReader([server], { now: () => NOW });

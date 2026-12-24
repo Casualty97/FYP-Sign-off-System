@@ -6,9 +6,15 @@
 // form is open too, and each report sends an email to the centre itself: at most 10 in 24 hours for each of the two servers.
 // The fault emails and password resets of the admins use the same account and do not come through here: the other 30 are
 // for them.
+// One address gets at most half of the 450 (overShare below), so one phone cannot use up the emails of all visitors.
 const { performance } = require('perf_hooks');
+const requestAddress = require('../../core/requestAddress');
+const { isOwnAddress } = require('../../core/localPc');
+const heldBack = require('./heldBack');
 
 const MAX_EMAILS = 450;
+const ONE_ADDRESS = Math.floor(MAX_EMAILS / 2); // the PC itself, the VIP tablet and a tablet with a name have no such share
+const TABLET_SEEN_MIN = 10; // a named tablet reports every minute, so its address counts as its own for so long
 const MAX_REPORTS = 10; // emails about Lost & Found reports, for each server
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATABASE_MS = 2000; // the longest wait for the count, and for a sign off to say that its email went out
@@ -21,10 +27,13 @@ const COUNT = `SELECT COUNT(*) AS n FROM feedback
 // The reason comes first, because the title of an incident shows only the start of this text. The sign off route prints it
 // as an error, but nothing is broken, so it is kept as a warning and opens no incident about server errors.
 const STOPPED = `The kiosk reached its own limit for visitor emails (${MAX_EMAILS} in 24 hours), so this email was not sent`;
-require('../../core/log').onPurpose.add(STOPPED);
+const SHARE_STOPPED = `This device used its half of the visitor emails (${ONE_ADDRESS} in 24 hours), so this email was not sent`;
+for (const text of [STOPPED, SHARE_STOPPED]) require('../../core/log').onPurpose.add(text);
 
 const onTheWay = []; // the emails this server is sending now, in the order they came; the other server does not see them
-const sent = []; // when each email of this server went out in the last 24 hours, oldest first
+// Each email this server sent in the last 24 hours, oldest first: { at, address }. The address is null for the PC itself
+// and for an email with no sign off behind it. Only in memory: a restart starts the shares again, not the 450.
+const sent = [];
 const reports = []; // the same for the emails about Lost & Found reports
 let counted = { n: 0, at: -Infinity }; // the last count of the database that worked, and when
 const KEPT_MS = 60 * 60 * 1000; // for so long it stands in for counts that fail
@@ -57,8 +66,39 @@ async function countInDatabase() {
 // deleted, and one whose row did not say yet that its email went out when the database counted.
 function sentInADay() {
     const now = performance.now(); // a change of the PC's clock does not touch it
-    while (sent.length && now - sent[0] >= DAY_MS) sent.shift();
-    return Math.max(sent.length, counted.n + sent.filter((at) => at > counted.at - DATABASE_MS).length);
+    while (sent.length && now - sent[0].at >= DAY_MS) sent.shift();
+    return Math.max(sent.length, counted.n + sent.filter(({ at }) => at > counted.at - DATABASE_MS).length);
+}
+
+// Whether the VIP tablet of the Kiosk Settings or a tablet with a name on the System Health page is at this address now.
+// Every phone that opens the kiosk page reports there too, so only the name says which ones are the centre's.
+async function isOwnTablet(address) {
+    const { vipTabletIp } = require('../parameters/store').readParametersConfig().contentSettings || {};
+    if (require('../feedback/vipTablet').isVipTabletSubmission(vipTabletIp, address)) return true;
+    const ids = Object.keys(require('../health/tabletNames').all());
+    if (!ids.length) return false;
+    const sql = `SELECT ip FROM device_heartbeats
+        WHERE device_id IN (${ids.map(() => '?').join(', ')}) AND last_seen >= NOW() - INTERVAL ${TABLET_SEEN_MIN} MINUTE`;
+    let timer;
+    try {
+        const rows = await Promise.race([
+            new Promise((resolve, reject) => require('../../core/db').all(sql, ids, (error, found) => (error ? reject(error) : resolve(found)))),
+            new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('no answer')), DATABASE_MS); })
+        ]);
+        return rows.some(({ ip }) => requestAddress.plain(ip) === address);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Whether this address used its half. The tablets are asked for only then, so a normal email asks nothing. When they
+// cannot be asked for the email goes out, and only the 450 hold.
+async function overShare(place) {
+    if (!place.address) return false;
+    const now = performance.now();
+    const before = [...sent.filter(({ at }) => now - at < DAY_MS), ...onTheWay.slice(0, onTheWay.indexOf(place))];
+    if (before.filter(({ address }) => address === place.address).length < ONE_ADDRESS) return false;
+    try { return !await isOwnTablet(place.address); } catch { return false; }
 }
 
 function sayPaused(kind, text) {
@@ -82,24 +122,32 @@ async function sendReport(sendEmail) {
     return result;
 }
 
-// Sends one visitor email. When the limit is reached it answers like an email that failed
+// Sends one visitor email. When the limit or a share is reached it answers like an email that failed
 async function send(sendEmail) {
-    const place = {};
+    const address = requestAddress.take();
+    const place = { address: address && !isOwnAddress(address) ? address : null };
     onTheWay.push(place); // before the first wait, so emails of the same moment see each other
     try {
         await countInDatabase();
+        const over = await overShare(place);
         // both numbers in one step: an email that ends between two steps would be in neither
         if (sentInADay() + onTheWay.indexOf(place) >= MAX_EMAILS) {
+            heldBack.note('limit');
             sayPaused('visitors', `Emails to visitors are paused: the kiosk reached its own limit of ${MAX_EMAILS} in 24 hours. Sign offs are still saved, and emails to admins still go out. If the centre did not have that many visitors, someone may be using the form to send emails: look at the newest sign offs`);
             return { success: false, error: STOPPED };
         }
+        if (over) {
+            heldBack.note('share');
+            sayPaused('share', `One device used its half of the visitor emails (${ONE_ADDRESS} in 24 hours), so more emails from there are not sent. Sign offs are still saved, and other devices still send. If it is a tablet of the centre, give it a name under System Health, Tablets`);
+            return { success: false, error: SHARE_STOPPED };
+        }
         const result = await sendEmail();
-        if (result.success) sent.push(performance.now());
+        if (result.success) sent.push({ at: performance.now(), address: place.address });
         return result;
     } finally {
         onTheWay.splice(onTheWay.indexOf(place), 1);
     }
 }
 
-module.exports = { send, sendReport, STOPPED };
+module.exports = { send, sendReport, STOPPED, SHARE_STOPPED, MAX_EMAILS, ONE_ADDRESS };
 // <Jun Kai end>
