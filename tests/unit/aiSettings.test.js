@@ -1105,22 +1105,49 @@ test('what a failed save switched on and could not take back is held off, in the
     }
 });
 
+// the store on two files that are kept in memory, so thousands of saves take a second. failing.now(n) says whether the
+// n-th write or removal fails
+function memorySetup(own, advisorOn, holding) {
+    const FILE = 'memory:ai-settings.json';
+    const files = new Map();
+    let stamp = 1n;
+    const put = (name, value) => files.set(name, { text: JSON.stringify(value), at: stamp++ });
+    const real = { read: fs.readFileSync, stat: fs.statSync };
+    const missing = Object.assign(new Error('no such file (test)'), { code: 'ENOENT' });
+    const found = (name) => { if (!files.has(name)) throw missing; return files.get(name); };
+    const ours = (name) => String(name).startsWith('memory:');
+    fs.readFileSync = (name, ...rest) => (ours(name) ? found(name).text : real.read(name, ...rest));
+    fs.statSync = (name, ...rest) => (ours(name) ? { mtimeNs: found(name).at, ctimeNs: 1n, size: 1n, ino: 1n } : real.stat(name, ...rest));
+    put(FILE, own);
+    if (holding) put('memory:ai-settings-off.json', { off: holding });
+    let aiops = { localAi: true, advisor: { enabled: advisorOn, model: MODEL } };
+    let n = 0;
+    const failing = { now: () => false };
+    const step = () => { if (failing.now(n++)) throw new Error('could not be written (test)'); };
+    const make = () => aiSettings.createStore({
+        file: () => FILE, now: () => 1e12,
+        aiops: { read: () => aiops, write: (next) => { step(); aiops = JSON.parse(JSON.stringify(next)); } },
+        writeJson: (name, value) => { step(); put(name, value); },
+        removeFile: (name) => { found(name); step(); files.delete(name); }
+    });
+    return { store: make(), other: make, failing, done: () => { fs.readFileSync = real.read; fs.statSync = real.stat; } };
+}
+
 test('no fault of any write lets a feature work that was off and not asked for, and a failed save switches nothing on', () => {
     const keys = ['all', 'reportModels', 'incidentAdvisor'];
     const faults = [];
     for (let i = 0; i < 5; i++) faults.push([`only write ${i}`, (n) => n === i], [`every write from ${i} on`, (n) => n >= i]);
     const seen = { runs: 0, failed: 0, file: 0, memory: 0 };
     quietErrors(() => {
-        for (let b = 0; b < 8; b++) for (let r = 1; r < 27; r++) for (const [name, fault] of faults) {
+        for (const holding of [null, ['all'], ['reportModels']]) for (let b = 0; b < 8; b++) for (let r = 1; r < 27; r++) for (const [name, fault] of faults) {
             const own = { ...OWN_OFF, all: Boolean(b & 1), reportModels: Boolean(b & 2) };
             const request = {};
             keys.forEach((key, i) => { const pick = Math.floor(r / 3 ** i) % 3; if (pick) request[key] = pick === 2; });
-            let n = 0;
-            const fail = () => fault(n++);
-            const t = failingSetup({ own, aiopsStart: { localAi: true, advisor: { enabled: Boolean(b & 4), model: MODEL } }, failOwn: fail, failAiops: fail, failHold: fail });
+            const t = memorySetup(own, Boolean(b & 4), holding);
             try {
-                const label = JSON.stringify({ own, advisor: Boolean(b & 4), request, name });
+                const label = JSON.stringify({ own, advisor: Boolean(b & 4), holding, request, name });
                 const before = { saved: t.store.saved(), works: working(t.store) };
+                t.failing.now = fault;
                 let error = null;
                 try { t.store.save(request); } catch (e) { error = e; }
                 const by = (t.store.status().held || {}).by;
@@ -1135,14 +1162,16 @@ test('no fault of any write lets a feature work that was off and not asked for, 
                 if (request.all === false) assert.deepEqual(after.works, [], `all AI off did not work: ${label}`);
                 if (request.all === false && by !== 'memory') assert.deepEqual(restarted, [], `all AI off did not last, without a word: ${label}`);
                 if (error && request.all !== false && name.startsWith('only')) assert.deepEqual([after, error.changed], [before, []], `not as before: ${label}`);
+                if (error) assert.deepEqual(error.changed.map(([key]) => key), aiSettings.KEYS.filter((key) => key in request && after.saved[key] !== before.saved[key]), `changed says something else: ${label}`);
+                if (!error && !by) for (const [key, value] of Object.entries(request)) assert.deepEqual([after.saved[key], t.other().saved()[key]], [value, value], `answered as saved: ${label}`);
                 seen.runs += 1;
                 if (error) seen.failed += 1;
                 if (by) seen[by] += 1;
             } finally { t.done(); }
         }
     });
-    assert.equal(seen.runs, 8 * 26 * 10);
-    assert.ok(seen.failed > 300 && seen.file > 0 && seen.memory > 20, `every kind of outcome was met: ${JSON.stringify(seen)}`);
+    assert.equal(seen.runs, 3 * 8 * 26 * 10);
+    assert.ok(seen.failed > 1000 && seen.file > 100 && seen.memory > 50, `every kind of outcome was met: ${JSON.stringify(seen)}`);
 });
 
 // ---------------------------------------------------------------- what the route answers for it

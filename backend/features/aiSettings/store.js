@@ -33,10 +33,11 @@ const SETUP_RETRY_MS = 60 * 1000;
 const HOLD_RETRY_MS = 60 * 1000;
 // What the page says while a switch is held off and the settings file does not say so itself. all: every AI feature.
 // some: what a failed save switched on. file: the small file holds it. memory: only this server does
+const HELD_ASK = 'Ask the person who looks after this PC to check the free space on the disk and the file backend\\data\\ai-settings.json.';
 const HELD_TEXT = {
     all: {
-        file: 'Every AI feature is off, and stays off after a restart. The AI settings file could not be saved, so a second small file on the server keeps AI off. Ask the person who looks after this PC to check the disk.',
-        memory: 'Every AI feature is off in this server, but that could not be saved. If the server restarts now, the switches saved before count again, and AI can be on. The kiosk server (port 3003) follows the saved switches too, so its pledge check may still use AI. Open this page again after a minute: the server then tries again to save it. Ask the person who looks after this PC to check the disk.'
+        file: `Every AI feature is off, and stays off after a restart. The AI settings file could not be saved, so a second small file on the server keeps AI off. ${HELD_ASK}`,
+        memory: `Every AI feature is off in this server, but that could not be saved. If the server restarts now, the switches saved before count again, and AI can be on. The kiosk server (port 3003) follows the saved switches too, so its pledge check may still use AI. Open this page again after a minute: the server then tries again to save it. ${HELD_ASK}`
     },
     some: {
         file: 'A save failed, and the AI settings file could not be put back. A second small file on the server keeps off what that save switched on, also after a restart.',
