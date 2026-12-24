@@ -386,6 +386,18 @@ test('the browser is opened with the command of the system, and a command that c
     assert.equal(runLog.openUrl(URL, { platform: 'win32', run: () => { throw new Error('spawn failed'); } }), false);
 });
 
+test('the note of a crash, which the History list shows, names no photo and no address of a visitor', (t) => {
+    const write = t.mock.method(require('../../backend/core/stopNote'), 'write', () => true);
+    const program = new (require('events').EventEmitter)();
+    runLog.noteExits(program);
+    program.emit('uncaughtExceptionMonitor', new Error("EIO: i/o error, open 'C:\\kiosk\\uploads\\photos\\Mei_Lin_1.png' for mei@example.com"));
+    program.emit('uncaughtExceptionMonitor', 'x is not defined');
+    program.emit('uncaughtExceptionMonitor', undefined);
+    assert.deepEqual(write.mock.calls.map((call) => call.arguments), [
+        ['crash', "EIO: i/o error, open 'C:\\kiosk\\uploads\\photos\\photo-of-a-visitor' for <email>"], ['crash', 'x is not defined'], ['crash', 'undefined']
+    ]);
+});
+
 // begin() with stand-ins and its own files: what goes into the History list at a start
 function beginWith({ previous, note, events, startedBy = '', over = {}, env = {} }) {
     runLog.reset();
