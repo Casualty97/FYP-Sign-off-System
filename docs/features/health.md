@@ -127,7 +127,9 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   yet answered a statement of an earlier check". Without this rule every round would send the same INSERT again, and all
   of them would be saved when MySQL goes on. Reads are still sent, so the database check keeps measuring the database
   itself. A read that was given up is forgotten after 10 minutes. A write is only forgotten when its own answer or
-  error comes.
+  error comes. The cost: when its connection dies without a word, which needs a MySQL on another PC that lost its power,
+  the checks keep failing with these words until the connection reports its end (the pool of db.js has TCP keepalive
+  on, with the timing of Windows, not measured) or the admin server is started again.
 - The check of the anomaly detection first asks the guard whether a statement of an earlier round is still out
   (`db.late()`). If one is, the check counts as a failed database check. So a database that takes no writes is counted
   as an outage although its reads still answer (see aiops.md, A database that hangs).
