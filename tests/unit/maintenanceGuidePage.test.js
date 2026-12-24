@@ -483,6 +483,13 @@ test('the reader keeps the place: the pressed button holds the focus while it is
     p.doc.activeElement = p.doc.body;
     await p.release();
     assert.deepEqual([p.doc.activeElement === p.doc.body, p.focused.length, p.shown.length, p.moved.length, p.acts()], [true, 1, 2, 1, BACKUP]);
+    // "Start the checks" is gone with its answer too when "Try these again" stands further down: that is another button
+    const other = await world({ how: { visitor_archives: 'fail' } }), q = await page(other);
+    await q.go('guide-checks');
+    assert.deepEqual([q.acts().includes('guide-checks'), q.doc.activeElement.dataset.act, q.focused], [true, undefined, [{ preventScroll: true }]]);
+    // and it keeps the focus itself when it is the one that was pressed
+    await q.go('guide-checks');
+    assert.deepEqual([q.acts().includes('guide-checks'), q.doc.activeElement.dataset.act], [true, 'guide-checks']);
     // a number that is no date is written as a time that is not recorded
     p.ctx.card.guide = { ...p.ctx.card.guide, readingAt: 1e20, waitMs: 60000 };
     p.paint();

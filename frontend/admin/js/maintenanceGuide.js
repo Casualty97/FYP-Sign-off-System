@@ -625,15 +625,16 @@ const maintenanceGuide = (() => {
 
     // Draws the page again, and nothing more for a reader who went elsewhere meanwhile. A reader whose button is gone
     // with the answer is put at the start of the guide, and the page does not jump. answered: what the server said to
-    // the press, or else the buttons of the step that came with the answer, is brought into view by the shortest way
-    function paint(answered) {
+    // the press, or else the buttons of the step that came with the answer, is brought into view by the shortest way.
+    // begun: that answer was the one to "Start the checks", so a button with its request now is "Try these again"
+    function paint(answered, begun) {
         const was = document.activeElement, held = Boolean(was && was.dataset && String(was.dataset.act).indexOf('guide-') === 0), y = window.scrollY;
         mtIncidentsRepaint();
         if (!held) return;
         // a narrow window scrolls as a whole, and the browser moves it when the line about the wait comes in: the pressed button keeps its place
         if (!answered && window.scrollY !== y) window.scrollTo(window.scrollX, y);
         const is = document.activeElement, box = document.querySelector('.mt-walk'), rows = box ? box.querySelectorAll('.mt-btns') : [];
-        if (box && !(is && is.dataset && is.dataset.act)) box.focus({ preventScroll: true });
+        if (box && (begun || !(is && is.dataset && is.dataset.act))) box.focus({ preventScroll: true });
         const show = answered ? document.querySelector('.mt-walk-note') || rows[0] : null;
         if (show) show.scrollIntoView({ block: 'nearest' });
     }
@@ -683,7 +684,7 @@ const maintenanceGuide = (() => {
             loadIncidentDetail(key);
         }
         st.quiet = performance.now() + QUIET_MS;
-        paint(true);
+        paint(true, Boolean(status === 200 && body.step && body.step.did === 'start'));
         speak(spoken(key));
     }
 
