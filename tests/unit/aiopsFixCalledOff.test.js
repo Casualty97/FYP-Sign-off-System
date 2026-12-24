@@ -31,7 +31,7 @@ const notSent = () => Object.assign(new Error('The database does not answer'), {
 
 // A fixer over the memory store. w.fail: the error the next 'fix' event ends with, and w.land() then writes that event
 // as MySQL would when it ends the statement late. w.failDone: the error the next 'fix-done' event ends with.
-function setup({ conf = {} } = {}) {
+function setup({ conf = {}, automation = 'on' } = {}) {
     let t = START;
     const base = incidents.memoryStore();
     const w = { fail: null, failDone: null, landings: [], reads: 0 };
@@ -63,7 +63,7 @@ function setup({ conf = {} } = {}) {
         lastAttempt: () => shared.last,
         noteAttempt: (at) => { calls.noted.push(at); shared.last = at; },
         gapMs: () => 5 * MINUTE,
-        automation: () => 'on',
+        automation: () => automation,
         audit: (action, by, id) => calls.audits.push({ action, by, id }),
         now: () => new Date(t)
     });
@@ -273,6 +273,31 @@ test('an approval by an admin that was called off is answered the same way, and 
     assert.equal(s.calls.start, 1);
 });
 
+test('a dry run whose record was saved and whose answer was given up is not called off', async () => {
+    const s = setup({ automation: 'dry-run' });
+    const id = await s.store.insert(kioskDown());
+    s.w.failDone = givenUp();
+    assert.equal(await s.fixer.sweep(), 0);
+    assert.deepEqual(await s.shape(id), ['fix']);
+    for (let i = 0; i < 12; i++) {
+        s.advance(MINUTE);
+        assert.equal(await s.fixer.sweep(), 0);
+    }
+    assert.deepEqual([await s.shape(id), s.calls.start], [['fix'], 0], 'its record was saved, so nothing says "not started"');
+});
+
+test('a store that cannot list the events of an incident: nothing is answered, and the runs by itself go on', async () => {
+    const s = setup();
+    const id = await s.store.insert(kioskDown());
+    s.w.fail = givenUp();
+    assert.equal(await s.fixer.sweep(), 0);
+    s.store.events = undefined;
+    s.advance(10 * MINUTE);
+    assert.equal(await s.fixer.sweep(), 1);
+    await flush();
+    assert.deepEqual([await s.shape(id), s.calls.start], [['fix'], 1]);
+});
+
 test('a later run by itself keeps its own wait when an older record lands after it', async () => {
     const s = setup();
     const id = await s.store.insert(kioskDown());
@@ -363,6 +388,32 @@ test('the page and the email after a real run that failed and a run that was cal
     // a newer real run with no answer yet, after the run that was called off: it is the one the page tells, as running
     const newer = await shown([...REAL, ...CALLED_OFF, [13, 'fix', { ...BY_ITSELF, attempt: 'a2' }]], { now: 14 });
     assert.deepEqual([newer.row.fixRun.began, newer.row.fixRun.ok, newer.card.fix.status.state, newer.card.fix.limits.used], [minute(13), null, 'running', 2]);
+});
+
+test('the page words a run that was called off by who asked for it, and the list still comes when a timeline cannot be read', async () => {
+    const off = (attempt) => [12, 'fix-done', { ...CALLED_OFF[1][2], attempt }];
+    const jane = await shown([[12, 'fix', { ...BY_ITSELF, by: 'jane', automatic: false, attempt: 'a1' }], off('a1')], { now: 14 });
+    assert.ok(jane.file.includes('9:12 am jane approved: start the kiosk server (nothing was started) 9:12 am Not started: the database did not save the record of the start in time'), jane.file);
+    assert.ok(jane.file.includes('No fix was approved'), jane.file);
+    // a record that does not say who asked
+    const nobody = await shown([[12, 'fix', { fix: 'start-kiosk', attempt: 'a1' }], off('a1')], { now: 14 });
+    assert.ok(nobody.file.includes('9:12 am A fix was asked for (nothing was started). Who started the fix is not recorded 9:12 am Not started:'), nobody.file);
+
+    // the list: the timeline of this incident cannot be read, so the run before the one that was called off is not known
+    const store = incidents.memoryStore();
+    routes.engine.conf = { fixes: { 'start-kiosk': 'auto' } };
+    const id = await store.insert({
+        fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, occurrences: 1,
+        status: 'open', opened_at: minute(0), last_seen_at: minute(10), resolved_at: null, resolved_by: null, verdict: null
+    });
+    for (const [n, type, detail] of [...REAL, ...CALLED_OFF]) await store.addEvent(id, type, detail, minute(n));
+    store.events = async () => { throw new Error('the timeline cannot be read'); };
+    const clock = Date.now;
+    Date.now = () => NINE + 14 * MINUTE;
+    try {
+        const [row] = await routes.list(store);
+        assert.deepEqual([row.id, row.fixRun, row.fix.state, row.fix.limits], [id, null, 'offer', null]);
+    } finally { Date.now = clock; }
 });
 
 // The whole way with the real read guard: the 'fix' event is an INSERT on a pool whose MySQL freezes for 45 seconds

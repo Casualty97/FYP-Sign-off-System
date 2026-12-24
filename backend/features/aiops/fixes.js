@@ -172,7 +172,6 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         // only a run by itself asks KIOSK_AUTOMATION; an admin's approval is a press of Start kiosk
         const mode = automatic ? automation() : 'on';
         if (!test && mode === 'off') throw fail(409, 'This PC does not start programmes by itself (KIOSK_AUTOMATION=off in backend/.env), so nothing runs without an approval');
-        const triedBefore = tried.get(incident.id);
         if (automatic) tried.set(incident.id, now().getTime());
         const dryRun = !test && mode === 'dry-run';
         // the lock goes on before the first await, so a second call that arrives meanwhile gets "already running"
@@ -194,7 +193,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
             // The 'fix' event was given up after MySQL had got it (sent), so it can still land. Nothing is started
             // without it, and the run is kept as called off until settle() finds the event.
             if (!saved && error && error.sent === true) {
-                unsettled.set(incident.id, [...(unsettled.get(incident.id) || []), { attempt, fix: fixKey, triedAt: automatic ? tried.get(incident.id) : null, triedBefore, at: iso() }]);
+                unsettled.set(incident.id, [...(unsettled.get(incident.id) || []), { attempt, fix: fixKey, triedAt: automatic ? tried.get(incident.id) : null, at: iso() }]);
             }
             throw error;
         }
@@ -260,9 +259,10 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
 
     // The runs that were called off, once a check reaches the database again. One whose 'fix' event did land gets a
     // 'fix-done' that says nothing was started, dated when it was called off, and no audit line, because there was no
-    // start. The wait before the next run by itself then counts from the run before it again, so the real start can
-    // come in the same sweep. A run stays here until its event is found or its incident is closed, and when the
-    // 'fix-done' cannot be written it is tried again at the next check.
+    // start. Its time is then no longer held against the next run by itself (the run before it was 10 minutes or more
+    // earlier, or it would not have been due), so the real start can come in the same sweep. A run stays here until
+    // its event is found or its incident is closed, and when the 'fix-done' cannot be written it is tried again at the
+    // next check.
     async function settle() {
         if (typeof store.events !== 'function') return;
         const open = new Set((await store.listOpen()).map((incident) => incident.id));
@@ -274,9 +274,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
                 if (!has('fix-done', run.attempt)) await store.addEvent(id, 'fix-done', { fix: run.fix, ok: false, notStarted: true, message: NOT_STARTED, attempt: run.attempt }, run.at);
                 runs.splice(runs.indexOf(run), 1);
                 // only while no later run by itself has been tried on this incident
-                if (run.triedAt === null || tried.get(id) !== run.triedAt) continue;
-                if (run.triedBefore) tried.set(id, run.triedBefore);
-                else tried.delete(id);
+                if (run.triedAt !== null && tried.get(id) === run.triedAt) tried.delete(id);
             }
             if (!runs.length || !open.has(id)) unsettled.delete(id);
         }
