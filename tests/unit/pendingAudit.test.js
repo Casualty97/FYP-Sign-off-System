@@ -871,8 +871,11 @@ test('a file that the other server is still writing is not called damaged, one t
     const s = setup(t), box = s.make();
     s.put(`${nameOf(1)}.77.tmp`, '{"id":');
     assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [], unread: 1 });
-    s.clock.at = T + MINUTE;
-    assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [], damaged: 1 });
+    // a minute later, or when the clock was set back since
+    for (const at of [T + MINUTE, T - MINUTE]) {
+        s.clock.at = at;
+        assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [], damaged: 1 });
+    }
 });
 
 // ---------------------------------------------------------------- where it is switched on
