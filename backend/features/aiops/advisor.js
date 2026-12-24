@@ -11,6 +11,7 @@
 // comes back; rule advice is written whatever they say.
 // <Jun Kai start>
 const { shapeOf, hoursText, levelsText, riseSpan } = require('./detectors');
+const { pathCase } = require('./playbooks');
 
 const ACTIONS = {
     none: 'Nothing to do yet: keep an eye on it',
@@ -256,9 +257,8 @@ const PATH_ADVICE = {
     'questions:warn': ['The feedback form gets an empty list of questions.', [['Every question is switched off or deleted'], ['The questions could not be read from the database']]],
     save: ['The check could not save a test sign off.', [['The database refused a part of the save, or took too long'], ['A table or a column is missing after an update', 'low']]]
 };
-function pathAdvice(incident, subject) {
-    const key = savedEvidence(incident).state === 'warn' ? `${subject}:warn` : subject;
-    const known = Object.hasOwn(PATH_ADVICE, key) ? key : subject;
+function pathAdvice(incident) {
+    const known = pathCase(incident);
     return Object.hasOwn(PATH_ADVICE, known) ? PATH_ADVICE[known] : ['A step that visitors need failed its check.', [['The admin server or the database did not answer in time']]];
 }
 
@@ -275,7 +275,7 @@ function riseAdvice(advice, incident, subject) {
             ? advice('run-archive-now', summary, [['Visitor photos and records piling up']], 'An archive frees space without losing records.')
             : advice('restart-kiosk-server', summary, [['A program slowly holding more memory'], ['Many browser tabs or apps left open']], 'A restart gives the memory back if the kiosk server is the one holding it.');
     }
-    let summary = `${name} use went up before this incident opened.`;
+    let summary = `${name} use went up earlier.`;
     if (['step', 'jumps', 'unsure'].includes(shape) && span && Number.isFinite(before) && Number.isFinite(after)) {
         const [low, high] = levelsText(before, after);
         summary = `${name} use went up ${shape === 'step' ? 'suddenly ' : ''}from about ${low} to ${high}${shape === 'jumps' ? ' in more than one jump' : ''} between ${span[0]} and ${span[1]}.`;
@@ -314,7 +314,7 @@ function ruleAdvice(incident) {
     }
     if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down'], ['The server PC changed its address']] : [['The tablet is off, asleep or out of battery'], ['It lost the Wi-Fi'], ['The kiosk page was closed']], 'A tablet that does not report cannot take sign-offs.');
     if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again'], ['The database or a file was not reachable for a moment']], 'The log lines say which part failed.');
-    if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident, subject), PATH_WHY);
+    if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident), PATH_WHY);
     if (detector === 'drift') return riseAdvice(advice, incident, subject);
     if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC'], ['Windows updates or a virus scan'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
     if (detector === 'test') return advice('none', 'This is a test incident, so it needs no action.', [['Its numbers are made up']], 'It closes by itself.');

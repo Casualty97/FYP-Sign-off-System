@@ -7,11 +7,12 @@
 // <Jun Kai start>
 const mysqlService = require('../health/mysqlService');
 const { RULES } = require('../maintenance/detector');
+const { MISSING_TABLE, NO_QUESTIONS } = require('../maintenance/probes');
 const { shapeOf, riseSpan } = require('./detectors');
 const key = (name) => `[[${name}]]`;
 const step = (text, live = null) => (live ? { text, live } : { text });
 const OPEN_TASK_MANAGER = `Press ${key('Ctrl')} + ${key('Shift')} + ${key('Esc')} to open Task Manager.`;
-const RESTART_APP = 'restart the app at a quiet time: **Operating Hours** in the sidebar, switch to **Manual**, press **Restart application**, then switch back to **Automatic**';
+const RESTART_APP = 'restart the app at a quiet time: **Operating Hours** in the sidebar (System Admin only), switch to **Manual**, press **Restart application**, then switch back to **Automatic**';
 // A busy programme may be a backup, an export or the kiosk itself, so no step ever says to end one. The warning sits
 // in this step, so it stays when the busiest list cannot be read and its step is left out. Ollama only while the Local
 // AI models switch is on: off, nothing in the app uses it
@@ -152,10 +153,17 @@ const PATH_STEPS = {
     ],
     other: () => ['A step that visitors need failed its check, so a visitor may get stuck there.', TRY_AGAIN, DB_CARDS, PATH_LOG, PATH_HELP]
 };
-function pathSteps(incident) {
+// A warning has its own words only when its answer says which one it is. Any other one, for example about a
+// certificate, gets the words of the step
+const KNOWN_WARN = { [NO_QUESTIONS]: 'questions:warn', [MISSING_TABLE]: 'db:warn' };
+function pathCase(incident) {
+    const { state, summary } = evidenceOf(incident);
+    const known = state === 'warn' && Object.hasOwn(KNOWN_WARN, String(summary)) ? KNOWN_WARN[summary] : '';
     const subject = String((incident && incident.subject) || '');
-    const warn = `${subject}:warn`;
-    const name = evidenceOf(incident).state === 'warn' && Object.hasOwn(PATH_STEPS, warn) ? warn : subject;
+    return known.split(':')[0] === subject ? known : subject;
+}
+function pathSteps(incident) {
+    const name = pathCase(incident);
     return (Object.hasOwn(PATH_STEPS, name) ? PATH_STEPS[name] : PATH_STEPS.other)().map((text) => step(text));
 }
 
@@ -205,7 +213,7 @@ const STEPS = {
             ];
         }
         return [
-            step('Open **Operating Hours** in the sidebar.'),
+            step('Open **Operating Hours** in the sidebar (System Admin only).'),
             step('In **Manual** mode, press **Start kiosk**. In **Automatic** mode it starts by itself within 5 minutes while a policy keeps the kiosk on.'),
             step('Wait half a minute: this incident closes once the kiosk answers again.')
         ];
@@ -238,7 +246,7 @@ const STEPS = {
         step(incident.detector === 'drift' ? riseStays('disk') : 'Check **This PC** again in a day: this incident closes once the disk stops filling this fast.')
     ],
     'check-mail-login': () => [
-        step('Open **Mail Account** in the sidebar and press **Check again**.'),
+        step('Open **Mail Account** in the sidebar (System Admin only) and press **Check again**.'),
         step('For Gmail, make a new **App Password** (Google Account, **Security**, **2-Step Verification**, **App passwords**).'),
         step('Paste it into the password box and press **Save**.'),
         step('This incident closes once the login works again.')
@@ -249,7 +257,7 @@ const STEPS = {
             return [
                 step('Check the kiosk PC is on the network: the network icon at the bottom right of the screen.'),
                 step('Check the Wi-Fi router is on: the tablets reach the kiosk PC through it.'),
-                step('On **System Health**, check the **Kiosk server** card: if it is down, start it first (**Operating Hours**).'),
+                step('On **System Health**, check the **Kiosk server** card: if it is down, start it first (**Operating Hours** in the sidebar, System Admin only).'),
                 step('Reopen the kiosk page on one tablet to see if it comes back.')
             ];
         }
@@ -257,7 +265,7 @@ const STEPS = {
         return [
             step(`Go to the tablet **${name}** and check the screen is on and it is charging.`),
             step('Check it is on the same Wi-Fi as the kiosk PC (**Settings**, **Wi-Fi**).'),
-            step('Reopen the kiosk page: scan the QR code on the **Feedback QR Code** page, or pull down to refresh.'),
+            step('Reopen the kiosk page: scan the QR code on the **Feedback QR Code** page (System Admin only), or pull down to refresh.'),
             step('Within a minute it reports again and this incident closes by itself.')
         ];
     },
@@ -298,5 +306,5 @@ function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = tr
     return { action, fix: null, steps, fallback: withLog ? { title: 'If it does not come back', steps: KIOSK_LOG } : null };
 }
 
-module.exports = { allowedFor, chooseAction, helpFor, STEPS };
+module.exports = { allowedFor, chooseAction, helpFor, pathCase, STEPS };
 // <Jun Kai end>

@@ -11,7 +11,7 @@ const advisor = require('../../backend/features/aiops/advisor');
 const playbooks = require('../../backend/features/aiops/playbooks');
 const settings = require('../../backend/features/aiops/settings');
 const { detectPath, RULES } = require('../../backend/features/maintenance/detector');
-const { MISSING_TABLE } = require('../../backend/features/maintenance/probes');
+const { MISSING_TABLE, NO_QUESTIONS } = require('../../backend/features/maintenance/probes');
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -39,7 +39,7 @@ const PATH_CASES = {
     'db down': pathIncident('db', 'down', 'The database did not answer: ER_DISK_FULL'),
     'db warn': pathIncident('db', 'warn', MISSING_TABLE),
     'questions down': pathIncident('questions', 'down', 'The questions answered 500'),
-    'questions warn': pathIncident('questions', 'warn', 'The feedback form has no questions to show'),
+    'questions warn': pathIncident('questions', 'warn', NO_QUESTIONS),
     'save down': pathIncident('save', 'down', 'A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT')
 };
 
@@ -66,6 +66,43 @@ test('every visitor path fault gets steps of its own: what is broken, what to lo
     assert.match(of('save down'), /\*\*Feedback\*\* in the sidebar/);
     // the last run decides: a form without questions that then fails fully gets the steps of the failure
     assert.deepEqual(playbooks.helpFor({ ...PATH_CASES['questions warn'], evidence: { ...PATH_CASES['questions warn'].evidence, state: 'down' } }, null), playbooks.helpFor(PATH_CASES['questions down'], null));
+});
+
+test('only the answer of an empty list is told as a form without questions, any other warning gets the words of the step', () => {
+    const down = PATH_CASES['questions down'];
+    const certificate = pathIncident('questions', 'warn', "The server's own certificate failed the check (CERT_HAS_EXPIRED)");
+    const cut = { ...PATH_CASES['questions warn'], evidence: { state: 'warn' } };
+    for (const incident of [certificate, cut, { ...certificate, evidence: JSON.stringify(certificate.evidence) }]) {
+        assert.deepEqual(playbooks.helpFor(incident, null), playbooks.helpFor(down, null));
+        assert.deepEqual(advisor.ruleAdvice(incident), advisor.ruleAdvice(down));
+        assert.doesNotMatch(`${texts(playbooks.helpFor(incident, null))}\n${adviceText(advisor.ruleAdvice(incident))}`, /empty list|no questions|switched off/i);
+    }
+    // the answer about the table belongs to the database step only
+    assert.deepEqual(playbooks.helpFor({ ...down, evidence: { state: 'warn', summary: MISSING_TABLE } }, null), playbooks.helpFor(down, null));
+});
+
+test('a step that names a page only a System Admin can open says so', () => {
+    const html = fs.readFileSync(require.resolve('../../frontend/admin/admin.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    const closed = [...html.matchAll(/<a href="#" onclick="showPage[^>]*class="nav-item"[^>]*\sdata-admin-only[\s>][\s\S]*?<span class="nav-label">([^<]+)</g)].map((m) => m[1].trim());
+    const inc = (detector, kind, subject, evidence = {}) => ({ detector, kind, subject, severity: 'warn', evidence });
+    const incidents = [
+        inc('spike', 'high', 'memory'), inc('drift', 'rising', 'memory', { shape: 'climb' }), inc('drift', 'rising', 'disk', { shape: 'climb' }), inc('drift', 'rising', 'disk'),
+        inc('disk', 'full'), inc('disk', 'filling'), inc('services', 'down', 'database'), inc('services', 'slow', 'database'), inc('services', 'down', 'kiosk'), inc('services', 'down', 'email'),
+        inc('services', 'down', 'x'), inc('tablets', 'offline', 't1'), inc('tablets', 'all-offline', null), inc('logs', 'burst', null), inc('logs', 'burst', null, { process: 'kiosk' }), ...Object.values(PATH_CASES)
+    ];
+    const named = new Set();
+    for (const incident of incidents) {
+        for (const action of playbooks.allowedFor(incident)) {
+            const help = playbooks.helpFor(incident, { action });
+            for (const { text } of [...help.steps, ...(help.fallback ? help.fallback.steps : [])]) {
+                for (const page of closed.filter((label) => text.includes(`**${label}**`))) {
+                    named.add(page);
+                    assert.match(text, /System Admin only\)/, `${page} in: ${text}`);
+                }
+            }
+        }
+    }
+    assert.deepEqual([...named].sort(), ['Feedback QR Code', 'Mail Account', 'Operating Hours', 'Questions', 'Visitor Data Archive']);
 });
 
 test('no answer of the rules or the local AI brings "Nothing to do yet" back to a visitor path fault', () => {
@@ -179,7 +216,7 @@ test('one sudden rise of memory is called that, with the level before it and the
         assert.doesNotMatch(one.all, CLIMB, name);
         assert.doesNotMatch(one.all, /restart/i, `${name}: no restart for a climb that did not happen`);
         assert.equal(one.help.action, 'close-heavy-apps', name);
-        assert.equal(one.found.evidence.slopePerHour, undefined, `${name}: the page draws no "Rising" and no "Before the climb"`);
+        assert.equal(one.found.evidence.slopePerHour, undefined, `${name}: the page draws no "Rose" and no "Before the climb"`);
         assert.equal(one.found.evidence.baseline, undefined, name);
         assert.doesNotMatch(adviceText(one.advice), /slowly/, name);
     }
