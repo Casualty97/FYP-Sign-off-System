@@ -224,6 +224,29 @@ test('a database outage that came back is timed from then, and one whose end nob
     assert.ok((await onPage(store, id, 800)).file.includes('9:59 am The database answered again, so the incident closed 10:03 am Found it again 10:10 am The last failed check on record.'));
 });
 
+test('the number of an open incident is told as the worst one so far, because a lower reading after it is not kept', async () => {
+    const said = async (metric, name, values, detector, more) => {
+        const store = memoryStore();
+        let minute = 0;
+        const detect = () => ({ anomalies: [{ fingerprint: `${detector}:high:${metric}`, detector, kind: 'high', subject: metric, severity: 'warn', title: `${name} high`, explanation: '', evidence: { metric, value: values[minute], unit: '%', ...more } }], detectors: {} });
+        const engine = createEngine({ store, detect, now: () => new Date(Date.parse(at(minute))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10 }) });
+        for (; minute < values.length; minute++) await engine.tick();
+        const [row] = await store.list({});
+        return [row.evidence.value, (await onPage(store, row.id, values.length)).panel];
+    };
+    for (const [metric, name, detector, more, words] of [
+        ['memory', 'Memory', 'spike', { baseline: 40 }, 'Flagged: worst memory so far 86 %, usually 40 %'],
+        ['cpu', 'CPU', 'timeOfDay', { baseline: 12 }, 'Flagged: worst CPU so far 86 %, usually at this hour 12 %'],
+        ['disk', 'Disk', 'drift', { slopePerHour: 2 }, 'Flagged: worst disk so far 86 %, rising 2 % an hour']
+    ]) {
+        const [kept, panel] = await said(metric, name, [80, 86, 51], detector, more); // 51 % is the newest reading
+        assert.equal(kept, 86);
+        assert.ok(panel.includes(words), panel);
+    }
+    const closed = await shown([QUIET], { fingerprint: 'spike:high:memory', detector: 'spike', kind: 'high', subject: 'memory', title: 'Memory high', evidence: { metric: 'memory', value: 86, unit: '%', baseline: 40 } });
+    assert.ok(closed.panel.includes('Flagged: memory 86 %, usually 40 %'), closed.panel);
+});
+
 test('a database outage with a pause of the checks in the middle never says that the database answered in that pause', async () => {
     // one failed check a minute from 9:03, the PC asleep from 9:12 to 9:20, and the database back at 9:35: two parts are saved then
     const outage = (written, since, until, endKnown = true) => ({ written, record: { since: Date.parse(at(since)), until: Date.parse(at(until)), lastFailedAt: Date.parse(at(until - (endKnown ? 1 : 0))), failures: 9, endKnown } });
