@@ -101,9 +101,8 @@ function createPendingAudit(given = {}) {
     // True when the entry is in a file now, so it reaches the database sooner or later. False: it is counted here and
     // the caller sends it straight to the database, as before. Never throws and never waits for the database.
     // open: the request has no sign in. Such entries get a small share, so a stranger cannot take the places of the rest
-    function keep(fields, { open = false } = {}) {
+    function keep(fields, { open = false, at = d.now() } = {}) {
         const who = open ? 'open' : 'signedIn';
-        const at = d.now();
         const id = randomUUID();
         const name = `${String(at).padStart(13, '0')}-${id}.json`;
         let why = null; // why the entry is not kept
