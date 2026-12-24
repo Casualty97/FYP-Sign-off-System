@@ -1,6 +1,6 @@
 // <Jun Kai start> The Maintenance & Diagnostics page (Role 3): the visitor path check drawn on a map of the kiosk's
 // parts, Check now, and the small status button in the admin header. The words and states come from
-// maintenanceVerdict.js; this file only draws them. The fault panel, the "Done by itself" list and the incident file
+// maintenanceVerdict.js; this file only draws them. The fault panel, the "What happened" list and the incident file
 // are in maintenanceIncidents.js, and the timeline and the disk prediction are in maintenanceTimeline.js. Every role can open the page and press Check now. Each source loads and fails
 // on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
@@ -87,7 +87,7 @@ function mtBuild() {
     MT_EDGES.forEach((k) => { E.edge[k] = mtQ('[data-e="' + k + '"]', E.svg); });
     Object.keys(maintenanceVerdict.STEP).forEach((k) => { E.chip[k] = mtQ('.mt-sc[data-step="' + k + '"]', map); E.step[k] = mtQ('.mt-step[data-step="' + k + '"]', E.steps); });
     MT_READ.forEach((r) => { const el = mtQ('.mt-hw[data-k="' + r[0] + '"]', map); E.hw[r[0]] = { b: mtQ('b', el), u: mtQ('u', el) }; });
-    document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>Done by itself</h3></div><div class="mt-feed-list" id="mt-feed-list"></div>';
+    document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>What happened</h3></div><div class="mt-feed-list" id="mt-feed-list"></div>';
     document.getElementById('mt-check').addEventListener('click', mtCheckNow);
     const hoverOf = (t) => { const n = t.closest && t.closest('.mt-node'); return n ? n.dataset.node : null; };
     const setHover = (id) => { if (id !== mt.hover) { mt.hover = id; mtPaintCaption(); } };

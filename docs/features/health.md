@@ -89,8 +89,8 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   - Writes and transactions, also the ones inside a GET request. `GET /api/admin/lost-found-reports` creates or changes
     its table before it reads, and `GET /api/admin/feedback-analysis-cache-storage` creates its table at its first use
     after a server start.
-  - The small pools beside the main pool. Two GET requests read one without a limit: `/api/admin/twin/traces` and
-    `/api/admin/twin/usual`.
+  - The small pools beside the main pool. The pages that read one have a limit of their own, for example 8 seconds for
+    the feedback submissions of the live twin (`backend/features/trace/twinFeed.js`).
   - A table that is locked, or a disk that does not answer, while MySQL itself still answers `SELECT 1`.
 - A MySQL that needs more than 3 seconds to let a new connection in and answer it, for example right after a cold start,
   counts as not answering until that answer comes.
