@@ -169,7 +169,7 @@ test('a database that answered between two outages: they stay two, also when nob
             k.restart();
             await k.run(1);
         }],
-        ['the clock is set back an hour before the second one', async (k) => { k.w.now -= HOUR; k.restart(); await k.run(1); }]
+        ...[60, 10].map((minutes) => [`the clock is set back ${minutes} minutes before the second one`, async (k) => { k.w.now -= minutes * MINUTE; k.restart(); await k.run(1); }])
     ]) {
         await play({}, async (k) => {
             await k.down(4); // 9:09 to 9:12
@@ -215,6 +215,18 @@ test('the "Fault" email of an outage in which the checks paused names its first 
         await k.down(7);
         assert.deepEqual([k.log(), since(k.w.sent[0])], [[`9:24 am ${FAULT}`], day('9:09 am')]);
     });
+    // it began within an hour of the last email, and went on more than an hour after it
+    await play({}, async (k) => {
+        await k.down(3);
+        await k.run(20); // mailed at 9:22
+        k.w.mailReady = false;
+        await k.down(4); // from 9:32
+        paused(k, 120);
+        k.w.mailReady = true;
+        await k.down(8);
+        assert.equal(since(k.w.sent[2]), day('9:32 am'));
+        assert.equal(k.w.sent[2].lines[2], `The email of ${day('9:22 am')} said that the database was answering again. It has stopped again.`);
+    });
     // an outage within an hour of the last "Fault" email, which waits for the end of that hour over a restart
     await play({}, async (k) => {
         await k.down(3); // 9:09 to 9:11
@@ -247,8 +259,9 @@ test('the "Fault" email of an outage in which the checks paused names its first 
         fs.rmSync(k.file('outage.json'));
         paused(k, 8, true);
         await k.run(60);
-        await k.down(3); // from 10:20
-        assert.deepEqual([k.log(), since(k.w.sent[1])], [[`9:10 am ${FAULT}`, `10:21 am ${FAULT}`], day('10:20 am')]);
+        k.restart();
+        await k.down(8); // from 10:20
+        assert.deepEqual([k.log(), since(k.w.sent[1])], [[`9:10 am ${FAULT}`, `10:24 am ${FAULT}`], day('10:20 am')]);
     });
 });
 

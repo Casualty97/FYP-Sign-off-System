@@ -8,10 +8,11 @@
 // as a busy CPU never send an email, and neither do test incidents. The switch is "Fault emails" in the incident settings;
 // it starts off.
 //
-// The newest email should fit what the app measures. "Fixed" is only written when the newest check found the fault gone,
-// and a fault that is found again after a last email is mailed at once. One fault gets at most 3 emails an hour: a last
-// email waits until a "Fault" email could still follow it. When a fault comes back within an hour of its last email, the
-// next last email waits until it has stayed closed for an hour. Until then staff get one "Fault" email an hour, if any.
+// The newest email should fit what the app measures. "Fixed" is only written when the text can say what ended the fault and
+// the newest check found it gone, else the subject says "Closed". A fault that is found again after a last email is mailed
+// at once. One fault gets at most 3 emails an hour: a last email waits until a "Fault" email could still follow it. When a
+// fault comes back within an hour of its last email, the next last email waits until it has stayed closed for an hour.
+// Until then staff get one "Fault" email an hour, if any.
 //
 // An email that cannot go out (the mail account is not set up or the send fails) is tried again at the next check and
 // marked "sent late". A last email that still waits after a day is dropped. A fault that is over before its first email
@@ -613,8 +614,9 @@ function createFaultMail(overrides = {}) {
         const heardAt = d.now().getTime();
         const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: heardAt + quietMs, quietMs, heardAt, pauses: [] };
         // The parts of an outage with a pause of the checks come together, at the first answer after the last of them. So a
-        // part that began before the one before it was handed in (heardAt) goes on with that outage: no answer was between
-        if (joins && !waiting.endKnown && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...waiting.pauses, [waiting.until, record.since]] });
+        // part that began after the end of the one before it, and before that one was handed in (heardAt), goes on with the
+        // same outage: no check found the database answering in between
+        if (joins && record.since > waiting.until && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...waiting.pauses, [waiting.until, record.since]] });
         else if (joins) Object.assign(waiting, newest, { times: waiting.times + 1 });
         else if (mailed || on()) state.backs.push({ ...newest, first: record.since, times: 1 });
         save();
@@ -650,7 +652,7 @@ function createFaultMail(overrides = {}) {
             : `Between ${sgtTime(pausedAt)} and ${sgtTime(wentOnAt)} the checks paused (for example the PC slept or the admin server was off), and after that it still did not answer.`;
         // not known when the PC slept or the server was off: until is then the last failed check on record. The failed checks
         // of the first 5 minutes after a pause are not on record when the database answers or the checks pause again in them
-        const when = !(back.until >= back.since) || pauses.some(([a, b]) => !(b >= a))
+        const when = !(back.until >= back.since)
             ? `The first check that failed was at ${from} (Singapore time). The PC's clock went back after that, so how long it was not answering is not known.`
             : pauses.length
                 ? `The first check that failed was at ${from} (Singapore time). ${paused} ${back.endKnown ? `It answered again at ${sgtTime(back.until)}.` : `The last failed check on record was at ${sgtTime(back.until)}. When it came back after that is not known.`}`

@@ -506,16 +506,24 @@ test('the PC slept or the server was off while the last email waited: the next c
     }
 });
 
-test('a closing that is not told as fixed does not wait for a check: a false alarm, and a check that was switched off', async () => {
-    for (const [detail, fields] of [[{ by: 'jane', reason: 'false-alarm' }, { verdict: 'false-alarm', verdict_by: 'jane' }], [{ auto: true, reason: 'detector-off' }, {}]]) {
+test('a closing that does not say that the fault is gone waits for no check and is never "Fixed"', async () => {
+    const falseAlarm = { verdict: 'false-alarm', verdict_by: 'jane' };
+    for (const check of ['down', 'ok']) for (const [name, detail, fields, wall] of [
+        ['a false alarm', { by: 'jane', reason: 'false-alarm' }, falseAlarm],
+        ['a false alarm mark that was changed later', { by: 'jane', reason: 'false-alarm' }, { verdict: 'correct', verdict_by: 'jane' }],
+        ['a false alarm mark on an incident that closed by itself', { auto: true }, falseAlarm],
+        ['a check that was switched off', { auto: true, reason: 'detector-off' }, {}],
+        ['a wall page that did not load after the fix', { auto: true }, {}, true]
+    ]) {
         const s = await playing();
         const id = await s.open();
         await s.run(1);
+        if (wall) for (const [type, more] of [['fix', { by: 'jane' }], ['fix-done', { ok: true }], ['fix-verified', { ok: false, service: true, wall: false }]]) await s.store.addEvent(id, type, { fix: 'start-kiosk', attempt: 'a', ...more }, iso(s.world.t));
         await s.resolve(id, detail, fields.verdict ? { ...fields, verdict_at: iso(s.world.t) } : fields);
-        s.world.check = 'down';
+        s.world.check = check;
         await s.run(10);
-        assert.deepEqual(s.words(), ['Fault', 'Closed']);
-        assert.match(s.last().text, /got no answer, so the app cannot say that the fault is gone\./);
+        assert.deepEqual(s.words(), ['Fault', 'Closed'], `${name}, the newest check: ${check}`);
+        assert.match(s.last().text, check === 'ok' ? /, got an answer\./ : /got no answer, so the app cannot say that the fault is gone\./);
     }
 });
 
