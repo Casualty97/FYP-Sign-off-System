@@ -21,6 +21,7 @@ const resources = require('./resources');
 // the newest kiosk server check and the opening hours: the page names a kiosk server that does not answer even when no
 // incident is open
 const { kioskServer } = require('./kioskStatus');
+const readiness = require('./readiness');
 const { logAudit } = require('../../core/audit');
 const windows = require('./windows'); // <Jun Kai/>
 const archiveRoom = require('./archiveRoom');
@@ -58,9 +59,22 @@ function kioskQuiet() {
     }
 }
 
-// GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run and when the next one is due
+const openNow = () => { try { return require('../serverControl/openState').current(); } catch { return null; } };
+
+// what this state of the path check may claim (readiness.js), from memory only: the header button asks every minute
+function withReadiness(status) {
+    let tablets = null, tabletsMaxAgeMs = NaN;
+    try {
+        const recorder = require('../aiops/healthRecorder');
+        tablets = recorder.latest('tablets');
+        tabletsMaxAgeMs = recorder.maxAgeMs('tablets');
+    } catch { /* the tablets count as not known */ }
+    return { ...status, readiness: readiness.decide({ status, open: openNow(), tablets, tabletsMaxAgeMs, now: Date.now() }) };
+}
+
+// GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run, when the next one is due and readiness
 router.get('/status', auth.requireAuth, async (req, res) => {
-    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    res.json({ success: true, status: { ...withReadiness(runner.status()), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
@@ -75,10 +89,8 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         outlook.current().catch(() => null),
         kioskDown()
     ]);
-    let open = null;
-    try { open = require('../serverControl/openState').current(); } catch { open = null; }
-    const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, open, Date.now()) } : ahead;
-    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, openNow(), Date.now()) } : ahead;
+    res.json({ success: true, overview: { ...withReadiness(runner.overview()), week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/local  what can still be shown while the database does not answer (localView.js): the
@@ -191,7 +203,7 @@ router.post('/check-now', auth.requireAuth, requestLimit.manualChecks, async (re
     if (!runner.isStarted()) return res.status(503).json({ success: false, error: 'The visitor path check has not started yet. Try again in a minute.' });
     const run = await runner.runNow({ trigger: 'button', by: req.session.user.username });
     if (!run) return res.status(500).json({ success: false, error: 'The check could not run. Try again.' });
-    res.json({ success: true, run, status: runner.status() });
+    res.json({ success: true, run, status: withReadiness(runner.status()) });
 });
 
 // An Operating Hours save that closed the kiosk. The page offers Undo and Keep to a System Admin; the kiosk itself

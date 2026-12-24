@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { withReadiness } = require('./helpers/readiness');
 
 const ROOT = path.join(__dirname, '..', '..');
 // in the order of admin.html; the server hands out dependencies.js under the name maintenanceDependencies.js
@@ -133,14 +134,14 @@ function browser() {
 
 const iso = (ms) => new Date(ms).toISOString();
 const steps = (down) => ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, label: key, state: key === down ? 'down' : 'ok', ms: 5, summary: '' }));
-const status = (at, down) => ({ state: down ? 'down' : 'ok', note: null, checking: false, everySeconds: 300, alarms: 'on', faults: [], lastRun: { at: iso(at), state: down ? 'down' : 'ok', trigger: 'timer', steps: steps(down), ms: 40 } });
+const status = (at, down) => withReadiness({ state: down ? 'down' : 'ok', note: null, checking: false, everySeconds: 300, alarms: 'on', faults: [], lastRun: { at: iso(at), state: down ? 'down' : 'ok', trigger: 'timer', steps: steps(down), ms: 40 } }, { now: at });
 const whole = (at, down) => ({ ...status(at, down), steps: steps(down), week: { from: iso(at - 7 * 86400000), passed: 950, checks: 960 }, line: { from: '2026-12-16T03:00:00.000Z', blockMs: 10800000, blocks: 'o'.repeat(56), since: '2026-12-16T03:00:00.000Z' },
     disk: null, outlook: null, kioskDown: null, kioskQuiet: null, kioskServer: { answers: true, open: true, checkedAt: iso(at), stale: false } });
 const healthy = (at) => ({ success: true, health: { checkedAt: iso(at), checks: ['database', 'kiosk', 'ollama', 'email', 'tablets', 'disk', 'server'].map((key) => ({ key, status: 'ok', summary: 'fine' })) } });
 const local = (at, answers) => ({ success: true, local: { at: iso(at), database: { answers, reason: answers ? null : 'no-answer-in-time', kind: answers ? null : 'unreachable', ms: 4, checkedAt: iso(at), waitMs: 1500, reuseMs: 3000, lastAnsweredAt: iso(at), lastAnsweredFrom: 'ping' },
     live: { everyMs: 30000, windowMs: 1800000, servers: [{ key: 'admin', name: 'the admin server', state: 'read', ageMs: 12000, cpu: 12, memoryMb: 180, loopMaxMs: 45, poolWaits: 0 }], path: { state: 'ok', checking: false, checkedAt: iso(at) }, kiosk: { answers: true, open: true, checkedAt: iso(at), stale: false } },
     unavailable: [], preserved: null } });
-const FINE = 'Everything a visitor needs is working.';
+const FINE = 'Visitors can sign off.';
 
 // the page is open and its first overview and health answers are good
 async function goodPage() {

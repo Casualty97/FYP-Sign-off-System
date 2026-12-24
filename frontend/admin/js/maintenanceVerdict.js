@@ -1,7 +1,7 @@
 // <Jun Kai start> What the Maintenance page and the header dot say about the visitor path check. No page parts in
 // here, only words and states worked out from the status route, so the unit tests can try every case
-// (tests/unit/maintenanceVerdict.test.js). The colour comes from the last run only: green only when the run is fresh
-// and passed, never from the number of faults, so a failed step with the alarms off still shows red.
+// (tests/unit/maintenanceVerdict.test.js). The colour comes from the last run and the tablets: green only when the run is
+// fresh and passed, never from the number of faults, so a failed step with the alarms off still shows red.
 const maintenanceVerdict = (() => {
     const KIOSK_DOWN = 'The kiosk server does not answer.';
     // the headline after a fix, from the checks after it (opts.kiosk.head): passed, or the server answers but the wall does not load
@@ -40,14 +40,37 @@ const maintenanceVerdict = (() => {
     const list = (a) => (a.length < 2 ? String(a[0]) : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
     const stepsOf = (o) => (o && o.lastRun && Array.isArray(o.lastRun.steps) ? o.lastRun.steps : []);
     const stepOf = (o, key) => stepsOf(o).find((x) => x && x.key === key) || null;
-    const closedNow = (o) => { const s = stepOf(o, 'start'); return !!(s && s.state === 'ok' && s.detail && s.detail.open === false); };
-    const opensAt = (o) => { const s = stepOf(o, 'start'), t = s && s.detail ? toMs(s.detail.opensAt) : NaN; return Number.isFinite(t) ? t : null; };
+    // whether the kiosk is open now comes with the answer (readiness); a saved run of the playback only has its own first step
+    const openFrom = (o, s) => (o.readiness && typeof o.readiness.open === 'boolean' ? o.readiness : s.detail || {});
+    const closedNow = (o) => { const s = stepOf(o, 'start'); return !!(s && s.state === 'ok' && openFrom(o, s).open === false); };
+    const opensAt = (o) => { const s = stepOf(o, 'start'), t = s ? toMs(openFrom(o, s).opensAt) : NaN; return Number.isFinite(t) ? t : null; };
     // the step the verdict is about: the first that failed, else the first that needs a look
     const worstStep = (o) => stepsOf(o).find((x) => x.state === 'down') || stepsOf(o).find((x) => x.state === 'warn') || null;
 
     function checkedPart(o, now) {
         const at = toMs(o.lastRun.at), next = toMs(o.nextRunAt);
         return 'Checked ' + ago(at, now) + (Number.isFinite(next) && next > now ? ', next check in ' + (next - now < 60000 ? 'under a minute' : plural(Math.round((next - now) / 60000), 'minute')) : '') + '.';
+    }
+    // The server decides what may be claimed (readiness.js), and only the words are made here. An answer that does not
+    // belong to the run on the page claims nothing
+    const SUBJECT = { start: 'the start screen', db: 'the database', questions: 'the questions', save: 'saving a sign off' };
+    const OLD_ANSWER_MS = 3 * 60000; // the header button asks every minute, the page more often
+    function claim(o, now) {
+        const r = o.readiness && o.readiness.runAt === o.lastRun.at ? o.readiness : {}, tab = r.tablets || {}, last = toMs(tab.lastAt), missing = r.noAnswer || [];
+        const tablets = tab.state === 'online' ? (tab.online ? (tab.online === 1 ? '1 tablet is online.' : tab.online + ' tablets are online.') : 'A tablet last reported at ' + when(last, now) + '.')
+            : tab.state === 'stopped' ? 'The last one reported at ' + when(last, now) + '.' : ['none-today', 'never'].includes(tab.state) ? 'No tablet has reported today.' : '';
+        const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Email is not set up.' : 'Email could not be checked.';
+        const say = (v, ...parts) => Object.assign({ level: r.level, icon: 'check' }, v, { sub: [...parts, checkedPart(o, now), o.alarms && o.alarms !== 'on' ? 'Fault alarms are off.' : ''].filter(Boolean).join(' ') });
+        if (r.level === 'ready') return say({ s: 'ok', pill: 'Ready', text: 'Visitors can sign off.', dot: 'Visitors can sign off' }, tablets, email);
+        if (r.level === 'passed') return say({ s: 'ok', pill: 'Checks passed', text: 'The sign off checks passed.', dot: 'Checks passed' }, tablets, email);
+        if (r.level === 'quiet') return say({ s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'No tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' }, tablets, email, email ? 'The other checks on the server passed.' : 'The checks on the server passed.');
+        if (r.level === 'incomplete') {
+            const names = list(missing.filter((m) => SUBJECT[m.step]).map((m) => SUBJECT[m.step])), quiet = tab.state === 'stopped';
+            return say({ s: quiet ? 'warn' : 'off', pill: 'No answer', icon: 'alert', text: 'Some checks gave no answer.', dot: 'Some checks gave no answer', link: quiet ? 'tablets' : undefined },
+                names[0].toUpperCase() + names.slice(1) + ' could not be checked.', email, quiet ? 'No tablet is reporting, the last one at ' + when(last, now) + '.' : tablets);
+        }
+        if (r.clockBack) return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'It is not known how old the last check is.', sub: 'The clock of the server PC was set back after it. Press Check now to check again.', dot: 'Not checked lately' };
+        return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'The result of the last check is not known.', sub: 'Press Check now to check again.', dot: 'Not checked' };
     }
     // whether the failed step opens an incident. Mail and a certificate warning never do; the database can already be an
     // incident of the System Health check, so nothing is promised for it
@@ -62,12 +85,15 @@ const maintenanceVerdict = (() => {
     }
 
     // s: ok, warn, fault, fixing (a fault whose fix runs), meant (closed on purpose), off (not known), or checking on top
-    // of ok, meant and off
+    // of ok, meant and off. opts.readAt: when the page got this answer, by its own clock
     function verdict(o, opts) {
-        const now = (opts && opts.now) || Date.now();
+        const now = (opts && opts.now) || Date.now(), readAt = opts && opts.readAt;
+        const old = Number.isFinite(readAt) && Math.abs(now - readAt) > OLD_ANSWER_MS;
         let v;
         if (!o || (opts && opts.failed)) {
             v = { s: 'off', pill: 'No answer', icon: 'alert', text: 'The server did not answer.', sub: (opts && opts.failedText) || 'The page tries again in a minute.', dot: 'Cannot reach the server' };
+        } else if (old) {
+            v = { s: 'off', pill: 'Old answer', icon: 'clock', text: 'The last answer of the server is from ' + when(readAt, now) + '.', sub: 'The page asks again now.', dot: 'No new answer' };
         } else if (o.state === 'unknown' || !o.lastRun) {
             const run = o.lastRun;
             if (/not running/i.test(o.note || '')) v = { text: 'The visitor path check is not running.', sub: run ? 'Last check at ' + when(toMs(run.at), now) + '.' : 'It starts about a minute after the server starts.', dot: 'Not checked yet' };
@@ -82,7 +108,7 @@ const maintenanceVerdict = (() => {
             const at = opensAt(o);
             v = { s: 'meant', pill: 'Closed', icon: 'clock', text: 'The kiosk is closed by Operating Hours.', sub: 'Visitors see the closed screen' + (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now), dot: 'Closed' };
         } else {
-            v = { s: 'ok', pill: 'All working', icon: 'check', text: 'Everything a visitor needs is working.', sub: checkedPart(o, now) + (o.alarms && o.alarms !== 'on' ? ' Fault alarms are off.' : ''), dot: 'All working' };
+            v = claim(o, now);
         }
         // The kiosk server only feeds the wall screen. The tablets use the main server, so the path above keeps passing
         // while it is stopped, and its open incident is a fault of its own. opts.kiosk comes from the page ({ sub, pill,
@@ -90,11 +116,11 @@ const maintenanceVerdict = (() => {
         // status. head: what the checks after a fix found, when the kiosk server answers again.
         const kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : o && o.kioskDown;
         // a page that could not reach the server does not know whether the incident is still open
-        const reached = !!o && !(opts && opts.failed);
+        const reached = !!o && !old && !(opts && opts.failed);
+        // a passed path check shows that a sign off can be saved, but only a tablet that reports shows that a visitor can do it
+        const still = v.level === 'ready' ? 'Visitors can still sign off. ' : ['passed', 'quiet'].includes(v.level) ? 'The sign off checks still pass. ' : '';
         if (kiosk && reached && v.s !== 'fault') {
-            // only a path check that passed shows that the tablets work
-            const tablets = v.s === 'ok' && kiosk.head !== 'back' ? 'The tablets still work. ' : '';
-            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: tablets + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
+            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: (kiosk.head === 'back' ? '' : still) + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
         }
         // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
         // open, checkedAt, stale }). Closed on purpose stays closed with one line about it; open, it needs a look. The
@@ -103,11 +129,12 @@ const maintenanceVerdict = (() => {
         const ks = o && o.kioskServer;
         const ksAt = ks ? toMs(ks.checkedAt) : NaN;
         const ksChecked = Number.isFinite(ksAt) ? ' Checked ' + ago(ksAt, now) + '.' : '';
-        if (ks && ks.stale && !kiosk && reached && ['ok', 'meant', 'off'].includes(v.s)) {
+        const calm = ['ok', 'meant', 'off'].includes(v.s) || !!v.level;
+        if (ks && ks.stale && !kiosk && reached && calm) {
             // a check too old to show the server now (System Health has not run lately) is said, never read as a pass
             v.sub += ' The kiosk server ' + (Number.isFinite(ksAt) ? 'was last checked ' + ago(ksAt, now) : 'has not been checked recently') + ', so its state now is not known.';
         }
-        if (ks && ks.answers === false && !kiosk && reached && ['ok', 'meant', 'off'].includes(v.s)) {
+        if (ks && ks.answers === false && !kiosk && reached && calm) {
             if (v.s === 'meant' || ks.open === false) {
                 v.note = 'The kiosk server is not running now.';
                 v.sub = v.note + ' ' + v.sub;
@@ -116,7 +143,7 @@ const maintenanceVerdict = (() => {
                 const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.'
                     // opts.kioskUnread: the page could not read the list of incidents again, so it cannot say that none is open
                     : opts && opts.kioskUnread ? 'Whether an incident is open for it could not be read just now.' : 'No incident is open for it.';
-                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: (v.s === 'ok' ? 'The tablets still work. ' : '') + why + ksChecked, dot: 'Needs a look: kiosk server' };
+                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: still + why + ksChecked, dot: 'Needs a look: kiosk server' };
             }
         }
         v.base = v.s;

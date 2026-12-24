@@ -422,9 +422,9 @@ function miEffectRows(inc, short) {
         if (off.length) rows.push(['off', miUpper(miJoin(off)) + ' cannot be checked while this step fails.']);
         else if (ok.length) rows.push(['ok', 'Still working: ' + miJoin(ok) + '.']);
     } else if (miIsKiosk(inc) && steps.every((x) => x.state === 'ok')) {
-        rows.push(['ok', 'Visitors can still give feedback on the tablets. They use the main server, and the latest path check passed.']);
+        rows.push(['ok', 'The latest sign off checks passed. The tablets use the main server, not the kiosk server.']);
     } else if ((MI_PC.includes(inc.detector) || inc.detector === 'logs' || inc.detector === 'test') && steps.every((x) => x.state === 'ok')) {
-        rows.push(['ok', 'Visitors can still give feedback: the latest path check passed.']);
+        rows.push(['ok', 'The latest sign off checks passed.']);
     }
     return rows;
 }
@@ -678,7 +678,7 @@ function miPartView(fault) {
         ? '<span><b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not watched.') + '</b> ' + miEsc(node.title) + '</span>'
         : flagged
             ? '<span><b>Flagged:</b> ' + miEsc(said || 'its check needs a look') + '</span>'
-            : '<span><b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'It works as usual.') : miEsc(node.line ? node.line + '.' : 'Not checked.')) + '</span>';
+            : '<span><b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'Its last check passed.') : miEsc(node.line ? node.line + '.' : 'Not checked.')) + '</span>';
     const since = Date.now() - 7 * MI_DAY;
     const last = incidentsList.filter((i) => miDone(i) && miPartOf(i) === id && (miMs(i.resolved_at) || 0) >= since)
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
@@ -699,9 +699,10 @@ function miPolicyView(fault) {
     miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
     miText(P.sub, back ? 'Put back ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
     const icon = { bad: 'cross', off: 'minus', ok: 'check' };
-    const rows = back ? [['ok', 'Visitors can give feedback again.']]
+    const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
+    const rows = back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
-            : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ['ok', 'Still working: everything else a visitor needs.']];
+            : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [['ok', 'The latest sign off checks passed.']] : [])];
     const effect = '<section class="mt-sec"><h4>What it means</h4><ul class="mt-eff">' +
         rows.map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(icon[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul></section>';
     let act;
@@ -929,20 +930,21 @@ function mtBandExtra(v) {
             // v.note: the newest kiosk server check failed, which says more than who marked it
             if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
         } else if (back) {
-            text = 'Everything a visitor needs is working again.';
+            text = 'The sign off checks pass again.';
             // "Closed" alone could mean the kiosk here
             sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (v.sub || ''));
         } else if (mi.policy.undone && !busy) {
-            text = 'Everything a visitor needs is working again.';
+            text = 'The sign off checks pass again.';
             sub = 'Put back ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
         }
     }
     // the path works, but an incident of another kind (a tablet, the disk, the server PC) is open
-    if (base === 'ok' || base === 'meant') {
+    if (base === 'ok' || base === 'meant' || v.level) {
         const open = miOpen();
         if (open.some((i) => !i.test)) pill = 'Fault open';
         else if (open.length) pill = 'Test incident';
     }
+    if (v.link === 'tablets') sub += ' <button type="button" class="ui-link" data-act="tablets">View tablets</button>';
     const named = v.incidentId === undefined || v.incidentId === null ? null : miIncident(v.incidentId);
     const first = named && !miDone(named) ? named : miOpen()[0];
     // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
@@ -1810,6 +1812,7 @@ function miAct(event) {
         case 'busiest': loadIncidentBusiest(el.dataset.kind); break;
         case 'hardware': showPage('hardware'); break;
         case 'hours': showPage('server-schedule'); break;
+        case 'tablets': showPage('health'); document.getElementById('health-tablets-card')?.scrollIntoView({ block: 'start' }); break;
         case 'show-policy': miShowPolicy(); break;
         case 'close-file': miCloseFile(); break;
         case 'print': miPrint(); break;

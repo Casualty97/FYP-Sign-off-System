@@ -513,7 +513,7 @@ const dashboardWidgets = (function () {
                 const databaseOk = database.status === 'ok' && String(database.value.message || '').includes('working');
                 const rows = legend([['Kiosk server', kioskOk ? 'green' : 'red', kiosk.status === 'error' ? 'Error' : kioskOk ? 'Online' : 'Offline'],
                     ['Database', databaseOk ? 'green' : 'red', database.status === 'error' ? 'Disconnected' : databaseOk ? 'Connected' : 'Error']], it.size === 'S');
-                const lead = '<div class="wg-value is-text">' + (kioskOk && databaseOk ? 'All systems working' : 'Something needs a look') + '</div>';
+                const lead = '<div class="wg-value is-text">' + (kioskOk && databaseOk ? 'Both are working' : 'Something needs a look') + '</div>';
                 return it.size === 'S' ? lead + rows : '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + rows + '</div></div>';
             }
         },
@@ -574,7 +574,7 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The incidents');
                 const order = { critical: 0, warn: 1 };
                 const open = (got('incidents').value || []).filter(Boolean).sort((a, b) => (order[a.severity] ?? 2) - (order[b.severity] ?? 2));
-                const lead = value(open.length) + '<div class="wg-note">' + (open.length ? (open.length === 1 ? 'open incident' : 'open incidents') : 'nothing needs a look') + '</div>';
+                const lead = value(open.length) + '<div class="wg-note">' + (open.length === 1 ? 'open incident' : 'open incidents') + '</div>';
                 if (it.size === 'S') return lead;
                 const closed = got('incidentsClosed').status === 'ok' ? (got('incidentsClosed').value || []).filter(Boolean)[0] : null;
                 const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'acknowledged by ' + i.acknowledged_by : 'opened ' + ago(i.opened_at)), '', '', incidentTag(i)));
@@ -595,13 +595,14 @@ const dashboardWidgets = (function () {
                 const data = got('health').value;
                 if (!data.history) return say(data.missing || 'Run npm run db:migrate to keep a 24 hour history of the checks.');
                 const checks = healthChecks(data.history);
-                const latest = checks.map((c) => c.blocks.replace(/-/g, '').slice(-1)).filter((l) => l && 'owd'.includes(l));
-                if (!latest.length) return say('No check results in the last 24 hours yet.');
+                // the newest result of each check in the last 4 half hours: an older one does not say how it is now
+                const latest = checks.map((c) => c.blocks.slice(-4).replace(/-/g, '').slice(-1)).filter((l) => l && 'owd'.includes(l)), without = checks.length - latest.length;
+                if (!latest.length) return say('No check gave a result lately.');
                 // an hour a block when half hours would be thinner than 4 pixels
                 const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
                 const strip = '<div class="wg-strip" role="img" aria-label="Health checks over the last 24 hours">' + healthBlocks(data.history, checks, wide ? 48 : 24)
                     .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
-                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing</div>';
+                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + (without ? ', ' + without + ' gave no result' : '') + '</div>';
                 if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';
                 return '<div class="wg-row is-health"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-note">Last 24 hours</div><div class="wg-fill is-strip">' + strip + '</div>' +
                     '<div class="wg-day-x"><span>24 h ago</span><span>now</span></div></div></div>';
