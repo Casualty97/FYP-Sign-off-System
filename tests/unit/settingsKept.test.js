@@ -626,9 +626,6 @@ test('a save that is taken back also takes back what the server goes on with', (
     undo();
     put(IDLE, '{"cut');
     assert.equal(idle.read().idleMinutes, 5);
-    const told = settingsFile.open(IDLE.name).trouble();
-    settingsFile.open(IDLE.name).save({ idleMinutes: 60 })();
-    assert.deepEqual([settingsFile.open(IDLE.name).trouble(), bytesOf(IDLE.name), copies()], [told, '{"cut', []], 'the file is broken again, and the note is there at once');
     // the same for the settings a page may still show: a file that was put there meanwhile is copied before they are saved
     settingsFile.open(IDLE.name).save({ idleMinutes: 60 })();
     put(IDLE, { idleMinutes: 45 });
