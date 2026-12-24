@@ -3,9 +3,10 @@
 // "Found 6 overlays", the steps of saving one visit) and stays silent unless backend/.env has LOG_LEVEL=debug;
 // console.log (startup lines and one line per real action), console.warn and console.error always print.
 // <Jun Kai start>
+const silent = () => {};
 function setupLogging(level = process.env.LOG_LEVEL) {
     if (String(level || '').trim().toLowerCase() === 'debug') return false;
-    console.debug = () => {};
+    console.debug = silent;
     return true;
 }
 // <Jun Kai end>
@@ -22,8 +23,27 @@ const paths = require('./paths');
 const LOG_DIR = path.join(paths.ROOT, 'logs');
 const MAX_MESSAGE_CHARS = 400;
 const SKIP_PREFIX = '[aiops]';
-// visitor emails are encrypted in the database, so they never go into this file as plain text
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// No line holds the email address of a visitor or the name of a photo, which starts with the name of the visitor. They are
+// taken out of the finished text, so it does not matter in which field of an error they stand (message, path, dest, stack).
+// The word for a photo has no signs that end a path in templateOf (aiops/detectors.js): the same fault stays the same kind.
+// An address that emailForLog made shorter stays as it is.
+const EMAIL = /(?!\S{0,2}\*{3}@)[^\s@<>()[\]{},;:"'`=*|\\/][^\s@<>()[\]{},;:"=|\\/]{0,253}(?:@|%40)[\p{L}\p{N}.-]{1,253}\.\p{L}+/giu;
+const PHOTO = 'photo-of-a-visitor';
+const PHOTO_IN_FOLDER = /(?<=^|[^\w-]|%2F|%5C)((?:uploads|photos|processed|lost-found)(?:[\\/]|%2F|%5C)+)[^\r\n"<>|:*?\\/]{1,255}?\.(?:png|jpe?g|gif|webp)\b/gi;
+// without its folder: the two photo routes end every name with the time (feedback/routes.js)
+const PHOTO_ALONE = /[\w%.-]{0,255}\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z(?:_[0-9a-f]+)?\.(?:png|jpe?g|gif|webp)\b/gi;
+// a path that was cut off somewhere in the name
+const PHOTO_CUT_OFF = /(uploads(?:[\\/]|%2F|%5C)+(?:photos|processed|lost-found)(?:[\\/]|%2F|%5C)+)[^\s"'<>|:*?\\/]+/gi;
+const withoutVisitor = (text) => String(text).replace(EMAIL, '<email>').replace(PHOTO_IN_FOLDER, `$1${PHOTO}`).replace(PHOTO_ALONE, PHOTO)
+    .replace(PHOTO_CUT_OFF, `$1${PHOTO}`);
+
+// The values given to console.log and the others. When there is nothing to take out, they go on as they are
+function cleaned(args) {
+    const text = util.format(...args);
+    const clean = withoutVisitor(text);
+    return clean === text ? args : [clean];
+}
+
 // Texts about something a server does on purpose, such as stopping a visitor email at the limit. A line that prints one
 // of them as an error is kept as a warning, so it does not count as a server error.
 const onPurpose = new Set();
@@ -33,12 +53,14 @@ function eventFile(processName, dir = LOG_DIR) {
     return path.join(dir, `app-events-${processName}.jsonl`);
 }
 
-// Wraps console.warn and console.error (they still print). Never throws: a file problem is reported once through the
-// original console.warn and then ignored. Returns { file, stop }; stop() puts the console back (tests).
+// Wraps the console: everything still prints, without the visitor, and console.warn and console.error are kept too. Never
+// throws: a file problem is reported once through the original console.warn and then ignored. Returns { file, stop }; stop()
+// puts the console back (tests).
 function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 } = {}) {
     if (active) return active;
     const file = eventFile(processName, dir);
-    const original = { warn: console.warn, error: console.error };
+    const { debug, log, info, warn, error } = console;
+    const original = { debug, log, info, warn, error };
     let size = 0;
     let failed = false;
     try {
@@ -50,7 +72,7 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
     const append = (level, args) => {
         if (typeof args[0] === 'string' && args[0].startsWith(SKIP_PREFIX)) return;
         try {
-            const message = util.format(...args).replace(EMAIL, '<email>').slice(0, MAX_MESSAGE_CHARS);
+            const message = withoutVisitor(util.format(...args)).slice(0, MAX_MESSAGE_CHARS);
             const line = `${JSON.stringify({ at: new Date().toISOString(), process: processName, level, message })}\n`;
             if (size >= maxBytes) {
                 // one older file is kept; when the rename fails the file just grows and the rename is tried again next time
@@ -64,14 +86,16 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
             original.warn(`[aiops] cannot write ${file} (${error.message}); warnings stay in the terminal only`);
         }
     };
-    console.warn = (...args) => { original.warn(...args); append('warn', args); };
-    console.error = (...args) => { original.error(...args); append(args.some((arg) => onPurpose.has(arg)) ? 'warn' : 'error', args); };
+    for (const kind of ['debug', 'log', 'info']) {
+        if (console[kind] !== silent) console[kind] = (...args) => original[kind](...cleaned(args));
+    }
+    console.warn = (...args) => { original.warn(...cleaned(args)); append('warn', args); };
+    console.error = (...args) => { original.error(...cleaned(args)); append(args.some((arg) => onPurpose.has(arg)) ? 'warn' : 'error', args); };
     active = {
         file,
         append,
         stop() {
-            console.warn = original.warn;
-            console.error = original.error;
+            Object.assign(console, original);
             active = null;
         }
     };
@@ -99,5 +123,5 @@ function emailForLog(value) {
     return `${text.slice(0, Math.min(2, at))}***${text.slice(at)}`;
 }
 
-module.exports = { setupLogging, captureEvents, keep, onPurpose, eventFile, forLog, emailForLog };
+module.exports = { setupLogging, captureEvents, keep, onPurpose, eventFile, withoutVisitor, forLog, emailForLog };
 // <Jun Kai end>
