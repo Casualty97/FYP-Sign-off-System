@@ -34,7 +34,7 @@ const PATHS = {
     dbUnknown: { db: { state: 'unknown', summary: 'odd' } }, saveSkipped: { save: { state: 'skipped', summary: 'Not checked: needs the database' } },
     warn: { mail: { state: 'warn', summary: 'Not ready' } }, down: { questions: { state: 'down', summary: 'No answer' } }
 };
-const LEVELS = { online: 'ready', gap9: 'ready', gap11: 'quiet', today0: 'passed', never: 'passed', unknown: 'passed' };
+const LEVELS = { online: 'ready', gap9: 'passed', gap11: 'quiet', today0: 'passed', never: 'passed', unknown: 'passed' };
 const PASSED = ['passed', 'mailUnknown', 'mailOld'], NONE = ['dbUnknown', 'saveSkipped'];
 
 test('every mix of steps, tablets and opening state gives the level it proves, and words that claim no more', () => {
@@ -59,18 +59,24 @@ test('every mix of steps, tablets and opening state gives the level it proves, a
 });
 
 test('the lines staff read, word for word', () => {
-    const said = (change, name) => { const v = mv.verdict(answer(statusOf(change), { tablets: TABLETS[name] }), { now: NOW }); return [v.text, v.sub.replace(' Checked 2 min ago, next check in 3 minutes.', ''), v.dot]; };
+    const said = (change, name) => { const v = mv.verdict(answer(statusOf(change), { tablets: TABLETS[name] }), { now: NOW }); return [v.text, v.sub.replace(/ Checked 2 min ago(, next check in 3 minutes)?\.$/, ''), v.dot]; };
     const last = clock(NOW - MIN - 660000);
     assert.deepEqual(said({}, 'online'), ['Visitors can sign off.', '2 tablets are online.', 'Visitors can sign off']);
     assert.deepEqual(said(PATHS.mailOld, 'online'), ['Visitors can sign off.', '2 tablets are online. Email could not be checked.', 'Visitors can sign off']);
     assert.doesNotMatch(said({}, 'gap11')[1] + mv.verdict(answer(statusOf(), { tablets: TABLETS.gap11 }), { now: NOW }).sub, /Checked/, 'the band has room for the link');
-    // the check called no tablet online (3 minutes), but a gap this short changes nothing
-    assert.deepEqual(said({}, 'gap9'), ['Visitors can sign off.', `A tablet last reported at ${clock(NOW - MIN - 540000)}.`, 'Visitors can sign off']);
+    // the check called no tablet online (3 minutes), and a gap this short is no warning
+    assert.deepEqual(said({}, 'gap9'), ['The sign off checks passed.', `A tablet last reported at ${clock(NOW - MIN - 540000)}.`, 'Checks passed']);
     assert.deepEqual(said({}, 'gap11'), ['No tablet is reporting.', `The last one reported at ${last}. The checks on the server passed.`, 'No tablet is reporting']);
-    assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Email is not set up, the other checks passed.`);
+    assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Email is not set up, the rest passed.`);
     assert.equal(said({ ...PATHS.dbUnknown, ...PATHS.mailOld }, 'online')[1], 'The database and email could not be checked. 2 tablets are online.');
     for (const name of ['today0', 'never']) assert.deepEqual(said({}, name), ['The sign off checks passed.', 'No tablet has reported today.', 'Checks passed']);
     assert.deepEqual(said({}, 'unknown'), ['The sign off checks passed.', 'Checked 2 min ago, next check in 3 minutes.', 'Checks passed']);
+    // two lines of the band hold about 96 characters
+    for (const change of Object.values(PATHS).slice(0, 4)) for (const name of Object.keys(TABLETS)) for (const alarms of ['on', 'detection-off']) {
+        const { sub, link } = mv.verdict(answer(statusOf(change, { alarms }), { tablets: TABLETS[name] }), { now: NOW });
+        assert.ok(sub.length + (link ? ' View tablets'.length : 0) <= 96, `${sub.length}: ${sub}`);
+        assert.equal(sub.includes('Fault alarms are off.'), alarms !== 'on');
+    }
     assert.deepEqual(said({ ...PATHS.dbUnknown, ...PATHS.saveSkipped, ...PATHS.mailUnknown }, 'gap11'), ['Some checks gave no answer.', 'The database and saving a sign off could not be checked. No tablet is reporting. Email is not set up.', 'Some checks gave no answer']);
     assert.equal(mv.verdict(answer(statusOf(), { tablets: tabletsCheck([5], NOW) }), { now: NOW }).sub.startsWith('1 tablet is online.'), true);
 });
@@ -137,6 +143,9 @@ test('the opening state is the one of now, not the one of the last run', () => {
     assert.deepEqual([closed.s, closed.dot], ['meant', 'Closed'], 'it closed after the run');
     assert.ok(closed.sub.startsWith(`Visitors see the closed screen until ${clock(NOW + H)}.`));
     assert.equal(mv.nodes(o, [], NOW).kiosk.s, 'closed', 'the map says the same');
+    // the sentence under the map is about the run
+    assert.doesNotMatch(mv.caption(o), /found the kiosk closed/);
+    assert.match(mv.caption(answer(statusOf(closedRun), { open: { open: false } })), /found the kiosk closed/);
 });
 
 test('the page claims nothing from codes of another run, from no codes and from an answer that is too old', () => {

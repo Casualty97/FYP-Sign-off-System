@@ -60,7 +60,7 @@ function tabletsOf(check, maxAgeMs, now) {
 //   incomplete        a step that a sign off needs gave no answer
 //   quiet             the steps passed, but no tablet reports any more
 //   passed            the steps passed, and that is all that is known
-//   ready             the steps passed, the kiosk is open and a tablet reports
+//   ready             the steps passed, the kiosk is open and at least one tablet is online
 function decide({ status, open, tablets, tabletsMaxAgeMs, now }) {
     const run = (status && status.lastRun) || null;
     const missing = noAnswer(run), seen = tabletsOf(tablets, tabletsMaxAgeMs, now);
@@ -74,7 +74,7 @@ function decide({ status, open, tablets, tabletsMaxAgeMs, now }) {
         if (isOpen === false) return 'closed';
         if (missing.some((m) => NEEDED.includes(m.step))) return 'incomplete';
         if (seen.state === 'stopped') return 'quiet';
-        return seen.state === 'online' && isOpen === true && !fault ? 'ready' : 'passed';
+        return seen.online && isOpen === true && !fault ? 'ready' : 'passed';
     };
     return { level: levelOf(), runAt: run ? run.at : null, clockBack, open: isOpen, opensAt: (isOpen === false && open.opensAt) || null, noAnswer: run ? missing : [], tablets: seen };
 }

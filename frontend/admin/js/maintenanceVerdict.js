@@ -60,11 +60,17 @@ const maintenanceVerdict = (() => {
         const tablets = tab.state === 'online' ? (tab.online ? (tab.online === 1 ? '1 tablet is online.' : tab.online + ' tablets are online.') : 'A tablet last reported at ' + when(last, now) + '.')
             : tab.state === 'stopped' ? 'The last one reported at ' + when(last, now) + '.' : ['none-today', 'never'].includes(tab.state) ? 'No tablet has reported today.' : '';
         const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Email is not set up.' : 'Email could not be checked.';
-        // the band shows two lines, so a sentence that needs the room leaves the time to the map ("Last walk")
-        const say = (v, ...parts) => Object.assign({ level: r.level, icon: 'check' }, v, { sub: [...parts, v.s === 'ok' ? checkedPart(o, now) : '', o.alarms && o.alarms !== 'on' ? 'Fault alarms are off.' : ''].filter(Boolean).join(' ') });
+        const quietAlarms = !!o.alarms && o.alarms !== 'on';
+        // the band shows two lines, so the time comes last and gets shorter the more there is to say. The map has it too ("Last walk")
+        const say = (v, ...parts) => {
+            const said = [...parts, quietAlarms ? 'Fault alarms are off.' : ''].filter(Boolean);
+            const time = v.s !== 'ok' || said.length > 2 ? '' : said.length > 1 ? 'Checked ' + ago(toMs(o.lastRun.at), now) + '.' : checkedPart(o, now);
+            return Object.assign({ level: r.level, icon: 'check' }, v, { sub: [...said, time].filter(Boolean).join(' ') });
+        };
         if (r.level === 'ready') return say({ s: 'ok', pill: 'Ready', text: 'Visitors can sign off.', dot: 'Visitors can sign off' }, tablets, email);
         if (r.level === 'passed') return say({ s: 'ok', pill: 'Checks passed', text: 'The sign off checks passed.', dot: 'Checks passed' }, tablets, email);
-        if (r.level === 'quiet') return say({ s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'No tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' }, tablets, email ? email.slice(0, -1) + ', the other checks passed.' : 'The checks on the server passed.');
+        if (r.level === 'quiet') return say({ s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'No tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' }, tablets,
+            quietAlarms ? email || 'The server checks passed.' : email ? email.slice(0, -1) + ', the rest passed.' : 'The checks on the server passed.');
         if (r.level === 'incomplete') {
             const names = list(missing.filter((m) => m.why !== 'not-set-up').map((m) => SUBJECT[m.step])), quiet = tab.state === 'stopped';
             return say({ s: quiet ? 'warn' : 'off', pill: 'No answer', icon: 'alert', text: 'Some checks gave no answer.', dot: 'Some checks gave no answer', link: quiet ? 'tablets' : undefined },
@@ -285,7 +291,8 @@ const maintenanceVerdict = (() => {
                 (off.length ? ' Step' + (off.length > 1 ? 's ' : ' ') + list(off) + (off.length > 1 ? ' were' : ' was') + ' not checked, because ' + (off.length > 1 ? 'they need ' : 'it needs ') + (STEP[failed.key].part || 'that part') + '.' : '') +
                 (fine.length ? ' Step' + (fine.length > 1 ? 's ' : ' ') + list(fine) + (fine.length > 1 ? ' are fine.' : ' is fine.') : '');
         }
-        if (closedNow(o)) return '<b>Step 1 found the kiosk closed by Operating Hours,</b> so visitors see the closed screen. The page itself still loads, so the other steps were checked too.';
+        // about the run itself, which can be from before the kiosk closed or opened
+        if (closedNow(o) && stepOf(o, 'start').detail && stepOf(o, 'start').detail.open === false) return '<b>Step 1 found the kiosk closed by Operating Hours,</b> so visitors see the closed screen. The page itself still loads, so the other steps were checked too.';
         const mins = o && o.everySeconds ? Math.round(o.everySeconds / 60) : 0;
         return (mins ? 'Every ' + plural(mins, 'minute') + ', and when you press Check now,' : 'When you press Check now,') + ' the kiosk tries the five things a visitor needs and times steps 1 to 3. Step 4 saves a test sign off and undoes it at once, so no real feedback is kept and no email goes to a visitor.';
     }

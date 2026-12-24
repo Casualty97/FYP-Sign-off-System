@@ -52,10 +52,19 @@ test('while no tablet reports, the band links to the Tablets list and still name
     assert.equal(band(quiet).pill, '');
     vm.runInContext('miOpen = () => [{ id: 3 }];', page);
     assert.equal(band(quiet).pill, 'Fault open');
-    page.showPage = (name) => went.push(name);
+    page.showHealthTablets = () => went.push('tablets');
     page.press = { target: { closest: () => ({ dataset: { act: 'tablets' } }) } };
     vm.runInContext('miAct(press)', page);
-    assert.deepEqual(went, ['health']);
+    assert.deepEqual(went, ['tablets']);
+    // System Health scrolls to the list at once, or after its first answer when it has none yet
+    const health = vm.createContext({ showPage: () => went.push('open'), document: { getElementById: () => ({ scrollIntoView: () => went.push('scroll') }) }, healthLast: null });
+    vm.runInContext(/let healthToTablets[\s\S]*?\n\}/.exec(read('health.js'))[0] + '\nshowHealthTablets();', health);
+    assert.deepEqual(went.splice(0), ['tablets', 'open']);
+    vm.runInContext('healthLast = {}; if (healthToTablets) showHealthTablets(); if (healthToTablets) showHealthTablets();', health);
+    assert.deepEqual(went.splice(0), ['scroll']);
+    vm.runInContext('showHealthTablets()', health);
+    assert.deepEqual(went, ['open', 'scroll']);
+    assert.match(/function renderHealth\([\s\S]*?\n\}/.exec(read('health.js'))[0], /if \(healthToTablets\) showHealthTablets\(\);/);
 });
 
 test('the card of a closed kiosk says that the checks passed only when each of them did', () => {

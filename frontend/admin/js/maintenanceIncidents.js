@@ -1812,7 +1812,7 @@ function miAct(event) {
         case 'busiest': loadIncidentBusiest(el.dataset.kind); break;
         case 'hardware': showPage('hardware'); break;
         case 'hours': showPage('server-schedule'); break;
-        case 'tablets': showPage('health'); document.getElementById('health-tablets-card')?.scrollIntoView({ block: 'start' }); break;
+        case 'tablets': showHealthTablets(); break;
         case 'show-policy': miShowPolicy(); break;
         case 'close-file': miCloseFile(); break;
         case 'print': miPrint(); break;

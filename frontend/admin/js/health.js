@@ -602,6 +602,15 @@ function renderHealth(health) {
     renderHealthCards();
     renderHealthPanels();
     renderHealthSummary();
+    if (healthToTablets) showHealthTablets();
+}
+
+// opens this page at the Tablets list. The cards above the list only have their height once the first answer is drawn
+let healthToTablets = false;
+function showHealthTablets() {
+    if (!healthToTablets) showPage('health');
+    healthToTablets = !healthLast;
+    if (healthLast) document.getElementById('health-tablets-card')?.scrollIntoView({ block: 'start' });
 }
 
 async function loadHealthLayout() {
