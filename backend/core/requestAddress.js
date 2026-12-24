@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
 // Keeps the address a sign off came from until its email is sent, so that the limit on visitor emails
-// (backend/features/email/visitorLimit.js) can give each device a share. The email goes out after the answer, from code
+// (backend/features/email/visitorLimit.js) can count them for each device. The email goes out after the answer, from code
 // that has no request any more. Built like traceContext.js, but on its own: a trace can be switched off and is saved in the
 // database, and an address is neither.
 const { AsyncLocalStorage } = require('async_hooks');

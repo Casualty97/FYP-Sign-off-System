@@ -44,8 +44,7 @@ What a boomerang may cost the server (backend/features/feedback/boomerangLimits.
 
 Who gets the visitor passport of an email (backend/features/feedback/recentSignOff.js, 24 Dec 2026):
 
-- The thank you page asks for the earlier visits of the visitor's email. Before, anybody on the network who typed an email got the visitor's name, dates and pledges, and could find out who had been here.
-- Now only the device that signed off with this email in the last 15 minutes gets it (the address of the connection, never one from a header). Everybody else gets the answer for an email without a passport.
+- The thank you page asks for the earlier visits of the visitor's email. Only the device that signed off with this email in the last 15 minutes gets it (the address of the connection, never one from a header). Everybody else gets the answer for an email without a passport. All addresses of the kiosk PC count as one device.
 - To know this, the server keeps a hash of the email together with the address, only in memory. The hash is made with a key that is new at every start and is never written anywhere. It is gone after 15 minutes or when the server stops. After a restart in between, the page shows the current visit only.
 - The answer holds only what the page shows: the numbers of visits and stamps, the badges, and the last five visits with date, badge, topic and the start of the pledge. The name on the page is the one the visitor just typed.
 - Known limits: somebody can still sign off with the email of another person and then see that person's last five visits. That leaves a sign off on the Feedback page and sends an email to that person. Devices behind one shared address, and all visitors who use the same kiosk within 15 minutes, count as one device.

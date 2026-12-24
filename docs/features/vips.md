@@ -39,6 +39,6 @@ Device-marked submissions follow the normal archiving and deletion rules. Kept l
 their gold colour.
 
 <!-- <Jun Kai start> -->
-The address does one more thing: the VIP tablet has no share of the visitor emails, like the other devices of the centre
+The address does one more thing: the VIP tablet may use more than half of the visitor emails of a day
 (see "The share of one device" in [email.md](email.md)).
 <!-- <Jun Kai end> -->

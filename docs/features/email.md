@@ -16,7 +16,7 @@ The email account set up on this page also sends the emails of a forgotten admin
 password was changed", and "your email was changed" to the old address): see docs/features/users.md.
 
 The emails to visitors have a limit (backend/features/email/visitorLimit.js): at most 450 in any 24 hours, all devices
-together. One device gets only a share of them, see "The share of one device" below. The sign off form is open to everyone on the network and writes to the address that was typed in, so without a
+together. One device gets at most half of them, see "The share of one device" below. The sign off form is open to everyone on the network and writes to the address that was typed in, so without a
 limit one device could make the mail account send to strangers all day. Gmail stops an account for up to 24 hours after
 500 emails in a day (Google's help pages, December 2026). The Lost & Found form is open to everyone too, and each report
 sends one email to the centre's own address: at most 10 in 24 hours for each of the two servers. The other 30 are left for
@@ -31,28 +31,25 @@ the fault emails and password resets of the admins, which use the same account a
 
 **The share of one device**
 
-Without shares one phone with a small script used up a quarter of the 450 emails in ten minutes, and four of them all. The
-numbers are constants at the top of visitorLimit.js. Each counts the emails of the last 24 hours that went out or are on
-their way, by the address of the connection the sign off came from (backend/core/requestAddress.js).
+One address may use at most half of the visitor emails of 24 hours (225 of 450, worked out from MAX_EMAILS in visitorLimit.js).
+The emails that went out or are on their way count, by the address of the connection the sign off came from (backend/core/requestAddress.js).
 
 | Device | Emails in 24 hours |
 |---|---|
-| The kiosk PC itself, a tablet with a name on the System Health page that reported in the last 10 minutes, and the VIP tablet | no share, only the 450 of all devices |
-| Every other address, when at least one tablet has a name | 50 (a teacher can sign off a whole class on one phone) |
-| All these other addresses together, when at least one tablet has a name | 300, so the last 150 stay for the centre's own devices |
-| Every address except the PC and the VIP tablet, while no tablet has a name | 150 |
+| The kiosk PC itself, the VIP tablet, and a tablet with a name on the System Health page that reported in the last 10 minutes | only the 450 of all devices |
+| Every other address | 225 |
 
-- **Give every tablet of the centre a name** (System Health, Tablets). Every phone that opens the kiosk page is listed there too, so only the name says which ones are the centre's. While no tablet has a name, three devices can still use up the 450. When only some tablets have a name, the others stop at 50.
-- An email over a share is handled like one over the 450: the sign off is saved, the email is not sent and not sent later, and the thank you page does not know about it.
-- The Email page says under the state of the mail account how many visitor emails were held back in the last 24 hours, when the last one was and why. Each server writes one line for each of them into its own log file (logs/app-events-server.jsonl and app-events-kiosk.jsonl), without the visitor and without the address of the device. The page says "not known" when one of the two files cannot be read, and "at least" when one of them starts less than 24 hours ago.
-- The tablets are looked up only when an address has used 50 emails or all other addresses 300. When that lookup fails, the email goes out and only the 450 hold.
-- The shares are kept in memory, so a restart of the server starts them again. The 450 are counted in the database and stay.
+- **A tablet with more than 225 sign offs in 24 hours needs a name** (System Health, Tablets). Every phone that opens the kiosk page is listed there too, so only the name says which ones are the centre's. A name takes nothing away from the other tablets.
+- Tablets or phones behind one shared address (a router or a hotspot between them and the kiosk) count as one device.
+- An email over the half is handled like one over the 450: the sign off is saved, the email is not sent and not sent later, and the thank you page does not know about it.
+- The Email page says under the state of the mail account how many visitor emails were held back in the last 24 hours, when the last one was and why. Each server writes one line for each of them into its own log file (logs/app-events-server.jsonl and app-events-kiosk.jsonl), without the visitor and without the address of the device. The page says "not known" when one of the two files cannot be read. When the lines of a file do not reach back 24 hours, it says "at least" and names the time of the first line.
+- The named tablets are looked up by their ids, and only when an address has used its half. When that lookup fails, the email goes out and only the 450 hold.
+- The halves are kept in memory, so a restart of the server starts them again. The 450 are counted in the database and stay.
 
-Known limits of the shares:
+What this does not cover:
 
-- A tablet reports to the server without a sign in, with a random id that its browser made. Somebody who gets the id of a named tablet (for example from the browser of that tablet) can report with it. His address then counts as that tablet, and the real tablet has only the share of 50 until its next report, at most a minute later.
-- Phones that reach the kiosk through one shared address (a router or a hotspot between them and the kiosk) count as one device.
-- Somebody who changes his address gets a new share each time. The 300 for all unknown addresses stop him, and then the phones of real visitors get no email either until places come free.
+- Two devices together, or one that changes its address, can still use up the 450. Then nobody gets an email until places come free.
+- A tablet reports without a sign in, with a random id that its browser made. A device that knows the id of a named tablet counts as that tablet.
 - When a log cannot be written (a full disk), held back emails of that time are missing from the number on the Email page.
 
 Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns.
