@@ -132,6 +132,39 @@ test('the same fingerprint next tick merges, with a seen event every 10 minutes 
     assert.deepEqual(later, [at(10 * MINUTE), at(20 * MINUTE), at(30 * MINUTE), at(40 * MINUTE), at(50 * MINUTE), at(110 * MINUTE), at(170 * MINUTE)]);
 });
 
+test('an incident that stays open for years gets fewer seen events the older it is, also when the server restarts every day', async () => {
+    const HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+    let clock = START;
+    const store = incidents.memoryStore();
+    const server = () => incidents.createEngine({ store, detect: () => ({ anomalies: [anomaly()], detectors: {} }), now: () => new Date(clock), settings: () => ({ enabled: true, clearAfterMinutes: 10 }), load: () => ({}) });
+    let engine = server();
+    const counts = {};
+    for (const [until, step] of [[DAY, 10 * MINUTE], [1000 * DAY, HOUR]]) for (; clock - START < until; clock += step) {
+        if ((clock - START) % DAY === 0) { counts[(clock - START) / DAY] = (await store.events(1)).filter((e) => e.type === 'seen').length; engine = server(); }
+        await engine.tick();
+    }
+    const [row] = await store.list();
+    assert.deepEqual([row.status, row.last_seen_at], ['open', new Date(clock - HOUR).toISOString()], 'the page takes the last time and the count from the incident itself');
+    assert.equal(row.occurrences, 144 + 999 * 24);
+    assert.ok(counts[1] >= 26 && counts[1] <= 30, `day 1: ${counts[1]}`);
+    assert.ok(counts[30] - counts[1] <= 24 * Math.log(30) + 5, `day 30: ${counts[30]}`);
+    assert.ok(counts[365] <= 190 && counts[999] <= 215, `day 365: ${counts[365]}, day 999: ${counts[999]}`);
+    // and it is still written, so the timeline does not stop
+    assert.ok(counts[999] > counts[365] && counts[365] > counts[30], JSON.stringify([counts[30], counts[365], counts[999]]));
+});
+
+test('a restart of the server adds no seen event of its own', async () => {
+    const { store, plant } = setup();
+    let clock = START;
+    const tick = () => incidents.createEngine({ store, detect: () => ({ anomalies: [anomaly()], detectors: {} }), now: () => new Date(clock), settings: () => ({ enabled: true, clearAfterMinutes: 10 }), load: () => ({}) }).tick();
+    plant(anomaly());
+    for (let i = 0; i < 30; i++) { await tick(); clock += MINUTE; }
+    assert.deepEqual((await store.events(1)).map((e) => e.type), ['opened'], 'a restart before every check');
+    clock += 3 * 60 * MINUTE;
+    await tick();
+    assert.deepEqual((await store.events(1)).map((e) => e.type), ['opened', 'seen'], 'nothing was seen for hours, so this one is worth a line');
+});
+
 test('severity goes up with a severity event and never comes down', async () => {
     const { engine, store, plant, advance } = setup();
     plant(anomaly({ severity: 'warn' }));

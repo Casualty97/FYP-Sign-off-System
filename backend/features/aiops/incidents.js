@@ -12,7 +12,11 @@ const { testIncident, testKinds, TEST_KIND_DEFAULT } = require('./testIncidents'
 const SEVERITIES = ['info', 'warn', 'critical'];
 const VERDICTS = ['correct', 'not-useful', 'false-alarm'];
 const SEEN_EVERY_MS = 10 * 60 * 1000;      // a "seen" line every 10 minutes in the first hour of an incident
-const SEEN_LATER_MS = 60 * 60 * 1000;      // then once an hour, so an incident open for days keeps a short timeline
+const SEEN_LATER_MS = 60 * 60 * 1000;      // then once an hour for a day
+// after that one each time the incident became a 24th older, so 30 days give about 110 lines and a year about 175. Nothing
+// is lost by it: the page takes the last time and the count from the incident's row, which every check updates
+const DAY_MS = 24 * 60 * 60 * 1000;
+const seenStep = (age) => Math.floor(Math.log(Math.max(1, age) / DAY_MS) / Math.log(25 / 24));
 const TEST_RESOLVE_MS = 10 * 60 * 1000;
 // the "service down" faults of the two servers (detectors.js) whose false alarm stops keeping them quiet after this
 const DOWN_QUIET_MS = 60 * 60 * 1000;
@@ -230,8 +234,12 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity }, at);
             seenAt.set(incident.id, ms(at));
         }
-        const seenEvery = ms(at) - ms(incident.opened_at) < SEEN_LATER_MS ? SEEN_EVERY_MS : SEEN_LATER_MS;
-        if (ms(at) - (seenAt.get(incident.id) || 0) >= seenEvery) {
+        const lastSeen = ms(incident.last_seen_at), age = ms(at) - ms(incident.opened_at);
+        // after a server restart the last line is not known: counted from the last check that saw it, so a restart adds none
+        if (!seenAt.has(incident.id)) seenAt.set(incident.id, lastSeen);
+        const due = age < DAY_MS ? ms(at) - seenAt.get(incident.id) >= (age < SEEN_LATER_MS ? SEEN_EVERY_MS : SEEN_LATER_MS)
+            : seenStep(age) > seenStep(lastSeen - ms(incident.opened_at));
+        if (due) {
             const detail = { occurrences: fields.occurrences };
             if (anomaly.evidence && typeof anomaly.evidence.value === 'number') detail.value = anomaly.evidence.value;
             await store.addEvent(incident.id, 'seen', detail, at);
