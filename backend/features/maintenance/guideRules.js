@@ -5,7 +5,8 @@
 // The results are codes, numbers and times in ms, never sentences: the page has the words, one for every code in CODES.
 // What is missing, damaged or of another type is "unknown", never "clear", "better" or "under" the alarm line.
 // Two things stay unseen. An archive that stops while it is being prepared leaves no row, so a second look says "clear".
-// When an incident closed before any check was normal again, an archive with a row from after the last check is not counted.
+// When an incident closed before any check was normal again, an archive with a row from after both the closing and the
+// last check is not counted.
 // A time may be given in ms, as a Date or as a date string. The unit tests are in tests/unit/guideRules.test.js.
 // <Jun Kai start>
 const { K, LATENCY_FLOOR_MS, markRounds } = require('../aiops/detectors');
@@ -114,13 +115,15 @@ function answersOf(runs, everySeconds, started) {
 //   lastNormal: the last check before firstSlow that was not slow. While it is null no check can be 'clear', and reason
 //               says why it is missing: 'unreadable' or 'not-recorded'
 //   exact:      false when rounds are missing between the two, so the start is only known to be before firstSlow
-//   over:       the first check after the slow answers that was not slow, or null while there is none
+//   over:       the first check after the slow answers that was not slow, or null while there is none. For a closed
+//               incident the checks up to its closing count, as they did while it was open, so it can be later than to
 //   to:         last_seen_at, or now while the incident is open
 //   archiveTo:  up to when the row of an archive or a delete counts, because both write it only after they have worked
-//               with the database. Once the incident has closed, that is the first check after the slow answers that was
-//               not slow, or the last check known while there is none
-function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs, now }) {
+//               with the database. Once the incident has closed, that is its closing (closedAt), or the first check after
+//               the slow answers that was not slow when that is later, or the last check known while there is none
+function timeAsked({ runs, unread, openedAt, since, closed, closedAt, lastSeenAt, maxAgeMs, now }) {
     const [opened, began, to] = [timeOf(openedAt), timeOf(since), timeOf(closed === false ? now : lastSeenAt)];
+    const until = Math.max(to, timeOf(closedAt));
     const slow = (c) => c.ms >= LATENCY_FLOOR_MS;
     // when the PC's clock was set back, only the rounds since then are in order. They are used alone when every older one
     // is from well before the opening. Otherwise the incident may have opened before that, and none of them can be used
@@ -139,14 +142,14 @@ function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs
     const known = firstSlow !== null && to >= opened;
     const reason = known && lastNormal !== null ? null : unread || !Array.isArray(runs) ? 'unreadable' : 'not-recorded';
     if (!known) return { firstSlow: null, lastNormal: null, exact: false, over: null, from: null, exportsFrom: null, to: null, archiveTo: null, reason };
-    const during = answers.filter((c) => c.at >= firstSlow && c.at <= to);
+    const during = answers.filter((c) => c.at >= firstSlow && c.at <= until);
     const lastSlow = during.filter(slow).pop();
     const over = lastSlow && during.find((c) => c.at > lastSlow.at);
     const next = lastSlow && (answers.find((c) => c.at > lastSlow.at && !slow(c)) || all[all.length - 1]);
     const from = lastNormal === null ? firstSlow : lastNormal;
     return {
         firstSlow, lastNormal, exact: within(firstSlow - lastNormal, maxAgeMs), over: over ? over.at : null,
-        from, exportsFrom: from - BEFORE_MS, to, archiveTo: next && next.at > to ? next.at : to, reason
+        from, exportsFrom: from - BEFORE_MS, to, archiveTo: next && next.at > until ? next.at : until, reason
     };
 }
 
@@ -154,7 +157,7 @@ function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs
 const outcomeOf = (key, lead, reason, facts) => ({ key, outcome: lead ? 'lead' : reason ? 'unknown' : 'clear', reason: lead ? null : reason, ...facts });
 // such a reason for every check: without the last normal one nothing shows how far back to look
 const noStart = (asked) => ([asked.firstSlow, asked.lastNormal, asked.archiveTo].some((time) => number(time) === null) ? asked.reason || 'not-recorded' : null);
-const slowUntil = (asked) => (asked.over === null ? asked.to : asked.over);
+const slowUntil = (asked) => (asked.over === null ? asked.to : Math.min(asked.over, asked.to));
 // whether rows of that time may already be deleted. keptFrom: the oldest time still kept, and none given counts as deleted
 const gone = (keptFrom, from) => timeOf(keptFrom) === null || timeOf(keptFrom) > from;
 const MAX_ROWS = 4; // a saved step stays small: the rows nearest to the first slow check, beside how many there were

@@ -170,7 +170,7 @@ function createRecords(given) {
         // was set forward while no server ran leaves nothing that shows it
         const recorder = d.recorder();
         const askedOf = (rounds, unread) => timeAsked({
-            runs: rounds, unread, openedAt: opening, since: incident.evidence && incident.evidence.since, closed,
+            runs: rounds, unread, openedAt: opening, since: incident.evidence && incident.evidence.since, closed, closedAt: until,
             lastSeenAt: incident.last_seen_at, maxAgeMs: recorder.maxAgeMs('database'), now: d.now()
         });
         const memory = roundsInMemory(recorder.runs());

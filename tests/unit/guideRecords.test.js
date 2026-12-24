@@ -324,8 +324,39 @@ test('an archive or a delete that wrote its row after the alarm counts up to the
     for (const memory of [table, [], third.slice(-1)]) {
         const k = kiosk({ rounds: memory, table, now: day(2) + 210 * MIN, ...archives(day(2) + 100 * MIN) });
         const got = await k.ask(['archive'], shut);
-        assert.deepEqual([got.asked.lastNormal, got.asked.archiveTo, got.checks[0].outcome], [at(9), at(16, 5), 'clear'], `${memory.length} rounds in memory`);
+        assert.deepEqual([got.asked.lastNormal, got.asked.archiveTo, got.checks[0].outcome], [at(9), at(17), 'clear'], `${memory.length} rounds in memory`);
     }
+});
+
+test('an archive that began after the first normal check gives the same while the incident is open and once it has closed', async () => {
+    // slow from 2:14 to 2:16 pm, normal from 2:19 pm on, and closed by itself at 2:47 pm
+    const rounds = [...NORMAL, ...SLOW.slice(0, 3), ...Array.from({ length: 9 }, (_, i) => round(at(19 + 5 * i), 12))];
+    const seen = { last_seen_at: iso(at(16, 5)) };
+    const shut = { ...seen, status: 'resolved', resolved_at: iso(at(47)) };
+    const look = async (row, now, more, own = rounds) => {
+        const k = kiosk({ archives: row ? [{ status: 'done', ...row }] : [], rounds: own.filter((r) => Date.parse(r.at) <= now), now, admin: series(ADMIN, at(-200, 10), now) });
+        const { asked, checks: [archive], serverOnly: { runs, unread } } = await k.ask(['archive'], incident(more));
+        const reading = { ms: 12, failed: false, line: 500, at: at(46), steady: 9e6, pid: ADMIN, started: STARTED, rounds: 'ok' };
+        const said = archiveThen({ asked, archive, runs, unread, readings: [reading], everySeconds: 300, maxAgeMs: 11 * MIN, clockJumpMs: 5000 });
+        return { ...archive, readAt: null, to: null, said, until: archive.to };
+    };
+    const both = async (row, own) => { const [open, closed] = [await look(row, at(46), seen, own), await look(row, at(61), shut, own)]; assert.deepEqual({ ...closed, until: null }, { ...open, until: null }); return closed; };
+    const late = await both({ started_at: at(25), finished_at: at(35) });
+    assert.deepEqual([late.outcome, late.reason, late.runs, late.until, late.said], ['lead', null, [{ start: at(25), end: at(35), ended: 'known', order: 'after-end' }], at(47), null]);
+    // one slow answer at 2:29 pm that raised no alarm: the slow answers are over after that one, open or closed
+    const blip = rounds.map((r) => (r.at === iso(at(29)) ? round(at(29), 700) : r));
+    assert.deepEqual([(await both({ started_at: at(33), finished_at: at(35) }, blip)).runs[0].order, (await both({ started_at: at(35), finished_at: at(36) }, blip)).runs[0].order], ['after', 'after-end']);
+    assert.equal((await both(null)).outcome, 'clear');
+    // up to the closing, and a row from after it belongs to nothing here
+    const last = async (start) => (await look({ started_at: start, finished_at: start + MIN }, at(61), shut)).outcome;
+    assert.deepEqual([await last(at(47, 15)), await last(at(47, 16))], ['lead', 'clear']);
+    // a delete is written when it is done, so the same holds for it. An export and the PC samples count while it was slow
+    const others = async (now, more) => {
+        const k = kiosk({ rounds: rounds.filter((r) => Date.parse(r.at) <= now), now, samples: minutes(-60, 60), audit: [{ created_at: at(25), action: 'DELETE_ARCHIVE_BY_DATE' }, { created_at: at(26), action: 'DOWNLOAD_EXCEL' }] });
+        const [exports, pc] = (await k.ask(['exports', 'pc'], incident(more))).checks;
+        return [exports.outcome, exports.jobs.map((job) => job.at), exports.to, pc.to];
+    };
+    assert.deepEqual([await others(at(46), seen), await others(at(61), shut)], [['lead', [at(25)], at(19), at(19)], ['lead', [at(25)], at(16, 5), at(16, 5)]]);
 });
 
 test('the check of the servers is about the newest opening, and says when it is too early for it', async () => {
