@@ -752,7 +752,8 @@ test('the route is read only: GET alone, behind the same sign-in check, and no o
     }));
     assert.deepEqual(routes.map((r) => r.line), [
         'GET /status', 'GET /overview', 'GET /local', 'GET /windows', 'GET /archive-room', 'GET /playback', 'GET /resources', 'GET /incident-file/:id',
-        'POST /check-now', 'GET /policy-change', 'POST /policy-change/:id/undo', 'POST /policy-change/:id/keep'
+        'POST /check-now', 'GET /policy-change', 'POST /policy-change/:id/undo', 'POST /policy-change/:id/keep',
+        'POST /guide/:id/checks', 'POST /guide/:id/answer', 'POST /guide/:id/recheck'
     ]);
     // the two System Admin routes start with requireAdmin, which checks the sign-in and the role in one step
     for (const route of routes) assert.ok([auth.requireAuth, auth.requireAdmin].includes(route.first), `${route.line}: a sign-in check runs first`);

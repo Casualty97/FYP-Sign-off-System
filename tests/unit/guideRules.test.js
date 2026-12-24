@@ -1095,7 +1095,7 @@ test('who pressed, closed or wrote something never reaches the summary', () => {
     for (const text of ['Wei Ming', 'example.com']) assert.ok(!out.includes(text), text);
 });
 
-test('the largest step fits into the 2 KB that one saved step may have', () => {
+test('a step with as many facts as the rules keep is still a small one', () => {
     const size = (event) => Buffer.byteLength(JSON.stringify(event.detail));
     const archives = Array.from({ length: 9 }, (_, i) => run(at(9 + i), at(21 + i), { restarted: null }));
     const jobs = Array.from({ length: 9 }, (_, i) => row(at(9 + i), 'DATA_EXPORT_PHOTOS_BY_CHECKLIST_AND_DATE'));

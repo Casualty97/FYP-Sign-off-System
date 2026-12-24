@@ -153,7 +153,7 @@ function sortFilteredLogs() {
         // Compare
         if (aVal < bVal) return currentSortDirection === 'asc' ? -1 : 1;
         if (aVal > bVal) return currentSortDirection === 'asc' ? 1 : -1;
-        return 0;
+        return currentSortDirection === 'asc' ? a.id - b.id : b.id - a.id; // <Jun Kai/> in the same second the later one has the higher id
     });
 }
 
@@ -278,6 +278,8 @@ const AUDIT_SENTENCES = {
     VISITOR_ARCHIVE_DOWNLOAD: 'downloaded visitor archive {id}',
     VISITOR_ARCHIVE_DECRYPT: 'decrypted visitor archive {id}',
     VISITOR_ARCHIVE_DELETE_FILE: 'deleted the file of visitor archive {id}',
+    VISITOR_ARCHIVE_DELETE_PHOTOS_STARTED: 'started to delete photos that belong to no submission ({name})',
+    VISITOR_ARCHIVE_DELETE_PHOTOS: 'deleted photos that belong to no submission ({name})',
     VISITOR_ARCHIVE_EXPIRE: 'removed expired visitor archive {id}',
 };
 // names for the {name} part, taken from the end of the target ("ai_settings:translate")

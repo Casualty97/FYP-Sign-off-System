@@ -186,5 +186,5 @@ function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = tr
     return { action, fix: null, steps, fallback: withLog ? { title: 'If it does not come back', steps: KIOSK_LOG } : null };
 }
 
-module.exports = { allowedFor, chooseAction, helpFor, STEPS };
+module.exports = { allowedFor, chooseAction, helpFor, mysqlSlowStep, STEPS };
 // <Jun Kai end>

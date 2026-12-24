@@ -417,6 +417,9 @@ async function archiveStep(cookie) {
     await expect('GET /api/admin/maintenance/incident-file/1 without a session is refused', `${BASE}/api/admin/maintenance/incident-file/1`, (r) => r.status === 401);
     await expect('GET /api/admin/maintenance/playback without a session is refused', `${BASE}/api/admin/maintenance/playback?from=0&to=1`, (r) => r.status === 401);
     await expect('GET /api/admin/maintenance/local without a session is refused', `${BASE}/api/admin/maintenance/local`, (r) => r.status === 401);
+    await expect('POST /api/admin/maintenance/guide/1/checks without a session is refused', `${BASE}/api/admin/maintenance/guide/1/checks`, (r) => r.status === 401, { method: 'POST' });
+    await expect('POST /api/admin/maintenance/guide/1/answer without a session is refused', `${BASE}/api/admin/maintenance/guide/1/answer`, (r) => r.status === 401, { method: 'POST' });
+    await expect('POST /api/admin/maintenance/guide/1/recheck without a session is refused', `${BASE}/api/admin/maintenance/guide/1/recheck`, (r) => r.status === 401, { method: 'POST' });
     await expect('GET /api/admin/twin/traces without a session is refused', `${BASE}/api/admin/twin/traces`, (r) => r.status === 401);
     await expect('GET /api/admin/twin/events without a session is refused', `${BASE}/api/admin/twin/events`, (r) => r.status === 401);
     // <Jun Kai end>
@@ -587,6 +590,8 @@ async function archiveStep(cookie) {
       await expect('GET /api/admin/maintenance/playback with the session gives the saved hour', `${BASE}/api/admin/maintenance/playback?from=${pbFrom}&to=${pbTo}`, (r) => r.body && r.body.success === true && !!r.body.playback && Array.isArray(r.body.playback.health) && Array.isArray(r.body.playback.walks) && Array.isArray(r.body.playback.incidents) && r.body.playback.from === pbFrom || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/maintenance/playback refuses a stretch longer than 24 hours', `${BASE}/api/admin/maintenance/playback?from=${pbTo - 25 * 3600000}&to=${pbTo}`, (r) => r.status === 400 && r.body && r.body.success === false || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/maintenance/incident-file/0 with the session answers 404', `${BASE}/api/admin/maintenance/incident-file/0`, (r) => r.status === 404 && r.body && r.body.success === false || r.text.slice(0, 160), { headers: { cookie } });
+      // the step by step help for a slow database: an id that no incident has is refused before its body is read
+      await expect('POST /api/admin/maintenance/guide/0/answer with the session answers 404', `${BASE}/api/admin/maintenance/guide/0/answer`, (r) => r.status === 404 && r.body && r.body.success === false && r.body.code === 'not-found' || r.text.slice(0, 160), { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: '{}' });
       // the read only view for a database outage: here the database answers, and the saved copies are read from disk
       await expect('GET /api/admin/maintenance/local with the session says the database answers', `${BASE}/api/admin/maintenance/local`, (r) => {
         const local = r.body && r.body.local;
@@ -684,6 +689,11 @@ async function archiveStep(cookie) {
           const rows = ((r.body && r.body.logs) || []).filter((l) => l.action === 'ADMIN_IDLE_SIGNOUT_UPDATE' && Math.abs(Date.now() - Date.parse(l.created_at)) < 600000);
           return audit && audit.readable === true && audit.waiting === 0 && audit.stopped === null && audit.notKept.signedIn === 0 && rows.length >= 2 || `rows: ${rows.length}, audit: ${JSON.stringify(audit)}`;
         }, { headers: { cookie } });
+        await expect('GET /api/admin/audit-logs gives the newest entry first, also inside one second', `${BASE}/api/admin/audit-logs?limit=10000&offset=0`, (r) => { // as the page asks: with few rows MySQL sorts another way
+          const rows = (r.body && r.body.logs) || [];
+          const wrong = rows.findIndex((l, i) => i > 0 && (Date.parse(l.created_at) - Date.parse(rows[i - 1].created_at) || l.id - rows[i - 1].id) > 0);
+          return rows.length >= 2 && wrong === -1 || `rows: ${rows.length}, wrong from row ${wrong} on`;
+        }, { headers: { cookie } });
         // <Jun Kai end>
         // anomaly detection: the settings round trip, then one test incident through acknowledge, verdict and resolve
         const AIOPS = `${BASE}/api/admin/aiops`;
@@ -712,6 +722,10 @@ async function archiveStep(cookie) {
           await expect('POST verdict maybe is refused', `${AIOPS}/incidents/${incidentId}/verdict`, (r) => r.status === 400 || `${r.status}: ${r.text.slice(0, 120)}`, post({ verdict: 'maybe' }));
           await expect('POST resolve closes the test incident as the admin', `${AIOPS}/incidents/${incidentId}/resolve`, (r) => r.body && r.body.incident && r.body.incident.status === 'resolved' && r.body.incident.resolved_by === ADMIN_USER || r.text.slice(0, 160), post({ note: 'Smoke test' }));
           await expect('GET /api/admin/aiops/incidents/:id has the whole timeline', `${AIOPS}/incidents/${incidentId}`, (r) => ['opened', 'acknowledged', 'verdict', 'resolved'].every((t) => ((r.body && r.body.events) || []).some((e) => e.type === t)) || r.text.slice(0, 160), { headers: { cookie } });
+          // <Jun Kai start> the step by step help is for a real slow database only: a test incident gets none, and no step is saved for it
+          await expect('POST /api/admin/maintenance/guide/:id/answer refuses a test incident', `${BASE}/api/admin/maintenance/guide/${incidentId}/answer`, (r) => r.status === 409 && r.body && r.body.code === 'no-guide' && r.body.reason === 'test' && r.body.guide === null || `${r.status}: ${r.text.slice(0, 120)}`, post({ opening: 1, key: 'backup', answer: 'no' }));
+          await expect('GET /api/admin/aiops/incidents/:id gives a test incident no guide and no guide step', `${AIOPS}/incidents/${incidentId}`, (r) => r.body && r.body.success === true && r.body.guide === null && Array.isArray(r.body.events) && r.body.events.every((e) => e.type !== 'guide') || r.text.slice(0, 160), { headers: { cookie } });
+          // <Jun Kai end>
         }
         // <Jun Kai start>
         if (incidentId) await expect('POST advice on a resolved incident is refused', `${AIOPS}/incidents/${incidentId}/advice`, (r) => r.status === 400 || `${r.status}: ${r.text.slice(0, 120)}`, post({}));
