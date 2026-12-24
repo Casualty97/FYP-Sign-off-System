@@ -191,6 +191,7 @@ const maintenanceGuide = (() => {
             'other-opening': 'This incident opened again after the page was loaded. The page shows the new state now.',
             full: 'No more steps can be saved for this incident.',
             'nothing-to-check': 'Every record check already has its result.',
+            'nothing-new': 'Looked again: every check came out the same as before, so nothing new was saved.',
             answered: 'This question was already answered. The saved answer is shown.',
             'not-offered': 'This step is not offered right now.',
             closed: 'This incident is closed, so the database is not checked again for it.',
@@ -214,6 +215,9 @@ const maintenanceGuide = (() => {
             newer: 'The steps of this incident were saved by a newer version of the kiosk than this page knows, so they are not shown. Reload the page.',
             pressing: 'Another step for this incident is still being worked on or saved. The buttons come back when it has ended.',
             local: 'The database does not answer right now, so no step can be saved. The buttons come back when it answers.',
+            // while a press is out. The server gives a press about 20 seconds at a slow database, and the page 30
+            sending: 'This takes a few seconds, and up to half a minute while the database is slow. The result shows here by itself.',
+            other: 'A step for another incident is still being worked on. The buttons can be used when it has ended.',
             none: 'This help has no further step for this incident right now.',
             cause: 'The cause is not known.',
             timed: 'The answer is timed inside the admin server, so a busy server also makes it look slow.',
@@ -324,7 +328,7 @@ const maintenanceGuide = (() => {
 
     // The HTML of the guide for the fault panel. guide: the guide object of the incident, as the server sent it.
     // view: { now, clock(ms), sending, unsaved, notice, local }
-    //   sending: the data-act of the press that is on its way, or null
+    //   sending: the data-act of the press that is on its way, 'other' for a press of another incident, or null
     //   unsaved: { saved, step } of a press that got its results but was not saved for sure, or null
     //   notice:  { code, ... } of a press that was refused, or null
     //   local:   the page shows that the database does not answer
@@ -354,13 +358,11 @@ const maintenanceGuide = (() => {
         // While a press is out the buttons stay in the tab order, so the reader keeps the place: they are only marked
         // as not available, and press() sends nothing
         const button = (act, label, main, reads, more) => (hold || (reads && wait) ? '' : '<button type="button" class="mt-btn' + (main ? ' is-main' : '') + '" data-act="' + act + '"' + (more || '') +
-            (view.sending ? ' aria-disabled="true"' : '') + '>' + miEsc(view.sending === act ? 'Checking' : label) + '</button>');
+            (view.sending ? ' aria-disabled="true"' : '') + '>' + miEsc(view.sending !== act ? label : act.indexOf('guide-answer-') === 0 ? 'Saving' : 'Checking') + '</button>');
         const row = (buttons) => (buttons.join('') ? '<div class="mt-btns">' + buttons.join('') + '</div>' : '');
 
         // the box can take the focus, for a reader whose button is gone with the answer
         let html = '<div class="mt-next mt-walk" tabindex="-1" role="group" aria-label="Work through it"><h5>Work through it</h5>';
-        // a sentence that already stands where the button would be is not said twice
-        if (told !== (hold || wait)) html += note;
         const u = view.unsaved;
         if (u && u.step && u.saved !== 'yes' && !isSaved(guide, u.step)) {
             html += '<div class="mt-walk-unsaved"><p><b>' + miEsc(say('saved', u.saved)) + '</b> ' + miEsc(say('did', u.step.did) + ' at ' + t(u.step.at) + '.') + '</p>' +
@@ -418,8 +420,9 @@ const maintenanceGuide = (() => {
         } else if (n.next !== null) html += '<p><b>Next step:</b> ' + miEsc(say('next', n.next)) + '</p>';
         else html += soft(WORDS.note.none);
         if (n.recheck === true) html += row([button('guide-recheck', 'Check the database again', main, true)]);
-        // why a button is missing stands where the button would be
-        html += soft(hold || wait);
+        // Under the buttons, where the reader pressed: what the server said to the last press, then why a button is
+        // missing or cannot be used while a press is out. A sentence that both would say stands once
+        html += (told !== (hold || wait) ? note : '') + soft(hold || wait || (!view.sending ? '' : view.sending === 'other' ? WORDS.note.other : WORDS.note.sending));
 
         html += listHtml(restart ? [...clear, restart] : clear, guide, view);
         if (used) html += soft('The app keeps no record of these, so none of them is ruled out: ' + join(arr(s.blindSpots).map((code) => say('blindSpots', code))) + '.');
@@ -471,13 +474,20 @@ const maintenanceGuide = (() => {
         }, AGAIN_MS);
     }
 
-    // Draws the page again. A reader whose button is gone with the answer is put at the start of the guide, and the
-    // page does not jump
-    function paint() {
-        const was = document.activeElement, held = Boolean(was && was.dataset && String(was.dataset.act).indexOf('guide-') === 0);
+    // Draws the page again, and nothing more for a reader who went elsewhere meanwhile. A reader whose button is gone
+    // with the answer is put at the start of the guide, and the page does not jump. answered: what the server said to
+    // the press, or else the lowest buttons of the step that came with the answer, is brought into view by the shortest way
+    function paint(answered) {
+        const was = document.activeElement, held = Boolean(was && was.dataset && String(was.dataset.act).indexOf('guide-') === 0), y = window.scrollY;
         mtIncidentsRepaint();
-        const is = document.activeElement, box = held && !(is && is.dataset && is.dataset.act) ? document.querySelector('.mt-walk') : null;
-        if (box) box.focus({ preventScroll: true });
+        if (!held) return;
+        // a narrow window scrolls as a whole, and the browser moves it when the line about the wait comes in under the
+        // button. The button that was just pressed keeps its place
+        if (!answered && window.scrollY !== y) window.scrollTo(window.scrollX, y);
+        const is = document.activeElement, box = document.querySelector('.mt-walk'), rows = box ? box.querySelectorAll('.mt-btns') : [];
+        if (box && !(is && is.dataset && is.dataset.act)) box.focus({ preventScroll: true });
+        const show = answered ? document.querySelector('.mt-walk-note') || rows[rows.length - 1] : null;
+        if (show) show.scrollIntoView({ block: 'nearest' });
     }
 
     // The guide of an incident for the fault panel, with what this page knows about its presses. data: the detail of
@@ -518,13 +528,13 @@ const maintenanceGuide = (() => {
             loadIncidentDetail(key);
         }
         st.quiet = Date.now() + QUIET_MS;
-        paint();
+        paint(true);
     }
 
     async function send(key, act, body) {
         st.out = { key, act };
         st.notice.delete(key);
-        paint();
+        paint(false);
         const id = encodeURIComponent(key);
         const url = act === 'guide-checks' ? `/api/admin/maintenance/guide/${id}/checks` : act === 'guide-recheck' ? `/api/admin/maintenance/guide/${id}/recheck` : `/api/admin/maintenance/guide/${id}/answer`;
         const stop = typeof AbortController === 'function' ? new AbortController() : null;

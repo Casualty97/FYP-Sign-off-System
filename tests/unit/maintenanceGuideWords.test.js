@@ -115,7 +115,7 @@ const line = (check) => { const l = guide.checkLine(check, { every: EVERY }, VIE
 const FACTS = { start: at(11), end: at(43), readAt: at(31), at: at(46), from: at(31), to: at(46), closedAt: at(56), clearAfter: 10, retryAt: at(62), since: at(40), reason: 'test', n: 2, day: '12 December', around: at(14), first: 'no export' };
 // the codes of the routes and of the guide object that the rules do not list
 const CONTRACT = {
-    refusal: ['bad-request', 'not-found', 'busy', 'unreadable', 'no-guide', 'other-opening', 'full', 'nothing-to-check', 'answered', 'not-offered', 'closed', 'not-started', 'wait', 'failed', 'no-answer'],
+    refusal: ['bad-request', 'not-found', 'busy', 'unreadable', 'no-guide', 'other-opening', 'full', 'nothing-to-check', 'nothing-new', 'answered', 'not-offered', 'closed', 'not-started', 'wait', 'failed', 'no-answer'],
     saved: ['yes', 'not-sure', 'no', 'too-big'], refused: ['no-opening', 'error'], noGuide: ['test', 'other-kind', 'false-alarm', 'no-opening']
 };
 
@@ -504,17 +504,26 @@ test('no button is offered while a press is out, no step can be saved, the datab
     const sent = html(g(), { sending: 'guide-recheck' });
     assert.equal(count(sent, ' aria-disabled="true">'), 5);
     has(sent, 'data-act="guide-recheck" aria-disabled="true">Checking</button>', 'data-act="guide-checks" aria-disabled="true">Try these again</button>');
-    hasNot(html(g()), 'disabled', 'Checking');
+    // a press can take about 20 seconds at a slow database, so the wait is said, and an answer is saved and not checked
+    const WAIT = '<p class="mt-soft">This takes a few seconds, and up to half a minute while the database is slow. The result shows here by itself.</p>';
+    assert.equal(count(sent, WAIT), 1);
+    const other = html(g(), { sending: 'other' });
+    assert.deepEqual([count(other, ' aria-disabled="true">'), count(other, 'A step for another incident is still being worked on. The buttons can be used when it has ended.')], [5, 1]);
+    has(html(g(), { sending: 'guide-answer-backup-no' }), 'data-answer="no" aria-disabled="true">Saving</button>', 'aria-disabled="true">Check the database again</button>', WAIT);
+    hasNot(html(g()) + other, 'disabled="true">Checking', 'Saving', 'This takes a few seconds');
+    hasNot(html(g()), 'disabled', 'another incident');
 });
 
-test('a press that was refused, or that was not saved for sure, says so above the steps', () => {
+test('a press that was refused says so under the buttons, and one that was not saved for sure above the steps', () => {
     const g = guideOf([opened(), started()]);
-    const note = (notice) => (html(g, { notice }).match(/<h5>Work through it<\/h5><p class="mt-walk-note" role="status">([^<]*)<\/p>/) || [])[1];
+    // under the last button, where the reader pressed, and above the sentence about a button that is held back
+    const note = (notice, more) => (html({ ...g, ...more }, { notice }).match(/Check the database again<\/button><\/div><p class="mt-walk-note" role="status">([^<]*)<\/p>/) || [])[1];
     const said = {
         busy: 'Another check for this incident is still running. Wait until it has finished.', unreadable: 'The saved steps could not be read, so nothing was done and nothing was saved. Try again.',
         full: 'No more steps can be saved for this incident.', wait: 'Another check of the database is still running.', 'no-guide': 'This incident has no step by step help, because it is a test incident.',
         'no-answer': 'No answer from the server. It is not certain that this step was saved.', closed: 'This incident is closed, so the database is not checked again for it.',
-        'other-opening': 'This incident opened again after the page was loaded. The page shows the new state now.'
+        'other-opening': 'This incident opened again after the page was loaded. The page shows the new state now.',
+        'nothing-new': 'Looked again: every check came out the same as before, so nothing new was saved.'
     };
     for (const code of CONTRACT.refusal) assert.equal(note({ code, reason: 'test', since: at(40), saving: false, retryAt: null }), said[code] || guide.WORDS.refusal[code], code);
     assert.equal(note({ code: 'busy', since: at(40), saving: true }), 'The step sent at 06:40 has not been confirmed as saved yet, because the database has not answered. Nothing more can be saved for this incident until it has.');
