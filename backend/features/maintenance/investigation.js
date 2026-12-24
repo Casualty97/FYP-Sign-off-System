@@ -123,7 +123,7 @@ async function forIncident(incident, { now = Date.now(), dbCheck = databaseNow, 
         await evidence.controlReady(evidence.familyOf(row), history);
         const report = evidence.reportFor(row, history);
         // how many days the counts cover: fewer than are read when the first stored health round is later, null without one
-        return { ...report, days: report.from === null ? null : Math.min(READ_DAYS, Math.max(1, Math.floor((now - report.from) / (24 * 60 * 60 * 1000)))) };
+        return { ...report, days: report.from === null ? null : Math.max(1, Math.floor((now - report.from) / (24 * 60 * 60 * 1000))) };
     } catch (error) {
         console.error('[maintenance] investigation failed:', error.message);
         return null;
