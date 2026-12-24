@@ -119,6 +119,29 @@ function diskForecast(points, totalGb) {
     };
 }
 
+// The dates of a disk forecast are counted from its newest reading, so they never move without a new one. Every page
+// that shows one (Maintenance, its window and archive rows, Hardware, the dashboard) uses these two limits.
+const STALE_MS = 26 * 3600000;       // the readings are hourly averages, and one night without any is normal
+const UNUSABLE_MS = 3 * 86400000;    // longer than a weekend: too much can have changed on the disk to plan by it
+const MAX_DAYS = 1000000;            // a growth of almost zero gives more days than a date can hold
+
+const msOf = (at) => (at ? Date.parse(at) : NaN);
+const dateAfter = (measuredAt, days) => (days === null || !Number.isFinite(msOf(measuredAt)) ? null : new Date(msOf(measuredAt) + Math.min(days, MAX_DAYS) * 86400000).toISOString());
+
+// whole days from now to that date, never below 0. A clock that was set back adds no days to the forecast
+function daysUntil(date, measuredAt, now) {
+    if (!Number.isFinite(msOf(date)) || !Number.isFinite(msOf(measuredAt))) return null;
+    return Math.max(0, Math.round((msOf(date) - Math.max(now, msOf(measuredAt))) / 86400000));
+}
+
+// stale: the page says from when the estimate is; usable: it may still support a recommendation; passed: the full
+// date of an old estimate is over. No time of a reading means stale and not usable
+function ageOf(disk, now) {
+    const age = now - msOf(disk && disk.measuredAt);
+    const stale = !(age < STALE_MS);
+    return { stale, usable: age < UNUSABLE_MS, passed: stale && msOf(disk && disk.fullAt) <= now };
+}
+
 // Averages rows into fixed buckets: rows [{ t, ...numbers }] -> [{ t, n, ...averages }]
 function bucketAverage(rows, bucketMs, keys) {
     const buckets = new Map();
@@ -301,7 +324,7 @@ function pastDailyRange(values) {
 function round1(n) { return Math.round(n * 10) / 10; }
 
 module.exports = {
-    holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages,
+    holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, dateAfter, daysUntil, ageOf, STALE_MS, UNUSABLE_MS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages,
     unbrokenRun, replayCheck, keepIfChecked, pastRange, pastDailyRange, enoughChecks, beatsGuess, BEAT_MARGIN, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
 };
 // <Jun Kai end>
