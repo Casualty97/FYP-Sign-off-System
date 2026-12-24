@@ -244,6 +244,9 @@ test('an Undo never writes over policies that are not known, and a damaged list 
     await send('PUT', '/server-schedules/2/toggle', { is_active: true });
     const aside = fs.readdirSync(DIR).filter((name) => name.startsWith(`${CHANGES}.damaged-`));
     assert.deepEqual([aside.length, text(aside[0]), data(CHANGES).changes.length], [1, all.slice(0, 100), 1]);
+    put(CHANGES, { changes: [null] });
+    await send('PUT', '/server-schedules/2/toggle', { is_active: false });
+    assert.deepEqual(data(CHANGES).changes.map((c) => c && c.who), ['tester'], 'an entry that cannot be used');
 });
 
 test('a running server keeps the mode and the Close kiosk mark', async (t) => {
