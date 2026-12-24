@@ -871,6 +871,9 @@ test('a file that the other server is still writing is not called damaged, one t
     const s = setup(t), box = s.make();
     s.put(`${nameOf(1)}.77.tmp`, '{"id":');
     assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [], unread: 1 });
+    s.put(nameOf(2), '{"id":'); // a file with its name is never half written by a server
+    assert.deepEqual(box.between(T - MINUTE, T, ALL), { ...FOUND, entries: [], unread: 1, damaged: 1 });
+    fs.rmSync(path.join(s.dir, nameOf(2)));
     // a minute later, or when the clock was set back since
     for (const at of [T + MINUTE, T - MINUTE]) {
         s.clock.at = at;
