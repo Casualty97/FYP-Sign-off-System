@@ -1170,7 +1170,7 @@ test('the feed says that it could not be read, not that nothing happened yet, wh
     const feed = page.parts['mt-feed-list'];
     page.ctx.incidentsLoadedAt = Date.now();
     page.run('mtPaintFeed()');
-    assert.equal(feed.innerHTML, '<p class="mt-soft">Nothing yet. What the kiosk finds and fixes by itself shows here.</p>');
+    assert.equal(feed.innerHTML, '<p class="mt-soft">Nothing yet. The faults the kiosk finds show here, with how each one ended.</p>');
     page.ctx.incidentsError = LOST;
     page.run('mtPaintFeed()');
     assert.equal(feed.innerHTML, '<p class="mt-soft">Could not be read just now.</p>');

@@ -39,6 +39,9 @@ const mtlDefault = () => { const s = mtlSaved(); return s === 'open' || s === 's
 const mtlRestart = (inc) => miIsRestart(inc) && inc.verdict !== 'false-alarm';
 const mtlRan = (inc) => !inc.test && (mtlRestart(inc) || (miRanFix(inc.fixRun) && !(inc.fix && inc.fix.state === 'running')));
 const mtlFailed = (inc) => (mtlRestart(inc) ? !miRestartHeld(inc) : !!inc.fixRun && inc.fixRun.proof === 'failed');
+// the dot of a fix on an incident's mark: red when it failed, green when its checks passed or the restart lasted, and
+// none while its result is not known, because green would say that it worked
+const mtlDot = (inc) => (!mtlRan(inc) || (!mtlRestart(inc) && inc.fixRun.proof === 'unknown') ? '' : mtlFailed(inc) ? 'failed' : 'started');
 const mtlEnd = (inc, now) => (miDone(inc) ? (miMs(inc.resolved_at) ?? miMs(inc.opened_at)) : now);
 
 // a fix that was still offered or waiting when the incident closed never ran
@@ -343,10 +346,10 @@ function mtlMarks() {
     });
     const top = Math.round(E.inc.offsetTop - E.marks.offsetTop + Math.max(0, (laneH - MTL_H) / 2));
     const html = put.map(({ inc, x, w, more }) => {
-        const fix = mtl.f !== 'faults' && mtlRan(inc);
+        const fix = mtl.f !== 'faults' ? mtlDot(inc) : '';
         const what = (inc.test ? 'Test: ' : '') + miNoStop(incidentText(miStr(inc.title)));
         const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + miNoStop(mtlFixWord(inc)) + '. Open its file.';
-        return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${mtlFailed(inc) ? 'failed' : 'started'}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${top}px;width:${((w / W) * 100).toFixed(3)}%" aria-label="${miEsc(label)}"></button>`;
+        return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${fix}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${top}px;width:${((w / W) * 100).toFixed(3)}%" aria-label="${miEsc(label)}"></button>`;
     }).join('');
     if (html === mtl.marks) return;
     // the mark that has the keyboard, and the one the incident file goes back to, survive the repaint

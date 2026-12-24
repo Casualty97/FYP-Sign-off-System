@@ -305,11 +305,12 @@ for (const [name, options, play] of ENDINGS) {
         assert.deepEqual({ ...page.show(card.incident, card), week: said.week }, said);
         const passed = title.startsWith('Closed after a fix'), by = (title.match(/^Closed by (jane|omar)/) || [])[1];
         const short = title === 'False alarm' ? ['False alarm', 'a false alarm'] : passed ? ['Fix ran, checks passed', 'a fix ran and its checks passed'] : ['Closed', by ? `closed by ${by}` : 'the incident closed'];
-        assert.deepEqual([said.tag, said.last, said.week], [...short, passed && options.mode === 'auto' ? '1 fix passed its checks' : '0 fixes passed their checks']);
-        // green only for an ending the app reached itself, with no fix that failed and no mark of a person
-        const itself = passed ? options.mode === 'auto' : /^Closed (by itself|after)/.test(title) && !/failed|approved|switched off/.test(sentence);
+        assert.deepEqual([said.tag, said.last, said.week], [...short, passed && options.mode === 'auto' ? '1 incident closed after a fix or restart' : '0 incidents closed after a fix or restart']);
+        // green only for an ending with no person in it: no fix was started at all, or a fix by itself is told as what ended the fault
+        const itself = passed ? options.mode === 'auto' : title.startsWith('Closed by itself');
         assert.deepEqual([said.kind, said.box], [itself ? 'itself' : 'person', itself || sentence.includes(GOOD) ? 'done' : '']);
-        assert.equal(said.dot, sentence.includes('failed') ? 'red' : /(ran|approved) the fix(?!.*nothing was started)/.test(sentence) ? 'green' : '');
+        // the dot of the fix on the timeline: none while its result is not known
+        assert.equal(said.dot, sentence.includes('failed') ? 'red' : sentence.includes(GOOD) ? 'green' : '');
         for (const text of [said.file, said.feed, said.tip]) assert.ok(text.includes(`${title}.`), text);
         assert.equal(said.band.startsWith(`${title.replace('Closed', 'Incident closed')}.`), title !== 'False alarm', said.band);
         if (title !== 'False alarm') for (const text of [said.file, said.panel]) assert.ok(text.includes(`${title}. ${sentence}`), text);

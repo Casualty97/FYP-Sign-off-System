@@ -128,7 +128,7 @@ function miOpen() {
 // places that would say "nothing" say that it could not be read instead
 const miListStale = () => !!incidentsError;
 const miNoPastFault = () => (miListStale() ? 'Its faults of the past 7 days could not be read just now.' : 'No faults in the past 7 days.');
-const miNoFeedRows = () => (miListStale() ? 'Could not be read just now.' : 'Nothing yet. What the kiosk finds and fixes by itself shows here.');
+const miNoFeedRows = () => (miListStale() ? 'Could not be read just now.' : 'Nothing yet. The faults the kiosk finds show here, with how each one ended.');
 
 // the step of the visitor path an incident is about, or null
 function miStepOf(inc) {
@@ -285,7 +285,8 @@ function miClosed(inc) {
     if (miFixEnded(inc)) return [miRun(inc).automatic ? 'itself' : 'person', 'Closed after a fix' + (!dur ? '' : back ? ',' + after : ', open for ' + dur), ran + miQuietWords(inc)];
     const cannot = ' The app cannot say what ended the fault.';
     if (!found) return ['itself', 'Closed by itself' + after, miQuietWords(inc) + ' ' + miRunWords(inc) + cannot];
-    return [miRun(inc).automatic && found !== 'checks' && found !== 'start' ? 'itself' : 'person', 'Closed' + after, ran + miQuietWords(inc) + cannot];
+    // a fix was started here and it is not known that it ended the fault, so this ending never gets the green look
+    return ['person', 'Closed' + after, ran + miQuietWords(inc) + cannot];
 }
 
 // the short version for one line: "a fix ran and its checks passed", "a false alarm"
@@ -987,8 +988,10 @@ function miPanelAway() {
     return box.bottom > window.innerHeight + 1 || box.top < 0;
 }
 
-// "This week, by itself": the path checks that passed, and the closed incidents whose fix ran by itself and passed its
-// checks. A restart by startAll.js that lasted counts too, because a check saw the admin server running after it
+// "This week, by itself": the path checks that passed, and the incidents that closed after a fix that ran by itself and
+// is told as what ended the fault (miFixEnded). A restart by startAll.js that lasted counts too, because a check saw the
+// admin server running after it. The words name what is counted: a fix that passed its checks on an incident that came
+// back, that a person closed or that is still open is not in this number
 function mtPaintRecord() {
     const rec = document.querySelector('#mt-band .mt-record');
     if (!rec) return;
@@ -1000,7 +1003,7 @@ function mtPaintRecord() {
         fixed: from === null || !incidentsLoadedAt ? null : incidentsList.filter(byItself).length
     };
     rec.hidden = counts.passed === null && counts.fixed === null;
-    [['passed', 'path check passed', 'path checks passed'], ['fixed', 'fix passed its checks', 'fixes passed their checks']].forEach(([key, one, many]) => {
+    [['passed', 'path check passed', 'path checks passed'], ['fixed', 'incident closed after a fix or restart', 'incidents closed after a fix or restart']].forEach(([key, one, many]) => {
         const stat = rec.querySelector('[data-n="' + key + '"]'), n = counts[key];
         if (!stat) return;
         stat.hidden = n === null;
