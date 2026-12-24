@@ -41,7 +41,7 @@ const mtlRan = (inc) => !inc.test && (mtlRestart(inc) || (miRanFix(inc.fixRun) &
 const mtlFailed = (inc) => (mtlRestart(inc) ? !miRestartHeld(inc) : !!inc.fixRun && inc.fixRun.proof === 'failed');
 // the dot of a fix on an incident's mark: red when it failed, green when its checks passed or the restart lasted, and
 // none while its result is not known, or whether it started anything, because green would say that it worked
-const mtlDot = (inc) => (!mtlRan(inc) || (!mtlRestart(inc) && (inc.fixRun.proof === 'unknown' || inc.fixRun.startKnown === false)) ? '' : mtlFailed(inc) ? 'failed' : 'started');
+const mtlDot = (inc) => (!mtlRan(inc) || (!mtlRestart(inc) && inc.fixRun.proof === 'unknown') ? '' : mtlFailed(inc) ? 'failed' : !mtlRestart(inc) && inc.fixRun.startKnown === false ? '' : 'started');
 const mtlEnd = (inc, now) => (miDone(inc) ? (miMs(inc.resolved_at) ?? miMs(inc.opened_at)) : now);
 
 // a fix that was still offered or waiting when the incident closed never ran

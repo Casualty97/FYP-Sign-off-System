@@ -100,7 +100,8 @@ function quietEnd(row, closedAt, run, conf = {}) {
 // proof    what is recorded about the newest run: 'passed' or 'failed' (the check after it, or a start that failed),
 //          'nothing' (the server was already running, or with joined: true already being started, so this run started
 //          nothing itself), 'unknown' (no clear result), or null for a test or a dry run. Only 'passed' backs the words
-//          "the fix worked", and not with startKnown: false, when no record says that the start went through.
+//          "the fix worked", and not with startKnown: false, when checks were made but no record says that the start went
+//          through.
 // earlier  it ran before the incident last opened again, so it says nothing about how the incident ended
 function fixRun({ fix = null, done = null, verified = null, reopened = null } = {}) {
     const run = newestRun(fix, done, verified);
@@ -110,7 +111,7 @@ function fixRun({ fix = null, done = null, verified = null, reopened = null } = 
     return {
         began: began.at, at: (answer || began).at, label, ok: answer ? !!detailOf(answer).ok : null, by, automatic, test, dryRun,
         check: fixes.fixCheck(answer || began, verified), proof,
-        ...(proof === 'nothing' && !run.nothing ? { joined: true } : {}), ...(proof === 'passed' && run.started !== true ? { startKnown: false } : {}),
+        ...(proof === 'nothing' && !run.nothing ? { joined: true } : {}), ...(['passed', 'failed'].includes(proof) && run.check !== 'unknown' && run.started !== true ? { startKnown: false } : {}),
         earlier: !!reopened && Number(began.id) < Number(reopened.id)
     };
 }

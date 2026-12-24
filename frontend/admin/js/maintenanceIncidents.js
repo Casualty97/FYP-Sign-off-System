@@ -550,7 +550,7 @@ function miFixHtml(inc, data) {
         const steps = miStepsOf(data, true);
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
         const what = check.service ? 'The kiosk server answers, but the wall page or its data does not load from it.' : 'The kiosk server did not answer every time.';
-        return '<div class="mt-do" data-s="bad">' + badge() + (fix.found === 'nothing' ? '<p><b>' + miUpper(miNone(fix)) + ', and the checks after that failed.</b> The kiosk server was ' + miBusy(fix) + ' ' : '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ') + miEsc(miAt(fix.at)) + '. ' + what + '</p>' +
+        return '<div class="mt-do" data-s="bad">' + badge() + (fix.found === 'nothing' ? '<p><b>' + miUpper(miNone(fix)) + ', and the checks after that failed.</b> The kiosk server was ' + miBusy(fix) + ' ' + miEsc(miAt(fix.at)) + '. ' : fix.sure ? '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(fix.label) + ' ran ' + miEsc(miAt(fix.at)) + '. ' : '<p><b>The checks after it failed.</b> ' + MI_START_LOST + ' ') + what + '</p>' +
             miNextHtml(steps, check.service ? null : fix) + again + miProcedureHtml(fix) + '</div>';
     }
     if (check && check.state === 'checking') {
@@ -893,13 +893,13 @@ function miFixStage(inc) {
 // waits for the health checks to close it) or 'wall' (the server answers, the wall page or its data still does not load).
 const miDid = (fix) => (fix.found === 'nothing' ? 'The kiosk server was ' + miBusy(fix) + ', so ' + miNone(fix) : fix.label + ' started');
 function miCheckStage(fix, pill) {
-    const check = fix.check, nothing = fix.found === 'nothing';
+    const check = fix.check, nothing = fix.found === 'nothing', did = nothing || fix.sure ? miDid(fix) : 'The checks after ' + fix.label + ' failed';
     if (!check && nothing) return [miDid(fix) + '. The next checks show whether the kiosk server works.', '', false];
     if (!check) return [fix.label + ' finished. The next checks show whether it worked.', pill, true];
     if (check.state === 'checking') return [miDid(fix) + '. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.', nothing ? 'Checking' : pill, true];
     if (check.state === 'verified') return [nothing || fix.sure ? (nothing ? 'The kiosk server was ' + miBusy(fix) + ': ' : fix.label + ' worked: ') + maintenanceVerdict.fixProof(check) : 'The checks after ' + fix.label + ' passed. ' + MI_START_LOST, 'Checks passed', true, 'back'];
-    if (!check.service) return [miDid(fix) + '. The kiosk server did not answer every time. ' + miNextOr(fix, 'This one needs a person.'), '', false];
-    return [miDid(fix) + '. The kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];
+    if (!check.service) return [did + '. The kiosk server did not answer every time. ' + miNextOr(fix, 'This one needs a person.'), '', false];
+    return [did + '. The kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];
 }
 
 // The open "Kiosk server down" incident (never a test one), for the verdict of the band and the header button. The
