@@ -392,8 +392,10 @@ function createRunner(overrides = {}) {
         console.warn(`[aiops] check failed: ${message}`);
     }
 
-    // once an hour: resolved incidents older than keepIncidentsDays go, with their timeline
+    // once an hour: resolved incidents older than keepIncidentsDays go, with their timeline. Not while the settings file
+    // cannot be used: the saved number of days may be longer than the one in use then
     async function prune(nowMs, conf) {
+        if (settings.note().problem) return;
         if (nowMs - state.lastPrune < PRUNE_EVERY_MS) return;
         state.lastPrune = nowMs;
         await store.prune(nowMs - (Number(conf.keepIncidentsDays) || settings.DEFAULTS.keepIncidentsDays) * DAY);

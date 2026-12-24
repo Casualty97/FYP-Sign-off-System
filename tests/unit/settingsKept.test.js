@@ -362,6 +362,41 @@ test('the timer archives nothing and deletes no old archive file while the setti
     }
 });
 
+test('no health result and no old incident is deleted while the saved number of days cannot be read', async (t) => {
+    const { createRecorder } = require('../../backend/features/aiops/healthRecorder');
+    const { createRunner } = require('../../backend/features/aiops/engine');
+    const HOUR = 60 * 60 * 1000;
+    let clock = Date.parse('2026-12-24T04:00:00.000Z');
+    const deleted = [];
+    const recorder = createRecorder({
+        checks: () => ({ runAll: async () => ({ checkedAt: new Date(clock).toISOString(), checks: [] }), checkEmail: async () => ({ key: 'email', status: 'ok' }), checkDatabase: async () => ({ key: 'database', status: 'ok' }) }),
+        db: () => ({ run(sql, params, done) { if (sql.startsWith('DELETE')) deleted.push(['health', ...params]); done(null); } }), now: () => clock, getSettings: () => aiops.read()
+    });
+    const store = require('../../backend/features/aiops/incidents').memoryStore();
+    store.prune = async (before) => { deleted.push(['incidents', Math.round((clock - before) / (24 * HOUR))]); };
+    const runner = createRunner({
+        db: () => ({ all: (sql, params, done) => done(null, []) }), store: () => store, now: () => new Date(clock), audit: () => {}, files: () => [at('events.jsonl')],
+        recorder: () => ({ start() {}, runs: () => [], latest: () => null, getStatus: () => ({}) }), hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }),
+        control: () => ({ readModeConfig: () => ({ mode: 'manual' }), readSchedulesConfig: () => ({ schedules: [] }) }), tabletNames: () => ({ all: () => ({}) }), pathCheck: null, history: null,
+        restarts: () => require('../../backend/features/aiops/starterRestarts').createRestarts({ file: at('restarts.json') }),
+        putBacks: () => require('../../backend/features/aiops/updatePutBacks').createPutBacks({ file: at('putbacks.json') }), outage: () => require('../../backend/features/aiops/outage').createOutage({ file: at('outage.json') })
+    });
+    const hourLater = async () => { clock += HOUR; deleted.length = 0; await recorder.runNow(); await runner.runNow(); return [...deleted]; };
+    const saved = { ...DETECTION, retentionDays: 300, keepIncidentsDays: 365 };
+    for (const [kind, broken] of [['damaged', () => put(DETECT, '{"cut')], ['a word for the days', () => put(DETECT, { ...saved, retentionDays: 'all', keepIncidentsDays: 'all' })], ['held', () => hold(t, DETECT)]]) {
+        clear();
+        put(DETECT, saved);
+        assert.deepEqual(await hourLater(), [['health', 300], ['incidents', 365]], 'a good file');
+        restart();
+        const letGo = broken();
+        assert.deepEqual(await hourLater(), [], kind);
+        if (letGo) letGo();
+        put(DETECT, saved);
+        clock -= HOUR - 60000; // the next round, and not only an hour later
+        assert.deepEqual(await hourLater(), [['health', 300], ['incidents', 365]], `${kind}: after it`);
+    }
+});
+
 test('the Maintenance page never plans with archive settings that nobody saved', async () => {
     const maintenance = require('../../backend/features/maintenance/routes');
     const checks = async () => (await send(maintenance, 'GET', '/windows')).body.windows;
