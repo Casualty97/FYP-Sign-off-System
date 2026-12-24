@@ -113,30 +113,57 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   own (`mailLater` in engine.js). A fault email job that waited for ever would hold back every later fault email.
 - A statement outside a round is never limited by this, also when it is sent in a callback on a connection of the pool
   that a round used or opened. The pool opens its connections outside any round for that reason.
-- What is watched inside a round:
-  - No answer after 5 seconds and no answer to the question `SELECT 1` within 3 more seconds: the statement ends with the
-    error "The database did not answer within 8 seconds" (code ETIMEDOUT). From then on the statements of a round are
-    not sent and end at once, like the reads of the pages.
-  - MySQL answers the question but not the statement, for example a write that waits for a full disk or a lock: the
-    statement waits on and is given up after 4 waits, with "The database did not answer within 20 seconds". A page read
-    is never cut off this way. A round is, because the shortest check interval is 30 seconds and one stuck round must
-    not hold back the next one.
+- A statement of a round is given up for one of two reasons, and the two are never mixed (25 Dec 2026):
+  - Silent: no answer after 5 seconds and no answer to the question `SELECT 1` within 3 more seconds. The statement ends
+    with the error "The database did not answer within 8 seconds" (code ETIMEDOUT). The database does not answer. From
+    then on the statements of a round are not sent and end at once, like the reads of the pages.
+  - Held: MySQL answers the question but not the statement, for example a read of a table that is locked, a write that
+    waits for a full disk, or a statement that gets no free connection because every connection of the pool is in use.
+    The statement waits on and is given up after 4 waits (20 seconds), with "The database answers, but a statement of
+    the monitoring has waited 20 seconds or longer for a locked table or a free connection, so this check did not
+    finish". This error has no code of a database that does not answer (`held: true`, `isHeld` in
+    `backend/core/dbErrors.js`). A page read is never cut off this way. A round is, because the shortest check
+    interval is 30 seconds and one stuck round must not hold back the next one.
+  - A question that could not be asked at all proves nothing, so that statement is given up as not answered.
+- A held check is no outage. It is not counted, it sends no email and it opens no incident, however long it lasts. Only
+  the status of the anomaly detection on this page says it, with the words above. Played on a stand in database: a lock
+  on one table and a pool with no free connection, each for 10, 25, 50, 90 and 700 seconds, with a check every 30, 60
+  and 300 seconds, gave no email and no incident in all 30 runs (before this change 11 of them gave a "Database not
+  answering" email or incident).
+- After a question whose connection MySQL refused, a statement of a round ends with that error and its code (for example
+  ECONNREFUSED), not with "does not answer". So a hang that turns into a MySQL that is stopped is told as that.
 - A statement that was given up is not taken back. It stays on its connection of the pool until MySQL answers it or the
-  connection breaks. Its late answer is dropped. A write that MySQL finishes later still takes effect.
-- While a write that was given up is still out, no other write of a round is sent. It ends with "The database has not
-  yet answered a statement of an earlier check". Without this rule every round would send the same INSERT again, and all
-  of them would be saved when MySQL goes on. Reads are still sent, so the database check keeps measuring the database
-  itself. A read that was given up is forgotten after 10 minutes. A write is only forgotten when its own answer or
-  error comes. The cost: when its connection dies without a word, which needs a MySQL on another PC that lost its power,
-  the checks keep failing with these words until the connection reports its end (the pool of db.js has TCP keepalive
-  on, with the timing of Windows, not measured) or the admin server is started again.
+  connection breaks. Its late answer is dropped. A write that MySQL finishes later still takes effect. The error of such
+  a statement carries `sent: true`. The error of a statement that was never sent does not.
+- What is held back while a statement that was given up is still out:
+  - Given up as held, read or write: no other statement of a round is sent, also no read. Each ends at once with the
+    held error. Without this rule every round would send its reads again behind the same lock, each on one more
+    connection, until the pool is used up and the admin pages wait too. It is never forgotten: only its own answer or
+    error ends it.
+  - A write given up as silent: no other write of a round is sent, so the same INSERT is not saved twice when MySQL goes
+    on. Reads are still sent once the database answers again. It is never forgotten either.
+  - A read given up as silent is forgotten after 10 minutes, because its connection can be dead without a word and a
+    read can be sent again.
 - The check of the anomaly detection first asks the guard whether a statement of an earlier round is still out
-  (`db.late()`). If one is, the check counts as a failed database check. So a database that takes no writes is counted
-  as an outage although its reads still answer (see aiops.md, A database that hangs).
+  (`db.late()`), and the guard asks the question `SELECT 1` again each time. No answer: the check counts as a failed
+  database check, as before. An answer: the check fails with the held error and counts as nothing. So a lock behind
+  which the database stops answering is still counted, from the first check whose question got no answer.
+- A statement that never gets an answer nor an error stops the checks for as long as it is out. This is by design: the
+  checks cannot know whether their write took effect. When the database answers, this is the reason held: the status
+  on this page says so at every check, and no email and no incident follows, because nothing can be written and the
+  database itself is not down. It ends when the statement ends or the admin server is started again. With MySQL on the
+  same PC this needs a lock wait that never ends. When its connection dies without a word, which needs a MySQL on
+  another PC that lost its power, the checks keep failing until the connection reports its end (the pool of db.js has
+  TCP keepalive on, with the timing of Windows, not measured).
+- While the checks are held, the fault emails wait too, so nothing is sent after the statement that waits. An email that
+  falls due in that time goes out after the first check that finishes, marked as sent late (played: due at 9:59:30,
+  lock of 700 seconds from 9:58:40, sent at 10:10:50).
 - The database card says what was measured. "No answer within 5 seconds" means the 5 seconds of the check ran out, "No
   answer" means the guard had already found that MySQL does not answer, and only a connection that failed reads "Not
-  reachable". The status stays `down` in all three cases, so the stored results and the reliability numbers count them
-  as before.
+  reachable". The status is `down` in these three cases, so the stored results and the reliability numbers count them
+  as before. When the statement of the check waited but the database answers the question of the guard
+  (`db.answers()`), the card is a warning: "Answers, but the connections of the app are busy or wait for a lock". Two
+  such rounds in a row open no incident.
 - Not covered: the small pools beside the main pool, connections taken with `getConnection` and transactions, and the
   other background jobs (the hardware readings, the clean up, the archive and the reliability numbers). These still
   wait for MySQL as before.
