@@ -112,7 +112,7 @@ function captured(use) {
     const names = ['debug', 'log', 'info', 'warn', 'error'];
     const original = Object.fromEntries(names.map((name) => [name, console[name]]));
     const printed = [];
-    for (const name of names) console[name] = (...args) => printed.push([name, util.format(...args)]);
+    for (const name of names) console[name] = (...args) => printed.push([name, util.format(...args), args]);
     const capture = captureEvents('unit', { dir });
     try {
         use();
@@ -132,8 +132,8 @@ test('no line shows the name of a photo or an address of a visitor, wherever it 
     const photo = path.join(missing, 'photos', `Zebraquokka_Tan_mobile_${STAMP}.png`);
     const values = [
         [errorOf(() => fs.writeFileSync(photo, 'x'))], ['moving', errorOf(() => fs.renameSync(photo, path.join(missing, 'processed', 'Zebraquokka.gif')))],
-        [{ file: 'D:\\uploads\\photos\\Zebraquokka Tan.JPG' }], [`/srv/uploads/lost-found/Zebraquokka's keys.jpeg`], [`photos/Zebraquokka_${STAMP}.webp`],
-        [`Zebraquokka_Tan_mobile_${STAMP}.png is not there`], [`/api?file=%2Fuploads%2Fphotos%2FZebraquokka%20Tan_${STAMP}.png&x=1`],
+        [{ file: 'D:\\uploads\\photos\\Zebraquokka Tan.JPG' }], [`/srv/uploads/lost-found/Zebraquokka's keys.jpeg`], [`photos/Zebraquokka_${STAMP}.webp`], ['photos/Zebraquokka Tan.gif'],
+        [`Zebraquokka_Tan_mobile_${STAMP}.png is not there`], [`/api?file=%2Fuploads%2Fphotos%2FZebraquokka%20Tan_${STAMP}.png&x=1`], ['file=%2Fphotos%2FZebraquokka.png'],
         ["open 'C:\\uploads\\processed\\Zebraquokka_Tan_mob"],
         ['ZEBRAQUOKKA.TAN@EXAMPLE.ORG'], ['to=zebraquokka@example.org;'], ['zebraquokka%40example.org'], ["o'zebraquokka@example.org"], ['zébraquokka@exämple.org'],
         ['%s wrote', 'zebraquokka+rp@example.edu.sg'], [{ rejected: ['zebraquokka@example.org'] }]
@@ -160,6 +160,7 @@ test('a line without a visitor is printed and kept as it was, and the masked add
     ];
     const { printed, kept } = captured(() => { texts.forEach((text) => console.warn(text)); console.error(error); });
     assert.deepEqual(printed.map(([, text]) => text), [...texts, util.format(error)]);
+    assert.equal(printed.at(-1)[2][0], error, 'the terminal gets the error itself, with its colours');
     assert.deepEqual(kept.slice(0, texts.length), texts);
 });
 

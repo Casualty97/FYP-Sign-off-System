@@ -2955,13 +2955,13 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
-            const photos = photosOfDeleted(feedbackData); // they go after the rows, and only for the rows that went
+            const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
             // Hard delete feedback (CASCADE will delete feedback_answers)
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount, deletedIds) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
                 if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
@@ -2986,7 +2986,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
 
                 // Log deletion
                 logAudit('DELETE_ARCHIVE_SELECTED', username, 'archived_feedback', deletedCount, req);
-                const { left: photosLeft, note: photoNote } = await photos.finish(photoQuery, new Set(deletedIds)); // <Jun Kai/>
+                const { left: photosLeft, note: photoNote } = await photos.finish(photoQuery); // <Jun Kai/>
 
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries`);
                 res.json({
@@ -3083,14 +3083,14 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
-            const photos = photosOfDeleted(feedbackData); // they go after the rows, and only for the rows that went
+            const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
             // Hard delete feedback (CASCADE will delete feedback_answers)
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
             // by id, not by date again: the rows found above, without the VIP leaves
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount, deletedIds) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
                 if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
@@ -3115,7 +3115,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
 
                 // Log deletion
                 logAudit('DELETE_ARCHIVE_BY_DATE', username, 'archived_feedback', deletedCount, req);
-                const { deleted: photosDeleted, left: photosLeft, note: photoNote } = await photos.finish(photoQuery, new Set(deletedIds)); // <Jun Kai/>
+                const { deleted: photosDeleted, left: photosLeft, note: photoNote } = await photos.finish(photoQuery); // <Jun Kai/>
 
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries before ${forLog(beforeDate)}`); // <Jun Kai/>
                 console.log(`🗑️ Total photos deleted: ${photosDeleted}`);

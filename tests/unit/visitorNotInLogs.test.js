@@ -24,7 +24,7 @@ let fails = null; // the statements that get an error
 const has = (value, list) => list.flat().some((other) => String(other).toLowerCase() === String(value).toLowerCase());
 function answer(sql, params) {
     const s = sql.trim();
-    if (fails && fails.test(s)) return fails.error || down();
+    if (fails && fails.test(s)) return fails.rows || fails.error || down();
     if (/FROM admin_users/i.test(s)) return [{ id: 1, role: 'system_admin', is_active: 1 }];
     if (/^SELECT\s+f\.id,\s+f\.user_id,\s+f\.photo_path/.test(s)) return [...table.values()].filter((row) => /created_at <|AND f.created_at/.test(s) || has(row.id, params));
     if (/^SELECT id(, created_at, is_active, comment)? FROM feedback WHERE/.test(s)) return [...table.values()].filter((row) => has(row.id, params));
@@ -181,4 +181,13 @@ for (const [what, route] of Object.entries(ROUTES)) {
         lines();
     });
 }
+
+test('a sign off that another delete took a moment before: not found, and its photos are left to that delete', async () => {
+    fails = Object.assign(/^SELECT id FROM feedback WHERE/, { rows: [] });
+    table.set(7, { id: 7, user_id: 3, photo_path: RAW, processed_photo_path: DONE, name: NAME });
+    fs.writeFileSync(upload(RAW), 'photo');
+    const late = await request(kiosk, 'DELETE', '/api/admin/feedback/7', { session: structuredClone(ADMIN), waitMs: 8000 });
+    assert.deepEqual([late.status, notes(), fs.existsSync(upload(RAW))], [404, [], true]);
+    lines();
+});
 // <Jun Kai end>

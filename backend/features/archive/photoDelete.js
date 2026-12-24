@@ -130,16 +130,16 @@ function leftText(left) {
 }
 
 // Call this before the records are deleted, with their rows: from then on a server that stops in the middle leaves the note.
-// finish(query, ids) deletes the photos of the records that went (ids: a Set, left out when all of them went) and gives
-// { deleted, left, note }: note is the sentence for the administrator. cancel(): no record was deleted.
+// finish(query) deletes the photos after the records and gives { deleted, left, note }: note is the sentence for the
+// administrator. A record that did not go keeps its photos, because it still shows them. cancel(): no record was deleted.
 function photosOfDeleted(rows) {
     const photos = photosOf(rows);
     const note = path.join(notesFolder(), `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.json`);
     saveNote(note, photos);
     return {
         cancel: () => saveNote(note, []),
-        async finish(query, ids = null) {
-            const { deleted, left } = await deleteAll(query, note, ids ? photos.filter(({ id }) => ids.has(id)) : photos);
+        async finish(query) {
+            const { deleted, left } = await deleteAll(query, note, photos);
             const text = leftText(left);
             // the id of the record and never the name of the file, because that holds the name of the visitor
             if (text) console.warn(`⚠️ Photos of deleted records: ${text} Record id ${[...new Set(left.map(({ id }) => id))].slice(0, 10).join(', ')}`);

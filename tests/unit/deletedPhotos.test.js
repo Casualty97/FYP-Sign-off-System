@@ -88,10 +88,11 @@ test('the notes are gone through also while the number of days is not known', as
 
 test('a photo that another record shows stays, in whatever way that record stores the path', async () => {
     const file = path.basename(RAW);
-    for (const stored of [RAW, `/uploads/${RAW}`, `uploads/${RAW}`, file, RAW.toUpperCase()]) {
+    const older = `D:\\old kiosk\\uploads\\photos\\${file}`; // from before the kiosk was moved
+    for (const [stored, gone] of [[RAW, RAW], [`/uploads/${RAW}`, RAW], [`uploads/${RAW}`, RAW], [file, RAW], [RAW.toUpperCase(), RAW], [RAW, `/uploads/${RAW}`], [older, older]]) {
         db.clear();
         db.add('feedback', { id: 9, photo_path: stored });
-        assert.deepEqual(await photosOfDeleted([{ id: 7, photo_path: RAW }]).finish(query), { deleted: 0, left: 0, note: '' }, stored);
+        assert.deepEqual(await photosOfDeleted([{ id: 7, photo_path: gone }]).finish(query), { deleted: 0, left: 0, note: '' }, stored);
         assert.ok(isThere(RAW), stored);
         assert.equal(notes().length, 0, 'it goes with the last record that shows it');
     }
@@ -116,10 +117,10 @@ test('while the database gives no answer no photo goes, and the clean up decides
     assert.deepEqual(await tryAgain(query), { deleted: 2, left: 0 });
 });
 
-test('only the photos of the records that went are deleted, and a refused delete leaves no note', async () => {
+test('a record that did not go keeps its photo, and a refused delete leaves no note', async () => {
     db.add('feedback', { id: 8, photo_path: DONE });
     const some = photosOfDeleted([{ id: 7, photo_path: RAW }, { id: 8, photo_path: DONE }]);
-    assert.equal((await some.finish(query, new Set([7]))).deleted, 1);
+    assert.equal((await some.finish(query)).deleted, 1);
     assert.ok(isThere(DONE));
     photosOfDeleted([{ id: 8, photo_path: DONE }]).cancel();
     assert.equal(notes().length, 0);
