@@ -54,7 +54,7 @@ const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d')
 const { safeScreenSize } = require('./screenSize');
 
 // <Jun Kai/> reads backend/data/parametersConfig.json, and keeps a copy of a damaged file before it is saved over
-const { open: openSettings, wrongSwitches } = require('../../core/settingsFile');
+const { open: openSettings, wrongSwitches, isNumber } = require('../../core/settingsFile');
 let refused = null; // <Jun Kai/> why the last save was refused, in words for staff
 
 // Default parameters if file doesn't exist
@@ -222,9 +222,15 @@ const DEFAULT_CONFIG = {
 };
 
 // <Jun Kai start>
-// A switch saved as anything else than true or false, such as the word "false", is told to staff and never guessed
-const settingsFile = openSettings('parametersConfig.json', (saved) => [...new Set([DEFAULT_CONFIG, require('../../config/defaults/parametersConfig.json')]
-  .flatMap((builtIn) => wrongSwitches(saved, builtIn)))], DEFAULT_CONFIG);
+// A switch saved as anything else than true or false, such as the word "false", is told to staff and never guessed. The same
+// for the number of days after which a visitor's photo and email are deleted
+const DAYS = 'contentSettings.temporaryRetentionDays';
+const settingsFile = openSettings('parametersConfig.json', (saved) => {
+  const wrong = [DEFAULT_CONFIG, require('../../config/defaults/parametersConfig.json')].flatMap((builtIn) => wrongSwitches(saved, builtIn));
+  const days = saved.contentSettings?.temporaryRetentionDays;
+  if (days !== undefined && !(isNumber(days) && Number(days) > 0)) wrong.push(DAYS);
+  return [...new Set(wrong)];
+}, DEFAULT_CONFIG);
 
 // The centre was renamed from RP ESG Centre to RP Xperience Centre (18 Nov 2026). The texts below are saved on each
 // PC, so an installed PC would keep the old name. A saved text that is still exactly the old default becomes the new

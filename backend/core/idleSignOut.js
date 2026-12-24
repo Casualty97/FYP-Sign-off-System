@@ -18,8 +18,7 @@ const LIMITS = { idleMinutes: [5, 480] };
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
 // Only a number is a time: null, an empty text or false would read as 0, which means never
-const isNumber = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
-const file = settingsFiles.open(FILE_NAME, (stored) => (isNumber(stored.idleMinutes) ? [] : ['idleMinutes']));
+const file = settingsFiles.open(FILE_NAME, (stored) => (settingsFiles.isNumber(stored.idleMinutes) ? [] : ['idleMinutes']));
 
 // The stored minutes, repaired: 0 stays 0 (never), anything else is clamped, a broken value gives the default. While the
 // file cannot be used: the minutes read last, or the default

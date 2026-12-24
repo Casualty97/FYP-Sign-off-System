@@ -21,7 +21,7 @@ paths.dataFile = (name) => path.join(paths.DATA, name);
 const settingsFile = path.join(paths.DATA, 'parametersConfig.json');
 const retention = require('../../backend/features/archive/retention');
 const { entry } = require('../../backend/core/settingsFile').open('parametersConfig.json');
-const newServer = () => Object.assign(entry, { last: null, told: null, seen: false, guessed: false }); // it knows no earlier file
+const newServer = () => Object.assign(entry, { last: null, told: null, seen: false, guessed: false, kept: null, stale: false }); // it knows no earlier file
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-12-23T04:00:00.000Z'); // 12:00 noon in Singapore
@@ -293,7 +293,7 @@ test('the number of days of the Parameters page counts, and a changed one is use
 });
 
 test('a number of days that was typed into the file by hand never means "at once"', async () => {
-    const age = { 0.4: 1, 0.6: 1, 1: 1, 2.4: 2, 0: 7, '-3': 7, soon: 7 };
+    const age = { 0.4: 1, 0.6: 1, 1: 1, 2.4: 2 };
     let id = 0;
     for (const [typed, days] of Object.entries(age)) {
         keepDays(Number.isNaN(Number(typed)) ? typed : Number(typed));
@@ -321,9 +321,32 @@ test('no settings file yet, or no number in it: the built in days of the setting
     }
 });
 
+test('days that are no number clean nothing, also after a restart: the visitor was promised a number that is not known now', async () => {
+    let id = 0;
+    for (const restarted of [false, true]) {
+        for (const typed of [0, -3, 'soon', 'thirty', '', null, true, false, [1], {}]) {
+            keepDays(30);
+            await clean();
+            keepDays(typed);
+            if (restarted) newServer();
+            signOff(++id, { created_at: daysAgo(400) });
+            await clean();
+            assert.equal(isThere(`photos/Mei_Lin_kiosk_${id}.png`), true, JSON.stringify(typed));
+        }
+        // the group with the number in it is no group
+        fs.writeFileSync(settingsFile, '{"contentSettings": "off"}');
+        await clean();
+        assert.equal(isThere(`photos/Mei_Lin_kiosk_${id}.png`), true);
+        // a wrong switch elsewhere does not stop the clean up
+        fs.writeFileSync(settingsFile, '{"contentSettings": {"temporaryRetentionDays": 30}, "featureFlags": {"photoUploadEnabled": "true"}}');
+        await clean();
+        assert.equal(isThere(`photos/Mei_Lin_kiosk_${id}.png`), false);
+    }
+});
+
 // the lines of the clean up. The reader of the settings files says once in a line of its own what is wrong with the file
 const cleanLines = async () => (await clean()).filter((line) => !line.startsWith('⚠️ parametersConfig.json '));
-const SKIPPED = '⚠️ Retention cleanup: nothing was cleaned, because the kiosk settings file (parametersConfig.json) could not be read and the number of days is in it. The next run tries again.';
+const SKIPPED = '⚠️ Retention cleanup: nothing was cleaned, because the number of days could not be read from the kiosk settings file (parametersConfig.json). The next run tries again.';
 
 test('while the settings file cannot be read nothing is cleaned: the promised days are not known', async () => {
     keepDays(30);

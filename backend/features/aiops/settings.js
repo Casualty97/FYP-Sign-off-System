@@ -109,7 +109,7 @@ function repair(stored) {
 
 // The places of the values repair() would have to guess: a switch that is not true or false, a number that is none, a mode
 // that is not on the list. A key that is not there was saved before that setting existed
-const isNumber = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
+const { isNumber } = settingsFiles;
 function wrongIn(stored) {
     const wrong = [];
     const check = (holder, key, place, fine) => { if (has(holder, key) && !fine(holder[key])) wrong.push(place); };

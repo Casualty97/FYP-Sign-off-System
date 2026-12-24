@@ -19,6 +19,8 @@ const paths = require('./paths');
 const { readBytes, parseJson, writeAtomic, FRESH_MS } = require('./jsonFile');
 
 const isSettings = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+// a number, also one saved as text. null, an empty text, false or a list would become 0 or 1 otherwise
+const isNumber = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
 
 // what: the file in staff words; now: what it means for the kiosk that the file cannot be used, and until when (cold: the
 // same when this server never had a good file); check: what to look at after a new save; repair: what staff can do;
@@ -326,13 +328,14 @@ function lately(entry, now) {
 // read went (ok, missing, gone, damaged or unreadable), and trouble() says it in staff words, or null. note() is that for
 // a page: problem is trouble(), and held says that the file cannot be opened, so it can be fine again at any moment.
 // lastGood() is read(), but while the file cannot be used it gives the settings this server read last, when there are any.
-// wrongIn(data) gives the places of the values that cannot be used, such as ['feedback.enabled'].
+// wrongIn(data) gives the places of the values that cannot be used, such as ['feedback.enabled'], and wrong() gives the ones
+// the last read found.
 function open(name, wrongIn = null, builtIn = {}) {
     let file = opened.get(name);
     if (!file) {
         const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, stale: false, wrong: null };
         dropLeftovers(entry.file);
-        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last),
+        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable' }) };
         opened.set(name, file);
         if (!wrongIn && entry.keeps) look(entry);
@@ -353,5 +356,5 @@ function problems(now = new Date()) {
     }).filter((problem) => problem.text);
 }
 
-module.exports = { open, problems, wrongSwitches, MAX_COPIES, TELL_DAYS };
+module.exports = { open, problems, wrongSwitches, isNumber, MAX_COPIES, TELL_DAYS };
 // <Jun Kai end>
