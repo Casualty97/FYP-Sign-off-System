@@ -65,6 +65,8 @@ async function loadFlaggedFeedback() {
     prepareFeedbackReportsPage(); // <Jun Kai/>
 
     tbody.innerHTML = '<tr><td colspan="6" class="fr-empty">Loading flagged feedback...</td></tr>'; // <Jun Kai/>
+    const old = document.getElementById('flagged-count'); // <Jun Kai/> the number of the last load goes with its rows
+    if (old) old.hidden = true; // <Jun Kai/>
 
     try {
         const response = await fetch('/api/admin/flagged-feedback', {

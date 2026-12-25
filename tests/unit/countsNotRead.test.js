@@ -90,5 +90,7 @@ test('any other error of one read is an error for the Dashboard too, with one li
     answer = (sql, number) => (number === 1 ? failed('ER_NO_SUCH_TABLE') : row(sql));
     const open = await ask('/status'); // the tables of the incidents are not made yet: none can be open
     assert.deepEqual([open.status, open.body.status.counts.open], [200, 0]);
+    answer = () => failed('ER_LOCK_WAIT_TIMEOUT');
+    assert.equal((await ask('/status')).status, 500, 'any other count that could not be read');
 });
 // <Jun Kai end>
