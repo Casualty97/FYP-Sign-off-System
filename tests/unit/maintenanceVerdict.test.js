@@ -126,6 +126,8 @@ test('closed by Operating Hours is its own grey state with the opening time', ()
     const later = mv.nodes(overview({ steps: closedSteps(new Date(NOW + 3 * 24 * 3600000).toISOString()) }), [], NOW).kiosk;
     assert.match(later.line, /^Opens [A-Z][a-z]{2} \d/);
     assert.deepEqual(mv.total(overview({ steps: closedSteps(null) })), { s: 'closed', b: 'Closed', small: 'Operating Hours' });
+    const byHand = { ...overview(), readiness: { open: false, byAdmin: true } };
+    assert.deepEqual(mv.total(byHand), { s: 'closed', b: 'Closed', small: 'by an admin' });
 });
 
 test('not checked states explain why', () => {
@@ -164,6 +166,18 @@ test('the Tablets box counts the tablets that report in, and keeps its word when
     assert.equal(mv.nodes(overview(), [{ key: 'tablets', status: 'warn', summary: 'x', detail: { devices } }]).tablets.line, 'None online');
 });
 
+test('the Tablets box is a warning only while a tablet has to report', () => {
+    const none = [{ key: 'tablets', status: 'warn', summary: 'x' }], box = (readiness) => { const { s, line } = mv.nodes({ ...overview(), readiness }, none).tablets; return `${s} ${line}`; };
+    assert.equal(box({ open: true, tablets: { expected: true } }), 'warn None online');
+    assert.equal(box({ open: true, tablets: { expected: false } }), 'idle None online');
+    // closed by an admin in the middle of the opening hours
+    assert.equal(box({ open: false, byAdmin: true, tablets: { expected: true } }), 'idle None online');
+    // an answer of the playback from before says nothing about it
+    assert.equal(box(undefined), 'warn None online');
+    // another state of the check stays what it is
+    assert.equal(mv.nodes({ ...overview(), readiness: { open: false } }, [{ key: 'tablets', status: 'down', summary: 'x' }]).tablets.s, 'fail');
+});
+
 test('the boxes: steps from the run, the rest from System Health, database users turn amber when it is down', () => {
     const health = [
         { key: 'tablets', status: 'warn', summary: 'None of the 3 known tablets reported in the last 3 minutes' },
@@ -173,7 +187,8 @@ test('the boxes: steps from the run, the rest from System Health, database users
         // System Health mail can disagree with the step; the Email box follows the step only
         { key: 'email', status: 'down', summary: 'Login failed' }
     ];
-    const n = mv.nodes(overview(), health);
+    // in the opening hours, when a tablet has to report
+    const o = overview(), n = mv.nodes({ ...o, readiness: { ...o.readiness, tablets: { expected: true } } }, health);
     assert.equal(n.tablets.s, 'warn');
     assert.equal(n.tablets.line, 'None online');
     assert.equal(n.ai.s, 'idle');

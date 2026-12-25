@@ -213,6 +213,9 @@ const maintenanceVerdict = (() => {
         const tab = health.tablets, devices = tab && tab.status === 'ok' && tab.detail && Array.isArray(tab.detail.devices) ? tab.detail.devices : [];
         const online = devices.filter((d) => d && d.online).length;
         if (online) out.tablets.line = online + ' online';
+        // like the line at the top: no tablet has to report while the kiosk is closed or the hours do not say open
+        const due = (o && o.readiness && o.readiness.tablets) || {};
+        if (out.tablets.s === 'warn' && (closedNow(o) || due.expected === false)) out.tablets.s = 'idle';
         // a fault marked as a false alarm is not open: its incident is closed
         const faults = o && Array.isArray(o.faults) ? o.faults.filter((f) => f && !f.quiet).length : 0;
         if (faults) out.admin.line = plural(faults, 'fault') + ' open';
@@ -277,7 +280,7 @@ const maintenanceVerdict = (() => {
         const step = worstStep(o);
         if (step && step.state === 'down') return { s: 'fail', b: 'Step ' + STEP[step.key].n, small: 'failed' };
         if (step) return { s: 'warn', b: 'Step ' + STEP[step.key].n, small: 'needs a look' };
-        if (closedNow(o)) return { s: 'closed', b: 'Closed', small: 'Operating Hours' };
+        if (closedNow(o)) return { s: 'closed', b: 'Closed', small: byAdmin(o) ? 'by an admin' : 'Operating Hours' };
         // the save check is not timed by the server either, so the total stays the time of steps 1 to 3
         const ms = stepsOf(o).filter((x) => x.key !== 'save').reduce((sum, x) => sum + (Number.isFinite(x.ms) ? x.ms : 0), 0);
         return { s: 'ok', b: msText(ms), small: 'steps 1 to 3' };
