@@ -406,8 +406,6 @@ try {
         }
         Write-Host "     changes: $migration, $(if ($case[1]) { $case[1] } elseif ($case[2]) { 'with a new MySQL' } else { 'no other fault' }): $count operations, $($states - $before) different states"
     }
-    # ---- a new install over the data that an uninstall kept, also when that uninstaller was an older one that did not know
-    # the note of a stopped update: the database it kept is half changed then
     # ---- the uninstall that keeps the data is cut off itself. The kiosk is installed again, or uninstalled again
     New-Root; $migration = 'works'
     $InstallDir = $root; $RemoveData = $false; $NonInteractive = $true
@@ -420,6 +418,8 @@ try {
         Test-Cut "uninstall, off after $c '$first'" @('Ann', 'Ben') 1
     }
     Write-Host "     an uninstall that keeps the data: $count operations, $($states - $before) different states"
+    # ---- a new install over the data that an uninstall kept, also when that uninstaller was an older one that did not know
+    # the note of a stopped update: the database it kept is half changed then
     foreach ($note in @($false, $true)) {
         $kept = Join-Path $work "kept-$note"
         New-Root; $migration = 'works'
