@@ -72,7 +72,7 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
 // The submissions received in the stretch: how many were saved (late: of those, how many ended over a minute after the
 // visitor's screen left; answeredError: of those, how many got an error as the answer), stopped by the daily limit,
 // failed (nothing was saved), unknown (nobody saw how the save ended), and what happened to their thank you emails
-// (emailsUnknown: saved, and nothing says that no email was due or how it ended)
+// (emailsUnknown: saved, and nothing says that no email was due or how it ended. After an error answer none is sent)
 function countJourneys(rows) {
     const out = { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
@@ -85,7 +85,7 @@ function countJourneys(rows) {
         if (savedRow(r) && r.outcome === 'error') out.answeredError += 1;
         if (r.email_state === 'sent') out.emailsSent += 1;
         else if (r.email_state === 'failed') out.emailsFailed += 1;
-        else if (savedRow(r) && r.email_state !== 'none') out.emailsUnknown += 1;
+        else if (savedRow(r) && r.email_state !== 'none' && r.outcome !== 'error') out.emailsUnknown += 1;
         if (savedRow(r)) {
             // the slowest is "at least" only when a row with a step missing is still slower than every complete one
             const total = totalOf(r);

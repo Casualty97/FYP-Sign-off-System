@@ -76,7 +76,7 @@ function rfOutcome(t) {
             ? { kind: 'person', pill: 'Saved, then error', s: 'person', saved: true, short: 'Saved, but the server answered with an error' }
             : { kind: 'bad', pill: 'Error', s: 'open', saved: false, short: 'Not saved because the server hit an error' };
     }
-    if (t.outcome === 'save_unknown' && state !== 'saved') return { kind: 'bad', pill: 'Not known', s: 'open', saved: null, short: 'The database did not confirm the save' };
+    if (t.outcome === 'save_unknown' && state !== 'saved') return { kind: 'person', pill: 'Not known', s: 'person', saved: null, short: 'The database did not confirm the save' };
     // the save ended over a minute after the visitor's screen left, when the recorder had stopped waiting for it
     if (t.outcome === 'saved_late') return { kind: 'person', pill: 'Saved late', s: 'person', saved: true, short: "Saved late, over a minute after the visitor's screen left" };
     if (t.outcome === 'client_gone') {
@@ -337,11 +337,22 @@ function rfReplayButton() {
         + '<span>Runs this feedback again as a dot in the Live twin, with the real time of each step.</span></div>';
 }
 
+// the row of the open journey. A late save is written as a new row, and the one that said that the visitor had left is
+// deleted, so the journey goes on with the new one
+function rfOpenRow() {
+    const was = rf.openTrace;
+    if (was && !rf.traces.has(rf.openId)) {
+        const late = Array.from(rf.traces.values()).find((t) => t.outcome === 'saved_late' && t.server === was.server && t.received_at === was.received_at);
+        if (late) rf.openId = String(late.id);
+    }
+    return rf.traces.get(rf.openId) || was;
+}
+
 // repainted in place while open, from the newest list, or from the last copy once the row has left the list
 function rfPaintSheet() {
     const inner = document.getElementById('mt-journey-in');
     if (!inner || !rf.openId) return;
-    const t = rf.traces.get(rf.openId) || rf.openTrace;
+    const t = rfOpenRow();
     if (!t) return;
     rf.openTrace = t;
     rfSet(inner, rfSheet(t));
@@ -443,6 +454,7 @@ function rfNext(t, o) {
         save_unknown: ['is-bad', 'The server sent it an error. If the feedback was saved after all, a second try may have saved it twice.']
     }[t.outcome] || ['is-none', 'Not recorded.'];
     add([screen[0], "Visitor's screen", screen[1]]);
+    if (t.outcome === 'save_unknown' && o.saved === null) add(['is-wait', 'To check', "Search the visitor's name on the Feedback page. If it is listed there, the feedback was saved."]);
     if (o.saved === false) {
         add(['is-none', 'Email and walls', 'None, because nothing was saved.']);
     } else {
@@ -468,6 +480,8 @@ function rfEmail(t, since) {
     if (t.email_state === 'sent') return ['', 'Email', 'The mail server took the thank you email' + (ms !== null ? ' after ' + rfDur(ms) : '') + '.', rfUsual(rf.openId, t, 'email', ms)];
     if (t.email_state === 'failed') return ['is-bad', 'Email', 'The thank you email failed: nothing confirmed that it was sent' + (ms !== null ? ' (' + rfDur(ms) + ' spent trying)' : '') + '.'];
     if (t.email_state === 'none') return ['is-none', 'Email', 'No thank you email. The visitor left no email address, or the email is switched off in settings.'];
+    // the email starts only after the answer that the feedback is saved (backend/features/feedback/routes.js)
+    if (!t.email_state && (t.outcome === 'error' || t.outcome === 'save_unknown')) return ['is-none', 'Email', 'No thank you email was sent, because the visitor was not told that the feedback is saved.'];
     if (since < RF_EMAIL_WAIT_MS) return ['is-wait', 'Email', t.email_state === 'queued' ? 'The thank you email is on its way to the mail server.' : 'No thank you email recorded yet.'];
     if (t.email_state === 'queued') return ['is-none', 'Email', 'A thank you email was due, but whether it was sent was not recorded.'];
     return ['is-none', 'Email', 'No thank you email recorded, so it is not known whether one was sent.'];

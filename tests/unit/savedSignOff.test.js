@@ -200,7 +200,8 @@ test('an email that was due and never ended is not known, and one that was not d
     assert.deepEqual([c.emailsSent, c.emailsFailed, c.emailsUnknown], [0, 0, 1]);
     const { countJourneys } = require('../../backend/features/maintenance/impact');
     const unknown = (row) => countJourneys([row]).emailsUnknown;
-    assert.equal(unknown({ outcome: 'error', feedback_id: 1, email_state: null }), 1, 'saved, and nothing was recorded');
+    assert.equal(unknown({ outcome: 'saved', feedback_id: 1, email_state: null }), 1, 'saved, and nothing was recorded');
+    assert.equal(unknown({ outcome: 'error', feedback_id: 1, email_state: null }), 0, 'after an error answer no email was started');
     assert.equal(unknown({ outcome: 'saved', feedback_id: 1, email_state: 'none' }), 0);
     assert.equal(unknown({ outcome: 'error', feedback_id: null, email_state: null }), 0, 'nothing was saved');
 });
@@ -209,18 +210,21 @@ test('an email that was due and never ended is not known, and one that was not d
 
 const lost = () => Object.assign(new Error('Connection lost: The server closed the connection.'), { fatal: true, code: 'PROTOCOL_CONNECTION_LOST' });
 
-test('no answer to the commit is not known: not saved, not failed, and the visitor is not told to try again', async () => {
-    const kiosk = open();
+test('no answer to the commit is not known: not saved, not failed, and the visitor is not told to try again', async (t) => {
+    const kiosk = open(), printed = [];
+    t.mock.method(console, 'log', (line) => { printed.push(String(line)); });
     kiosk.onCommit = (answer) => answer(lost());
     const { status, body } = await signOff(kiosk);
     assert.equal(status, 500);
     assert.match(body.message, /could not check whether your feedback was saved\. Please tell a staff member/);
     assert.match(body.error, /not known/);
+    assert.ok(!printed.some((line) => /Saved feedback/.test(line)), 'the terminal says saved only after the commit');
     assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].feedback_id], ['save_unknown', null]);
     assert.deepEqual(card(kiosk), ['The database did not confirm the save']);
     assert.equal(page.rfOutcome(kiosk.table[0]).saved, null);
     kiosk.onCommit = null;
     assert.equal((await signOff(kiosk)).status, 200, 'a later try goes through');
+    assert.equal(printed.filter((line) => /Saved feedback with ID/.test(line)).length, 1);
     const c = kiosk.impact();
     assert.deepEqual([c.received, c.saved, c.failed, c.unknown], [2, 1, 0, 1]);
 });
@@ -298,6 +302,26 @@ test('a visitor who left while waiting in the line of saves still gets a row, an
     assert.ok(late.feedback_id && Number.isInteger(late.line_ms) && Number.isInteger(late.gate_ms), 'the late row holds the steps that came later');
     assert.equal(late.waited_behind, 1);
     assert.deepEqual([kiosk.table.length, kiosk.impact().saved, kiosk.commits], [2, 2, 2]);
+});
+
+test('an open journey goes on with the row of the late save', () => {
+    const rf = vm.runInContext('rf', page), row = (id, outcome, more) => ({ id, outcome, server: 'main', received_at: 'x', ...more });
+    const list = (...rows) => { rf.traces = new Map(rows.map((t) => [String(t.id), t])); };
+    try {
+        rf.openId = '7';
+        rf.openTrace = row(7, 'client_gone');
+        list(row(9, 'saved_late', { server: 'kiosk' }), row(10, 'saved_late', { received_at: 'y' }), row(11, 'saved'));
+        assert.equal(page.rfOpenRow().id, 7, 'another sign off is never shown in its place');
+        list(row(12, 'saved_late'));
+        assert.deepEqual([page.rfOpenRow().id, rf.openId], [12, '12']);
+        rf.openTrace = null;
+        rf.openId = '99';
+        assert.equal(page.rfOpenRow(), null);
+    } finally {
+        rf.openId = null;
+        rf.openTrace = null;
+        rf.traces = new Map();
+    }
 });
 
 test('a late save is recorded although the first write of its row failed', async () => {
@@ -437,6 +461,11 @@ test('the journey says what the server sent, not what the visitor saw', () => {
     const unknown = text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
     assert.match(unknown, /broke before it confirmed the save/);
     assert.match(unknown, /it is not known whether the feedback was saved/);
+    assert.match(unknown, /To check Search the visitor's name on the Feedback page\./);
+    assert.match(unknown, /No thank you email was sent, because the visitor was not told/);
+    assert.match(error, /No thank you email was sent, because the visitor was not told/);
+    assert.doesNotMatch(error, /To check/);
+    assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
     assert.doesNotMatch(unknown, /nothing was saved|Feedback 43/);
     assert.match(text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);
 });
@@ -455,7 +484,15 @@ test('the impact of an incident: a save answered with an error is no failure and
     assert.deepEqual([only.after.firstSignOff, only.after.failedBefore, only.after.unknownBefore, only.after.savedOnlyBefore], [null, 0, 1, 2]);
     assert.match(words.recovery(only, ctx)[0], /^No visitor sign off was saved without a problem in the hour after it ended\. 2 sign offs were saved, but the visitor got an error or had left over a minute before\. For 1 sign off it is not known whether it was saved\.$/);
     const during = words.during(only, ctx);
-    assert.match(during.lead, /^1 of 2 sign offs/);
+    assert.match(during.lead, /^At least 1 of 2 sign offs/);
+    const lead = (...rows) => words.during(read(rows), ctx).lead;
+    const lost = (n) => row(end - n * MIN, 'save_unknown'), span = ' sent while this incident was open ';
+    assert.equal(lead(lost(5)), 'The one sign off' + span + 'is not known to be saved.');
+    assert.equal(lead(lost(5), lost(4)), 'None of the 2 sign offs' + span + 'is known to be saved.');
+    assert.equal(lead(row(end - 5 * MIN, 'error')), '0 of 1 sign off' + span + 'were saved.');
+    assert.equal(lead(saved(end - 5 * MIN), saved(end - 4 * MIN), lost(3)), 'At least 2 of 3 sign offs' + span + 'were saved.');
+    assert.match(during.lines[0], /so no thank you email was sent/);
+    assert.match(during.lines[1], /search the visitor's name on the Feedback page\.$/);
     assert.match(during.lines[0], /^It got an error as the answer after the save/);
     const two = read([erred(end - 5 * MIN), erred(end - 4 * MIN), row(end - 3 * MIN, 'error')]);
     assert.match(words.during(two, ctx).lines[0], /^All the saved ones got an error as the answer after the save/);
@@ -464,7 +501,14 @@ test('the impact of an incident: a save answered with an error is no failure and
 
     const limited = read([row(end + 5 * MIN, 'daily_limit'), saved(end + 9 * MIN)]);
     assert.deepEqual([limited.after.failedBefore, limited.after.savedOnlyBefore, limited.after.unknownBefore], [0, 0, 0]);
-    assert.ok(during.lines.includes('Thank you emails: 0 sent, 1 with no result recorded.'), during.lines.join());
+    assert.ok(!during.lines.some((text) => /Thank you emails/.test(text)), 'after an error answer no email was started');
+    const open = words.during(read([saved(end - 5 * MIN)]), ctx);
+    assert.ok(open.lines.includes('Thank you emails: 0 sent, 1 with no result recorded.'), open.lines.join());
+    // a sign off that nobody could check is neither a saved one nor a lost one after the end as well
+    const after = (n) => row(end + n * MIN, 'save_unknown');
+    assert.match(words.recovery(read([after(5)]), ctx)[0], /^No visitor sign off is known to be saved in the hour after it ended\. For 1 sign off/);
+    assert.match(words.recovery(read([after(5), saved(end + 9 * MIN)]), ctx)[0], /^A visitor sign off was saved 9 min after it ended \(12:00\)\. For 1 earlier sign off/);
+    assert.match(words.recovery(read([row(end + 5 * MIN, 'error')]), ctx)[0], /^No visitor sign off was saved in the hour after it ended\. 1 sign off failed/);
 
     const then = read([erred(end + 5 * MIN), row(end + 6 * MIN, 'error'), saved(end + 9 * MIN), erred(end + 10 * MIN)]);
     assert.deepEqual([then.after.firstSignOff.afterMs, then.after.failedBefore, then.after.savedOnlyBefore], [9 * MIN, 1, 1]);

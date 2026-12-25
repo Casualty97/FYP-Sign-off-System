@@ -694,7 +694,12 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                 saveDone();
             }
         });
-        if (result) savedId = result.feedbackId; // <Jun Kai/>
+        // <Jun Kai start> printed after the commit: a line that says "saved" before it can be about a lost feedback
+        if (result) {
+            savedId = result.feedbackId;
+            console.log(`✅ Saved feedback with ID: ${forLog(savedId)}, Retention: ${forLog(normalizedRetention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`);
+        }
+        // <Jun Kai end>
 
         if (!dailyLimitCheck.allowed) {
             return res.status(429).json({
@@ -1370,7 +1375,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                 }
                 
                 const feedbackId = this.lastID;
-                console.log(`✅ Saved feedback with ID: ${forLog(feedbackId)}, Retention: ${forLog(retention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`); // <Jun Kai/>
+                console.debug(`Feedback ${forLog(feedbackId)} is written, but not committed yet`); // <Jun Kai/>
                 console.debug(`Photo: ${photoPath ? 'yes' : 'no'}, processed photo: ${processedPhotoPath ? 'yes' : 'no'}`); // <Jun Kai/>
                 
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
