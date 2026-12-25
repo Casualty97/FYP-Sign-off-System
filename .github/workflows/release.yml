@@ -22,7 +22,8 @@ jobs:
   build:
     # <Jun Kai/> only a green CI of a push to this repo's main: "branches: [main]" also matches a pull request from a
     # fork whose branch is called main, and this job may publish
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
+    # a run by hand only builds main too, and the first step looks whether CI passed for that commit
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
     # <Jun Kai start>
     # Windows, because the package carries packages built for Windows x64 (bcrypt, sharp) and the Visual C++ runtime.
     # A normal release (not a pre-release) with fixed asset names, so .../releases/latest/download/<name> always
@@ -38,6 +39,17 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      # The start after CI already says that CI passed. A run by hand says nothing, so both are looked up here
+      - name: Did CI pass for this commit on main?
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main: nothing is published"; exit 1; }
+          GREEN=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&event=push&status=success" --jq .total_count)
+          if ! [ "$GREEN" -gt 0 ]; then echo "::error::no green CI run of main was found for $SHA: nothing is published"; exit 1; fi
+          echo "CI passed for $SHA"
       # CI runs can finish out of order, so this run may belong to an older commit than the newest release. The build
       # number (commits on main) only grows, so a run whose build is not newer than every build release does nothing.
       - name: Is this build newer than the newest release?
@@ -90,7 +102,8 @@ jobs:
             "$D/rp-xperience-kiosk-windows-x64.zip" "$D/rp-xperience-kiosk-windows-x64.zip.sha256" \
             "$D/get-kiosk.ps1" \
             --title "Kiosk build $BUILD" --notes-file notes.md --target "$(git rev-parse HEAD)" --latest
-      # Only the newest release stays (each one holds about 330 MB). Only releases this workflow made (tag
+      # The newest release and the two before it stay (each one holds about 470 MB), so there is a build to go back to. The
+      # kiosks only ever ask for the newest one (releases/latest). Only releases this workflow made (tag
       # build-<number>-<commit>) with a LOWER build number are deleted, so a newer release and a release made by hand
       # (for example for the hand over) are never touched. The git tags stay: they only mark the commits.
       - name: Delete the older build releases
@@ -102,8 +115,8 @@ jobs:
           BUILD=$(git rev-list --count HEAD)
           KEEP="build-$BUILD-$(git rev-parse --short=7 HEAD)"
           gh release view "$KEEP" --json tagName --jq .tagName
-          gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].tag_name' | sed -n -E 's/^build-([0-9]+)-[0-9a-f]{7,}$/\1 &/p' | awk -v b="$BUILD" '$1 < b { print $2 }' > old.txt || true
-          echo "keeping $KEEP, deleting $(wc -l < old.txt) older build release(s)"
+          gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].tag_name' | sed -n -E 's/^build-([0-9]+)-[0-9a-f]{7,}$/\1 &/p' | awk -v b="$BUILD" '$1 < b' | sort -rn | awk 'NR > 2 { print $2 }' > old.txt || true
+          echo "keeping $KEEP and the two builds before it, deleting $(wc -l < old.txt) older build release(s)"
           while read -r tag; do
             gh release delete "$tag" --yes
           done < old.txt
