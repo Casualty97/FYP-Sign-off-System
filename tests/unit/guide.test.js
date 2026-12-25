@@ -76,7 +76,7 @@ async function world({ one, events = [], given, ...more } = {}) {
             get: (id) => acted('get', () => w.store.get(id)), events: (id) => acted('events', () => w.store.events(id)),
             addEvent: (...step) => { w.saves.push(step); return acted('save', () => w.store.addEvent(...step)); }
         }),
-        check: () => acted('check', () => { w.k.now += w.ms === null ? 5000 : w.ms; return checked(w.ms); }),
+        check: () => acted('check', () => { w.k.now += w.ms === null ? 5000 : w.ms; return w.waits ? { status: 'warn', latencyMs: null } : checked(w.ms); }),
         records: (incidentRow, eventRows, keys, endsAt) => { w.calls.records.push(keys); w.order.push('records'); w.k.steady = steady; return w.k.ask(keys, incidentRow, eventRows, endsAt); },
         busy: () => w.k.busy(), recorder: () => ({ runs: () => w.k.rounds, maxAgeMs: () => 11 * MIN }),
         settings: () => SETTINGS, learned: () => w.learned, mysql: () => w.mysql, ...given
@@ -256,6 +256,27 @@ test('ten presses while the database check hangs leave one check out, and after 
     w.ms = 1240;
     const { guide } = await w.load();
     assert.deepEqual([said(await w.press('checks', {}, other)), w.calls.check, guide.readingAt, guide.waitMs], [[200, 'yes'], 2, null, null]);
+});
+
+test('while the questions of the app wait there is no usable answer, and the next check waits as after a failed one', async () => {
+    const w = await world();
+    w.waits = true;
+    const { body } = await w.press('checks');
+    assert.deepEqual([body.step.reading.ms, body.step.reading.failed, body.step.reading.waited, body.guide.next.next], [null, null, true, 'check-unsure']);
+    assert.deepEqual([said(await w.press('recheck')), w.calls.check], [[409, 'wait'], 1]);
+});
+
+test('a regular check that is quick again after a press is named, and a question that was open can still be answered', async () => {
+    const w = await world();
+    await w.press('checks');
+    const [before, quickAt] = [(await w.load()).guide.next, w.k.now + 60000];
+    w.k.rounds.push(round(quickAt, 12));
+    w.k.now += 2 * 60000;
+    const { next, summary } = (await w.load()).guide;
+    assert.deepEqual([before.next, next.next, next.quickAt, next.answers, summary.leftOut], ['disk', 'check-quick', quickAt, [], []]);
+    // whether a backup was planned can be asked at any time
+    assert.deepEqual([said(await w.press('answer', DISK)), (await w.load()).guide.next.next], [[200, 'yes'], 'backup']);
+    assert.deepEqual([said(await w.press('answer', BACKUP)), (await w.load()).guide.next.next], [[200, 'yes'], 'check-quick']);
 });
 
 test('a wait that a clock change made longer than a minute is dropped', async () => {

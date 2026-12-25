@@ -127,7 +127,8 @@ function createGuide(given) {
     // is started at a time for all incidents, and after one that failed the next one waits followUpMs. The check gives up
     // after 5 s, but its question can stay on a connection that the whole admin server shares. So the next reading can
     // start after that wait while the question of the one before is still out: one more question every 65 s at most.
-    // Of the check only the status and the time go on: its detail holds the host and an error text
+    // Of the check only the status and the time go on: its detail holds the host and an error text. One without a usable
+    // answer counts as failed here
     async function takeReading(facts, endsAt) {
         const time = { at: d.now(), steady: d.steady() };
         readingOut = true;
@@ -185,7 +186,7 @@ function createGuide(given) {
             const [now, closed, conf, mysql] = [d.now(), incident.status === 'resolved', d.settings(), d.mysql()];
             const { start: opening, end: closedAt } = openingOf(incident, events);
             const state = stateOf(events, opening);
-            const world = { busy: d.busy(), now, maxAgeMs: d.recorder().maxAgeMs('database') };
+            const world = { busy: d.busy(), now, maxAgeMs: d.recorder().maxAgeMs('database'), runs: d.recorder().runs() };
             // the page counts waitMs down on a clock that never jumps, because the PC of the admin can have another time
             const retryAt = readingAt(now);
             return {
@@ -223,6 +224,8 @@ function createGuide(given) {
         if (!stepsLeft(state, events)) return back('full');
         const closed = incident.status === 'resolved';
         const maxAgeMs = d.recorder().maxAgeMs('database');
+        // Without the regular rounds: a question that was open when the page was drawn can still be answered when a
+        // regular check has been quick since then
         const next = nextStep(state, { closed, closedAt, busy: d.busy(), now: d.now(), maxAgeMs });
 
         let did = route === 'checks' ? 'start' : route;
