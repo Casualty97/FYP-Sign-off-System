@@ -376,7 +376,8 @@ test('a link that names no sign off is told apart from one that is not there, an
 
 test('a feedback number opens its journey, unless the feedback with that number is another one', async () => {
     // when the record was made, against a form that came at 0 s and was confirmed at 41.5 s. The record has whole seconds
-    const cases = [[-1000, true], [-2000, true], [-2001, false], [0, true], [40000, true], [43500, true], [44000, false], [-86400000, false], [86400000, false]];
+    // -900000: saved the first time, and this row is of the second time the visitor sent it, 15 minutes later
+    const cases = [[-1000, true], [-900000, true], [0, true], [40000, true], [43500, true], [43501, false], [44000, false], [86400000, false]];
     for (const [made, same] of cases) {
         const { asked, found } = await ask('7341', { traces: [row()], made });
         assert.equal(found.trace !== null, same, `record made ${made} ms after the arrival`);

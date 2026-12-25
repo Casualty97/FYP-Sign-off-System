@@ -78,7 +78,7 @@ function rfAskSays({ key, status, data }) {
         // the clean up counts from the arrival, which is a little earlier than the save
         if (age > data.kept_days * MI_DAY - RF_YOUNG_MS) return ['The journey of this sign off is no longer kept', when + '. ' + kept];
         if (age < RF_YOUNG_MS) return ['The steps of this sign off are not recorded yet', when + '. They are written down after the visitor has the answer.', true];
-        return ['The steps of this sign off were not recorded', when + ', but no journey was written down for it.'];
+        return ['The steps of this sign off were not recorded', when + ', but no journey was written down under its number.'];
     }
     const arrived = Number(key.split('-')[1]);
     if (arrived) return ['No journey is kept under this link', 'It names a sign off of ' + miStamp(new Date(arrived).toISOString()) + '. ' + kept];

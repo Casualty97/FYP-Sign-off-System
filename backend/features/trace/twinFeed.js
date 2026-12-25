@@ -163,8 +163,9 @@ async function signOff(asked, { run = pageQuery, now = Date.now, display = chose
     return { at: new Date(now()).toISOString(), trace, saved_at: record && record.created_at, kept_days: KEEP_DAYS, walls: wallsOf(screens), display: readDisplay(display) };
 }
 
-// The feedback record is made between the arrival of its form and the end of its save
-const sameSignOff = (t, record) => record.created_at >= t.received_at - SLACK_MS && record.created_at <= +t.committed_at + SLACK_MS;
+// A record that is younger than the end of the save is another feedback with the same number. It can be older than the
+// arrival, when the visitor sent a sign off again that was saved the first time
+const sameSignOff = (t, record) => record.created_at <= +t.committed_at + SLACK_MS;
 
 async function readFingerprint() {
     return (await query(FINGERPRINT_SQL))[0] || null;

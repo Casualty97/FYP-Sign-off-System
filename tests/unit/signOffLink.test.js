@@ -174,7 +174,7 @@ test('what could not be read, what is not kept and what is no link are different
         odd: 'This link names no sign off It has to end with the number of a feedback, such as #signoff=7341. The Feedback page has the right link under the name of each visitor.',
         aged: 'The journey of this sign off is no longer kept It was saved on 2026-11-23 02:00. Journeys are kept for 30 days.',
         edge: 'The journey of this sign off is no longer kept It was saved on 2026-11-26 02:01. Journeys are kept for 30 days.',
-        unwritten: 'The steps of this sign off were not recorded It was saved on 2026-12-23 02:00, but no journey was written down for it.',
+        unwritten: 'The steps of this sign off were not recorded It was saved on 2026-12-23 02:00, but no journey was written down under its number.',
         young: 'The steps of this sign off are not recorded yet It was saved on 2026-12-26 01:59. They are written down after the visitor has the answer. Try again',
         unknown: 'No sign off is kept under number 7341 No feedback has this number, and no journey with it is there. Journeys are kept for 30 days.',
         gone: 'No journey is kept under this link It names a sign off of 2026-11-23 02:00. Journeys are kept for 30 days.'
