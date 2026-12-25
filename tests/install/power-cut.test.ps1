@@ -405,6 +405,10 @@ try {
         $now = $(if ([IO.File]::Exists($file)) { [IO.File]::ReadAllText($file) } else { 'gone' })
         Test-That "   and $do gets through as well" ($tries -eq 3 -and $now -eq $(if ($do -eq 'Move-File') { 'new' } else { 'gone' })) "$now after $tries tries"
     }
+    $held = [IO.File]::Open((Get-UpdateLockFile $root), 'OpenOrCreate', 'Read', 'ReadWrite'); $tries = 0
+    & { function Start-Sleep { $script:tries++; if ($tries -eq 3) { $held.Dispose() } }; & $real['Enter-UpdateLock'] $root }
+    Test-That '   and the lock of the installer, into which a waiting stop sign looks' ($tries -eq 3 -and (Test-UpdateRunning $root)) "after $tries tries"
+    Exit-UpdateLock
     New-Root; Close-App "$root\app"; Close-App "$root\app"; Open-App "$root\app"
     Test-That 'an app that is closed twice still opens with its own start file' ([IO.File]::ReadAllText("$root\app\startAll.js") -ceq $startJs) (Start-AtSignIn)
 
