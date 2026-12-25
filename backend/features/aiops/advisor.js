@@ -256,7 +256,7 @@ const PATH_ADVICE = {
     questions: ['The check could not load the questions of the feedback form.', [['The admin server or the database did not answer in time'], ['An error in the part of the server that reads the questions']]],
     'questions:warn': ['The feedback form gets an empty list of questions.', [['Every question is switched off or deleted'], ['The questions could not be read from the database']]],
     save: ['The check could not save a test sign off.', [['The database refused a part of the save, or took too long'], ['A table or a column is missing after an update', 'low']]],
-    wall: ['The page on the wall stopped loading its leaves. A sign off does not need it.', [['The browser on the wall was closed, or its page is frozen'], ['The page still shows an earlier year']]]
+    wall: ['The page on the wall stopped loading its leaves. A sign off does not need it.', [['The browser on the wall was closed, or its page is frozen'], ['The page shows an earlier year, or was opened at the address of the admin server']]]
 };
 function pathAdvice(incident) {
     const known = pathCase(incident);

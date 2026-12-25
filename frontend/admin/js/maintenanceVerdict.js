@@ -93,7 +93,8 @@ const maintenanceVerdict = (() => {
         const say = (v, ...parts) => {
             const said = [...parts, quietAlarms ? 'Fault alarms are off.' : ''].filter(Boolean);
             const time = v.s !== 'ok' || said.length > 2 ? '' : said.length > 1 ? 'Checked ' + ago(toMs(o.lastRun.at), now) + '.' : checkedPart(o, now);
-            return Object.assign({ level: r.level, icon: 'check' }, v, { sub: [...said, time].filter(Boolean).join(' ') });
+            // gaps: what is still worth saying when another fact takes the line under the sentence
+            return Object.assign({ level: r.level, icon: 'check', gaps: [tab.online ? '' : tablets, email, quietAlarms ? 'Fault alarms are off.' : ''].filter(Boolean) }, v, { sub: [...said, time].filter(Boolean).join(' ') });
         };
         if (r.level === 'ready') return say({ s: 'ok', pill: 'Ready', text: CAN + '.', dot: 'Visitors can sign off' }, tablets, email);
         if (r.level === 'passed') return say({ s: 'ok', pill: 'Checks passed', text: PASSED + '.', dot: 'Checks passed' }, tablets, email);
@@ -207,7 +208,7 @@ const maintenanceVerdict = (() => {
         // The wall is no part of a sign off, so it is the second fact, and behind another open fault it only gets the line below
         const wallFirst = !!wall && calmNow && !open;
         if (wallFirst) {
-            v = { ...v, s: 'warn', open: true, wall: true, pill: 'Needs a look', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + lower(wall.text), sub: wall.sub, dot: 'Needs a look: wall screen', incidentId: wall.id };
+            v = { ...v, s: 'warn', open: true, wall: true, pill: 'Needs a look', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + lower(wall.text), sub: [wall.sub, ...(v.gaps || [])].join(' '), dot: 'Needs a look: wall screen', incidentId: wall.id };
         } else if (wall && v.s !== 'fault') v.sub += ' ' + wall.text;
         // The kiosk server works again. Good news stands beside the first fact and never in front of something that needs a look
         if (back && reached && calmNow && !open && !wallFirst) {
@@ -233,8 +234,10 @@ const maintenanceVerdict = (() => {
         if (!w || w.quiet || !['silent', 'not-seen'].includes(w.state) || !Number.isFinite(at)) return null;
         const mins = Math.floor((now - at) / 60000), marked = w.incidentId === null || w.incidentId === undefined ? undefined : w.incidentId;
         const since = w.state === 'silent' && mins < 60 ? 'for ' + plural(Math.max(1, mins), 'minute') : 'since ' + wallWhen(at, now);
-        return { id: marked, text: 'The wall screen has not loaded its leaves ' + since + '.', sub: 'Go to the wall and press F5 there. If the tree is not on it, open the tree page again.' };
+        return { id: marked, text: 'The wall screen has not loaded its leaves ' + since + '.', sub: 'Go to the wall and press F5. If that does not help, open localhost:3003/tree there.' };
     }
+    // why it is too early to say more
+    const WALL_WHY = { looks: 'It was watched for less than 10 minutes without a gap.', kiosk: 'It waits until the kiosk server is known to work since then.', database: 'The last check could not save, so the time of a load may not be saved either.', opening: 'The kiosk opened or its server started less than half an hour ago.' };
     // a weekday alone would be wrong for a day of last week
     const wallWhen = (at, now) => (now - at < 6 * 86400000 ? when(at, now) : new Date(at).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' }));
     // the Tree wall box: what a wall page itself showed, never the monitor. own: the box has its own words for a click on it
@@ -244,13 +247,15 @@ const maintenanceVerdict = (() => {
     }
     function wallSaid(o, now) {
         const w = o && o.wall, at = w ? toMs(w.lastAt) : NaN, last = Number.isFinite(at) ? ' The last one was at ' + wallWhen(at, now) + '.' : '';
+        const falseMark = w && w.quiet ? ' It was marked as a false alarm.' : '';
         const idle = (line, title) => ({ s: 'idle', k: 'unknown', line, title: title + last });
         if (!w || w.state === 'off') return null;
         if (w.state === 'running') return { s: 'ok', line: 'Page runs', title: 'A wall page loaded its leaves at ' + wallWhen(at, now) + '. This shows that the page runs, not that the screen is on.' };
-        if (w.state === 'silent') return { s: 'warn', line: 'Leaves stopped', title: 'No wall page has loaded its leaves since ' + wallWhen(at, now) + '.' + (w.quiet ? ' It was marked as a false alarm.' : '') };
-        if (w.state === 'not-seen') return { s: 'warn', line: 'Not seen yet', title: 'No wall page has loaded its leaves since the kiosk opened.' + last };
+        if (w.state === 'silent') return { s: 'warn', line: 'Leaves stopped', title: 'No wall page has loaded its leaves since ' + wallWhen(at, now) + '.' + falseMark };
+        if (w.state === 'not-seen') return { s: 'warn', line: 'Not seen yet', title: 'No wall page has loaded its leaves ' + (w.opened ? 'since the kiosk opened.' : 'in the last 24 hours.') + last + falseMark };
         if (w.state === 'unread') return idle('Could not be read', 'It could not be read when a wall page last loaded its leaves.');
-        if (w.state === 'waiting') return idle('Not known yet', 'No wall page loaded its leaves in the last 10 minutes. It is too early to say more.');
+        if (w.state === 'waiting') return idle('Not known yet', w.why === 'start' ? 'The first look has not been made yet.' : 'No wall page loaded its leaves in the last 10 minutes. ' + (WALL_WHY[w.why] || 'It is too early to say more.'));
+        if (w.state === 'brief') return idle('Ran only briefly', 'The last wall page ran for less than 10 minutes, so it can be somebody who only looked.');
         if (w.state === 'closed') return idle('Not checked now', 'The wall is only checked while the kiosk is open.');
         if (w.state === 'no-hours') return idle('Not checked now', 'The wall is only checked while Operating Hours say that the kiosk is open.');
         if (w.state === 'no-tree') return idle('Not checked', 'The saved layout of the wall shows no tree, so its page loads no leaves.');

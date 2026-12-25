@@ -16,7 +16,7 @@ const { detectPath } = require('../../backend/features/maintenance/detector');
 const incidents = require('../../backend/features/aiops/incidents');
 const { createRunner } = require('../../backend/features/maintenance/runner');
 globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
-const { withReadiness } = require('./helpers/readiness');
+const { withReadiness, tabletsCheck } = require('./helpers/readiness');
 const mv = vm.runInThisContext(`(() => { ${fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceVerdict.js'), 'utf8')}\nreturn maintenanceVerdict; })()`, { filename: 'maintenanceVerdict.js' });
 
 const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -24,7 +24,7 @@ const NOW = Date.parse('2026-12-18T14:00:00+08:00');
 const OPENED = NOW - 5 * HOUR;
 const iso = (t) => new Date(t).toISOString();
 // everything proved: open by its hours since 9 am, watched for an hour, the kiosk server checked a minute ago
-const facts = (more) => ({ rows: [{ kind: '3d', age_ms: 12 * MIN }], watchedMs: HOUR, open: true, hours: { since: OPENED, opened: true }, kiosk: { answers: true, checkedAt: iso(NOW - MIN) }, now: NOW, ...more });
+const facts = (more) => ({ rows: [{ kind: '3d', age_ms: 12 * MIN }], watchedMs: HOUR, provedMs: HOUR, upMs: HOUR, open: true, hours: { since: OPENED, opened: true }, kiosk: { answers: true, checkedAt: iso(NOW - MIN) }, now: NOW, ...more });
 const at = (age, more) => wall.judge(facts({ rows: [{ kind: '3d', age_ms: age }], ...more })).state;
 
 test('a wall page is called stopped after ten minutes without its leaves, and not before', () => {
@@ -76,7 +76,7 @@ test('nothing is said about a wall that nobody needs now, or whose hours nobody 
 test('what could not be read is an answer of its own, never none and never stopped', () => {
     assert.equal(wall.judge(facts({ rows: null })).state, 'unread');
     assert.equal(wall.judge(facts({ rows: undefined })).state, 'unread');
-    assert.equal(at(12 * MIN, { open: null }), 'unread');
+    assert.deepEqual([at(12 * MIN, { open: null }), at(12 * MIN, { hours: undefined })], ['unread', 'unread']);
     // the clock was set back: a load from after now
     assert.deepEqual([at(-61 * SEC), at(-30 * SEC)], ['unread', 'running']);
     // beside it the other tree: a page that runs is still seen, an old one proves nothing
@@ -93,7 +93,7 @@ test('with the two kinds of tree the one seen last counts', () => {
 });
 
 test('a wall is only stopped when the kiosk server worked after the page should have asked again', () => {
-    const with_ = (kiosk) => at(12 * MIN, { kiosk });
+    const with_ = (kiosk, more) => at(12 * MIN, { kiosk, ...more });
     assert.equal(with_(null), 'waiting');
     assert.equal(with_({ answers: false, checkedAt: iso(NOW - MIN) }), 'waiting');
     assert.equal(with_({ answers: null, checkedAt: null }), 'waiting');
@@ -101,16 +101,36 @@ test('a wall is only stopped when the kiosk server worked after the page should 
     const last = NOW - 12 * MIN;
     assert.equal(with_({ answers: true, checkedAt: iso(last + wall.ASK_MS - 1) }), 'waiting', 'this check ran before the next ask was due');
     assert.equal(with_({ answers: true, checkedAt: iso(last + wall.ASK_MS) }), 'silent');
+    // one passed check is one moment: a page that waited for the server first needs time to ask again
+    const good = { answers: true, checkedAt: iso(NOW - MIN) };
+    assert.deepEqual([with_(good, { provedMs: 0 }), with_(good, { provedMs: wall.ASK_MS - 1 }), with_(good, { provedMs: wall.ASK_MS })], ['waiting', 'waiting', 'silent']);
     assert.deepEqual([at(12 * MIN, { watchedMs: 10 * MIN - 1 }), at(12 * MIN, { watchedMs: 0 }), at(12 * MIN, { watchedMs: 10 * MIN })], ['waiting', 'waiting', 'silent']);
+});
+
+test('a page that ran only for some minutes is no wall that staff expect', () => {
+    const ran = (stay, age = 12 * MIN) => wall.judge(facts({ rows: [{ kind: '2d', age_ms: age, stay_ms: stay }] })).state;
+    assert.deepEqual([ran(MIN), ran(10 * MIN - 1), ran(10 * MIN), ran(null)], ['brief', 'brief', 'silent', 'silent']);
+    assert.deepEqual([ran(MIN, 20 * HOUR), ran(0, 5 * SEC)], ['brief', 'running']);
+});
+
+test('a check that could not save says nothing about the wall, because the time of its load is saved in the same database', () => {
+    assert.deepEqual([at(12 * MIN, { saves: false }), at(MIN, { saves: false })], ['waiting', 'running']);
+});
+
+test('why it is too early to say more comes with the answer', () => {
+    const why = (more, age = 12 * MIN) => wall.judge(facts({ rows: [{ kind: '2d', age_ms: age }], ...more })).why;
+    assert.deepEqual([why({ watchedMs: 0 }), why({ provedMs: 0 }), why({ kiosk: null }), why({ saves: false }), why({ hours: { since: NOW - MIN } }, 2 * HOUR), why({ upMs: 29 * MIN }, 20 * HOUR), why({})],
+        ['looks', 'kiosk', 'kiosk', 'database', 'opening', 'opening', undefined]);
+    assert.equal(at(12 * MIN, { upMs: 0 }), 'silent', 'a wall that ran since the opening needs no time to be switched on');
 });
 
 // a watch on made up clocks: go(ms) lets time pass with a look every minute
 function world() {
-    const w = { t: NOW, tick: 5000, last: NOW - MIN, reads: 0, broken: false, open: true, hours: { since: OPENED, opened: true }, kiosk: true };
+    const w = { t: NOW, tick: 5000, last: NOW - MIN, reads: 0, broken: false, open: true, hours: { since: OPENED, opened: true }, kiosk: true, saves: true, checkedAt: () => w.t - 30 * SEC };
     w.watch = wall.createWatch({
         now: () => w.t, mono: () => w.tick,
         read: async () => { w.reads++; if (w.broken) throw new Error('down'); return [{ kind: '3d', age_ms: w.t - w.last }]; },
-        facts: () => ({ open: w.open, hours: w.hours, kiosk: { answers: w.kiosk, checkedAt: iso(w.t - 30 * SEC) } })
+        facts: () => ({ open: w.open, hours: w.hours, saves: w.saves, kiosk: { answers: w.kiosk, checkedAt: iso(w.checkedAt()) } })
     });
     w.pass = (ms) => { w.t += ms; w.tick += ms; };
     w.go = async (ms, runs = false) => { for (let left = ms; left > 0; left -= MIN) { w.pass(MIN); if (runs) w.last = w.t - 5 * SEC; await w.watch.look(); } };
@@ -151,8 +171,8 @@ test('after a start of the server, an outage, a sleep or a clock that jumps, the
     const holes = {
         'the database did not answer': async (w) => { w.broken = true; await w.go(2 * MIN); assert.equal(w.state(), 'unread'); w.broken = false; await w.go(MIN); },
         'the kiosk server did not answer': async (w) => { w.kiosk = false; await w.go(2 * MIN); assert.equal(w.state(), 'waiting'); w.kiosk = true; await w.go(MIN); },
-        'the kiosk was closed': async (w) => { w.open = false; await w.go(2 * MIN); assert.equal(w.state(), 'closed'); w.open = true; await w.go(MIN); },
-        'no hours were known': async (w) => { w.hours = null; await w.go(2 * MIN); assert.equal(w.state(), 'no-hours'); w.hours = { since: OPENED, opened: true }; await w.go(MIN); },
+        'the check could not save': async (w) => { w.saves = false; await w.go(2 * MIN); assert.equal(w.state(), 'waiting'); w.saves = true; await w.go(MIN); },
+        'the hours could not be read': async (w) => { w.hours = undefined; await w.go(2 * MIN); assert.equal(w.state(), 'unread'); w.hours = { since: OPENED, opened: true }; await w.go(MIN); },
         'the PC slept with its steady clock running': async (w) => { w.pass(4 * MIN); assert.equal(w.state(), 'unread'); await w.go(MIN); },
         'the PC slept with its steady clock standing still': async (w) => { w.t += HOUR; assert.equal(w.state(), 'unread'); await w.go(MIN); },
         'the clock was set forward': async (w) => { w.t += 11 * MIN; await w.watch.look(); },
@@ -172,6 +192,57 @@ test('after a start of the server, an outage, a sleep or a clock that jumps, the
     w.t += 20 * SEC;
     await w.go(MIN);
     assert.equal(w.state(), 'silent');
+});
+
+test('hours that were changed during the day count from the opening that a look saw', async () => {
+    // the plan says open since 9 am, but the kiosk was closed until now: the wall gets its half hour, and no incident
+    for (const shut of [{ open: false }, { hours: null }]) {
+        const w = world();
+        w.last = NOW - 3 * HOUR;
+        Object.assign(w, shut);
+        await w.watch.look();
+        await w.go(40 * MIN);
+        Object.assign(w, { open: true, hours: { since: OPENED, opened: true } });
+        await w.go(MIN);
+        const from = w.t;
+        await w.go(29 * MIN);
+        assert.deepEqual([w.state(), w.watch.state().why], ['waiting', 'opening']);
+        await w.go(MIN);
+        assert.deepEqual([w.state(), w.watch.state().opened], ['not-seen', iso(from)]);
+        // a page that ran after that opening and stopped is a stopped one
+        await w.go(5 * MIN, true);
+        await w.go(11 * MIN);
+        assert.equal(w.state(), 'silent');
+    }
+    // a server that started a minute ago does not know whether somebody is just switching the wall on
+    const w = world();
+    w.last = NOW - 20 * HOUR;
+    await w.watch.look();
+    await w.go(29 * MIN);
+    assert.deepEqual([w.state(), w.watch.state().why], ['waiting', 'opening']);
+    await w.go(MIN);
+    assert.equal(w.state(), 'not-seen');
+});
+
+test('a kiosk server that was away between two checks is not told as a wall that stopped', async () => {
+    // checks once an hour: one just before the outage, one just after it. The page asks again within its next 190 seconds
+    const w = world();
+    let checked = NOW;
+    w.checkedAt = () => checked;
+    await w.watch.look();
+    await w.go(20 * MIN, true);
+    await w.go(12 * MIN);
+    assert.deepEqual([w.state(), w.watch.state().why], ['waiting', 'kiosk']);
+    checked = w.t;
+    await w.go(4 * MIN);
+    assert.equal(w.state(), 'waiting', 'the first look that knew of the check was three minutes ago');
+    await w.go(MIN);
+    const gone = w.state();
+    await w.go(MIN, true);
+    assert.deepEqual([gone, w.state()], ['silent', 'running']);
+    // a new load starts the proof again
+    await w.go(11 * MIN);
+    assert.deepEqual([w.state(), w.watch.state().why], ['waiting', 'kiosk']);
 });
 
 test('one look at a time, and a look that never ends says nothing', async () => {
@@ -208,7 +279,7 @@ test('only a wall that stopped opens an incident, as a warning, with no number t
     assert.equal(findings[0].evidence.summary, 'No wall page has loaded its leaves since 13:48');
     assert.match(findings[0].explanation, /^The 3D tree page on the wall last loaded its leaves at 13:48 \(Singapore time\)/);
     assert.doesNotMatch(findings[0].title + findings[0].explanation, /minutes ago|screen is off|nobody sees/);
-    for (const state of ['running', 'not-seen', 'waiting', 'closed', 'no-hours', 'no-tree', 'unused', 'off', 'unread']) assert.deepEqual(detect(state).findings, [], state);
+    for (const state of ['running', 'not-seen', 'waiting', 'brief', 'closed', 'no-hours', 'no-tree', 'unused', 'off', 'unread']) assert.deepEqual(detect(state).findings, [], state);
 });
 
 test('an open incident of the wall ends only when a page was seen again', () => {
@@ -216,7 +287,7 @@ test('an open incident of the wall ends only when a page was seen again', () => 
     assert.equal(says('running'), '', 'nothing holds it, so it closes');
     assert.equal(says('not-seen'), 'still');
     for (const state of ['waiting', 'closed', 'unread']) assert.equal(says(state), 'held', state);
-    for (const state of ['no-hours', 'no-tree', 'unused', 'off']) assert.equal(says(state), 'unread', state);
+    for (const state of ['no-hours', 'no-tree', 'unused', 'brief', 'off']) assert.equal(says(state), 'unread', state);
     assert.equal(says(null), 'held', 'the look itself failed');
     // the kiosk server and the page of the other tests know nothing about a wall
     const plain = { runs: [okRun(6 * MIN), okRun(MIN)], intervalSeconds: 300, lastRunAt: iso(NOW - MIN) };
@@ -261,13 +332,17 @@ const say = (w, more, opts, how) => mv.verdict(page(w, more, how), { now: NOW, .
 test('the sentence at the top names the wall as the second fact, and never when it is not proved', () => {
     const v = say({ state: 'silent', incidentId: 7 });
     assert.deepEqual([v.s, v.pill, v.text, v.incidentId], ['warn', 'Needs a look', 'Visitors can sign off, but the wall screen has not loaded its leaves for 12 minutes.', 7]);
-    assert.match(v.sub, /press F5/);
+    assert.match(v.sub, /press F5\. If that does not help, open localhost:3003\/tree there\.$/);
+    // what is not known stays in the line below
+    const gaps = mv.verdict(page({ state: 'silent' }, { alarms: 'detection-off' }, { tablets: null }), { now: NOW });
+    assert.match(gaps.sub, /there\. Fault alarms are off\.$/);
+    assert.match(say({ state: 'silent' }, {}, {}, { tablets: tabletsCheck([20 * 3600]) }).sub, /there\. No tablet has reported today\.$/);
     assert.equal(say({ state: 'silent' }, {}, {}, { tablets: null }).text, 'The sign off checks passed, but the wall screen has not loaded its leaves for 12 minutes.');
     assert.match(say({ state: 'silent', lastAt: iso(NOW - 2 * HOUR) }).text, /leaves since 12:00\Wpm\.$/i);
     assert.match(say({ state: 'not-seen', lastAt: iso(NOW - 20 * HOUR) }).text, /leaves since Thu 6:00\Wpm\.$/i);
     assert.match(say({ state: 'not-seen', lastAt: iso(NOW - 6.5 * DAY) }).text, /leaves since 12 Dec\.$/, 'a weekday alone would name the wrong week');
     const calm = 'Visitors can sign off.';
-    for (const state of ['running', 'waiting', 'closed', 'no-hours', 'no-tree', 'unused', 'off', 'unread']) assert.equal(say({ state }).text, calm, state);
+    for (const state of ['running', 'waiting', 'brief', 'closed', 'no-hours', 'no-tree', 'unused', 'off', 'unread']) assert.equal(say({ state }).text, calm, state);
     assert.equal(say({ state: 'silent', quiet: { id: 3, by: 'a', at: iso(NOW) } }).text, calm, 'marked as a false alarm');
     assert.equal(say({ state: 'silent', lastAt: null }).text, calm);
 });
@@ -305,7 +380,11 @@ test('the Tree wall box says what a wall page showed, and not that the screen is
     assert.match(runs.title, /not that the screen is on/);
     assert.deepEqual([box({ state: 'silent' }).s, box({ state: 'silent' }).line], ['warn', 'Leaves stopped']);
     assert.deepEqual([box({ state: 'not-seen' }).s, box({ state: 'not-seen' }).line], ['warn', 'Not seen yet']);
-    for (const state of ['waiting', 'closed', 'no-hours', 'no-tree', 'unused', 'unread']) assert.deepEqual([box({ state }).s, box({ state }).k], ['idle', 'unknown'], state);
+    for (const state of ['waiting', 'brief', 'closed', 'no-hours', 'no-tree', 'unused', 'unread']) assert.deepEqual([box({ state }).s, box({ state }).k], ['idle', 'unknown'], state);
+    assert.match(box({ state: 'waiting', why: 'kiosk' }).title, /waits until the kiosk server is known to work/);
+    assert.doesNotMatch(box({ state: 'waiting', why: 'start', lastAt: null }).title, /10 minutes/, 'nothing was read yet');
+    assert.match(box({ state: 'not-seen', opened: iso(OPENED) }).title, /since the kiosk opened\./);
+    assert.match(box({ state: 'not-seen', opened: null, quiet: { id: 3 } }).title, /in the last 24 hours\..* It was marked as a false alarm\.$/);
     assert.equal(box({ state: 'unread' }).line, 'Could not be read');
     // marked as a false alarm: out of the sentence, but the box still shows what is so
     assert.equal(box({ state: 'silent', quiet: { id: 3 } }).s, 'warn');

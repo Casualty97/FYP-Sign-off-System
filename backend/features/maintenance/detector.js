@@ -52,7 +52,7 @@ function wallFinding(wall) {
         step: 'wall',
         severity: 'warn',
         title: 'Wall screen stopped loading its leaves',
-        explanation: `The ${tree} page on the wall last loaded its leaves at ${sgtTime(at)} (Singapore time). While it runs it does so at least every 2 minutes, and the kiosk server worked after that. So the page stopped: it can be closed or frozen, or it still shows an earlier year. A sign off does not need it.`,
+        explanation: `The ${tree} page on the wall last loaded its leaves at ${sgtTime(at)} (Singapore time). While it runs it does so at least every 2 minutes, and the kiosk server worked after that. So the page stopped, or it did not get its leaves. It can be closed or frozen, show an earlier year, or be open at the address of the admin server, which does not record it. A sign off does not need it.`,
         evidence: { step: 'wall', state: 'silent', kind: wall.kind, since: new Date(at).toISOString(), summary: `No wall page has loaded its leaves since ${sgtTime(at)}` }
     };
 }
@@ -62,7 +62,7 @@ function addWall(wall, { findings, held, still, unread }) {
     const state = wall && wall.state;
     if (state === 'silent') findings.push(wallFinding(wall));
     else if (state === 'not-seen') still.push(WALL);
-    else if (['off', 'unused', 'no-tree', 'no-hours'].includes(state)) unread.push(WALL);
+    else if (['off', 'unused', 'brief', 'no-tree', 'no-hours'].includes(state)) unread.push(WALL);
     else if (state !== 'running') held.push(WALL);
 }
 

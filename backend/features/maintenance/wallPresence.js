@@ -19,6 +19,8 @@ const LOOK_MS = 60 * 1000;
 // a longer pause between two looks (the PC slept, the database hung), or a clock that moved by itself, starts the count again
 const GAP_MS = 3 * 60 * 1000;
 const JUMP_MS = 30 * 1000;
+// the age comes from the clock of the database, so the same load moves by some milliseconds from look to look
+const SAME_MS = 2 * 1000;
 const READ_MS = 5 * 1000;
 // a wall that was used in this time is one that staff expect. After that nothing is said about it
 const IN_USE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -30,7 +32,7 @@ const isNumber = (value) => value !== null && value !== undefined && value !== '
 // from after now (the clock was set back) counts only when no other row shows a page that runs: { age: NaN }
 function newestOf(rows) {
     const known = rows.filter((row) => row && (row.kind === '2d' || row.kind === '3d') && isNumber(row.age_ms))
-        .map((row) => ({ kind: row.kind, age: Number(row.age_ms) }));
+        .map((row) => ({ kind: row.kind, age: Number(row.age_ms), stay: isNumber(row.stay_ms) ? Number(row.stay_ms) : null }));
     const sure = known.filter((row) => row.age >= -readiness.AHEAD_MS).sort((a, b) => a.age - b.age);
     if (sure.length < known.length && !(sure.length && sure[0].age < LIMIT_MS)) return { kind: null, age: NaN };
     return sure[0] || null;
@@ -40,16 +42,21 @@ function newestOf(rows) {
 //   running     a wall page loaded its leaves in the last 10 minutes
 //   silent      one did since the opening, and none for 10 minutes or longer
 //   not-seen    none since the opening (after half an hour), and one was in use in the last 7 days
-//   waiting     too early to say: this server watches for less than 10 minutes, or the kiosk server is not known to work
+//   brief       the last page ran for less than 10 minutes: somebody who only looked, or a wall that stops again and again
+//   waiting     too early to say, with why: start (no look yet), looks (not 10 minutes of looks without a hole), kiosk (the
+//               kiosk server is not known to work since then), database (the last check could not save), opening
 //   closed      the kiosk is closed, so nobody needs the wall
 //   no-hours    no Operating Hours say that the kiosk is open, so nobody has said when the wall should run
 //   no-tree     the saved layout of the wall has no tree, so its page never asks for leaves
 //   unused      no wall page in the last 7 days, or never
 //   off         recording is switched off (SIGNOFF_TRACE)
 //   unread      could not be read, or its time does not fit the clock
-// watchedMs: how long looks without a hole have been made while the wall was meant to run. kiosk: { answers, checkedAt } of
-// kioskStatus.js. hours: readiness.hoursOf(). lastAt goes along with every state that has one
-function judge({ rows, watchedMs = 0, recording = true, treeShown = true, open = null, hours = null, kiosk = null, now } = {}) {
+// rows also have stay_ms, how long that page had been running at its last load. watchedMs: how long looks without a hole have
+// been made while the wall was meant to run. provedMs: for how long the kiosk server has been known to work after the page
+// should have asked again. upMs: how long this server watches. openedAt: when a look saw the kiosk open after one that saw it
+// closed, so hours that somebody changed count from then. kiosk: { answers, checkedAt } of kioskStatus.js.
+// hours: readiness.hoursOf(), undefined when they could not be read. saves: false when the last check could not save. lastAt goes along with every state that has one
+function judge({ rows, watchedMs = 0, provedMs = 0, upMs = 0, openedAt = null, recording = true, treeShown = true, open = null, hours, kiosk = null, saves = true, now } = {}) {
     const out = (state, more) => ({ state, kind: null, lastAt: null, ...more });
     if (!recording) return out('off');
     if (!Array.isArray(rows)) return out('unread');
@@ -59,29 +66,47 @@ function judge({ rows, watchedMs = 0, recording = true, treeShown = true, open =
     const at = now - Math.max(0, last.age), seen = { kind: last.kind, lastAt: new Date(at).toISOString() };
     if (last.age < LIMIT_MS) return out('running', seen);
     if (open !== true) return out(open === false ? 'closed' : 'unread', seen);
+    if (hours === undefined) return out('unread', seen);
     if (last.age > IN_USE_MS) return out('unused', seen);
     if (!treeShown) return out('no-tree', seen);
     if (!hours) return out('no-hours', seen);
-    // the kiosk server must have worked after the page should have asked again, or the fault can be the server's
-    const checked = kiosk && kiosk.answers === true ? Date.parse(kiosk.checkedAt) : NaN;
-    if (!(watchedMs >= LIMIT_MS) || !(checked >= at + ASK_MS)) return out('waiting', seen);
-    if (at >= hours.since) return out('silent', seen);
-    return now - hours.since >= readiness.SETTLE_MS ? out('not-seen', { ...seen, opened: hours.opened === false ? null : new Date(hours.since).toISOString() }) : out('waiting', seen);
+    if (last.stay !== null && last.stay < LIMIT_MS) return out('brief', seen);
+    if (saves === false) return out('waiting', { ...seen, why: 'database' });
+    if (!(watchedMs >= LIMIT_MS)) return out('waiting', { ...seen, why: 'looks' });
+    // one check that passed is one moment: a page that waited for the kiosk server needs time to ask again
+    if (!(kiosk && kiosk.answers === true && worked(kiosk, at)) || !(provedMs >= ASK_MS)) return out('waiting', { ...seen, why: 'kiosk' });
+    const since = Math.max(hours.since, openedAt || 0);
+    if (at >= since) return out('silent', seen);
+    if (now - since < readiness.SETTLE_MS || upMs < readiness.SETTLE_MS) return out('waiting', { ...seen, why: 'opening' });
+    return out('not-seen', { ...seen, opened: hours.opened === false && !openedAt ? null : new Date(since).toISOString() });
 }
+// the kiosk server passed a check after the page should have asked again, or the fault can be the server's
+const worked = (kiosk, loadAt) => Date.parse(kiosk.checkedAt) >= loadAt + ASK_MS;
 
 // The looks. read() answers the rows; facts() what judge needs beside them, read fresh each time. mono: a clock that only
 // goes forward, so a PC clock that is set back or forward is noticed.
 function createWatch({ read, facts, now = Date.now, mono = () => performance.now() }) {
-    let last = null; // the newest look: { at, mono, rows, since }, since: the start of the looks without a hole
-    let looking = null;
+    // the newest look: { at, mono, rows, fine, since, shut, proved }. since: the start of the looks without a hole. proved:
+    // { load, tick }, from when on the kiosk server was known to work after that load
+    let last = null;
+    let looking = null, startTick = null, openedAt = null;
 
     async function lookNow() {
         const rows = await read().catch(() => null);
         const at = now(), tick = mono(), f = facts();
-        const hole = !last || !last.fine || tick - last.mono > GAP_MS || Math.abs((at - last.at) - (tick - last.mono)) > JUMP_MS;
+        const jumped = !!last && Math.abs((at - last.at) - (tick - last.mono)) > JUMP_MS;
+        const hole = !last || !last.fine || tick - last.mono > GAP_MS || jumped;
+        if (startTick === null) startTick = tick;
+        // hours that are null say that nobody set any; undefined, that they could not be read
+        const shut = f.open === false || f.hours === null;
+        if (jumped) openedAt = null;
+        else if (last && last.shut && f.open === true && f.hours) openedAt = at;
         // while one of these is missing nothing can be proved, and a wall gets its full time again afterwards
-        const fine = Array.isArray(rows) && f.open === true && !!f.hours && !!f.kiosk && f.kiosk.answers === true;
-        last = { at, mono: tick, rows, fine, since: hole ? tick : last.since };
+        const fine = Array.isArray(rows) && f.open === true && !!f.hours && !!f.kiosk && f.kiosk.answers === true && f.saves !== false;
+        const page = fine ? newestOf(rows) : null, load = page ? at - page.age : NaN;
+        const same = !hole && last.proved && Math.abs(last.proved.load - load) < SAME_MS;
+        const proved = page && worked(f.kiosk, load) ? (same ? last.proved : { load, tick }) : null;
+        last = { at, mono: tick, rows, fine, shut, proved, since: hole ? tick : last.since };
     }
     const look = () => {
         if (!looking) looking = lookNow().finally(() => { looking = null; });
@@ -91,16 +116,16 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
     // now, from the newest look. One that is too old says nothing
     function state() {
         const at = now(), tick = mono();
-        if (!last || tick - last.mono > GAP_MS || Math.abs((at - last.at) - (tick - last.mono)) > JUMP_MS) return { state: last ? 'unread' : 'waiting', kind: null, lastAt: null };
+        if (!last || tick - last.mono > GAP_MS || Math.abs((at - last.at) - (tick - last.mono)) > JUMP_MS) return { state: last ? 'unread' : 'waiting', kind: null, lastAt: null, ...(last ? {} : { why: 'start' }) };
         const passed = tick - last.mono, rows = last.rows && last.rows.map((row) => ({ ...row, age_ms: isNumber(row.age_ms) ? Number(row.age_ms) + passed : null }));
-        return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, now: at });
+        return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved ? tick - last.proved.tick : 0, upMs: tick - startTick, openedAt, now: at });
     }
     return { look, state };
 }
 
 // ---- on the server ----
 
-const SQL = 'SELECT kind, TIMESTAMPDIFF(MICROSECOND, last_load_at, NOW(3)) DIV 1000 AS age_ms FROM twin_wall_screens';
+const SQL = 'SELECT kind, TIMESTAMPDIFF(MICROSECOND, last_load_at, NOW(3)) DIV 1000 AS age_ms, TIMESTAMPDIFF(MICROSECOND, watching_since, last_load_at) DIV 1000 AS stay_ms FROM twin_wall_screens';
 const query = () => new Promise((resolve, reject) => require('../../core/db').all(SQL, [], (error, rows) => (error ? reject(error) : resolve(rows))));
 // one question at a time, null when it fails or takes too long, so a database that hangs never collects them
 const oneRead = createOneRead({ waitMs: READ_MS });
@@ -116,12 +141,17 @@ function factsNow() {
     const attempt = (read) => { try { return read(); } catch { return null; } };
     const openState = require('../serverControl/openState');
     const open = attempt(() => openState.current().open);
+    let hours; // stays undefined when it cannot be read
+    try { hours = readiness.hoursOf(openState.policiesInForce(), Date.now()); } catch { /* not known */ }
+    // a database that takes no writes stops the time of the load too, while the page may still get its leaves
+    const run = attempt(() => require('./runner').lastRun());
     const shown = attempt(() => treeShown(require('../parameters/store').readParametersConfig(), require('../parameters/treeDisplay').activeTreeDisplayMode()));
     return {
         recording: require('../trace/traceStore').tracingOn(),
         treeShown: shown !== false,
         open: typeof open === 'boolean' ? open : null,
-        hours: attempt(() => readiness.hoursOf(openState.policiesInForce(), Date.now())),
+        hours,
+        saves: !(run && run.steps.some((step) => ['db', 'save'].includes(step.key) && step.state === 'down')),
         kiosk: require('./kioskStatus').kioskServer()
     };
 }
