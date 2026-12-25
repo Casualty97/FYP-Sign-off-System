@@ -21,6 +21,7 @@ const JOBS = {
         'dependency-audit': [always],
         'installer-checks': [area('install'), 'the change does not touch the installer'],
         package: [area('install'), 'the change does not touch the installer'],
+        'put-back': [area('install'), 'the change does not touch the installer'],
     },
     scans: { changes: [always], 'code-scan': [always], 'app-scan': [area('backend'), 'the change does not touch the servers'] },
 };

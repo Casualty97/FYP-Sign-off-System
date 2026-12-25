@@ -34,8 +34,8 @@ starts at once                         starts when "changes" is done (about 15 s
   secret-scan                            unit-windows (3 parts)
   static (ESLint, contracts)             installer-checks    only when the installer is touched
   unit (2 parts, Linux)                  package             only when the installer is touched
-  dependency-audit                       app-scan            only when the servers are touched
-  code-scan (CodeQL, 2 languages)
+  dependency-audit                       put-back            only when the installer is touched
+  code-scan (CodeQL, 2 languages)        app-scan            only when the servers are touched
         |                                      |
         +---> ci-summary: the only check a merge needs (all jobs above but the two scans)
         +---> scan-summary: code-scan and app-scan

@@ -22,7 +22,7 @@ function goodRun(change = {}) {
     needs.unit.outputs = { part1: part(1, ['a.test.js', 'c.test.js']), part2: part(2, ['b.test.js']) };
     needs['unit-windows'].outputs = { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) };
     needs.smoke.outputs = { Linux: 'done', Windows: 'done' };
-    needs.package.result = needs['installer-checks'].result = 'skipped';
+    needs.package.result = needs['installer-checks'].result = needs['put-back'].result = 'skipped';
     for (const [name, value] of Object.entries(change)) if (value === null) delete needs[name]; else needs[name] = { ...needs[name], ...value };
     return needs;
 }
@@ -37,7 +37,7 @@ test('a run where every job that had to run passed is fine, and a skip on purpos
 });
 
 test('every single job that fails, is cancelled, is missing or is skipped by surprise is a problem', () => {
-    const all = { backend: 'true', install: 'true' }, base = { changes: { outputs: all }, package: { result: 'success' }, 'installer-checks': { result: 'success' } };
+    const all = { backend: 'true', install: 'true' }, base = { changes: { outputs: all }, package: { result: 'success' }, 'installer-checks': { result: 'success' }, 'put-back': { result: 'success' } };
     assert.deepEqual(problemsOf(base), []);
     let tried = 0;
     for (const name of Object.keys(JOBS.required)) for (const [change, says] of [[{ result: 'failure' }, /failed/], [{ result: 'cancelled' }, /did not finish/], [{ result: 'skipped' }, /SKIPPED BY SURPRISE/], [{ result: '' }, /missing/], [null, /missing/]]) {
@@ -50,8 +50,8 @@ test('every single job that fails, is cancelled, is missing or is skipped by sur
 
 test('on main every job has to run, whatever changed', () => {
     const main = { event: 'push', actor: 'a-person' }, found = problemsOf({ 'pr-rules': { result: 'skipped' } }, main);
-    assert.deepEqual(found.map((problem) => problem.split(':')[0]).sort(), ['installer-checks', 'package']);
-    assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' }, package: { result: 'success' }, 'installer-checks': { result: 'success' }, changes: { outputs: {} } }, main), []);
+    assert.deepEqual(found.map((problem) => problem.split(':')[0]).sort(), ['installer-checks', 'package', 'put-back']);
+    assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' }, package: { result: 'success' }, 'installer-checks': { result: 'success' }, 'put-back': { result: 'success' }, changes: { outputs: {} } }, main), []);
 });
 
 test('the pull request rules may only be skipped for Dependabot', () => {

@@ -164,8 +164,11 @@ test('the checks run with their full command, in a step without a condition that
         ['code-scan', ['run: node .github/scripts/scan-report.js codeql codeql-results']],
         ['installer-checks', ['.\\tests\\install\\kiosk-data.test.ps1', EXIT]],
         ['installer-checks', ['.\\tests\\install\\installer-checks.test.ps1', EXIT]],
+        ['installer-checks', ['.\\tests\\install\\power-cut.test.ps1', EXIT]],
         ['package', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
         ['package', ['.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist', EXIT]],
+        ['put-back', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
+        ['put-back', ['.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist', EXIT]],
         ['ci-summary', ['run: node .github/scripts/ci-summary.js required']],
         ['scan-summary', ['run: node .github/scripts/ci-summary.js scans']],
     ];
@@ -185,6 +188,7 @@ test('a step with a condition, and a command that may fail, are only the ones li
         'app-scan: if: always()', 'app-scan: if: always()',
         "ci-summary: if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')",
         'package: if: always()', 'package: if: failure()', 'package: if: failure()',
+        'put-back: if: failure()', 'put-back: if: failure()',
         'smoke: if: always()', "smoke: if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'",
         "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
     ]);
@@ -230,9 +234,10 @@ const FINGERPRINTS = {
         'dependency-audit': 'a85d6434052f',
         'code-scan': '2c756f0f8aaa',
         'app-scan': 'de30434f31e3',
-        'installer-checks': '07d78bb4ce20',
+        'installer-checks': '3a4c767cefb4',
         'package': '36e557376e37',
-        'ci-summary': '06cfd03816d8',
+        'put-back': '47427d21c07f',
+        'ci-summary': '37a13db475eb',
         'scan-summary': 'b08f647e51e7',
     },
     'release.yml': {

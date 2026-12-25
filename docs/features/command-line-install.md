@@ -326,7 +326,7 @@ that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`
 for the update check (the steps, the decision and the files it keeps), and `tests/unit/installClosedApp.test.js` for the
 stop sign and the newer sign offs.
 
-`tests/install/put-back.ps1` runs the real thing on a runner of its own: the installer of an older release, which does
+CI job `put-back` (a third runner, at the same time): `tests/install/put-back.ps1` runs the real thing: the installer of an older release, which does
 not know the stop sign, updated by a package with a real database change. The change fails half way, the new version
 fails after it, the installer and MySQL are killed in the middle of it, a visitor signs off in between, and an older
 uninstaller runs in between. After each one every compared table, the structure and the photos must have the same
