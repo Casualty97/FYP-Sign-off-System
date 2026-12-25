@@ -514,12 +514,13 @@ const mtlOutRow = (r) => {
 };
 
 // Nothing while the outlook could not be read (null) or the server has none (undefined), so no made-up number shows. A row
-// stands in view when it asks for attention, tells the sign off time, or says what an archive frees while the disk fills up.
-// The others are behind one row that says how many they are, and a single one simply stands there. A click on a row shows its reasons
+// stands in view when it asks for attention, tells the sign off time or when the server PC can be worked on, or says what an
+// archive frees while the disk fills up. The others are behind one row that says how many they are, and a single one simply
+// stands there. A click on a row shows its reasons
 function mtlOutlook(a, soon) {
     const got = !!a && typeof a === 'object';
     const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);
-    const first = rows.filter((r) => r.warn || (r.k === 'signoff' && !r.wait) || (r.k === 'room' && soon));
+    const first = rows.filter((r) => r.warn || (['signoff', 'window'].includes(r.k) && !r.wait) || (r.k === 'room' && soon));
     const rest = rows.filter((r) => !first.includes(r)), wait = rest.filter((r) => r.wait).length;
     if (rest.length < 2) return [...first, ...rest].map(mtlOutRow).join('');
     const all = wait === rest.length, name = rest.length + (all ? ' forecasts are still collecting data' : ' more forecasts');

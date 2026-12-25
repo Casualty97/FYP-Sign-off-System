@@ -150,25 +150,28 @@ test('forecasts that are still collecting data share one row, and one that needs
     const view = (outlook, soon = false) => words.mtlOutlook(outlook, soon).split('<div class="mt-out-row"').slice(1).map((r) => [/<strong>(.*?)<\/strong>/.exec(r)[1], /mt-out-val[^>]*>(.*?)<\/span>/.exec(r)[1], /data-k="(.*?)"/.exec(r)[1]]);
     const upTo = (rows) => { const at = rows.findIndex((r) => r[2] === 'rest'); return [rows.slice(0, at + 1).map((r) => r.slice(0, 2)), rows.slice(at + 1).map((r) => r[2])]; };
     box.role = 'admin';
-    // the maintenance window is not read yet, so it is a forecast that does not collect data
-    assert.deepEqual(upTo(view(wait)), [[['4 more forecasts', '3 still collecting data']], ['signoff', 'visitors', 'service', 'window']]);
-    assert.deepEqual(upTo(view({ ...wait, signoff: steady })), [[['Sign off time is steady', 'about 0.8 seconds'], ['3 more forecasts', '2 still collecting data']], ['visitors', 'service', 'window']]);
+    // the maintenance window says when the server PC can be worked on, so it stands in view, also while it is being read
+    assert.deepEqual(upTo(view(wait)), [[['Maintenance window', 'checking'], ['3 forecasts are still collecting data', '']], ['signoff', 'visitors', 'service']]);
+    assert.deepEqual(upTo(view({ ...wait, signoff: steady })), [[['Sign off time is steady', 'about 0.8 seconds'], ['Maintenance window', 'checking'], ['2 forecasts are still collecting data', '']], ['visitors', 'service']]);
     assert.deepEqual(upTo(view({ ...wait, signoff: rising }))[0][0], ['Sign off gets slower', 'by 30 ms a day']);
     assert.match(words.mtlOutlook({ ...wait, signoff: rising }), /mt-out-val is-warn">by 30 ms a day/);
     words.mtlWin.data = { hours: words.mtlWin.hours, windows: [], checks: { openState: 'checked' } };
     assert.deepEqual(upTo(view(wait))[0], [['4 forecasts are still collecting data', '']]);
+    const names = (soon = false) => upTo(view(wait, soon))[0].map((r) => r[0]);
+    words.mtlWin.data = { hours: words.mtlWin.hours, checks: { openState: 'checked' }, closed: { start: '2026-12-26T10:00:00Z', end: '2026-12-26T12:00:00Z' } };
+    assert.deepEqual(names(), ['Maintenance window', '3 forecasts are still collecting data'], 'a time the kiosk is closed anyway');
     words.mtlWin.data = { hours: words.mtlWin.hours, checks: { openState: 'checked' }, quiet: [{ start: '2026-12-26T01:00:00Z', end: '2026-12-26T03:00:00Z', score: 1, hours: [{ closed: false }, { closed: false }] }] };
-    assert.deepEqual(upTo(view(wait))[0], [['4 more forecasts', '3 still collecting data']], 'a quiet time is ranked, so this one does not wait');
+    assert.deepEqual(names(), ['Maintenance window', '3 forecasts are still collecting data'], 'a quiet time is ranked, so this one does not wait');
     words.mtlWin.data = null;
     // no outlook at all: no made-up row of it, and a single row that is left needs no shared one
     assert.deepEqual(view(null), [['Maintenance window', 'checking', 'window']]);
     box.role = 'system_admin';
-    assert.deepEqual(upTo(view(wait, true))[0], [['Archive and disk space', 'checking'], ['4 more forecasts', '3 still collecting data']], 'what an archive frees stands in view while the disk fills up');
+    assert.deepEqual(upTo(view(wait, true))[0], [['Maintenance window', 'checking'], ['Archive and disk space', 'checking'], ['3 forecasts are still collecting data', '']], 'what an archive frees stands in view while the disk fills up');
     assert.deepEqual(upTo(view(wait, false))[1].includes('room'), true);
     // an archive that would take more room than it gives back is a warning, so it stands in view on every day
     words.mtlRoomState.data = { state: 'ready', deleteAfter: true, photosFreedBytes: 0, zipBytes: 3e8, sameDrive: true, freedBytes: -3e8, counts: { feedback: 2 }, keep: {} };
-    const room = upTo(view(wait, false))[0][0];
+    const room = names();
     words.mtlRoomState.data = null;
-    assert.equal(room[0], 'Archive and disk space', JSON.stringify(room));
+    assert.deepEqual(room, ['Maintenance window', 'Archive and disk space', '3 forecasts are still collecting data']);
 });
 // <Jun Kai end>

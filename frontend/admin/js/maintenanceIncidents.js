@@ -1115,8 +1115,8 @@ function mtBandExtra(v) {
         const open = miOpen().filter((i) => !v.back || String(i.id) !== String(v.incidentId)), real = open.filter((i) => !i.test);
         // no check says that one of them is there now
         over = real.length > 0 && real.every(miOver);
-        // beside a sentence that no incident belongs to, the pill says that it tells of something else
-        const other = v.alone && base === 'warn' ? 'Another ' : '';
+        // beside a sentence about something else (the kiosk server that is back up, or a fault without an incident), the pill says so
+        const other = v.back || (v.alone && base === 'warn') ? 'Another ' : '';
         if (real.length) pill = other + (other ? (over ? 'incident open' : 'fault open') : over ? 'Incident open' : 'Fault open');
         else if (open.length) pill = 'Test incident';
         if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' : 'The last fault has not been checked again since ' + miEsc(miClock(real[0].last_seen_at)) + '. ') + sub;
