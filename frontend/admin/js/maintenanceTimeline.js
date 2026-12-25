@@ -647,7 +647,7 @@ function mtlSignoff(s) {
     // the usual sign off is as quick as before, and the slowest ones are not
     if (s.state === 'tail') {
         const days = mtlNum(s.newDays) || 1, lately = mtlNum(s.newTime) || 0;
-        return row('Some sign offs take much longer now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: ${slowest(s)}. Before that 9 in 10 took under ${mtlMs(mtlNum(s.oldTime) || 0)}. Half of them took under ${mtlMs(mtlNum(s.newMedian) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: days > 1 });
+        return row('Some sign offs are slow now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: ${slowest(s)}. Before that 9 in 10 took under ${mtlMs(mtlNum(s.oldTime) || 0)}. Half of them took under ${mtlMs(mtlNum(s.newMedian) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: days > 1 });
     }
     if (s.state === 'steady') {
         return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}, and no rise is clear.</p>`);

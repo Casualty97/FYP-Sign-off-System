@@ -102,7 +102,7 @@ test('a sign off time is only called steady after a rise was looked for', () => 
     assert.equal(both.warn, true, 'the first day of a slow middle time stays amber when some were slow before');
     const tail = { state: 'tail', n: 100, median: 70, p90: 20000, since: '2026-12-16T04:00:00.000Z', newDays: 5, newN: 50, newTime: 20000, oldTime: 72, newMedian: 69, slower: true };
     const some = words.mtlSignoff(tail), few = words.mtlSignoff({ ...tail, newDays: 1, newN: 6 });
-    assert.deepEqual([some.name, some.value, some.warn, few.warn], ['Some sign offs take much longer now', 'about 20 seconds', true, false]);
+    assert.deepEqual([some.name, some.value, some.warn, few.warn], ['Some sign offs are slow now', 'about 20 seconds', true, false]);
     assert.match(some.more, /1 in 10 of 50 sign offs since Wed 16 Dec took 20 s or more\. Before that 9 in 10 took under 72 ms\. Half of them took under 69 ms\.<\/p>$/);
     assert.match(few.more, /the slowest of 6 sign offs on Wed 16 Dec took 20 s\. Before that .* One day does not show whether it stays that way\./);
     // the ones without a time are named in every state, also before there is a usual time
