@@ -78,9 +78,9 @@ const dashboardBoard = (function () {
         restartPoll();
     }
 
-    // the numbers of the widgets on the board (and of the gallery while it is open), and the alerts for the header
+    // the numbers of the widgets on the board (and of the gallery while it is open), and the incidents and alerts for the header
     function numbers(again) {
-        const names = ['alerts'];
+        const names = ['alerts', 'incidents'];
         items.forEach((it) => names.push(...W.needsOf(it)));
         if (galleryOpen) offered().forEach((type) => names.push(...W.needsOf({ type: type, size: types[type].defaultSize })));
         if (again) live.forEach((st) => { st.sig = ''; });
@@ -101,7 +101,7 @@ const dashboardBoard = (function () {
     // quiet: numbers from the refresh every 30 seconds
     W.onChange((name, quiet) => {
         live.forEach((st) => { if (W.needsOf(st.it).includes(name)) redraw(st, quiet); });
-        if (name === 'alerts') header();
+        if (name === 'alerts' || name === 'incidents') header();
         if (galleryOpen) fillSoon();
     });
 
@@ -480,6 +480,9 @@ const dashboardBoard = (function () {
         if (!st) return;
         if (e.target.closest('.wg-remove')) { remove(st); return; }
         if (editing) return;
+        // an open incident of the Needs you card
+        const incident = e.target.closest('[data-open-incident]');
+        if (incident) { openIncidentsPage(incident.dataset.openIncident); return; }
         const range = e.target.closest('[data-range]'), kind = e.target.closest('[data-kind]'), go = e.target.closest('[data-go]');
         if (range) {
             // the period of Feedback trends is part of the layout
@@ -694,7 +697,7 @@ const dashboardBoard = (function () {
     // numbers (a year of feedback, 30 days of hardware, the archive, the audit log and two settings) load every 5
     // minutes. A refresh that fails keeps the numbers on screen, and a 401 (signed out) stops it.
     const EVERY = 30000, SLOW_EVERY = 300000;
-    const SLOW = ['trends:year', 'hwSeries', 'archive', 'audit', 'healthLayout', 'hwLines'];
+    const SLOW = ['trends:year', 'hwSeries', 'overview', 'archive', 'audit', 'healthLayout', 'hwLines'];
     let poll = 0, ticking = false, lastLoad = 0;
     // the next tick comes a full 30 seconds after a load the admin started
     function restartPoll() {
@@ -709,7 +712,7 @@ const dashboardBoard = (function () {
     function tick() {
         if (W.signedOut()) { clearInterval(poll); return; }
         if (ticking || signOutSoon() || !ready || editing || galleryOpen || press || drag || rs || document.visibilityState !== 'visible' || !page.classList.contains('active')) return;
-        const names = ['alerts'];
+        const names = ['alerts', 'incidents'];
         items.forEach((it) => names.push(...W.needsOf(it)));
         const due = names.filter((name) => !SLOW.includes(name) || W.age(name) > SLOW_EVERY - EVERY / 2);
         ticking = true;

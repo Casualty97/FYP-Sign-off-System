@@ -20,6 +20,8 @@ The Dashboard is one board of widgets. Each admin arranges their own board and i
 - Edit widgets (or a long press, or picking a widget up with the mouse) starts edit mode: drag a widget to move it and the others make room, pull its corner or right click it to change its size, use the minus badge to remove it (with Undo), Add widgets opens the gallery, Reset brings the standard board of the role back. Escape or Done ends edit mode.
 - Outside edit mode a click or a tap on a widget opens its page. A tap opens the page on the click that follows the touch, so that click cannot land on a button of the page that just opened.
 - When Needs you is not on the board, its count is shown beside the page title, so an alert cannot be hidden by removing the widget.
+- Needs you shows the open incidents first, the worst on top, and then the alerts. "Open" beside an incident opens it on Maintenance & Diagnostics. An incident that somebody handles, or that the newest check did not find any more, stands below the rest and does not count. A test incident is left out. When one of the two lists could not be read, the card says so. "No open incident and no alert" needs both lists.
+- When the numbers of a widget could not be read again, it keeps the last ones and shows from when they are ("From 10:05"), until an answer comes.
 - Every text from the server is escaped before it is shown.
 - A change is saved a moment after it is made. If the save fails, the page says so in plain words, keeps the change on the screen and saves it with the next change.
 
