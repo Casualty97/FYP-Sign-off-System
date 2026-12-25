@@ -134,6 +134,7 @@ test('an answer for a day that is no longer in the field is left out, in any ord
 test('the day and the number of the last window are the ones that are sent', async () => {
     const p = panel();
     p.ask('2026-09-30');
+    assert.deepEqual(p.sent[0], ['/api/admin/archive/preview-deletion', { dateRange: { before: '2026-09-30' } }]);
     await p.waiting[0](200, { success: true, count: 1500 });
     await p.press();
     assert.deepEqual([p.windows[0].count, p.windows[0].day], [1500, '2026-09-30']);
