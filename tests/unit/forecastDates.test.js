@@ -115,7 +115,7 @@ test('without new readings the dates never move; an old estimate says so and aft
     ]);
     const old = await f.at(96 * HOUR);
     assert.match(f.card(old), /^18\.0 GB was free on Fri 25 Dec The disk may be full in about 2 days\. Last estimate from Fri 25 Dec, newer readings could not be read\. Between 1 and 3 days , Wed 30 Dec to Fri 1 Jan\. Show details/);
-    assert.match(f.card(old), /Used 124 GB of 142 GB Daily growth 3\.1 GB Readings used 8 days up to Fri 25 Dec Time left about 2 days Rough range 1 to 3 days Actual use can change\./);
+    assert.match(f.card(old), /Used 124 GB of 142 GB Daily growth 3\.1 GB \(last 7 days\) Readings used 8 days up to Fri 25 Dec Time left about 2 days Rough range 1 to 3 days Actual use can change\./);
     // the reads work again: new readings, new dates
     f.down = false;
     f.points = readings(LAST + 97 * HOUR);

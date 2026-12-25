@@ -75,8 +75,9 @@ function events(steps, totalGb) {
     return { leftOut: steps.length - leftOut.length < WEEK_MIN_STEPS ? [] : leftOut, cleanUps };
 }
 
-// The events as the pages tell them: how many GB and the hour of the biggest change, [{ gb, at }], oldest first
-function told(leftOut, points) {
+// The events as the pages tell them: how many GB more or less than a usual day and the hour of the biggest change,
+// [{ gb, at }], oldest first
+function told(leftOut, points, growth) {
     const out = [];
     for (const s of leftOut.slice().sort((a, b) => a.to.t - b.to.t)) {
         const sign = Math.sign(s.gb);
@@ -86,9 +87,9 @@ function told(leftOut, points) {
             const change = sign * (near[i].v - near[i - 1].v);
             if (!best || change > best.change) best = { change, t: near[i].t };
         }
-        const before = out[out.length - 1];
-        if (before && sign < 0 && before.to === s.from) Object.assign(before, { gb: before.gb + s.gb, to: s.to }); // one clean up over two days
-        else out.push({ gb: s.gb, t: best ? best.t : s.to.t, to: s.to });
+        const before = out[out.length - 1], gb = s.gb - growth * s.days;
+        if (before && sign < 0 && before.to === s.from) Object.assign(before, { gb: before.gb + gb, to: s.to }); // one clean up over two days
+        else out.push({ gb, t: best ? best.t : s.to.t, to: s.to });
     }
     return out.map((e) => ({ gb: round(e.gb, 1), at: new Date(e.t).toISOString() }));
 }
@@ -106,8 +107,8 @@ function rangeOf(freeGb, growth, spread, n, t) {
 }
 
 // points: the hourly used GB of at most 30 days, oldest first. Null without readings or a disk size. Days are counted
-// from the newest reading, and are null while the disk is not growing. rateDays: how many days the growth was measured
-// over; spanDays: all the readings. faster: the last week against the days before it. ready: enough days for a date
+// from the newest reading, and are null while the disk is not growing. rateDays: the last days the growth was
+// measured over; spanDays: all the readings. faster: the last week against the days before it. ready: enough days for a date
 function diskForecast(points, totalGb) {
     // to 0.1 GB, so a caller with unrounded averages gets the same date
     const list = (Array.isArray(points) ? points : []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v)).map((p) => ({ t: p.t, v: round(p.v, 1) }));
@@ -128,10 +129,10 @@ function diskForecast(points, totalGb) {
     const gbPerDay = round(growthOf(used), 2);
     const freeGb = Math.max(0, totalGb - last.v);
     const out = {
-        gbPerDay, daysUntilFull: null, daysLow: null, daysHigh: null, spanDays, rateDays: Math.max(1, Math.round(sum(used, (s) => s.days))),
+        gbPerDay, daysUntilFull: null, daysLow: null, daysHigh: null, spanDays, rateDays: useWeek ? WEEK_DAYS : Math.max(1, Math.round(spanDays)),
         ready: spanDays >= READY_DAYS && days.length >= READY_DAYS, recordedDays: Math.min(Math.floor(spanDays), days.length),
         totalGb, lastUsedGb: last.v, measuredAt: new Date(last.t).toISOString(),
-        leftOut: told(leftOut, list), cleanUps, faster: null
+        leftOut: told(leftOut, list, growthOf(all)), cleanUps, faster: null
     };
     if (useWeek && before.length >= WEEK_MIN_STEPS) {
         const was = round(growthOf(before), 2);

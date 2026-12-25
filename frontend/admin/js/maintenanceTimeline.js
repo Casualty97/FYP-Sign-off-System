@@ -440,6 +440,21 @@ const mtlOldDisk = (at, failed) => `Last estimate from ${mtlDay(Date.parse(at))}
 const mtlMore = (k, show, hide) => `<button type="button" class="ui-link" data-act="outlook-${k}" aria-expanded="${mtlOpenRows.has(k)}" aria-controls="mt-out-${k}">${mtlOpenRows.has(k) ? hide : show}</button>`;
 const mtlPart = (k, html) => `<div class="mt-fc-more" id="mt-out-${k}"${mtlOpenRows.has(k) ? '' : ' hidden'}>${html}</div>`;
 
+// What the full date does not show by itself: that the disk fills faster than before, and what is no part of the growth
+// (hardware/diskTrend.js): one jump, up to two clean ups. One sentence each, as text without HTML
+const MTL_FRESH_DAYS = 6; // a jump or a clean up this close to the newest reading can still turn out to be something else
+function mtlDiskNews(d) {
+    const out = [], left = Array.isArray(d.leftOut) ? d.leftOut : [], f = d.faster;
+    if (f) out.push(`It fills faster now: ${mtlGb(f.gbPerDay)} a day in the last ${mtlDays(f.days)}, ${f.before > 0 ? mtlGb(f.before) + ' a day' : 'no growth'} before that.`);
+    for (const e of left) {
+        const since = (Date.parse(d.measuredAt) - Date.parse(e.at)) / 86400000, on = mtlDay(Date.parse(e.at)), n = Math.max(1, Math.floor(since)), gb = `About ${Math.round(Math.abs(e.gb))} GB`;
+        out.push(e.gb > 0 ? `${gb} came at once on ${on}. That one jump is not counted as growth${since < MTL_FRESH_DAYS ? ', and it is too early to tell whether more will follow' : ''}.`
+            : `${gb} were freed on ${on}. That is not counted${since < MTL_FRESH_DAYS ? `, and with ${mtlDays(n)} of readings since then the date can still move` : ''}.`);
+    }
+    if (d.cleanUps > 2) out.push(`Space was freed ${d.cleanUps} times in the last ${mtlDays(Math.round(d.spanDays))}, so the growth is the average with that included.`);
+    return out;
+}
+
 // The disk at first sight: how much is free, when it may be full, the range of that, and from when an old estimate is.
 // What it rests on is behind "Show details", and how it is worked out behind one more click
 function mtlDisk(disk) {
@@ -448,15 +463,15 @@ function mtlDisk(disk) {
     const num = (k) => mtlNum(d[k]), free = d ? num('freeGb') : null, used = d ? num('usedGb') : null, total = d ? num('totalGb') : null;
     const old = !!d && d.stale === true && !!d.measuredAt;
     // tone: warn when the disk may be full soon. facts: [name, value] of the details, more: a button beside the range
-    const part = (say, sub, { tone = 'ok', facts = null, act = '' } = {}) => {
+    const part = (say, sub, { tone = 'ok', facts = null, act = '', news = [] } = {}) => {
         const share = free !== null && used !== null && total ? Math.round((used / total) * 100) : null;
         return `<div class="mt-fc-disk" data-k="disk" data-s="${tone}">` +
             (share === null ? '' : `<p class="mt-fc-big"><b>${mtlGb(free)}</b> ${old ? 'was free on ' + mtlDay(Date.parse(d.measuredAt)) : 'free on the disk'}</p><div class="mt-fc-bar" role="img" aria-label="${share} % of the disk is used"><i style="width:${share}%"></i></div>`) +
             `<p class="mt-fc-say">${say}</p>` + (old ? `<p class="mt-fc-old">${mtlOldDisk(d.measuredAt, d.refreshFailed)}</p>` : '') +
-            (sub || facts ? `<p class="mt-fc-sub">${sub ? `<span>${sub}</span>` : ''}${facts ? mtlMore('disk', 'Show details', 'Hide details') : ''}</p>` : '') + act +
+            (sub || facts ? `<p class="mt-fc-sub">${sub ? `<span>${sub}</span>` : ''}${facts ? mtlMore('disk', 'Show details', 'Hide details') : ''}</p>` : '') + news.map((text) => `<p class="mt-why">${text}</p>`).join('') + act +
             (facts ? mtlPart('disk', '<dl class="mt-fc-facts">' + facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('') + '</dl>' +
                 '<p class="mt-why">Actual use can change. This estimate has not been checked against what the disk did later.</p>' + mtlMore('how', 'How is this worked out?', 'Hide how it is worked out') +
-                mtlPart('how', '<p class="mt-why">A straight line is drawn through the average use of each day. The range is a rough spread, worked out from how much the days move around that line. It is not a probability.</p>')) : '') + '</div>';
+                mtlPart('how', '<p class="mt-why">The page takes the middle reading of each day and looks at the step from one day to the next. The average step is the growth, once over all days and once over the last 7. The faster one counts, so a disk that starts to fill faster is seen within days.</p><p class="mt-why">One single jump (an install) and up to two clean ups are left out. The range is a rough spread, worked out from how much the daily steps differ. It is not a probability. A new change of speed is not in it.</p>')) : '') + '</div>';
     };
     if (!d) return part('The disk forecast is not available.', 'The disk readings could not be read just now. The page asks again in a moment.');
     if (d.state === 'learning') {
@@ -466,18 +481,20 @@ function mtlDisk(disk) {
     const span = num('spanDays') === null ? '' : mtlDays(Math.max(1, Math.round(num('spanDays')))), from = Date.parse(d.earliestAt), to = Date.parse(d.latestAt);
     if (d.state === 'steady') {
         const net = num('netGb'), over = !span ? '.' : old ? ` over the ${span} before that.` : ` over the last ${span}.`;
-        return part('The disk is not growing.', net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + over);
+        const left = Array.isArray(d.leftOut) ? d.leftOut : [], jump = left.some((e) => e.gb > 0);
+        const apart = [jump && 'the jump', left.some((e) => e.gb < 0) && 'the clean up'].filter(Boolean).join(' and ');
+        return part(jump ? 'The disk is not growing, apart from one jump.' : 'The disk is not growing.', net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + (apart ? over.replace(/\.$/, `, apart from ${apart}.`) : over), { news: mtlDiskNews(d) });
     }
     const days = Math.max(0, num('days')), low = num('daysLow'), high = num('daysHigh'), left = mtlDays(Math.round(days));
-    // the range is how far the daily averages spread around the straight line. No latest day: the slowest likely growth is none
+    // the range comes from how much the daily steps differ. No latest day: the slowest likely growth is none
     const range = low === null ? '' : high === null || high > 3650 ? 'not before ' + mtlDays(low) : low === high ? '' : low + ' to ' + mtlDays(high);
-    const facts = [['Used', used !== null && total ? `${mtlGb(used)} of ${mtlGb(total)}` : ''], ['Daily growth', num('gbPerDay') === null ? '' : mtlGb(num('gbPerDay'))],
+    const facts = [['Used', used !== null && total ? `${mtlGb(used)} of ${mtlGb(total)}` : ''], ['Daily growth', num('gbPerDay') === null ? '' : mtlGb(num('gbPerDay')) + (num('rateDays') !== null && num('rateDays') < Math.round(num('spanDays')) ? ` (last ${mtlDays(num('rateDays'))})` : '')],
         ['Readings used', !span ? '' : old ? `${span} up to ${mtlDay(Date.parse(d.measuredAt))}` : 'the last ' + span], ['Time left', days < 1 ? 'less than a day' : 'about ' + left], ['Rough range', range]].filter(([, value]) => value);
     // what helps: the archive, unless it is known that it would free nothing now. When only its settings are in the way, the page of these settings helps
     const frees = mtlRoomFrees();
     const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : frees === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
         : (frees === 'settings' ? '<span>With the current Archive settings an archive would free nothing.</span>' : '') + '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
-    const warn = { tone: 'warn', facts, act: `<p class="mt-fc-act">${next}</p>` };
+    const news = mtlDiskNews(d), warn = { tone: 'warn', facts, news, act: `<p class="mt-fc-act">${next}</p>` };
     const was = `It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>`;
     if (old && d.passed) return part('The estimated full date has passed.', was + '.', warn);
     // an old estimate whose date is over while its range is not: nobody knows yet, so no "within a day"
@@ -487,7 +504,7 @@ function mtlDisk(disk) {
             : low === high ? `Around <b>${mtlDay(from)}</b>.` : `Between <b>${low} and ${mtlDays(high)}</b>, ${mtlRange(from, to)}.`;
         return part(days < 1 ? 'The disk may be full within a day.' : `The disk may be full in about ${left}.`, sub, warn);
     }
-    return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { facts });
+    return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { facts, news });
 }
 
 // ---- the sign off time, sign offs at this hour and answer time outlook (backend/features/maintenance/outlook.js) ----

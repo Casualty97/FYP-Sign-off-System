@@ -1,14 +1,18 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for the disk forecast every page and the detector use (backend/features/hardware/diskTrend.js, asked
 // through forecast.diskForecast): growth that changes, one install, clean ups, the range and when it is ready.
-// How often it is right over many made up disks is tests/unit/diskForecastReplay.test.js. Run: npm run test:unit
+// The words the two pages make of it are at the end. How often it is right over many made up disks is tests/unit/diskForecastReplay.test.js. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { diskForecast, diskReady } = require('../../backend/features/hardware/forecast');
 const { diskOutlook } = require('../../backend/features/maintenance/predict');
 const { detectDisk } = require('../../backend/features/aiops/detectors');
 
+process.env.TZ = 'Asia/Singapore';
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const END = Date.parse('2026-12-26T02:00:00.000Z');
@@ -131,5 +135,39 @@ test('one forecast for the whole product: the pages and the detector give the sa
     assert.deepEqual([maintenance.days, maintenance.daysLow, maintenance.daysHigh, maintenance.fullAt, maintenance.gbPerDay],
         [hardware.daysUntilFull, hardware.daysLow, hardware.daysHigh, hardware.fullAt, hardware.gbPerDay]);
     assert.deepEqual([alarm.evidence.daysUntilFull, alarm.evidence.gbPerDay, alarm.evidence.spanDays], [hardware.daysUntilFull, hardware.gbPerDay, hardware.rateDays]);
+});
+
+// what the Maintenance card and the Hardware page say about these readings
+const read = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8');
+const card = vm.runInNewContext(read('maintenanceTimeline.js') + '\n;({ mtlDisk });', { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } });
+const page = vm.runInNewContext(read('hardware.js') + '\n;({ hardwareForecastInfo, hardwareForecastFacts, hardwareDiskLeftOut });',
+    { document: { addEventListener: () => {}, getElementById: () => null }, window: { addEventListener: () => {} }, localStorage: { getItem: () => null }, console });
+const cardSays = (points, total) => card.mtlDisk(diskOutlook(points, total)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+function pageSays(points, total) {
+    const fit = diskForecast(points, total);
+    return page.hardwareForecastFacts('disk', page.hardwareForecastInfo({ disk: fit, horizonHours: 24 }, null), 50).map((f) => f.join(' ')).join(' | ') + page.hardwareDiskLeftOut(fit);
+}
+
+test('the pages say that the disk fills faster, with both rates', () => {
+    const points = disk(30, (d) => 300 + Math.min(d, 26) + 30 * Math.max(0, d - 26));
+    assert.match(cardSays(points, 660), /The disk may be full in about 14 days\. Between 9 and 21 days , Mon 4 to Sat 16 Jan\. Show details It fills faster now: 15\.6 GB a day in the last 7 days, 1\.0 GB a day before that\./);
+    assert.match(cardSays(points, 660), /Daily growth 15\.6 GB \(last 7 days\) Readings used the last 30 days/);
+    assert.match(pageSays(points, 660), /Growth 15\.59 GB per day over the last 7 days, 1 GB before that/);
+    const even = disk(30, (d) => 300 + 5 * d);
+    assert.ok(!/faster now/.test(cardSays(even, 500)) && !/before that/.test(pageSays(even, 500)));
+    assert.match(cardSays(disk(30, (d) => 300 + 30 * Math.max(0, d - 26)), 600), /15\.1 GB a day in the last 7 days, no growth before that\./);
+});
+
+test('the pages name the jump and the clean up that are left out, and say when it is too early to tell', () => {
+    const early = cardSays(disk(30, (d) => 300 + (d >= 28.9 ? 80 : 0)), 530);
+    assert.match(early, /The disk is not growing, apart from one jump\. Used space stayed the same over the last 30 days, apart from the jump\. About 80 GB came at once on Fri 25 Dec\. That one jump is not counted as growth, and it is too early to tell whether more will follow\./);
+    const later = disk(30, (d) => 300 + (d >= 10 ? 80 : 0));
+    assert.match(cardSays(later, 530), /About 80 GB came at once on Sun 6 Dec\. That one jump is not counted as growth\. /);
+    assert.match(pageSays(later, 530), /Not counted: a single jump of 80 GB on 6 Dec\./);
+    const cleaned = disk(30, (d) => 600 + 5 * d - (d >= 28 ? 230 : 0));
+    assert.match(cardSays(cleaned, 800), /About 230 GB were freed on Thu 24 Dec\. That is not counted, and with 2 days of readings since then the date can still move\./);
+    assert.match(pageSays(cleaned, 800), /Not counted: 230 GB freed on 24 Dec\./);
+    assert.match(cardSays(disk(30, (d) => 300 - (d >= 10 ? 80 : 0)), 530), /The disk is not growing\. Used space stayed the same over the last 30 days, apart from the clean up\. About 80 GB were freed on Sun 6 Dec\. That is not counted\./);
+    assert.match(cardSays(disk(30, (d) => 300 + 5 * d - 33 * Math.floor(d / 7)), 400), /Space was freed 4 times in the last 30 days, so the growth is the average with that included\./);
 });
 // <Jun Kai end>

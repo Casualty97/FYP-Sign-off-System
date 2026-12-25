@@ -240,6 +240,14 @@ const hardwareDiskOld = (disk) => (disk && disk.stale ? `Last estimate from ${ne
 // the line under the disk number
 const hardwareDiskNext = (disk) => (!disk ? 'forecast not ready' : (disk.stale ? 'last estimate: ' : '') + (disk.daysUntilFull === null ? 'not growing' : disk.passed ? 'date has passed' : `full in ${hardwareDaysWords(disk.daysUntilFull)}`));
 
+// what the growth leaves out (backend hardware/diskTrend.js): " A single jump of 60 GB on 16 Dec is not counted."
+function hardwareDiskLeftOut(disk) {
+    const day = (iso) => new Date(iso).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' });
+    const list = (disk.leftOut || []).map((e) => (e.gb > 0 ? `a single jump of ${Math.round(e.gb)} GB on ${day(e.at)}` : `${Math.round(-e.gb)} GB freed on ${day(e.at)}`));
+    return list.length ? ` Not counted: ${list.join(', ')}.` : '';
+}
+const hardwareDiskBefore = (disk) => (disk.faster ? `, ${disk.faster.before > 0 ? disk.faster.before + ' GB' : 'none'} before that` : '');
+
 function hardwareDaysWords(days) {
     return days > 3650 ? '10+ years' : `${days} day${days === 1 ? '' : 's'}`;
 }
@@ -766,7 +774,7 @@ function hardwareForecastFacts(key, info, current) {
         return [
             [ahead, at === null ? '–' : `${at.toFixed(0)}%`, disk.daysUntilFull === null ? 'not growing, so it stays level' : 'if the growth carries on'],
             ['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `${free.toFixed(0)} of ${Number(disk.totalGb).toFixed(0)} GB free`],
-            ['Growth', `${disk.gbPerDay} GB per day`, `over ${disk.stale ? '' : 'the last '}${disk.spanDays} days`]
+            ['Growth', `${disk.gbPerDay} GB per day`, `over ${disk.stale ? '' : 'the last '}${hardwareDaysWords(disk.rateDays)}${hardwareDiskBefore(disk)}`]
         ];
     }
     const part = info.parts[key];
@@ -963,8 +971,8 @@ function hardwareForecastInfo(forecast, latest) {
         const withheld = !!replay && replay.verdict !== 'beats' && !(key === 'gpu' && latest && !latest.gpu);
         parts[key] = { ready: !reason, end: reason ? null : end, reason, withheld, band: !!(fc && fc.band !== false), usual: replay ? replay.usual : null };
     }
-    // the disk fits a line through hourly averages (up to 2 days ahead) or daily ones (further ahead); the server sends a
-    // full date only once the readings span diskWait.readyDays, the same wait as the Maintenance page
+    // the server sends a full date only once there are readings on diskWait.readyDays days, the same wait and the same date
+    // as on the Maintenance page, however far ahead this page looks
     parts.disk = { ready: !!f.disk, disk: f.disk || null, reason: f.disk ? '' : hardwareDiskWait(f.diskWait) };
     return { hours, words: hardwareHorizonWords(hours), daily, parts, basedOn: f.basedOnPoints || 0, method: f.method || '', check: f.check || null };
 }
@@ -982,9 +990,10 @@ function renderHardwareForecast(forecast, latest) {
     }
     const disk = info.parts.disk.disk;
     set('hardware-disk-next', hardwareDiskNext(disk));
-    const fitDays = disk ? Math.round(disk.spanDays) : 0;
+    const fitDays = disk ? disk.rateDays : 0;
     const fitWords = fitDays >= 1 ? `of the last ${fitDays === 1 ? 'day' : `${fitDays} days`}` : 'measured so far';
     hardwareDiskForecastText = disk && disk.daysUntilFull === null ? 'Used space on the project drive. It is not growing, so the dashed line stays level.' : `Used space on the project drive. The dashed line continues the growth ${fitWords}.`;
+    if (disk) hardwareDiskForecastText += hardwareDiskLeftOut(disk);
     const box = document.getElementById('hardware-forecast-facts');
     if (box) {
         box.hidden = !forecastMode;
@@ -1001,8 +1010,8 @@ function renderHardwareForecast(forecast, latest) {
             return [label, `${part.end.value.toFixed(0)}%`, info.daily ? `usual daily average, ${likely}` : likely];
         });
         if (!disk) cells.push(['Disk full in', '–', info.parts.disk.reason]);
-        else if (disk.daysUntilFull === null) cells.push(['Disk full in', 'Not growing', hardwareDiskOld(disk) || `${disk.gbPerDay} GB per day over the last ${disk.spanDays} days`]);
-        else cells.push(['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `growing ${disk.gbPerDay} GB per day over the last ${disk.spanDays} days`]);
+        else if (disk.daysUntilFull === null) cells.push(['Disk full in', 'Not growing', hardwareDiskOld(disk) || `${disk.gbPerDay} GB per day over the last ${hardwareDaysWords(disk.rateDays)}`]);
+        else cells.push(['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `growing ${disk.gbPerDay} GB per day over the last ${hardwareDaysWords(disk.rateDays)}${hardwareDiskBefore(disk)}`]);
         box.innerHTML = cells.map(([l, v, h]) => `<div><span class="ui-fact-label">${escapeHtmlSafe(l)}</span><span class="ui-fact-value">${escapeHtmlSafe(v)}</span><span class="ui-fact-hint">${escapeHtmlSafe(h)}</span></div>`).join('');
     }
     const rough = document.getElementById('hardware-forecast-rough');
