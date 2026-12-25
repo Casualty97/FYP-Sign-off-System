@@ -38,7 +38,7 @@ const RULES = {
     save: {
         title: 'Sign offs may not be saved',
         what: 'The save check (a test sign off saved through the real save code, then undone)',
-        means: 'A visitor who signs off may get an error, and the sign off would be lost.'
+        means: 'A visitor who signs off may get an error.'
     }
 };
 
