@@ -34,6 +34,29 @@ function escapeHtml(text) {
 }
 
 
+// <Jun Kai start> the list shows the newest five until somebody asks for all, so the analysis under it stays within reach
+const FLAGGED_FOLD = 5;
+let flaggedFolded = true;
+
+function foldFlagged() {
+    const rows = [...document.querySelectorAll('#flagged-feedback-table-body tr[data-feedback-id]')], foot = document.getElementById('flagged-foot');
+    rows.forEach((row, i) => { row.hidden = flaggedFolded && i >= FLAGGED_FOLD; });
+    if (!foot) return;
+    foot.hidden = rows.length <= FLAGGED_FOLD;
+    const button = document.getElementById('flagged-more');
+    document.getElementById('flagged-more-text').textContent = flaggedFolded ? `Showing the ${FLAGGED_FOLD} newest of ${rows.length} submissions.` : `Showing all ${rows.length} submissions.`;
+    button.textContent = flaggedFolded ? `Show all ${rows.length} submissions` : 'Show fewer';
+    button.setAttribute('aria-expanded', String(!flaggedFolded));
+}
+
+function flaggedMoreClick() {
+    flaggedFolded = !flaggedFolded;
+    foldFlagged();
+    // folded again the page is much shorter: the button stays in view
+    document.getElementById('flagged-more').scrollIntoView({ block: 'nearest' });
+}
+// <Jun Kai end>
+
 async function loadFlaggedFeedback() {
     const tbody = document.getElementById('flagged-feedback-table-body');
     const summary = document.getElementById('flagged-feedback-summary');
@@ -63,6 +86,7 @@ async function loadFlaggedFeedback() {
         tbody.innerHTML = `<tr><td colspan="6" class="fr-empty is-error">Unable to load flagged feedback<br><small>${escapeHtmlSafe(error.message)}</small></td></tr>`;
         const count = document.getElementById('flagged-count');
         if (count) count.hidden = true;
+        foldFlagged();
         // <Jun Kai end>
 
         if (summary) {
@@ -81,6 +105,7 @@ function renderFlaggedFeedback(items, feedbackCount) {
     if (!items.length) {
         tbody.innerHTML = '<tr><td colspan="6" class="fr-empty">No flagged feedback. Nothing is hidden from the tree page.</td></tr>';
         if (count) count.hidden = true;
+        foldFlagged();
         if (summary) summary.textContent = 'Keyword analysis checks feedback answers and visitor comments. Flagged submissions are hidden from the tree page.';
         return;
     }
@@ -118,7 +143,8 @@ function renderFlaggedFeedback(items, feedbackCount) {
     // <Jun Kai start> one row per submission: where the flagged words were (feedback, pledge or both), the words as tags,
     // and "none" for a text that was not flagged
     const none = '<span class="fr-none">none</span>';
-    const rows = Object.values(grouped).map(entry => {
+    // the newest first: a higher id was saved later
+    const rows = Object.values(grouped).sort((a, b) => (Number(b.feedback_id) || 0) - (Number(a.feedback_id) || 0)).map(entry => {
         const uniqueKeywords = Array.from(new Set(entry.matchedKeywords || []));
         const keywordBadges = uniqueKeywords.map(k => `<span class="ui-tag is-amber">${escapeHtmlSafe(k)}</span>`).join('');
         const feedbackText = (entry.answers || []).join('; ');
@@ -138,6 +164,7 @@ function renderFlaggedFeedback(items, feedbackCount) {
     }).join('');
 
     tbody.innerHTML = rows;
+    foldFlagged();
 
     const submissions = Object.keys(grouped).length;
     if (count) {

@@ -554,6 +554,8 @@
                                 </tbody>
                             </table>
                         </div>
+                        <!-- <Jun Kai/> the list is folded to the newest five (analysis.js) -->
+                        <div class="ui-card-body va-history-foot" id="flagged-foot" hidden><span class="ui-fact-hint" id="flagged-more-text"></span><button type="button" class="ui-btn ui-btn-secondary" id="flagged-more" aria-expanded="false" onclick="flaggedMoreClick()">Show all</button></div>
                     </section>
 
                     <section class="ui-card fr-card feedback-analyse" aria-labelledby="feedback-analysis-header">
@@ -2481,6 +2483,7 @@
                             <h2>Archived Feedback</h2>
                             <p>Feedback older than the auto-archive period (Kiosk Settings). After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
                         </div>
+                        <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
                     </div>
 
                     <div class="ui-card fb-card">
@@ -2526,7 +2529,6 @@
                             <span class="ui-spacer"></span>
                             <button type="button" class="ui-btn ui-btn-secondary" onclick="decryptAllArchiveEmails()" id="decrypt-archive-emails-btn" style="display: none;">Show emails</button>
                             <button type="button" class="ui-btn ui-btn-secondary" onclick="reEncryptAllArchiveEmails()" id="re-encrypt-archive-btn" style="display: none;">Hide emails</button>
-                            <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
                             <button type="button" class="ui-btn ui-btn-icon" onclick="refreshArchiveData()" title="Load the list again" aria-label="Load the list again" data-fb-icon="refresh"></button>
                         </div>
 

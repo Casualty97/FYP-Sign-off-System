@@ -15,6 +15,8 @@ Classifies feedback as positive, neutral or negative with rules, the BERT model 
 
 The summary above the result comes from `summary.js`, with fixed rules and without AI: fewer than 5 responses have no overall tone, a tone needs more than half of all responses (neutral ones count too), everything else is called mixed with its three numbers. A concern or a compliment is named when at least two responses mention it. It covers all feedback that is not archived or deleted, and the period shows the day of the first and of the last response.
 
+The flagged list on Feedback Reports has one row per submission, the newest first. It shows five rows, and "Show all ... submissions" under the list opens the rest, so the analysis below stays within reach (25 Dec 2026). The number beside the title counts all of them.
+
 The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of the incident settings (`localAi` in backend/data/aiops-settings.json, 17 Nov 2026). Off: the page disables them with a note (refreshAnalysisModes in frontend/admin/js/analysis.js, run when Feedback Reports opens), and GET /feedback-insight-summary and GET /feedback-sentiment-analysis answer 409 before any analysis starts or any result is cached. Rule-Based Analysis always works.
 
 Flagged words (backend/features/analysis/flagged.js): a submission is on the flagged list of Feedback Reports, and gets no leaf on the tree, when its pledge or one of its answers holds a word of the list. In a pledge the word "rubbish" does not count (25 Dec 2026): one of the pledges that the kiosk suggests is to pick up rubbish, and before this change everybody who chose it got no leaf. In an answer the word still counts. A test checks every suggested pledge of the default settings.
