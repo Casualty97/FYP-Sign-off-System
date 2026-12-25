@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Owner: Role 3, Jun Kai.
-// Compares ways to say when the disk will be full. It makes up disks whose future is known (17 kinds: steady growth,
+// Compares ways to say when the disk will be full. It makes up disks whose future is known (28 kinds: steady growth,
 // growth that speeds up, clean ups, installs, logs that rotate, days without readings and so on), makes the forecast
 // again on every day of each disk from only what was recorded by then, and compares it with the day the disk was really
 // full. This is how the method of backend/features/hardware/diskTrend.js was chosen; docs/features/disk-forecast.md
@@ -62,7 +62,20 @@ const KINDS = {
     'does not grow': () => ({ grow: () => 0, small: true }),
     'nearly full': (r) => { const g = r.pick([0, 0.02, 0.1, 0.3, 0.6, 1]); return { grow: () => g, small: true }; },
     'growth that stops': (r) => { const g = r.spread(0.4, 3), s = r.whole(8, 35); return { grow: (d) => (d < s ? g : 0) }; },
-    'one busy week': (r) => { const a = r.spread(0.05, 0.5), b = Math.min(5, a * r.between(4, 12)), s = r.whole(6, 40), n = r.whole(4, 8); return { grow: (d) => (d >= s && d < s + n ? b : a) }; }
+    'one busy week': (r) => { const a = r.spread(0.05, 0.5), b = Math.min(5, a * r.between(4, 12)), s = r.whole(6, 40), n = r.whole(4, 8); return { grow: (d) => (d >= s && d < s + n ? b : a) }; },
+    // these never fill, so every warning is a false one
+    'one long copy (5 to 20 h)': (r) => { const a = r.between(0, 0.12), s = r.whole(1, 40), size = r.between(4, 20), parts = 6; return { grow: () => a, events: Array.from({ length: parts }, () => [s, size / parts]), never: true }; },
+    'installs on two evenings': (r) => { const a = r.between(0, 0.12), s = r.whole(1, 40); return { grow: () => a, events: [[s, r.between(3, 12)], [s + 1, r.between(3, 12)]], never: true }; },
+    'two installs, 4 to 25 days apart': (r) => { const a = r.between(0, 0.12), s = r.whole(1, 30); return { grow: () => a, events: [[s, r.between(3, 12)], [s + r.whole(4, 25), r.between(3, 12)]], never: true }; },
+    'set up in the first 4 days': (r) => { const a = r.between(0, 0.12); return { grow: () => a, events: [[1, r.between(3, 12)], [2, r.between(3, 12)], [3, r.between(3, 12)]], never: true }; },
+    'a file that comes and goes': (r) => { const a = r.between(0, 0.12), size = r.between(5, 20), stay = r.whole(1, 3), every = r.whole(8, 16), list = []; for (let d = r.whole(1, every); d < LENGTH; d += every) list.push([d, size], [d + stay, -size]); return { grow: () => a, events: list, never: true }; },
+    'logs deleted every 11 to 15 days': (r) => { const g = r.spread(0.3, 3), every = r.whole(11, 15), list = []; for (let d = r.whole(1, every); d < LENGTH; d += every) list.push([d, -g * every]); return { grow: () => g, events: list, never: true }; },
+    'logs deleted every week': (r) => { const g = r.spread(0.3, 3), list = []; for (let d = r.whole(1, 7); d < LENGTH; d += 7) list.push([d, -g * 7]); return { grow: () => g, events: list, never: true }; },
+    // and these fill, so silence is a miss
+    'weekly logs, then it speeds up': (r) => { const g = r.spread(0.3, 2), b = r.between(1.5, 5), s = r.whole(25, 45), list = []; for (let d = r.whole(1, 7); d < LENGTH; d += 7) list.push([d, -g * 7]); return { grow: (d) => g + (d >= s ? b : 0), events: list }; },
+    'weekly logs, then no clean up': (r) => { const g = r.spread(0.5, 4), stop = r.whole(25, 45), list = []; for (let d = r.whole(1, 7); d < stop; d += 7) list.push([d, -g * 7]); return { grow: () => g, events: list }; },
+    'cleaned by hand 3 times, then not': (r) => { const g = r.spread(1, 4), first = r.whole(8, 20), gap = r.whole(6, 10), list = [0, 1, 2].map((i) => [first + i * gap, -g * gap * r.between(0.7, 1.1)]); return { grow: () => g, events: list }; },
+    'off for two or three weeks': (r) => { const g = r.spread(0.5, 3), a = r.whole(12, 35), n = r.whole(12, 22), off = (d) => d >= a && d < a + n; return { grow: (d) => (off(d) ? 0 : g), off }; }
 };
 const NOISE = [0.04, 0.3, 0.9]; // how much one day's growth moves, in % of the disk (0.9 is what the kiosk PC showed)
 

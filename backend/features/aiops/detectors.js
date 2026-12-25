@@ -498,13 +498,15 @@ function detectDrift({ series, metric, now, sensitivity }) {
     });
 }
 
-// What the disk text says about the growth: the last week against the days before it, and the jump or the clean ups
-// that are no part of it (forecast.diskForecast)
+// What the disk text says about the growth: the last week against the days before it, the jumps that count as growth, and
+// what is no part of it (forecast.diskForecast)
 function diskGrowthText(fit) {
     const day = (iso) => sgtStamp(Date.parse(iso), 0).split(' on ')[1];
     const faster = fit.faster ? ` In the days before it was ${fit.faster.before > 0 ? `${fit.faster.before} GB per day` : 'not growing'}.` : '';
-    const left = fit.leftOut.map((e) => (e.gb > 0 ? `a single jump of ${Math.round(e.gb)} GB on ${day(e.at)}` : `${Math.round(-e.gb)} GB freed on ${day(e.at)}`));
-    return faster + (left.length ? ` Left out of this: ${left.join(', ')}.` : '');
+    const left = fit.leftOut.map((e) => (e.gb > 0 ? `a single jump of ${Math.round(e.gb)} GB on ${day(e.at)}` : `${Math.round(-e.gb)} GB freed on ${day(e.at)}`))
+        .concat(fit.files.map((e) => `${Math.round(e.gb)} GB that came on ${day(e.at)} and went on ${day(e.goneAt)}`));
+    const jumps = fit.jumps.slice(-3).map((e) => `${Math.round(e.gb)} GB on ${day(e.at)}`);
+    return faster + (jumps.length ? ` Big jumps are counted as growth: ${jumps.join(', ')}.` : '') + (left.length ? ` Left out of this: ${left.join(', ')}.` : '');
 }
 
 const diskRange = (fit) => (fit.daysHigh === null ? ` (not before ${daysText(fit.daysLow)})` : fit.daysLow === fit.daysHigh ? '' : ` (rough range ${fit.daysLow} to ${daysText(fit.daysHigh)})`);

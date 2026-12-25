@@ -2,7 +2,8 @@
 // When the disk will be full: the one forecast behind Maintenance (with its window and archive rows), Hardware, the
 // dashboard and the "Disk filling up" detector. All of them ask forecast.diskForecast, which adds the dates to this.
 // 1. One value a day: the middle reading of each 24 hours, counted back from the newest reading.
-// 2. The step from each day to the next. One jump and one or two clean ups are events, so they are left out.
+// 2. The step from each day to the next. One jump, up to three clean ups and big files that came and went are events, so
+//    they are left out. So is a long time without readings.
 // 3. The growth is the average step, once over all days (at most 30) and once over the last 7. The faster one counts.
 // 4. The range comes from how much the daily steps differ from each other.
 // Until 26 Dec 2026 it was one straight line through all hourly points: growth that had just sped up was averaged away,
@@ -10,19 +11,27 @@
 // docs/features/disk-forecast.md. Pure functions, unit-tested in tests/unit/diskTrend.test.js. Statistics only, no AI.
 // <Jun Kai start>
 const DAY_MS = 86400000;
+const HOUR_MS = DAY_MS / 24;
 // A full date needs readings on 6 different days that also span 6 days, on every page that shows one and in the
 // detector. A shorter run is mostly one day's ups and downs (logs written by day and cleared at night)
 const READY_DAYS = 6;
+const MAX_DAYS = 30;
 const WEEK_DAYS = 7;          // a whole week, so quiet weekends are always part of it
 const WEEK_MIN_STEPS = 3;     // a week with fewer steps (the PC was off) says nothing of its own
 // a step is out of line when it is this many usual spreads away from the middle step, and at least 1 % of the disk
 const OUT_OF_LINE = 5;
 const OUT_OF_LINE_SHARE = 0.01;
 // When in doubt the sooner date counts: a second jump already counts as growth, and a clean up only counts as
-// something this disk does by itself (old logs deleted every week) from the third one in the 30 days on
+// something this disk does by itself (old logs deleted every week) from the fourth one in the 30 days on
 const JUMPS_ARE_GROWTH = 2;
-const CLEAN_UPS_ARE_USUAL = 3;
+const CLEAN_UPS_ARE_USUAL = 4;
+const FILE_DAYS = 10;         // a jump that a fall takes back within 10 days, to a quarter, is a big file that came and went
+const FILE_SHARE = 0.25;
+const GAP_DAYS = 4;           // more days than this without a reading, when that is twice the usual wait: the PC was off
 const FASTER = 1.5;           // the pages say "it fills faster now" from this many times the growth before
+const SURE = 2;               // and when the ups and downs of the days explain less than half of the difference
+const NOW_HOURS = 3;          // the newest hours that show whether something is filling the disk at this moment
+const NOW_DAYS = 3;           // and it is only told when the disk would be full so soon: a slower one the days show in time
 // t values for a range that would hold 8 in 10 times if the coming days were like the past ones, by degrees of
 // freedom; 1.282 past 30. How often it really held is in docs/features/disk-forecast.md
 const T80 = [NaN, 3.078, 1.886, 1.638, 1.533, 1.476, 1.44, 1.415, 1.397, 1.383, 1.372, 1.363, 1.356, 1.35, 1.345, 1.341,
@@ -62,28 +71,53 @@ function spreadOf(steps, growth) {
     return Math.sqrt(sum(steps, (s) => (s.gb - growth * s.days) ** 2 / s.days) / (steps.length - 1));
 }
 
-// The steps far out of line. leftOut: the ones that are events and no growth. cleanUps: how many clean ups there were
-// (two big drops on neighbouring days are one). Two big jumps on neighbouring days are one as well, a copy that took
-// hours, but only once a usual day came after them: until then it can be growth that has just sped up
-function events(steps, totalGb) {
+// The steps far out of line. leftOut: the ones that are events and no growth. files: pairs of a jump and the fall that took
+// it back, left out too. gaps: the PC was off, so little growth over many days does not say that the disk fills slower. They
+// are left out as well. jumps: the ones that count as growth. cleanUps: how many clean ups there were (two big drops on
+// neighbouring days are one). Two big jumps on neighbouring days are one as well, a copy that took hours, but only once a
+// usual day came after them or the newest reading shows that it has stopped: until then it can be growth that has just sped up
+function events(steps, totalGb, newest) {
     const perDay = steps.map((s) => s.gb / s.days);
     const usual = middle(perDay);
     const limit = Math.max(OUT_OF_LINE * 1.4826 * middle(perDay.map((x) => Math.abs(x - usual))), OUT_OF_LINE_SHARE * totalGb);
     const over = (s) => (s.gb - usual * s.days) / Math.sqrt(s.days);
-    const jumps = steps.filter((s) => s.gb > 0 && over(s) > limit);
-    const drops = steps.filter((s) => s.gb < 0 && over(s) < -limit); // a slow day on a fast disk is no clean up
+    let jumps = steps.filter((s) => s.gb > 0 && over(s) > limit);
+    let drops = steps.filter((s) => s.gb < -OUT_OF_LINE_SHARE * totalGb && over(s) < -limit); // a slow day on a fast disk is no clean up
+    const files = [];
+    for (const up of jumps) {
+        const down = drops.find((s) => s.to.t > up.to.t && (s.to.t - up.to.t) / DAY_MS <= FILE_DAYS && Math.abs(s.gb + up.gb) <= FILE_SHARE * up.gb && !files.some((f) => f.down === s));
+        if (down) files.push({ up, down });
+    }
+    jumps = jumps.filter((s) => !files.some((f) => f.up === s));
+    drops = drops.filter((s) => !files.some((f) => f.down === s));
     const cleanUps = drops.filter((s) => !drops.includes(steps[steps.indexOf(s) - 1])).length;
     const at = jumps.map((s) => steps.indexOf(s));
-    const isPair = (i) => !at.includes(i - 1) && at.includes(i + 1) && i + 2 < steps.length;
-    const jumpCount = jumps.length - at.filter(isPair).length;
-    const leftOut = [...(jumpCount < JUMPS_ARE_GROWTH ? jumps : []), ...(cleanUps < CLEAN_UPS_ARE_USUAL ? drops : [])];
-    // at least half of the steps always remain: the limit is five times the middle distance from the usual step
-    return { leftOut, cleanUps };
+    const end = steps[steps.length - 1], stopped = newest - end.to.v < FILE_SHARE * end.gb;
+    const isPair = (i) => !at.includes(i - 1) && at.includes(i + 1) && (i + 2 < steps.length || stopped);
+    const growing = jumps.length - at.filter(isPair).length >= JUMPS_ARE_GROWTH;
+    const leftOut = [...(growing ? [] : jumps), ...(cleanUps < CLEAN_UPS_ARE_USUAL ? drops : [])];
+    const wait = Math.max(GAP_DAYS, 2 * middle(steps.map((s) => s.days)));
+    const gaps = steps.filter((s) => s.days > wait && s.gb < usual * s.days && !leftOut.includes(s) && !files.some((f) => f.down === s));
+    // nothing is left out when hardly a step would remain
+    if (steps.length - leftOut.length - 2 * files.length - gaps.length < WEEK_MIN_STEPS) return { leftOut: [], files: [], gaps: [], cleanUps, jumps: [], usual, limit };
+    return { leftOut, files, gaps, cleanUps, jumps: growing ? jumps : [], usual, limit };
 }
 
-// The events as the pages tell them: how many GB more or less than a usual day and the hour of the biggest change,
-// [{ gb, at }], oldest first
-function told(leftOut, points, growth) {
+// what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), days (until full at
+// that pace, only while it goes on and when that is within NOW_DAYS) }. An install of today is in no daily value yet, and a log that runs away fills a disk
+// long before a forecast from whole days can see it
+function latelyOf(list, limit, growth, freeGb) {
+    const last = list[list.length - 1];
+    const since = (hours) => { const p = list.findLast((x) => x.t <= last.t - hours * HOUR_MS); return p && p.t > last.t - (hours + 2) * HOUR_MS ? last.v - p.v : null; };
+    const gb = since(24), gbNow = since(NOW_HOURS);
+    if (gb === null || gb - growth <= limit) return null;
+    const pace = gbNow === null ? 0 : gbNow * 24 / NOW_HOURS, goesOn = pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
+    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: gbNow === null ? null : round(gbNow, 1), days: goesOn ? round(freeGb / pace, 1) : null };
+}
+
+// The events as the pages tell them: how many GB more or less than a usual day (the middle step) and the hour of the
+// biggest change, [{ gb, at }], oldest first
+function told(leftOut, points, usual) {
     const out = [];
     for (const s of leftOut.slice().sort((a, b) => a.to.t - b.to.t)) {
         const sign = Math.sign(s.gb);
@@ -93,7 +127,7 @@ function told(leftOut, points, growth) {
             const change = sign * (near[i].v - near[i - 1].v);
             if (!best || change > best.change) best = { change, t: near[i].t };
         }
-        const before = out[out.length - 1], gb = s.gb - growth * s.days;
+        const before = out[out.length - 1], gb = s.days > GAP_DAYS ? s.gb : s.gb - usual * s.days;
         if (before && before.sign === sign && before.to === s.from) Object.assign(before, { gb: before.gb + gb, to: s.to }); // one event over two days
         else out.push({ gb, sign, t: best ? best.t : s.to.t, to: s.to });
     }
@@ -117,15 +151,17 @@ function rangeOf(freeGb, growth, spread, n, t) {
 // measured over; spanDays: all the readings. faster: the last week against the days before it. ready: enough days for a date
 function diskForecast(points, totalGb) {
     // to 0.1 GB, so a caller with unrounded averages gets the same date
-    const list = (Array.isArray(points) ? points : []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v)).map((p) => ({ t: p.t, v: round(p.v, 1) }));
+    const read = (Array.isArray(points) ? points : []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v)).map((p) => ({ t: p.t, v: round(p.v, 1) }));
+    // whole days only: the hour of exactly 30 days ago would be a day of its own, there for 59 minutes of each hour
+    const list = read.filter((p) => p.t > read[read.length - 1].t - MAX_DAYS * DAY_MS);
     if (list.length < 2 || !(Number(totalGb) > 0)) return null;
     const last = list[list.length - 1];
     const days = dailyValues(list);
     const steps = stepsOf(days);
     if (!steps.length) return null;
     const spanDays = round((last.t - list[0].t) / DAY_MS, 1);
-    const { leftOut, cleanUps } = events(steps, totalGb);
-    const all = steps.filter((s) => !leftOut.includes(s));
+    const { leftOut, files, gaps, cleanUps, jumps, usual, limit } = events(steps, totalGb, last.v);
+    const all = steps.filter((s) => !leftOut.includes(s) && !gaps.includes(s) && !files.some((f) => f.up === s || f.down === s));
     const inWeek = (s) => s.from.back <= WEEK_DAYS;
     const week = all.filter(inWeek);
     const before = all.filter((s) => !inWeek(s));
@@ -138,12 +174,19 @@ function diskForecast(points, totalGb) {
         gbPerDay, daysUntilFull: null, daysLow: null, daysHigh: null, spanDays, rateDays: useWeek ? WEEK_DAYS : Math.max(1, Math.round(spanDays)),
         ready: spanDays >= READY_DAYS && days.length >= READY_DAYS, recordedDays: Math.min(Math.floor(spanDays), days.length),
         totalGb, lastUsedGb: last.v, measuredAt: new Date(last.t).toISOString(),
-        leftOut: told(leftOut, list, growthOf(all)), cleanUps, faster: null
+        leftOut: told(leftOut, list, usual), files: files.map((f) => ({ gb: round(f.up.gb, 1), at: told([f.up], list, 0)[0].at, goneAt: told([f.down], list, 0)[0].at })),
+        jumps: told(jumps, list, usual), cleanUps, faster: null, lately: latelyOf(list, limit, growthOf(all), freeGb)
     };
+    // the value of the newest day already shows a good part of it: then the growth or the one jump tells it, and not this too
+    if (out.lately) out.lately.told = last.v - days[days.length - 1].v < (1 - FILE_SHARE) * out.lately.gb;
     if (useWeek && before.length >= WEEK_MIN_STEPS) {
         const was = round(growthOf(before), 2);
-        if (gbPerDay >= 0.01 && gbPerDay > FASTER * Math.max(0, was)) out.faster = { days: WEEK_DAYS, gbPerDay, before: was };
+        const spread = Math.min(spreadOf(before, growthOf(before)), spreadOf(all, growthOf(all)));
+        const noise = spread * Math.sqrt(1 / sum(week, (s) => s.days) + 1 / sum(before, (s) => s.days));
+        if (gbPerDay >= 0.01 && gbPerDay > FASTER * Math.max(0, was) && gbPerDay - was > SURE * noise) out.faster = { days: WEEK_DAYS, gbPerDay, before: was };
     }
+    // named only when they are separate days: big days one after the other are a disk that fills faster, and that is said already
+    if (out.faster || out.jumps.length < JUMPS_ARE_GROWTH) out.jumps = [];
     if (gbPerDay < 0.01) return out;
     const exact = freeGb / gbPerDay;
     const spread = all.length > 1 ? spreadOf(all, growthOf(all)) : 0;

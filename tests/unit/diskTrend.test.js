@@ -10,7 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { diskForecast, diskReady } = require('../../backend/features/hardware/forecast');
 const trend = require('../../backend/features/hardware/diskTrend');
-const { diskOutlook } = require('../../backend/features/maintenance/predict');
+const { diskOutlook, atNow } = require('../../backend/features/maintenance/predict');
 const { detectDisk } = require('../../backend/features/aiops/detectors');
 
 process.env.TZ = 'Asia/Singapore';
@@ -20,7 +20,12 @@ const END = Date.parse('2026-12-26T02:00:00.000Z');
 // hourly readings of the last days, ending at END: of(d) is the used space d days after the first one
 const disk = (days, of) => Array.from({ length: days * 24 + 1 }, (_, i) => ({ t: END - (days * 24 - i) * HOUR, v: Math.round(of(i / 24) * 10) / 10 }));
 const wobble = (d, gb) => gb * (Math.floor(d) % 2 ? 1 : -1);
-const stepList = (gbs) => gbs.map((gb) => ({ gb, days: 1 }));
+// one step a day from a level of 100 GB on; newest: how far the newest reading is over the last daily value
+function eventsOf(gbs, newest = 0) {
+    let v = 100;
+    const steps = gbs.map((gb, i) => ({ gb, days: 1, from: { t: i * DAY, v }, to: { t: (i + 1) * DAY, v: v += gb } }));
+    return trend.events(steps, 500, v + newest);
+}
 const ago = (iso) => Math.round((END - Date.parse(iso)) / DAY);
 
 test('growth that sped up four days ago is not averaged away: 255 GB left is about two weeks, not 100 days', () => {
@@ -69,12 +74,14 @@ test('files that are there for a few hours of a day change nothing', () => {
     assert.deepEqual([Math.round(fit.gbPerDay), fit.leftOut], [2, []]);
 });
 
-test('logs that are deleted every week belong to the disk: from three clean ups on they count, and no week counts alone', () => {
+test('logs that are deleted every week belong to the disk: from four clean ups on they count, and no week counts alone', () => {
     const weekly = (d) => 300 + 5 * d - 33 * Math.floor(d / 7);
     const fit = diskForecast(disk(30, weekly), 400);
     assert.deepEqual([fit.cleanUps, fit.leftOut, fit.rateDays], [4, [], 30]);
     assert.ok(fit.gbPerDay < 1 && fit.daysUntilFull > 100, JSON.stringify(fit));
-    // two clean ups are no habit yet, so the growth between them counts
+    // three clean ups are no habit yet, so the growth between them counts
+    const by3 = diskForecast(disk(30, (d) => 300 + 25 * d - 150 * [6, 13, 21].filter((day) => d >= day).length), 900);
+    assert.deepEqual([by3.gbPerDay, by3.cleanUps, by3.leftOut.length], [25, 3, 3]);
     const twice = diskForecast(disk(30, (d) => 300 + 25 * d - (d >= 10 ? 200 : 0) - (d >= 20 ? 200 : 0)), 900);
     assert.deepEqual([twice.gbPerDay, twice.daysUntilFull, twice.cleanUps], [25, 10, 2]);
 });
@@ -161,19 +168,21 @@ test('one install is one jump at whatever hour the page is opened, also when it 
     for (const took of [0, 1, 4, 10]) assert.deepEqual([...seen(took, later)], ['2 GB a day, 1 left out'], `an install of ${took} hours`);
     // two big days with nothing after them can be growth that has just sped up, so they count
     const start = [...Array(20).fill(2), 60, 60];
-    assert.deepEqual(trend.events(stepList(start), 500).leftOut, []);
-    assert.equal(trend.events(stepList([...start, 2]), 500).leftOut.length, 2, 'a usual day after them: it is over');
-    assert.deepEqual(trend.events(stepList([...start, 60, 2]), 500).leftOut, [], 'three big days are no install');
-    assert.deepEqual(trend.events(stepList([...start, 2, 2, 60, 2]), 500).leftOut, [], 'a second jump days later is growth');
+    assert.deepEqual(eventsOf(start, 40).leftOut, []);
+    assert.equal(eventsOf(start, 1).leftOut.length, 2, 'the newest reading is no higher: it is over');
+    assert.equal(eventsOf([...start, 2], 40).leftOut.length, 2, 'a usual day after them: it is over');
+    assert.deepEqual(eventsOf([...start, 60, 2]).leftOut, [], 'three big days are no install');
+    const second = eventsOf([...start, 2, 2, 60, 2]);
+    assert.deepEqual([second.leftOut, second.jumps.length], [[], 3], 'a second jump days later is growth, and is named');
 });
 
 test('a week of its own needs three steps, and is not used on a disk that is cleaned again and again', () => {
     // 1 GB a day, no readings for a week, then two days of 6 GB: two steps do not show a new speed
     const gap = disk(30, (d) => 300 + Math.min(d, 28) + 6 * Math.max(0, d - 28)).filter((p) => p.t < END - 9 * DAY || p.t > END - 2.9 * DAY);
     assert.deepEqual([diskForecast(gap, 1000).rateDays, diskForecast(gap, 1000).faster], [30, null]);
-    // 5 GB a day and 45 GB deleted every 9 days, the last time 8 days ago: the week is only the way up
-    const logs = diskForecast(disk(30, (d) => 400 + 5 * d - 45 * [4, 13, 22].filter((day) => d >= day).length), 600);
-    assert.deepEqual([logs.cleanUps, logs.rateDays, logs.leftOut.length, logs.faster], [3, 30, 0, null]);
+    // 5 GB a day and 35 GB deleted every 7 days, the last time 8 days ago: the week is only the way up
+    const logs = diskForecast(disk(30, (d) => 400 + 5 * d - 35 * [1.5, 8, 15, 22].filter((day) => d >= day).length), 600);
+    assert.deepEqual([logs.cleanUps, logs.rateDays, logs.leftOut.length, logs.faster], [4, 30, 0, null]);
     assert.ok(logs.gbPerDay < 1.5, JSON.stringify(logs));
 });
 
@@ -189,7 +198,7 @@ test('the incident names what its number rests on: the range, the speed before a
     const says = (points, totalGb, more) => detectDisk({ points, totalGb, sensitivity: 3, now: END, ...more }).explanation;
     const faster = says(disk(30, (d) => 300 + Math.min(d, 26) + 30 * Math.max(0, d - 26)), 660);
     assert.match(faster, /grew by about 15\.5 GB per day over the last 7 days\. In the days before it was 1 GB per day\./);
-    assert.match(faster, /full in about 14 days \(rough range 10 to 21 days\)/);
+    assert.match(faster, /full in about 14 days \(rough range 9 to 21 days\)/);
     const jump = says(disk(30, (d) => 300 + 6 * d + (d >= 15 ? 80 : 0)), 630);
     assert.match(jump, /Left out of this: a single jump of 80 GB on 11 Dec\./);
     const uneven = says(disk(20, (d) => 300 + d + wobble(d, 5)), 360, { sensitivity: 5 });
@@ -198,18 +207,104 @@ test('the incident names what its number rests on: the range, the speed before a
     assert.match(still, /has not been growing over the last 20 days\. Left out of this: 60 GB freed on 16 Dec\./);
 });
 
-test('an install that is taken off again a day later is told as both, not as one of 0 GB', () => {
+test('a big file that comes and is gone again within ten days is no growth and no clean up, however often', () => {
     const points = Array.from({ length: 480 }, (_, h) => ({ t: END + h * HOUR, v: 100 + h / 12 + (h >= 250 && h < 274 ? 60 : 0) }));
     const out = trend.diskForecast(points, 500);
-    assert.equal(out.gbPerDay, 2);
-    assert.deepEqual(out.leftOut.map((e) => Math.round(e.gb / 10) * 10), [60, -60]);
+    assert.deepEqual([out.gbPerDay, out.leftOut, out.cleanUps], [2, [], 0]);
+    assert.deepEqual(out.files.map((f) => [Math.round(f.gb / 10) * 10, ago(f.goneAt) - ago(f.at)]), [[60, -1]]);
+    const stays = (days, back) => diskForecast(disk(30, (d) => 300 + 2 * d + [5, 17].reduce((s, at) => s + (d >= at ? 60 : 0) - (d >= at + days ? back : 0), 0)), 900);
+    assert.deepEqual([stays(3, 60).gbPerDay, stays(3, 60).files.length, stays(3, 60).jumps], [2, 2, []]);
+    // gone after eleven days, or only half of it: two jumps, and they count
+    for (const fit of [stays(11, 60), stays(3, 30)]) assert.deepEqual([fit.files, fit.jumps.length, fit.gbPerDay > 4], [[], 2, true], JSON.stringify(fit));
+});
+
+test('the reading of exactly 30 days ago is no day of its own, or the answer changes for an hour of every hour', () => {
+    const fit = diskForecast(disk(30, (d) => (d === 0 ? 220 : 300 + 2 * d)), 900);
+    assert.deepEqual([fit.gbPerDay, fit.leftOut, fit.spanDays], [2, [], 30]);
+    // with one install in the days a second one from that single reading would have made both of them growth
+    const jump = diskForecast(disk(30, (d) => (d === 0 ? 220 : 300 + (d >= 15 ? 80 : 0))), 500);
+    assert.deepEqual([jump.daysUntilFull, jump.leftOut.length], [null, 1]);
+});
+
+test('two weeks without readings do not make a disk fill slower, and nothing is told as freed that nobody freed', () => {
+    // 10 GB a day, the PC off for 14 days, and 8 GB of temporary files gone at the first start
+    const off = (total, freed) => diskForecast(disk(44, (d) => 300 + 10 * (d < 26 ? d : d < 40 ? 26 : d - 14) - (d >= 40 ? freed : 0)).filter((p) => p.t < END - 18 * DAY || p.t > END - 4 * DAY), total);
+    const fit = off(1000, 8);
+    assert.deepEqual([Math.round(fit.gbPerDay), fit.leftOut, fit.cleanUps], [10, [], 0], JSON.stringify(fit));
+    // a real clean up of 120 GB in these days is one: 10 GB came and 120 GB went between the two readings
+    assert.deepEqual(off(1000, 120).leftOut.map((e) => Math.round(e.gb / 10) * 10), [-110]);
+    // a PC that is only on once a week is not off: its steps are all it has
+    const weekly = diskForecast(disk(29, (d) => 300 + 10 * d).filter((p) => Math.floor((END - p.t) / DAY) % 7 === 0), 1000);
+    assert.equal(Math.round(weekly.gbPerDay), 10);
+    // and a fast disk with one day without growth had no clean up
+    const pause = diskForecast(disk(20, (d) => 300 + 20 * (d < 10 ? d : Math.max(10, d - 1)) - (d >= 10.5 ? 2 : 0)), 1000);
+    assert.deepEqual([pause.leftOut, pause.cleanUps], [[], 0]);
+});
+
+test('events are only left out while enough usual days remain', () => {
+    const out = eventsOf([1, 1, 1, 60, -60, 1]);
+    assert.deepEqual([out.files.length, eventsOf([1, 1, 60, -60, 1]).files.length], [1, 1]);
+    assert.deepEqual(eventsOf([1, 60, -60, 1]).files, [], 'two steps would be all that is left');
+});
+
+test('what is filling the disk now is known from the hours, long before a day of it is over', () => {
+    // 1 GB a day, and for 5 hours 20 GB an hour
+    const run = (d) => 300 + d + 20 * Math.max(0, d * 24 - 715);
+    const fit = diskForecast(disk(30, run), 700);
+    assert.deepEqual([fit.lately.hours, Math.round(fit.lately.gbNow), Math.round(fit.lately.gb), fit.lately.days, fit.lately.told], [3, 60, 101, 0.6, false]);
+    // it stopped: a day later it is only what came, and after two days it is the one jump
+    const later = (hours) => diskForecast(disk(30 + hours / 24, (d) => run(Math.min(d, 30)) + Math.max(0, d - 30)), 700);
+    assert.deepEqual([later(4).lately.days, Math.round(later(4).lately.gb), later(4).lately.told], [null, 101, false]);
+    assert.deepEqual([later(12).lately.told, later(12).leftOut.length], [true, 1], 'as soon as the day value shows it, it is told as the one jump');
+    assert.deepEqual([later(48).lately, later(48).leftOut.length], [null, 1]);
+    // the same pace on a bigger disk leaves more than 3 days, and the days show it before that
+    assert.equal(diskForecast(disk(30, run), 2300).lately.days, null);
+    // the usual growth, and a disk without readings from a day before, say nothing
+    assert.equal(diskForecast(disk(30, (d) => 300 + 5 * d), 700).lately, null);
+    const alone = disk(30, run).filter((p) => p.t < END - 3 * DAY || p.t > END - 6 * HOUR);
+    assert.equal(diskForecast(alone, 700).lately, null);
+});
+
+test('the pages say that something is filling the disk, that a full disk is full, and which jumps count', () => {
+    const run = disk(30, (d) => 300 + d + 20 * Math.max(0, d * 24 - 715));
+    assert.match(card.mtlDisk(diskOutlook(run, 700)), /data-s="warn"/);
+    assert.match(cardSays(run, 700), /The disk is filling up right now\. 60\.\d GB came in the last 3 hours and 101 GB in the last 24\. At this pace the disk is full in about 14 hours ?\. A big copy or an install stops by itself\. If nobody is doing one, find out what writes to this disk\./);
+    assert.ok(!/went up by only|not counted/.test(cardSays(run, 700)), 'one answer, not two');
+    // four hours after the newest reading nobody knows whether it goes on
+    const at = (hours) => atNow(diskOutlook(run, 700), END + hours * HOUR).lately.days;
+    assert.deepEqual([at(3), at(4)], [0.6, null]);
+    // an install that is done, before any day of it is over
+    const done = cardSays(disk(30, (d) => 300 + (d * 24 > 712 ? 80 : 0)), 700);
+    assert.match(done, /The disk is not growing\. Used space stayed the same over the last 30 days\. About 80 GB came in the newest 24 hours of readings\. That is not counted yet\./);
+    assert.match(pageSays(disk(30, (d) => 300 + (d * 24 > 712 ? 80 : 0)), 700), /Not counted: 80 GB of the last 24 hours\./);
+    assert.match(cardSays(disk(30, () => 471), 475), /The disk is 99 % full\. It is not growing\. Used space stayed the same/);
+    assert.match(card.mtlDisk(diskOutlook(disk(30, () => 471), 475)), /data-s="warn"/);
+    assert.match(card.mtlDisk(diskOutlook(disk(30, () => 400), 475)), /data-s="ok"/);
+    const two = disk(30, (d) => 300 + (d >= 10.2 ? 60 : 0) + (d >= 20.2 ? 60 : 0));
+    assert.match(cardSays(two, 500), /Big jumps are counted as growth here: 60 GB on Sun 6 Dec, 60 GB on Wed 16 Dec\. If these were installs that are done, the disk fills more slowly than this\./);
+    assert.match(pageSays(two, 500), /Counted as growth: big jumps of 60 GB on 6 Dec, 60 GB on 16 Dec\./);
+    assert.match(detectDisk({ points: two, totalGb: 470, sensitivity: 3, now: END }).explanation, /Big jumps are counted as growth: 60 GB on 6 Dec, 60 GB on 16 Dec\./);
+    const file = disk(30, (d) => 300 + 5 * d + (d >= 10.2 && d < 13.2 ? 90 : 0));
+    assert.match(cardSays(file, 500), /About \d+ GB came on Sun 6 Dec and were gone again on Wed 9 Dec\. That is not counted\./);
+    assert.match(pageSays(file, 500), /Not counted: \d+ GB that came on 6 Dec and went on 9 Dec\./);
+});
+
+test('faster is not said for the ups and downs of the days', () => {
+    // up to 9 GB more or less from day to day around the same growth
+    const uneven = [3, -6, 9, 0, -8, 7, 2, -5, 8, -9, 4, 1, -7, 6, -3, 5, -2, 9, -8, 0, 4, -6, 3, 7, 2, 5, 6, -1, 7, 4];
+    const level = uneven.map((x, i) => 300 + 2 * (i + 1) + uneven.slice(0, i + 1).reduce((s, y) => s + y, 0));
+    const fit = diskForecast(disk(30, (d) => level[Math.min(29, Math.floor(d))]), 900);
+    assert.equal(fit.rateDays, 7);
+    assert.equal(fit.faster, null, JSON.stringify(fit));
 });
 
 test('the pages say that the disk fills faster, with both rates', () => {
     const points = disk(30, (d) => 300 + Math.min(d, 26) + 30 * Math.max(0, d - 26));
-    assert.match(cardSays(points, 660), /The disk may be full in about 14 days\. Between 10 and 21 days , Tue 5 to Sat 16 Jan\. Show details It fills faster now: 15\.5 GB a day in the last 7 days, 1\.0 GB a day before that\./);
+    assert.match(cardSays(points, 660), /The disk may be full in about 14 days\. Between 9 and 21 days , Mon 4 to Sat 16 Jan\. Show details It fills faster now: 15\.5 GB a day in the last 7 days, 1\.0 GB a day before that\./);
+    assert.ok(!/not counted yet/.test(cardSays(points, 660)), 'the new speed is counted');
     assert.match(cardSays(points, 660), /Daily growth 15\.5 GB \(last 7 days\) Readings used the last 30 days/);
     assert.match(pageSays(points, 660), /Growth 15\.5 GB per day over the last 7 days, 1 GB before that/);
+    assert.ok(!/[Bb]ig jumps/.test(cardSays(points, 660) + pageSays(points, 660)), 'big days one after the other are no jumps');
     const even = disk(30, (d) => 300 + 5 * d);
     assert.ok(!/faster now/.test(cardSays(even, 500)) && !/before that/.test(pageSays(even, 500)));
     assert.match(cardSays(disk(30, (d) => 300 + 30 * Math.max(0, d - 26)), 600), /15\.0 GB a day in the last 7 days, no growth before that\./);

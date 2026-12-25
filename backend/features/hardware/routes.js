@@ -119,7 +119,7 @@ async function stepForecast(current) {
 
 // the disk full date only once there are readings on DISK_READY_DAYS days; until then diskWait says how far along they
 // are. The dates are counted from the newest reading (diskNow counts the days from now to them)
-const DISK_METHOD = 'Disk: the average step from one day to the next, over the last 30 days and over the last 7, whichever is faster; a single jump and up to two clean ups are left out.';
+const DISK_METHOD = 'Disk: the average step from one day to the next, over the last 30 days and over the last 7, whichever is faster; a single jump, up to three clean ups and big files that came and went are left out.';
 function diskPart(points, totalGb) {
     const fit = forecast.diskForecast(points, totalGb);
     return {

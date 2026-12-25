@@ -49,7 +49,8 @@ function slopeRange(points) {
 // state: learning (readings on fewer than 6 days), steady (not growing), filling (the range reaches into the next 14
 // days), far (the whole range is after them).
 // spanDays: all the readings; rateDays: the days the growth was measured over (7 when the last week grew faster);
-// netGb: the change over all the readings without the events in leftOut (one jump, up to two clean ups)
+// netGb: the change over all the readings without the events in leftOut (one jump, up to three clean ups), without the files
+// that came and went, and without what only came today (lately)
 function diskOutlook(points, totalGb) {
     const list = cleanOf(points);
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
@@ -59,8 +60,8 @@ function diskOutlook(points, totalGb) {
     if (!forecast.diskReady(fit)) return { ...base, state: 'learning', recorded: fit ? fit.recordedDays : 0 };
     const out = {
         ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(Math.max(0, total - fit.lastUsedGb)),
-        netGb: round1(fit.lastUsedGb - list[0].v - fit.leftOut.reduce((s, e) => s + e.gb, 0)), rateDays: fit.rateDays, faster: fit.faster,
-        leftOut: fit.leftOut, cleanUps: fit.cleanUps, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
+        netGb: round1(fit.lastUsedGb - list[0].v - fit.leftOut.reduce((s, e) => s + e.gb, 0) - (fit.lately && !fit.lately.told ? fit.lately.gb : 0)), rateDays: fit.rateDays, faster: fit.faster,
+        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, cleanUps: fit.cleanUps, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
         fullAt: fit.fullAt, earliestAt: fit.earliestAt, latestAt: fit.latestAt
     };
     return { ...out, state: fit.daysUntilFull === null ? 'steady' : growing(out) };
@@ -73,6 +74,8 @@ const growing = ({ days, daysLow }) => ((daysLow === null ? days : daysLow) <= A
 function atNow(value, now, refreshFailed = false) {
     if (!value) return value;
     const out = { ...value, ...forecast.ageOf(value, now), refreshFailed };
+    // what filled the disk hours ago says nothing about this moment
+    if (value.lately && value.lately.days !== null && now - Date.parse(value.measuredAt) > value.lately.hours * 3600000) out.lately = { ...value.lately, days: null };
     if (!value.fullAt) return out;
     const left = (date) => forecast.daysUntil(date, value.measuredAt, now);
     Object.assign(out, { days: left(value.fullAt), daysLow: left(value.earliestAt), daysHigh: left(value.latestAt) });
