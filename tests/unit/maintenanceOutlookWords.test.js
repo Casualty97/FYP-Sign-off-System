@@ -13,8 +13,8 @@ const vm = require('node:vm');
 
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTimeline.js'), 'utf8');
 // the page loads incidents.js before this file, and the timeline reads its INCIDENTS_LIST_LIMIT
-const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500 };
-const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService, mtlPred, mtlSignoff });`, box, { filename: 'maintenanceTimeline.js' });
+const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, sessionStorage: { getItem: () => box.role }, role: 'system_admin' };
+const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService, mtlDisk, mtlOutlook, mtlSignoff, mtlRoomState, mtlWin, mtlOpenRows });`, box, { filename: 'maintenanceTimeline.js' });
 const text = (row) => `${row.name} ${row.value} ${row.more}`;
 
 test('sign offs at this hour: counts recorded sign offs and never says what a stop would cost', () => {
@@ -78,22 +78,73 @@ test('answer times: a range is only a forecast when its middle guessed closer th
 });
 
 test('disk and sign off time ranges are a rough spread, never "most likely"', () => {
-    const now = Date.UTC(2026, 11, 16, 4);
     const dates = { fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z' };
-    const base = { ...dates, spanDays: 8, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };
-    const filling = words.mtlPred({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: 13 }, now);
-    assert.match(filling, /With the day to day ups and downs seen so far: between <b>8 and 13 days<\/b>/);
-    assert.match(filling, /It is not a probability, and it has not been checked against what the disk did later\./);
-    const open = words.mtlPred({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: null }, now);
-    assert.match(open, /not before <b>8 days<\/b>/);
+    const base = { ...dates, spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };
+    const filling = words.mtlDisk({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: 13 });
+    assert.match(filling, /Between <b>8 and 13 days<\/b>/);
+    assert.match(filling, /This estimate has not been checked against what the disk did later\./);
+    assert.match(filling, /The range is a rough spread, .* It is not a probability\./);
+    const open = words.mtlDisk({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: null });
+    assert.match(open, /Not before <b>8 days<\/b>, .* too uneven to give a latest day\./);
     assert.match(open, /not a probability/);
-    const far = words.mtlPred({ ...base, state: 'far', days: 40, daysLow: 30, daysHigh: 60 }, now);
-    assert.match(far, /Full in about <b>40 days<\/b>, with the day to day ups and downs seen so far between 30 and 60 days\./);
+    const far = words.mtlDisk({ ...base, state: 'far', days: 40, daysLow: 30, daysHigh: 60 });
+    assert.match(far, /Not expected to fill within 14 days\..*About <b>40 days<\/b> left \(30 to 60\)\./);
     assert.match(far, /not a probability/);
-    const exact = words.mtlPred({ ...base, state: 'far', days: 40, daysLow: 40, daysHigh: 40 }, now);
-    assert.ok(!/not a probability/.test(exact), 'no range, so no note about one');
+    const exact = words.mtlDisk({ ...base, state: 'far', days: 40, daysLow: 40, daysHigh: 40 });
+    assert.match(exact, /About <b>40 days<\/b> left\./);
+    assert.ok(!/Rough range/.test(exact), 'no range, so none is named');
     const rising = words.mtlSignoff({ state: 'rising', n: 40, msPerDay: 30, lowPerDay: 10, highPerDay: 50, aheadDays: 14, inAhead: 900, tried: 5, lineMiss: 20, flatMiss: 40 });
     assert.match(rising.more, /10 ms to 50 ms a day \(a rough spread, not a probability\)/);
     for (const html of [filling, open, far, exact, rising.more]) assert.ok(!/most likely/i.test(html), html);
+});
+
+const FILLING = { state: 'filling', days: 10, daysLow: 8, daysHigh: 13, fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z', spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, aheadDays: 14 };
+
+test('a disk that fills up soon names the step that helps, and no archive when it would free nothing', () => {
+    const next = (role, data) => { box.role = role; words.mtlRoomState.data = data; const html = words.mtlDisk(FILLING); box.role = 'system_admin'; words.mtlRoomState.data = null; return html; };
+    const button = /data-act="outlook-archive">Review archive options<\/button>/, it = /An archive now would free nothing\. Ask IT to free space on the server PC\./;
+    for (const data of [null, { state: 'busy' }, { state: 'unknown' }, { state: 'ready', freedBytes: 5e8 }, { state: 'ready', freedBytes: null }]) assert.match(next('system_admin', data), button, JSON.stringify(data));
+    for (const data of [{ state: 'none' }, { state: 'off' }, { state: 'ready', freedBytes: 0 }, { state: 'ready', freedBytes: -2e6 }]) {
+        assert.match(next('system_admin', data), it, JSON.stringify(data));
+        assert.ok(!button.test(next('system_admin', data)));
+    }
+    const admin = next('admin', null);
+    assert.match(admin, /Tell a System Admin, so that space can be freed in time\./);
+    assert.ok(!button.test(admin), 'the Archive page is for System Admins');
+    for (const state of ['far', 'steady', 'learning']) assert.ok(!/outlook-archive|Tell a System Admin|data-s="warn"/.test(words.mtlDisk({ ...FILLING, state, days: 40, daysLow: 30, daysHigh: 60 })), state);
+});
+
+test('the disk card shows its figure and bar only when both are known, and its details only after a click', () => {
+    const html = words.mtlDisk(FILLING);
+    assert.match(html, /<b>40\.0 GB<\/b> free on the disk<\/p><div class="mt-fc-bar" role="img" aria-label="83 % of the disk is used"><i style="width:83%">/);
+    assert.match(html, /aria-expanded="false" aria-controls="mt-out-disk">Show details<\/button>.*id="mt-out-disk" hidden>/);
+    words.mtlOpenRows.add('disk');
+    assert.match(words.mtlDisk(FILLING), /aria-expanded="true" aria-controls="mt-out-disk">Hide details<\/button>.*id="mt-out-disk">/);
+    words.mtlOpenRows.delete('disk');
+    for (const less of [{ state: 'learning', readyDays: 6, recorded: 2 }, { ...FILLING, totalGb: null }, { ...FILLING, state: 'gone' }, null]) assert.ok(!/mt-fc-big|mt-fc-bar/.test(words.mtlDisk(less)), JSON.stringify(less));
+    assert.match(words.mtlDisk({ ...FILLING, state: 'gone' }), /The disk forecast is not available\./, 'a state the page does not know is no forecast');
+});
+
+test('forecasts that are still collecting data share one row, and one that needs attention stands in view', () => {
+    const wait = { signoff: { state: 'learning', need: 30, needDays: 5, spanDays: 30, n: 3, days: 1 }, visitors: { state: 'learning', needDays: 5, need: 30, days: 2, n: 7, spanDays: 8 }, service: { state: 'learning', checks: {} } };
+    const steady = { state: 'steady', n: 40, median: 812, low: 700, high: 900 };
+    const rising = { state: 'rising', n: 40, msPerDay: 30, lowPerDay: 10, highPerDay: 50, aheadDays: 14, inAhead: 900, tried: 5, lineMiss: 20, flatMiss: 40 };
+    // the rows in view: [name, value]. The ones behind the shared row are inside its own part
+    const view = (outlook, soon = false) => words.mtlOutlook(outlook, soon).split('<div class="mt-out-row"').slice(1).map((r) => [/<strong>(.*?)<\/strong>/.exec(r)[1], /mt-out-val[^>]*>(.*?)<\/span>/.exec(r)[1], /data-k="(.*?)"/.exec(r)[1]]);
+    const upTo = (rows) => { const at = rows.findIndex((r) => r[2] === 'rest'); return [rows.slice(0, at + 1).map((r) => r.slice(0, 2)), rows.slice(at + 1).map((r) => r[2])]; };
+    box.role = 'admin';
+    // the maintenance window is not read yet, so it is a forecast that does not collect data
+    assert.deepEqual(upTo(view(wait)), [[['4 more forecasts', '3 still collecting data']], ['signoff', 'visitors', 'service', 'window']]);
+    assert.deepEqual(upTo(view({ ...wait, signoff: steady })), [[['Sign off time is steady', 'about 0.8 seconds'], ['3 more forecasts', '2 still collecting data']], ['visitors', 'service', 'window']]);
+    assert.deepEqual(upTo(view({ ...wait, signoff: rising }))[0][0], ['Sign off gets slower', 'by 30 ms a day']);
+    assert.match(words.mtlOutlook({ ...wait, signoff: rising }), /mt-out-val is-warn">by 30 ms a day/);
+    words.mtlWin.data = { hours: words.mtlWin.hours, windows: [], checks: { openState: 'checked' } };
+    assert.deepEqual(upTo(view(wait))[0], [['4 forecasts are still collecting data', '']]);
+    words.mtlWin.data = null;
+    // no outlook at all: no made-up row of it, and the one that is left is told by the shared row
+    assert.deepEqual(upTo(view(null)), [[['1 more forecast', '']], ['window']]);
+    box.role = 'system_admin';
+    assert.deepEqual(upTo(view(wait, true))[0], [['Archive and disk space', 'checking'], ['4 more forecasts', '3 still collecting data']], 'what an archive frees stands in view while the disk fills up');
+    assert.deepEqual(upTo(view(wait, false))[1].includes('room'), true);
 });
 // <Jun Kai end>

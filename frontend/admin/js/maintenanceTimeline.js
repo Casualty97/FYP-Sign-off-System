@@ -450,7 +450,7 @@ function mtlDisk(disk) {
     const part = (say, sub, { tone = 'ok', facts = null, act = '' } = {}) => {
         const share = free !== null && used !== null && total ? Math.round((used / total) * 100) : null;
         return `<div class="mt-fc-disk" data-k="disk" data-s="${tone}">` +
-            (share === null ? '' : `<p class="mt-fc-big"><b>${mtlGb(free)}</b> free on the disk${old ? ' then' : ''}</p><div class="mt-fc-bar" role="img" aria-label="${share} % of the disk is used"><i style="width:${share}%"></i></div>`) +
+            (share === null ? '' : `<p class="mt-fc-big"><b>${mtlGb(free)}</b> ${old ? 'was free on ' + mtlDay(Date.parse(d.measuredAt)) : 'free on the disk'}</p><div class="mt-fc-bar" role="img" aria-label="${share} % of the disk is used"><i style="width:${share}%"></i></div>`) +
             `<p class="mt-fc-say">${say}</p>` + (old ? `<p class="mt-fc-old">${mtlOldDisk(d.measuredAt, d.refreshFailed)}</p>` : '') +
             (sub || facts ? `<p class="mt-fc-sub">${sub ? `<span>${sub}</span>` : ''}${facts ? mtlMore('disk', 'Show details', 'Hide details') : ''}</p>` : '') + act +
             (facts ? mtlPart('disk', '<dl class="mt-fc-facts">' + facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('') + '</dl>' +
@@ -472,15 +472,17 @@ function mtlDisk(disk) {
     const range = low === null ? '' : high === null || high > 3650 ? 'not before ' + mtlDays(low) : low === high ? '' : low + ' to ' + mtlDays(high);
     const facts = [['Used', `${mtlGb(used || 0)} of ${mtlGb(total || 0)}`], ['Daily growth', mtlGb(num('gbPerDay') || 0)], ['Readings used', old ? `${span} up to ${mtlDay(Date.parse(d.measuredAt))}` : 'the last ' + span],
         ['Time left', days < 1 ? 'less than a day' : 'about ' + left], ...(range ? [['Rough range', range]] : [])];
-    const archive = mtlIsSysAdmin() ? '<p class="mt-fc-act"><button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button></p>' : '';
-    const warn = { tone: 'warn', facts, act: archive };
+    // what helps: the archive, unless it is known that it would free nothing now
+    const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : mtlRoomFrees() === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
+        : '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
+    const warn = { tone: 'warn', facts, act: `<p class="mt-fc-act">${next}</p>` };
     const was = `It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>`;
     if (old && d.passed) return part('The estimated full date has passed.', was + '.', warn);
     // an old estimate whose date is over while its range is not: nobody knows yet, so no "within a day"
     if (old && d.due) return part('The disk may be full by now.', was + (Number.isFinite(to) ? ', at the latest ' + mtlDay(to) : '') + '.', warn);
     if (d.state === 'filling') {
         const sub = low === null ? '' : high === null || high > 3650 ? `Not before <b>${mtlDays(low)}</b>, ${mtlDay(from)}. The growth is too uneven to give a latest day.`
-            : low === high ? `In <b>${mtlDays(low)}</b>, ${mtlDay(from)}.` : `Between <b>${low} and ${mtlDays(high)}</b>, ${mtlRange(from, to)}.`;
+            : low === high ? `Around <b>${mtlDay(from)}</b>.` : `Between <b>${low} and ${mtlDays(high)}</b>, ${mtlRange(from, to)}.`;
         return part(days < 1 ? 'The disk may be full within a day.' : `The disk may be full in about ${left}.`, sub, warn);
     }
     return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { facts });
@@ -758,6 +760,12 @@ function mtlBytes(n) {
 }
 
 const mtlKeep = (k) => (k ? miEsc(mtlCount(Number(k.amount), String(k.unit).replace(/s$/, ''), String(k.unit))) : null);
+
+// true: an archive now frees disk space. false: it frees nothing. null: not known (not read yet, a run is going on)
+function mtlRoomFrees() {
+    const r = mtlRoomState.data, net = r ? mtlNum(r.freedBytes) : null;
+    return !r ? null : ['off', 'none'].includes(r.state) ? false : r.state === 'ready' && net !== null ? net > 0 : null;
+}
 
 function mtlRoom() {
     const s = mtlRoomState;

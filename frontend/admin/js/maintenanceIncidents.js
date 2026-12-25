@@ -331,7 +331,10 @@ function miClosed(inc) {
     }
     if (reason === 'test') return ['itself', 'Closed by itself' + after, 'A test incident closes by itself after 10 minutes.'];
     if (reason !== 'quiet') return ['person', 'Closed' + after, ran + 'The incident closed ' + at + '. Why it closed is not recorded.'];
-    if (miFixEnded(inc)) return [miRun(inc).automatic ? 'itself' : 'person', 'Closed after ' + (miRun(inc).automatic ? 'an automatic fix' : 'a fix') + (!dur ? '' : back ? ',' + after : ', open for ' + dur), ran + miQuietWords(inc)];
+    if (miFixEnded(inc)) {
+        const run = miRun(inc);
+        return [run.automatic ? 'itself' : 'person', 'Closed' + after + (after ? ', with ' : ' with ') + (run.automatic ? 'an automatic fix' : run.by ? 'an approved fix' : 'a fix'), ran + miQuietWords(inc)];
+    }
     const cannot = ' The app cannot say what ended the fault.';
     if (!found) return ['itself', 'Closed by itself' + after, miQuietWords(inc) + ' ' + miRunWords(inc) + cannot];
     // a fix was started here and it is not known that it ended the fault, so this ending never gets the green look
@@ -1141,8 +1144,9 @@ function mtPaintWeek() {
 // ---- "Recent activity" ----
 
 // One row per incident: what happened, and under it when and how it ended, or since when it is open. The newest check of
-// the visitor path is a row too. kind picks the picture: bad (still open), look, ok, fix (an automatic fix ended it), person
-const MI_FEED_ICON = { bad: 'alert', look: 'alert', ok: 'check', fix: 'refresh', person: 'check' };
+// the visitor path is a row too, as long as no row of an open incident says more. The open ones come first. kind picks the
+// picture: bad (still open), look, ok, fix (an automatic fix ended it), person, test (a test incident that is open)
+const MI_FEED_ICON = { bad: 'alert', look: 'alert', ok: 'check', fix: 'refresh', person: 'check', test: 'info' };
 
 // "Tue 6:32 am, closed by itself after 13 min", "Open since 9:55 am. Start the kiosk server waits for approval"
 function miFeedWhen(r) {
@@ -1164,21 +1168,23 @@ function miFeedRows() {
         const restart = miIsRestart(inc) && inc.verdict !== 'false-alarm', gap = restart ? miRestartGap(inc) : '';
         const after = restart ? (gap ? 'Gone for ' + gap + '.' : '') : tail;
         rows.push({
-            ms, at, done, id: inc.id, kind: !done ? 'bad' : end[0] !== 'itself' ? 'person' : miFixEnded(inc) ? 'fix' : 'ok',
+            ms, at, done, id: inc.id, kind: !done ? (inc.test ? 'test' : 'bad') : end[0] !== 'itself' ? 'person' : miFixEnded(inc) ? 'fix' : 'ok',
             title: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))), how: after
         });
     }
     const o = mt.failed ? null : mt.overview, run = o && o.lastRun;
     const steps = run && Array.isArray(run.steps) ? run.steps : [], runMs = run ? miMs(run.at) : null;
-    if (runMs !== null && steps.length) {
-        const bad = steps.find((x) => x.state === 'down') || steps.find((x) => x.state === 'warn');
-        const fault = bad && Array.isArray(o.faults) ? o.faults.find((f) => f.step === bad.key) : null;
+    const bad = steps.find((x) => x.state === 'down') || steps.find((x) => x.state === 'warn');
+    const fault = bad && Array.isArray(o.faults) ? o.faults.find((f) => f.step === bad.key) : null;
+    const told = bad ? !!fault && rows.some((r) => String(r.id) === String(fault.incidentId)) : rows.some((r) => r.kind === 'bad');
+    if (runMs !== null && steps.length && !told) {
         const ok = steps.filter((x) => x.state === 'ok').length;
         const title = bad ? (bad.state === 'down' ? 'Check failed: ' : 'Needs a look: ') + (maintenanceVerdict.NAME[bad.key] || 'a step') : ok === steps.length ? 'All ' + ok + ' checks passed' : ok + ' of ' + steps.length + ' checks passed';
         const how = bad ? '' : mtVerdict().base === 'meant' ? maintenanceVerdict.closedText(o) : ok === steps.length ? '' : 'The rest could not be checked.';
         rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', title, how });
     }
-    return rows.sort((a, b) => b.ms - a.ms).slice(0, 9);
+    const first = (r) => (r.kind === 'bad' ? 1 : 0);
+    return rows.sort((a, b) => first(b) - first(a) || b.ms - a.ms).slice(0, 9);
 }
 
 function mtPaintFeed() {

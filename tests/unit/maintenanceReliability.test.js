@@ -95,7 +95,8 @@ test('the totals add down time over watched time and count hours only for days w
     assert.deepEqual([t.days, t.known, t.notKept, t.unwatched], [7, 6, 1, 1]);
     assert.equal(t.watched, 4 * 86400 + 43200);
     assert.equal(Math.round(t.uptime * 1000) / 1000, Math.round(((t.watched - 1200) / t.watched) * 100000) / 1000);
-    assert.equal(card.line(t), 'Watched 108 h of 144 h · down 20 min (99.7% up) · 0 faults');
+    assert.equal(card.line(t), 'Up 99.7% of the time watched in the past 7 days (108 h of 144 h). No faults.');
+    assert.ok(card.notes(t).includes('Down for 20 min in all.'));
     const notes = card.notes(t);
     assert.ok(notes.some((s) => s.startsWith('1 day had no watched time kept')));
     assert.ok(notes.some((s) => s.startsWith('1 day had no health check saved')));
@@ -123,8 +124,9 @@ test('the line says how many faults have a recover time and the notes say the sa
         11: { faults_opened: 1, detect_n: 1, detect_sum_seconds: 40, recover_n: 1, recover_sum_seconds: 900, recover_max_seconds: 900 },
         14: { faults_opened: 2, recover_n: 1, recover_sum_seconds: 842, recover_max_seconds: 842 }
     }));
-    assert.equal(card.line(t), 'Watched 168 h of 168 h · no down time seen · 3 faults, 15 min to recover on average (2 of 3 measured)');
+    assert.equal(card.line(t), 'No down time seen in the time watched in the past 7 days (168 h of 168 h). 3 faults.');
     const notes = card.notes(t);
+    assert.ok(notes.includes('It took 15 min on average to recover from a fault.'));
     assert.ok(notes.includes('Time to recover is known for 2 of 3 faults: a fault that is still open, or that was written after it was over, has none.'));
     assert.ok(notes.some((s) => s.startsWith('Time to detect is known for 1 of 3 faults (40 s on average)')));
 });

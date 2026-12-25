@@ -30,7 +30,7 @@ const readings = (end = LAST, perDay = 3) => Array.from({ length: 193 }, (_, i) 
 
 const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } };
 const words = vm.runInNewContext(fs.readFileSync(root('frontend/admin/js/maintenanceTimeline.js'), 'utf8') +
-    '\n;({ mtlPred, mtlVisitors, mtlWindow, mtlRoom, mtlWin, mtlRoomState });', box, { filename: 'maintenanceTimeline.js' });
+    '\n;({ mtlDisk, mtlVisitors, mtlWindow, mtlRoom, mtlWin, mtlRoomState });', box, { filename: 'maintenanceTimeline.js' });
 const plain = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 // a predictor whose clock and database the test moves
@@ -41,7 +41,7 @@ function disk({ points = readings(), totalGb = TOTAL } = {}) {
         load: () => { f.reads++; return f.hang ? new Promise(() => {}) : f.down ? Promise.reject(new Error('down')) : Promise.resolve({ points: f.points, totalGb }); }
     });
     f.at = (ms) => { f.now = LAST + ms; return current(); };
-    f.card = (d) => plain(words.mtlPred(d, f.now));
+    f.card = (d) => plain(words.mtlDisk(d));
     return f;
 }
 const windowFor = (d, now, evidence = null) => windows.recommend({ now, hours: 2, list: null, evidence, archiveRuns: [], disk: d });
@@ -50,12 +50,12 @@ test('a disk forecast that could not be read again keeps its dates, and one day 
     const f = disk();
     const first = await f.at(0);
     assert.deepEqual([first.days, first.daysLow, first.daysHigh], [6, 5, 7]);
-    assert.match(f.card(first), /between 5 and 7 days , Wed 30 Dec to Fri 1 Jan/);
+    assert.match(f.card(first), /Between 5 and 7 days , Wed 30 Dec to Fri 1 Jan/);
     const deadline = windowFor(first, f.now).fullAt;
     f.down = true;
     const later = await f.at(DAY);
     assert.deepEqual([later.days, later.daysLow, later.daysHigh], [5, 4, 6]);
-    assert.match(f.card(later), /between 4 and 6 days , Wed 30 Dec to Fri 1 Jan/);
+    assert.match(f.card(later), /Between 4 and 6 days , Wed 30 Dec to Fri 1 Jan/);
     assert.equal(windowFor(later, f.now).fullAt, deadline, 'the maintenance window keeps its deadline too');
 });
 
@@ -114,7 +114,8 @@ test('without new readings the dates never move; an old estimate says so and aft
         [96, 2, 1, 3, true, false, 'unknown', null, null]
     ]);
     const old = await f.at(96 * HOUR);
-    assert.match(f.card(old), /Last estimate from Fri 25 Dec, newer readings could not be read\. With the day to day ups and downs seen so far: between 1 and 3 days , Wed 30 Dec to Fri 1 Jan Why: it grew 3\.0 GB a day over the 8 days before that\. 18\.0 GB was free then\./);
+    assert.match(f.card(old), /^18\.0 GB was free on Fri 25 Dec The disk may be full in about 2 days\. Last estimate from Fri 25 Dec, newer readings could not be read\. Between 1 and 3 days , Wed 30 Dec to Fri 1 Jan\. Show details/);
+    assert.match(f.card(old), /Used 124 GB of 142 GB Daily growth 3\.0 GB Readings used 8 days up to Fri 25 Dec Time left about 2 days Rough range 1 to 3 days Actual use can change\./);
     // the reads work again: new readings, new dates
     f.down = false;
     f.points = readings(LAST + 97 * HOUR);
@@ -141,7 +142,7 @@ test('a read that works but brings only old readings is old too, and says that n
     assert.deepEqual([d.days, d.stale, d.refreshFailed], [4, true, false]);
     assert.match(f.card(d), /Last estimate from Fri 25 Dec, newer readings are not available\./);
     const steady = disk({ points: readings(LAST, -1), totalGb: 200 });
-    assert.match(steady.card(await steady.at(2 * DAY)), /Disk: not growing Last estimate from Fri 25 Dec, newer readings are not available\. Why: .* over the 8 days before that\./);
+    assert.match(steady.card(await steady.at(2 * DAY)), /The disk is not growing\. Last estimate from Fri 25 Dec, newer readings are not available\. Used space went down by .* over the 8 days before that\.$/);
     assert.equal(windowFor(await steady.at(4 * DAY), steady.now).checks.disk, 'unknown', 'not growing four days ago is no clearance now');
 });
 
@@ -151,7 +152,7 @@ test('an old estimate whose date is over says that it is over, never that the di
     f.down = true;
     const d = await f.at(7 * DAY);
     assert.deepEqual([d.days, d.daysLow, d.daysHigh, d.passed], [0, 0, 0, true]);
-    assert.match(f.card(d), /^Disk: the estimated full date has passed Last estimate from Fri 25 Dec, newer readings could not be read\. It was estimated to be full around Thu 31 Dec \./);
+    assert.match(f.card(d), /was free on Fri 25 Dec The estimated full date has passed\. Last estimate from Fri 25 Dec, newer readings could not be read\. It was estimated to be full around Thu 31 Dec \./);
     assert.ok(!/within a day/.test(f.card(d)));
 });
 
@@ -169,9 +170,9 @@ test('an old estimate is over only when its whole range is over', async () => {
     assert.deepEqual([first.days, first.daysHigh], [1, 2]);
     f.down = true;
     const card = f.card(await f.at(26 * HOUR));
-    assert.match(card, /^Disk: may be full by now Last estimate from Fri 25 Dec, newer readings could not be read\. It was estimated to be full around Sat 26 Dec , at the latest Sun 27 Dec\./);
-    assert.match(f.card(await f.at(2 * DAY)), /^Disk: the estimated full date has passed/);
-    assert.match(f.card({ ...(await f.at(26 * HOUR)), latestAt: null, daysHigh: null }), /around Sat 26 Dec \. Why/, 'no last date, so none is named');
+    assert.match(card, /The disk may be full by now\. Last estimate from Fri 25 Dec, newer readings could not be read\. It was estimated to be full around Sat 26 Dec , at the latest Sun 27 Dec\./);
+    assert.match(f.card(await f.at(2 * DAY)), /The estimated full date has passed\./);
+    assert.match(f.card({ ...(await f.at(26 * HOUR)), latestAt: null, daysHigh: null }), /around Sat 26 Dec \. Show details/, 'no last date, so none is named');
 });
 
 test('a far date that comes near without new readings is no longer called far', async () => {
@@ -202,7 +203,7 @@ test('after a restart with a database that does not answer there is no forecast,
     const f = disk();
     f.down = true;
     assert.equal(await f.at(0), null);
-    assert.match(f.card(null), /forecast not available/);
+    assert.match(f.card(null), /^The disk forecast is not available\./);
     assert.equal(windowFor(null, LAST).checks.disk, 'unknown');
 });
 
