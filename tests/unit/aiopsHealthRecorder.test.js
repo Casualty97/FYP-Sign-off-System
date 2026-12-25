@@ -332,6 +332,75 @@ test('a mail retry that was waiting when the PC slept runs on the wake round, th
     assert.deepEqual(calls.fresh, [false, true, true]);
 });
 
+test('the PC clock is set back an hour: a kiosk server that goes down then is found at the second round, not an hour later', async () => {
+    const { detectServices } = require('../../backend/features/aiops/detectors');
+    let clock = START;
+    let kiosk = 'ok';
+    const recorder = createRecorder({
+        checks: () => ({ runAll: async () => ({ checkedAt: new Date(clock).toISOString(), checks: [{ key: 'kiosk', status: kiosk, summary: '', latencyMs: null }] }), checkEmail: async () => null }),
+        db: () => ({ run: (sql, params, callback) => callback(null) }), now: () => clock
+    });
+    const found = () => detectServices({ runs: recorder.runs(), now: new Date(clock), sensitivity: 'medium', quiet: false, everySeconds: 300 }).map((one) => one.title);
+    const round = async () => { clock += 5 * 60 * 1000; await recorder.runNow(); };
+    for (let i = 0; i < 24; i++) await round();
+    assert.equal(recorder.runs().length, 24, 'two hours of rounds');
+    clock -= 60 * 60 * 1000;
+    kiosk = 'down';
+    await round();
+    assert.equal(recorder.runs().length, 14, 'the 11 rounds dated after this one are gone, the 13 before it stay');
+    assert.deepEqual(found(), []);
+    await round();
+    assert.deepEqual(found(), ['Kiosk server down (2 checks in a row)']);
+});
+
+test('a reading taken while a round waits for the mail login stays: only a time later than the PC clock is from before it was set back', async () => {
+    await withTimers(async (timers, fireLast) => {
+        const wait = () => { let answer; const promise = new Promise((resolve) => { answer = resolve; }); return { promise, answer }; };
+        const database = (latencyMs) => ({ key: 'database', status: 'ok', summary: '', latencyMs });
+        const [login, reading] = [wait(), wait()];
+        let clock = START;
+        let logins = 0;
+        const recorder = createRecorder({
+            checks: () => ({
+                runAll: async () => ({ checkedAt: new Date(clock).toISOString(), checks: [database(820)] }),
+                checkEmail: () => (++logins === 1 ? null : login.promise), checkDatabase: () => reading.promise
+            }),
+            db: () => ({ run: (sql, params, callback) => callback(null) }), now: () => clock, getSettings: () => ({ healthEverySeconds: 300 })
+        });
+        recorder.start();
+        await fireLast();
+        clock += FOLLOW_UP_MS;
+        await fireLast(); // the follow-up reading of the slow round begins
+        clock += EMAIL_EVERY_MS;
+        const round = recorder.runNow(); // its checks end now, and it waits for the mail login
+        await new Promise((resolve) => setImmediate(resolve));
+        clock += 2000;
+        reading.answer(database(790));
+        await new Promise((resolve) => setImmediate(resolve));
+        clock += 2000;
+        login.answer(EMAIL_OK);
+        await round;
+        assert.equal(logins, 2);
+        assert.deepEqual(recorder.runs().map((r) => [r.followUp === true, r.results[0].latencyMs, (Date.parse(r.at) - START) / 1000]), [[false, 820, 0], [true, 790, 1862], [false, 820, 1860]]);
+    });
+});
+
+test('the PC clock is set back while a round waits for the mail login: that round is kept, and the next one replaces it', async () => {
+    let clock = START;
+    const recorder = createRecorder({
+        checks: () => ({
+            runAll: async () => ({ checkedAt: new Date(clock).toISOString(), checks: [{ key: 'kiosk', status: 'ok', summary: '', latencyMs: null }] }),
+            checkEmail: async () => { await new Promise((resolve) => setImmediate(resolve)); clock -= 60 * 60 * 1000; return EMAIL_OK; }
+        }),
+        db: () => ({ run: (sql, params, callback) => callback(null) }), now: () => clock
+    });
+    await recorder.runNow();
+    assert.equal(recorder.latest('kiosk').status, 'ok', 'the page has the newest result');
+    clock += 5 * 60 * 1000;
+    await recorder.runNow();
+    assert.deepEqual(recorder.runs().map((r) => r.at), [new Date(START - 55 * 60 * 1000).toISOString()]);
+});
+
 test('the prune runs once an hour', async () => {
     const { recorder, calls, advance } = fakes();
     const prunes = () => calls.sql.filter((c) => c.sql.startsWith('DELETE FROM')).length;
