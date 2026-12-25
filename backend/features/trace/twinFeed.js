@@ -61,6 +61,13 @@ const BETWEEN_SQL = `SELECT ${COLUMNS} FROM submission_traces
 const BETWEEN_MAX = 2000;
 const between = (from, to, { run = pageQuery } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
 
+// One sign off, for a link to it: by its feedback number, or by the moment it arrived
+const BY_FEEDBACK_SQL = `SELECT ${COLUMNS} FROM submission_traces WHERE feedback_id = ? AND received_at IS NOT NULL`;
+const BY_ARRIVAL_SQL = `SELECT ${COLUMNS} FROM submission_traces WHERE received_at = ? ORDER BY id`;
+const RECORD_SQL = 'SELECT created_at FROM feedback WHERE id = ?';
+const SLACK_MS = 2000; // created_at has whole seconds
+const { KEEP_DAYS } = require('./traceStore');
+
 // One row that changes whenever one of the newest rows is added, removed or changed. Each column goes in as text, an
 // empty one as '', so a value moving from one column to the next still changes the checksum.
 const FINGERPRINT_SQL = `SELECT COUNT(*) AS row_count, COALESCE(MAX(id), 0) AS newest_id,
@@ -117,12 +124,47 @@ function readDisplay(read) {
 // the tests.
 async function recent(asked, { run = pageQuery, now = Date.now, display = chosenTree } = {}) {
     const [traces, screens] = await Promise.all([run(LIST_SQL, [listLimit(asked)]), run(WALLS_SQL)]);
+    return { at: new Date(now()).toISOString(), traces, walls: wallsOf(screens), display: readDisplay(display) };
+}
+
+function wallsOf(screens) {
     const walls = { '2d': null, '3d': null };
     for (const screen of screens) {
         if (screen.kind === '2d' || screen.kind === '3d') walls[screen.kind] = { watching_since: screen.watching_since, last_load_at: screen.last_load_at };
     }
-    return { at: new Date(now()).toISOString(), traces, walls, display: readDisplay(display) };
+    return walls;
 }
+
+// The end of a link to a sign off: its feedback number ("7341"), or its journey number and the time it arrived in ms
+// ("t9912-1766628372123"), for one that was not saved. Numbers start over when a table is emptied, so the time has to fit
+const LINK = /^(?:([1-9]\d{0,9})|t([1-9]\d{0,9})-(\d{13}))$/;
+
+// The journey a link names while its row is kept, with the walls as in the list. null when the text names no sign off;
+// trace: null when no such journey is there. saved_at tells then whether the feedback itself is still there. Every part
+// has to be read, so a read that failed is an error and never "not there".
+async function signOff(asked, { run = pageQuery, now = Date.now, display = chosenTree } = {}) {
+    const link = LINK.exec(typeof asked === 'string' ? asked : '');
+    if (!link) return null;
+    const [, number, id, arrived] = link;
+    const [traces, records, screens] = await Promise.all([
+        number ? run(BY_FEEDBACK_SQL, [Number(number)]) : run(BY_ARRIVAL_SQL, [new Date(Number(arrived))]),
+        number ? run(RECORD_SQL, [Number(number)]) : [],
+        run(WALLS_SQL)
+    ]);
+    const record = records[0] || null;
+    let trace;
+    if (number) {
+        trace = traces.find((t) => !record || sameSignOff(t, record)) || null;
+    } else {
+        // the row of a late save takes the place of the first one (traceStore.savedLate) and keeps its arrival
+        const late = traces.filter((t) => t.outcome === 'saved_late');
+        trace = traces.find((t) => t.id === Number(id)) || (late.length === 1 ? late[0] : null);
+    }
+    return { at: new Date(now()).toISOString(), trace, saved_at: record && record.created_at, kept_days: KEEP_DAYS, walls: wallsOf(screens), display: readDisplay(display) };
+}
+
+// The feedback record is made between the arrival of its form and the end of its save
+const sameSignOff = (t, record) => record.created_at >= t.received_at - SLACK_MS && record.created_at <= +t.committed_at + SLACK_MS;
 
 async function readFingerprint() {
     return (await query(FINGERPRINT_SQL))[0] || null;
@@ -217,7 +259,7 @@ function createTwinFeed({ read = readFingerprint, checkMs = CHECK_MS, heartbeatM
 }
 
 module.exports = {
-    createTwinFeed, recent, between, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
+    createTwinFeed, recent, between, signOff, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
     LIST_SQL, BETWEEN_SQL, BETWEEN_MAX, FINGERPRINT_SQL, CHECK_MS, LIFETIME_MS, MAX_CLIENTS, LIST_DEFAULT, LIST_MAX
 };
 // <Jun Kai end>
