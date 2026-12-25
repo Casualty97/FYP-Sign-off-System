@@ -3,6 +3,7 @@
 // before, because a test copy or CI runs with no key on purpose.
 const auth = require('./auth');
 const keyRotation = require('./keyRotation');
+const { untilAnswered } = require('./untilAnswered');
 
 const SAMPLE_SIZE = 20;
 const SAMPLE_EVERY_MS = 10 * 60 * 1000;
@@ -38,10 +39,10 @@ async function sampleOpens({ all = defaultAll, decrypt = auth.tryDecryptEmail, s
     try {
         rows = await Promise.race([
             all(`SELECT email_encrypted FROM users WHERE email_encrypted IS NOT NULL AND email_encrypted <> '' ORDER BY id DESC LIMIT ${Number(size)}`, []),
-            new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), timeoutMs); })
+            new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), timeoutMs); })
         ]);
-    } catch {
-        return { state: 'unknown', checked: 0, opened: 0 };
+    } catch (error) {
+        return { state: 'unknown', checked: 0, opened: 0, error };
     } finally {
         clearTimeout(timer);
     }
@@ -75,12 +76,12 @@ function warnAtStart({ env = process.env, warn = console.warn, sample = sampleOp
     for (const line of keyProblems(env)) warn(`⚠️  ${line}`);
     const login = loginProblem(env);
     if (login) warn(`⚠️  ${login}`);
-    const timer = setTimeout(() => {
-        sample().then((result) => {
-            const line = sampleMessage(result);
-            if (line) warn(`⚠️  ${line}`);
-        }, () => {});
-    }, delayMs);
+    const timer = setTimeout(untilAnswered(async () => {
+        const result = await sample();
+        const line = sampleMessage(result);
+        if (line) warn(`⚠️  ${line}`);
+        return result.error;
+    }), delayMs);
     if (timer.unref) timer.unref();
     return timer;
 }

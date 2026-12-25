@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const auth = require('./auth');
 const paths = require('./paths');
+const { untilAnswered } = require('./untilAnswered');
 
 const SCHEMA_FILE = path.join(paths.ROOT, 'database', 'schema.sql');
 const START_DELAY_MS = 20 * 1000; // MySQL may still be starting when the server starts
@@ -59,7 +60,7 @@ function activeAccount(username) {
     let timer;
     return Promise.race([
         new Promise((resolve, reject) => db.get(ACTIVE, [username], (error, row) => (error ? reject(error) : resolve(row)))),
-        new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ASK_TIMEOUT_MS); })
+        new Promise((resolve, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), ASK_TIMEOUT_MS); })
     ]).finally(() => clearTimeout(timer));
 }
 
@@ -108,7 +109,7 @@ async function withLine(checks) {
 
 // only the admin server asks for this (server.js)
 function checkAtStart() {
-    setTimeout(() => { openAccounts().catch(() => {}); }, START_DELAY_MS).unref();
+    setTimeout(untilAnswered(openAccounts), START_DELAY_MS).unref();
 }
 
 const reset = () => { looks.clear(); said = false; };

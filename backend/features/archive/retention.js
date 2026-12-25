@@ -46,6 +46,8 @@ const path = require('path');
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json'); // <Jun Kai/> the number of days is in it
 const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
+const { comesBack } = require('../../core/dbErrors'); // <Jun Kai/>
+const { untilAnswered } = require('../../core/untilAnswered'); // <Jun Kai/>
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
 const LONGTERM_RETENTION_VALUES = new Set(['longterm', 'indefinite']);
@@ -161,7 +163,7 @@ const idsOf = (rows) => {
 };
 
 // What this run did, and what it could not do. The lines name no visitor and no file, because a file name holds the name
-function printResult({ photos, emails, undated, stuck, failed, again }) {
+function printResult({ photos, emails, undated, stuck, failed, away, again }) {
     const cleared = [photos && count(photos, 'photo'), emails && count(emails, 'email address', 'email addresses')].filter(Boolean);
     if (cleared.length) console.log(`🧹 Retention cleanup: ${cleared.join(' and ')} of expired sign offs cleared`);
     // the photos that still stay were told when their record was deleted, and not again at every run
@@ -172,14 +174,16 @@ function printResult({ photos, emails, undated, stuck, failed, again }) {
         console.warn(`⚠️ Retention cleanup: ${count(stuck.length, 'photo')} could not be deleted (${reasons}). The path stays in the record and the next run tries again. ${idsOf(stuck)}`);
     }
     if (undated.length) console.warn(`⚠️ Retention cleanup: ${count(undated.length, 'temporary sign off')} ${undated.length === 1 ? 'has' : 'have'} no date, so nobody knows when ${undated.length === 1 ? 'it expires and it is' : 'they expire and they are'} never cleaned. ${idsOf(undated)}`);
-    if (failed.length) console.error(`❌ Retention cleanup: ${count(failed.length, 'step')} stopped with an error, the first one: ${failed[0]}. The next run tries again.`);
+    // a database that does not answer is told by db.js and System Health, not once more at every try
+    if (failed.length) (away ? console.debug : console.error)(`❌ Retention cleanup: ${count(failed.length, 'step')} stopped with an error, the first one: ${failed[0]}. The next run tries again.`);
 }
 
 // Main cleanup function removes expired emails and photos
+// Gives back the error when the database did not answer, so that the run of a start is done again (core/untilAnswered.js)
 async function cleanupExpiredData() {
-    const result = { photos: 0, emails: 0, undated: [], stuck: [], failed: [], again: { deleted: 0, left: 0 } };
+    const result = { photos: 0, emails: 0, undated: [], stuck: [], failed: [], away: null, again: { deleted: 0, left: 0 } };
     // a photo or an email that fails never keeps the others from being cleaned
-    const step = async (work) => { try { await work(); } catch (error) { result.failed.push(error.message); } };
+    const step = async (work) => { try { await work(); } catch (error) { result.failed.push(error.message); if (comesBack(error)) result.away = error; } };
 
     await step(async () => {
         const days = getTemporaryRetentionDays(); // once per run, so the whole run goes by the same number
@@ -208,11 +212,12 @@ async function cleanupExpiredData() {
     });
     await step(async () => { result.again = await tryAgain(ask); }); // needs no number of days, so the settings file does not matter
     printResult(result);
+    return result.away;
 }
 // <Jun Kai end>
 
 // Cleanup audit logs older than 1 year
-function cleanupAuditLogs() {
+function cleanupAuditLogs(done = () => {}) { // <Jun Kai/> done(error): the database did not answer, so the run is done again
     console.debug('\n🗂️  ============================================');
     console.debug('   AUDIT LOG CLEANUP STARTED (1 YEAR RETENTION)');
     console.debug('   Time:', new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }));
@@ -228,6 +233,7 @@ function cleanupAuditLogs() {
     `;
 
     db.get(countQuery, [], (countErr, countResult) => {
+        if (comesBack(countErr)) return done(countErr); // <Jun Kai/>
         if (countErr) {
             console.error('❌ Error counting audit logs:', countErr.message);
             return;
@@ -250,6 +256,7 @@ function cleanupAuditLogs() {
         `;
 
         db.run(deleteQuery, [], function(deleteErr) {
+            if (comesBack(deleteErr)) return done(deleteErr); // <Jun Kai/>
             if (deleteErr) {
                 console.error('❌ Error deleting audit logs:', deleteErr.message);
                 return;
@@ -277,28 +284,33 @@ function initializeCleanup() {
     console.debug('   3. Manual trigger via admin panel');
     console.debug('============================================\n');
 
+    // <Jun Kai start> a run that meets a database that does not answer is done again every minute until it could ask
+    const cleanFeedback = untilAnswered(cleanupExpiredData);
+    const cleanAuditLogs = untilAnswered(() => new Promise((resolve) => { cleanupAuditLogs(resolve); }));
+    // <Jun Kai end>
+
     // Run feedback cleanup 5 seconds after server starts
     setTimeout(() => {
         console.debug('🔄 Running initial feedback cleanup on server startup...');
-        cleanupExpiredData();
+        cleanFeedback();
     }, 5000);
 
     // Run audit log cleanup 10 seconds after server starts
     setTimeout(() => {
         console.debug('🔄 Running initial audit log cleanup on server startup...');
-        cleanupAuditLogs();
+        cleanAuditLogs();
     }, 10000);
 
     // Run feedback cleanup every 6 hours
     setInterval(() => {
         console.debug('🔄 Running scheduled feedback cleanup (6-hour interval)...');
-        cleanupExpiredData();
+        cleanFeedback();
     }, 6 * 60 * 60 * 1000);
 
     // Run audit log cleanup every 24 hours
     setInterval(() => {
         console.debug('🔄 Running scheduled audit log cleanup (24-hour interval)...');
-        cleanupAuditLogs();
+        cleanAuditLogs();
     }, 24 * 60 * 60 * 1000);
 }
 
