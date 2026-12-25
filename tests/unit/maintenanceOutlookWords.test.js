@@ -100,11 +100,19 @@ test('disk and sign off time ranges are a rough spread, never "most likely"', ()
 
 const FILLING = { state: 'filling', days: 10, daysLow: 8, daysHigh: 13, fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z', spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, aheadDays: 14 };
 
-test('a disk that fills up soon names the step that helps, and no archive when it would free nothing', () => {
+test('a disk that fills up soon names the step that really helps', () => {
     const next = (role, data) => { box.role = role; words.mtlRoomState.data = data; const html = words.mtlDisk(FILLING); box.role = 'system_admin'; words.mtlRoomState.data = null; return html; };
     const button = /data-act="outlook-archive">Review archive options<\/button>/, it = /An archive now would free nothing\. Ask IT to free space on the server PC\./;
-    for (const data of [null, { state: 'busy' }, { state: 'unknown' }, { state: 'ready', freedBytes: 5e8 }, { state: 'ready', freedBytes: null }]) assert.match(next('system_admin', data), button, JSON.stringify(data));
-    for (const data of [{ state: 'none' }, { state: 'off' }, { state: 'ready', freedBytes: 0 }, { state: 'ready', freedBytes: -2e6 }]) {
+    for (const data of [null, { state: 'busy' }, { state: 'unknown' }, { state: 'ready', deleteAfter: true, freedBytes: 5e8 }, { state: 'ready', deleteAfter: true, freedBytes: null }]) {
+        assert.match(next('system_admin', data), button, JSON.stringify(data));
+        assert.ok(!/free nothing/.test(next('system_admin', data)), JSON.stringify(data));
+    }
+    // only the settings are in the way: their page is the next step, and the card says why
+    for (const data of [{ state: 'off' }, { state: 'ready', deleteAfter: false, freedBytes: -2e6 }, { state: 'ready', deleteAfter: false, freedBytes: null }]) {
+        assert.match(next('system_admin', data), /With the current Archive settings an archive would free nothing\.<\/span><button/, JSON.stringify(data));
+        assert.match(next('system_admin', data), button);
+    }
+    for (const data of [{ state: 'none' }, { state: 'ready', deleteAfter: true, freedBytes: 0 }, { state: 'ready', deleteAfter: true, freedBytes: -2e6 }]) {
         assert.match(next('system_admin', data), it, JSON.stringify(data));
         assert.ok(!button.test(next('system_admin', data)));
     }
@@ -123,6 +131,13 @@ test('the disk card shows its figure and bar only when both are known, and its d
     words.mtlOpenRows.delete('disk');
     for (const less of [{ state: 'learning', readyDays: 6, recorded: 2 }, { ...FILLING, totalGb: null }, { ...FILLING, state: 'gone' }, null]) assert.ok(!/mt-fc-big|mt-fc-bar/.test(words.mtlDisk(less)), JSON.stringify(less));
     assert.match(words.mtlDisk({ ...FILLING, state: 'gone' }), /The disk forecast is not available\./, 'a state the page does not know is no forecast');
+    // an answer with holes: no made-up figure stands in for the missing one
+    for (const state of ['filling', 'far', 'old']) assert.match(words.mtlDisk({ ...FILLING, state, days: null }), /The disk forecast is not available\./, state);
+    const holes = words.mtlDisk({ ...FILLING, usedGb: null, gbPerDay: null, spanDays: null });
+    assert.deepEqual(holes.match(/<dt>.*?<\/dt>/g), ['<dt>Time left</dt>', '<dt>Rough range</dt>']);
+    assert.ok(!/0 GB/.test(holes), holes);
+    assert.match(words.mtlDisk({ ...FILLING, state: 'steady', netGb: null }), /The disk is not growing\.<\/p><\/div>/, 'no reason is made up');
+    assert.match(words.mtlDisk({ ...FILLING, state: 'steady', netGb: 0, spanDays: null }), /Used space stayed the same\./);
 });
 
 test('forecasts that are still collecting data share one row, and one that needs attention stands in view', () => {
@@ -141,8 +156,8 @@ test('forecasts that are still collecting data share one row, and one that needs
     words.mtlWin.data = { hours: words.mtlWin.hours, windows: [], checks: { openState: 'checked' } };
     assert.deepEqual(upTo(view(wait))[0], [['4 forecasts are still collecting data', '']]);
     words.mtlWin.data = null;
-    // no outlook at all: no made-up row of it, and the one that is left is told by the shared row
-    assert.deepEqual(upTo(view(null)), [[['1 more forecast', '']], ['window']]);
+    // no outlook at all: no made-up row of it, and a single row that is left needs no shared one
+    assert.deepEqual(view(null), [['Maintenance window', 'checking', 'window']]);
     box.role = 'system_admin';
     assert.deepEqual(upTo(view(wait, true))[0], [['Archive and disk space', 'checking'], ['4 more forecasts', '3 still collecting data']], 'what an archive frees stands in view while the disk fills up');
     assert.deepEqual(upTo(view(wait, false))[1].includes('room'), true);

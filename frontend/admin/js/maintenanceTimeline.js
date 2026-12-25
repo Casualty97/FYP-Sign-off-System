@@ -443,7 +443,8 @@ const mtlPart = (k, html) => `<div class="mt-fc-more" id="mt-out-${k}"${mtlOpenR
 // The disk at first sight: how much is free, when it may be full, the range of that, and from when an old estimate is.
 // What it rests on is behind "Show details", and how it is worked out behind one more click
 function mtlDisk(disk) {
-    const d = disk && MTL_STATES.includes(disk.state) ? disk : null;
+    // an estimate without its days is no estimate, so it never reads as "within a day"
+    const d = disk && MTL_STATES.includes(disk.state) && (['learning', 'steady'].includes(disk.state) || mtlNum(disk.days) !== null) ? disk : null;
     const num = (k) => mtlNum(d[k]), free = d ? num('freeGb') : null, used = d ? num('usedGb') : null, total = d ? num('totalGb') : null;
     const old = !!d && d.stale === true && !!d.measuredAt;
     // tone: warn when the disk may be full soon. facts: [name, value] of the details, more: a button beside the range
@@ -462,19 +463,20 @@ function mtlDisk(disk) {
         const need = num('readyDays') || 6, have = mtClamp(Math.floor(num('recorded') || 0), 0, need), more = Math.max(1, need - have);
         return part(`The disk forecast needs ${more} more ${more === 1 ? 'day' : 'days'} of readings.`, `${have} of ${need} days recorded so far. Until then the &quot;Disk filling up&quot; detector still warns when the disk is 90% full.`);
     }
-    const span = mtlDays(Math.max(1, Math.round(num('spanDays') || 0))), from = Date.parse(d.earliestAt), to = Date.parse(d.latestAt);
+    const span = num('spanDays') === null ? '' : mtlDays(Math.max(1, Math.round(num('spanDays')))), from = Date.parse(d.earliestAt), to = Date.parse(d.latestAt);
     if (d.state === 'steady') {
-        const net = num('netGb') || 0, over = old ? ` over the ${span} before that.` : ` over the last ${span}.`;
-        return part('The disk is not growing.', (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed at ' + mtlGb(used || 0)) + over);
+        const net = num('netGb'), over = !span ? '.' : old ? ` over the ${span} before that.` : ` over the last ${span}.`;
+        return part('The disk is not growing.', net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + over);
     }
-    const days = Math.max(0, num('days') || 0), low = num('daysLow'), high = num('daysHigh'), left = mtlDays(Math.round(days));
+    const days = Math.max(0, num('days')), low = num('daysLow'), high = num('daysHigh'), left = mtlDays(Math.round(days));
     // the range is how far the daily averages spread around the straight line. No latest day: the slowest likely growth is none
     const range = low === null ? '' : high === null || high > 3650 ? 'not before ' + mtlDays(low) : low === high ? '' : low + ' to ' + mtlDays(high);
-    const facts = [['Used', `${mtlGb(used || 0)} of ${mtlGb(total || 0)}`], ['Daily growth', mtlGb(num('gbPerDay') || 0)], ['Readings used', old ? `${span} up to ${mtlDay(Date.parse(d.measuredAt))}` : 'the last ' + span],
-        ['Time left', days < 1 ? 'less than a day' : 'about ' + left], ...(range ? [['Rough range', range]] : [])];
-    // what helps: the archive, unless it is known that it would free nothing now
-    const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : mtlRoomFrees() === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
-        : '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
+    const facts = [['Used', used !== null && total ? `${mtlGb(used)} of ${mtlGb(total)}` : ''], ['Daily growth', num('gbPerDay') === null ? '' : mtlGb(num('gbPerDay'))],
+        ['Readings used', !span ? '' : old ? `${span} up to ${mtlDay(Date.parse(d.measuredAt))}` : 'the last ' + span], ['Time left', days < 1 ? 'less than a day' : 'about ' + left], ['Rough range', range]].filter(([, value]) => value);
+    // what helps: the archive, unless it is known that it would free nothing now. When only its settings are in the way, the page of these settings helps
+    const frees = mtlRoomFrees();
+    const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : frees === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
+        : (frees === 'settings' ? '<span>With the current Archive settings an archive would free nothing.</span>' : '') + '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
     const warn = { tone: 'warn', facts, act: `<p class="mt-fc-act">${next}</p>` };
     const was = `It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>`;
     if (old && d.passed) return part('The estimated full date has passed.', was + '.', warn);
@@ -513,14 +515,15 @@ const mtlOutRow = (r) => {
 
 // Nothing while the outlook could not be read (null) or the server has none (undefined), so no made-up number shows. A row
 // stands in view when it asks for attention, tells the sign off time, or says what an archive frees while the disk fills up.
-// The others are behind one row that says how many they are. A click on a row shows its reasons
+// The others are behind one row that says how many they are, and a single one simply stands there. A click on a row shows its reasons
 function mtlOutlook(a, soon) {
     const got = !!a && typeof a === 'object';
     const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);
     const first = rows.filter((r) => r.warn || (r.k === 'signoff' && !r.wait) || (r.k === 'room' && soon));
     const rest = rows.filter((r) => !first.includes(r)), wait = rest.filter((r) => r.wait).length;
-    const all = wait === rest.length, name = all ? mtlCount(wait, 'forecast is', 'forecasts are') + ' still collecting data' : mtlCount(rest.length, 'more forecast', 'more forecasts');
-    return first.map(mtlOutRow).join('') + (rest.length ? mtlOutRow({ k: 'rest', name, value: all || !wait ? '' : wait + ' still collecting data', more: rest.map(mtlOutRow).join('') }) : '');
+    if (rest.length < 2) return [...first, ...rest].map(mtlOutRow).join('');
+    const all = wait === rest.length, name = rest.length + (all ? ' forecasts are still collecting data' : ' more forecasts');
+    return first.map(mtlOutRow).join('') + mtlOutRow({ k: 'rest', name, value: all || !wait ? '' : wait + ' still collecting data', more: rest.map(mtlOutRow).join('') });
 }
 
 function mtlOutToggle(event) {
@@ -761,10 +764,13 @@ function mtlBytes(n) {
 
 const mtlKeep = (k) => (k ? miEsc(mtlCount(Number(k.amount), String(k.unit).replace(/s$/, ''), String(k.unit))) : null);
 
-// true: an archive now frees disk space. false: it frees nothing. null: not known (not read yet, a run is going on)
+// true: an archive now frees disk space. false: it frees nothing. 'settings': it frees nothing, because the Archive settings leave
+// everything where it is. null: not known (not read yet, a run is going on)
 function mtlRoomFrees() {
     const r = mtlRoomState.data, net = r ? mtlNum(r.freedBytes) : null;
-    return !r ? null : ['off', 'none'].includes(r.state) ? false : r.state === 'ready' && net !== null ? net > 0 : null;
+    if (!r) return null;
+    if (r.state === 'off' || (r.state === 'ready' && r.deleteAfter === false)) return 'settings';
+    return r.state === 'none' ? false : r.state === 'ready' && net !== null ? net > 0 : null;
 }
 
 function mtlRoom() {

@@ -10727,6 +10727,7 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-fc-sub > span { flex: 1 1 0; min-width: 0; }
 .mt-ahead .ui-link { flex: 0 0 auto; padding: 0; font-size: 13px; }
 .mt-fc-act { padding-top: 8px; }
+.mt-fc-act span { display: block; padding-bottom: 8px; }
 .mt-fc-more { margin-top: 8px; }
 .mt-fc-facts { margin: 0 0 8px; }
 .mt-fc-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-top: 1px solid var(--wg-line); }
