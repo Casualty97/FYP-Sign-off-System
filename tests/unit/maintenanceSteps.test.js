@@ -156,7 +156,7 @@ test('the fault panel has what it means on top, one next step on the left and wh
     const { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
     assert.equal(top, 'The feedback form shows no questions.');
     // the list begins with something to do: what visitors meet stands on top already
-    assert.match(left, /^Your next step What to try No fix can run for this one, so a person has to do it\. Tell visitors who wait Press Skip Feedback on the page without questions\.[^<]* Press Check again on this incident/);
+    assert.match(left, /^Your next step What to try No fix can run for this one, so a person has to do it\. Tell visitors who wait Press Skip Feedback on the page without questions: the pledge comes next\.[^<]* Press Check again on this incident/);
     // the log file is there, folded away under the three steps
     assert.equal((/<ol class="inc-steps">([\s\S]*?)<\/ol>/.exec(html)[1].match(/<li>/g) || []).length, 3);
     assert.match(html, /<details class="mt-proc inc-team"><summary>For the technical team<\/summary><ul>(?:(?!<\/ul>)[\s\S])*app-events-server\.jsonl/);

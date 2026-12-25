@@ -106,13 +106,13 @@ function diskRiseSteps(incident) {
 // first, and the last one is always who to call. What only a technician can use, such as the log file, is marked (team)
 // and the page folds it away. A restart is never a step here: the check does not show which program is at fault
 const AGAIN = 'Press **Check again** on this incident.';
-const CALL_IT = 'call IT support now and read them the title of this incident. Do not wait for it to pass by itself. What they need is under **For the technical team**.';
+const CALL_IT = 'call IT support now and read them the title of this incident. What they need is under **For the technical team**.';
 // the card itself says which service to start, and only for one that is proven to be the kiosk's own (mysqlService.js)
-const DB_CARD = 'Open **System Health** in the sidebar, press **Check now** and look at the card **MySQL database**';
+const DB_CARD = 'open **System Health** in the sidebar, press **Check now** and look at the card **MySQL database**. If it shows a problem, do what the card says, and nothing else to MySQL';
 // a tablet keeps the answers when a save fails, until nobody has touched it for 10 minutes (frontend/feedback)
-const TELL_SAVE = 'If the last button shows an error, the answers are still on the screen: wait a minute and press it again. If it fails once more, please come back before you leave.';
+const TELL_SAVE = 'If the last button shows an error, wait a minute and press it again: the answers are kept. If it fails once more, please come back before you leave.';
 const TELL_LATER = 'The kiosk has a problem and somebody is looking at it. Please come back before you leave.';
-const TELL_SKIP = 'Press **Skip Feedback** on the page without questions. The pledge comes next, and the sign off can still be saved.';
+const TELL_SKIP = 'Press **Skip Feedback** on the page without questions: the pledge comes next.';
 const NEW_RESULT = 'The visitor path steps on this page show the new result. The text after **Flagged** is the failure that was saved with this incident, so it can be older.';
 const OPEN_LOG = 'Open the **logs** folder in the project folder and open **app-events-server.jsonl** with Notepad.';
 // probes.js writes nothing there. The route of the questions and the real save (feedback/routes.js) do when a query fails
@@ -121,7 +121,8 @@ const SAVE_LOG = `${OPEN_LOG} The test uses the real save of the feedback form, 
 const QUESTIONS_LOG = `${OPEN_LOG} Each time the database refuses to give the questions, the server writes a line with **Error fetching questions**.`;
 const CLOSES = 'This incident closes by itself some minutes after the step works again.';
 const DISK_CARD = 'If the card **Disk space** shows little space left, the database may not be able to save. Do not delete a file you do not recognise.';
-const RELOAD = 'When it passes, open the kiosk page again on each tablet: a tablet asks for the questions only when the page opens.';
+// a tablet asks for the questions only when the page opens (frontend/feedback)
+const RELOAD = 'When it passes, open the kiosk page again on each tablet.';
 const PATH_STEPS = {
     start: () => ({
         means: RULES.start.means, tell: TELL_LATER,
@@ -134,7 +135,7 @@ const PATH_STEPS = {
     }),
     db: () => ({
         means: RULES.db.means, tell: TELL_SAVE,
-        steps: [`${AGAIN} One short fault can be over already.`, `If it still fails: ${DB_CARD}. If it shows a problem, do what the card says, and nothing else to MySQL.`, `If the card shows no problem or you cannot do what it says, ${CALL_IT}`],
+        steps: [`${AGAIN} One short fault can be over already.`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: [DISK_CARD, PATH_LOG, NEW_RESULT, CLOSES]
     }),
     'db:warn': () => ({
@@ -147,7 +148,7 @@ const PATH_STEPS = {
     }),
     questions: () => ({
         means: RULES.questions.means, tell: `${TELL_SKIP} If the last button then shows an error, please come back before you leave.`,
-        steps: [`${AGAIN} ${RELOAD}`, `If it still fails: ${DB_CARD}. The questions come from the database. If the card shows a problem, do what it says.`, `If the card shows no problem or you cannot do what it says, ${CALL_IT}`],
+        steps: [`${AGAIN} ${RELOAD}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: [QUESTIONS_LOG, NEW_RESULT, CLOSES]
     }),
     'questions:warn': () => ({
@@ -157,11 +158,11 @@ const PATH_STEPS = {
             `${AGAIN} ${RELOAD}`,
             `If there are active questions and it still fails, ${CALL_IT}`
         ],
-        team: [`The server may not be able to read the questions: ${DB_CARD.replace('Open', () => 'open')}.`, QUESTIONS_LOG, NEW_RESULT, CLOSES]
+        team: [`The server may not be able to read the questions: ${DB_CARD}.`, QUESTIONS_LOG, NEW_RESULT, CLOSES]
     }),
     save: () => ({
         means: RULES.save.means, tell: TELL_SAVE,
-        steps: [`${AGAIN} It saves a test sign off and takes it out again.`, `If it still fails: ${DB_CARD}. If it shows a problem, do what the card says.`, `If the card shows no problem or you cannot do what it says, ${CALL_IT}`],
+        steps: [`${AGAIN} It saves a test sign off and takes it out again.`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: ['**Feedback** in the sidebar shows with the newest **Date** when the last sign off of a visitor was saved.', DISK_CARD, SAVE_LOG, NEW_RESULT, CLOSES]
     }),
     other: () => ({

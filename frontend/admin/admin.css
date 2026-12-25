@@ -11242,6 +11242,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
    folded under them (incidentStepsList in incidents.js). The panel of a database that does not answer has the same line */
 .mt-next .inc-tell, .mt-local-do .mt-go-tell { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--wg-blue); border-radius: 0 8px 8px 0; background: var(--theme-card-bg); font-size: 14px; line-height: 1.45; }
 .mt-next .inc-tell b { display: block; margin-bottom: 1px; font-size: 13px; }
+.mt-local-do { margin-top: 10px; }
 .mt-local-do .mt-go-tell { margin: 12px 0 0; }
 .mt-next .inc-team { margin-top: 10px; }
 .mt-next .inc-team li { margin-top: 4px; }
