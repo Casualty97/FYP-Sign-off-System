@@ -99,6 +99,17 @@ test('Check now always saves again', async () => {
     assert.equal(calls.save, 3);
 });
 
+test('after the clock was set back a pass is never used again: its age is not known', async () => {
+    const { check, calls, tick } = fakes();
+    await check.run({ trigger: 'timer' });
+    tick(-24 * 3600000);
+    const back = await check.run({ trigger: 'timer' });
+    assert.equal(calls.save, 2);
+    assert.notEqual(back.detail.reused, true);
+    tick(60000);
+    assert.equal((await check.run({ trigger: 'timer' })).detail.reused, true, 'the pass from after the change is');
+});
+
 test('the check after a kiosk fix always saves again, so an older pass never counts for it', async () => {
     const { check, calls } = fakes();
     await check.run({ trigger: 'timer' });

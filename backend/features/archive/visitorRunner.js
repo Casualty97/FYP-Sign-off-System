@@ -598,6 +598,15 @@ async function expireFiles(keepFiles, now = new Date(), by = 'system', req = nul
     return { count, bytes };
 }
 
+// The files the database still lists as kept, without the ones that are not on the disk any more (deleted by hand, or on a
+// drive that is not there): those are counted on their own, so nobody counts on a file that is gone.
+// all: { files, bytes } of every listed file; rows: the newest listed files with their folder, name and size
+async function filesOnDisk(all, rows, onDisk = files.pathExists) {
+    const there = await Promise.all(rows.map((row) => { const file = archivePath(row); return !!file && onDisk(file); }));
+    const gone = rows.filter((_, i) => !there[i]);
+    return { files: Number(all.files) - gone.length, bytes: Number(all.bytes) - gone.reduce((sum, row) => sum + Number(row.file_size || 0), 0), missing: gone.length };
+}
+
 async function overview() {
     const s = settingsStore.read();
     const note = settingsStore.note(); // problem: why these may not be the saved settings, or null
@@ -618,7 +627,7 @@ async function overview() {
                 COALESCE(SUM(CASE WHEN file_state = 'present' THEN file_size END), 0) AS bytes
          FROM visitor_archives`);
     // the page counts how many files a shorter "Keep archive files" would delete
-    const present = await query("SELECT id, finished_at, file_size, status, delete_records FROM visitor_archives WHERE file_state = 'present' ORDER BY id DESC LIMIT 1000");
+    const present = await query("SELECT id, finished_at, file_size, status, delete_records, folder, file_name FROM visitor_archives WHERE file_state = 'present' ORDER BY id DESC LIMIT 1000");
     const [last] = await query('SELECT * FROM visitor_archives ORDER BY id DESC LIMIT 1');
     const automation = readAutomationState();
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
@@ -643,7 +652,7 @@ async function overview() {
         },
         running: state.progress ? { ...state.progress } : null,
         lastRun: last ? await describeRun(last) : null,
-        totals: { runs: Number(totals.runs), files: Number(totals.files), bytes: Number(totals.bytes) },
+        totals: { runs: Number(totals.runs), ...await filesOnDisk(totals, present) },
         presentFiles: present.map((row) => ({
             id: row.id, finishedAt: isoOf(row.finished_at), size: row.file_size === null ? null : Number(row.file_size),
             recordsDeleted: row.status === 'done' && !!row.delete_records
@@ -655,7 +664,7 @@ async function overview() {
 
 module.exports = {
     ACTIVE_STATUSES, httpError, formatSize, preview, criteriaFromSettings, startRun, ensureRecovered, isBusy: () => state.busy, progressFor,
-    getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, overview, readAutomationState, writeAutomationState,
+    getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, filesOnDisk, overview, readAutomationState, writeAutomationState,
     cleanUp, finishRun // for the unit tests
 };
 // <Jun Kai end>
