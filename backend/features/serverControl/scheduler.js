@@ -60,6 +60,7 @@ function unseenOff(list, now, before) {
     const from = known.length ? new Date(Math.max(...known)) : new Date(now.getTime() - 14 * 86400000);
     const began = policies.transitions(list, from, now).filter((c) => !c.on).pop();
     if (!began && !state.lastOn) return null;
+    if (policies.transitions(list, now, new Date(now.getTime() + 5 * 60 * 1000)).some((c) => c.on)) return null; // back in a few minutes, like in policies.decide
     const clock = (date) => date.toLocaleString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
     return {
         key: `off|${(began ? began.at : now).toISOString()}`,
@@ -76,7 +77,7 @@ function tick(now = new Date()) {
     const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn });
     // lastOn is null on the first tick after a start: that is not a switch
     const switchedOn = decision.on && state.lastOn === false;
-    const unseen = (!before || now - before > PAUSE_MS) && !decision.on && !decision.backSoon ? unseenOff(list, now, before) : null;
+    const unseen = (!before || now - before > PAUSE_MS) && !decision.on ? unseenOff(list, now, before) : null;
     state.lastOn = decision.on;
     if (control.readModeConfig().mode !== 'auto') return;
 
