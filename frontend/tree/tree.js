@@ -990,7 +990,9 @@ class TreeManager {
             const response = await fetch(`/api/tree${query}`);
             const data = await response.json();
 
-            this.visitors = Array.isArray(data) ? data : [];
+            if (!Array.isArray(data)) throw new Error('the answer has no list of leaves'); // <Jun Kai/> no empty tree: see below
+            this.visitors = data;
+            this.leavesYear = year; // <Jun Kai/>
             if (this.demoLandingEnabled && !this.isReviewMode && !this.visitors.length) {
                 this.visitors = [this.createDemoLandingVisitor()];
             }
@@ -998,10 +1000,17 @@ class TreeManager {
             console.log(`Loaded ${this.visitors.length} visitors`);
         } catch (error) {
             console.error('Error fetching visitor data:', error);
-            this.visitors = this.demoLandingEnabled && !this.isReviewMode
-                ? [this.createDemoLandingVisitor()]
-                : [];
-            this.updateLandingLeafState(this.visitors);
+            // <Jun Kai start>
+            // The leaves of this year that are on the tree stay. An empty list in their place would make every leaf of the
+            // year a new one at the next answer: all of them would be drawn, fly in and fall, which can hold a wall for minutes.
+            if (this.demoLandingEnabled && !this.isReviewMode) {
+                this.visitors = [this.createDemoLandingVisitor()];
+                this.updateLandingLeafState(this.visitors);
+            } else if (this.leavesYear !== year) {
+                this.visitors = [];
+                this.leavesYear = year;
+            }
+            // <Jun Kai end>
         }
     }
 
@@ -1009,6 +1018,7 @@ class TreeManager {
         try {
             const response = await fetch('/api/tree/years');
             const data = await response.json();
+            this.yearsUnread = !response.ok; // <Jun Kai/> the database does not answer: the book must not say "0 leaves" then
 
             this.currentYear = Number(data.currentYear) || new Date().getFullYear();
             this.selectedYear = this.isReviewMode ? this.selectedYear : this.currentYear;
@@ -1035,6 +1045,7 @@ class TreeManager {
             this.reviewIndex = activeIndex >= 0 ? activeIndex : 0;
         } catch (error) {
             console.error('Error fetching tree year review data:', error);
+            this.yearsUnread = true; // <Jun Kai/>
             this.reviewYears = [{
                 year: this.currentYear,
                 leafCount: this.visitors.length,
@@ -1475,7 +1486,7 @@ class TreeManager {
         // <Jun Kai start>
         // archived leaves are in the count but no longer on that year's tree, so the book says how many
         const archivedLeaves = Number(page.archivedLeafCount) || 0;
-        this.bookCount.textContent = `${leafCount} ${leafCount === 1 ? 'leaf' : 'leaves'}${archivedLeaves ? ` · ${archivedLeaves} archived` : ''}`;
+        this.bookCount.textContent = this.yearsUnread ? 'Leaves cannot be counted now' : `${leafCount} ${leafCount === 1 ? 'leaf' : 'leaves'}${archivedLeaves ? ` · ${archivedLeaves} archived` : ''}`;
         // <Jun Kai end>
         this.reviewTreePreview.innerHTML = '';
 
@@ -1654,7 +1665,8 @@ class TreeManager {
             };
         }
 
-        if (this.isReviewMode) {
+        // <Jun Kai/> without leaves (none yet, or not read yet) the number of the fallen ones that is kept stays as it is
+        if (this.isReviewMode || !visitors.length) {
             return {
                 visibleVisitors: visitors,
                 shouldFallAway: false,
