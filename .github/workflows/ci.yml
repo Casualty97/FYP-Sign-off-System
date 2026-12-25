@@ -7,7 +7,8 @@ permissions:
 jobs:
   two-cuts:
     strategy:
-      fail-fast: false
+      fail-fast: false # and at most 6 at a time, the other checks need runners too
+      max-parallel: 6
       matrix:
         program: [powershell, pwsh]
         part: [1, 2, 3, 4, 5, 6]
