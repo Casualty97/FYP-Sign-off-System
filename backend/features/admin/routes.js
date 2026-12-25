@@ -2302,7 +2302,7 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
             'negative-feedback-spike',
             (manyNegativeAnswers && negativeThisWeek.length >= 5) || pendingPledges.length >= 4 ? 'high' : 'medium', // <Jun Kai/>
             manyNegativeAnswers ? 'Negative feedback needs review' : 'Pledges wait for a decision', // <Jun Kai/>
-            `Negative opinions about the visit this week: ${negativeThisWeek.length} of ${opinionsThisWeek.length} (answers read: ${thisWeekItems.length}). Pledges waiting for a decision: ${pendingPledges.length}.`, // <Jun Kai/>
+            `${negativeThisWeek.length} of ${opinionsThisWeek.length} opinions are negative this week (answers read: ${thisWeekItems.length}). Pledges waiting for a decision: ${pendingPledges.length}.`, // <Jun Kai/>
             // <Jun Kai start>
             manyNegativeAnswers ? 'Open the feedback insight summary and pledge moderation table, then resolve the repeated concern before the next kiosk session.' : 'Open the Pledgeboard page and approve or reject the pledges that wait.',
             manyNegativeAnswers ? `${negativeThisWeek.length} negative` : `${pendingPledges.length} waiting`

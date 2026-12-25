@@ -60,7 +60,7 @@ test('the Dashboard asks for a review because of answers, never because of pledg
     answers = visit('It was not good', 'The staff were unfriendly', 'The kiosk was unhelpful', 'It was unclear', 'I am unhappy');
     const [notice] = await alerts();
     assert.equal(notice.id, 'negative-feedback-spike');
-    assert.match(notice.message, /^Negative opinions about the visit this week: 5 of 5 \(answers read: 5\)/);
+    assert.match(notice.message, /^5 of 5 opinions are negative this week \(answers read: 5\)/);
     // the same words on both pages: the question counts there too
     pledges = [];
     answers = [[LEARN, 'Plastic is bad for turtles'], [LEARN, 'Food waste is a problem in Singapore'], [LEARN, 'it is difficult to recycle styrofoam']];
@@ -80,11 +80,11 @@ test('a notice about waiting pledges speaks of pledges, not of a concern that no
     assert.deepEqual((await alerts()).map((one) => [one.title, one.severity]), [['Pledges wait for a decision', 'medium']], 'five of 25 are not many');
     answers = visit('It was fun');
     let [notice] = await alerts();
-    assert.deepEqual([notice.title, notice.message], ['Pledges wait for a decision', 'Negative opinions about the visit this week: 0 of 1 (answers read: 1). Pledges waiting for a decision: 2.']);
+    assert.deepEqual([notice.title, notice.message], ['Pledges wait for a decision', '0 of 1 opinions are negative this week (answers read: 1). Pledges waiting for a decision: 2.']);
     assert.deepEqual([notice.suggestedAction, notice.metric], ['Open the Pledgeboard page and approve or reject the pledges that wait.', '2 waiting']);
     answers = visit('It was slow', 'The staff were rude', 'It was boring');
     [notice] = await alerts();
-    assert.deepEqual([notice.title, notice.message, notice.metric], ['Negative feedback needs review', 'Negative opinions about the visit this week: 3 of 3 (answers read: 3). Pledges waiting for a decision: 2.', '3 negative']);
+    assert.deepEqual([notice.title, notice.message, notice.metric], ['Negative feedback needs review', '3 of 3 opinions are negative this week (answers read: 3). Pledges waiting for a decision: 2.', '3 negative']);
     assert.match(notice.suggestedAction, /repeated concern/);
 });
 
@@ -104,7 +104,7 @@ test('only an answer with an opinion counts, and the page says how many answers 
     answers = ten(2);
     assert.deepEqual((await alerts()).map((one) => one.id), ['monitoring-normal']);
     answers = ten(3);
-    assert.deepEqual((await alerts()).map((one) => [one.title, one.message]), [['Negative feedback needs review', 'Negative opinions about the visit this week: 3 of 3 (answers read: 20). Pledges waiting for a decision: 0.']]);
+    assert.deepEqual((await alerts()).map((one) => [one.title, one.message]), [['Negative feedback needs review', '3 of 3 opinions are negative this week (answers read: 20). Pledges waiting for a decision: 0.']]);
     answers = ten(10);
     let got = await report();
     assert.deepEqual(got.sentiment, { positive: 0, neutral: 0, negative: 10, total: 10 });
