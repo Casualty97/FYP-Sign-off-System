@@ -59,10 +59,15 @@ function sampleMessage(result) {
 
 let cached = null;
 
-// the lines for the System Health database card; the email sample is taken again at most every 10 minutes
-async function cardHint({ now = Date.now(), env = process.env, sample = sampleOpens } = {}) {
+// the warnings for the System Health database card, one line each; the email sample is taken again at most every 10 minutes
+async function cardLines({ now = Date.now(), env = process.env, sample = sampleOpens } = {}) {
     if (!cached || now - cached.at >= SAMPLE_EVERY_MS) cached = { at: now, result: await sample() };
-    const lines = keyProblems(env).concat(sampleMessage(cached.result) || []);
+    return keyProblems(env).concat(sampleMessage(cached.result) || []);
+}
+
+// the same as one text
+async function cardHint(options) {
+    const lines = await cardLines(options);
     return lines.length ? lines.join(' ') : undefined;
 }
 
@@ -82,5 +87,5 @@ function warnAtStart({ env = process.env, warn = console.warn, sample = sampleOp
 
 const resetCache = () => { cached = null; };
 
-module.exports = { keyProblems, loginProblem, sampleOpens, sampleMessage, cardHint, warnAtStart, resetCache, SAMPLE_SIZE };
+module.exports = { keyProblems, loginProblem, sampleOpens, sampleMessage, cardLines, cardHint, warnAtStart, resetCache, SAMPLE_SIZE };
 // <Jun Kai end>

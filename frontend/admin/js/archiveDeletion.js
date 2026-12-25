@@ -7,7 +7,7 @@ function initializeDeletionControls() {
     const userRole = sessionStorage.getItem('userRole');
     const deletionControls = document.getElementById('archive-deletion-controls');
     
-    // <Jun Kai/> hidden instead of a display style: the control is a button in the filter bar now
+    // <Jun Kai/> hidden instead of a display style: the control is a button beside the page title
     const selectAll = document.getElementById('select-all-archive');
     if (selectAll) selectAll.hidden = userRole !== 'system_admin';
     if (userRole === 'system_admin' && deletionControls) {

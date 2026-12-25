@@ -110,6 +110,9 @@ const HEALTH_NOTES = {
 const healthNote = (key) => (HEALTH_NOTES[key] ? uiInfo(HEALTH_NOTES[key][0], HEALTH_NOTES[key][1]) : '');
 // <Jun Kai end>
 
+// the warnings on a card whose check itself is fine: each is a note of its own, not a part of the small grey text
+const healthWarnings = (check) => (check && check.detail && Array.isArray(check.detail.warnings) ? check.detail.warnings.filter(Boolean) : []);
+
 function renderHealthCard(check) {
     const tone = HEALTH_STATUS_TONE[check.status] || 'muted';
     const lines = healthDetailLines(check).filter(Boolean).map((line) => {
@@ -128,6 +131,7 @@ function renderHealthCard(check) {
                 </div>
             </div>
             <div class="health-card-summary">${escapeHtmlSafe(check.summary || '')}${check.cached ? '<span class="health-cached">cached</span>' : ''}</div>
+            ${healthWarnings(check).map((text) => `<p class="ui-note ui-note-warn health-card-warn">${escapeHtmlSafe(text)}</p>`).join('')}
             ${lines ? `<div class="health-card-detail">${lines}</div>` : ''}
             ${healthHistoryStrip(check.key)}
         </div>`;
@@ -301,12 +305,14 @@ function renderHealthSummary() {
     if (counts.off) parts.push(`${counts.off} switched off`);
     const lookAt = counts.down || counts.warn || counts.unknown;
     const sub = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.${lookAt ? ' The ones to look at are listed first.' : ''}` : `All ${counts.ok} checks on this page are healthy.`;
+    // the warnings of a healthy check do not change the state, but the top of the page says that there are some
+    const warned = healthLast.checks.filter((check) => healthWarnings(check).length).map((check) => `${plural(healthWarnings(check).length, 'warning', 'warnings')} on the ${check.label} card${visible.includes(check.key) ? '' : ', which is hidden under Customise'}.`);
     const shown = [[counts.ok, 'healthy']];
     if (counts.warn) shown.push([counts.warn, 'attention']);
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
     if (counts.off) shown.push([counts.off, 'off']);
-    setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub].filter(Boolean).join(' '), shown);
+    setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub, ...warned].filter(Boolean).join(' '), shown);
     if (at) at.textContent = `Checked at ${time}`;
 }
 // <Jun Kai end>

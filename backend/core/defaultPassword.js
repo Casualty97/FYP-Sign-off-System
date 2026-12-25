@@ -95,15 +95,15 @@ async function openAccounts() {
     return open;
 }
 
-// The checks for the System Health page, with the line on the database card, beside the hint about the email key.
+// The checks for the System Health page, with the line on the database card, after the warnings about the email key.
 // Without the file, the account or an answer of the database there is no line.
 async function withLine(checks) {
     const card = checks.find((check) => check.key === 'database');
     if (!card || card.status === 'down') return checks;
     const open = await openAccounts().catch(() => []);
     if (!open.length) return checks;
-    const hint = [card.detail.hint, ...open.map(words)].filter(Boolean).join(' ');
-    return checks.map((check) => (check === card ? { ...card, detail: { ...card.detail, hint } } : check));
+    const warnings = [...(card.detail.warnings || []), ...open.map(words)];
+    return checks.map((check) => (check === card ? { ...card, detail: { ...card.detail, warnings } } : check));
 }
 
 // only the admin server asks for this (server.js)
