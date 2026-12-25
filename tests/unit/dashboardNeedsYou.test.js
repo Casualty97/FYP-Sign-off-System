@@ -1,0 +1,132 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the Needs you card of the Dashboard (frontend/admin/js/dashboardWidgets.js): open incidents come first, a
+// list that could not be read is said, and "nothing" is only said when both lists were read. Also for numbers that could
+// not be read again. The real file runs here with a fake page.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const FILE = path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js');
+const esc = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').trim();
+
+// answers: { incidents, alerts, kiosk, series, overview }; a missing one is a request that fails
+async function dashboard(answers) {
+    const drawn = [];
+    const context = vm.createContext({
+        window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance,
+        escapeHtmlSafe: esc, uiIcon: () => '', incidentAgoText: () => '5 min ago',
+        fetch: async (url) => {
+            const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
+            if (!answers[key]) throw new Error('no answer');
+            return { ok: true, status: 200, json: async () => ({ success: true, [key]: answers[key], ...(Array.isArray(answers[key]) ? {} : answers[key]) }) };
+        }
+    });
+    vm.runInContext(`${fs.readFileSync(FILE, 'utf8')}\nthis.widgets = dashboardWidgets;`, context);
+    const { widgets } = context;
+    widgets.onChange((name) => drawn.push(name));
+    const load = (type, quiet) => widgets.load(widgets.needsOf({ type, size: 'M' }), !!quiet, quiet);
+    return { widgets, answers, drawn, load, html: (type, size = 'M') => widgets.html({ type, size }, { w: 400, h: 500 }, 'Card') };
+}
+const incident = (more) => ({ id: 1, title: 'Kiosk server down', severity: 'critical', status: 'open', opened_at: '2026-12-23T01:00:00Z', look: 'found', ...more });
+const ALERT = { id: 'pledges', severity: 'high', title: 'Few pledges', message: 'Only 2 today' };
+const NONE = 'No open incident and no alert';
+async function needs(answers) {
+    const page = await dashboard(answers);
+    await page.load('needs');
+    const html = page.html('needs');
+    return { text: words(html), titles: [...html.matchAll(/<strong title="([^"]*)">/g)].map((m) => m[1]), dots: [...html.matchAll(/<i class="is-(\w+)"/g)].map((m) => m[1]), count: page.widgets.needsCount() };
+}
+
+test('open incidents stand first, the worst on top, and they count', async () => {
+    const said = await needs({ incidents: [incident({ title: 'CPU high', severity: 'warn' }), incident()], alerts: [ALERT] });
+    assert.deepEqual(said.titles, ['Kiosk server down', 'CPU high', 'Few pledges']);
+    assert.deepEqual([said.dots, said.count], [['red', 'amber', 'red'], 3]);
+    assert.ok(!said.text.includes(NONE));
+});
+
+test('the answer under the title names the worst thing, whatever is on the board, and never says all is well on half an answer', async () => {
+    const quiet = [{ id: 'monitoring-normal', severity: 'low', title: 'All normal' }];
+    const said = async (answers) => { const page = await dashboard(answers); await page.load('needs'); const a = page.widgets.answer(); return [a.tone, a.text, a.sub, a.id]; };
+    assert.deepEqual(await said({ incidents: [incident({ id: 7, title: 'CPU high', severity: 'warn' }), incident({ id: 9 })], alerts: [ALERT] }), ['fault', 'Kiosk server down', 'Open incident, opened 5 min ago. 2 more things need you.', 9]);
+    assert.deepEqual(await said({ incidents: [incident({ id: 7, title: 'CPU high', severity: 'warn' })] }), ['warn', 'CPU high', 'Open incident, opened 5 min ago. The alerts could not be read.', 7]);
+    assert.deepEqual(await said({ incidents: [], alerts: [ALERT] }), ['warn', 'Few pledges', 'Only 2 today', undefined]);
+    assert.deepEqual((await said({ incidents: [], alerts: quiet })).slice(0, 2), ['ok', NONE]);
+    assert.deepEqual((await said({ incidents: [incident({ look: 'gone' })], alerts: quiet })).slice(0, 3), ['ok', NONE, 'What is still listed needs nobody now.']);
+    assert.deepEqual((await said({ alerts: quiet })).slice(0, 2), ['warn', 'The incidents could not be read.']);
+    assert.deepEqual((await said({ incidents: [] })).slice(0, 2), ['warn', 'The alerts could not be read.']);
+    const page = await dashboard({ incidents: [], alerts: quiet });
+    assert.equal(page.widgets.answer().text, 'Checking what needs you', 'before the first answer');
+    await page.load('needs');
+    page.answers.incidents = page.answers.alerts = null;
+    await page.load('needs', true);
+    assert.equal(page.widgets.answer().tone, 'calm', 'an old "none" is not green');
+    assert.match(page.widgets.answer().sub, /^These are from .*, newer ones could not be read\.$/);
+});
+
+test('nothing is only said when both lists were read and are empty', async () => {
+    const quiet = [{ id: 'monitoring-normal', severity: 'low', title: 'All normal' }];
+    assert.ok((await needs({ incidents: [], alerts: quiet })).text.includes(NONE));
+    for (const [answers, words] of [[{ alerts: quiet }, 'The incidents could not be read'], [{ incidents: [] }, 'The alerts could not be read'], [{}, 'The incidents and the alerts could not be read']]) {
+        const said = await needs(answers);
+        assert.ok(said.text.includes(words) && !said.text.includes(NONE), said.text);
+    }
+    // what was read is still shown, under the line about what was not
+    const half = await needs({ alerts: [ALERT] });
+    assert.deepEqual([half.titles, half.count], [['The incidents could not be read', 'Few pledges'], 1]);
+    assert.equal((await needs({})).count, null);
+});
+
+test('an incident that is handled or not found any more is told below the rest and does not count, a test is left out', async () => {
+    const said = await needs({ incidents: [incident({ status: 'acknowledged', acknowledged_by: 'jane', title: 'Handled' }), incident({ look: 'gone', title: 'Gone' }), incident({ test: true, title: 'Made up' })], alerts: [ALERT] });
+    assert.deepEqual([said.titles, said.count], [['Few pledges', 'Handled', 'Gone'], 1]);
+    assert.match(said.text, /Being handled by jane.*Not found any more by the newest check/);
+    // an incident nobody looked for lately still needs somebody
+    assert.equal((await needs({ incidents: [incident({ look: 'old' })], alerts: [] })).count, 1);
+});
+
+test('numbers that could not be read again say from when they are, until the next good answer', async () => {
+    const page = await dashboard({ incidents: [], alerts: [] });
+    await page.load('needs');
+    assert.doesNotMatch(page.html('needs'), /could not be read/);
+    page.drawn.length = 0;
+    const kept = page.answers.incidents;
+    page.answers.incidents = null;
+    await page.load('needs', true);
+    assert.deepEqual(page.drawn, ['incidents'], 'drawn again once');
+    assert.match(page.html('needs'), /<span class="wg-tag is-amber" title="The newest numbers could not be read">From \d/);
+    await page.load('needs', true);
+    assert.deepEqual(page.drawn, ['incidents'], 'and not at every failure');
+    page.answers.incidents = kept;
+    await page.load('needs', true);
+    assert.deepEqual(page.drawn, ['incidents', 'incidents'], 'the same numbers as before still take the mark away');
+    assert.doesNotMatch(page.html('needs'), /From \d/);
+});
+
+test('a planned closing is told beside a kiosk server that does not answer', async () => {
+    const page = await dashboard({ kiosk: { kiosk_running: false, kiosk: { open: false, byAdmin: true } } });
+    await page.load('kiosk');
+    assert.match(words(page.html('kiosk')), /Stopped the kiosk server is not answering, and the kiosk is closed by an admin until Start kiosk/);
+    page.answers.kiosk = { kiosk_running: false, kiosk: { open: true } };
+    await page.load('kiosk', true);
+    assert.match(words(page.html('kiosk')), /the kiosk server is not answering Kiosk server/);
+});
+
+test('the disk date has the rough range of the Maintenance page, and only for the same estimate', async () => {
+    const series = { points: [], forecast: { disk: { daysUntilFull: 187, totalGb: 475, lastUsedGb: 260 } } };
+    const text = async (overview, disk) => {
+        const page = await dashboard({ series: { ...series, forecast: { disk: { ...series.forecast.disk, ...disk } } }, overview });
+        await page.load('forecast');
+        return words(page.html('forecast', 'S'));
+    };
+    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }), /187 days until the disk is full, rough range 176 to 264 days/);
+    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: null } }), /until the disk is full, not before 176 days/);
+    assert.doesNotMatch(await text({ disk: { days: 90, daysLow: 80, daysHigh: 100 } }), /range/, 'another estimate');
+    assert.doesNotMatch(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }, { stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /range/);
+    assert.match(await text(null), /187 days until the disk is full/);
+});
+// <Jun Kai end>

@@ -20,7 +20,7 @@ let healthHistoryAt = 0;
 let healthHistoryNote = '';
 
 // off: switched off on purpose (Ollama while Local AI models is off), never counted as a problem
-const HEALTH_STATUS_LABEL = { ok: 'Healthy', warn: 'Attention', down: 'Down', unknown: 'Unknown', off: 'Off' };
+const HEALTH_STATUS_LABEL = { ok: 'Healthy', warn: 'Needs a look', down: 'Down', unknown: 'Unknown', off: 'Off' };
 const HEALTH_STATUS_TONE = { ok: 'ok', warn: 'warn', down: 'down', unknown: 'muted', off: 'muted' };
 const HEALTH_ICON_NAME = { database: 'database', kiosk: 'monitor', disk: 'disk', server: 'server', ollama: 'brain', email: 'mail', tablets: 'tablet', automation: 'clock', incidents: 'alert' };
 const HEALTH_ORDER = ['database', 'kiosk', 'ollama', 'email', 'disk', 'server', 'automation', 'tablets', 'incidents'];
@@ -30,7 +30,7 @@ const HEALTH_LABEL = {
 };
 // 'incidents' is the incidents summary under the status line (incidents.js), never a card
 const HEALTH_PANEL_KEYS = ['incidents'];
-const HEALTH_BLOCK_WORD = { o: 'Healthy', w: 'Attention', d: 'Down', u: 'Unknown', '-': 'Not checked' };
+const HEALTH_BLOCK_WORD = { o: 'Healthy', w: 'Needs a look', d: 'Down', u: 'Unknown', '-': 'Not checked' };
 // <Jun Kai end>
 
 function healthRelativeTime(secondsAgo) {
@@ -95,16 +95,16 @@ const healthVisibleKeys = () => HEALTH_ORDER.filter((key) => !healthHidden().inc
 const healthCardKeys = () => healthVisibleKeys().filter((key) => !HEALTH_PANEL_KEYS.includes(key));
 
 // <Jun Kai start>
-// The note behind the "i" on each card: how that check decides between healthy, attention and down. Fixed text; the
+// The note behind the "i" on each card: how that check decides between healthy, needs a look and down. Fixed text; the
 // numbers are the ones in backend/features/health/checks.js.
 const HEALTH_NOTES = {
     database: ['MySQL database', '<div>Sends the database one small question and times the answer. Slower than 1 second is amber. No answer within 5 seconds is red.</div>'],
     kiosk: ['Kiosk server', '<div>Asks for the kiosk\'s feedback page on port 3003. Any answer except a server error counts as running.</div><div>The kiosk server is the second program that npm start runs, beside the admin server. It gives the wall screen on this PC its pages. The tablets load theirs from the admin server, so they keep working while the kiosk server is down.</div>'],
-    ollama: ['Ollama (local AI)', '<div>Asks Ollama on this PC which AI models are installed. No model is amber, no answer within 4 seconds is red. When Local AI models is switched off in the incident settings, this card is grey and Ollama is not asked.</div><div>It has no 24 hour strip, because it is checked only while this page is open.</div>'],
+    ollama: ['Ollama (local AI)', '<div>Asks Ollama on this PC which AI models are installed. No model is amber, no answer within 4 seconds is red. When the features that use it are switched off on the AI Settings page, this card is grey and Ollama is not asked.</div><div>It has no 24 hour strip, because it is checked only while this page is open.</div>'],
     email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once, up to 5 times in 5 minutes; after that it shows the kept result.</div>'],
     disk: ['Disk space', '<div>The used share of the drive the project is on. It turns amber and red at the alert lines set on the Hardware page (85 % and 95 % unless changed).</div>'],
     server: ['Server PC', '<div>CPU use measured over 0.4 seconds and the memory in use. Amber and red follow the alert lines of the Hardware page, where the graphs and the forecast are.</div>'],
-    tablets: ['Tablets', '<div>Counts the kiosk screens that reported in time. Amber when none of the known tablets reported within Offline after, grey when no tablet has reported yet.</div><div>The table under the cards lists each tablet, with its name and when it last reported.</div>'],
+    tablets: ['Tablets', '<div>Counts the devices that have the feedback page open and reported in time. Amber when none of the known ones reported within Offline after, grey when none has reported yet.</div><div>Any browser with the feedback page open counts, also one on a PC, because the page cannot tell a tablet from another device. Give each real tablet a name in the table under the cards, and the rest stands out.</div>'],
     automation: ['Schedules', '<div>Grey when automation is switched off on this machine. Amber in manual mode, or when automatic mode has no policy that is enabled and Active. Green otherwise, with the next stop and start.</div>']
 };
 const healthNote = (key) => (HEALTH_NOTES[key] ? uiInfo(HEALTH_NOTES[key][0], HEALTH_NOTES[key][1]) : '');
@@ -142,7 +142,7 @@ function healthHistoryStrip(key) {
     if (!healthHistory || !Object.keys(healthHistory.checks).length) return '';
     const blocks = healthHistory.checks[key];
     if (!blocks) return `<div class="health-hist-none">${key === 'ollama' ? 'No 24-hour history: Ollama is checked only while this page is open.' : 'No result recorded in the last 24 hours.'}</div>`;
-    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
     const counts = {};
     const spans = [...blocks].map((letter, i) => {
         counts[letter] = (counts[letter] || 0) + 1;
@@ -289,26 +289,28 @@ function renderHealthSummary() {
     // only a check that was healthy counts as healthy: one without a result or switched off never does
     const calm = counts.unknown ? (counts.ok ? `No faults found, ${counts.unknown === 1 ? '1 check' : `${counts.unknown} checks`} gave no result` : 'No check has a result yet')
         : counts.ok ? 'All checks healthy' : 'Every check here is switched off';
-    const time = new Date(healthLast.checkedAt).toLocaleTimeString('en-SG', { hour12: false });
+    const time = new Date(healthLast.checkedAt).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
     const old = Math.abs(Date.now() - healthLast.readAt) > 90000; // three rounds of this page (startHealthPolling)
     // settings files that need a look (backend/core/settingsFile.js) are told here, because a card can be hidden
     const files = Array.isArray(healthLast.settingsFiles) ? healthLast.settingsFiles : [];
-    const state = counts.down ? 'down' : counts.warn || files.length ? 'warn' : counts.unknown || !counts.ok || old ? 'muted' : 'ok';
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    // a healthy check can carry warnings (stored emails that do not open): the check answers, and somebody has to read them
+    const notes = healthLast.checks.reduce((n, check) => n + healthWarnings(check).length, 0);
+    const state = counts.down ? 'down' : counts.warn || files.length || (notes && !old) ? 'warn' : counts.unknown || !counts.ok || old ? 'muted' : 'ok';
     const line = state === 'down' ? `${plural(counts.down, 'check is', 'checks are')} down`
-        : counts.warn ? `${plural(counts.warn, 'check needs', 'checks need')} attention`
-            : files.length ? `${plural(files.length, 'settings file needs', 'settings files need')} a look` : old ? `Last checked at ${time}` : calm;
+        : counts.warn ? `${plural(counts.warn, 'check needs', 'checks need')} a look`
+            : files.length ? `${plural(files.length, 'settings file needs', 'settings files need')} a look` : old ? `Last checked at ${time}` : notes ? `${counts.unknown ? 'No faults found' : counts.ok ? 'All checks answer' : 'Every check here is switched off'}, ${plural(notes, 'warning', 'warnings')} to read` : calm;
     const parts = [];
     if (counts.down) parts.push(`${counts.down} down`);
-    if (counts.warn) parts.push(`${counts.warn} need${counts.warn === 1 ? 's' : ''} attention`);
+    if (counts.warn) parts.push(`${counts.warn} need${counts.warn === 1 ? 's' : ''} a look`);
     if (counts.unknown) parts.push(`${counts.unknown} unknown`);
     if (counts.off) parts.push(`${counts.off} switched off`);
     const lookAt = counts.down || counts.warn || counts.unknown;
     const sub = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.${lookAt ? ' The ones to look at are listed first.' : ''}` : `All ${counts.ok} checks on this page are healthy.`;
-    // the warnings of a healthy check do not change the state, but the top of the page says that there are some
+    // the top of the page names the cards that carry the warnings
     const warned = healthLast.checks.filter((check) => healthWarnings(check).length).map((check) => `${plural(healthWarnings(check).length, 'warning', 'warnings')} on the ${check.label} card${visible.includes(check.key) ? '' : ', which is hidden under Customise'}.`);
     const shown = [[counts.ok, 'healthy']];
-    if (counts.warn) shown.push([counts.warn, 'attention']);
+    if (counts.warn) shown.push([counts.warn, counts.warn === 1 ? 'needs a look' : 'need a look']);
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
     if (counts.off) shown.push([counts.off, 'off']);

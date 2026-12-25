@@ -333,6 +333,8 @@ const maintenanceVerdict = (() => {
             ai: fromHealth('ollama', { ok: 'Ready', warn: 'Needs a look', down: 'Not running', off: 'Switched off' }),
             pc: fromHealth('disk', {})
         };
+        // switched off on purpose: nothing uses it, so the map and the live twin leave its box out
+        if (health.ollama && health.ollama.status === 'off') out.ai.gone = true;
         // the Tablets check lists every tablet it knows, so the box can say how many report in
         const tab = health.tablets, devices = tab && tab.status === 'ok' && tab.detail && Array.isArray(tab.detail.devices) ? tab.detail.devices : [];
         const online = devices.filter((d) => d && d.online).length;

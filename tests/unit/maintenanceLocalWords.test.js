@@ -315,12 +315,12 @@ test('a database that answers with an error is not called not reachable: every h
         ml.tone(nodes, local);
         return [panel.title, band.dot, band.text, nodes.database.line, nodes.database.title, panel.parts[2].head, panel.changes[0]];
     };
-    const MAY = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
+    const MAY = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
     const ERROR = ['Database answers with an error', 'Database answers with an error', 'Visitors may not be able to sign off: the database answers with an error.', 'Answers with an error',
         'The database answered the last question of the admin server with an error', 'May not be readable while the database answers with an error', MAY];
     const AWAY = ['Database not reachable', 'Database not reachable', 'Visitors may not be able to sign off: the database is not reachable.', 'Not reachable',
         'The database did not answer the last time the admin server asked it', 'Cannot be read until the database is back',
-        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.'];
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.'];
     // the kind the route sends comes first; an answer with no kind is read from its plain error code
     assert.deepEqual(said(down({ database: { reason: 'ER_ACCESS_DENIED_ERROR', kind: 'error' } })), ERROR);
     assert.deepEqual(said(down({ database: { reason: 'ER_BAD_DB_ERROR' } })), ERROR);
@@ -386,7 +386,7 @@ test('the panel has three separate parts with plain names, and says what cannot 
     assert.deepEqual(part(down(), 'unread').list, NAMES);
     assert.equal(panel.old, '');
     assert.deepEqual(panel.changes, [
-        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
         'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save. Their audit entries wait on the server PC and go into the audit log once the database answers again.',
         'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server, but while the database does not work the kiosk server stops again by itself within about 5 minutes.',
