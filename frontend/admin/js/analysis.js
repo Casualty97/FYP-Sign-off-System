@@ -258,11 +258,11 @@ function closeAiCachePanel() {
     document.getElementById('ai-cache-open').focus({ preventScroll: true });
 }
 
-// "21 Nov, 09:58" for a date the browser can read; anything else is shown as it came
+// "21 Nov, 9:58 am" for a date the browser can read; anything else is shown as it came
 function formatFlaggedDate(value) {
     const date = new Date(value);
     if (!value || Number.isNaN(date.getTime())) return value || '-';
-    return `${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+    return `${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${date.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' })}`;
 }
 // <Jun Kai end>
 

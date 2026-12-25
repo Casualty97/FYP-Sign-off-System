@@ -95,7 +95,7 @@ const dashboardBoard = (function () {
     function stamp() {
         const now = new Date();
         updated = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · updated ' +
-            now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            now.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
         header();
     }
     // quiet: numbers from the refresh every 30 seconds

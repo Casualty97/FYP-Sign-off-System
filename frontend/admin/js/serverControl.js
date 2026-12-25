@@ -1407,7 +1407,7 @@ function formatPlannedTime(iso) {
     const now = new Date();
     const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     const dayDiff = Math.round((startOfDay(date) - startOfDay(now)) / 86400000);
-    const time = date.toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const time = date.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
     if (dayDiff === 0) return `Today ${time}`;
     if (dayDiff === 1) return `Tomorrow ${time}`;
     return `${date.toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;

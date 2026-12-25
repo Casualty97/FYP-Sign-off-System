@@ -233,8 +233,8 @@ const dashboardWidgets = (function () {
         firstFeedback: 'sent feedback', firstPledge: 'made a pledge', photoKeepsake: 'took a photo or got the keepsake email',
         likedPledge: 'got a like on a pledge', repeatVisitor: 'came back again', topicExplorer: 'pledged on 2 or more topics'
     };
-    const ACTIONS = [['message', 'View Feedback', 'feedback-data'], ['tree', 'Digital Tree', 'digital-tree'], ['clipboard', 'Pledgeboard', 'pledgeboard'],
-        ['download', 'Export Data', 'data-export'], ['help', 'Questions', 'questions'], ['users', 'Users', 'users'],
+    const ACTIONS = [['message', 'View Feedback', 'feedback-data'], ['tree', 'Tree Leaves', 'digital-tree'], ['clipboard', 'Pledgeboard', 'pledgeboard'],
+        ['download', 'Data Export', 'data-export'], ['help', 'Questions', 'questions'], ['users', 'Users', 'users'],
         ['check', 'System Health', 'health'], ['activity', 'Incidents', 'incidents'], ['cpu', 'Hardware', 'hardware']];
     // the board tells which pages this admin may open, so Quick actions shows no button that would do nothing
     let mayOpen = () => true;
@@ -287,14 +287,14 @@ const dashboardWidgets = (function () {
             return { key, name, tip, v, note: notes[key] || '', brief: brief[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
         });
     }
-    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
     // "5 min ago" in the words of the incidents list
     const ago = (iso) => (typeof incidentAgoText === 'function' ? incidentAgoText(iso, Date.now()) : shortDate(iso));
     const plainText = (text) => (typeof incidentText === 'function' ? incidentText(text) : String(text || ''));
     const INCIDENT_DOT = { critical: 'red', warn: 'amber' };
-    const INCIDENT_WORD = { critical: 'Critical', warn: 'Attention', info: 'Info' };
+    const INCIDENT_WORD = { critical: 'Fault', warn: 'Needs a look', info: 'Info' };
     const incidentTag = (incident) => (incident.test ? '<b class="inc-tag-test">Test</b>' : '');
-    const HEALTH_WORDS = { o: 'Healthy', w: 'Attention', d: 'Down', u: 'Unknown', '-': 'Not checked' };
+    const HEALTH_WORDS = { o: 'Healthy', w: 'Needs a look', d: 'Down', u: 'Unknown', '-': 'Not checked' };
     const HEALTH_RANK = { '-': 0, u: 1, o: 2, w: 3, d: 4 };
     const worse = (a, b) => ((HEALTH_RANK[b] || 0) > (HEALTH_RANK[a] || 0) ? b : a);
     // The checks this admin shows on the System Health page (the ones they removed there are left out here too), each

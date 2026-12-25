@@ -487,7 +487,8 @@ function miEffect(inc) {
 // the lines under "What it means": the effect, then what else the last path check says
 function miEffectRows(inc, short) {
     const done = miDone(inc), pair = miEffect(inc), over = !done && miOver(inc);
-    const rows = [['bad', done || over ? pair[1] : pair[0]]];
+    // a false alarm did not happen, so the effect of its fault is only what the alarm said
+    const rows = done && inc.verdict === 'false-alarm' ? [['off', 'It was marked as a false alarm. The alarm said: "' + pair[1] + '"']] : [['bad', done || over ? pair[1] : pair[0]]];
     if (over === 'gone') rows.push(['ok', 'The newest check did not find it any more.' + (inc.look === 'gone' ? ' The incident closes when it stays that way.' : '')]);
     if (over === 'fixed') rows.push(['ok', 'The checks after the fix found it working.']);
     if (over === 'old') {
@@ -1139,7 +1140,7 @@ function mtBandExtra(v) {
         if (recent) {
             text = 'The latest check passed.';
             // v.note: the newest kiosk server check failed, which says more than who marked it
-            if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
+            if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '. ' + sub;
         } else if (back) {
             // The sign off checks never stopped passing while only the kiosk server was down. That it answers again is only
             // said when the checks closed the incident: a person can close one while the server is still down

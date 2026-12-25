@@ -100,6 +100,12 @@ test('a fault that nobody has looked for lately is not told as there now, and no
     assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes, then); return nodes.database.s; })()'), 'warn');
 });
 
+test('a false alarm is told as what the alarm said, and the line at the top keeps the rest of what it knows', () => {
+    const page = pageOf({ incidents: [cpu({ status: 'resolved', resolved_by: 'jane', resolved_at: iso(NOW - 3 * MIN), verdict: 'false-alarm', verdict_by: 'jane', verdict_at: iso(NOW - 3 * MIN) })] });
+    assert.deepEqual([...page.run('miEffectRows(incidents[0])')].map((row) => row.join(': ')), ['off: It was marked as a false alarm. The alarm said: "CPU use on the server PC was higher than usual."']);
+    assert.match(bandOf(page).sub, /^Marked as a false alarm by jane\. 2 tablets are online\. Checked 2 min ago/);
+});
+
 test('why nobody looked is said only when the server names it, with what helps', () => {
     const page = pageOf({});
     const why = (status, incident = kiosk({ look: 'old' })) => {
