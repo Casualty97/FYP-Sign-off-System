@@ -187,6 +187,7 @@ test('only a wall that stopped opens an incident, as a warning, with no number t
     assert.deepEqual([findings[0].step, findings[0].severity, findings[0].title], ['wall', 'warn', 'Wall screen stopped loading its leaves']);
     assert.equal(findings[0].evidence.since, iso(NOW - 12 * MIN));
     assert.equal(findings[0].evidence.value, undefined);
+    assert.equal(findings[0].evidence.summary, 'No wall page has loaded its leaves since 13:48');
     assert.match(findings[0].explanation, /^The 3D tree page on the wall last loaded its leaves at 13:48 \(Singapore time\)/);
     assert.doesNotMatch(findings[0].title + findings[0].explanation, /minutes ago|screen is off|nobody sees/);
     for (const state of ['running', 'not-seen', 'waiting', 'closed', 'no-hours', 'no-tree', 'unused', 'off', 'unread']) assert.deepEqual(detect(state).findings, [], state);

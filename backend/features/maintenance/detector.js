@@ -53,7 +53,7 @@ function wallFinding(wall) {
         severity: 'warn',
         title: 'Wall screen stopped loading its leaves',
         explanation: `The ${tree} page on the wall last loaded its leaves at ${sgtTime(at)} (Singapore time). While it runs it does so at least every 2 minutes, and the kiosk server worked after that. So the page stopped: it can be closed or frozen, or it still shows an earlier year. A sign off does not need it.`,
-        evidence: { step: 'wall', state: 'silent', kind: wall.kind, since: new Date(at).toISOString(), summary: 'No wall page has loaded its leaves since then' }
+        evidence: { step: 'wall', state: 'silent', kind: wall.kind, since: new Date(at).toISOString(), summary: `No wall page has loaded its leaves since ${sgtTime(at)}` }
     };
 }
 // what an open incident of the wall does: running closes it, silent and not seen since the opening keep it, and while the
