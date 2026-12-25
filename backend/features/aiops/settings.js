@@ -15,7 +15,7 @@ const DETECTORS = [
     { key: 'services', label: 'Services down or slow', description: 'MySQL, the kiosk server or the mail login' },
     { key: 'tablets', label: 'Named tablets offline', description: 'A tablet with a name stops reporting' },
     { key: 'logs', label: 'Server errors', description: 'A burst of errors, or a kind of error never seen before' },
-    { key: 'path', label: 'Visitor path check', description: 'A step a visitor needs fails: start screen, questions or saving' }
+    { key: 'path', label: 'Visitor path check', description: 'A step a visitor needs fails: start screen, questions or saving. Also a wall page that stopped loading its leaves' }
 ];
 const DEFAULTS = {
     enabled: true,

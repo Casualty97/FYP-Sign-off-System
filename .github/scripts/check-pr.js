@@ -39,14 +39,18 @@ if (env.HEAD_REF && !/^(feat|fix|docs|chore|refactor|test|ci|build)\/[a-z0-9._-]
   const files = [];
   if (env.PR_NUMBER && env.GITHUB_TOKEN && env.GITHUB_REPOSITORY) {
     for (let page = 1; page < 50; page++) {
-      const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/pulls/${env.PR_NUMBER}/files?per_page=100&page=${page}`,
-        { headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json' } });
-      if (!r.ok) { warnings.push(`could not list PR files (HTTP ${r.status}); file rules skipped`); break; }
+      // <Jun Kai start> without the list of files three of the rules cannot be checked, so that is a problem and not a warning
+      const ask = () => fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/pulls/${env.PR_NUMBER}/files?per_page=100&page=${page}`,
+        { headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json' } }).catch((e) => ({ ok: false, status: e.message }));
+      let r = await ask();
+      for (let again = 0; again < 2 && !r.ok; again++) { await new Promise((done) => setTimeout(done, 2000)); r = await ask(); }
+      if (!r.ok) { problems.push(`could not list the files of the pull request (HTTP ${r.status}), so the rules for files and size were not checked. Run the check again`); break; }
+      // <Jun Kai end>
       const batch = await r.json();
       files.push(...batch);
       if (batch.length < 100) break;
     }
-  }
+  } else problems.push('the number of the pull request or the access to GitHub is missing, so the rules for files and size were not checked'); // <Jun Kai/>
   for (const f of files) {
     if (f.status === 'removed') continue;
     for (const [re, what] of FORBIDDEN) if (re.test(f.filename)) problems.push(`${f.filename}: ${what} must not be committed`);

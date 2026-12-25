@@ -22,6 +22,7 @@ const resources = require('./resources');
 // incident is open
 const { kioskServer } = require('./kioskStatus');
 const readiness = require('./readiness');
+const wallPresence = require('./wallPresence');
 const { logAudit } = require('../../core/audit');
 const windows = require('./windows'); // <Jun Kai/>
 const archiveRoom = require('./archiveRoom');
@@ -48,26 +49,31 @@ const openIncidents = async () => {
         const { isTest } = require('../aiops/fixes'), { touchesSignOff } = require('../aiops/incidents');
         const open = (await engine.store.list({ status: 'open', limit: 100 })).filter((i) => !isTest(i));
         const incident = open.find((i) => i.detector === 'services' && i.kind === 'down' && i.subject === 'kiosk');
+        const wall = open.find((i) => i.fingerprint === 'path:fault:wall');
         const others = open.filter((i) => i !== incident && touchesSignOff(i) && engine.lookOf(i) === 'found');
         // nobody looks for this fault now (quiet hours, detection off): then the newest System Health check decides
         const look = incident && engine.lookOf(incident), known = look && (look !== 'old' || kioskServer().answers === false);
         // gone: the detection did not find it any more, and no newer System Health check found it down again
-        return { kioskDown: known ? { id: incident.id, since: incident.opened_at, gone: look === 'gone' && kioskServer().answers !== false } : null, openFaults: others.length };
+        return { kioskDown: known ? { id: incident.id, since: incident.opened_at, gone: look === 'gone' && kioskServer().answers !== false } : null, openFaults: others.length, wallId: wall ? wall.id : null };
     });
-    return seen || { kioskDown: null, openFaults: null };
+    return seen || { kioskDown: null, openFaults: null, wallId: null };
 };
 
 // A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps failing
 // (the detection keeps that fault quiet). The page then still says that the kiosk server is down and who marked it.
 // { id, by, at } of that incident, or null.
-function kioskQuiet() {
+function quietMark(fingerprint) {
     try {
-        const marked = require('../aiops/engine').quiet()['services:down:kiosk'];
+        const marked = require('../aiops/engine').quiet()[fingerprint];
         return marked ? { id: marked.id, by: marked.by || null, at: marked.at || null } : null;
     } catch {
         return null;
     }
 }
+const kioskQuiet = () => quietMark('services:down:kiosk');
+
+// what is known about the page on the wall, its open incident and its false alarm mark
+const wallNow = (open) => ({ ...wallPresence.state(), incidentId: open.wallId, quiet: quietMark('path:fault:wall') });
 
 const openNow = () => { try { return require('../serverControl/openState').current(); } catch { return null; } };
 
@@ -86,7 +92,7 @@ async function withReadiness(status) {
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run, when the next one is due and readiness
 router.get('/status', auth.requireAuth, async (req, res) => {
     const [status, open] = await Promise.all([withReadiness(runner.status()), openIncidents()]);
-    res.json({ success: true, status: { ...status, ...open, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    res.json({ success: true, status: { ...status, kioskDown: open.kioskDown, openFaults: open.openFaults, wall: wallNow(open), kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
@@ -103,7 +109,7 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         openIncidents()
     ]);
     const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, openNow(), Date.now()) } : ahead;
-    res.json({ success: true, overview: { ...now, week, line, disk, outlook: shown, ...open, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    res.json({ success: true, overview: { ...now, week, line, disk, outlook: shown, kioskDown: open.kioskDown, openFaults: open.openFaults, wall: wallNow(open), kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/local  what can still be shown while the database does not answer (localView.js): the

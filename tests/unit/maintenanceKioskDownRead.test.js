@@ -118,7 +118,8 @@ test('requests that share a look all get its answer, and a look that fails gives
     assert.equal(f.asked, 3);
 });
 
-test('a hang of two hours still holds one look and one database connection', { timeout: 20000 }, async (t) => {
+// every answer of the status reads real files, so 120 of them take seconds of work: the limit only ends a test that hangs
+test('a hang of two hours still holds one look and one database connection', { timeout: 90000 }, async (t) => {
     const f = routes(), pass = clock(t);
     for (let minute = 0; minute < 120; minute++) {
         const answer = f.ask('/status');
