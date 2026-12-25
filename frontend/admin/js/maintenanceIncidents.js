@@ -64,7 +64,7 @@ function miStamp(iso) {
 // the place scrolled to
 function miSet(el, html) {
     if (!el || mi.html.get(el) === html) return false;
-    const active = document.activeElement;
+    const active = typeof keyboardHolder === 'function' ? keyboardHolder() : document.activeElement;
     const held = active && el.contains(active) && active.dataset && active.dataset.act ? '[data-act="' + active.dataset.act + '"]' + ['inc', 'h'].map((k) => (active.dataset[k] ? '[data-' + k + '="' + active.dataset[k] + '"]' : '')).join('') : null;
     const top = held ? el.scrollTop : 0;
     const opened = el.querySelector('details.mt-proc[open]') !== null;
@@ -77,7 +77,8 @@ function miSet(el, html) {
     if (held) {
         const again = el.querySelector(held);
         el.scrollTop = top;
-        if (again) again.focus({ preventScroll: true });
+        if (again && again.disabled && typeof giveKeyboard === 'function') giveKeyboard(again);
+        else if (again) again.focus({ preventScroll: true });
     }
     return true;
 }
