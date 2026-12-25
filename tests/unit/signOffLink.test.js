@@ -18,7 +18,7 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").rep
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 function browser(hash = '#feedback-data', role = 'admin') {
-    const p = { asks: [], windows: [], entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
+    const p = { asks: [], windows: [], lateMs: 1, entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
     const here = () => p.entries[p.at];
     const el = (more) => {
         const names = new Set(), hears = {};
@@ -30,7 +30,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     Object.values(pages).forEach((page) => page.classList.add('page'));
     // the link in the open side panel of the Feedback page
     pages['feedback-data-page'].querySelectorAll = () => (p.link ? [p.link] : []);
-    const dialog = el({ open: false, showModal() { this.open = true; }, close() { this.open = false; dialog.hears.close(); } });
+    const dialog = el({ open: false, showModal() { this.open = true; }, close() { this.open = false; setTimeout(() => dialog.hears.close(), p.lateMs); } }); // the close event comes later
     const rowEl = el(), range = el();
     const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el(), 'mt-sign-list': el(), 'asset-range-alert': el() };
     p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ids[id] || null,
@@ -175,6 +175,22 @@ test('the newest click wins, whichever answer comes last', async () => {
     // closing the journey of a past dot goes back to the slider
     p.run(`rfOpen('21', ${at}); rfClose()`);
     assert.deepEqual([p.document.activeElement === p.range, p.hash()], [true, '#maintenance']);
+});
+
+test('a journey that opens before the close event of the last one has come is still answered', async () => {
+    const p = browser('#maintenance');
+    await p.start();
+    await p.follow('#signoff=5');
+    p.lateMs = 40;
+    await p.follow('#maintenance');
+    await p.follow('#signoff=7341');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await p.asks[1].ok({ trace: row() });
+    assert.match(p.sheet(), /Saved and answered in 46 ms/);
+    // a sheet that the browser closed by itself is closed here too
+    p.dialog.open = false;
+    p.dialog.hears.close();
+    assert.deepEqual([p.hash(), p.run('rf.openId')], ['#maintenance', null]);
 });
 
 test('a feedback number is never taken for a journey number of the list', async () => {

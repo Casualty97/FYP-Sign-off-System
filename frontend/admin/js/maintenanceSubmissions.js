@@ -314,9 +314,10 @@ function rfClose() {
     const dialog = document.getElementById('mt-journey');
     if (!dialog || !dialog.open) return;
     clearTimeout(rf.closeTimer);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { dialog.close(); return; }
+    const end = () => { dialog.close(); rfClosed(); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); return; }
     dialog.classList.add('is-closing');
-    rf.closeTimer = setTimeout(() => { if (dialog.open) dialog.close(); }, 150);
+    rf.closeTimer = setTimeout(() => { if (dialog.open) end(); }, 150);
 }
 
 // the admin left the page or signed out: close at once, and leave the focus where it is
@@ -325,12 +326,16 @@ function rfLeave() {
     if (!dialog || !dialog.open) return;
     rf.leaving = true;
     dialog.close();
+    rfClosed();
 }
 
+// Called right after close(): the browser sends its own close event only with the next picture it draws, and by then
+// another journey can be open. That event still counts when the browser closed the sheet by itself (Escape twice)
 function rfClosed() {
     const dialog = document.getElementById('mt-journey');
+    if (!rf.openId || dialog.open) return;
     clearTimeout(rf.closeTimer);
-    if (dialog) dialog.classList.remove('is-closing');
+    dialog.classList.remove('is-closing');
     const id = rf.openId;
     rf.openId = null;
     rf.openTrace = null;
