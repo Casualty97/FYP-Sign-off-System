@@ -681,7 +681,6 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
             // saved after all, this answer and this email belong to it. No visitor number is given: the page then reads it
             const firstTry = openSignOffs.firstTry(userData, req);
-            savedId = firstTry && firstTry.feedbackId;
             if (firstTry) return { dailyLimitCheck: { allowed: true }, result: firstTry };
             // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
