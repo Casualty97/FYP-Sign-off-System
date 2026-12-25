@@ -5,7 +5,7 @@
 // again on every day of each disk from only what was recorded by then, and compares it with the day the disk was really
 // full. This is how the method of backend/features/hardware/diskTrend.js was chosen; docs/features/disk-forecast.md
 // tells the story.
-//   node scripts/disk-forecast-replay.js                      seed 1, 30 disks of each kind (about 15 seconds)
+//   node scripts/disk-forecast-replay.js                      seed 1, 30 disks of each kind (about 20 seconds)
 //   node scripts/disk-forecast-replay.js --seed=5001 --disks=100
 // Made up numbers only: no database, no running server, nothing saved. A small fixed run of it is a unit test.
 // <Jun Kai start>
