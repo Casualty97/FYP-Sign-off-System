@@ -59,8 +59,8 @@ test('submissions are counted by what happened to them', () => {
         row(T0, 'error'),
         row(T0, 'daily_limit')
     ]);
-    assert.deepEqual(c, { received: 6, saved: 3, late: 0, limit: 1, failed: 2, emailsSent: 1, emailsFailed: 1, slowestMs: 5070, slowestAtLeast: false });
-    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false });
+    assert.deepEqual(c, { received: 6, saved: 3, late: 0, answeredError: 0, limit: 1, failed: 2, unknown: 0, emailsSent: 1, emailsFailed: 1, emailsUnknown: 1, slowestMs: 5070, slowestAtLeast: false });
+    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false });
 });
 
 test('a saved sign off with a stage time missing only gives "at least" its total', () => {
@@ -293,10 +293,10 @@ test('forIncident reads the incident and the hour after once, and a long inciden
     const now = T0 + 5 * DAY;
     const r = await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, { load, oldest, now });
     assert.equal(r.visitors, 'ok');
-    assert.deepEqual(calls, [[T0, T0 + 2 * HOUR]]);
+    assert.deepEqual(calls, [[T0 - 10 * MIN, T0 + 2 * HOUR]], 'from 10 minutes earlier, for a save that hung');
     calls.length = 0;
     await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, { load, oldest, now });
-    assert.deepEqual(calls, [[T0, T0 + DAY], [T0 + 2 * DAY, T0 + 2 * DAY + HOUR]]);
+    assert.deepEqual(calls, [[T0 - 10 * MIN, T0 + DAY], [T0 + 2 * DAY - 10 * MIN, T0 + 2 * DAY + HOUR]]);
 });
 
 test('a reopened incident is counted from its reopening, not across the healthy time before it', async () => {
@@ -318,7 +318,7 @@ test('a reopened incident is counted from its reopening, not across the healthy 
     };
     const now = T0 + 6 * HOUR;
     const r = await impact.forIncident(inc, { load, oldest: async () => T0 - DAY, events, now });
-    assert.deepEqual(calls, [[T0 + 3 * HOUR, T0 + 5 * HOUR]]);
+    assert.deepEqual(calls, [[T0 + 3 * HOUR - 10 * MIN, T0 + 5 * HOUR]]);
     assert.equal(r.from, new Date(T0 + 3 * HOUR).toISOString());
     assert.equal(r.reopenedAt, new Date(T0 + 3 * HOUR).toISOString());
     assert.equal(r.during.received, 1);

@@ -193,7 +193,7 @@ async function loadEmailHealth(refresh) {
       const checked = s.login.cached ? 'Login checked in the last 5 minutes' : `Login checked just now (${Number(s.login.latencyMs || 0).toLocaleString('en-SG')} ms)`;
       setEmailHealth('ok', 'Connected: the kiosk can send email', `Sending as ${s.sender} through ${s.providerName}. ${checked}.`, counts, time);
     } else {
-      setEmailHealth('down', 'The kiosk cannot send email', `${s.login.summary || 'The mail server refused the login.'} Check the account below, save, then Check again.`, counts, time);
+      setEmailHealth('down', 'The kiosk cannot send email', `${s.login.summary || 'The mail check failed'}. ${/log in/i.test(s.login.summary || '') ? 'Check the account below, save, then Check again.' : 'The login itself may be fine, so leave it as it is. If this goes on, the Maintenance & Diagnostics page says what to do.'}`, counts, time);
     }
   } catch (err) {
     console.error(err);

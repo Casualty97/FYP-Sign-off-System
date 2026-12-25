@@ -136,7 +136,9 @@ test('the outcome kept for each kind of reply, and no row for a submission turne
     assert.equal(outcomeFor(400, false, false), null, 'a bad form');
     assert.equal(outcomeFor(200, true, true), 'client_gone');
     assert.equal(outcomeFor(null, true, true), 'client_gone', 'the tablet left and the save never ended');
-    assert.equal(outcomeFor(null, true, false), null);
+    assert.equal(outcomeFor(null, true, false), 'client_gone', 'the tablet left while its submission waited in the line');
+    assert.equal(outcomeFor(429, true, true), 'daily_limit', 'the limit stopped it, although the tablet had left');
+    assert.equal(outcomeFor(429, true, false), null);
     assert.equal(outcomeFor(400, true, false), null);
 });
 

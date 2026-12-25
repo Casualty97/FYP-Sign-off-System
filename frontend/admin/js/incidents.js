@@ -358,11 +358,15 @@ function incidentBusiestList(list, kind) {
 }
 
 // One ordered list; the step with the busiest programmes is left out when they cannot be read (and on a resolved
-// incident, where "right now" means nothing)
+// incident, where "right now" means nothing). What to say to visitors who wait (tell) stands above the list, and what
+// only a technician can use (team) is folded under it
 function incidentStepsList(steps, live = true) {
-    const items = [];
+    const items = [], team = [];
+    let tell = '';
     for (const step of Array.isArray(steps) ? steps : []) {
         if (!step || typeof step.text !== 'string') continue;
+        if (step.tell) { tell += `<p class="inc-tell"><b>Tell visitors who wait</b>${incidentStepHtml(step.text)}</p>`; continue; }
+        if (step.team) { team.push(`<li>${incidentStepHtml(step.text)}</li>`); continue; }
         if (!step.live) {
             items.push(`<li>${incidentStepHtml(step.text)}</li>`);
             continue;
@@ -375,7 +379,8 @@ function incidentStepsList(steps, live = true) {
             items.push(`<li><span class="inc-checking">Checking which programmes ${step.live === 'memory' ? 'use the most memory' : 'are the busiest'} right now</span></li>`);
         }
     }
-    return items.length ? `<ol class="inc-steps">${items.join('')}</ol>` : '';
+    const folded = team.length ? `<details class="mt-proc inc-team"><summary>For the technical team</summary><ul>${team.join('')}</ul></details>` : '';
+    return items.length || tell || folded ? `${tell}${items.length ? `<ol class="inc-steps">${items.join('')}</ol>` : ''}${folded}` : '';
 }
 
 // Under the local AI's own words wherever they are drawn (maintenanceIncidents.js), because nothing checks what a model
