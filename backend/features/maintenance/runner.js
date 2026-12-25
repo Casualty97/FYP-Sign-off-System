@@ -37,7 +37,11 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         try { value = Number((getSettings() || {}).pathCheckEverySeconds); } catch { value = NaN; }
         return Number.isFinite(value) && value > 0 ? value : DEFAULT_EVERY_SECONDS;
     };
-    const dueAt = () => (state.lastStartAt === null ? state.firstAt : state.lastStartAt + everySeconds() * 1000);
+    const dueAt = () => {
+        const due = state.lastStartAt === null ? state.firstAt : state.lastStartAt + everySeconds() * 1000;
+        // further away than any wait is: the clock of the PC was set back since the last run, so the next one is due now
+        return due - now() > Math.max(everySeconds() * 1000, firstRunDelayMs) ? now() : due;
+    };
 
     function guarded(step, trigger) {
         const key = step.key, guardMs = step.guardMs || stepGuardMs;

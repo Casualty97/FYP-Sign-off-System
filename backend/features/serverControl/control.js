@@ -279,7 +279,8 @@ function hibernateNow(reason, { dryRun = false } = {}) {
 const START_GAP_MS = 5 * 60 * 1000; // at most one automatic kiosk start in this time
 let lastStartAttemptMs = 0;
 const noteStartAttempt = (at = Date.now()) => { lastStartAttemptMs = at; };
-const lastStartAttempt = () => lastStartAttemptMs;
+// an attempt in the future: the clock of the PC was set back, and nobody waits until it is that late again
+const lastStartAttempt = () => (lastStartAttemptMs > Date.now() ? 0 : lastStartAttemptMs);
 
 // One kiosk start at a time. A cold start takes up to 30 s, and a second call in that time (the Start kiosk button
 // pressed twice, or the button and a policy together) would start a second kioskServer.js and overwrite

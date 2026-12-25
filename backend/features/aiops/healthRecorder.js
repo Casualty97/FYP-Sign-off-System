@@ -138,7 +138,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     async function doRun() {
         try {
             const startedAt = now();
-            const emailDue = startedAt >= state.emailDueAt;
+            // further away than any wait is: the clock of the PC was set back since the last look at the mail login
+            const emailDue = startedAt >= state.emailDueAt || state.emailDueAt - startedAt > EMAIL_EVERY_MS;
             // a retry asks for a new login; the normal check may reuse the answer the health page got in the last 5 minutes
             const fresh = emailDue && state.emailFresh;
             if (emailDue) {
