@@ -184,6 +184,112 @@ test('severity goes up with a severity event and never comes down', async () => 
     assert.equal((await store.events(incident.id)).filter((e) => e.type === 'severity').length, 1);
 });
 
+test('the engine tells whether the newest check still found the fault of an open incident, did not find it, or did not look', async () => {
+    const { engine, store, plant, also, advance, settings } = setup();
+    const next = async (minutes = 1) => { advance(minutes * MINUTE); await engine.tick(); };
+    const look = async () => { const open = await store.list(); return open.length ? engine.lookOf(open[0]) : 'closed'; };
+    plant(anomaly());
+    await engine.tick();
+    assert.equal(await look(), 'found', 'opened just now');
+    plant();
+    await next();
+    assert.equal(await look(), 'gone', 'not found, and still open');
+    plant(anomaly());
+    await next();
+    assert.equal(await look(), 'found', 'it is back');
+    // the newest check still finds something of it, but not enough for an alarm
+    plant();
+    also({ still: ['spike:cpu:-'] });
+    await next(4);
+    await next(4);
+    assert.equal(await look(), 'found', 'still there');
+    // nothing looks at it, for example in quiet hours: the last look counts for five minutes, then nobody knows
+    also({ held: ['spike:'] });
+    await next(5);
+    assert.equal(await look(), 'found');
+    await next(1);
+    assert.equal(await look(), 'old', 'held for longer');
+    also({});
+    await next();
+    assert.equal(await look(), 'gone');
+    // held right after that: the last look did not find it, which counts for five minutes too
+    also({ held: ['spike:'] });
+    await next(5);
+    assert.equal(await look(), 'gone');
+    await next(1);
+    assert.equal(await look(), 'old');
+    // the detection is switched off
+    also({});
+    plant(anomaly());
+    await next();
+    settings.enabled = false;
+    await next(5);
+    assert.equal(await look(), 'found');
+    await next(1);
+    assert.equal(await look(), 'old', 'switched off');
+    settings.enabled = true;
+    plant(anomaly());
+    await next();
+    assert.equal(await look(), 'found');
+    plant();
+    await next(9);
+    assert.equal(await look(), 'gone');
+    await next();
+    assert.equal(await look(), 'closed');
+});
+
+test('a restart of the server keeps the last look at an open incident for five minutes', async () => {
+    const { engine, store, plant } = setup();
+    plant(anomaly());
+    await engine.tick();
+    const [row] = await store.list();
+    // the new process has not looked yet
+    let t = START;
+    const again = incidents.createEngine({ store, detect: () => ({ anomalies: [] }), load: async () => ({}), now: () => new Date(t), settings: () => ({ enabled: true }) });
+    t += 5 * MINUTE;
+    assert.equal(again.lookOf(row), 'found');
+    t += 1000;
+    assert.equal(again.lookOf(row), 'old', 'a server that was off for longer');
+    t = START - 6 * MINUTE;
+    assert.equal(again.lookOf(row), 'old', 'the clock was set back');
+    assert.equal(again.lookOf({ ...row, last_seen_at: null }), 'old', 'no time');
+});
+
+test('a check that fails says nothing about an open incident', async () => {
+    let fail = false;
+    const { engine, store, plant, advance } = setup({}, { load: async () => { if (fail) throw new Error('no reading'); return { fake: true }; } });
+    plant(anomaly());
+    await engine.tick();
+    plant();
+    advance(MINUTE);
+    await engine.tick();
+    const [row] = await store.list();
+    assert.equal(engine.lookOf(row), 'gone');
+    fail = true;
+    advance(6 * MINUTE);
+    await assert.rejects(engine.tick(), /no reading/);
+    assert.equal(engine.lookOf(row), 'old', 'not "gone" from the check before');
+});
+
+test('nothing looks for the fault of an incident that a person opened as a test', async () => {
+    const { engine, store, advance } = setup();
+    await engine.openTest('someone', 'cpu');
+    advance(MINUTE);
+    await engine.tick();
+    const open = await store.list();
+    assert.equal(open.length, 1);
+    assert.equal(engine.lookOf(open[0]), null);
+});
+
+test('only a fault of something a sign off needs counts for the sentence at the top of the Maintenance page', () => {
+    const says = (detector, kind, subject = null) => incidents.touchesSignOff({ detector, kind, subject });
+    const yes = [['path', 'down', 'questions'], ['tablets', 'offline', 'tab-1'], ['tablets', 'all-offline'], ['disk', 'full'], ['disk', 'filling'], ['services', 'down', 'database'], ['services', 'down', 'email'], ['services', 'slow', 'database']];
+    const no = [['spike', 'high', 'cpu'], ['timeOfDay', 'unusual', 'memory'], ['drift', 'rising', 'memory'], ['logs', 'unusual', 'error'], ['services', 'restarted', 'admin'], ['services', 'put-back', 'app'], ['test', 'test']];
+    for (const one of yes) assert.equal(says(...one), true, one.join(' '));
+    for (const one of no) assert.equal(says(...one), false, one.join(' '));
+    assert.equal(incidents.touchesSignOff(null), false);
+});
+
 test('an anomaly that stops is auto-resolved after clearAfterMinutes', async () => {
     const { engine, store, plant, advance } = setup();
     plant(anomaly());

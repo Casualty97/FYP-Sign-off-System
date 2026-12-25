@@ -5,6 +5,8 @@
 const maintenanceVerdict = (() => {
     const KIOSK_DOWN = 'The kiosk server does not answer.';
     // the headline after a fix, from the checks after it (opts.kiosk.head): passed, or the server answers but the wall does not load
+    // the newest check found the kiosk server working again, and its incident is still open in case the fault comes back
+    const KIOSK_BACK = { sub: 'The newest check passed. The incident closes when it stays that way.', pill: 'Checks passed', fixing: true, head: 'back' };
     const KIOSK_HEAD = { back: 'The kiosk server is back up.', wall: 'The wall page does not load from the kiosk server.' };
     const STEP = {
         start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.' },
@@ -66,7 +68,7 @@ const maintenanceVerdict = (() => {
         const tone = tab.gone && tab.expected ? 'warn' : 'off';
         const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Email is not set up.' : 'Email could not be checked.';
         const quietAlarms = !!o.alarms && o.alarms !== 'on';
-        // the band shows two lines, so the time comes last and gets shorter the more there is to say. The map has it too ("Last walk")
+        // the band shows two lines, so the time comes last and gets shorter the more there is to say. The map has it too ("Last checked")
         const say = (v, ...parts) => {
             const said = [...parts, quietAlarms ? 'Fault alarms are off.' : ''].filter(Boolean);
             const time = v.s !== 'ok' || said.length > 2 ? '' : said.length > 1 ? 'Checked ' + ago(toMs(o.lastRun.at), now) + '.' : checkedPart(o, now);
@@ -85,10 +87,11 @@ const maintenanceVerdict = (() => {
         if (r.clockBack) return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'It is not known how old the last check is.', sub: 'The clock of the server PC was set back after it. Press Check now to check again.', dot: 'Not checked lately' };
         return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'The result of the last check is not known.', sub: 'Press Check now to check again.', dot: 'Not checked' };
     }
-    // whether the failed step opens an incident. Mail and a certificate warning never do; the database can already be an
-    // incident of the System Health check, so nothing is promised for it
+    // whether the failed step opens an incident. A certificate warning never does; the database and the mail login can already
+    // be an incident of the System Health checks, so nothing is promised for them
     function alarmPart(o, step) {
-        if (step.key === 'mail' || (['start', 'save'].includes(step.key) && step.state === 'warn')) return 'This does not open an incident.';
+        if (step.key === 'mail') return '';
+        if (['start', 'save'].includes(step.key) && step.state === 'warn') return 'This does not open an incident.';
         if (o.alarms === 'detection-off') return 'Anomaly detection is off, so no incident opens.';
         if (o.alarms === 'detector-off') return 'The Visitor path check alarm is off, so no incident opens.';
         const fault = (o.faults || []).find((f) => f && f.step === step.key);
@@ -116,10 +119,10 @@ const maintenanceVerdict = (() => {
         } else if (o.state === 'down' || o.state === 'warn') {
             const step = worstStep(o), info = step && STEP[step.key], down = o.state === 'down';
             const text = info ? (step.state === 'down' ? info.fault : info.warn) : down ? 'The last check found a fault.' : 'The last check found something to look at.';
-            v = { s: down ? 'fault' : 'warn', pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
+            v = { s: down ? 'fault' : 'warn', step: info ? step.key : undefined, pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
         } else if (closedNow(o)) {
             const at = opensAt(o);
-            v = { s: 'meant', pill: 'Closed', icon: 'clock', text: closedText(o), sub: 'Visitors see the closed screen' + (byAdmin(o) ? '. Start kiosk on Operating Hours opens it. Checked ' + ago(toMs(o.lastRun.at), now) + '.'
+            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), sub: 'Visitors see the closed screen' + (byAdmin(o) ? '. Start kiosk on Operating Hours opens it. Checked ' + ago(toMs(o.lastRun.at), now) + '.'
                 : (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now)), dot: 'Closed' };
         } else {
             v = claim(o, now);
@@ -128,13 +131,13 @@ const maintenanceVerdict = (() => {
         // while it is stopped, and its open incident is a fault of its own. opts.kiosk comes from the page ({ sub, pill,
         // fixing, head } with where the fix stands, or null once the incidents are read); o.kioskDown is the bare mark of the
         // status. head: what the checks after a fix found, when the kiosk server answers again.
-        const kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : o && o.kioskDown;
+        const mark = o && o.kioskDown, kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : mark && mark.gone ? { ...mark, ...KIOSK_BACK } : mark;
         // a page that could not reach the server does not know whether the incident is still open
         const reached = !!o && !old && !(opts && opts.failed);
         // a passed path check shows that a sign off can be saved, but only a tablet that reports shows that a visitor can do it
         const still = v.level === 'ready' ? 'Visitors can still sign off. ' : ['passed', 'quiet'].includes(v.level) ? 'The sign off checks still pass. ' : '';
         if (kiosk && reached && v.s !== 'fault') {
-            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: (kiosk.head === 'back' ? '' : still) + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
+            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: (kiosk.head === 'back' ? '' : still) + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: kiosk.head === 'back' ? 'Kiosk server is back up' : 'Fault: kiosk server', back: kiosk.head === 'back', incidentId: kiosk.id };
         }
         // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
         // open, checkedAt, stale }). Closed on purpose stays closed with one line about it; open, it needs a look. The
@@ -160,6 +163,14 @@ const maintenanceVerdict = (() => {
                 v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: still + why + ksChecked, dot: 'Needs a look: kiosk server' };
             }
         }
+        // The sign off works, but another fault that concerns it is open (a slow database, a tablet, the disk): the top of the
+        // page must not look as if all is well. opts.open comes from the page ({ id, text, sub } with the words for the worst
+        // one, or null when there is none); o.openFaults is the bare count of the status, for the header button
+        const open = opts && opts.open !== undefined ? opts.open : o && o.openFaults > 0 ? {} : null;
+        if (open && v.s === 'ok') {
+            v = { ...v, s: 'warn', open: true, pill: 'Fault open', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + (open.text || 'a fault is open') + '.',
+                sub: [open.sub, v.sub].filter(Boolean).join(' '), dot: 'Fault open', incidentId: open.id };
+        }
         v.base = v.s;
         // a check going on never covers a fault or a warning
         if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Walking the visitor path now.' });
@@ -167,6 +178,20 @@ const maintenanceVerdict = (() => {
     }
 
     // the chips on the map: one for each step, in order
+    // The one button at the end of the band: the way to the first thing that needs somebody. f holds what the page knows.
+    // away false: the panel it leads to is on the screen, so the next step is already there and no button is needed
+    const FIX_ACT = { offer: 'Look at the fix', running: 'Follow the fix', over: 'See what happened', test: 'Show the test incident' };
+    function bandAct(f) {
+        const to = (part, act, label) => (part.away === false ? null : { act, label, inc: part.id === undefined ? '' : String(part.id), step: part.step || '' });
+        if (f.fault) return to(f.fault, 'show-fault', FIX_ACT[f.fault.fix] || 'Show the next step');
+        if (f.step) return to(f.step, 'show-step', 'Show the next step');
+        if (f.change) return to(f.change, 'show-policy', 'Look at the change');
+        if (f.ended) return to(f.ended, 'show-fault', 'See how it ended');
+        if (f.byAdmin) return to({}, 'hours', 'Open Operating Hours');
+        if (f.tablets) return to({}, 'tablets', 'View tablets');
+        return f.disk ? to({}, 'show-disk', 'See the forecast') : null;
+    }
+
     function chips(o) {
         return Object.keys(STEP).map((key) => {
             const info = STEP[key], st = stepOf(o, key), out = { key, n: info.n, label: info.chip };
@@ -304,17 +329,6 @@ const maintenanceVerdict = (() => {
         });
     }
 
-    // the words under Faults when the list is empty, so one failed check never sits next to "No open faults"
-    function faultsNote(o) {
-        if (!o) return 'Faults show here once the page has the last check.';
-        if (o.alarms === 'detection-off') return 'Fault alarms are off because Anomaly detection is switched off, so no incident opens. The map still shows each check.';
-        if (o.alarms === 'detector-off') return 'The Visitor path check alarm is switched off in the detection settings, so no incident opens. The map still shows each check.';
-        const step = (o.state === 'down' || o.state === 'warn') && worstStep(o);
-        if (step && (step.key === 'mail' || (step.key === 'start' && step.state === 'warn'))) return 'The last check found something that never opens an incident, so it is not listed here. The map shows it.';
-        if (step) return 'The last check ' + (step.state === 'down' ? 'failed' : 'needed a look') + ', but it is not confirmed yet. It is listed here once the next checks find it too.';
-        return 'No open faults on the visitor path.';
-    }
-
     // The level of proof the checks after a kiosk fix reached, of the 5 in aiops/verifyFix.js: worked out from the
     // outcomes, so an older record gets one too, and level 4 only with the passed test sign off that backs it. The
     // server's fixCheck() (aiops/fixes.js) does the same.
@@ -337,6 +351,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, closedText, verdict, chips, cards, nodes, faultsNote, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, verdict, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>

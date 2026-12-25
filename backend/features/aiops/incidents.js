@@ -13,6 +13,7 @@ const SEVERITIES = ['info', 'warn', 'critical'];
 const VERDICTS = ['correct', 'not-useful', 'false-alarm'];
 const SEEN_EVERY_MS = 10 * 60 * 1000;      // a "seen" line every 10 minutes in the first hour of an incident
 const SEEN_LATER_MS = 60 * 60 * 1000;      // then once an hour for a day
+const LOOK_KEPT_MS = 5 * 60 * 1000;        // how long the last look at an open incident counts as the state now
 // after that one each time the incident became a 24th older, so 30 days give about 110 lines and a year about 175. Nothing
 // is lost by it: the page takes the last time and the count from the incident's row, which every check updates
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -294,6 +295,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // A false alarm stays quiet: while the same fault keeps coming back (seen within clearAfterMinutes plus two
     // checks), no incident opens for it. Worse than the marked severity, or after the quiet ends, a new one opens.
     const quiet = new Map(); // fingerprint -> { id, by, at } of the quiet incident, for the Maintenance page
+    // id of an open incident -> when a check looked for its fault and did not find it any more (ms). The incident closes when
+    // it stays that way for clearAfterMinutes
+    let gone = new Map();
     const quietSince = (current, at) => ms(at) - minutesToMs(current.clearAfterMinutes, 10)
         - 2 * 1000 * (Number(current.intervalSeconds) > 0 ? Number(current.intervalSeconds) : 60);
     const quietEntry = (row) => ({ id: row.id, by: row.verdict_by || null, at: iso(row.verdict_at) });
@@ -360,6 +364,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             if (!wanted.has(fingerprint) && (startsWithAny(held, fingerprint) || still.includes(fingerprint))) await store.update(row.id, { last_seen_at: at });
             quiet.set(fingerprint, quietEntry(row));
         }
+        const notFound = new Map();
         for (const incident of open) {
             if (wanted.has(incident.fingerprint)) continue;
             // a test incident closes 10 minutes after it opened, whatever its detector does
@@ -373,12 +378,19 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
                 await store.update(incident.id, { last_seen_at: at });
                 continue;
             }
-            if (!test && startsWithAny(held, incident.fingerprint)) continue;
+            if (!test && startsWithAny(held, incident.fingerprint)) {
+                if (gone.has(incident.id)) notFound.set(incident.id, gone.get(incident.id));
+                continue;
+            }
             const age = ms(at) - ms(test ? incident.opened_at : incident.last_seen_at);
-            if (age < (test ? TEST_RESOLVE_MS : clearMs)) continue;
+            if (age < (test ? TEST_RESOLVE_MS : clearMs)) {
+                notFound.set(incident.id, ms(at));
+                continue;
+            }
             await autoResolve(incident, at);
             result.resolved++;
         }
+        gone = notFound;
         return { ...result, anomalies: anomalies.length, states: detected.states || {}, notes: detected.notes || {} };
     }
 
@@ -436,6 +448,15 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     // the false alarms that keep their fault quiet now, as { fingerprint: { id, by, at } }
     const quietList = () => Object.fromEntries(quiet);
+    // What the last look at an open incident says about its fault: 'found', 'gone' (not found any more), or 'old' when that look
+    // is older than LOOK_KEPT_MS, so nobody knows how it is now: detection is off, quiet hours, no reading. The page says only
+    // of a found fault that it is there now. null for a test incident, which nothing looks for
+    function lookOf(incident) {
+        if (isTest(incident)) return null;
+        const at = gone.has(incident.id) ? gone.get(incident.id) : ms(incident.last_seen_at);
+        if (!(Math.abs(ms(iso(now())) - at) <= LOOK_KEPT_MS)) return 'old';
+        return gone.has(incident.id) ? 'gone' : 'found';
+    }
 
     // Send test incident: one incident with made up numbers, of the kind the admin picked (testIncidents.js), with its real detector so
     // the page, the advisor and the steps treat it like the real thing; the tick closes it 10 minutes after it opened
@@ -547,7 +568,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return span && savePast(putBackAnomaly({ ...record, ...span }), { ...span, reason: 'update-put-back' });
     }
 
-    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, recordRestart, recordPutBack, quiet: quietList };
+    return { tick, acknowledge, resolve, setVerdict, openTest, recordOutage, recordRestart, recordPutBack, quiet: quietList, lookOf };
 }
 
 // Both stores: insert(incident) -> id, update(id, fields) -> boolean, get(id), list({ status: 'open' | 'resolved' | 'all',
@@ -778,5 +799,12 @@ function sqlStore(db) {
     };
 }
 
-module.exports = { createEngine, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, TEST_RESOLVE_MS, DOWN_QUIET_MS, LIST_LIMIT, LIST_MAX };
+// Does an incident concern something a visitor's sign off needs, now or soon: a step of it, the database, the mail login, a
+// tablet or the disk? Only these change the sentence at the top of the Maintenance page and the button in the header. A
+// busy server PC or more log lines than usual do not
+const SIGN_OFF_DETECTORS = ['path', 'tablets', 'disk'];
+const touchesSignOff = (incident) => !!incident && (SIGN_OFF_DETECTORS.includes(incident.detector)
+    || (incident.detector === 'services' && ['down', 'slow'].includes(incident.kind)));
+
+module.exports = { createEngine, touchesSignOff, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, LOOK_KEPT_MS, TEST_RESOLVE_MS, DOWN_QUIET_MS, LIST_LIMIT, LIST_MAX };
 // <Jun Kai end>

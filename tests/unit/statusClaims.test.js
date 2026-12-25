@@ -31,8 +31,8 @@ test('a passed path check without a tablet, and one whose email step gave no ans
 // the incident part of the page, with stand-ins for what it reads and draws
 function incidentsPart() {
     const page = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml: String, incidentText: String, mt: {}, incidentsList: [], incidentsLoadedAt: 1 });
-    vm.runInContext(read('maintenanceIncidents.js'), page, { filename: 'maintenanceIncidents.js' });
-    vm.runInContext(`miAutoShow = miPolicyLoad = () => {}; miOpen = () => []; miAt = () => 'at 1:55 pm'; miRecentFalse = () => null; miEnding = () => ['', 'Closed at 1:55 pm']; miShowLink = (first, sub) => sub;`, page);
+    for (const name of ['maintenanceVerdict.js', 'maintenanceIncidents.js']) vm.runInContext(read(name), page, { filename: name });
+    vm.runInContext(`miAutoShow = miPolicyLoad = () => {}; miOpen = () => []; miAt = () => 'at 1:55 pm'; miRecentFalse = () => null; miEnding = () => ['', 'Closed at 1:55 pm'];`, page);
     return page;
 }
 
@@ -44,15 +44,19 @@ test('after a fault the page says that the sign off checks pass again, not that 
     assert.equal(said(`miRecentEnd = () => null; mi.policy.undone = { at: '2026-12-05T05:55:00Z', who: 'systemadmin' };`), 'The sign off checks pass again.');
 });
 
-test('while no tablet reports, the band links to the Tablets list and still names an open incident', () => {
+test('while no tablet reports, the button of the band opens the Tablets list, and an open incident comes first', () => {
     const page = incidentsPart(), went = [];
     const band = (v) => { page.v = v; return vm.runInContext('mtBandExtra(v)', page); };
+    page.incidentsDetail = new Map();
+    const act = (v) => { band(v); return vm.runInContext('mtBandAct(v, mtBandExtra(v))', page); };
     const quiet = { s: 'warn', base: 'warn', level: 'quiet', text: 'No tablet is reporting.', sub: 'y', link: 'tablets' };
-    assert.match(band(quiet).sub, /^y <button [^>]*data-act="tablets">View tablets<\/button>$/);
-    assert.equal(band({ ...quiet, link: undefined }).sub, 'y');
+    assert.equal(band(quiet).sub, 'y');
+    assert.deepEqual([act(quiet).act, act(quiet).label], ['tablets', 'View tablets']);
+    assert.equal(act({ ...quiet, link: undefined }), null);
     assert.equal(band(quiet).pill, '');
     vm.runInContext('miOpen = () => [{ id: 3 }];', page);
     assert.equal(band(quiet).pill, 'Fault open');
+    assert.deepEqual([act(quiet).act, act(quiet).inc], ['show-fault', '3']);
     page.showHealthTablets = () => went.push('tablets');
     page.press = { target: { closest: () => ({ dataset: { act: 'tablets' } }) } };
     vm.runInContext('miAct(press)', page);

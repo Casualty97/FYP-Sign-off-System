@@ -37,15 +37,23 @@ const router = express.Router();
 // that hangs).
 // One look at a time, shared by the requests that come while it is out: during a hang every new one would hold one more
 // connection of the main pool.
+// The same look counts the other open incidents that concern the sign off and are still found (openFaults), so the header
+// button on every page can say so while the sign off itself works. null when they could not be read, which is not 0.
 const KIOSK_DOWN_WAIT_MS = 1500;
 const oneRead = createOneRead({ waitMs: KIOSK_DOWN_WAIT_MS });
-const kioskDown = () => oneRead('kiosk down', async () => {
-    const engine = require('../aiops/engine');
-    const { isTest } = require('../aiops/fixes');
-    const open = await engine.store.list({ status: 'open', limit: 100 });
-    const incident = open.find((i) => i.detector === 'services' && i.kind === 'down' && i.subject === 'kiosk' && !isTest(i));
-    return incident ? { id: incident.id, since: incident.opened_at } : null;
-});
+const openIncidents = async () => {
+    const seen = await oneRead('open incidents', async () => {
+        const engine = require('../aiops/engine');
+        const { isTest } = require('../aiops/fixes'), { touchesSignOff } = require('../aiops/incidents');
+        const open = (await engine.store.list({ status: 'open', limit: 100 })).filter((i) => !isTest(i));
+        const incident = open.find((i) => i.detector === 'services' && i.kind === 'down' && i.subject === 'kiosk');
+        const others = open.filter((i) => i !== incident && touchesSignOff(i) && engine.lookOf(i) === 'found');
+        // nobody looks for this fault now (quiet hours, detection off): then the newest System Health check decides
+        const look = incident && engine.lookOf(incident), known = look && (look !== 'old' || kioskServer().answers === false);
+        return { kioskDown: known ? { id: incident.id, since: incident.opened_at, gone: look === 'gone' } : null, openFaults: others.length };
+    });
+    return seen || { kioskDown: null, openFaults: null };
+};
 
 // A "Kiosk server down" incident that was marked as a false alarm stays closed while the kiosk server keeps failing
 // (the detection keeps that fault quiet). The page then still says that the kiosk server is down and who marked it.
@@ -75,8 +83,8 @@ async function withReadiness(status) {
 
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run, when the next one is due and readiness
 router.get('/status', auth.requireAuth, async (req, res) => {
-    const [status, down] = await Promise.all([withReadiness(runner.status()), kioskDown()]);
-    res.json({ success: true, status: { ...status, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    const [status, open] = await Promise.all([withReadiness(runner.status()), openIncidents()]);
+    res.json({ success: true, status: { ...status, ...open, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
@@ -84,16 +92,16 @@ router.get('/status', auth.requireAuth, async (req, res) => {
 // outlook (outlook). Each is null while the database cannot
 // answer, so the page shows no made-up number. While the kiosk is closed now, visitors says 'closed' (outlook.closedNow)
 router.get('/overview', auth.requireAuth, async (req, res) => {
-    const [now, week, line, disk, ahead, down] = await Promise.all([
+    const [now, week, line, disk, ahead, open] = await Promise.all([
         withReadiness(runner.overview()),
         checksLog.week().catch(() => null),
         checksLog.line().catch(() => null),
         predict.current().catch(() => null),
         outlook.current().catch(() => null),
-        kioskDown()
+        openIncidents()
     ]);
     const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, openNow(), Date.now()) } : ahead;
-    res.json({ success: true, overview: { ...now, week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    res.json({ success: true, overview: { ...now, week, line, disk, outlook: shown, ...open, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/local  what can still be shown while the database does not answer (localView.js): the

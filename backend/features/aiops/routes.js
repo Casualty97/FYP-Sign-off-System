@@ -14,6 +14,7 @@ const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
 const fixes = require('./fixes');
+const { touchesSignOff } = require('./incidents');
 const { fixRun, closingOf, shownEvents, newestStarted, inOrder } = require('./fixRuns');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
@@ -135,6 +136,7 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
                 return {
                     ...i,
                     test: fixes.isTest(i),
+                    signOff: touchesSignOff(i), look: i.status === 'resolved' ? null : engine.lookOf(i),
                     fix: fix ? { key: fix.key, label: fix.label, state: fix.status.state, at: fix.status.at || null, dryRun: !!fix.status.dryRun, check: fix.status.check || null, mode: fix.mode, delayMinutes: fix.delayMinutes, automation: fix.automation, confirmMinutes: fix.confirmMinutes, limits: await listLimits(i, fix, newest.reopened, conf) } : null,
                     fixRun: fixRun(newest),
                     closing: closingOf(i, newest, conf),

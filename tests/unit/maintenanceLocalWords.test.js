@@ -1163,7 +1163,7 @@ test('the band does not say that no incident is open for a silent kiosk server w
     assert.match(mv.verdict(overview(Object.assign({ alarms: 'detection-off' }, kioskSilent)), { now: NOW, kioskUnread: true }).sub, /Anomaly detection is off, so no incident opens\./);
     // and the page hands over what it knows about the list
     assert.ok(read('maintenance.js').includes('const kioskUnread = typeof miListStale === \'function\' && miListStale();'));
-    assert.ok(read('maintenance.js').includes('checking: mt.checking, kiosk, kioskUnread, readAt: mt.stateReadAt }'));
+    assert.ok(read('maintenance.js').includes('checking: mt.checking, kiosk, kioskUnread, open, readAt: mt.stateReadAt }'));
 });
 
 test('the feed says that it could not be read, not that nothing happened yet, when the list could not be read', () => {
@@ -1253,7 +1253,7 @@ function pageThatPaints() {
     });
     vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtStepCards', 'mtVerdict', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtStepCards', 'mtVerdict', 'mtPaintBandAct', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.paint = () => vm.runInContext('mtPaint()', ctx);
     page.run = (code) => vm.runInContext(code, ctx);

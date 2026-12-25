@@ -178,7 +178,8 @@ const maintenanceLocal = (() => {
         if (!w || !isObj(v) || !isObj(said)) return null;
         const base = v.base || v.s;
         if (base === 'fault' || base === 'fixing') return null;
-        const lead = base === 'ok' ? 'The last visitor path check passed.' : String(said.text || '');
+        // v.open: the sentence starts with "Visitors can sign off", which nobody knows while the database does not work
+        const lead = base === 'ok' || v.open ? 'The last visitor path check passed.' : String(said.text || '');
         return { s: 'warn', icon: 'alert', pill: said.pill || 'Needs a look', dot: w.title, text: w.text, lead };
     }
 

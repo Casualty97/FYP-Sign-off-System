@@ -1,0 +1,299 @@
+// Owner: Role 3, Jun Kai. <Jun Kai start>
+// The top of the Maintenance page: one sentence that also names an open fault the sign off check does not see, a disk that
+// may be full soon, and one button that leads to the next step. It runs the page's own scripts with stand-ins for the
+// parts of the page they write to.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { touchesSignOff } = require('../../backend/features/aiops/incidents');
+const { incidentPage } = require('./helpers/incidentPage');
+const { withReadiness } = require('./helpers/readiness');
+
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
+
+const NOW = Date.parse('2026-12-22T02:00:00Z'), MIN = 60000;
+const iso = (ms) => new Date(ms).toISOString();
+const PAGE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenance.js'), 'utf8').replace(/\r\n/g, '\n');
+const cut = (name) => new RegExp('function ' + name + '\\(\\) \\{[\\s\\S]*?\\n\\}').exec(PAGE)[0];
+
+const STEPS = ['start', 'db', 'questions', 'save', 'mail'];
+// a visitor path check that passed two minutes ago; change: { step: { state, ... } }, ages: how many seconds ago the tablets reported
+const overview = ({ state = 'ok', ages = [20, 40], ...more } = {}, change = {}) => withReadiness({ state, alarms: 'on', faults: [], week: null, nextAt: iso(NOW + 3 * MIN),
+    lastRun: { at: iso(NOW - 2 * MIN), state, steps: STEPS.map((key) => ({ key, state: 'ok', ms: 12, summary: 'works', detail: key === 'questions' ? { count: 3 } : null, ...change[key] })) }, ...more }, { now: NOW, ages });
+let nextId = 0;
+// an open incident as the list of the server gives it. ago: minutes since it opened
+const open = ({ ago = 10, ...more }) => {
+    const row = { id: ++nextId, kind: 'down', subject: null, severity: 'warn', status: 'open', occurrences: 2, opened_at: iso(NOW - ago * MIN), last_seen_at: iso(NOW - MIN),
+        resolved_at: null, resolved_by: null, verdict: null, evidence: {}, test: false, look: 'found', ...more };
+    return { ...row, signOff: touchesSignOff(row) };
+};
+const slow = (more) => open({ detector: 'services', kind: 'slow', subject: 'database', title: 'Database slow: 760 ms, usually 12 ms', ...more });
+const cpu = (more) => open({ detector: 'spike', kind: 'high', subject: 'cpu', title: 'CPU higher than usual: 84%', evidence: { metric: 'cpu', value: 84 }, ...more });
+const tablet = (more) => open({ detector: 'tablets', kind: 'offline', subject: 'tab-1', title: 'Tablet 2 offline for 25 minutes', evidence: { name: 'Tablet 2' }, ...more });
+const kiosk = (more) => open({ detector: 'services', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down (2 checks in a row)', ...more });
+const FILLING = { state: 'filling', days: 8.6, daysLow: 8, daysHigh: 10, earliestAt: iso(NOW + 8 * 86400000), latestAt: iso(NOW + 10 * 86400000) };
+
+function pageOf({ o = overview(), incidents = [], role = 'system_admin' } = {}) {
+    const page = incidentPage(NOW);
+    page.run(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceLocal.js'), 'utf8') + '\n' + ['mtVerdict', 'mtPaintBandAct'].map(cut).join('\n'));
+    page.set({ o, incidents, sessionStorage: { getItem: () => role } });
+    page.run('mt.overview = o; mt.loaded = true; mt.health = []; mt.localMode = null; incidentsList = incidents; incidentsLoadedAt = Date.now(); mi.html = new WeakMap(); mtIncidentsRepaint = () => {}; incidentsDetail.clear(); loadIncidentDetail = () => {}; miAutoShow = miPolicyLoad = () => {};');
+    return page;
+}
+// what the band says: { s, text, sub, pill, tone, act } with the colour the page paints
+const bandOf = (page) => page.run('(() => { const v = mtVerdict(), said = mtBandExtra(v); return { s: said.s || v.s, text: said.text, sub: said.sub, pill: said.pill, tone: said.tone || "", act: mtBandAct(v, said), chip: v.dot || v.pill }; })()');
+const band = (from) => bandOf(pageOf(from));
+
+test('the sentence names an open fault that the sign off check does not see', () => {
+    const said = band({ incidents: [slow()] });
+    assert.deepEqual([said.s, said.text, said.pill, said.chip], ['warn', 'Visitors can sign off, but the database is slow.', '', 'Fault open']);
+    assert.match(said.sub, /^Database slow: 760 ms, usually 12 ms\. 2 tablets are online\. Checked 2 min ago/);
+    const text = (incident) => band({ incidents: [incident] }).text.replace('Visitors can sign off, but ', '');
+    assert.equal(text(tablet()), 'Tablet 2 is offline.');
+    assert.equal(text(tablet({ evidence: { name: 'Entrance' } })), 'the tablet Entrance is offline.');
+    assert.equal(text(tablet({ evidence: {} })), 'a fault is open.', 'no name, so none is made up');
+    assert.equal(text(open({ detector: 'disk', kind: 'full', title: 'Disk 91% full', evidence: { percent: 91 } })), 'the disk is almost full.');
+    assert.equal(text(open({ detector: 'disk', kind: 'filling', title: 'Disk filling up' })), 'the disk is filling up.');
+    assert.equal(text(open({ detector: 'services', subject: 'email', title: 'Mail login failing (2 checks in a row)' })), 'no email can be sent.');
+    assert.equal(text(open({ detector: 'services', subject: 'database', title: 'Database down' })), 'a fault is open.', 'the sign off check just saved to it');
+});
+
+test('a busy server PC or a test incident does not change the sentence', () => {
+    for (const [incident, pill] of [[cpu(), 'Fault open'], [open({ detector: 'logs', kind: 'unusual', title: 'More errors than usual' }), 'Fault open'], [slow({ test: true }), 'Test incident']]) {
+        const said = band({ incidents: [incident] });
+        assert.deepEqual([said.s, said.text, said.pill, said.chip], ['ok', 'Visitors can sign off.', pill, 'Visitors can sign off'], incident.title);
+    }
+});
+
+test('a fault that the newest check no longer found is not told as there now', () => {
+    const page = pageOf({ incidents: [slow({ look: 'gone' })] }), said = bandOf(page);
+    assert.deepEqual([said.s, said.text, said.pill, said.tone], ['ok', 'Visitors can sign off.', 'Incident open', 'meant']);
+    assert.match(said.sub, /^The newest check did not find the last fault any more\. 2 tablets are online\./);
+    assert.equal(said.act.label, 'See what happened');
+    // the step, the box on the map and the panel say the same
+    assert.equal(page.run('Object.keys(miStepFaults([])).length'), 0);
+    assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes); return nodes.database.s; })()'), 'ok');
+    assert.deepEqual([...page.run('miEffectRows(incidents[0])')].map((row) => row.join(': ')), ['bad: Saving feedback was slower than usual.', 'ok: The newest check did not find it any more. The incident closes when it stays that way.']);
+    // one of two is still there
+    const two = band({ incidents: [slow({ look: 'gone' }), tablet()] });
+    assert.equal(two.text, 'Visitors can sign off, but Tablet 2 is offline.');
+    assert.match(two.sub, /1 more incident is open\./);
+    assert.equal(band({ incidents: [slow({ look: 'gone' }), cpu()] }).pill, 'Fault open');
+    // an answer this page does not know is no reason to say that the fault is over
+    assert.equal(band({ incidents: [slow({ look: 'something new' })] }).text, 'Visitors can sign off, but the database is slow.');
+});
+
+test('a fault that nobody has looked for lately is not told as there now, and not as over either', () => {
+    // for example after the detection was switched off, or while its check has no reading
+    const page = pageOf({ incidents: [slow({ look: 'old', last_seen_at: iso(NOW - 90 * MIN) })] }), said = bandOf(page);
+    assert.deepEqual([said.s, said.text, said.pill, said.tone, said.act.label], ['ok', 'Visitors can sign off.', 'Incident open', 'meant', 'Show the next step']);
+    assert.match(said.sub, /^The last fault has not been checked again since 8:30 am. 2 tablets are online./);
+    assert.equal(page.run('Object.keys(miStepFaults([])).length'), 0);
+    assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes); return nodes.database.s; })()'), 'ok');
+    assert.deepEqual([...page.run('miEffectRows(incidents[0])')].map((row) => row.join(': ')), ['bad: Saving feedback was slower than usual.', 'off: It has not been checked again since 8:30 am, so whether it is still there is not known.']);
+    // only the kiosk server is looked at by System Health as well
+    const other = band({ o: overview({ kioskServer: { answers: true, stale: false } }), incidents: [slow({ look: 'old' })] });
+    assert.match(other.sub, /^The last fault has not been checked again since/);
+    // the playback of the live twin hands over the incidents of its own moment: what the newest check says now does not count then
+    page.set({ then: [{ ...slow({ look: 'gone' }) }] });
+    assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes, then); return nodes.database.s; })()'), 'warn');
+});
+
+test('the panel and the list say it too, and nothing is offered to start for a fault that is not there any more', () => {
+    const offer = { key: 'start-kiosk', label: 'Start the kiosk server', mode: 'approve', state: 'offer' };
+    const said = (more, health) => {
+        const row = kiosk({ fix: offer, last_seen_at: iso(NOW - 90 * MIN), ...more }), page = pageOf({ incidents: [row], o: overview(health ? { kioskServer: health } : {}) });
+        page.run("mi.faultId = String(incidents[0].id); incidentsDetail.set(mi.faultId, { data: { incident: incidents[0], fix: { label: 'Start the kiosk server', status: incidents[0].fix } } }); miFaultView(document.getElementById('mt-fault'));");
+        const feed = page.run('miFeedRows()[0]'), body = page.parts['mt-f-body'].innerHTML;
+        return { tag: page.parts['mt-f-tag'].innerHTML.replace('<i></i>', ''), tone: page.parts['mt-fault'].dataset.tone, start: body.includes('data-act="approve"'), body, feed: feed.kind + ': ' + feed.how };
+    };
+    const now = said({});
+    assert.deepEqual([now.tag, now.tone, now.start, now.feed], ['Fault found', 'red', true, 'bad: Start the kiosk server waits for approval.']);
+    const gone = said({ look: 'gone' });
+    assert.deepEqual([gone.tag, gone.tone, gone.start, gone.feed], ['Not found any more', 'grey', false, 'look: The newest check did not find it any more.']);
+    assert.match(gone.body, /Nothing to do now<\/p><p class="mt-go-why">The newest check did not find the fault any more\. When it stays that way, the incident closes by itself\./);
+    // System Health sees the server answer while the detection does not look: nothing says when the incident closes
+    const back = said({ look: 'old' }, { answers: true, stale: false });
+    assert.equal(back.start, false);
+    assert.ok(back.body.includes('did not find the fault any more.</p>') && !back.body.includes('closes'));
+    // a fix that runs keeps its own words
+    const runs = said({ look: 'gone', fix: { ...offer, state: 'running' } });
+    assert.match(runs.body.replace(/<[^>]*>/g, ''), /Start the kiosk server is running\./);
+    assert.ok(!runs.body.includes('Nothing to do now'));
+    // nobody looked: the fix stays on offer
+    const old = said({ look: 'old' });
+    assert.deepEqual([old.tag, old.tone, old.start, old.feed], ['Not checked lately', 'grey', true, 'look: Not checked again since 8:30 am.']);
+    // open incidents stay above the closed ones and the newest check
+    const page = pageOf({ incidents: [kiosk({ look: 'gone', ago: 60 }), slow({ status: 'resolved', resolved_by: 'auto', resolved_at: iso(NOW - 5 * MIN) })] });
+    assert.deepEqual([...page.run('miFeedRows().map((r) => r.title)')], ['Kiosk server down (2 checks in a row)', 'All 5 checks passed', 'Database slow: 760 ms, usually 12 ms']);
+});
+
+test('until the list of incidents is read, the count in the status speaks for it', () => {
+    const page = pageOf({ o: overview({ openFaults: 1 }) }), text = () => bandOf(page).text;
+    assert.equal(text(), 'Visitors can sign off.', 'the list is read, and nothing is open in it');
+    page.run('incidentsLoadedAt = 0;');
+    assert.equal(text(), 'Visitors can sign off, but a fault is open.', 'not read yet');
+    page.run("incidentsLoadedAt = Date.now(); incidentsError = 'no answer';");
+    assert.equal(text(), 'Visitors can sign off, but a fault is open.', 'could not be read again');
+    // the header button on the other pages only has the status
+    const chip = (status, more = {}) => { page.set({ status, more }); const v = page.run('maintenanceVerdict.verdict(status, more)'); return [v.s, v.dot]; };
+    assert.deepEqual(chip(overview({ openFaults: 2 })), ['warn', 'Fault open']);
+    for (const count of [0, null, undefined]) assert.deepEqual(chip(overview({ openFaults: count })), ['ok', 'Visitors can sign off'], String(count));
+    // something that says more keeps its own words
+    assert.deepEqual(chip(overview({ openFaults: 2, ages: [4560, 4580] })), ['off', 'No tablet is reporting']);
+    page.set({ status: overview({ openFaults: 2, state: 'warn' }, { mail: { state: 'warn', summary: 'Login failed' } }) });
+    assert.equal(page.run('maintenanceVerdict.verdict(status, {}).text'), 'The mail login fails, so emails to visitors cannot be sent.');
+    assert.deepEqual(chip(overview({ openFaults: 2 }), { failed: true }), ['off', 'Cannot reach the server']);
+});
+
+test('of several things that need somebody, the button leads to the first one', () => {
+    const page = pageOf(), all = { fault: { id: 3, fix: null }, step: { step: 'db' }, change: {}, ended: { id: 4 }, byAdmin: true, tablets: true, disk: true };
+    const act = (f) => { page.set({ f }); const a = page.run('maintenanceVerdict.bandAct(f)'); return a && [a.act, a.label, a.inc, a.step].join('|'); };
+    const order = [['fault', 'show-fault|Show the next step|3|'], ['step', 'show-step|Show the next step||db'], ['change', 'show-policy|Look at the change||'], ['ended', 'show-fault|See how it ended|4|'],
+        ['byAdmin', 'hours|Open Operating Hours||'], ['tablets', 'tablets|View tablets||'], ['disk', 'show-disk|See the forecast||']];
+    for (const [key, expected] of order) {
+        assert.equal(act(all), expected);
+        // its panel is on the screen: the button does not lead past it to the next thing
+        if (typeof all[key] === 'object') assert.equal(act({ ...all, [key]: { ...all[key], away: false } }), null, key);
+        delete all[key];
+    }
+    assert.equal(act(all), null);
+});
+
+test('the button in the header follows a kiosk server that answers again', () => {
+    const chip = (kioskDown) => { const page = pageOf(); page.set({ status: { ...overview(), kioskDown } }); const v = page.run('maintenanceVerdict.verdict(status, {})'); return [v.base, !!v.back, v.dot]; };
+    assert.deepEqual(chip({ id: 1, since: iso(NOW), gone: false }), ['fault', false, 'Fault: kiosk server']);
+    assert.deepEqual(chip({ id: 1, since: iso(NOW), gone: true }), ['fixing', true, 'Kiosk server is back up']);
+    const el = { dataset: {}, classList: { add() {}, remove() {} }, setAttribute() {} }, page = pageOf();
+    Object.assign(page.parts, { 'mt-status': el, 'mt-status-word': {}, 'mt-status-tip': {} });
+    page.run(new RegExp('function mtPaintDot\\(v\\) \\{[\\s\\S]*?\\n\\}').exec(PAGE)[0]);
+    page.run("mtPaintDot({ base: 'fixing', back: true, text: 'x', dot: 'y' })");
+    assert.equal(el.dataset.s, 'warn');
+    page.run("mtPaintDot({ base: 'fixing', text: 'x', dot: 'y' })");
+    assert.equal(el.dataset.s, 'fault', 'red while a fix runs');
+});
+
+test('while the detection does not look for the kiosk server, the newest System Health check decides', () => {
+    const said = (answers, look = 'old') => band({ o: overview({ kioskServer: { answers, open: true, checkedAt: iso(NOW - 2 * MIN), stale: answers === null } }), incidents: [kiosk({ look })] });
+    assert.deepEqual([said(false).s, said(false).text], ['fault', 'The kiosk server does not answer.']);
+    assert.deepEqual([said(true).s, said(true).text, said(true).pill], ['ok', 'Visitors can sign off.', 'Incident open']);
+    assert.match(said(true).sub, /^The newest check did not find the last fault any more./);
+    assert.deepEqual([said(null).s, said(null).text], ['ok', 'Visitors can sign off.']);
+    assert.match(said(null).sub, /has not been checked again since .* The kiosk server was last checked 2 min ago, so its state now is not known./);
+    // the detection found it: a pass of System Health a moment later waits for the next look
+    assert.equal(said(true, 'found').text, 'The kiosk server does not answer.');
+});
+
+test('the band, the panel that opens and the list start with the same incident', () => {
+    // the CPU is the newer one, and a critical one too
+    const db = slow({ ago: 20 }), page = pageOf({ incidents: [cpu({ ago: 1, severity: 'critical' }), db] });
+    assert.equal(page.run('miOpen()[0].id'), db.id);
+    const said = bandOf(page);
+    assert.equal(said.text, 'Visitors can sign off, but the database is slow.');
+    assert.equal(said.act.inc, String(db.id));
+    // what the newest check did not find any more comes last
+    assert.equal(pageOf({ incidents: [slow({ look: 'gone', severity: 'critical' }), cpu()] }).run('miOpen()[0].detector'), 'spike');
+    assert.equal(pageOf({ incidents: [slow({ look: 'old', severity: 'critical' }), cpu()] }).run('miOpen()[0].detector'), 'spike');
+    // and a real incident comes before a test
+    assert.equal(pageOf({ incidents: [slow({ test: true, look: null, severity: 'critical' }), slow({ look: 'old' })] }).run('miOpen()[0].test'), false);
+    // of two that concern the sign off the worst comes first
+    assert.equal(pageOf({ incidents: [slow({ ago: 1 }), tablet({ severity: 'critical', ago: 30 })] }).run('miOpen()[0].detector'), 'tablets');
+});
+
+test('the kiosk server that works again without a fix is told as back up', () => {
+    const down = band({ incidents: [kiosk()] });
+    assert.deepEqual([down.s, down.text], ['fault', 'The kiosk server does not answer.']);
+    const back = band({ incidents: [kiosk({ look: 'gone' })] });
+    assert.deepEqual([back.s, back.text, back.sub], ['fixing', 'The kiosk server is back up.', 'The newest check passed. The incident closes when it stays that way.']);
+    // a fix that is running or being checked keeps its own words
+    const fixing = band({ incidents: [kiosk({ look: 'gone', fix: { key: 'start-kiosk', label: 'Start the kiosk server', state: 'running', mode: 'approve' } })] });
+    assert.match(fixing.sub, /is running/);
+});
+
+test('a disk that may be full soon is told with its range, unless something is wrong now', () => {
+    const with_ = (disk, more = {}) => band({ o: overview({ disk }), ...more });
+    const said = with_(FILLING);
+    assert.deepEqual([said.s, said.text, said.act.act], ['warn', 'Visitors can sign off, but the disk may be full in about 9 days.', 'show-disk']);
+    assert.match(said.sub, /^Between 8 and 10 days\. 2 tablets are online\./);
+    assert.match(with_({ ...FILLING, days: 0.4, daysLow: 0, daysHigh: 1 }).text, /the disk may be full within a day\.$/);
+    assert.match(with_({ ...FILLING, daysHigh: null }).sub, /^Not before 8 days\. The growth is too uneven to give a latest day\./);
+    assert.match(with_({ ...FILLING, daysHigh: 8 }).sub, /^Around Wed 30 Dec\./);
+    // no words from an old estimate, from one without its range, or from a disk with time left
+    for (const disk of [null, { ...FILLING, stale: true }, { ...FILLING, daysLow: null }, { ...FILLING, days: null }, { ...FILLING, state: 'ok', days: 80 }, { state: 'steady' }, { state: 'learning' }]) {
+        const calm = with_(disk);
+        assert.deepEqual([calm.s, calm.text, calm.act], ['ok', 'Visitors can sign off.', null], JSON.stringify(disk));
+    }
+    assert.equal(with_(FILLING, { incidents: [slow()] }).text, 'Visitors can sign off, but the database is slow.');
+    const page = pageOf({ o: overview({ disk: FILLING }) });
+    page.run('mt.overviewStale = true');
+    assert.equal(bandOf(page).text, 'Visitors can sign off.', 'an overview that could not be read again');
+});
+
+test('the button leads to the first thing that needs somebody', () => {
+    const act = (from) => { const { act: a } = band(from); return a && [a.act, a.label, a.inc || a.step].join(' | '); };
+    assert.equal(act({}), null, 'nothing needs anybody');
+    const db = slow();
+    assert.equal(act({ incidents: [db, cpu()] }), 'show-fault | Show the next step | ' + db.id);
+    // a failed step whose incident is not open yet opens the step, and another incident does not get in between
+    const failed = overview({ state: 'down' }, { questions: { state: 'down', summary: 'No answer' } });
+    assert.equal(act({ o: failed, incidents: [cpu()] }), 'show-step | Show the next step | questions');
+    const found = open({ detector: 'path', subject: 'questions', severity: 'critical', title: 'Feedback questions not loading' });
+    assert.equal(act({ o: failed, incidents: [cpu(), found] }), 'show-fault | Show the next step | ' + found.id);
+    assert.equal(act({ o: overview({ ages: [4560, 4580] }) }), 'tablets | View tablets | ');
+});
+
+test('the words on the button follow the fix, and only a System Admin is sent to approve one', () => {
+    const label = (fix, more = {}, role) => { const row = kiosk({ fix: fix && { key: 'start-kiosk', label: 'Start the kiosk server', mode: 'approve', ...fix }, ...more }); const { act: a } = band({ incidents: [row], role }); return a.label; };
+    const check = (state) => ({ state, service: state === 'verified', checks: [] });
+    assert.equal(label({ state: 'offer' }), 'Look at the fix');
+    assert.equal(label({ state: 'offer' }, {}, 'admin'), 'Show the next step');
+    assert.equal(label({ state: 'running' }), 'Follow the fix');
+    assert.equal(label({ state: 'started', check: null }), 'Follow the fix');
+    assert.equal(label({ state: 'started', check: check('checking') }), 'Follow the fix');
+    assert.equal(label({ state: 'started', check: check('verified') }), 'See what happened');
+    assert.equal(label({ state: 'started', check: check('failed') }), 'Show the next step');
+    assert.equal(label({ state: 'failed' }), 'Show the next step');
+    assert.equal(label({ state: 'started', dryRun: true }), 'Show the next step', 'a dry run started nothing');
+    assert.equal(label(null), 'Show the next step');
+    assert.equal(label({ state: 'offer' }, { look: 'gone' }), 'See what happened');
+});
+
+test('the button goes away while the next step is on the screen', () => {
+    const db = slow(), page = pageOf({ incidents: [db] }), fault = page.parts['mt-fault'], box = (top, bottom, folded) => ({ checkVisibility: () => !folded, getBoundingClientRect: () => ({ top, bottom, left: 0, width: 10 }) });
+    const at = (parts) => { fault.querySelectorAll = (selector) => [parts[selector] || []].flat(); const { act: a } = bandOf(page); return a ? a.label : null; };
+    assert.equal(at({}), 'Show the next step', 'the panel is closed');
+    page.run('mi.faultId = String(incidents[0].id);');
+    fault.hidden = false;
+    // the window of the stand-in is 900 px high
+    assert.equal(at({ '.mt-todo button:not(:disabled)': box(560, 600), '.mt-todo': box(300, 1400) }), null, 'its button is on the screen, the end of the box is not');
+    assert.equal(at({ '.mt-todo button:not(:disabled)': box(880, 920), '.mt-todo': box(300, 1400) }), 'Show the next step');
+    assert.equal(at({ '.mt-todo button:not(:disabled)': box(-20, 20) }), 'Show the next step', 'scrolled past it');
+    assert.equal(at({ '.mt-todo li': box(500, 540), '.mt-todo': box(300, 1400) }), null, 'the first thing to try, when there is no button');
+    assert.equal(at({ '.mt-todo li': [box(0, 0, true), box(1100, 1140)], '.mt-todo': box(300, 1400) }), 'Show the next step', 'a folded list does not count');
+    // the panel of another incident is open
+    page.run('mi.faultId = "0";');
+    assert.equal(at({ '.mt-todo button:not(:disabled)': box(560, 600) }), 'Show the next step');
+});
+
+test('the button does not turn into another one under the pointer, except when a fault stops the sign off', () => {
+    const page = pageOf({ incidents: [slow()] });
+    const btn = { dataset: {}, hidden: true, textContent: '', held: false, matches: () => btn.held };
+    page.parts['mt-band-act'] = btn;
+    const paint = () => { page.run('(() => { const v = mtVerdict(); mt.band = { v, said: mtBandExtra(v), down: mt.panel || null }; mtPaintBandAct(); })()'); return btn.hidden ? null : btn.textContent; };
+    assert.equal(paint(), 'Show the next step');
+    const other = overview({ disk: FILLING });
+    page.set({ next: { incidents: [], o: other } });
+    btn.held = true;
+    page.run('incidentsList = []; mt.overview = next.o;');
+    assert.equal(paint(), 'Show the next step', 'the pointer is on it');
+    btn.held = false;
+    assert.equal(paint(), 'See the forecast');
+    btn.held = true;
+    page.set({ failed: overview({ state: 'down' }, { db: { state: 'down', summary: 'No answer' } }) });
+    page.run('mt.overview = failed;');
+    assert.deepEqual([paint(), btn.dataset.act, btn.dataset.step], ['Show the next step', 'show-step', 'db'], 'visitors cannot sign off');
+    page.run('mt.panel = { s: "warn" };');
+    assert.equal(paint(), null, 'the panel for a database that does not work has its own buttons');
+});
+// <Jun Kai end>
