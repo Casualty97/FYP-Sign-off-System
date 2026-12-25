@@ -51,13 +51,13 @@ happened in 2 of the last 300 runs. Now they start side by side, and the unit te
 | Kind of change | Required check before | Now |
 | --- | --- | --- |
 | pages only | about 3 min (worked out) | 84 s |
-| servers | 3 min 31 s | 2 min |
+| servers | 3 min 31 s | 2 min 3 s |
 | the installer | 12 min 43 s | 9 min 30 s |
 
 The numbers before are the middle values of green pull request runs from 23 to 25 December 2026: 44 runs that touched the
 servers and 8 with the package. None of those runs changed only pages, so that number is worked out from the times of the
 jobs such a change would have waited for. The numbers now are one trial run each, so expect some seconds more or less.
-The price is runner time: a change of the servers now uses about 3 minutes more of it (14 instead of 11), because the
+The price is runner time: a change of the servers now uses about 4 minutes more of it (15 instead of 11), because the
 unit tests also run on Windows. Runner time is free for a public repository.
 
 The package stays the longest job (about 9 minutes). Its test installs, updates and removes the real package step by step
