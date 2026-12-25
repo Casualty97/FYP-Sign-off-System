@@ -549,7 +549,7 @@ function miFixHtml(inc, data) {
             miNextHtml(steps, fix) + again + miProcedureHtml(fix) + '</div>';
     }
     const approve = admin && fix ? '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="approve">' + (fix.test ? 'Approve' : 'Approve and start') + '</button></div>' : '';
-    const check = fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
+    const check = miFixCheck(fix);
     if (check && check.state === 'not-verified') {
         const steps = miStepsOf(data, true);
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
@@ -629,11 +629,14 @@ function miPanelParts() {
     return ['tag', 'title', 'sub', 'body', 'foot'].reduce((out, k) => { out[k] = document.getElementById('mt-f-' + k); return out; }, {});
 }
 
+// the checks after a real start. A test and a dry run started nothing, so nothing is checked after them
+const miFixCheck = (fix) => (fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null);
+
 // the small line over the fix block: what the block is about
 function miFixTopic(inc, fix) {
     if (miDone(inc)) return 'How it ended';
     if (!fix || fix.state === 'offer') return 'Your next step';
-    const check = fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
+    const check = miFixCheck(fix);
     return fix.state === 'running' || (check && check.state === 'checking') ? 'Being fixed' : 'What happened';
 }
 

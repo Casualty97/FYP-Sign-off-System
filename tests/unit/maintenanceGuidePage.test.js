@@ -553,6 +553,15 @@ test('a page that stays open follows the regular checks, and loads the incident 
     await w.store.update(w.id, { status: 'resolved', resolved_at: new Date(w.k.now).toISOString() });
     assert.equal(await p.loads(() => p.list(2)), 1);
     for (const ms of [1240, 12]) { p.round(ms); assert.equal(await p.loads(() => p.list(4)), 0, 'closed'); }
+    // a closed one still says how it ended, above what the help has left
+    assert.ok(p.body().indexOf('How it ended</p>') > 0 && p.body().indexOf('How it ended</p>') < p.body().indexOf('mt-walk'));
+});
+
+test('a fix of an incident keeps its block when the incident has the step by step help as well', async () => {
+    const w = await world(), p = await page(w);
+    p.ctx.card.fix = { label: 'The fix', status: { state: 'offer' } };
+    p.paint();
+    assert.ok(p.body().indexOf('<p class="mt-go-q">The fix</p>') > 0 && p.body().indexOf('<p class="mt-go-q">The fix</p>') < p.body().indexOf(BOX));
 });
 
 test('no incident is loaded for a regular check while the box is not open', async () => {

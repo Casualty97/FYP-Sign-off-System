@@ -240,7 +240,9 @@ test('with nothing left to do a closed incident has one grey line, and an open o
     const none = (g) => ({ ...g, next: { ...g.next, next: null, answers: [], again: [], recheck: false } });
     const shut = none(guideOf([opened(), started(), closing()], CLOSED)), BARE = '<div class="mt-walk" tabindex="-1" role="group" aria-label="Your next step">';
     assert.equal(parts(shut).next, BARE + '<p class="mt-soft">No step to take right now.</p></div>');
-    assert.equal(parts({ ...shut, stepsLeft: 0 }).next, BARE + '<p class="mt-soft">This help has no step left. No more steps can be saved for this incident.</p></div>');
+    const full = { ...guideOf([opened(), closing()], CLOSED), stepsLeft: 0 };
+    assert.equal(full.next.next, 'start');
+    assert.equal(parts(full).next, BARE + '<p class="mt-soft">This help has no step left. No more steps can be saved for this incident.</p></div>');
     // a question that can still be answered, or a step that was not saved, brings the box back
     has(parts({ ...shut, next: { ...shut.next, answers: ['restart'] } }).next, '<div class="mt-go mt-walk"', '<p class="mt-go-q">No step to take right now</p>', 'data-act="guide-answer-restart-done"');
     has(parts(shut, { unsaved: { saved: 'no', step: rules.stateOf([opened(), answered(33, 'backup', 'no')], OPENED).steps[0] } }).next, '<div class="mt-go mt-walk"', 'mt-walk-unsaved');
@@ -254,6 +256,14 @@ test('what holds for two leads stands once, at the first one', () => {
     has(text, '2 possible causes so far. That is not proof.', 'Which came first cannot be told. The database is only checked every 5 minutes', 'Whether that was before or after the slow answers began cannot be told.');
     assert.equal(count(text, 'do not show the order more exactly.'), 1);
     has(text.slice(text.indexOf('An export was started')), 'cannot be told.');
+    // the newest answer beside the step is amber while it is over the alarm line, green under it, and grey without a line
+    const first = (g) => (parts(g).found.match(/<li data-v="([a-z]+)">/) || [])[1];
+    assert.deepEqual([1240, 14].map((ms) => first(guideOf([opened(), startedWith(reading(31, ms))]))).concat(first(guideOf([opened(), startedWith(reading(31, 1240, { line: null }))]))), ['lead', 'clear', 'said']);
+    // two of them at most, and how many more there are. More runs of one check are counted too
+    const many = guideOf([opened(), started(1240, { archive: archive([run(at(12), at(18)), run(at(19), at(20))]), exports: exported([job(at(13), 'DATA_EXPORT_STARTED')]), servers: POOL, pc: BUSY })]), rows = words(parts(many).found);
+    assert.equal(many.summary.leads.length, 4);
+    assert.equal(count(rows, 'Possible cause, not proven.'), 2);
+    has(rows, 'An archive ran from 06:12 to 06:18. Possible cause, not proven. 1 more below.', 'An export was started at 06:13. Possible cause, not proven. 2 more below.');
     // beside the next step each of them is one sentence
     has(words(parts(two).found), 'An archive ran from 06:12 to 06:18. Possible cause, not proven. An export was started at 06:13. Possible cause, not proven. Nothing found: the kiosk servers and the server PC.');
 });
@@ -326,6 +336,10 @@ test('the checks that could not be read stand in one line under the next step, w
     const none = guideOf([opened(), started(1240, { archive: archive(null), exports: exported(null), servers: rules.serversOutcome({ asked: ASKED, openedAt: iso(OPENED), keptFrom: at(-600), now: at(31) }), pc: pc(null) })]);
     has(say(none), 'Your next step Look at what uses the disk on the server PC Press Ctrl + Shift + Esc on the server PC to open Task Manager', 'Not known: archives, exports and clean ups, the kiosk servers and the server PC. This does not mean that nothing ran.', 'Could not be read: Archive, Exports and clean ups, Kiosk servers and Server PC. This does not mean that nothing ran. Try again in a minute.');
     hasNot(say(none), 'The other checks went on', 'Nothing recorded', 'Nothing unusual');
+    // what staff could not find out says nothing about the records
+    const asked = words(parts(guideOf([opened(), started(), answered(33, 'backup', 'not-found-out')])).found);
+    has(asked, 'Not known: a planned backup.');
+    hasNot(asked, 'does not mean that nothing ran');
     // trying again does not help with a damaged entry
     const damaged = guideOf([opened(), started(1240, { exports: exported([], { damaged: true }) })]);
     has(say(damaged), 'Could not be established Whether an export, a download or a clean up started near it: cannot be told, because an entry for Audit Logs from that time is damaged.');
@@ -598,6 +612,7 @@ test('the steps for a person come one at a time, and the restart of MySQL comes 
     const last = guideOf([...disk, answered(34, 'disk', 'nothing'), rechecked(reading(46, 1240))]);
     assert.deepEqual([last.next.next, last.next.askFirst], ['restart', ['exports', 'backup', 'archive']]);
     const out = html(last);
+    assert.equal(count(out, 'First make sure'), 1);
     has(words(out), 'Your next step Last step: restart MySQL in a quiet moment Visitors cannot sign off while MySQL restarts. ' +
         'First make sure that no export, no backup and no visitor data archive is running, because a restart would break it off. A System Admin sees an archive under Visitor Data Archive.',
         'Why this step: It is the only step that changes something, so it comes last and only while the database is still slow.', 'Task Manager Staff said that nothing stood out in the use of the disk when they looked.');

@@ -165,6 +165,9 @@ test('the fault panel has what it means on top, one next step on the left and wh
     // a first step that asks for something stays, also when it begins with what visitors meet
     const start = incident({ subject: 'start', title: 'Kiosk start screen not loading (2 checks in a row)' });
     assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /so a person has to do it\. Visitors may see an error instead of the start screen\. Open the kiosk page on one tablet/);
+    // no advice yet is one line with its button, and advice gets its box
+    assert.match(html, /<div class="mt-adv is-ask">/);
+    assert.match(panelOf(incident({ advice: { source: 'rules', at: iso(NOW - MIN), summary: 'Look at the disk.', likelyCauses: [] } }), {}).html, /<div class="mt-adv">/);
     // the flagged line of a closed incident is no fault of now, so its dot is grey and there is nothing to check again
     const over = panelOf(closed(DAY), { help: null });
     assert.match(over.html, /<div class="mt-flag is-past">/);
