@@ -13,26 +13,15 @@ const DAY = 24 * HOUR;
 const T0 = Date.parse('2026-12-01T02:00:00.000Z');
 // a saved sign off that took ms from the tablet's request to the save
 const row = (t, ms) => ({ received_at: new Date(t), outcome: 'saved', feedback_id: 1, line_ms: 2, gate_ms: 1, save_ms: ms - 3, reply_ms: 10 });
-// n sign offs a day for the given days, each day's times from dayMs(d) with a small fixed wobble
-const days = (count, n, dayMs) => Array.from({ length: count }, (_, d) =>
-    Array.from({ length: n }, (_, i) => row(T0 + d * DAY + i * 60000, dayMs(d, i) + [0, 8, -8, 4, -4][i % 5]))).flat();
-
-test('a sign off time is the three steps up to the save added up, and a missing step gives nothing', () => {
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: 40, reply_ms: 7 }), 43);
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: 40, reply_ms: null }), 43, 'a late save has no answer time');
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: null, save_ms: 40, reply_ms: 7 }), null);
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: -1, reply_ms: 7 }), null);
-});
-
 // 20 days of 10 sign offs; from the 13th day on more and more saves take 20 seconds, 1 of 10 on that day and then one
-// more each day up to most. Their visitors had left, or got an error although the save had gone through
-const lateSaves = (most) => Array.from({ length: 20 }, (_, d) => Array.from({ length: 10 }, (__, i) => (d >= 12 && i < Math.min(most, d - 11)
+// more each day up to 8. Their visitors had left, or got an error although the save had gone through
+const lateSaves = () => Array.from({ length: 20 }, (_, d) => Array.from({ length: 10 }, (__, i) => (d >= 12 && i < Math.min(8, d - 11)
     ? { ...row(T0 + d * DAY + i * 60000, 20000), outcome: ['saved_late', 'error', 'client_gone'][i % 3], reply_ms: null }
     : row(T0 + d * DAY + i * 60000, 60 + i)))).flat();
 
 test('sign off time: the slowest saves are the ones whose visitor had left, and they are counted', async () => {
     // through load(), with a database that keeps to the outcome the question asks for
-    const rows = lateSaves(8);
+    const rows = lateSaves();
     const run = async (sql) => (!/submission_traces/.test(sql) ? [] : /outcome = 'saved'/.test(sql) ? rows.filter((r) => r.outcome === 'saved') : rows);
     const { signoff } = await o.load({ run, now: T0 + 20 * DAY });
     assert.deepEqual([signoff.state, signoff.n, signoff.leftOut, signoff.newTime, signoff.slower], ['changed', 200, 0, 20000, true]);
@@ -54,118 +43,6 @@ test('sign off time: a day full of failed saves or of blocked repeats does not p
     };
     const { signoff } = await o.load({ run, now: T0 });
     assert.deepEqual([signoff.n, signoff.leftOut], [30, 200], 'all 30 saved ones, and the 200 newest of the ones that were not saved');
-});
-
-test('sign off time: the first day of a slow middle time keeps the days before on which some were slow already', () => {
-    const at = (days) => o.signoffOutlook(lateSaves(8).filter((r) => r.received_at.getTime() < T0 + days * DAY));
-    const day = at(18);
-    assert.deepEqual([day.state, day.newDays, day.tail && day.tail.newDays, day.tail && day.tail.newN], ['changed', 1, 5, 50]);
-    const step = o.signoffOutlook(days(20, 5, (d) => (d === 19 ? 400 : 60)));
-    assert.deepEqual([step.state, step.newDays, step.tail], ['changed', 1, null], 'every sign off of one day');
-});
-
-test('sign off time: most sign offs got quicker and some very slow is told as the slow ones', () => {
-    const at = (from) => o.signoffOutlook(days(20, 10, (d, i) => (d < from ? 400 : i < 2 ? 20000 : 60)));
-    assert.deepEqual([at(16).state, at(16).slower, at(16).newDays, at(16).newMedian], ['tail', true, 4, 60]);
-    assert.equal(o.signoffOutlook(days(20, 10, (d) => (d < 16 ? 400 : 60))).slower, false, 'quicker without slow ones stays quicker');
-});
-
-test('sign off time: a growing slow tail is told by the 9 in 10 time while the middle time is still as before', () => {
-    const at = (days) => o.signoffOutlook(lateSaves(4).filter((r) => r.received_at.getTime() < T0 + days * DAY));
-    assert.equal(at(13).state, 'steady', '1 of 10 on the first day is not over the 9 in 10 time yet');
-    const second = at(14);
-    assert.deepEqual([second.state, second.newDays, second.newN, second.newTime, second.oldTime], ['tail', 1, 10, 20000, 69]);
-    const later = at(18);
-    assert.deepEqual([later.state, later.newDays, later.newN, later.newTime], ['tail', 5, 50, 20000]);
-    assert.ok(later.median < 100 && later.newMedian < 100, 'the middle time says nothing yet');
-    // slowest sign offs that got quicker are no news of their own
-    const quicker = days(20, 10, () => 100).map((r, i) => (i < 150 && i % 10 < 2 ? { ...r, save_ms: 5000 } : r));
-    assert.equal(o.signoffOutlook(quicker).state, 'steady');
-});
-
-test('sign off time: a sign off that was not saved, or whose end nobody saw, has no time and is counted as left out', () => {
-    const extra = [{ outcome: 'error', feedback_id: null }, { outcome: 'client_gone', feedback_id: null, save_ms: null }, { outcome: 'daily_limit', feedback_id: null }];
-    const out = o.signoffOutlook([...days(10, 5, () => 100), ...extra.map((more) => ({ ...row(T0, 9000), ...more }))]);
-    assert.deepEqual([out.state, out.n, out.leftOut, out.p90], ['steady', 50, 2, 108], 'one over the daily limit got its answer');
-});
-
-test('sign off time: not ready below 20 sign offs or 3 days', () => {
-    const none = o.signoffOutlook([]);
-    assert.deepEqual([none.state, none.n, none.need, none.days], ['learning', 0, 20, 0]);
-    assert.equal(o.signoffOutlook(days(2, 15, () => 100)).state, 'learning', '30 sign offs on 2 days are not enough');
-    assert.equal(o.signoffOutlook(days(3, 6, () => 100)).state, 'learning', '18 sign offs on 3 days are not enough');
-    assert.equal(o.signoffOutlook(days(3, 7, () => 100)).state, 'untested');
-});
-
-test('sign off time: before a rise can be looked for it is not called steady', () => {
-    // three days on which the time doubles each day: the usual time is known, a rise was never tested
-    const early = o.signoffOutlook(days(3, 7, (d) => 200 * 2 ** d));
-    assert.deepEqual([early.state, early.median, early.trendDays, early.needTrendDays, early.dayMin], ['untested', 400, 3, 10, 3]);
-    assert.equal(o.signoffOutlook(days(9, 5, () => 100)).state, 'untested', 'one day short');
-    assert.equal(o.signoffOutlook(days(10, 5, () => 100)).state, 'steady');
-});
-
-test('sign off time: a flat history is steady, with its median and 9 in 10 time', () => {
-    const out = o.signoffOutlook(days(10, 5, () => 100));
-    assert.equal(out.state, 'steady');
-    assert.equal(out.median, 100);
-    assert.equal(out.p90, 108);
-});
-
-test('sign off time: a steady rise is shown, with a range that holds the true rise', () => {
-    const out = o.signoffOutlook(days(10, 5, (d) => 100 + 20 * d));
-    assert.equal(out.state, 'rising');
-    assert.equal(out.msPerDay, 20);
-    assert.ok(out.lowPerDay > 0 && out.lowPerDay <= 20 && out.highPerDay >= 20, `range ${out.lowPerDay} to ${out.highPerDay}`);
-    assert.equal(out.inAhead, 100 + 20 * 9 + 20 * 14, 'the line 14 days after the last day');
-    assert.ok(out.lineMiss < out.flatMiss, `line ${out.lineMiss} beats flat ${out.flatMiss}`);
-    assert.equal(out.tried, 7);
-});
-
-test('sign off time: a clean rise over too few replayed days is not called a rise yet', () => {
-    // 9 days: 3 to fit the line and only 6 replayed, one short of the 7 needed
-    const out = o.signoffOutlook(days(9, 5, (d) => 100 + 20 * d));
-    assert.equal(out.state, 'untested');
-    assert.equal(o.TREND_MIN_REPLAYED, 7);
-});
-
-test('sign off time: one slow day at the end is not called a rise, and not steady either', () => {
-    // flat for 9 days, then one bad day: the line guesses the past no better than the median
-    const out = o.signoffOutlook(days(10, 5, (d) => (d === 9 ? 400 : 100)));
-    assert.deepEqual([out.state, out.newDays, out.newN, out.newTime, out.oldTime, out.slower], ['changed', 1, 5, 400, 100, true]);
-    assert.equal(out.since, '2026-12-09T16:00:00.000Z', 'that day in Singapore');
-});
-
-test('sign off time: a few ms more on a very even kiosk are no change', () => {
-    assert.equal(o.signoffOutlook(days(20, 5, (d) => (d === 19 ? 16 : 10))).state, 'steady', '6 ms');
-    assert.equal(o.signoffOutlook(days(20, 5, (d) => (d === 19 ? 46 : 10))).state, 'changed', '36 ms');
-});
-
-test('sign off time: a step up some days ago is told as a step, never as so many ms more each day', () => {
-    for (const slow of [2, 5, 8]) {
-        const out = o.signoffOutlook(days(20, 5, (d) => (d >= 20 - slow ? 900 : 200)));
-        assert.deepEqual([out.state, out.newDays, out.newTime, out.oldTime, out.slower], ['changed', slow, 900, 200, true], slow + ' slow days');
-    }
-    const faster = o.signoffOutlook(days(30, 5, (d) => (d < 20 ? 900 : 200)));
-    assert.deepEqual([faster.state, faster.newDays, faster.newTime, faster.slower], ['changed', 10, 200, false]);
-    // small or usual ups and downs are no change
-    assert.equal(o.signoffOutlook(days(12, 5, (d) => (d === 11 ? 120 : 100))).state, 'steady', '20 ms more');
-    assert.equal(o.signoffOutlook(days(12, 5, (d) => (d === 11 ? 1200 : 1000))).state, 'steady', 'a fifth more');
-    assert.equal(o.signoffOutlook(days(12, 5, (d) => 300 + 60 * (d % 3))).state, 'steady');
-});
-
-test('sign off time: a rise that swings up and down too much is not called a rise', () => {
-    const out = o.signoffOutlook(days(12, 5, (d) => 300 + 3 * d + (d % 2 ? 150 : -150)));
-    assert.equal(out.state, 'steady');
-});
-
-test('sign off time: days with under 3 sign offs do not count toward the trend', () => {
-    // 3 flat days of 5 sign offs pass the gate, then 8 days of only 2 sign offs that rise fast: counted, they would
-    // be a clear rise
-    const flat = days(3, 5, () => 100);
-    const thin = days(8, 2, (d) => 150 + 60 * d).map((r) => ({ ...r, received_at: new Date(r.received_at.getTime() + 3 * DAY) }));
-    const out = o.signoffOutlook([...flat, ...thin]);
-    assert.deepEqual([out.state, out.n, out.days, out.trendDays], ['untested', 31, 11, 3]);
 });
 
 // sign offs at the given Singapore hours on each of count days, from 1 Dec 2026
@@ -299,16 +176,22 @@ test('answer times: newest hours that are all slow are told, although the range 
     const lately = (slow, now = T0, ms = 200) => o.serviceOutlook(checks(14 * 24, (i) => (i < slow ? ms : 10 + (i % 10))), now).checks.database;
     const six = lately(6);
     assert.equal(six.high, 19, 'the range of the week hardly notices 6 hours');
-    assert.deepEqual(six.lately, { hours: 6, since: new Date(T0 - 6 * HOUR).toISOString(), ms: 200, high: 18 });
-    assert.deepEqual([0, 2, 3, 60].map((slow) => (lately(slow).lately || {}).hours), [undefined, undefined, 3, 60], 'three hours in a row, not two');
-    assert.equal(lately(6, T0, 40).lately, null, 'only 22 ms over the range');
+    assert.deepEqual(six.lately, { hours: 6, since: new Date(T0 - 6 * HOUR).toISOString(), ms: 200, high: 19 });
+    assert.deepEqual([0, 2, 3, 60, 7 * 24, 11 * 24].map((slow) => (lately(slow).lately || {}).hours), [undefined, undefined, 3, 60, 168, 264], 'three hours in a row, not two, and also after a week of it');
+    assert.equal(lately(6, T0, 40).lately, null, 'only 21 ms over the range');
     assert.equal(lately(6, T0 + 3 * HOUR).lately, null, 'the checks stopped three hours ago: nothing is said about now');
     // one normal hour ends it, and a check that is usually slow is not slow lately
     assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 6 && i !== 1 ? 200 : 10)), T0).checks.database.lately, null);
     assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i % 4 ? 10 : 200)), T0).checks.database.lately, null);
     assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 6 ? 260 : i % 4 ? 180 : 200)), T0).checks.database.lately, null, 'not one and a half times the range');
-    // fewer than 48 hours before the newest 3 days: there is no usual range to hold them against
-    assert.equal(o.serviceOutlook(checks(72 + 40, (i) => (i < 6 ? 200 : 10)), T0).checks.database.lately, null);
+    // fewer than 48 hours before them: there is no usual range to hold them against
+    assert.equal(o.serviceOutlook(checks(50, (i) => (i < 3 ? 200 : 10)), T0).checks.database.lately, null);
+    assert.equal(o.serviceOutlook(checks(52, (i) => (i < 3 ? 200 : 10)), T0).checks.database.lately.hours, 3);
+    // a PC that runs on weekdays from 8 to 6 is told on the same day too
+    const noon = T0 + 2 * HOUR, office = checks(14 * 24, (i) => (i < 3 ? 200 : 10), noon).filter((r) => { const d = new Date(r.checked_at.getTime() + 8 * HOUR); return d.getUTCDay() % 6 && d.getUTCHours() >= 8 && d.getUTCHours() < 18; });
+    assert.equal(o.serviceOutlook(office, noon).checks.database.lately.hours, 3);
+    // two of these three hours are slow every night: that is how this night always is
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 3 || [0, 1].includes(i % 24) ? 200 : 10)), T0).checks.database.lately, null);
 });
 
 test('answer times: the replay counts held and tried for each check, and beats the hour before only when it guessed closer', () => {

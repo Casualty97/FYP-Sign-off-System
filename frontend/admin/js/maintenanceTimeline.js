@@ -522,6 +522,8 @@ function mtlHour(h) {
 
 // rows the admin opened stay open when a poll paints the card again
 const mtlOpenRows = new Set();
+// "4 am on Fri 25 Dec"
+const mtlAtHour = (at) => { const h = new Date(at).getHours(); return `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'} on ${mtlDay(Date.parse(at))}`; };
 
 const mtlOutRow = (r) => {
     const open = mtlOpenRows.has(r.k);
@@ -617,7 +619,11 @@ function mtlSignoff(s) {
     // the sign offs without a time to save are no part of any number here, so the row says how many there were
     const out = mtlNum(s && s.leftOut) || 0;
     const without = out ? `<p class="mt-why">${mtlCount(out, 'more sign off has', 'more sign offs have')} no time here, because ${out === 1 ? 'it was' : 'they were'} not saved or nobody saw the end.</p>` : '';
-    const row = (name, value, more, on = {}) => ({ k: 'signoff', name, value, more: more + without, ...on });
+    // the newest ones in a row without a save: no time of an earlier sign off says that all is well, so this comes first
+    const un = s && s.unsaved && mtlNum(s.unsaved.n) ? s.unsaved : null;
+    const row = (name, value, more, on = {}) => (un
+        ? { k: 'signoff', name: 'The newest sign offs were not saved', value: un.n + ' in a row', warn: true, more: `<p class="mt-why">Since ${mtlAtHour(un.since)} no sign off has a save on record. They failed, or nobody saw how they ended. What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
+        : { k: 'signoff', name, value, more: more + without, ...on });
     if (!s || !['learning', 'untested', 'steady', 'changed', 'tail', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {
         const n = mtlNum(s.n) || 0, need = mtlNum(s.need) || 20, days = mtlNum(s.days) || 0, needDays = mtlNum(s.needDays) || 3;
@@ -628,26 +634,25 @@ function mtlSignoff(s) {
         return row('Sign off time', 'not ready yet', `<p class="mt-why">The forecast needs ${ask}. ${have}</p>`, { wait: true });
     }
     const n = mtlNum(s.n) || 0;
-    const took = `half of ${n} recent sign offs took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}`;
+    // of a busy day only some count in what is usual, so one load test does not decide it
+    const counted = mtlNum(s.counted) || n, share = counted < n ? ` (at most ${mtlNum(s.dayShare) || 10} of each day)` : '';
+    const took = `half of ${counted} recent sign offs${share} took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}`;
     // the usual time is known, but nobody looked for a rise yet, so it is not called steady
     if (s.state === 'untested') {
         const have = mtlNum(s.trendDays) || 0, need = mtlNum(s.needTrendDays) || 10;
         return row('Sign off time', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}. Too few days to see a trend (${have} of ${need}). A day counts with at least ${mtlNum(s.dayMin) || 3} sign offs.</p>`);
     }
-    // the slowest sign offs of the newest days, by their 9 in 10 time
-    const slowest = (t) => {
-        const count = mtlNum(t.newN) || 0, on = `${(mtlNum(t.newDays) || 1) > 1 ? 'since' : 'on'} ${mtlDay(Date.parse(t.since))}`;
-        return `${count < 10 ? 'the slowest' : '1 in 10'} of ${mtlCount(count, 'sign off', 'sign offs')} ${on} took ${mtlMs(mtlNum(t.newTime) || 0)}${count < 10 ? '' : ' or more'}`;
-    };
+    // how many of the sign offs since that day were the slow ones, and the middle time of these
+    const slowest = (t) => `${mtlNum(t.count) || 0} of ${mtlCount(mtlNum(t.newN) || 0, 'sign off', 'sign offs')} ${(mtlNum(t.newDays) || 1) > 1 ? 'since' : 'on'} ${mtlDay(Date.parse(t.since))} took much longer, about ${mtlMs(mtlNum(t.newTime) || 0)}`;
     // one step up or down some days ago is no rise a day: both times, and one day alone does not count as lasting
     if (s.state === 'changed') {
         const lately = mtlNum(s.newTime) || 0, days = mtlNum(s.newDays) || 1, on = mtlDay(Date.parse(s.since)), slower = s.slower === true;
-        return row(slower ? 'Sign offs take longer now' : 'Sign offs are faster now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: half of ${mtlCount(mtlNum(s.newN) || 0, 'sign off', 'sign offs')} ${days > 1 ? 'since' : 'on'} ${on} took ${mtlMs(lately)} or more. Before that it was ${mtlMs(mtlNum(s.oldTime) || 0)}.${s.tail ? ` The slow ones began earlier: ${slowest(s.tail)}.` : days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: slower && (days > 1 || !!s.tail) });
+        return row(slower ? 'Sign offs take longer now' : 'Sign offs are faster now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: half of ${mtlCount(mtlNum(s.newN) || 0, 'sign off', 'sign offs')} ${days > 1 ? 'since' : 'on'} ${on} took ${mtlMs(lately)} or more. Before that the middle time was ${mtlMs(mtlNum(s.oldTime) || 0)}.${s.tail ? ` The slow ones began earlier: ${slowest(s.tail)}.` : days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: slower && (days > 1 || !!s.tail) });
     }
     // the usual sign off is as quick as before, and the slowest ones are not
     if (s.state === 'tail') {
         const days = mtlNum(s.newDays) || 1, lately = mtlNum(s.newTime) || 0;
-        return row('Some sign offs are slow now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: ${slowest(s)}. Before that 9 in 10 took under ${mtlMs(mtlNum(s.oldTime) || 0)}. Half of them took under ${mtlMs(mtlNum(s.newMedian) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: days > 1 });
+        return row('Some sign offs are slow now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: ${slowest(s)}. Before that 9 in 10 took under ${mtlMs(mtlNum(s.oldTime) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: days > 1 });
     }
     if (s.state === 'steady') {
         return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}, and no rise is clear.</p>`);
@@ -688,8 +693,7 @@ function mtlService(s) {
     // the newest hours come first when they are slow: a range over a week hardly moves for some hours
     const slow = named.filter(([, c]) => c.lately);
     if (slow.length) {
-        const clock = (at) => { const h = new Date(at).getHours(); return `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'} on ${mtlDay(Date.parse(at))}`; };
-        const told = slow.map(([name, c]) => `${name}: about ${mtlMs(mtlNum(c.lately.ms) || 0)} in the last ${mtlCount(mtlNum(c.lately.hours) || 0, 'hour', 'hours')} with a check, since ${clock(c.lately.since)}. Before that 9 in 10 hours were at ${mtlMs(mtlNum(c.lately.high) || 0)} or less.`).join(' ');
+        const told = slow.map(([name, c]) => `${name}: about ${mtlMs(mtlNum(c.lately.ms) || 0)} in the last ${mtlCount(mtlNum(c.lately.hours) || 0, 'hour', 'hours')} with a check, since ${mtlAtHour(c.lately.since)}. Before that 9 in 10 hours were at ${mtlMs(mtlNum(c.lately.high) || 0)} or less.`).join(' ');
         return row('slower than usual now', `<p class="mt-why">${told}</p><p class="mt-why">The past ${mtlDays(days)}: ${parts.join(', ')} (8 in 10 hours).${replay}</p>`, { front: true });
     }
     return row(`${forecast ? 'usually' : 'usual range'} under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${lead}${replay}</p>`);

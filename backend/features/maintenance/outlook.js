@@ -29,7 +29,7 @@
 // Every part says how much history it has and says "not ready" below its minimum, so no number is made up from a
 // few points. Statistics only, no AI. The pure functions are unit-tested in tests/unit/maintenanceOutlook.test.js.
 // <Jun Kai start>
-const { slopeRange, tOf } = require('./predict');
+const { signoffOutlook } = require('./signOffTrend');
 const usual = require('../trace/usualTimes');
 const reliability = require('../aiops/reliability');
 const { enoughChecks, beatsGuess } = require('../hardware/forecast');
@@ -38,15 +38,6 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const SGT_MS = 8 * HOUR_MS;     // the kiosk's days and hours are Singapore time
 const DAYS = 30;                // the 30 days submission_traces keeps
-const MIN_SIGNOFFS = usual.MIN_TIMES; // the same 20 the journey sheet needs before it has a usual time
-const MIN_SIGNOFF_DAYS = 3;
-const DAY_MIN = 3;              // a day counts in the trend with at least 3 sign offs
-const TREND_FIT_DAYS = 3;       // a line needs 3 such days to fit
-const TREND_MIN_REPLAYED = 7;   // and at least 7 more days are replayed before "rising" can be said
-const TREND_DAYS = TREND_FIT_DAYS + TREND_MIN_REPLAYED;
-const CHANGED_SPREADS = 5;      // how many usual day to day changes away counts as far, as for a day's step of the disk (diskTrend.js)
-const CHANGED_TIMES = 1.5;
-const AHEAD_DAYS = 14;
 const MIN_VISITOR_DAYS = 5;
 const MIN_VISITORS = 30;
 const WATCHED_MIN_MS = 45 * 60 * 1000; // a day's hour counts only with 45 minutes of it watched and none of it down
@@ -54,9 +45,10 @@ const EVIDENCE_DAYS = 9;        // the snapshots are kept 8 days (snapshots.js);
 const SERVICE_DAYS = 7;
 const MIN_SERVICE_HOURS = 48;
 const MIN_COMPARED_HOURS = 48;  // hours compared with the hour before, needed before the range can beat that guess
-const LATELY_HOURS = 72;        // the newest hours are held against the hours before these
-const SLOW_HOURS = 3;           // so many newest hours in a row over the range before it is told
-const SLOW_FLOOR_MS = 25;       // and so many ms over it, the floor of the journey sheet's steps (usualTimes.js)
+const SLOW_HOURS = 3;           // so many newest hours in a row slower than the hours before them, before it is told
+const SLOW_TIMES = 1.5;         // half as long again as 9 in 10 of the hours before
+const SAME_HOURS = 5;           // with so many earlier hours of the same time of day, these are looked at too
+const SLOW_FLOOR_MS = 25;       // and so many ms more, the floor of the journey sheet's steps (usualTimes.js)
 const SERVICES = ['database', 'kiosk'];
 // the newest 200 saved sign offs of each day, so one load test day cannot hide the others, and 200 of the ones that were
 // not saved, counted on their own: a day with many failed saves must not push the saved ones out
@@ -74,7 +66,7 @@ const TRACE_SQL = `SELECT received_at, outcome, feedback_id, line_ms, gate_ms, s
 const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY AND created_at <= ?`;
 const SNAP_SQL = `SELECT taken_at AS at, meant_open FROM maintenance_snapshots WHERE taken_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND taken_at <= ?`;
 const SERVICE_SQL = `SELECT check_key, checked_at, latency_ms FROM health_check_results
-    WHERE check_key IN ('database', 'kiosk') AND latency_ms IS NOT NULL AND checked_at >= ? - INTERVAL ${SERVICE_DAYS * 2} DAY
+    WHERE check_key IN ('database', 'kiosk') AND latency_ms IS NOT NULL AND status <> 'down' AND checked_at >= ? - INTERVAL ${SERVICE_DAYS * 2} DAY
     AND checked_at <= ?`;
 // the health rounds of the same 30 days, and one more hour so the first hour's round before it is known
 const WATCH_SQL = `SELECT checked_at AS at, check_key, status FROM health_check_results
@@ -88,105 +80,6 @@ const sgHour = (ms) => Math.floor((ms + SGT_MS) / HOUR_MS) % 24;
 const pct = (sorted, share) => usual.percentile(sorted, share);
 const asc = (list) => [...list].sort((a, b) => a - b);
 const median = (list) => pct(asc(list), 0.5);
-
-// a saved sign off's time in ms: the three steps up to the save added up, or null when one is missing
-function signoffMs(row) {
-    const parts = [row.line_ms, row.gate_ms, row.save_ms].map((v) => (v === null || v === undefined || v === '' ? NaN : Number(v)));
-    return parts.every((v) => Number.isFinite(v) && v >= 0) ? Math.round(parts.reduce((s, v) => s + v, 0)) : null;
-}
-
-// rows: saved submissions of the past 30 days -> learning, untested (a usual time, but too few days to look for a rise),
-// steady (looked for, none is clear), changed (the newest days are far from the usual time) or rising, with the numbers
-// behind it
-function signoffOutlook(rows) {
-    const seen = (Array.isArray(rows) ? rows : []).filter((r) => Number.isFinite(msOf(r.received_at)));
-    const list = seen.filter(usual.saved).map((r) => ({ t: msOf(r.received_at), ms: signoffMs(r) })).filter((p) => p.ms !== null);
-    // no time to save: not saved, or nobody saw the end. A sign off over the daily limit was answered as it should be
-    const leftOut = seen.filter((r) => r.outcome !== 'daily_limit').length - list.length;
-    const byDay = new Map();
-    for (const p of list) {
-        const key = sgDay(p.t);
-        if (!byDay.has(key)) byDay.set(key, []);
-        byDay.get(key).push(p.ms);
-    }
-    const base = { need: MIN_SIGNOFFS, needDays: MIN_SIGNOFF_DAYS, n: list.length, days: byDay.size, leftOut };
-    if (list.length < MIN_SIGNOFFS || byDay.size < MIN_SIGNOFF_DAYS) return { ...base, state: 'learning' };
-    const all = asc(list.map((p) => p.ms));
-    const out = { ...base, state: 'steady', median: pct(all, 0.5), p90: pct(all, 0.9) };
-    const days = trendDaysOf(byDay);
-    if (days.length < TREND_DAYS) return { ...out, state: 'untested', trendDays: days.length, needTrendDays: TREND_DAYS, dayMin: DAY_MIN };
-    const trend = signoffTrend(days);
-    if (trend) return { ...out, ...trend, state: 'rising' };
-    const changed = newestDays(days, 0.5), tail = newestDays(days, 0.9), slow = tail && tail.slower ? tail : null;
-    // slow ones are told before a middle time that got quicker
-    if (slow && !(changed && changed.slower)) return { ...out, ...slow, state: 'tail' };
-    if (!changed) return out;
-    // the slowest ones were slow for longer already: the first day of a slow middle time is then no single day
-    const longer = slow && slow.newDays > changed.newDays ? slow : null;
-    return { ...out, ...changed, state: 'changed', tail: longer && { since: longer.since, newDays: longer.newDays, newN: longer.newN, newTime: longer.newTime } };
-}
-
-// the days that can count in the trend: [day number, times], oldest first
-const trendDaysOf = (byDay) => Array.from(byDay.entries()).filter(([, times]) => times.length >= DAY_MIN).sort((a, b) => a[0] - b[0]);
-
-// The newest days whose time is far from that of the days before, or null when the last day is in line. share: which
-// time of a day, 0.5 its middle one and 0.9 its 9 in 10 time. Far is
-// CHANGED_SPREADS times the usual change from one day to the next, and at least the save step's floor (usualTimes.js)
-// and CHANGED_TIMES times as long or as short. Without it the middle over 30 days calls a kiosk steady that got slow today
-function newestDays(days, share) {
-    const of = (list) => pct(asc(list), share);
-    const mids = days.map(([, times]) => of(times)), was = median(mids);
-    const limit = Math.max(usual.STEPS.save.floor, CHANGED_SPREADS * median(mids.slice(1).map((v, i) => Math.abs(v - mids[i]))));
-    const slower = mids[mids.length - 1] > was;
-    const far = (v) => (slower ? v - was > limit && v >= CHANGED_TIMES * was : was - v > limit && was >= CHANGED_TIMES * v);
-    let i = mids.length;
-    while (i > 0 && far(mids[i - 1])) i--;
-    if (i === mids.length) return null;
-    const times = days.slice(i).flatMap(([, list]) => list), before = days.slice(0, i).flatMap(([, list]) => list);
-    return { since: new Date(days[i][0] * DAY_MS - SGT_MS).toISOString(), newDays: days.length - i, newN: times.length, newTime: of(times), oldTime: of(before), newMedian: median(times), slower };
-}
-
-// The rise of the daily median, or null when none is clear. days: from trendDaysOf, at least TREND_DAYS. They are
-// replayed: each from the fourth on is guessed from the days before it, once by the median of all their sign offs
-// and once by a straight line through their daily medians. At least 7 days must be replayed, the line must miss at
-// least 10 % less (forecast.beatsGuess), and also less than repeating the day before (one step up is no rise a day), and the slowest likely growth (the line's 80% range) must still be above zero.
-function signoffTrend(days) {
-    const points = days.map(([day, times]) => ({ t: day * DAY_MS, v: median(times) }));
-    let flatMiss = 0;
-    let lineMiss = 0;
-    let sameMiss = 0;
-    let tried = 0;
-    for (let i = TREND_FIT_DAYS; i < days.length; i++) {
-        const before = days.slice(0, i).flatMap(([, times]) => times);
-        const fit = slopeRange(points.slice(0, i));
-        if (!fit) continue;
-        const guess = lineAt(points.slice(0, i), fit, points[i].t);
-        flatMiss += Math.abs(median(before) - points[i].v);
-        lineMiss += Math.abs(guess - points[i].v);
-        sameMiss += Math.abs(points[i - 1].v - points[i].v);
-        tried++;
-    }
-    const fit = slopeRange(points);
-    if (!fit || !enoughChecks(tried, TREND_MIN_REPLAYED) || !beatsGuess(lineMiss, flatMiss) || lineMiss >= sameMiss) return null;
-    const spread = tOf(fit.n - 2) * fit.se;
-    const low = fit.gbPerDay - spread;
-    if (!(low > 0)) return null;
-    const now = lineAt(points, fit, points[points.length - 1].t);
-    return {
-        msPerDay: Math.round(fit.gbPerDay), lowPerDay: Math.round(low), highPerDay: Math.round(fit.gbPerDay + spread),
-        trendDays: days.length, tried, lineMiss: Math.round(lineMiss / tried), flatMiss: Math.round(flatMiss / tried),
-        aheadDays: AHEAD_DAYS, inAhead: Math.round(now + fit.gbPerDay * AHEAD_DAYS),
-        inAheadLow: Math.round(now + low * AHEAD_DAYS), inAheadHigh: Math.round(now + (fit.gbPerDay + spread) * AHEAD_DAYS)
-    };
-}
-
-// the straight line through points (slopeRange's fit, x in days from the first point) at time t
-function lineAt(points, fit, t) {
-    const xs = points.map((p) => (p.t - points[0].t) / DAY_MS);
-    const mx = xs.reduce((s, x) => s + x, 0) / xs.length;
-    const my = points.reduce((s, p) => s + p.v, 0) / points.length;
-    return my + fit.gbPerDay * ((t - points[0].t) / DAY_MS - mx);
-}
 
 // rows -> evidence per Singapore hour of the day: for every full past hour of the past EVIDENCE_DAYS with a known open
 // state, watched for at least 45 minutes, every round's result known and nothing down, the sign offs in it. Answers 24 lists of counts. Shared by
@@ -261,20 +154,25 @@ function closedNow(visitors, state, now) {
     return visitors.hourAt && hourOf(Date.parse(visitors.hourAt)) !== hourOf(now) ? { ...visitors, old: true } : visitors;
 }
 
-// medians: Map of hour -> its median time. The newest hours of a check when they are all over the usual range of the
-// hours before the newest 3 days, or null: { hours, since, ms (their median), high (9 in 10 of the hours before) }.
-// Null too when the newest hour is not of now, because an old one says nothing about how it answers now
+// medians: Map of hour -> its median time. The longest run of newest hours that were all slower than 9 in 10 of the hours
+// before that run in the 14 days, or null: { hours, since, ms (their median), high (9 in 10 of the hours before) }. The
+// hours before the run and not the past week: once a slow spell is part of the usual range it is no longer told. Null too
+// when the newest hour is not of now, because an old one says nothing about how it answers now, and when it is as slow at
+// these hours of the day on most days
 function slowLately(medians, now) {
     const hour = Math.floor(now / HOUR_MS);
-    const list = Array.from(medians).filter(([h]) => h > hour - SERVICE_DAYS * 24 && h <= hour).sort((a, b) => b[0] - a[0]);
-    const before = asc(list.filter(([h]) => h <= hour - LATELY_HOURS).map(([, v]) => v));
-    if (!list.length || list[0][0] < hour - 1 || before.length < MIN_SERVICE_HOURS) return null;
-    const high = pct(before, 0.9);
-    const end = list.findIndex(([, v]) => v <= high);
-    const slow = end < 0 ? list : list.slice(0, end);
-    const ms = slow.length ? median(slow.map(([, v]) => v)) : 0;
-    if (slow.length < SLOW_HOURS || ms < CHANGED_TIMES * high || ms - high < SLOW_FLOOR_MS) return null;
-    return { hours: slow.length, since: new Date(slow[slow.length - 1][0] * HOUR_MS).toISOString(), ms, high };
+    const list = Array.from(medians).filter(([h]) => h > hour - 2 * SERVICE_DAYS * 24 && h <= hour).sort((a, b) => b[0] - a[0]);
+    if (!list.length || list[0][0] < hour - 1) return null;
+    const far = (ms, usually) => ms >= SLOW_TIMES * usually && ms - usually >= SLOW_FLOOR_MS;
+    for (let n = list.length - MIN_SERVICE_HOURS; n >= SLOW_HOURS; n--) {
+        const slow = list.slice(0, n), before = list.slice(n);
+        const high = pct(asc(before.map(([, v]) => v)), 0.9), ms = median(slow.map(([, v]) => v));
+        if (!far(ms, high) || slow.some(([, v]) => v <= high)) continue;
+        const clock = new Set(slow.map(([h]) => h % 24)), then = before.filter(([h]) => clock.has(h % 24)).map(([, v]) => v);
+        if (then.length >= SAME_HOURS && !far(ms, median(then))) continue;
+        return { hours: n, since: new Date(slow[n - 1][0] * HOUR_MS).toISOString(), ms, high };
+    }
+    return null;
 }
 
 // rows: the database and wall page check times of the past 14 days -> for each check the 10th, 50th and 90th
@@ -390,7 +288,7 @@ function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS, hourly = f
 const current = outlooker({ hourly: true });
 
 module.exports = {
-    current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, evidenceByHour, closedNow, serviceOutlook, signoffMs, sgHour, median,
-    MIN_SIGNOFFS, MIN_SIGNOFF_DAYS, MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, MIN_COMPARED_HOURS, TREND_MIN_REPLAYED, WATCHED_MIN_MS, EVIDENCE_DAYS, CACHE_MS
+    current, outlooker, load, visitorOutlook, evidenceByHour, closedNow, serviceOutlook, slowLately, sgHour, median,
+    MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, MIN_COMPARED_HOURS, WATCHED_MIN_MS, EVIDENCE_DAYS, CACHE_MS
 };
 // <Jun Kai end>
