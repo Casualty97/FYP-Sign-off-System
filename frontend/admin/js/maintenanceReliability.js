@@ -103,7 +103,7 @@ const maintenanceReliability = (() => {
 
         const n = num(d.recover_n), sum = num(d.recover_sum_seconds), max = num(d.recover_max_seconds);
         if (faults === null) out.recover = notKept;
-        else if (n > 0) out.recover = { text: dur(sum / n), title: 'Average of ' + plural(n, 'fault') + ' (watched time from opening to resolved), longest ' + dur(max) + '.', s: '' };
+        else if (n > 0) out.recover = { text: dur(sum / n), title: 'Average of ' + plural(n, 'fault') + ' (watched time from the opening of the incident until it closed), longest ' + dur(max) + '.', s: '' };
         else if (faults > 0) out.recover = { text: 'not measured', title: 'No fault of this day has a recover time: it is still open, or it was written after it was over.', s: 'none' };
         else out.recover = { text: '', title: 'No fault opened on this day.', s: 'none' };
         if (n > 0 && faults > n) out.recover.sub = n + ' of ' + faults;
@@ -147,14 +147,15 @@ const maintenanceReliability = (() => {
             (t.faultsKnown ? ' ' + (t.faults ? plural(t.faults, 'fault') : 'No faults') + '.' : '');
     }
 
-    // the notes under the table: what the numbers leave out, said once
-    function notes(t) {
+    // the notes under the table: what the numbers leave out, said once. quietMinutes: how long a fault has to stay away
+    // before its incident closes, null when the server did not say
+    function notes(t, quietMinutes = null) {
         const out = [];
         if (t.notKept) out.push(plural(t.notKept, 'day') + ' had no watched time kept, so ' + (t.notKept === 1 ? 'it is' : 'they are') + ' left out of the watched hours.');
         if (t.unwatched) out.push(plural(t.unwatched, 'day') + ' had no health check saved, so nothing is known about ' + (t.unwatched === 1 ? 'it' : 'them') + '.');
         if (t.older) out.push(plural(t.older, 'day') + ' worked out by older rules ' + (t.older === 1 ? 'is' : 'are') + ' shown but left out of the totals.');
         if (t.down > 0) out.push('Down for ' + dur(t.down) + ' in all.');
-        if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' on average to recover from a fault.');
+        if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' on average until a fault counted as recovered.' + (num(quietMinutes) > 0 ? ' That includes the wait at the end: an incident only closes once the fault has stayed away for ' + plural(num(quietMinutes), 'minute') + ' (as it is set now).' : ''));
         if (t.faults && t.recoverN < t.faults) out.push('Time to recover is known for ' + t.recoverN + ' of ' + plural(t.faults, 'fault') + ': a fault that is still open, or that was written after it was over, has none.');
         if (t.faults) out.push('Time to detect is known for ' + t.detectN + ' of ' + plural(t.faults, 'fault') + (t.detectN ? ' (' + dur(t.detectSum / t.detectN) + ' on average)' : '') + ': only some kinds of fault save when the problem began, for example a service that stopped answering.');
         return out;
@@ -236,7 +237,7 @@ function mtrPaint(force) {
     const from = here.toLocaleTimeString([], { hour: 'numeric', minute: here.getMinutes() ? '2-digit' : undefined });
     const run = mtr.data.recorder && mtr.data.recorder.lastRun;
     const foot = ['The past ' + R.SPAN + ' days as UTC days (each from ' + from + ' to ' + from + ' here). Only the time the health checks ran is watched: time the PC was off or the admin server was stopped counts as neither up nor down.']
-        .concat(R.notes(t))
+        .concat(R.notes(t, mtr.data.recorder && mtr.data.recorder.quietMinutes))
         .concat(run ? ['Counted once an hour, last at ' + mtrStamp(run.at) + '.'] : []);
     // the recorder's own message stays in the server log; the card only says that the days may be out of date
     const warn = [];
