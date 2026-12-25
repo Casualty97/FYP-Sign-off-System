@@ -38,7 +38,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     const moved = async (to) => { const oldURL = 'http://x/admin' + here().hash; to(); await settle(); await p.hears.hashchange({ oldURL }); await settle(); };
     const none = () => {};
     const ctx = vm.createContext({
-        console, setTimeout: (run, ms) => setTimeout(run, ms === 12000 ? p.waitMs : ms), clearTimeout, setInterval: none, AbortController, Date: class extends Date { static now() { return NOW; } }, document: p.document, CSS: { escape: String }, Element: class {},
+        console, setTimeout: (run, ms) => (ms === 12000 ? setTimeout(run, p.waitMs).unref() : setTimeout(run, ms)), clearTimeout, setInterval: none, AbortController, Date: class extends Date { static now() { return NOW; } }, document: p.document, CSS: { escape: String }, Element: class {},
         location: { pathname: '/admin', search: '', get hash() { return here().hash; } }, event: undefined,
         history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state) { p.entries.splice(p.at + 1, Infinity, { hash: here().hash, state }); p.at += 1; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
         addEventListener: (type, run) => { p.hears[type] = run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
