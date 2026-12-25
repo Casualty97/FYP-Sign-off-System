@@ -79,7 +79,10 @@ function cleanAnomaly(raw) {
 }
 
 // A database outage that outage.js counted while nothing could be saved, as a services:down:database anomaly that is
-// already over. record: { since, until, lastFailedAt, failures, message, endKnown, pathFailures }, times in ms
+// already over. record: { since, until, lastFailedAt, failures, message, endKnown, pathFailures, timedOut, waitedMs },
+// times in ms. timedOut: how many of the failed checks ended because no answer came in time (a database that hangs or
+// is too slow, where a refused connection fails at once). With one of those the words say "not answering" and "got no
+// answer", which is true for both kinds, and not "down" or "could not reach".
 const OUTAGE_FINGERPRINT = 'services:down:database';
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
 const pad = (n) => String(n).padStart(2, '0');
@@ -100,20 +103,28 @@ function outageAnomaly(record) {
     // between the two times as they are shown, which are cut to the minute
     const minutes = Math.max(1, Math.floor(until / 60000) - Math.floor(since / 60000));
     const message = String(record.message || '').trim().slice(0, 140);
+    const timedOut = Math.min(failures, count(record.timedOut));
+    const waited = Math.round(count(record.waitedMs) / 1000);
+    const found = timedOut ? 'got no answer from' : 'could not reach';
     const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown
-        ? `The anomaly detection could not reach the MySQL database from ${from} to ${to} Singapore time (${plural(failures, 'failed check')}).`
-        : `The anomaly detection could not reach the MySQL database from ${from} Singapore time. The last failed check was at ${to}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
+        ? `The anomaly detection ${found} the MySQL database from ${from} to ${to} Singapore time (${plural(failures, 'failed check')}).`
+        : `The anomaly detection ${found} the MySQL database from ${from} Singapore time. The last failed check was at ${to}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
+    if (timedOut) {
+        const which = timedOut < failures ? `${timedOut} of these checks` : failures === 1 ? 'That check' : 'Each of these checks';
+        const longest = waited ? ` (the longest wait for an answer was ${waited < 120 ? plural(waited, 'second') : plural(Math.round(waited / 60), 'minute')})` : '';
+        parts.push(`${which} ended because the database did not answer in time${longest}${timedOut < failures ? '; in the others the connection to the database failed.' : '.'}`);
+    }
     parts.push('Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
     if (pathFailures) parts.push(`The visitor path check could not save its test row ${pathFailures === 1 ? 'once' : plural(pathFailures, 'time')} in that time.`);
     if (message) parts.push(`Last error: ${message}`);
     return {
         detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
-        title: endKnown ? `Database down for ${lengthOf(minutes)}` : `Database down (last failed check ${to})`,
+        title: `Database ${timedOut ? 'not answering' : 'down'} ${endKnown ? `for ${lengthOf(minutes)}` : `(last failed check ${to})`}`,
         explanation: parts.join(' '),
         evidence: {
             metric: 'database', status: 'down', runs: failures, since: iso(since), until: iso(until), minutes, value: minutes, unit: 'minutes',
-            summary: message, pathFailures, endKnown
+            summary: message, pathFailures, endKnown, ...(timedOut ? { timedOut } : {})
         }
     };
 }
