@@ -2,23 +2,22 @@
 // The reads behind the first four checks of a "Database slow" incident: did an archive run, did an export or a clean up
 // start near it, were requests held up inside the kiosk's servers, and was the whole PC busy. What is read becomes facts
 // here, and the rules in guideRules.js say what the facts mean. Nothing here saves, starts or changes anything.
-// The database may be slow at that moment, so each question is about a known time, has a row limit, waits at most
-// READ_WAIT_MS and has a place in a small pool of its own. A read that failed or came too late is handed on as not read,
+// The database may be slow at that moment, so each question is about a known time, has a row limit, a time limit and a
+// connection of the guide's own (guideConnections.js). A read that failed or came too late is handed on as not read,
 // never as an empty list. The unit tests are in tests/unit/guideRecords.test.js.
 // <Jun Kai start>
+const { performance } = require('perf_hooks');
 const { timeOf } = require('../aiops/episodes');
 const { isTest } = require('../aiops/fixes');
 const { readWindow, KEEP_DAYS } = require('../aiops/serverReadings');
 const { forIncident: diagnose, coverOf } = require('./serverDiagnosis');
 const { forIncident: savedCopies, shownFor } = require('./incidentEvidence');
 const { createOneRead } = require('./oneRead');
+const connections = require('./guideConnections');
 const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, RECORDS, ROUND_MS, JOB_ACTIONS } = require('./guideRules');
 
-const READ_WAIT_MS = 1500;
-// One place for each question that can be out at once: two for the rounds, then the archives, the audit rows and the PC
-// samples. With no place free a question is refused at once. It must not wait for one, because serverReadings.js would
-// count that as a request that had to wait for a connection, which is what the third check looks for.
-const POOL = ['guide-records', 5, { connectTimeout: 5000, keepAliveInitialDelay: 10000, waitForConnections: false }];
+const TABLE_WAIT_MS = connections.SETUP_MS + connections.QUESTION_MS; // a read of a table, on a connection that is new
+const FILE_WAIT_MS = 3000; // a read of the files on this PC: the server readings and the saved copies
 const MOST = 10000; // rows of one question: a week of health rounds, or almost one of PC samples, with the default settings
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -98,25 +97,23 @@ function stepOf(samples, setting) {
     return steps.length ? Math.min(setting, steps[Math.floor((steps.length - 1) / 2)]) : setting;
 }
 
-// given can replace every reader, the clock, the pool and the time limit (the unit tests)
+// given can replace every reader, the clocks and the time limits (the unit tests)
 function createRecords(given) {
     const d = {
-        waitMs: READ_WAIT_MS, now: () => Date.now(), pid: process.pid, upMs: () => process.uptime() * 1000,
+        tableWaitMs: TABLE_WAIT_MS, fileWaitMs: FILE_WAIT_MS,
+        now: () => Date.now(), steady: () => performance.now(), pid: process.pid, upMs: () => process.uptime() * 1000,
+        query: connections.query,
         // loaded on first use, so the unit tests run without a database
-        pool: () => require('../../core/db').sidePool(...POOL),
         recorder: () => require('../aiops/healthRecorder'),
         archive: () => require('../archive/visitorRunner'),
         hardware: () => require('../hardware/settings'),
         waiting: () => require('../../core/pendingAudit').counts(), // null when no server runs, then nothing waits
         readings: readWindow, diagnose, saved: savedCopies, ...given
     };
-    const oneRead = createOneRead({ waitMs: d.waitMs });
-    const query = (sql, params) => new Promise((resolve, reject) => {
-        d.pool().query(sql, params, (error, rows) => (error ? reject(error) : resolve(rows)));
-    });
+    const oneRead = createOneRead({ waitMs: d.tableWaitMs });
     // one row more than is used is asked for, so that a list that was cut is known to be cut
-    async function ask(sql, params, factOf) {
-        const rows = await query(sql, [...params.map((p) => (Array.isArray(p) ? p : new Date(p))), MOST + 1]);
+    async function askBy(endsAt, sql, params, factOf) {
+        const rows = await d.query(sql, [...params.map((p) => (Array.isArray(p) ? p : new Date(p))), MOST + 1], endsAt);
         return { cut: rows.length > MOST, rows: rows.slice(0, MOST).map(factOf) };
     }
 
@@ -138,6 +135,7 @@ function createRecords(given) {
     }
 
     // The checks in keys for the newest opening of the incident, read now. incident and events: as the store gives them.
+    // endsAt: the time on the steady clock by which every read is over. What was not read by then is told as not read.
     // Gives { refused } when the incident gets no guide, and nothing is read then, else
     // { refused: null, opening, asked, checks, serverOnly }:
     //   opening:    the start of the opening (openingOf()), under which a step is saved
@@ -147,17 +145,18 @@ function createRecords(given) {
     //   serverOnly: what archiveThen() and waitsSince() need of the same moment, { runs, unread, lines }. It is never saved
     //               and never sent to a page. The runs of a closed incident end with the first one after its closing, or
     //               after the end of its archive when that is later
-    async function recordsFor(incident, events, keys = RECORDS) {
+    async function recordsFor(incident, events, keys = RECORDS, endsAt = Infinity) {
         const refused = refusalOf(incident, events);
         if (refused) return { refused };
         const { start: opening, end } = openingOf(incident, events);
         const closed = incident.status === 'resolved';
         const until = closed ? end : null; // null while it is open, or when nothing shows when it was closed
+        const ask = (...question) => askBy(endsAt, ...question);
         // two calls for one opening at the same moment share a read. Nothing is kept once it has ended
         const once = (kind, read) => oneRead(`${incident.id} ${opening} ${kind}`, () => read().catch((error) => {
             console.debug(`[maintenance] guide: ${kind} could not be read: ${error.code || error.message}`);
             throw error;
-        }));
+        }), Math.max(0, Math.min(['lines', 'servers'].includes(kind) ? d.fileWaitMs : d.tableWaitMs, endsAt - d.steady())));
 
         // A closed incident needs its rounds up to the first normal check after the closing. They end where the clock was
         // set back after it, or the rounds from before that would be in doubt as well. They also end a day after it: the

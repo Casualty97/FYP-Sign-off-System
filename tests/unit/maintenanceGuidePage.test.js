@@ -32,7 +32,7 @@ const urlOf = (w, route) => `/api/admin/maintenance/guide/${w.id}/${route}`;
 // function, or 'late' for the real answer that only arrives with release(). click: a click on a button that is drawn,
 // through the page's own handler, after the button took the focus. pass: moves the clock and runs the timers that are due
 async function page(w, { guide = true } = {}) {
-    const p = { calls: [], next: { GET: [], POST: [] }, notes: [], focused: [], shown: [], moved: [], drift: 0, timers: [], held: [], made: 0 };
+    const p = { skew: 0, calls: [], next: { GET: [], POST: [] }, notes: [], focused: [], shown: [], moved: [], drift: 0, timers: [], held: [], made: 0 };
     const doc = { body: { dataset: {} }, addEventListener() {}, createElement: () => part('new'), getElementById: (id) => parts[id] || null,
         querySelector: (selector) => (selector === '.mt-walk-note' ? (parts['mt-f-body'].innerHTML.includes('<p class="mt-walk-note"') ? { scrollIntoView(how) { p.shown.push(['note', { ...how }]); } } : null)
             : selector === '.mt-walk' && parts['mt-f-body'].innerHTML.includes(BOX) ? { home: parts['mt-f-body'], dataset: {}, focus(how) { p.focused.push({ ...how }); doc.activeElement = this; },
@@ -59,7 +59,7 @@ async function page(w, { guide = true } = {}) {
         return Promise.resolve(answer(404, { success: false, error: 'not a route of this test' }));
     };
     const ctx = vm.createContext({
-        console, clock: { get now() { return w.k.now; } }, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900, scrollX: 0, scrollY: 0, scrollTo(x, y) { p.moved.push([x, y]); this.scrollY = y; } }, document: doc, AbortController,
+        console, clock: { get now() { return w.k.now; } }, performance: { now: () => w.k.now + p.skew }, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900, scrollX: 0, scrollY: 0, scrollTo(x, y) { p.moved.push([x, y]); this.scrollY = y; } }, document: doc, AbortController,
         sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null }, showNotification: (...said) => p.notes.push(said),
         maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
         MT_NODES: { kiosk: { name: 'Kiosk server', about: '' } }, mt: { failed: false, overview: { week: { from: new Date(w.k.now - 7 * 86400000).toISOString(), passed: 5 }, faults: [] }, health: [], localMode: null },
@@ -230,14 +230,18 @@ test('no second request goes out while one is on its way, right after an answer,
     await p.pass(1);
     await p.press('guide-answer-disk-nothing');
     assert.equal(p.posts().length, 2);
-    await p.pass(600);
+    // a clock that is set back right after an answer does not lock the buttons
+    w.k.now -= 3600000;
+    p.skew += 3600600;
     // buttons of an older paint: the first press, a question that was answered, and one that is not asked yet
     for (const dataset of [{ act: 'guide-checks' }, { act: 'guide-answer-disk-nothing', key: 'disk', answer: 'nothing' }, { act: 'guide-answer-restart-done', key: 'restart', answer: 'done' }, { act: 'guide-answer-backup-x"', key: 'backup', answer: 'x"' }]) p.stale(dataset);
     assert.equal(p.posts().length, 2);
+    w.k.now += 3600000;
+    p.skew -= 3600000;
     const guide = p.ctx.card.guide, offered = p.acts();
     assert.deepEqual(offered, BACKUP);
     const held = [[{ pressing: true }, PRESSING, []], [{ stepsLeft: 0 }, 'No more steps can be saved for this incident.', []],
-        [{ readingAt: w.k.now + 1000 }, 'The last check of the database failed. The next one can start at 2:22 pm.', offered.filter((act) => act !== 'guide-recheck')]];
+        [{ readingAt: w.k.now + 1000, waitMs: 1000 }, 'The last check of the database failed. The next one can start at 2:22 pm.', offered.filter((act) => act !== 'guide-recheck')]];
     for (const [change, sentence, left] of held) {
         p.ctx.card.guide = { ...guide, ...change };
         p.paint();
@@ -247,8 +251,12 @@ test('no second request goes out while one is on its way, right after an answer,
         if (!left.length) p.stale({ act: 'guide-answer-backup-yes', key: 'backup', answer: 'yes' });
         assert.equal(p.posts().length, 2, sentence);
     }
-    // the wait ends by the clock of the page, with the next paint
-    await p.pass(1000);
+    // the wait ends with the next paint after its time, also when the clock of this PC was set back or the server has another time
+    await p.pass(999);
+    p.paint();
+    assert.equal(p.acts().includes('guide-recheck'), false);
+    w.k.now -= 3600000;
+    p.skew += 3600001;
     p.paint();
     assert.deepEqual(p.acts(), offered);
     p.ctx.card.guide = guide;
@@ -345,8 +353,9 @@ test('a press that the server refused says why, and the page shows the state tha
     await p.pass(0);
     assert.deepEqual([p.gets(), p.acts(), note()], [1, [], 'Another check for this incident is still running. Wait until it has finished.']);
     has(p.text(), PRESSING);
-    await tick(5000);
+    await tick(4000);
     await other;
+    await tick(1000);
     await p.pass(0);
     assert.deepEqual([p.gets(), p.acts(), note(), p.timers.length], [2, shown, undefined, 0]);
     hasNot(p.text(), PRESSING);
@@ -385,7 +394,7 @@ test('a press that the server refused says why, and the page shows the state tha
     assert.deepEqual(p.stores(), [null, null]);
 });
 
-test('an answer without a code: a refusal before the press is a notification, and no usable answer in 30 seconds is said in the guide', async () => {
+test('an answer without a code: a refusal before the press is a notification, and no usable answer in 18 seconds is said in the guide', async () => {
     const w = await world(), p = await page(w);
     await p.press('guide-checks');
     const [body, steps] = [p.body(), (await w.steps()).length];
@@ -405,13 +414,13 @@ test('an answer without a code: a refusal before the press is a notification, an
         has(p.body(), `Check the database again</button></div><p class="mt-walk-note">${NO_ANSWER}</p>`);
         assert.deepEqual([p.gets(), p.acts(), p.notes, p.said()], [i + 1, DISK, [], NO_ANSWER]);
     }
-    // no answer at all: the press ends after 30 seconds, and what comes later is not used
+    // no answer at all: the press ends after 18 seconds, and what comes later is not used
     let land = null;
     p.next.POST.push('hang', () => new Promise((resolve) => { land = resolve; }));
     await p.pass(600);
     p.click('guide-recheck');
     hasNot(p.body(), NO_ANSWER);
-    await p.pass(29999);
+    await p.pass(17999);
     has(p.body(), 'aria-disabled="true">Checking</button>');
     assert.equal(p.posts().pop().signal.aborted, false);
     await p.pass(1);
@@ -419,7 +428,7 @@ test('an answer without a code: a refusal before the press is a notification, an
     assert.deepEqual([p.posts().pop().signal.aborted, p.gets(), p.acts(), p.timers.length], [true, 4, DISK, 0]);
     await p.pass(600);
     p.click('guide-recheck');
-    await p.pass(30000);
+    await p.pass(18000);
     const guide = p.stores()[0];
     land({ status: 200, json: async () => ({ success: true, saved: 'no', step: guide.summary.steps[0], guide }) });
     await p.pass(0);
@@ -474,8 +483,15 @@ test('the reader keeps the place: the pressed button holds the focus while it is
     p.doc.activeElement = p.doc.body;
     await p.release();
     assert.deepEqual([p.doc.activeElement === p.doc.body, p.focused.length, p.shown.length, p.moved.length, p.acts()], [true, 1, 2, 1, BACKUP]);
+    // "Start the checks" is gone with its answer too when "Try these again" stands further down: that is another button
+    const other = await world({ how: { visitor_archives: 'fail' } }), q = await page(other);
+    await q.go('guide-checks');
+    assert.deepEqual([q.acts().includes('guide-checks'), q.doc.activeElement.dataset.act, q.focused], [true, undefined, [{ preventScroll: true }]]);
+    // and it keeps the focus itself when it is the one that was pressed
+    await q.go('guide-checks');
+    assert.deepEqual([q.acts().includes('guide-checks'), q.doc.activeElement.dataset.act], [true, 'guide-checks']);
     // a number that is no date is written as a time that is not recorded
-    p.ctx.card.guide = { ...p.ctx.card.guide, readingAt: 1e20 };
+    p.ctx.card.guide = { ...p.ctx.card.guide, readingAt: 1e20, waitMs: 60000 };
     p.paint();
     has(p.text(), 'The last check of the database failed. The next one can start at a time that is not recorded.');
 });

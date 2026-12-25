@@ -102,12 +102,15 @@ test('a file with every kind of step tells what is confirmed, what was found, ea
 
 test('part 7 says what the panel says: each check, the same newest check, and the closing in the words of its code', () => {
     const gone = archive([run(at(11), null, { live: false })], { starting: false });
+    const LONG = askedOf({ now: at(200) });
     const states = {
         'one step': guideOf([opened(), started()]), 'a running archive': guideOf([opened(), started(1240, RUNNING)], {}, {}, { busy: true }), 'every kind': guideOf(FULL().slice(0, -1)), 'an end that was never saved': guideOf([opened(), started(1240, { archive: gone })]),
         'nothing readable': guideOf([opened(), startedWith(null, { archive: archive(null), exports: exported(null), servers: servers({}, { now: OPENED + 30000 }), pc: pc(null) })]), 'no answer': guideOf([opened(), started(null)]),
-        'too early': guideOf([opened(), started(1240, { archive: archive([run(at(11), null, { live: false })]), servers: servers({}, { now: OPENED + 30000 }) })]),
+        'too early': guideOf([opened(), started(1240, { archive: archive([], { busy: true }), servers: servers({}, { now: OPENED + 30000 }) })]),
         'a start that is not known': guideOf([opened(), step(31, 'start', { asked: askedOf({ unread: true }), checks: [archive([])], reading: reading(31, 1240) })]), 'worse, then the same': guideOf([opened(), started(700), rechecked(reading(46, 1400), reading(31, 700))]),
         'another run of the server': guideOf([opened(), started(), rechecked(reading(46, 900, { pid: 9, started: at(40) }))]), 'just woken up': guideOf([opened(), started(), rechecked(reading(46, 900, { rounds: 'woke-up' }))]),
+        'much faster, and still slow': guideOf([opened(), started(4900), rechecked(reading(46, 520), reading(31, 4900), { archive: { code: 'too-early', at: at(46) } })]),
+        'long after the start': guideOf([opened(), startedWith(reading(31, 1240), { archive: archive([run(at(180), at(190))], { asked: LONG, now: at(200) }), exports: exported([job(at(190), 'DATA_EXPORT_PLEDGES')], { asked: LONG }) })]),
         'restarted by hand': guideOf([opened(), started(), answered(33, 'backup', 'no'), answered(34, 'disk', 'nothing'), answered(40, 'restart', 'done')])
     };
     // the panel gives advice for the next minutes and names today's setting. A file that is read days later does neither
@@ -115,12 +118,12 @@ test('part 7 says what the panel says: each check, the same newest check, and th
     const asFile = (text) => now.reduce((left, part) => left.split(part).join(''), text).split("ms with today's setting.").join('ms with the setting of that time.');
     const seen = new Set();
     for (const [name, g] of Object.entries(states)) {
-        const out = html(g), file = words(out), panel = words(guide.panel(g, { ...VIEW, now: at(60) }));
+        const out = html(g), file = words(out), panel = words(guide.panel(g, { ...VIEW, now: at(60) })), told = new Set();
         for (const c of [...g.summary.leads, ...g.summary.notKnown, ...g.summary.clear]) {
-            const line = guide.checkLine(c, { every: EVERY }, VIEW), said = words([line.tag, line.text, ...line.small].join(' '));
+            const line = guide.checkLine(c, { every: EVERY }, VIEW), small = line.small.filter((text) => !told.has(text) && told.add(text)), said = words([line.tag, line.text, ...small].join(' '));
             // the panel has the checks that found nothing in one line, and the ones that could not be read in another
             const name = guide.WORDS.check[c.key], record = rules.RECORDS.includes(c.key);
-            if (record && c.outcome === 'clear') has(panel, `${name} (${clock(c.from)} to ${clock(c.to)})`);
+            if (record && c.outcome === 'clear' && !(c.runs || c.jobs || []).length) has(panel, `${name} (${clock(c.from)} to ${clock(c.to)})`);
             else if (record && c.reason === 'unreadable') assert.match(panel, new RegExp('Could not be read: [^.]*' + name));
             else if (c.reason !== 'not-asked') has(panel, words(line.text));
             has(file, asFile(said));
@@ -139,6 +142,8 @@ test('part 7 says what the panel says: each check, the same newest check, and th
     assert.deepEqual([...seen].sort(), [...now].sort(), 'each piece of advice that the file leaves out was really in the panel');
     has(part(states['nothing readable']), 'No answer time of the database is saved with these steps.', '4 checks of the records gave no result. This does not mean that nothing ran.');
     has(part(states['an end that was never saved']), 'An archive run started at 06:11 and no end is recorded for it.');
+    has(part(states['much faster, and still slow']), 'Still over the alarm line, but faster: 4,900 ms at the check before and 520 ms at this one. One answer each is too little to say that it stays that way.');
+    has(part(states['long after the start']), 'The records do not explain it.', 'Also while it was slow An archive ran from 09:00 to 09:10.', 'Also while it was slow An export was started at 09:10.', 'Archive: Also while it was slow. Exports and clean ups: Also while it was slow.');
     has(part(states['restarted by hand']), '06:40 Answered a question Staff said that MySQL was restarted by hand.');
     // each way an incident can close
     for (const [detail, code] of [[{ auto: true }, 'quiet'], [{ auto: true, reason: 'detector-off' }, 'detector-off'], [{ by: 'Mei Ling' }, 'person'], [{}, 'not-known']]) {
@@ -153,7 +158,7 @@ test('a step is told as it was at its time, and the list above it with the resul
     const early = { archive: archive([run(at(11), null, { live: false })]), exports: exported(null) };
     const g = guideOf([opened(), started(1240, early), step(38, 'retry', { checks: [archive([run(at(11), at(24))]), exported([])], reading: reading(38, 1300), result: rules.compare(reading(31, 1240), reading(38, 1300), 5000) })]);
     const out = html(g);
-    assert.deepEqual(stepsOf(out).map((line) => line.slice(0, 2).concat(line[line.length - 1].split(' Kiosk servers')[0])), [['06:31', 'Started the checks', 'Archive: Too early. Exports and clean ups: Could not be read.'],
+    assert.deepEqual(stepsOf(out).map((line) => line.slice(0, 2).concat(line[line.length - 1].split(' Kiosk servers')[0])), [['06:31', 'Started the checks', 'Archive: A lead, not proven. Exports and clean ups: Could not be read.'],
         ['06:38', 'Tried the checks without a result again', 'Archive: A lead, not proven. Exports and clean ups: Nothing recorded.']]);
     assert.deepEqual(foundOf(out).filter(([, , text]) => /archive ran|Exports/.test(text)).map(([v]) => v), ['lead', 'clear']);
     // a later reading that the alarm contradicts is told with that, and nothing that looked settled in it stays
@@ -236,6 +241,7 @@ test('part 7 has no button and no link, names nobody, takes nothing from the ser
 async function wholeFile(row, given, { now = at(60), without = false } = {}) {
     const page = filePage({ ...INCIDENT, severity: 'warn', occurrences: 1, test: false, fix: null, fixRun: null, advice: null, ...row, id: 7 });
     page.clock.now = now;
+    page.ctx.performance = performance;
     vm.runInContext(`${read('vips.js').match(/function escapeHtmlSafe\(value\) \{[\s\S]*?\n\}/)[0]} var window = globalThis;`, page.ctx);
     if (!without) vm.runInContext(read('maintenanceGuide.js'), page.ctx, { filename: 'maintenanceGuide.js' });
     page.story = { success: true, incident: page.ctx.incidentsList[0], started: iso(OPENED), events: FULL().slice(0, -1).map((e) => ({ ...e, incident_id: 7, detail: e.detail || {} })).filter((e) => e.type !== 'guide'), help: [], fix: null, fixKind: null, floor: null, ...given };
