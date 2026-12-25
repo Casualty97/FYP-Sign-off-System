@@ -157,7 +157,7 @@ test('a part takes one test file for each core, and every run ends a file that h
     const value = (args, name) => args.filter((arg) => arg.startsWith(`--test-${name}=`)).map((arg) => arg.split('=')[1]);
     assert.deepEqual([value(one, 'shard'), value(one, 'concurrency')], [['2/3'], ['4']]);
     assert.deepEqual([value(whole, 'shard'), value(whole, 'concurrency')], [[], []], 'on a PC in use Node decides');
-    for (const args of [whole, one]) assert.deepEqual([value(args, 'timeout'), args.at(-1)], [['300000'], 'tests/unit/**/*.test.js']);
+    for (const args of [whole, one]) assert.deepEqual([value(args, 'timeout'), args.at(-1), args.slice(0, 2)], [['300000'], 'tests/unit/**/*.test.js', ['--require', './tests/unit/consoleToStderr.js']]);
 });
 
 test('a test file that hangs is ended, red and named, also when its tests passed', () => {
@@ -215,6 +215,11 @@ test('the program itself: a skipped group is counted, a file that only skips is 
         assert.deepEqual([red, green], [1, 0]);
         assert.match(why, /^not complete: b\.test\.js ran no test$/m);
         assert.match(said, /^only skipped here, and CI does not allow that: b\.test\.js ran no test$/m);
+        // a run that is killed from outside, for example because the memory is used up, ends without an exit code on Linux
+        left();
+        put(path.join('more', 'd.test.js'), "test('kills the runner', (t, done) => { setTimeout(() => process.kill(process.ppid, 'SIGKILL'), 1500); setTimeout(done, 2500); });");
+        assert.deepEqual([run('true', '--part', '1/2')[0], left()], [1, '']);
+        put(path.join('more', 'd.test.js'), "test('right', () => {});");
         put('c.spec.js', "test('never runs', () => {});");
         const [wrong, name] = run('');
         assert.equal(wrong, 1);
