@@ -81,6 +81,15 @@ test('delete by date: the last window names the day with its month as a word, an
     assert.match(dialog.innerHTML, /<strong>12<\/strong> archived feedback entries, everything signed off before 1 October 2026<\/li>/);
     page.showDeletionConfirmationModal(1, 'selected');
     assert.equal(dialog.querySelector('h3').textContent, 'Delete 1 selected record?');
+    const zone = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles'; // west of UTC, the start of a day in UTC is still the day before
+    try {
+        assert.equal(new Date('2026-10-01').getDate(), 30, 'the zone of this check is on');
+        page.showDeletionConfirmationModal(12, 'date', '2026-10-01');
+        assert.equal(dialog.querySelector('h3').textContent, 'Delete 12 archived records from before 1 October 2026?');
+    } finally {
+        if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    }
 });
 
 test('Audit Logs: Past month begins on the same day of the month before, or on its last day', () => {
