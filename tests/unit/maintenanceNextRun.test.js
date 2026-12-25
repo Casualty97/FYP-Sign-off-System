@@ -127,7 +127,7 @@ test('at the very minute a run by itself is due, it is told as the next check', 
 
 test('what the older story knows about a run stays while the row tells the same run, and goes with the next one', async () => {
     const { row, card, page, said } = await play({ mode: 'auto', automation: 'on', runs: 'one' });
-    assert.match(said.fix, /Failed to start server\. What to try next Open the logs folder .* It runs by itself at the next check, if the kiosk server still does not answer\./);
+    assert.match(said.fix, /Failed to start server\. What to try next Look at the wall screen.* For the technical team Open the logs folder .* It runs by itself at the next check, if the kiosk server still does not answer\./);
     assert.equal(page.show(row, card, true).fix, said.fix);
     const later = page.show({ ...row, fix: { ...row.fix, at: at(17) }, fixRun: { ...row.fixRun, at: at(17) } }, card, true).fix;
     assert.ok(later.startsWith('Fix ran by itself The start is recorded as failed. The fix &quot;Start the kiosk server&quot; ran at 9:17 am. What to try next'), later);
