@@ -259,6 +259,9 @@ test('the band never says all working while the database is not answering, and a
     assert.deepEqual([closed.text, closed.lead], ['The database is not reachable.', 'The kiosk is closed now.']);
     assert.equal(ml.band({ s: 'off' }, {}, down()).lead, '');
     for (const v of [{ s: 'fault', base: 'fault' }, { s: 'checking', base: 'fault' }, { s: 'fault' }, { s: 'fixing', base: 'fixing' }, { s: 'fault', base: 'fixing' }]) assert.equal(ml.band(v, said, down()), null);
+    // a kiosk server that is back up is good news, and a database that does not work is not
+    const back = ml.band({ s: 'fixing', base: 'fixing', back: true }, { text: 'Visitors can sign off, and the kiosk server is back up.', sub: '' }, down());
+    assert.deepEqual([back.s, back.dot, back.lead], ['warn', 'Database not reachable', 'The last visitor path check passed. The kiosk server is back up.']);
     for (const local of [null, up(), {}]) assert.equal(ml.band(ok, said, local), null);
     assert.equal(ml.band(null, said, down()), null);
     assert.equal(ml.band(ok, null, down()), null);
@@ -1143,6 +1146,10 @@ test('before the first load and after a failed load, the page never works out th
     // an incident that the older list holds is still shown
     page.ctx.incidentsList = [kioskIncident];
     assert.equal(page.run('mtKioskDown()').id, 7);
+    // unless the newer status says that it is not there or not found any more
+    const mark = (kioskDown) => { page.ctx.mt.overview = { kioskDown }; return page.run('mtKioskDown()'); };
+    assert.deepEqual([mark({ id: 7, gone: false }).id, mark({ id: 7, gone: true }), mark(null)], [7, undefined, undefined]);
+    page.ctx.mt.overview = null;
     page.ctx.incidentsList = [Object.assign({}, kioskIncident, { test: true })];
     assert.equal(page.run('mtKioskDown()'), undefined);
     page.ctx.incidentsError = null;
@@ -1163,7 +1170,7 @@ test('the band does not say that no incident is open for a silent kiosk server w
     assert.match(mv.verdict(overview(Object.assign({ alarms: 'detection-off' }, kioskSilent)), { now: NOW, kioskUnread: true }).sub, /Anomaly detection is off, so no incident opens\./);
     // and the page hands over what it knows about the list
     assert.ok(read('maintenance.js').includes('const kioskUnread = typeof miListStale === \'function\' && miListStale();'));
-    assert.ok(read('maintenance.js').includes('checking: mt.checking, kiosk, kioskUnread, open, readAt: mt.stateReadAt }'));
+    assert.ok(read('maintenance.js').includes('checking: mt.checking, kiosk, kioskUnread, open, mayOpen: '));
 });
 
 test('the feed says that it could not be read, not that nothing happened yet, when the list could not be read', () => {

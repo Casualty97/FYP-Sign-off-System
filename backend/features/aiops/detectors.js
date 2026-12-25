@@ -234,7 +234,7 @@ function detectSpike({ series, metric, now, sensitivity, intervalSeconds }) {
         return learning(`Needs ${MIN_BASELINE_HOURS} hours of samples (has ${round1(spanHours)} h)`);
     }
     const recent = points.filter((p) => p.t >= nowMs - windowMs && p.t <= nowMs);
-    if (!recent.length) return null;
+    if (!recent.length) return noData(`No ${label(metric)} samples in the last ${minutesText(windowSeconds)}`);
     const result = compare(recent, baseline.map((p) => p.v), metric, sensitivity);
     if (!result.fires) return null;
     const { value, stats } = result;
@@ -266,7 +266,7 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
     const baseline = useWeekday ? sameWeekday : earlier;
     const windowSeconds = Math.max(900, 3 * (Number(intervalSeconds) || 60));
     const recent = points.filter((p) => p.t >= nowMs - windowSeconds * 1000 && p.t <= nowMs);
-    if (!recent.length) return null;
+    if (!recent.length) return noData(`No new ${label(metric)} samples for this hour`);
     const result = compare(recent, baseline.map((p) => p.v), metric, sensitivity);
     if (!result.fires) return null;
     const { value, stats } = result;
@@ -759,13 +759,15 @@ function detectLogs({ events, now, sensitivity, known, historyHours }) {
     return { anomalies, templates, learning: note !== null, note };
 }
 
-// 'ok' when any metric was fully checked, else 'learning' when any is learning, else 'no-data'
-function combine(results) {
+// 'ok' when any metric was fully checked, else 'learning' when any is learning, else 'no-data'. fault: how the fingerprints
+// of this detector begin ('spike:high:'). unread: the metrics this check could not judge, so it says nothing about their incidents
+function combine(results, fault) {
     const anomalies = results.map((r) => r.result).filter(isAnomaly);
     const states = results.map((r) => (isAnomaly(r.result) || r.result === null ? 'ok' : r.result.state));
     const state = states.includes('ok') ? 'ok' : states.includes('learning') ? 'learning' : 'no-data';
     const pending = results.find((r) => r.result && !isAnomaly(r.result) && r.result.state === state);
-    return { anomalies, state, note: state === 'ok' || !pending ? null : `${label(pending.metric)}: ${pending.result.note}` };
+    const unread = fault ? results.filter((r) => r.result && !isAnomaly(r.result)).map((r) => fault + r.metric) : null;
+    return { anomalies, unread, state, note: state === 'ok' || !pending ? null : `${label(pending.metric)}: ${pending.result.note}` };
 }
 
 // input: see the Interfaces section of the design (now, intervalSeconds, samples, hourSeries, driftSeries, disk,
@@ -787,17 +789,18 @@ function runAll(input, settings) {
     const held = [];   // fingerprint prefixes nothing looked at in this check: their open incidents stay as they are
     const closed = []; // prefixes of detectors that are switched off: their open incidents are closed
     const still = [];  // fingerprints the newest check still finds: their open incidents stay open and count as seen
-    const metrics = (group, keys, detect, sensitivity) => combine(keys.map((metric) => ({
+    const unread = []; // prefixes this check did not judge and does not keep open either: nothing says that their fault is gone
+    const metrics = (group, keys, detect, sensitivity, fault) => combine(keys.map((metric) => ({
         metric, result: detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds })
-    })));
+    })), fault);
     const runners = {
         spike: (sensitivity) => (settling
             ? { anomalies: [], state: 'muted', note: settleNote, held: ['spike:'] }
-            : metrics(data.samples, ['cpu', 'memory', 'gpu'], detectSpike, sensitivity)),
+            : metrics(data.samples, ['cpu', 'memory', 'gpu'], detectSpike, sensitivity, 'spike:high:')),
         timeOfDay: (sensitivity) => (settling
             ? { anomalies: [], state: 'muted', note: settleNote, held: ['timeOfDay:'] }
-            : metrics(data.hourSeries, ['cpu', 'memory', 'gpu'], detectTimeOfDay, sensitivity)),
-        drift: (sensitivity) => metrics(data.driftSeries, ['memory', 'disk'], detectDrift, sensitivity),
+            : metrics(data.hourSeries, ['cpu', 'memory', 'gpu'], detectTimeOfDay, sensitivity, 'timeOfDay:unusual:')),
+        drift: (sensitivity) => metrics(data.driftSeries, ['memory', 'disk'], detectDrift, sensitivity, 'drift:rising:'),
         disk: (sensitivity) => {
             const result = detectDisk({ ...(data.disk || {}), sensitivity, now });
             return { ...combine([{ metric: 'disk', result }]), held: result ? result.held : null };
@@ -805,16 +808,17 @@ function runAll(input, settings) {
         services: (sensitivity) => {
             const runs = (data.health && data.health.runs) || [];
             const everySeconds = data.health && data.health.everySeconds;
-            const found = detectServices({ runs, before: data.health && data.health.before, now, sensitivity, quiet, everySeconds });
             // rounds from before the PC slept show only how it was then: their incidents stay open and do not count as seen
             const rounds = markRounds(runs, everySeconds), last = rounds[rounds.length - 1];
-            const bad = stillBad(rounds, quiet), old = !last || toMs(now) - last.at > wakeGapMs(everySeconds);
-            if (!old) still.push(...bad);
+            const old = !last || toMs(now) - last.at > wakeGapMs(everySeconds);
+            const found = old ? [] : detectServices({ runs, before: data.health && data.health.before, now, sensitivity, quiet, everySeconds });
+            if (!old) still.push(...stillBad(rounds, quiet));
             // a follow-up reading holds the database only, so it is not a run
             const full = runs.filter((entry) => !(entry && entry.followUp === true)).length;
-            if (!full) return { anomalies: found, state: 'no-data', note: 'No health check runs yet', held: ['services:'] };
+            if (!full || !last) return { anomalies: found, state: 'no-data', note: 'No health check runs yet', held: ['services:'] };
+            if (old) return { anomalies: found, state: 'no-data', note: `The last health check ran at ${sgtTime(last.at)}`, held: ['services:'] };
             if (full < 2) return { anomalies: found, state: 'learning', note: 'Needs 2 health check runs (has 1)', held: ['services:'] };
-            const kept = [...(quiet ? ['services:down:kiosk'] : []), ...(old ? bad : [])];
+            const kept = quiet ? ['services:down:kiosk'] : [];
             if (quiet && !found.length) return { anomalies: found, state: 'muted', note: 'Kiosk server check muted in quiet hours; database and mail still watched', held: kept };
             return { anomalies: found, state: 'ok', note: null, held: kept };
         },
@@ -827,14 +831,15 @@ function runAll(input, settings) {
             if (Number.isFinite(watch) && watch <= M[sensitivity] * 60 && namedTablets(devices).length) {
                 return { anomalies: found, state: 'ok', note: `Watching again for ${Math.max(0, Math.round(watch / 60))} min: a tablet counts as offline after ${M[sensitivity]} quiet minutes`, held: ['tablets:'] };
             }
-            if (!namedTablets(devices).length) return { anomalies: found, state: 'no-data', note: 'No named tablets yet' };
+            if (!namedTablets(devices).length) return { anomalies: found, state: 'no-data', note: 'No named tablets yet', unread: ['tablets:'] };
             return { anomalies: found, state: 'ok', note: null };
         },
         logs: (sensitivity) => {
             const logs = data.logs || {};
             const found = detectLogs({ events: logs.events, now, sensitivity, known: logs.known, historyHours: logs.historyHours });
-            if (!(logs.events || []).length && !(Number(logs.historyHours) > 0)) return { anomalies: found.anomalies, state: 'no-data', note: 'No log history yet' };
-            if (found.learning) return { anomalies: found.anomalies, state: 'learning', note: found.note };
+            if (!(logs.events || []).length && !(Number(logs.historyHours) > 0)) return { anomalies: found.anomalies, state: 'no-data', note: 'No log history yet', unread: ['logs:'] };
+            // without a day of history no message can be called new, so nothing is said about the incidents of new ones
+            if (found.learning) return { anomalies: found.anomalies, state: 'learning', note: found.note, unread: ['logs:new:'] };
             return { anomalies: found.anomalies, state: 'ok', note: null };
         },
         // the visitor path check of the Maintenance page; required here so that file never needs this one
@@ -842,7 +847,7 @@ function runAll(input, settings) {
             const runs = (data.health && data.health.runs) || [];
             const found = require('../maintenance/detector').detectPath({ path: data.path, health: runs, now, sensitivity });
             const list = found.findings.map((f) => anomaly('path', 'fault', f.step, f.severity, f.title, f.explanation, f.evidence));
-            return { anomalies: list, state: found.state, note: found.note, held: found.held };
+            return { anomalies: list, state: found.state, note: found.note, held: found.held, still: found.still, unread: found.unread };
         }
     };
     for (const key of DETECTOR_KEYS) {
@@ -859,13 +864,15 @@ function runAll(input, settings) {
             states[key] = result.state;
             if (result.note) notes[key] = result.note;
             if (result.held) held.push(...result.held);
+            if (result.still) still.push(...result.still);
+            if (result.unread) unread.push(...result.unread);
         } catch (error) {
             states[key] = 'error';
             notes[key] = `Detector failed: ${error && error.message ? error.message : String(error)}`;
             held.push(`${key}:`);
         }
     }
-    return { anomalies, states, notes, held, closed, still };
+    return { anomalies, states, notes, held, closed, still, unread };
 }
 
 // What each sensitivity level means for each detector, in numbers, for the settings drawer of the Incidents panel. Built

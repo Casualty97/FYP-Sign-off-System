@@ -526,11 +526,13 @@ function mtlOutlook(a, soon) {
     return first.map(mtlOutRow).join('') + mtlOutRow({ k: 'rest', name, value: all || !wait ? '' : wait + ' still collecting data', more: rest.map(mtlOutRow).join('') });
 }
 
-// The disk forecast for the band, only while the disk may be full soon: { text, sub }, or null. Never without its range,
-// and never from an old estimate: the card under the map says more about both
+// The disk forecast for the band, only while the middle estimate says that the disk may be full soon: { text, sub }, or null.
+// Never without its range, and never from an old estimate: the card under the map says more about both, and it turns amber
+// earlier, with the earliest day of the range
+const MTL_SOON_DAYS = 14;
 function mtlDiskSoon(disk) {
     const num = (k) => mtlNum(disk[k]);
-    if (!disk || disk.state !== 'filling' || disk.stale === true || num('days') === null || num('daysLow') === null) return null;
+    if (!disk || disk.state !== 'filling' || disk.stale === true || num('days') === null || num('daysLow') === null || num('days') > MTL_SOON_DAYS) return null;
     const low = num('daysLow'), high = num('daysHigh');
     return {
         text: 'the disk may be full ' + (num('days') < 1 ? 'within a day' : 'in about ' + mtlDays(Math.round(num('days')))),

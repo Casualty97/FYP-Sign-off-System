@@ -186,13 +186,13 @@ function mtTwinStep(key, state) {
     else if (E.step[key]) { E.step[key].classList.remove('is-wait'); E.step[key].classList.toggle('is-now', state === 'now'); }
 }
 function mtVerdict() {
-    if (!mt.loaded) return { s: 'off', base: 'off', pill: 'Loading', icon: 'clock', text: 'Reading the last check.', sub: '' };
+    if (!mt.loaded) return { s: 'off', base: 'off', alone: true, pill: 'Loading', icon: 'clock', text: 'Reading the last check.', sub: '' };
     // once the incidents are read, the page knows where the fix of a kiosk server that is down stands
     const kiosk = typeof mtKioskDown === 'function' ? mtKioskDown() : undefined;
     const kioskUnread = typeof miListStale === 'function' && miListStale();
     // and what else is open
     const open = typeof mtOpenFault === 'function' ? mtOpenFault() : undefined;
-    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread, open, readAt: mt.stateReadAt });
+    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread, open, mayOpen: typeof incidentsIsAdmin !== 'function' || incidentsIsAdmin(), readAt: mt.stateReadAt });
 }
 
 // The one button at the end of the band (mtBandAct). It is worked out after the panel under the band is painted and again
@@ -245,7 +245,7 @@ function mtPaint() {
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
     mtPaintSteps(mtStepCards());
-    const nodes = maintenanceVerdict.nodes(o, mt.health);
+    const nodes = maintenanceVerdict.nodes(o, mt.health, undefined, v.kiosk);
     // an open incident colours its part too
     if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
     // and a database that does not work now is not left green by a check from before
@@ -274,7 +274,7 @@ function mtPaint() {
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o, mt.overviewStale, mt.overviewReadAt);
     if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
-    mt.twinIn = { o, nodes, chips: maintenanceVerdict.chips(o) };
+    mt.twinIn = { o, nodes, chips: maintenanceVerdict.chips(o), kiosk: v.kiosk };
     mtTwinRepaint();
     mtLocalPaint();
     mt.band = { v, said, down };
@@ -526,7 +526,7 @@ function mtShouldLand(o, land) {
     if (land === 'load' && visit && visit.type === 'reload') return false;
     const dashboard = document.getElementById('dashboard-page');
     if (location.hash || !dashboard || !dashboard.classList.contains('active')) return false;
-    return !!(o && (o.kioskDown || (Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet))));
+    return !!(o && ((o.kioskDown && !o.kioskDown.gone) || (Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet))));
 }
 
 // Map | Live twin. The map is the first view on every visit. The 3D view loads the first time it is asked for, and a

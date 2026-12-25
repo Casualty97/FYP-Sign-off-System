@@ -238,6 +238,60 @@ test('the engine tells whether the newest check still found the fault of an open
     assert.equal(await look(), 'closed');
 });
 
+test('a check that could not judge a fault does not say that it is gone, and the incident closes as before', async () => {
+    const { engine, store, plant, also, advance } = setup();
+    const next = async (minutes = 1) => { advance(minutes * MINUTE); await engine.tick(); };
+    const look = async () => { const open = await store.list(); return open.length ? engine.lookOf(open[0]) : 'closed'; };
+    plant(anomaly());
+    await engine.tick();
+    plant();
+    also({ unread: ['spike:cpu'] });
+    await next();
+    assert.equal(await look(), 'found', 'found a minute ago, and nobody could look since');
+    await next(5);
+    assert.equal(await look(), 'old');
+    also({ unread: ['spike:memory'] });
+    await next();
+    assert.equal(await look(), 'gone', 'another reading is missing, this one was judged');
+    also({ unread: ['spike:'] });
+    await next();
+    assert.equal(await look(), 'gone', 'the look before it still counts');
+    await next(2);
+    assert.equal(await look(), 'closed', 'ten minutes after it was last found');
+});
+
+test('the last look counts until the next one, also when the checks are ten minutes apart', async () => {
+    const { engine, store, plant, also, advance, settings } = setup({ intervalSeconds: 600 });
+    plant(anomaly());
+    await engine.tick();
+    const [row] = await store.list();
+    advance(15 * MINUTE);
+    assert.equal(engine.lookOf(row), 'found');
+    advance(1000);
+    assert.equal(engine.lookOf(row), 'old');
+    // a shorter time between the checks counts from the next check on, and never less than five minutes
+    settings.intervalSeconds = 30;
+    also({ held: ['spike:'] });
+    await engine.tick();
+    assert.equal(engine.lookOf({ ...row, last_seen_at: new Date(START + 15 * MINUTE + 1000 - 5 * MINUTE).toISOString() }), 'found');
+    assert.equal(engine.lookOf({ ...row, last_seen_at: new Date(START + 15 * MINUTE - 5 * MINUTE).toISOString() }), 'old');
+});
+
+test('of two looks the later one counts, also when the check that found the fault again could not finish', async () => {
+    const { engine, store, plant, advance } = setup();
+    plant(anomaly());
+    await engine.tick();
+    plant();
+    advance(MINUTE);
+    await engine.tick();
+    const [row] = await store.list();
+    assert.equal(engine.lookOf(row), 'gone');
+    // the next check found it and wrote that down, and then failed before its end
+    advance(MINUTE);
+    assert.equal(engine.lookOf({ ...row, last_seen_at: new Date(START + 2 * MINUTE).toISOString() }), 'found');
+    assert.equal(engine.lookOf(row), 'gone');
+});
+
 test('a restart of the server keeps the last look at an open incident for five minutes', async () => {
     const { engine, store, plant } = setup();
     plant(anomaly());

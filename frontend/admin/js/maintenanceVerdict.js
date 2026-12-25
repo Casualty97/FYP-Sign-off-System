@@ -4,10 +4,10 @@
 // fresh and passed, never from the number of faults, so a failed step with the alarms off still shows red.
 const maintenanceVerdict = (() => {
     const KIOSK_DOWN = 'The kiosk server does not answer.';
-    // the headline after a fix, from the checks after it (opts.kiosk.head): passed, or the server answers but the wall does not load
+    // the server answers after a fix, but the wall does not load (opts.kiosk.head 'wall')
+    const KIOSK_WALL = 'The wall page does not load from the kiosk server.';
     // the newest check found the kiosk server working again, and its incident is still open in case the fault comes back
-    const KIOSK_BACK = { sub: 'The newest check passed. The incident closes when it stays that way.', pill: 'Checks passed', fixing: true, head: 'back' };
-    const KIOSK_HEAD = { back: 'The kiosk server is back up.', wall: 'The wall page does not load from the kiosk server.' };
+    const KIOSK_BACK = { sub: 'The newest check found it working. Its incident closes when it stays that way.', pill: 'Checks passed', fixing: true, head: 'back' };
     const STEP = {
         start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.' },
         db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.' },
@@ -122,7 +122,7 @@ const maintenanceVerdict = (() => {
             v = { s: down ? 'fault' : 'warn', step: info ? step.key : undefined, pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
         } else if (closedNow(o)) {
             const at = opensAt(o);
-            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), sub: 'Visitors see the closed screen' + (byAdmin(o) ? '. Start kiosk on Operating Hours opens it. Checked ' + ago(toMs(o.lastRun.at), now) + '.'
+            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), sub: 'Visitors see the closed screen' + (byAdmin(o) ? (opts && opts.mayOpen === false ? '. A System Admin can open it on Operating Hours. Checked ' : '. Start kiosk on Operating Hours opens it. Checked ') + ago(toMs(o.lastRun.at), now) + '.'
                 : (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now)), dot: 'Closed' };
         } else {
             v = claim(o, now);
@@ -131,19 +131,24 @@ const maintenanceVerdict = (() => {
         // while it is stopped, and its open incident is a fault of its own. opts.kiosk comes from the page ({ sub, pill,
         // fixing, head } with where the fix stands, or null once the incidents are read); o.kioskDown is the bare mark of the
         // status. head: what the checks after a fix found, when the kiosk server answers again.
-        const mark = o && o.kioskDown, kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : mark && mark.gone ? { ...mark, ...KIOSK_BACK } : mark;
+        const mark = o && o.kioskDown, ks = o && o.kioskServer;
+        let kiosk = opts && opts.kiosk !== undefined ? opts.kiosk : mark && mark.gone ? { ...mark, ...KIOSK_BACK } : mark;
+        // "back up" needs a check that is not too old. Without one its state now is not known, and the line below says so
+        if (kiosk && kiosk.head === 'back' && ks && ks.stale) kiosk = null;
+        const back = !!kiosk && kiosk.head === 'back';
+        // no incident of the list belongs to an answer that is missing or too old
+        if (v.s === 'off' && !v.level) v.alone = true;
         // a page that could not reach the server does not know whether the incident is still open
         const reached = !!o && !old && !(opts && opts.failed);
         // a passed path check shows that a sign off can be saved, but only a tablet that reports shows that a visitor can do it
         const still = v.level === 'ready' ? 'Visitors can still sign off. ' : ['passed', 'quiet'].includes(v.level) ? 'The sign off checks still pass. ' : '';
-        if (kiosk && reached && v.s !== 'fault') {
-            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: KIOSK_HEAD[kiosk.head] || KIOSK_DOWN, sub: (kiosk.head === 'back' ? '' : still) + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: kiosk.head === 'back' ? 'Kiosk server is back up' : 'Fault: kiosk server', back: kiosk.head === 'back', incidentId: kiosk.id };
+        if (kiosk && !back && reached && v.s !== 'fault') {
+            v = { s: kiosk.fixing ? 'fixing' : 'fault', pill: kiosk.pill || 'Fault found', icon: 'alert', text: kiosk.head === 'wall' ? KIOSK_WALL : KIOSK_DOWN, sub: still + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: kiosk.id };
         }
         // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
         // open, checkedAt, stale }). Closed on purpose stays closed with one line about it; open, it needs a look. The
         // reason no incident is open: a false alarm mark (o.kioskQuiet: { id, by, at }) or anomaly detection switched off.
         // The time named is the kiosk server check's own, not the visitor path check's.
-        const ks = o && o.kioskServer;
         const ksAt = ks ? toMs(ks.checkedAt) : NaN;
         const ksChecked = Number.isFinite(ksAt) ? ' Checked ' + ago(ksAt, now) + '.' : '';
         const calm = ['ok', 'meant', 'off'].includes(v.s) || !!v.level;
@@ -160,24 +165,31 @@ const maintenanceVerdict = (() => {
                 const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.'
                     // opts.kioskUnread: the page could not read the list of incidents again, so it cannot say that none is open
                     : opts && opts.kioskUnread ? 'Whether an incident is open for it could not be read just now.' : 'No incident is open for it.';
-                v = { s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: still + why + ksChecked, dot: 'Needs a look: kiosk server' };
+                v = { s: 'warn', alone: true, pill: 'Needs a look', icon: 'alert', text: 'The kiosk server is not answering.', sub: still + why + ksChecked, dot: 'Needs a look: kiosk server' };
             }
         }
         // The sign off works, but another fault that concerns it is open (a slow database, a tablet, the disk): the top of the
         // page must not look as if all is well. opts.open comes from the page ({ id, text, sub } with the words for the worst
         // one, or null when there is none); o.openFaults is the bare count of the status, for the header button
-        const open = opts && opts.open !== undefined ? opts.open : o && o.openFaults > 0 ? {} : null;
-        if (open && v.s === 'ok') {
+        const told = !!opts && opts.open !== undefined, open = told ? opts.open : o && o.openFaults > 0 ? {} : null, calmNow = v.s === 'ok';
+        if (open && calmNow) {
             v = { ...v, s: 'warn', open: true, pill: 'Fault open', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + (open.text || 'a fault is open') + '.',
                 sub: [open.sub, v.sub].filter(Boolean).join(' '), dot: 'Fault open', incidentId: open.id };
         }
+        // The kiosk server works again. Good news stands beside the first fact and never in front of something that needs a look
+        if (back && reached && calmNow && !open) {
+            v = { ...v, s: 'fixing', back: true, pill: kiosk.pill, text: v.text.replace(/\.$/, '') + ', and the kiosk server is back up.', sub: kiosk.sub, dot: 'Kiosk server is back up', incidentId: kiosk.id };
+        } else if (back && reached && v.s !== 'fault') v.sub += ' The kiosk server is back up.';
+        // a list that could not be read is not an empty one
+        if (calmNow && !told && o.openFaults === null) v.sub += ' Whether a fault is open could not be read just now.';
+        // what the page knows about the kiosk server's own fault, for the map and the live twin: 'down', 'back' or ''
+        v.kiosk = !kiosk ? '' : back ? 'back' : 'down';
         v.base = v.s;
         // a check going on never covers a fault or a warning
         if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Walking the visitor path now.' });
         return v;
     }
 
-    // the chips on the map: one for each step, in order
     // The one button at the end of the band: the way to the first thing that needs somebody. f holds what the page knows.
     // away false: the panel it leads to is on the screen, so the next step is already there and no button is needed
     const FIX_ACT = { offer: 'Look at the fix', running: 'Follow the fix', over: 'See what happened', test: 'Show the test incident' };
@@ -192,6 +204,7 @@ const maintenanceVerdict = (() => {
         return f.disk ? to({}, 'show-disk', 'See the forecast') : null;
     }
 
+    // the chips on the map: one for each step, in order
     function chips(o) {
         return Object.keys(STEP).map((key) => {
             const info = STEP[key], st = stepOf(o, key), out = { key, n: info.n, label: info.chip };
@@ -211,8 +224,10 @@ const maintenanceVerdict = (() => {
     // the Email box follows its step only)
     const TONE = { ok: 'ok', warn: 'warn', down: 'fail' };
     const RANK = { idle: 0, ok: 1, warn: 2, fail: 3 };
-    // now: the time to count "today" from (the tests pass a fixed one)
-    function nodes(o, checks, now) {
+    // now: the time to count "today" from (the tests pass a fixed one). kiosk: what the verdict knows about the kiosk server
+    // (v.kiosk), so that the box and the sentence say the same. Without it the mark of the status counts
+    function nodes(o, checks, now, kiosk) {
+        const kioskDown = kiosk === undefined ? !!(o && o.kioskDown && !o.kioskDown.gone) : kiosk === 'down';
         const health = {};
         (Array.isArray(checks) ? checks : []).forEach((c) => { if (c && c.key) health[c.key] = c; });
         const fromHealth = (key, words) => {
@@ -260,7 +275,7 @@ const maintenanceVerdict = (() => {
         else if (kc && kc.status === 'warn') out.kiosk = { s: 'warn', line: 'Needs a look', title: kc.summary || '' };
         else out.kiosk = { s: 'idle', line: openKnown ? 'Open now' : 'Not checked', title: '' };
         if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : '') }; }
-        if (out.kiosk.s !== 'fail' && o && o.kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
+        if (out.kiosk.s !== 'fail' && kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         out.database = stepBox(['db', 'questions', 'save'], 'Running');
         // only the database's own check (step 2) shows it down. A failed function that reads it (the questions, saving a
         // sign off) while step 2 passed only asks for a look: the fault can be in that one function, not the whole database
@@ -278,7 +293,7 @@ const maintenanceVerdict = (() => {
         const db = stepOf(o, 'db');
         if (db && o.state !== 'unknown' && (db.state === 'down' || db.state === 'ok')) seen.database = db.state;
         const kcFresh = kc && !(o && o.kioskServer && o.kioskServer.stale) ? kc.status : null;
-        if (kcFresh === 'down' || (o && o.kioskDown && kcFresh !== 'ok' && kcFresh !== 'warn')) seen.kiosk = 'down';
+        if (kcFresh === 'down' || (kioskDown && kcFresh !== 'ok' && kcFresh !== 'warn')) seen.kiosk = 'down';
         else if (kcFresh === 'ok') seen.kiosk = 'ok';
         const walked = maintenanceDependencies.walk(seen);
         const name = (p) => maintenanceDependencies.PARTS[p].name.toLowerCase();

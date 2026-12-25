@@ -13,11 +13,11 @@ const SEVERITIES = ['info', 'warn', 'critical'];
 const VERDICTS = ['correct', 'not-useful', 'false-alarm'];
 const SEEN_EVERY_MS = 10 * 60 * 1000;      // a "seen" line every 10 minutes in the first hour of an incident
 const SEEN_LATER_MS = 60 * 60 * 1000;      // then once an hour for a day
-const LOOK_KEPT_MS = 5 * 60 * 1000;        // how long the last look at an open incident counts as the state now
 // after that one each time the incident became a 24th older, so 30 days give about 110 lines and a year about 175. Nothing
 // is lost by it: the page takes the last time and the count from the incident's row, which every check updates
 const DAY_MS = 24 * 60 * 60 * 1000;
 const seenStep = (age) => Math.floor(Math.log(Math.max(1, age) / DAY_MS) / Math.log(25 / 24));
+const LOOK_KEPT_MS = 5 * 60 * 1000; // how long the last look at an open incident counts as the state now, at least
 const TEST_RESOLVE_MS = 10 * 60 * 1000;
 // the "service down" faults of the two servers (detectors.js) whose false alarm stops keeping them quiet after this
 const DOWN_QUIET_MS = 60 * 60 * 1000;
@@ -298,6 +298,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // id of an open incident -> when a check looked for its fault and did not find it any more (ms). The incident closes when
     // it stays that way for clearAfterMinutes
     let gone = new Map();
+    let lookKeptMs = LOOK_KEPT_MS;
     const quietSince = (current, at) => ms(at) - minutesToMs(current.clearAfterMinutes, 10)
         - 2 * 1000 * (Number(current.intervalSeconds) > 0 ? Number(current.intervalSeconds) : 60);
     const quietEntry = (row) => ({ id: row.id, by: row.verdict_by || null, at: iso(row.verdict_at) });
@@ -357,6 +358,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // still: the newest check still finds the fault, but not enough of it for an alarm. It is not over, so its incident
         // stays open and counts as seen
         const still = Array.isArray(detected.still) ? detected.still : [];
+        // unread: this check did not judge these either, so they may close, but nobody may say that their fault is gone
+        const unread = Array.isArray(detected.unread) ? detected.unread : [];
         quiet.clear();
         for (const [fingerprint, row] of quietByFingerprint) {
             if (openByFingerprint.has(fingerprint) || openedNow.has(fingerprint)) continue;
@@ -364,7 +367,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             if (!wanted.has(fingerprint) && (startsWithAny(held, fingerprint) || still.includes(fingerprint))) await store.update(row.id, { last_seen_at: at });
             quiet.set(fingerprint, quietEntry(row));
         }
-        const notFound = new Map();
+        // two checks can be up to 10 minutes apart, and the last one counts at least until the next one
+        lookKeptMs = Math.max(LOOK_KEPT_MS, 1.5 * (Number(current.intervalSeconds) || 0) * 1000);
+        const notFound = new Map(), asBefore = (incident) => { if (gone.has(incident.id)) notFound.set(incident.id, gone.get(incident.id)); };
         for (const incident of open) {
             if (wanted.has(incident.fingerprint)) continue;
             // a test incident closes 10 minutes after it opened, whatever its detector does
@@ -379,12 +384,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
                 continue;
             }
             if (!test && startsWithAny(held, incident.fingerprint)) {
-                if (gone.has(incident.id)) notFound.set(incident.id, gone.get(incident.id));
+                asBefore(incident);
                 continue;
             }
             const age = ms(at) - ms(test ? incident.opened_at : incident.last_seen_at);
             if (age < (test ? TEST_RESOLVE_MS : clearMs)) {
-                notFound.set(incident.id, ms(at));
+                if (startsWithAny(unread, incident.fingerprint)) asBefore(incident);
+                else notFound.set(incident.id, ms(at));
                 continue;
             }
             await autoResolve(incident, at);
@@ -449,13 +455,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // the false alarms that keep their fault quiet now, as { fingerprint: { id, by, at } }
     const quietList = () => Object.fromEntries(quiet);
     // What the last look at an open incident says about its fault: 'found', 'gone' (not found any more), or 'old' when that look
-    // is older than LOOK_KEPT_MS, so nobody knows how it is now: detection is off, quiet hours, no reading. The page says only
+    // is older than lookKeptMs, so nobody knows how it is now: detection is off, quiet hours, no reading. The page says only
     // of a found fault that it is there now. null for a test incident, which nothing looks for
     function lookOf(incident) {
         if (isTest(incident)) return null;
-        const at = gone.has(incident.id) ? gone.get(incident.id) : ms(incident.last_seen_at);
-        if (!(Math.abs(ms(iso(now())) - at) <= LOOK_KEPT_MS)) return 'old';
-        return gone.has(incident.id) ? 'gone' : 'found';
+        const missed = gone.has(incident.id) ? gone.get(incident.id) : -Infinity, seen = ms(incident.last_seen_at);
+        if (!(Math.abs(ms(iso(now())) - Math.max(missed, seen)) <= lookKeptMs)) return 'old';
+        return missed > seen ? 'gone' : 'found';
     }
 
     // Send test incident: one incident with made up numbers, of the kind the admin picked (testIncidents.js), with its real detector so

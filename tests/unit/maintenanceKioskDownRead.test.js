@@ -56,6 +56,12 @@ test('the status counts the other open faults that concern the sign off and were
             f.answers = answers;
             assert.deepEqual((await read(at, [OPEN]))[1], expected, at + ': answers ' + answers);
         }
+        // a newer check of System Health that failed wins over a look that did not find it
+        f.look = { 7: 'gone' };
+        for (const [answers, gone] of [[false, false], [true, true], [null, true]]) {
+            f.answers = answers;
+            assert.deepEqual((await read(at, [OPEN]))[1], { ...FOUND, gone }, at + ': gone, answers ' + answers);
+        }
         f.answers = null;
         f.look = {};
         assert.deepEqual(await read(at, []), [0, null], at);

@@ -344,6 +344,19 @@ for (const [name, options, play] of ENDINGS) {
     }));
 }
 
+test('the list of incidents says of each open one what the newest check found, and nothing of a closed one', () => quietly(async () => {
+    const k = kiosk(), id = await k.down(), before = routes.engine.lookOf, asked = [];
+    routes.engine.lookOf = (row) => { asked.push(row.id); return 'old'; };
+    try {
+        assert.equal((await routes.list(k.store)).find((row) => row.id === id).look, 'old');
+        await k.store.update(id, { status: 'resolved', resolved_at: new Date(k.w.t).toISOString(), resolved_by: 'auto' });
+        assert.equal((await routes.list(k.store)).find((row) => row.id === id).look, null);
+        assert.deepEqual(asked, [id]);
+    } finally {
+        routes.engine.lookOf = before;
+    }
+}));
+
 test('an incident that came back: the page shows when it first opened, so its length says "after it came back" in every place', () => quietly(async () => {
     for (const [fixAgain, title, how] of [[false, 'Closed by itself 14 min after it came back', 'The alarm was last on at 9:44 am.'], [true, 'Closed 14 min after it came back, with an approved fix', 'jane approved the fix at 9:40 am']]) {
         const k = kiosk();

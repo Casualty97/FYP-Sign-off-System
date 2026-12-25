@@ -38,7 +38,8 @@ const router = express.Router();
 // One look at a time, shared by the requests that come while it is out: during a hang every new one would hold one more
 // connection of the main pool.
 // The same look counts the other open incidents that concern the sign off and are still found (openFaults), so the header
-// button on every page can say so while the sign off itself works. null when they could not be read, which is not 0.
+// button on every page can say so while the sign off itself works. null when they could not be read, which is not the same
+// as none: the page then says that it could not be read.
 const KIOSK_DOWN_WAIT_MS = 1500;
 const oneRead = createOneRead({ waitMs: KIOSK_DOWN_WAIT_MS });
 const openIncidents = async () => {
@@ -50,7 +51,8 @@ const openIncidents = async () => {
         const others = open.filter((i) => i !== incident && touchesSignOff(i) && engine.lookOf(i) === 'found');
         // nobody looks for this fault now (quiet hours, detection off): then the newest System Health check decides
         const look = incident && engine.lookOf(incident), known = look && (look !== 'old' || kioskServer().answers === false);
-        return { kioskDown: known ? { id: incident.id, since: incident.opened_at, gone: look === 'gone' } : null, openFaults: others.length };
+        // gone: the detection did not find it any more, and no newer System Health check found it down again
+        return { kioskDown: known ? { id: incident.id, since: incident.opened_at, gone: look === 'gone' && kioskServer().answers !== false } : null, openFaults: others.length };
     });
     return seen || { kioskDown: null, openFaults: null };
 };

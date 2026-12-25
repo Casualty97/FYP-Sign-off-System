@@ -205,10 +205,169 @@ test('the kiosk server that works again without a fix is told as back up', () =>
     const down = band({ incidents: [kiosk()] });
     assert.deepEqual([down.s, down.text], ['fault', 'The kiosk server does not answer.']);
     const back = band({ incidents: [kiosk({ look: 'gone' })] });
-    assert.deepEqual([back.s, back.text, back.sub], ['fixing', 'The kiosk server is back up.', 'The newest check passed. The incident closes when it stays that way.']);
+    assert.deepEqual([back.s, back.text, back.sub], ['fixing', 'Visitors can sign off, and the kiosk server is back up.', 'The newest check found it working. Its incident closes when it stays that way.']);
     // a fix that is running or being checked keeps its own words
     const fixing = band({ incidents: [kiosk({ look: 'gone', fix: { key: 'start-kiosk', label: 'Start the kiosk server', state: 'running', mode: 'approve' } })] });
     assert.match(fixing.sub, /is running/);
+});
+
+// what the band says while the kiosk server works again and its incident is still open, with something else besides
+const backWith = ({ o = {}, change = {}, incidents = [], ks = {}, look = 'gone', ...more } = {}) => {
+    const first = kiosk({ look, ...more }), gone = look === 'gone' && ks.answers !== false;
+    const o1 = overview({ kioskDown: { id: first.id, since: first.opened_at, gone }, kioskServer: { answers: true, open: true, checkedAt: iso(NOW - MIN), stale: false, ...ks }, openFaults: incidents.filter((i) => i.signOff).length, ...o }, change);
+    return { first, o: o1, ...band({ o: o1, incidents: [first, ...incidents] }), other: pageOf().run('maintenanceVerdict').verdict(o1, { now: NOW }) };
+};
+const BACK = 'Visitors can sign off, and the kiosk server is back up.';
+
+test('a kiosk server that is back up never stands in front of something that needs a look', () => {
+    const alone = backWith();
+    assert.deepEqual([alone.text, alone.pill, alone.act.label, alone.act.inc], [BACK, '', 'See what happened', String(alone.first.id)]);
+    assert.deepEqual([alone.other.text, alone.other.dot], [BACK, 'Kiosk server is back up']);
+    const db = slow(), slowToo = backWith({ incidents: [db] });
+    assert.deepEqual([slowToo.s, slowToo.text, slowToo.act.inc], ['warn', 'Visitors can sign off, but the database is slow.', String(db.id)]);
+    assert.match(slowToo.sub, / The kiosk server is back up\.$/);
+    assert.deepEqual([slowToo.other.text, slowToo.other.dot], ['Visitors can sign off, but a fault is open.', 'Fault open']);
+    // a busy server PC does not stop a sign off: the pill tells of it, and the button belongs to the sentence
+    const busy = backWith({ incidents: [cpu()] });
+    assert.deepEqual([busy.text, busy.pill, busy.tone, busy.act.inc], [BACK, 'Fault open', '', String(busy.first.id)]);
+    const quiet = backWith({ o: { ages: [4560, 4580] } });
+    assert.deepEqual([quiet.text, quiet.act.act, quiet.pill, quiet.tone], ['No tablet is reporting.', 'tablets', 'Incident open', 'meant']);
+    assert.match(quiet.sub, / The kiosk server is back up\.$/);
+    const missing = backWith({ o: { state: 'warn' }, change: { save: { state: 'warn', summary: 'A table is missing' } } });
+    assert.equal(missing.text, 'The save check needs a look.');
+    const failed = backWith({ o: { state: 'down' }, change: { questions: { state: 'down', summary: 'No answer' } } });
+    assert.deepEqual([failed.s, failed.text, failed.act.act], ['fault', 'The feedback questions do not load.', 'show-step']);
+    assert.doesNotMatch(failed.sub, /back up/, 'visitors cannot sign off, so nothing else is told');
+});
+
+test('"Recent activity" starts with the incident the sentence is about, not with the one that opened last', () => {
+    const titles = (incidents, o) => [...pageOf({ incidents, o }).run('miFeedRows().map((r) => r.title)')].slice(0, incidents.length + (o ? 1 : 0));
+    const db = slow({ ago: 30 }), busy = cpu({ ago: 5 }), back = kiosk({ ago: 2, look: 'gone' }), ended = tablet({ ago: 60, status: 'resolved', resolved_at: iso(NOW - MIN), resolved_by: 'auto' });
+    assert.deepEqual(titles([ended, back, busy, db]), [db.title, busy.title, back.title, ended.title]);
+    // a check that failed just now and has no incident yet stands above them
+    const failed = overview({ state: 'down' }, { questions: { state: 'down', summary: 'No answer' } });
+    assert.deepEqual(titles([busy], failed), ['Check failed: Questions', busy.title]);
+});
+
+test('the kiosk server is only back up while no newer check found it down, and while a check is not too old', () => {
+    for (const look of ['gone', 'found']) {
+        const down = backWith({ look, ks: { answers: false } });
+        assert.deepEqual([down.s, down.text, down.other.text], ['fault', 'The kiosk server does not answer.', 'The kiosk server does not answer.'], look);
+    }
+    const old = backWith({ ks: { answers: null, stale: true, checkedAt: iso(NOW - 20 * MIN) } });
+    assert.deepEqual([old.s, old.text, old.pill], ['ok', 'Visitors can sign off.', 'Incident open']);
+    assert.match(old.sub, /The kiosk server was last checked 20 min ago, so its state now is not known\./);
+});
+
+// a fix that ran six minutes ago and whose checks passed a minute later
+const FIXED = { key: 'start-kiosk', label: 'Start the kiosk server', mode: 'approve', state: 'started', at: iso(NOW - 6 * MIN), check: { state: 'verified', action: true, service: true, wall: true, rounds: 3, wanted: 3, path: null, at: iso(NOW - 5 * MIN) } };
+
+test('after a fix whose checks passed the whole page says that the kiosk server is back up, until a newer check finds it down', () => {
+    const from = (ks, more = {}) => { const row = kiosk({ look: 'found', fix: FIXED, ...more }), page = pageOf({ incidents: [row], o: overview({ kioskDown: { id: row.id, since: row.opened_at, gone: false }, kioskServer: { open: true, stale: false, ...ks } }) }); return { page, row, ...bandOf(page) }; };
+    const panel = ({ page, row }) => { page.set({ row }); return page.run('miEffectHtml(miEffectRows(row)) + miFixHtml(row, null) + miFeedRows().map((r) => r.kind + ": " + r.how).join(" ") + miOver(row)').replace(/<[^>]*>/g, ' ').replace(/ +/g, ' '); };
+    // a check from before the fix, and a "last seen" that is newer than the fix, do not show that it is down again
+    for (const ks of [{ answers: true, checkedAt: iso(NOW - MIN) }, { answers: false, checkedAt: iso(NOW - 7 * MIN) }]) {
+        const good = from(ks, { last_seen_at: iso(NOW) });
+        assert.deepEqual([good.text, good.act.label, good.page.run('mtVerdict().kiosk')], [BACK, 'See what happened', 'back']);
+        assert.match(panel(good), /could not load its pages\. The checks after the fix found it working\..*Fix worked\..*look: The checks after the fix passed\..*fixed$/);
+    }
+    const again = from({ answers: false, checkedAt: iso(NOW - MIN) });
+    assert.deepEqual([again.s, again.text, again.act.label, again.page.run('mtVerdict().kiosk')], ['fault', 'The kiosk server does not answer.', 'Show the next step', 'down']);
+    assert.match(again.sub, /The checks after Start the kiosk server passed, but the check at 9:59 am got no answer again\./);
+    assert.match(panel(again), /cannot load its pages\..*The kiosk server stopped answering again\. The checks after Start the kiosk server had passed at 9:55 am\. The check at 9:59 am got no answer from it\..*Try again/);
+    // a busy server PC beside it still counts as open, and the fixed one does not
+    const row = kiosk({ look: 'found', fix: FIXED }), o = overview({ ages: [4560, 4580], kioskServer: { answers: true, open: true, checkedAt: iso(NOW - MIN), stale: false } });
+    assert.equal(band({ o, incidents: [row] }).pill, 'Incident open');
+    assert.equal(band({ o, incidents: [row, cpu()] }).pill, 'Fault open');
+    assert.equal(pageOf({ incidents: [row, cpu()] }).run('miOpen()[0].detector'), 'spike', 'what needs somebody stands first');
+});
+
+test('the box on the map, the live twin and the page after the sign in go by the same answer as the sentence', () => {
+    const page = pageOf(), health = [{ key: 'kiosk', status: 'ok', summary: 'Reachable' }];
+    const box = (mark, kiosk) => { page.set({ o: overview({ kioskDown: mark }), health, kiosk }); return page.run('maintenanceVerdict.nodes(o, health, ' + NOW + ', kiosk).kiosk.s'); };
+    const MARK = { id: 1, since: iso(NOW - 9 * MIN) };
+    assert.deepEqual([box({ ...MARK, gone: false }), box({ ...MARK, gone: true }), box(null)], ['fail', 'ok', 'ok'], 'only the mark of the status');
+    assert.deepEqual([box({ ...MARK, gone: false }, 'back'), box({ ...MARK, gone: true }, 'down'), box({ ...MARK, gone: false }, '')], ['ok', 'fail', 'ok'], 'what the sentence says wins');
+    assert.match(PAGE, /maintenanceVerdict\.nodes\(o, mt\.health, undefined, v\.kiosk\)/);
+    assert.match(PAGE, /chips: maintenanceVerdict\.chips\(o\), kiosk: v\.kiosk \}/);
+    const plan = new Function('maintenanceVerdict', 'maintenanceDependencies', fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceTwinPlan.js'), 'utf8') + '; return maintenanceTwinPlan;')(page.run('maintenanceVerdict'), page.run('maintenanceDependencies'));
+    const twin = (mark, kiosk) => JSON.stringify(plan.model({ o: overview({ kioskDown: mark }), health: [], now: NOW, kiosk }));
+    const down = twin({ ...MARK, gone: false }), fine = twin(null);
+    assert.notEqual(down, fine);
+    for (const [mark, known, expected] of [[{ ...MARK, gone: true }, undefined, 'fine'], [{ ...MARK, gone: false }, 'back', 'fine'], [{ ...MARK, gone: true }, 'down', 'down']]) {
+        const said = plan.model({ o: overview({ kioskDown: mark }), health: [], now: NOW, kiosk: known }), like = plan.model({ o: overview({ kioskDown: expected === 'down' ? { ...MARK, gone: false } : null }), health: [], now: NOW });
+        assert.deepEqual(said, like, JSON.stringify([mark, known]));
+    }
+    // after the sign in: only a fault that is there takes somebody to the page
+    const land = new Function('window', 'performance', 'location', 'document', new RegExp('function mtShouldLand\\([\\s\\S]*?\\n\\}').exec(PAGE)[0] + '; return mtShouldLand;')({}, {}, { hash: '' }, { getElementById: () => ({ classList: { contains: () => true } }) });
+    assert.deepEqual([land({ kioskDown: { ...MARK, gone: false } }), land({ kioskDown: { ...MARK, gone: true } }), land({ kioskDown: null }), land({ faults: [{ step: 'db' }] })], [true, false, false, true]);
+});
+
+test('the button never serves another problem than the one in the sentence', () => {
+    const act = (from) => { const said = band(from); return [said.act && said.act.act, said.act ? said.act.inc : '', said.pill]; };
+    const busy = cpu(), byAdmin = overview({}, { start: { detail: { open: false, byAdmin: true } } }), hours = overview({}, { start: { detail: { open: false } } });
+    assert.deepEqual(act({ incidents: [busy] }), ['show-fault', String(busy.id), 'Fault open'], 'all is well: the button is for what the pill tells of');
+    assert.deepEqual(act({ o: overview({ ages: [4560, 4580] }), incidents: [busy] }), ['tablets', '', 'Fault open']);
+    assert.deepEqual(act({ o: byAdmin, incidents: [busy] }), ['hours', '', 'Fault open']);
+    assert.deepEqual(act({ o: hours, incidents: [busy] }), ['show-fault', String(busy.id), 'Fault open'], 'closed by the hours needs nobody');
+    const silent = overview({ kioskServer: { answers: false, open: true, checkedAt: iso(NOW - MIN), stale: false } });
+    assert.deepEqual(act({ o: silent, incidents: [busy] }), [null, '', 'Another fault open'], '"No incident is open for it." has no button of another one, and the pill says so');
+    assert.equal(act({ o: silent, incidents: [cpu({ look: 'gone' })] })[2], 'Another incident open');
+    assert.deepEqual(act({ o: overview({ disk: FILLING }), incidents: [busy] }), ['show-disk', '', 'Fault open']);
+    // an answer that is missing or too old
+    for (const code of ['mt.failed = true;', 'mt.stateReadAt = Date.now() - 4 * 60000;', 'mt.loaded = false;']) { const page = pageOf({ incidents: [busy] }); page.run(code); assert.equal(bandOf(page).act, null, code); }
+    // Operating Hours is a page of the System Admin, and the words do not send anybody else there
+    assert.match(band({ o: byAdmin }).sub, /Start kiosk on Operating Hours opens it\./);
+    const other = band({ o: byAdmin, role: 'admin' });
+    assert.equal(other.act, null);
+    assert.match(other.sub, /A System Admin can open it on Operating Hours\./);
+});
+
+test('a list of incidents that could not be read again is not told as the state now, and unread is not nothing', () => {
+    const said = (openFaults) => { const page = pageOf({ incidents: [slow()], o: overview({ openFaults }) }); page.run("incidentsError = 'no answer';"); return bandOf(page); };
+    assert.equal(said(1).text, 'Visitors can sign off, but a fault is open.', 'the status knows that one is there, not which');
+    assert.equal(said(0).text, 'Visitors can sign off.');
+    assert.doesNotMatch(said(0).sub, /could not be read/);
+    assert.match(said(null).sub, / Whether a fault is open could not be read just now\.$/);
+    assert.doesNotMatch(band({ o: overview({ openFaults: null }) }).sub, /could not be read/, 'the list of the page was read');
+    // what the older list says of its incidents is not repeated as the newest check, not on the pill and not on the button
+    const kept = (incidents, o = {}) => { const page = pageOf({ incidents, o: overview({ openFaults: null, ...o }) }), read = bandOf(page); page.run("incidentsError = 'no answer';"); return [read, bandOf(page)]; };
+    const [read, unread] = kept([slow({ look: 'gone' })]);
+    assert.deepEqual([read.pill, read.act.label, /^The newest check did not find the last fault any more\./.test(read.sub)], ['Incident open', 'See what happened', true]);
+    assert.deepEqual([unread.pill, unread.act, /newest check/.test(unread.sub)], ['', null, false]);
+    const [, quiet] = kept([tablet()], { ages: [4560, 4580] });
+    assert.deepEqual([quiet.text, quiet.pill, quiet.act.act], ['No tablet is reporting.', '', 'tablets']);
+    // the status says that a fault is open: the button still leads to the one the page knows
+    const db = slow(), [, counted] = kept([db], { openFaults: 1 });
+    assert.deepEqual([counted.act.label, counted.act.inc], ['Show the next step', String(db.id)]);
+});
+
+test('a step that failed in the newest check is not told as over because an older look did not find its fault', () => {
+    const failed = (state) => overview({ state }, { questions: { state, summary: 'No answer' } });
+    for (const look of ['gone', 'old']) {
+        const row = open({ detector: 'path', subject: 'questions', severity: 'critical', title: 'Feedback questions not loading', look });
+        const now = pageOf({ o: failed('down'), incidents: [row] }), said = bandOf(now);
+        assert.deepEqual([said.s, said.text, said.act.label, said.act.inc], ['fault', 'The feedback questions do not load.', 'Show the next step', String(row.id)], look);
+        now.set({ row });
+        assert.equal(now.run('miOver(row)'), '');
+        for (const [o, expected] of [[failed('warn'), ''], [overview(), look], [overview({ state: 'down' }, { save: { state: 'down', summary: 'x' } }), look], [overview({ lastRun: null }), look]]) {
+            const page = pageOf({ o, incidents: [row] });
+            page.set({ row });
+            assert.equal(page.run('miOver(row)'), expected);
+        }
+    }
+});
+
+test('a press on the button of the band moves the keyboard to the panel it opened', () => {
+    const page = pageOf(), fault = page.parts['mt-fault'], got = [];
+    fault.focus = (options) => got.push(options);
+    fault.hidden = true;
+    page.run('miGoToPanel()');
+    assert.deepEqual(got, [], 'nothing is open');
+    fault.hidden = false;
+    page.run('miGoToPanel()');
+    assert.equal(JSON.stringify(got), '[{"preventScroll":true}]');
+    assert.equal(fault.tabIndex, -1);
 });
 
 test('a disk that may be full soon is told with its range, unless something is wrong now', () => {
@@ -225,6 +384,15 @@ test('a disk that may be full soon is told with its range, unless something is w
         assert.deepEqual([calm.s, calm.text, calm.act], ['ok', 'Visitors can sign off.', null], JSON.stringify(disk));
     }
     assert.equal(with_(FILLING, { incidents: [slow()] }).text, 'Visitors can sign off, but the database is slow.');
+    // "soon" goes by the middle estimate, and the card under the map tells of the earliest day before that
+    assert.match(with_({ ...FILLING, days: 14, daysLow: 6, daysHigh: 40 }).text, /in about 14 days\.$/);
+    assert.equal(with_({ ...FILLING, days: 14.1, daysLow: 6, daysHigh: 40 }).text, 'Visitors can sign off.');
+    // the state of the forecast decides first: a disk it does not call filling is never named, whatever the days say
+    for (const state of ['steady', 'learning', 'ok']) assert.equal(with_({ ...FILLING, state }).text, 'Visitors can sign off.', state);
+    // the sentence stays while a check runs
+    const checking = pageOf({ o: overview({ disk: FILLING }) });
+    checking.run('mt.checking = true;');
+    assert.deepEqual([bandOf(checking).s, bandOf(checking).text, bandOf(checking).sub], ['checking', said.text, 'Walking the visitor path now.']);
     const page = pageOf({ o: overview({ disk: FILLING }) });
     page.run('mt.overviewStale = true');
     assert.equal(bandOf(page).text, 'Visitors can sign off.', 'an overview that could not be read again');

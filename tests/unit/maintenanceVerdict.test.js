@@ -326,7 +326,7 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
     const back = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server worked: the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.', pill: 'Fixed', fixing: true, head: 'back' } });
     assert.equal(back.s, 'fixing');
     assert.equal(back.pill, 'Fixed');
-    assert.equal(back.text, 'The kiosk server is back up.');
+    assert.equal(back.text, 'Visitors can sign off, and the kiosk server is back up.');
     assert.equal(back.sub, 'Start the kiosk server worked: the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.');
     // the server answers again but the wall page does not load from it, so the headline does not say that it does not answer
     const wall = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server started and the kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', pill: '', fixing: false, head: 'wall' } });
