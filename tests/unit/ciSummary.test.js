@@ -4,6 +4,8 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { JOBS, review, unitParts, describeScans } = require('../../.github/scripts/ci-summary');
@@ -138,6 +140,31 @@ test('a run of the unit tests is only whole when every file ran and every file r
     const one = runUnit.check(FILES, [line('b.test.js')], { index: 2, total: 2 });
     assert.deepEqual([one.problems, one.result.files, one.result.found], [[], ['b.test.js'], 3]);
     assert.equal(unitParts({ part1: JSON.stringify(runUnit.check(FILES, [line('a.test.js'), line('c.test.js')], { index: 1, total: 2 }).result), part2: JSON.stringify(one.result) }).problems.length, 0);
+});
+
+test('a part takes one test file for each core, and every run ends a file that hangs long before the job ends', () => {
+    const [whole, one] = [{ index: 1, total: 1 }, { index: 2, total: 3 }].map((p) => runUnit.nodeArgs(p, 'out.jsonl', 4));
+    const value = (args, name) => args.filter((arg) => arg.startsWith(`--test-${name}=`)).map((arg) => arg.split('=')[1]);
+    assert.deepEqual([value(one, 'shard'), value(one, 'concurrency')], [['2/3'], ['4']]);
+    assert.deepEqual([value(whole, 'shard'), value(whole, 'concurrency')], [[], []], 'on a PC in use Node decides');
+    for (const args of [whole, one]) assert.deepEqual([value(args, 'timeout'), args.at(-1)], [['300000'], 'tests/unit/**/*.test.js']);
+});
+
+test('a test file that hangs is ended, red and named, also when its tests passed', () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-hang-'));
+    try {
+        const [file, out] = [path.join(folder, 'hangs.test.js'), path.join(folder, 'out.jsonl')];
+        fs.writeFileSync(file, "require('node:test')('passes', () => { setInterval(() => {}, 1000); });");
+        const args = runUnit.nodeArgs({ index: 1, total: 1 }, out).map((arg) => (arg.startsWith('--test-timeout=') ? '--test-timeout=3000' : arg));
+        // without this name a test run inside a test run says nothing
+        const env = { ...process.env };
+        delete env.NODE_TEST_CONTEXT;
+        const run = spawnSync(process.execPath, [...args.slice(0, -1), file.split(path.sep).join('/')], { cwd: path.join(__dirname, '../..'), env, timeout: 60000 });
+        const late = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.late);
+        assert.equal(run.status, 1);
+        assert.equal(late.length, 1);
+        assert.match(late[0].failed, /hangs\.test\.js$/);
+    } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 
 test('the search for test files finds this one, and only a real part is taken', () => {

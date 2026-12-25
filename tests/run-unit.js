@@ -57,17 +57,20 @@ function readPart(args) {
     return { index, total };
 }
 
+// the arguments for Node; out: the file for the reporter
+const nodeArgs = (part, out, cores = os.availableParallelism()) => ['--require', './tests/unit/consoleToStderr.js', '--test',
+    `--test-timeout=${FILE_LIMIT_MS}`,
+    // a runner of CI has nothing else to do, so it takes one file for each core. A PC in use keeps one core free (Node's own choice)
+    ...(part.total > 1 ? [`--test-shard=${part.index}/${part.total}`, `--test-concurrency=${cores}`] : []),
+    `--test-reporter=${process.stdout.isTTY ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout',
+    '--test-reporter=./tests/run-unit.js', `--test-reporter-destination=${out}`, 'tests/unit/**/*.test.js'];
+
 function main() {
     const part = readPart(process.argv.slice(2)), found = findTests();
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-unit-')), out = path.join(folder, 'report.jsonl');
     let run, lines = [], broken = null;
     try {
-        run = spawnSync(process.execPath, ['--require', './tests/unit/consoleToStderr.js', '--test',
-            `--test-timeout=${FILE_LIMIT_MS}`,
-            // a runner of CI has nothing else to do, so it takes one file for each core. A PC in use keeps one core free (Node's own choice)
-            ...(part.total > 1 ? [`--test-shard=${part.index}/${part.total}`, `--test-concurrency=${os.availableParallelism()}`] : []),
-            `--test-reporter=${process.stdout.isTTY ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout',
-            '--test-reporter=./tests/run-unit.js', `--test-reporter-destination=${out}`, 'tests/unit/**/*.test.js'], { cwd: ROOT, stdio: 'inherit' });
+        run = spawnSync(process.execPath, nodeArgs(part, out), { cwd: ROOT, stdio: 'inherit' });
         try { lines = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch (e) { broken = e.message; }
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 
@@ -83,6 +86,6 @@ function main() {
 }
 
 module.exports = reporter;
-Object.assign(module.exports, { check, digest, findTests, readPart });
+Object.assign(module.exports, { check, digest, findTests, nodeArgs, readPart });
 if (require.main === module) main();
 // <Jun Kai end>
