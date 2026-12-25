@@ -99,6 +99,24 @@ function formatDateToSGTString(sgtDate) {
            String(sgtDate.getUTCMonth() + 1).padStart(2, '0') + '-' +
            String(sgtDate.getUTCDate()).padStart(2, '0');
 }
+
+// <Jun Kai start>
+// Today in Singapore as YYYY-MM-DD, for the names of files. In UTC it is still the day before until 8 am
+function todaySGT() {
+    return formatDateToSGTString(new Date(Date.now() + SGT_OFFSET_MS));
+}
+
+// The same day and time some months ago in Singapore, as a shifted-SGT Date. A shorter month gives its last day:
+// 3 months before 31 December is 30 September, where setMonth alone would go on to 1 October
+function monthsAgoSGT(months) {
+    const date = new Date(Date.now() + SGT_OFFSET_MS), day = date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() - months);
+    const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    date.setUTCDate(Math.min(day, lastDay));
+    return date;
+}
+// <Jun Kai end>
 // ────────────────────────────────────────────────────────────────────────────
 
 // Filter feedback data based on all active filters

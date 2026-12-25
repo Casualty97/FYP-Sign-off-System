@@ -62,6 +62,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
+const { toSgtDay, toSgtDateTime } = require('./visitorSchedule'); // <Jun Kai/> the day and the time in Singapore
 const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { createZipArchive } = require('../../core/zip');
 
@@ -445,9 +446,8 @@ async function buildSchoolImpactReport() {
 
     const topicCounts = new Map();
     const classCounts = new Map();
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
+    const monthOf = (date) => toSgtDay(date).slice(0, 7); // <Jun Kai/> in Singapore, whatever zone this PC is on
+    const thisMonth = monthOf(new Date()); // <Jun Kai/>
 
     rows.forEach((row) => {
         const metadata = parseMetadata(row.metadata);
@@ -486,7 +486,7 @@ async function buildSchoolImpactReport() {
         if (status === 'rejected') report.stats.rejectedPledges++;
         if (status === 'approved') report.stats.approvedPledges++;
 
-        if (createdAt && createdAt.getFullYear() === currentYear && createdAt.getMonth() === currentMonth) {
+        if (createdAt && !Number.isNaN(createdAt.getTime()) && monthOf(createdAt) === thisMonth) { // <Jun Kai/>
             report.stats.pledgesThisMonth++;
         }
 
@@ -521,7 +521,7 @@ async function buildSchoolImpactReport() {
 function generateSchoolImpactCSV(report) {
     const rows = [
         ['School Impact Report'],
-        ['Generated At', report.generatedAt],
+        ['Generated At', `${toSgtDateTime(new Date(report.generatedAt))} (Singapore time)`], // <Jun Kai/> the same day as in the name of the file
         [],
         ['Summary Metric', 'Value'],
         ['Feedback Submissions', report.stats.feedbackCount],
@@ -910,7 +910,7 @@ async function exportPhotos(res, archiveFilter, exportName, username) {
             
             // Create readme content
             const readme = `Data Export: ${exportName}
-Exported at: ${new Date().toISOString()}
+Exported at: ${toSgtDateTime(new Date())} (Singapore time)
 Exported by: ${username} (role: system_admin)
 
 Source directories:
@@ -991,10 +991,12 @@ function convertToCSV(data) {
     return [headers.join(','), ...rows].join('\n');
 }
 
-// Get timestamp for filenames
+// <Jun Kai start>
+// The day for the names of the files. In UTC it is still the day before until 8 am, on 1 January even the year before
 function getTimestamp() {
-    return new Date().toISOString().replace(/[:.]/g, '-').split('T')[0];
+    return toSgtDay(new Date());
 }
+// <Jun Kai end>
 
 // ==================== 12. MODULE EXPORTS ====================
 
