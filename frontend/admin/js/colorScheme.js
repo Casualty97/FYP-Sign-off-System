@@ -161,6 +161,22 @@ function adminLightOnlyRule(rules) {
     return `${ADMIN_SCHEME_PREFIX} :is(${ADMIN_LIGHT_ONLY_LIST}) { color-scheme: light; ${vars.map((v) => v + '; ').join('')}color: var(--theme-text-color); }`;
 }
 
+// The colour in a border or an outline written with var(): "1px solid var(--line)" gives "var(--line)". A twin takes only
+// that, because with the width and the style it would win over a later rule that removes the line or draws it dashed.
+// null when the colour cannot be told apart ("border: var(--card-border)"): that is copied whole
+function adminLineColor(value) {
+    const words = [];
+    let depth = 0;
+    let word = '';
+    for (const ch of value.trim() + ' ') {
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        if (/\s/.test(ch) && depth === 0) { if (word) words.push(word); word = ''; } else word += ch;
+    }
+    const color = words.filter((w) => !/^(?:thin|medium|thick|none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset|auto|[\d.]+[a-z]*|(?:calc|min|max|clamp)\(.*)$/i.test(w));
+    return color.length === 1 && words.length > 1 ? color[0] : null;
+}
+
 // The dark twin of one style rule: every colour declaration, changed or not, and the background's repeat, position
 // and size, so the cascade between rules stays the same as in light mode (a later, more specific rule still wins).
 // '' when the rule sets none of them.
@@ -183,8 +199,9 @@ function adminDarkRule(rule) {
     for (const [shorthand, kind] of ADMIN_VAR_SHORTHANDS) {
         const value = rule.style.getPropertyValue(shorthand);
         if (!value || !value.includes('var(')) continue;
-        const dark = value.replace(ADMIN_COLOR_TOKEN, (token) => adminDarkColor(token, kind));
-        parts.push(`${shorthand}: ${dark}${rule.style.getPropertyPriority(shorthand) ? ' !important' : ''}`);
+        const line = kind === 'border' && !shorthand.endsWith('-color') ? adminLineColor(value) : null;
+        const dark = (line || value).replace(ADMIN_COLOR_TOKEN, (token) => adminDarkColor(token, kind));
+        parts.push(`${shorthand}${line ? '-color' : ''}: ${dark}${rule.style.getPropertyPriority(shorthand) ? ' !important' : ''}`);
     }
     // the background's repeat, position and size come after the shorthand, as in the rule: a twin's "background:"
     // resets them, so every rule that sets them gets a twin too (the arrow of every list was tiled across the field)
