@@ -124,7 +124,6 @@ function Confirm-PutBack([string]$Root, $Note, [bool]$Closed) {
     }
     $copy = Join-Path $folder 'before-put-back.sql'
     try {
-        if (Test-Path -LiteralPath $copy) { Remove-File $copy }
         Backup-KioskDatabase $Root $login "$copy.part"
         Save-ToDisk "$copy.part"
         Move-File "$copy.part" $copy

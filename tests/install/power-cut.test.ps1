@@ -368,6 +368,12 @@ try {
     Test-That 'a photo that another program holds open stops the way back: the kiosk stays closed, no uninstall, and the next run finishes it' ($fine -and -not $fault -and (Get-Build) -eq 7) "$end, at sign in: $boot, uninstall $code, then build $(Get-Build) $fault"
     Test-That '   the repair is in the update history, and the nightly update may try that build again' ($noted -eq 'put-back 7 to 8, tried False, restored True') $noted
 
+    New-Root; $migration = 'none'; $stops = 0
+    $open = [IO.File]::Open("$root\app\uploads\photo.jpg", 'Open', 'Read', 'None')
+    & { function Stop-KioskServers { $script:stops++; if ($stops -eq 4) { $open.Dispose() }; return 0 }; $script:end = Invoke-Update }
+    Test-That 'a start in the middle of the update holds the folder: the servers are stopped again before every try to rename it' ($end -eq 'done' -and (Get-Build) -eq 8) "$end, stopped $stops times"
+    $open.Dispose()
+
     New-Root; $migration = 'none'; $TestFail = 'after-start'
     & { function Remove-File($Path) { if ($Path -like '*update-unfinished*') { throw 'held' }; & $real['Remove-File'] $Path }; $script:end = Invoke-Update }
     $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
