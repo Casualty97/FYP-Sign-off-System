@@ -78,14 +78,17 @@ test('the database stops answering in the middle: one count that could not be re
     }
 });
 
-test('any other error of one read is handled as before', async () => {
+test('any other error of one read is an error for the Dashboard too, with one line in the log', async () => {
+    for (const [url, count] of [['/dashboard', 3], ['/feedback-stats', 6]]) for (const code of ['ER_LOCK_WAIT_TIMEOUT', 'ER_NO_SUCH_TABLE']) {
+        for (let bad = 1; bad <= count + 1; bad++) { // the last round: every read fails
+            answer = (sql, number) => (number === bad || bad > count ? failed(code) : row(sql));
+            console.error.mock.resetCalls();
+            const { status, body } = await ask(url);
+            assert.deepEqual([status, body.success, 'stats' in body, console.error.mock.callCount()], [500, false, false, 1], `${url}, ${code} at read ${bad}`);
+        }
+    }
     answer = (sql, number) => (number === 1 ? failed('ER_NO_SUCH_TABLE') : row(sql));
-    const today = await ask('/dashboard');
-    assert.deepEqual([today.status, today.body.stats.feedbackToday, today.body.stats.feedbackThisWeek], [200, 0, 7]);
-    const stats = await ask('/feedback-stats');
-    assert.equal(stats.status, 200);
-    assert.equal(Object.values(stats.body.stats).filter((n) => n === 0).length, 1);
-    const open = await ask('/status');
+    const open = await ask('/status'); // the tables of the incidents are not made yet: none can be open
     assert.deepEqual([open.status, open.body.status.counts.open], [200, 0]);
 });
 // <Jun Kai end>

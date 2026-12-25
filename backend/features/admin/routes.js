@@ -1116,10 +1116,9 @@ router.post('/keep-alive', auth.requireAuth, (req, res) => {
 // ==================== 5. DASHBOARD ROUTES ====================
 
 // <Jun Kai start>
-// A count that could not be read because the database does not answer is an error, not a 0: the Dashboard then keeps the
-// numbers it has, or says that they could not be loaded
-const notRead = (err) => require('../../core/dbErrors').NOT_ANSWERING.includes(err.code);
-const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The database does not answer, so the feedback numbers could not be read' });
+// A count that could not be read is an error, not a 0, whatever the reason was: the Dashboard then keeps the numbers it
+// has and says from when they are, or says that they could not be loaded
+const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The feedback numbers could not be read from the database' });
 // <Jun Kai end>
 
 // Dashboard data endpoint - FEEDBACK ONLY (matches Feedback Data page filters)
@@ -1166,22 +1165,19 @@ router.get('/dashboard', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-
     db.get(feedbackTodayQuery, [], (err, feedbackToday) => {
         if (err) {
             console.error('❌ Error fetching today\'s feedback:', err);
-            if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
-            feedbackToday = { count: 0 };
+            return sayNotRead(res); // <Jun Kai/>
         }
         
         db.get(feedbackThisWeekQuery, [], (err, feedbackThisWeek) => {
             if (err) {
                 console.error('❌ Error fetching this week\'s feedback:', err);
-                if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
-                feedbackThisWeek = { count: 0 };
+                return sayNotRead(res); // <Jun Kai/>
             }
             
             db.get(feedbackThisMonthQuery, [], (err, feedbackThisMonth) => {
                 if (err) {
                     console.error('❌ Error fetching this month\'s feedback:', err);
-                    if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
-                    feedbackThisMonth = { count: 0 };
+                    return sayNotRead(res); // <Jun Kai/>
                 }
                 
                 // Compile stats - FEEDBACK ONLY
@@ -1338,9 +1334,8 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
     queryKeys.forEach(key => {
         db.get(queries[key], [], (err, result) => {
             if (err) {
-                console.error(`❌ Error fetching ${key}:`, err);
-                if (notRead(err)) unread = true; // <Jun Kai/>
-                results[key] = 0;
+                if (!unread) console.error(`❌ Error fetching ${key}:`, err); // <Jun Kai/> one line for one failed answer
+                unread = true; // <Jun Kai/>
             } else {
                 results[key] = result.count || 0;
             }
@@ -1588,102 +1583,7 @@ router.get('/test-db', auth.requireAuth, auth.requireAdmin, (req, res) => { // <
 router.get('/feedback/:id/thumb/:kind', auth.requireAuth, require('./photoThumb').handler);
 // <Jun Kai end>
 
-router.get('/feedback', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    console.debug('🔍 Fetching ALL feedback data (pagination handled by frontend)...');
-    
-    // Get ALL feedback data (no LIMIT/OFFSET - frontend handles pagination like archive page)
-    // DATE_FORMAT returns SGT datetime as string for consistent display
-    const query = `
-        SELECT 
-            f.id,
-            u.name,
-            u.email_encrypted,
-            u.visit_count as visits,
-            f.comment as pledge,
-            f.data_retention,
-            f.photo_path,
-            f.processed_photo_path,
-            DATE_FORMAT(CONVERT_TZ(f.created_at, '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s') as date,
-            f.admin_notes
-        FROM feedback f
-        JOIN users u ON f.user_id = u.id
-        WHERE f.is_active = 1 AND f.archive_status = 'not_archived'
-        ORDER BY f.created_at DESC
-    `;
-    
-    db.all(query, [], (err, feedbackRows) => {
-        if (err) {
-            console.error('❌ Error fetching feedback data:', err);
-            return res.status(500).json({ 
-                success: false,
-                error: 'Database error: ' + err.message 
-            });
-        }
-        
-        // Now get question answers for each feedback
-        const feedbackWithAnswers = [];
-        let processed = 0;
-        
-        if (feedbackRows.length === 0) {
-            console.debug('✅ No feedback data found');
-            return res.json({
-                success: true,
-                feedback: []
-            });
-        }
-        
-        feedbackRows.forEach(feedback => {
-            // Get question answers for this feedback
-            const answersQuery = `
-                SELECT 
-                    q.question_text,
-                    q.question_type,
-                    fa.answer_value,
-                    qo.option_label
-                FROM feedback_answers fa
-                JOIN questions q ON fa.question_id = q.id
-                LEFT JOIN question_options qo ON (
-                    q.question_type = 'choice' 
-                    AND fa.answer_value = qo.id
-                )
-                WHERE fa.feedback_id = ?
-                ORDER BY q.display_order ASC
-            `;
-            
-            db.all(answersQuery, [feedback.id], (err, answers) => {
-                if (err) {
-                    console.error('❌ Error fetching answers for feedback:', feedback.id, err);
-                    // Continue without answers
-                    feedbackWithAnswers.push({
-                        ...feedback,
-                        question_answers: []
-                    });
-                } else {
-                    feedbackWithAnswers.push({
-                        ...feedback,
-                        question_answers: answers
-                    });
-                }
-                
-                processed++;
-                
-                if (processed === feedbackRows.length) {
-                    console.debug(`✅ Found ${feedbackWithAnswers.length} feedback entries with answers`);
-                    // <Jun Kai start> back into the order of the first query (newest first): the rows were added as each
-                    // row's answers query finished, so the list reached the page in a different order on every load
-                    const place = new Map(feedbackRows.map((row, index) => [row.id, index]));
-                    feedbackWithAnswers.sort((a, b) => place.get(a.id) - place.get(b.id));
-                    // <Jun Kai end>
-                    
-                    res.json({
-                        success: true,
-                        feedback: feedbackWithAnswers
-                    });
-                }
-            });
-        });
-    });
-});
+router.get('/feedback', auth.requireAuth, require('./feedbackList').list(false)); // <Jun Kai/> signed-in admins only
 
 router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
     console.debug('Fetching flagged feedback using keyword analysis...');
@@ -2617,84 +2517,7 @@ router.get('/feedback-sentiment-analysis', auth.requireAuth, auth.requireAdmin, 
 // ==================== 8. ARCHIVE MANAGEMENT ROUTES ====================
 
 // Get archived feedback (older than 3 months)
-router.get('/archive', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
-    console.debug('📂 Fetching archived feedback data...');
-    
-    // DATE_FORMAT returns SGT datetime as string for consistent display
-    const query = `
-        SELECT 
-            f.id,
-            u.name,
-            u.email_encrypted,
-            u.visit_count as visits,
-            f.comment as pledge,
-            f.data_retention,
-            f.photo_path,
-            f.processed_photo_path,
-            DATE_FORMAT(CONVERT_TZ(f.created_at, '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s') as date
-        FROM feedback f
-        JOIN users u ON f.user_id = u.id
-        WHERE f.is_active = 1 AND f.archive_status = 'archived'
-        ORDER BY f.created_at DESC
-    `;
-    
-    db.all(query, [], (err, rows) => {
-        if (err) {
-            console.error('❌ Error fetching archived feedback:', err);
-            return res.status(500).json({ 
-                success: false,
-                error: 'Database error: ' + err.message 
-            });
-        }
-        
-        if (rows.length === 0) {
-            console.debug('📂 No archived feedback found');
-            return res.json({
-                success: true,
-                feedback: []
-            });
-        }
-        
-        // Fetch question answers for each archived feedback (same as /feedback route)
-        const archiveWithAnswers = [];
-        let processed = 0;
-        
-        rows.forEach(feedback => {
-            const answersQuery = `
-                SELECT 
-                    q.question_text,
-                    q.question_type,
-                    fa.answer_value,
-                    qo.option_label
-                FROM feedback_answers fa
-                JOIN questions q ON fa.question_id = q.id
-                LEFT JOIN question_options qo ON (
-                    q.question_type = 'choice' 
-                    AND fa.answer_value = qo.id
-                )
-                WHERE fa.feedback_id = ?
-                ORDER BY q.display_order ASC
-            `;
-            
-            db.all(answersQuery, [feedback.id], (err, answers) => {
-                archiveWithAnswers.push({
-                    ...feedback,
-                    question_answers: err ? [] : answers
-                });
-                
-                processed++;
-                
-                if (processed === rows.length) {
-                    console.debug(`📂 Found ${archiveWithAnswers.length} archived feedback entries with answers`);
-                    res.json({
-                        success: true,
-                        feedback: archiveWithAnswers
-                    });
-                }
-            });
-        });
-    });
-});
+router.get('/archive', auth.requireAuth, auth.requireAdmin, require('./feedbackList').list(true)); // <Jun Kai/> system admins only
 
 // Manually trigger archive status update using configurable archive timing (Done by Caeden)
 // <Jun Kai start>

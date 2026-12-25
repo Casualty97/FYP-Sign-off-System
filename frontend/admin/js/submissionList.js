@@ -4,11 +4,12 @@
 // page and the Archived Feedback page show the same kind of record, so both use this one file:
 //   const feedbackView = makeSubmissionList({ ... });   (feedback.js)
 //   const archiveView = makeSubmissionList({ ... });    (archive.js)
-// Loading, filtering, sorting and the email buttons stay in each page's own script; this file only draws the rows, the
+// Filtering, sorting and the email buttons stay in each page's own script; this file loads the list, draws the rows, the
 // pager and the panel, and keeps the panel in step with the list. A page tells it where its data lives through `cfg`:
 //   key        'feedback' | 'archive': the ids are `${key}-table-body`, `${key}-panel`, `${key}-page-info`,
 //              `prev-${key}-btn`, `next-${key}-btn`, `${key}-status`, `${key}-clear-filters`, `${key}-date-button`,
 //              `${key}-date-label`, `${key}-date-pop`, `${key}-filter-date-from|to|email|visits|retention`, `${key}-search-input`
+//   url        the address that gives every record of the page; view.load() asks it
 //   name       the name of the global variable that holds the view (used by the buttons this file writes)
 //   pageId     the id of the page's <div class="page">
 //   all/setAll, list/setList, page/setPage, perPage     the page's own state (all records, filtered records, page number)
@@ -94,6 +95,33 @@ function makeSubmissionList(cfg) {
         cfg.refilter();
     };
 
+    // Loads the whole list again. Before the first answer, and after a load that failed, the table says exactly that,
+    // whatever is typed in the search or picked in a filter: an empty table would read as "there is none", and the rows
+    // of an older load as the list of now.
+    let loads = 0; // only the newest load counts: an older answer that comes late changes nothing
+    let unread = 'loading'; // 'loading', the reason after a failed load, or '' when the list is there
+    view.load = async () => {
+        const mine = ++loads;
+        const again = cfg.all().length > 0;
+        if (again) view.say('Loading the list again. The rows shown are from the last load.', true);
+        else { unread = 'loading'; view.render(); }
+        let rows = [], why = '';
+        try {
+            const response = await fetch(cfg.url, { headers: { 'x-username': sessionStorage.getItem('loggedUser') } });
+            const data = await response.json().catch(() => ({}));
+            if (response.ok && data.success && Array.isArray(data.feedback)) rows = data.feedback;
+            else why = String(data.error || `the server answered with status ${response.status}`);
+        } catch {
+            why = 'the server does not answer';
+        }
+        if (mine !== loads) return;
+        unread = why;
+        if (again) view.say('');
+        cfg.setAll(rows);
+        cfg.resetDecrypted();
+        cfg.refilter(); // draws page 1
+    };
+
     view.pager = (totalItems, totalPages) => {
         const prevBtn = el(`prev-${cfg.key}-btn`);
         const nextBtn = el(`next-${cfg.key}-btn`);
@@ -104,7 +132,7 @@ function makeSubmissionList(cfg) {
             const first = (cfg.page() - 1) * cfg.perPage + 1;
             const last = Math.min(totalItems, cfg.page() * cfg.perPage);
             const filtered = totalItems !== cfg.all().length ? ` (${cfg.all().length} in total)` : '';
-            pageInfo.textContent = totalItems > 0 ? `Showing ${first} to ${last} of ${totalItems}${filtered}` : 'Nothing to show';
+            pageInfo.textContent = totalItems > 0 ? `Showing ${first} to ${last} of ${totalItems}${filtered}` : unread === 'loading' ? 'Loading' : unread ? 'Not loaded' : 'Nothing to show';
         }
     };
 
@@ -126,8 +154,11 @@ function makeSubmissionList(cfg) {
         cfg.setEncryptedIds(pageData.filter(submissionHasEmail).map((item) => item.id));
 
         if (list.length === 0) {
-            const none = cfg.all().length === 0;
-            body.innerHTML = `<tr><td colspan="${cfg.columns}" class="ui-empty">${none ? cfg.emptyText : `${cfg.filteredText} <button type="button" class="ui-link" onclick="${cfg.clearFilters}">Clear filters</button>`}</td></tr>`;
+            const words = unread === 'loading' ? 'Loading the list'
+                : unread ? `<span class="audit-error" role="alert">The list could not be loaded: ${escapeHtmlSafe(unread.replace(/[.]$/, ''))}.</span> <button type="button" class="ui-link" onclick="${cfg.name}.load()">Try again</button>`
+                    : cfg.all().length === 0 ? cfg.emptyText
+                        : `${cfg.filteredText} <button type="button" class="ui-link" onclick="${cfg.clearFilters}">Clear filters</button>`;
+            body.innerHTML = `<tr><td colspan="${cfg.columns}" class="ui-empty">${words}</td></tr>`;
             view.pager(0, 0);
             cfg.updateButtons();
             view.sync();
