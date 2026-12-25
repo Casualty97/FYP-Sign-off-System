@@ -114,6 +114,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
     const app = express();
     app.use(express.json({ limit: '50mb' }));
     app.use((req, res, next) => { req.session = req.socket.testSession; next(); });
+    app.use('/api/feedback', (req, res, next) => (kiosk.recorder ? kiosk.recorder(req, res, next) : next())); // a test may put the recorder of the live twin here
     app.use('/api/feedback', require('../../../backend/core/requestAddress').watch); // as in both servers
     app.use('/api/feedback', kiosk.feedback);
     app.use('/api/pledgeboard', kiosk.pledgeboard);
