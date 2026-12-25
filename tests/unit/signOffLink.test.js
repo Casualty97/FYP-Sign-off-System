@@ -250,6 +250,13 @@ test('an old sign off is told with the walls of its own reading, and never with 
     }
 });
 
+test('a wall that loads a leaf long after the save is told with the day, not with thousands of minutes', async () => {
+    const p = browser('#signoff=7341');
+    await p.start();
+    await p.asks[0].ok({ trace: row({ wall2d_ms: 2 * DAY, wall3d_ms: 3600000 }), walls: {} });
+    assert.match(p.sheet(), /The 2D wall loaded it on 2026-12-25 02:00\. 3D wall The 3D wall loaded it 60 min 0 s after the save\./);
+});
+
 test('a journey that newer ones push out of the list is read by itself while it can still change', async () => {
     const p = browser('#maintenance'), young = row({ id: 1, received_at: iso(NOW - 20000), committed_at: iso(NOW - 19000), email_state: 'queued', email_ms: null });
     const list = (at, ...traces) => p.run(`rfTake(${JSON.stringify({ at: iso(at), traces, walls: {}, display: '3d' })}); rfPaint(); rfFollow()`);

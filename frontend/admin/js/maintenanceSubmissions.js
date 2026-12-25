@@ -516,6 +516,8 @@ function rfEmail(t, since) {
 function rfWall(t, kind, since) {
     const name = kind === '2d' ? '2D wall' : '3D wall';
     const ms = rfMs(t['wall' + kind + '_ms']);
+    // a wall that was off, or showed the other tree, loads the leaf when it comes on again: that can be weeks later
+    if (ms > 3600000) return ['', name, 'The ' + name + ' loaded it on ' + miStamp(new Date(miMs(t.committed_at) + ms).toISOString()) + '.'];
     if (ms !== null) return ['', name, 'The ' + name + ' loaded it ' + rfDur(ms) + ' after the save.', rfUsual(rf.openId, t, 'wall' + kind, ms)];
     const now = rf.look || rf, screen = now.walls[kind];
     const other = now.display && now.display !== kind ? ' The walls are set to show the ' + now.display.toUpperCase() + ' tree.' : '';
