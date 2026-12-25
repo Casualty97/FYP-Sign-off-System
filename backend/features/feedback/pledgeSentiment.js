@@ -37,6 +37,12 @@ function countKeywordHits(text, keywords) {
     return keywords.reduce((score, word) => score + (text.includes(word) ? 1 : 0), 0);
 }
 
+// <Jun Kai start> a complaint counts only where a word begins: "whenever" is not "never", "phosphate" is not "hate".
+// The end stays open, so "hated", "problems" and "wasteful" still count.
+const NEGATIVE_PATTERNS = NEGATIVE_KEYWORDS.map((word) => new RegExp(`(?<![a-z])${word}`));
+const countNegativeWords = (text) => NEGATIVE_PATTERNS.filter((pattern) => pattern.test(text)).length;
+// <Jun Kai end>
+
 function getModerationStatus(sentiment) {
     return sentiment === 'negative' || sentiment === 'needs_review' ? 'pending' : 'approved';
 }
@@ -47,7 +53,7 @@ function detectPledgeSentimentRule(pledgeText) {
         return { sentiment: 'neutral', confidence: 1, source: 'rules' };
     }
 
-    const negativeScore = countKeywordHits(text, NEGATIVE_KEYWORDS);
+    const negativeScore = countNegativeWords(text); // <Jun Kai/>
     const positiveScore = countKeywordHits(text, POSITIVE_KEYWORDS);
 
     if (negativeScore > positiveScore) {
