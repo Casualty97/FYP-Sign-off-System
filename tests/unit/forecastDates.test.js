@@ -127,7 +127,8 @@ test('the limits: stale from 26 hours, no longer usable from 3 days, and no read
     assert.deepEqual([age(26 * HOUR - 1), age(26 * HOUR), age(3 * DAY - 1), age(3 * DAY)], [[false, true], [true, true], [true, true], [true, false]]);
     assert.deepEqual(forecast.ageOf(null, LAST), { stale: true, usable: false, due: false, passed: false });
     const full = { measuredAt: new Date(LAST).toISOString(), fullAt: new Date(LAST).toISOString() };
-    assert.equal(forecast.ageOf(full, LAST + HOUR).passed, false, 'a disk that is full by fresh readings is full, not over');
+    const fresh = forecast.ageOf(full, LAST + HOUR);
+    assert.deepEqual([fresh.due, fresh.passed], [false, false], 'a disk that is full by fresh readings is full, not over');
     assert.equal(forecast.dateAfter(null, 3), null);
     assert.ok(Number.isFinite(Date.parse(forecast.dateAfter(new Date(LAST).toISOString(), 1e12))), 'a growth of almost zero still gives a date');
     assert.equal(windowFor({ state: 'filling', days: 2, daysLow: 1 }, LAST).checks.disk, 'unknown', 'days without dates are not counted from now');
