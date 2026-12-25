@@ -83,13 +83,15 @@ function sidePool(name, connectionLimit = 2, more = {}) {
 const pools = () => [['main', pool], ...sidePools.entries()];
 // fn(name, pool) runs for each pool made from now on, right after it is made, so the readings miss none of its waits
 const onNewPool = (fn) => { newPoolListeners.push(fn); };
+// one more connection, outside every pool, for a question about the database itself. The caller limits its time
+const connect = () => mysql.createConnection({ ...POOL_OPTIONS, connectTimeout: 0 });
 // The guard that keeps a server from waiting for ever on a MySQL that hangs (readGuard.js), made at its first use. It
 // only acts on what is marked for it: the GET requests that pass the middleware guardReads() hands back, which only
 // the admin server uses, and the rounds of the monitoring, which run inside round(). late() gives the error of a
 // round's statement that is still out, or null. answers() asks whether the database answers a question now.
 let readGuard = null;
 const guardReads = (options) => readGuard || (readGuard = require('./readGuard').createReadGuard({
-    pool, connect: () => mysql.createConnection({ ...POOL_OPTIONS, connectTimeout: 0 }), ...options
+    pool, connect, ...options
 }));
 const round = (fn) => guardReads().round(fn);
 const late = () => guardReads().late();
@@ -200,6 +202,7 @@ function run(sql, params, callback) {
 // START TRANSACTION / COMMIT went to random connections, so nothing was atomic).
 // tx.run/get/all behave like db.run/get/all; finish(err, result) commits, or rolls back when err is set.
 const traceContext = require('./traceContext'); // <Jun Kai/> a feedback submission's trace (backend/features/trace/submissionTrace.js)
+const commitCheck = require('./commitCheck'); // <Jun Kai/> what became of a sign off whose COMMIT got no answer
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
     pool.getConnection((connErr, connection) => {
@@ -214,17 +217,18 @@ function withTransaction(work, done) {
                 connection.rollback(() => { connection.release(); done(err); });
                 return;
             }
+            const sentAt = performance.now();
             // <Jun Kai end>
             connection.commit((commitErr) => {
                 // <Jun Kai start>
                 if (commitErr) {
                     // An error that MySQL sent (it has an sqlState) says that nothing was saved. When the connection broke
-                    // before an answer came, the work may be saved or not, and nobody here can tell
-                    if (commitErr.fatal || !commitErr.sqlState) {
-                        commitErr.commitUnknown = true;
-                        traceContext.note(trace, 'commit_unknown');
-                    }
-                    return connection.rollback(() => { connection.release(); done(commitErr); });
+                    // before an answer came, the work may be saved or not
+                    const noAnswer = commitErr.fatal || !commitErr.sqlState;
+                    return connection.rollback(() => {
+                        connection.release();
+                        if (noAnswer) findOut(commitErr, result, sentAt); else done(commitErr);
+                    });
                 }
                 // <Jun Kai end>
                 connection.release();
@@ -232,6 +236,26 @@ function withTransaction(work, done) {
                 done(null, result);
             });
         };
+        // <Jun Kai start>
+        // Only a sign off can be looked for, because only it hands back a feedbackId. Found: it goes on as after any other
+        // commit, or ends as not saved. Otherwise the error says commitUnknown, and its later is the promise of an end
+        // that is still looked for ('saved', 'not-saved' or null). It is not printed with the error
+        const findOut = async (commitErr, result, sentAt) => {
+            const feedbackId = result?.feedbackId;
+            const answer = feedbackId ? await commitCheck.find(connect, feedbackId, sentAt) : null;
+            if (answer === 'saved') {
+                traceContext.note(trace, 'committed', result);
+                return done(null, result);
+            }
+            if (answer === null) {
+                commitErr.commitUnknown = true;
+                const later = feedbackId ? commitCheck.findLater(connect, feedbackId, sentAt) : null;
+                Object.defineProperty(commitErr, 'later', { value: later && { feedbackId, end: later } });
+                traceContext.note(trace, 'commit_unknown', later && { feedbackId, end: later, waitedMs: performance.now() - sentAt });
+            }
+            done(commitErr);
+        };
+        // <Jun Kai end>
         const tx = {
             run: (sql, params, callback) => connection.query(sql, params, function(error, results) {
                 if (error) return callback.call({ lastID: null, changes: 0 }, error);

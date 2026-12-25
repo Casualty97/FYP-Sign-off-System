@@ -22,6 +22,7 @@ test.after(() => clearInterval(pump));
 const answer = (callback) => later.push(() => traceContext.runWith(decoy, callback));
 let nextFeedbackId = 41;
 const asked = [];
+let found = []; // the rows of a side pool's question
 const connection = () => ({
     query(sql, params, callback) { answer(() => callback(null, { insertId: nextFeedbackId++, affectedRows: 1 })); },
     beginTransaction(callback) { answer(() => callback(null)); },
@@ -37,7 +38,7 @@ function standInPool() {
         on() {},
         // the main pool ignores the connection check that db.js makes as it loads
         getConnection(callback) { if (main && !loaded) return; answer(() => callback(null, connection())); },
-        promise: () => ({ query: async (sql, params) => { asked.push({ sql: sql.replace(/\s+/g, ' ').trim(), params }); return [[]]; } })
+        promise: () => ({ query: async (sql, params) => { asked.push({ sql: sql.replace(/\s+/g, ' ').trim(), params }); return [found]; } })
     };
 }
 const load = Module._load;
@@ -468,6 +469,28 @@ test('each statement gets one value per question mark, and a wall time is checke
     assert.deepEqual(asked[5].params, ['3d', 1]);
     assert.deepEqual(asked[6].params, ['2d', 0]);
     assert.match(asked[7].sql, /INTERVAL 30 DAY/);
+});
+
+test('a second write of a row without an id first looks whether the first one went through after all', async () => {
+    const at = new Date('2026-12-08T09:00:00.000Z');
+    const row = { feedbackId: null, server: 'main', source: null, receivedAt: at, lineMs: 1, gateMs: 2, saveMs: 3, replyMs: 4,
+        committedAt: null, outcome: 'error', waitedBehind: 0, emailState: null, emailMs: null };
+    const { store } = traceStore;
+    const words = () => asked.splice(0).map(({ sql, params }) => {
+        assert.equal((sql.match(/\?/g) || []).length, params.length, sql);
+        return sql.slice(0, 6);
+    });
+    asked.length = 0;
+    await store.addTrace(row);
+    assert.deepEqual(words(), ['INSERT']);
+    await store.addTrace(row, true);
+    assert.deepEqual(asked[0].params, ['main', at, 'error', 1]);
+    assert.deepEqual(words(), ['SELECT', 'INSERT']);
+    await store.addTrace({ ...row, feedbackId: 9, outcome: 'saved' }, true);
+    assert.deepEqual(words(), ['INSERT'], 'a row with an id only replaces itself');
+    found = [{ 1: 1 }];
+    try { await store.addTrace(row, true); } finally { found = []; }
+    assert.deepEqual(words(), ['SELECT']);
 });
 
 test('a late save writes its row with the id first, then removes the old row that had no id', async () => {

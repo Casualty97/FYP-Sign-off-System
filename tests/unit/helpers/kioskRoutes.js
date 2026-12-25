@@ -59,6 +59,12 @@ function standInMysql(kiosk) {
         release() {}
     });
     return {
+        // a connection outside the pool only asks how a commit without an answer ended (core/commitCheck.js):
+        // kiosk.look(id) gives the rows or an error, and without it MySQL is away
+        createConnection: () => ({
+            on() {}, stream: { destroy() {} },
+            query(sql, [id], callback) { kiosk.looks.push(id); reply(callback, kiosk.look ? kiosk.look(id) : new Error('connect ECONNREFUSED')); }
+        }),
         on() {},
         getConnection(callback) { if (kiosk.ready) setImmediate(() => callback(null, connection())); },
         query(sql, params, callback) {
@@ -83,7 +89,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
         if (file.startsWith(BACKEND + path.sep)) delete require.cache[file];
     }
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-routes-'));
-    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
+    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], looks: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
 
     const paths = require('../../../backend/core/paths');
     fs.mkdirSync(path.join(folder, 'data'));
@@ -94,11 +100,12 @@ function create({ settings, answer, users = [], mysql } = {}) {
     const transport = { sendMail: async (mail) => { kiosk.mails.push(mail); return { messageId: 'test', accepted: [mail.to] }; }, verify: async () => true };
     const load = Module._load;
     Module._load = function (request, ...rest) {
-        if (request === 'mysql2') return mysql || { createPool: () => standInMysql(kiosk), format };
+        if (request === 'mysql2') return mysql || { createPool: () => standInMysql(kiosk), createConnection: () => standInMysql(kiosk).createConnection(), format };
         if (request === 'nodemailer') return { createTransport: () => transport };
         return load.call(this, request, ...rest);
     };
     try {
+        Object.assign(require('../../../backend/core/commitCheck').LIMITS, { visitor: { forMs: 40, everyMs: 5 }, later: { forMs: 400, everyMs: 5 } });
         const parameters = require('../../../backend/features/parameters/store');
         const config = parameters.readParametersConfig();
         if (settings) settings(config);

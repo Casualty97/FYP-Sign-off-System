@@ -6,7 +6,10 @@
 //   line_left     the submission left the line of saves and asked the save gate (backend/features/archive/saveGate.js)
 //   gate_passed   the save gate let it through
 //   committed     the save's database transaction committed (backend/core/db.js), with the new feedback id
-//   commit_unknown  the connection broke before the database answered the commit (db.js): saved or not, nobody can tell
+//   commit_unknown  the connection broke before the database answered the commit, and nobody could find out in time
+//                 whether it was saved (db.js). The row waits until the server has found out or stops looking
+//   same_again    the visitor sent a sign off again that commit_unknown is about (feedback/openSignOffs.js). It is the same
+//                 sign off, so it gets no row of its own, and its email goes into the row of the first one
 //   released      the save step ended, saved or not, and the gate was released
 //   replied       the reply went out (the response's finish event, below)
 //   email_start, email_done   the thank you email (backend/features/email/service.js), which ends after the reply
@@ -64,6 +67,10 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         let emailStartedAt = null;
         let email = null;
         let emailDue = null; // 'queued' or 'none', from the answer of the route
+        let ended = null;    // { status, gone } once the answer went out or the visitor left
+        let looking = false; // the end of the commit is still looked for
+        let first = null;    // the trace of the first try, when this is the same sign off again
+        let write = null;    // writes the row (traceStore.js rowFor)
 
         const gap = (from, to) => (steps[from] === undefined || steps[to] === undefined ? null : Math.max(0, Math.round(steps[to] - steps[from])));
 
@@ -86,6 +93,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
 
         // body: what the route answers. Only read here, never changed
         function answered(body) {
+            if (first) return first.answered(body);
             if (!body || body.success !== true || !body.data || typeof body.data.emailQueued !== 'boolean') return;
             emailDue = body.data.emailQueued ? 'queued' : 'none';
             if (!email) addEmail({ state: emailDue, ms: null });
@@ -102,13 +110,50 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 saveMs: gap('gate_passed', 'committed'), committedAt: new Date(steps.committed), outcome: 'saved_late', waitedBehind
             };
             // also when the first write failed: this one holds the whole row
-            written = written.then(() => traceStore.safely(() => store.savedLate(late)));
+            written = write((again) => store.savedLate(late, again));
+        }
+
+        // Nobody could check the commit in time. answer: 'saved', 'not-saved', or null when it stays not known
+        function commitEnded({ feedbackId: id, waitedMs }, answer) {
+            looking = false;
+            if (answer === 'saved') {
+                steps.committed = steps.commit_unknown - waitedMs; // saved when the commit was sent, not when it was found
+                if (written) return savedLate(id);
+                feedbackId = id;
+            }
+            if (answer !== null) delete steps.commit_unknown;
+            if (ended && !written) addRow();
+        }
+
+        function addRow() {
+            const { status, gone } = ended;
+            const outcome = outcomeFor(status, gone, steps.line_left !== undefined, feedbackId === null && steps.commit_unknown !== undefined);
+            if (!outcome) return;
+            write = write || traceStore.rowFor(new Date(steps.received));
+            if (looking) return;
+            row = {
+                feedbackId,
+                server,
+                source,
+                receivedAt: new Date(steps.received),
+                lineMs: gap('received', 'line_left'),
+                gateMs: gap('line_left', 'gate_passed'),
+                saveMs: gap('gate_passed', steps.released === undefined ? 'committed' : 'released'),
+                replyMs: gap('released', 'replied'),
+                committedAt: steps.committed === undefined ? null : new Date(steps.committed),
+                outcome,
+                waitedBehind,
+                emailState: email ? email.state : emailDue,
+                emailMs: email ? email.ms : null
+            };
+            written = write((again) => store.addTrace(row, again));
         }
 
         return {
             answered,
             mark(step, detail) {
-                if (step === 'email_start' || step === 'email_done') return emailStep(step, detail);
+                if (step === 'same_again') { first = detail; return; }
+                if (step === 'email_start' || step === 'email_done') return first ? first.mark(step, detail) : emailStep(step, detail);
                 if (steps[step] !== undefined) return;
                 if (step === 'committed') {
                     const id = detail && detail.feedbackId;
@@ -116,31 +161,19 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                     if (!finished) feedbackId = id;
                 }
                 steps[step] = now();
+                if (step === 'commit_unknown' && detail) {
+                    looking = true;
+                    detail.end.then(guard((answer) => commitEnded(detail, answer)));
+                }
                 if (step === 'committed' && finished) savedLate(detail.feedbackId);
                 if (step === 'line_left') waitedBehind = releases - releasesBefore;
                 if (step === 'released') releases += 1;
             },
             finish(status, gone) {
-                if (finished) return;
+                if (finished || first) return;
                 finished = true;
-                const outcome = outcomeFor(status, gone, steps.line_left !== undefined, feedbackId === null && steps.commit_unknown !== undefined);
-                if (!outcome) return;
-                row = {
-                    feedbackId,
-                    server,
-                    source,
-                    receivedAt: new Date(steps.received),
-                    lineMs: gap('received', 'line_left'),
-                    gateMs: gap('line_left', 'gate_passed'),
-                    saveMs: gap('gate_passed', steps.released === undefined ? 'committed' : 'released'),
-                    replyMs: gap('released', 'replied'),
-                    committedAt: steps.committed === undefined ? null : new Date(steps.committed),
-                    outcome,
-                    waitedBehind,
-                    emailState: email ? email.state : emailDue,
-                    emailMs: email ? email.ms : null
-                };
-                written = traceStore.safely(() => store.addTrace(row));
+                ended = { status, gone };
+                addRow();
             }
         };
     }

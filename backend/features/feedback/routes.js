@@ -89,6 +89,7 @@ const formUiFile = require('../../core/settingsFile').open('form-ui.json'); // t
 const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
 const photoOwner = require('./photoOwner'); // a sign off may only name this visitor's own photos
 const recentSignOff = require('./recentSignOff'); // the visitor passport is only for the device of a recent sign off
+const openSignOffs = require('./openSignOffs'); // the sign offs whose save nobody could check yet, so a second tap is not saved twice
 const boomerangLimits = require('./boomerangLimits'); // what a frame may be, and how many boomerangs are made at a time
 const crypto = require('crypto');
 const photoCode = () => crypto.randomBytes(8).toString('hex'); // so nobody can work out the name of a visitor's photo
@@ -677,6 +678,12 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         // Use the connection address, never an address or VIP flag supplied by the form.
         const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
+            // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
+            // saved after all, this answer and this email belong to it. No visitor number: it was counted already
+            const firstTry = openSignOffs.firstTry(userData, req);
+            savedId = firstTry && firstTry.feedbackId;
+            if (firstTry) return { dailyLimitCheck: { allowed: true }, visitorNumber: null, result: firstTry };
+            // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
             try {
                 const dailyLimitCheck = await checkDailySubmissionLimit(userData.email, validationRules);
@@ -814,6 +821,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     } catch (error) {
         console.error('❌ Error in submit-feedback:', error);
         if (res.headersSent) return; // <Jun Kai/> the visitor has the answer already, and a second one cannot be sent
+        if (error?.commitUnknown) openSignOffs.remember(userData, req, error); // <Jun Kai/> before the next save of the line starts
         const errorResponseTime = Date.now() - startTime;
         console.log(`⚠️ Error response sent in ${errorResponseTime}ms`);
         
