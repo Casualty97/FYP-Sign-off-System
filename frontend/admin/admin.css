@@ -2521,7 +2521,7 @@ html[data-theme="dark"] .dt-vip-star { color: #fbbf24; }
 .ov-pic-mobile { aspect-ratio: 9 / 16; }
 .ov-pic img, .ov-pic video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ov-pic.is-missing img, .ov-pic.is-missing video { display: none; }
-.ov-pic.is-missing::after, .ov-pic:empty::after { content: 'Missing'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--color-muted); }
+.ov-pic.is-missing::after, .ov-pic:empty::after { content: 'Missing'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--color-muted); }
 .ov-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .ov-text { min-width: 0; }
 .ov-name { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 15px; font-weight: 700; color: var(--theme-text-color); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -7523,7 +7523,7 @@ input:checked + .slider:before {
 .inc-dot { width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background-color: #d97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18); }
 .inc-num { margin-right: 6px; font-weight: 500; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
 .inc-tag-fix { font-weight: 600; color: #1d4ed8; }
-.inc-tag-test { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 16px; color: #475569; vertical-align: 1px; }
+.inc-tag-test { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px; font-weight: 600; line-height: 16px; color: #475569; vertical-align: 1px; }
 
 /* the steps of an incident (What to try), in the fault panel on Maintenance & Diagnostics */
 .inc-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; font-size: 13.5px; line-height: 1.6; color: var(--theme-text-color); }
@@ -7555,7 +7555,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .inc-drawer-admin { margin-top: 16px; padding: 10px 12px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: #f8fafc; font-size: 12.5px; color: var(--color-dark-gray); }
 .inc-drawer-section { padding-top: 18px; }
 .inc-drawer-section + .inc-drawer-section { margin-top: 8px; border-top: 1px solid var(--theme-border-color); }
-.inc-drawer-title { margin-bottom: 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-dark-gray); }
+.inc-drawer-title { margin-bottom: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-dark-gray); }
 .inc-toggle-row, .inc-det-head { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; cursor: pointer; }
 .inc-toggle-row { padding: 8px 0; }
 .inc-toggle-row .ui-switch, .inc-det-head .ui-switch { margin-top: 1px; }
@@ -7579,7 +7579,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .inc-mode span { display: flex; align-items: center; justify-content: center; min-height: 34px; padding: 6px 8px; font-size: 12.5px; font-weight: 500; line-height: 1.3; text-align: center; color: var(--theme-card-text); transition: background-color 0.15s ease, color 0.15s ease; }
 .inc-level span { display: grid; justify-items: center; gap: 1px; padding: 6px 4px 7px; text-align: center; transition: background-color 0.15s ease; }
 .inc-level b { font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--theme-card-text); }
-.inc-level small { font-size: 11px; white-space: nowrap; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.inc-level small { font-size: 12px; white-space: nowrap; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .inc-mode:hover span, .inc-level:hover span { background: #f8fafc; }
 .inc-mode input:checked + span, .inc-level input:checked + span { background: #1e40af; color: #ffffff; }
 .inc-mode input:checked + span { font-weight: 600; }
@@ -7631,7 +7631,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .inc-advanced > summary::before { content: ""; flex-shrink: 0; width: 5px; height: 5px; margin: 0 2px 0 1px; border-right: 1.5px solid var(--color-dark-gray); border-bottom: 1.5px solid var(--color-dark-gray); transform: rotate(-45deg); transition: transform 0.15s ease; }
 .inc-advanced[open] > summary::before { transform: rotate(45deg); }
 .inc-advanced > summary:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 3px; }
-.inc-advanced-name { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-dark-gray); }
+.inc-advanced-name { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-dark-gray); }
 .inc-advanced > summary:hover .inc-advanced-name { color: var(--theme-text-color); }
 .inc-advanced-state { margin-left: auto; font-size: 12px; color: var(--color-muted); }
 .inc-advanced-state.is-changed { font-weight: 600; color: var(--theme-text-color); }
@@ -7663,7 +7663,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
     .inc-drawer-grid { grid-template-columns: 1fr; }
     .inc-adv-row { grid-template-columns: 1fr; gap: 6px; }
     .inc-adv-row .ui-select { grid-column: 1; grid-row: auto; }
-    .inc-level b { font-size: 11px; }
+    .inc-level b { font-size: 12px; }
     .inc-drawer-head, .inc-drawer-foot { padding-left: 16px; padding-right: 16px; }
     .inc-drawer-body { padding: 0 16px 20px; }
     .inc-drawer-foot { flex-wrap: wrap; }
@@ -9029,7 +9029,7 @@ html[data-theme="dark"] .theme-row-dots span { box-shadow: inset 0 0 0 1px rgba(
 #theme-settings-page .theme-settings-form { overflow: visible; padding: 4px 20px 12px; }
 #theme-settings-page .theme-group { margin: 0; }
 #theme-settings-page .theme-group + .theme-group { margin-top: 6px; }
-#theme-settings-page .theme-group-title { margin: 14px 0 4px; padding: 0; border: 0; font-size: 11px; color: var(--color-dark-gray); letter-spacing: 0.05em; }
+#theme-settings-page .theme-group-title { margin: 14px 0 4px; padding: 0; border: 0; font-size: 12px; color: var(--color-dark-gray); letter-spacing: 0.05em; }
 #theme-settings-page .theme-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'label input' 'text input'; column-gap: 16px; row-gap: 2px; align-items: center; margin: 0; padding: 12px 0; border: 0; border-radius: 0; border-bottom: 1px solid var(--theme-border-color); background: none; box-shadow: none; }
 #theme-settings-page .theme-group .theme-control:last-child { border-bottom: 0; }
 #theme-settings-page .theme-control-label { grid-area: label; align-self: end; font-size: 14px; font-weight: 600; }
@@ -10627,7 +10627,7 @@ html[data-theme="dark"] .mt-twin {
    opens that feedback's journey */
 .mt-twin .lab.sig { pointer-events: auto; cursor: pointer; z-index: 3; }
 .mt-twin .lab.sig:hover { border-color: color-mix(in srgb, var(--c) 60%, transparent); }
-.mt-twin-note { margin: 4px 0 0; font-size: 11.5px; line-height: 1.32; color: var(--wg-soft); }
+.mt-twin-note { margin: 4px 0 0; font-size: 12px; line-height: 1.32; color: var(--wg-soft); }
 
 /* the side: the disk prediction, then what the kiosk did by itself */
 .mt-feed { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px 8px; }
@@ -11117,7 +11117,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-status[data-s="fault"] { --c: var(--wg-red); border-color: color-mix(in srgb, var(--wg-red) 55%, transparent); }
 .mt-status.is-new > i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; animation: mt-status-ping 1.1s ease-out; }
 @keyframes mt-status-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--wg-red) 65%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
-.mt-status-tip { position: absolute; z-index: 5; right: 0; top: calc(100% + 8px); width: max-content; max-width: 320px; padding: 5px 9px; border-radius: 8px; background: var(--wg-tip); box-shadow: var(--wg-tip-shadow); color: var(--wg-tip-ink); font-size: 11.5px; font-weight: 600; line-height: 1.35; text-align: left; white-space: normal; opacity: 0; pointer-events: none; transform: translateY(-3px); transition: opacity 0.12s, transform 0.12s; }
+.mt-status-tip { position: absolute; z-index: 5; right: 0; top: calc(100% + 8px); width: max-content; max-width: 320px; padding: 5px 9px; border-radius: 8px; background: var(--wg-tip); box-shadow: var(--wg-tip-shadow); color: var(--wg-tip-ink); font-size: 12px; font-weight: 600; line-height: 1.35; text-align: left; white-space: normal; opacity: 0; pointer-events: none; transform: translateY(-3px); transition: opacity 0.12s, transform 0.12s; }
 .mt-status:hover .mt-status-tip, .mt-status:focus-visible .mt-status-tip { opacity: 1; transform: none; }
 /* a phone: the word would push Logout past the screen edge, so only the coloured dot stays (the button still says the word to a screen reader) */
 @media (max-width: 520px) {
