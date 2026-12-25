@@ -23,7 +23,7 @@ async function dashboard(answers) {
         fetch: async (url) => {
             const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
             if (!answers[key]) throw new Error('no answer');
-            return { ok: true, status: 200, json: async () => ({ success: true, [key]: answers[key], ...(Array.isArray(answers[key]) ? {} : answers[key]) }) };
+            return { ok: true, status: 200, json: async () => ({ success: true, [key]: answers[key], ...(Array.isArray(answers[key]) || key === 'overview' ? {} : answers[key]) }) };
         }
     });
     vm.runInContext(`${fs.readFileSync(FILE, 'utf8')}\nthis.widgets = dashboardWidgets;`, context);
@@ -51,21 +51,36 @@ test('open incidents stand first, the worst on top, and they count', async () =>
 
 test('the answer under the title names the worst thing, whatever is on the board, and never says all is well on half an answer', async () => {
     const quiet = [{ id: 'monitoring-normal', severity: 'low', title: 'All normal' }];
-    const said = async (answers) => { const page = await dashboard(answers); await page.load('needs'); const a = page.widgets.answer(); return [a.tone, a.text, a.sub, a.id]; };
+    const OK = { s: 'ok', text: 'Visitors can sign off.', sub: '2 tablets are online.' };
+    const said = async (answers, path) => { const page = await dashboard(answers); if (path) page.widgets.signOff(path); await page.load('needs'); const a = page.widgets.answer(); return [a.tone, a.text, a.sub, a.id]; };
     assert.deepEqual(await said({ incidents: [incident({ id: 7, title: 'CPU high', severity: 'warn' }), incident({ id: 9 })], alerts: [ALERT] }), ['fault', 'Kiosk server down', 'Open incident, opened 5 min ago. 2 more things need you.', 9]);
     assert.deepEqual(await said({ incidents: [incident({ id: 7, title: 'CPU high', severity: 'warn' })] }), ['warn', 'CPU high', 'Open incident, opened 5 min ago. The alerts could not be read.', 7]);
     assert.deepEqual(await said({ incidents: [], alerts: [ALERT] }), ['warn', 'Few pledges', 'Only 2 today', undefined]);
-    assert.deepEqual((await said({ incidents: [], alerts: quiet })).slice(0, 2), ['ok', NONE]);
-    assert.deepEqual((await said({ incidents: [incident({ look: 'gone' })], alerts: quiet })).slice(0, 3), ['ok', NONE, 'What is still listed needs nobody now.']);
+    // green needs both lists and a passed sign off check
+    assert.deepEqual(await said({ incidents: [], alerts: quiet }), ['calm', NONE + '.', 'Reading the last sign off check.', undefined]);
+    assert.deepEqual(await said({ incidents: [], alerts: quiet }, OK), ['ok', 'Visitors can sign off.', NONE + '.', undefined]);
+    assert.deepEqual((await said({ incidents: [incident({ look: 'gone' })], alerts: quiet }, OK)).slice(0, 3), ['ok', 'Visitors can sign off.', NONE + '. What is still listed is being handled or was not found any more.']);
+    assert.deepEqual(await said({ incidents: [], alerts: quiet }, { s: 'meant', text: 'The kiosk is closed.', sub: 'x' }), ['calm', 'The kiosk is closed.', NONE + '.', undefined]);
+    assert.deepEqual(await said({ incidents: [], alerts: quiet }, { s: 'off', text: 'Some checks gave no answer.', sub: 'Saving a sign off could not be checked. Press Check now to check again.' }), ['calm', 'Some checks gave no answer.', 'Saving a sign off could not be checked. ' + NONE + '.', '']);
+    // a failed check that is no incident yet
+    const DOWN = { s: 'fault', text: 'Visitors cannot sign off.', sub: 'Not confirmed yet.' };
+    assert.deepEqual(await said({ incidents: [], alerts: [ALERT] }, DOWN), ['fault', 'Visitors cannot sign off.', 'Not confirmed yet. 1 more thing needs you.', '']);
+    assert.equal((await said({ incidents: [], alerts: quiet }, { ...DOWN, s: 'warn' }))[0], 'warn');
+    assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, OK)).slice(1), ['Kiosk server down', 'Visitors can sign off. Open incident, opened 5 min ago. 1 more thing needs you.', 9]);
+    assert.equal((await said({ incidents: [incident()], alerts: quiet }, { s: 'off', text: 'Some checks gave no answer.', sub: '' }))[2], 'Open incident, opened 5 min ago.');
+    assert.equal((await said({ alerts: quiet }, OK))[2], 'Visitors can sign off. Press Refresh to try again.');
     assert.deepEqual((await said({ alerts: quiet })).slice(0, 2), ['warn', 'The incidents could not be read.']);
     assert.deepEqual((await said({ incidents: [] })).slice(0, 2), ['warn', 'The alerts could not be read.']);
     const page = await dashboard({ incidents: [], alerts: quiet });
     assert.equal(page.widgets.answer().text, 'Checking what needs you', 'before the first answer');
     await page.load('needs');
+    page.widgets.signOff(OK);
+    assert.ok(page.drawn.includes('signOff'), 'the board draws the sentence again');
+    assert.equal(page.widgets.answer().tone, 'ok');
     page.answers.incidents = page.answers.alerts = null;
     await page.load('needs', true);
     assert.equal(page.widgets.answer().tone, 'calm', 'an old "none" is not green');
-    assert.match(page.widgets.answer().sub, /^These are from .*, newer ones could not be read\.$/);
+    assert.match(page.widgets.answer().sub, /^No open incident and no alert\. These are from .*, newer ones could not be read\.$/);
 });
 
 test('nothing is only said when both lists were read and are empty', async () => {
@@ -123,10 +138,10 @@ test('the disk date has the rough range of the Maintenance page, and only for th
         await page.load('forecast');
         return words(page.html('forecast', 'S'));
     };
-    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }), /187 days until the disk is full, rough range 176 to 264 days/);
-    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: null } }), /until the disk is full, not before 176 days/);
-    assert.doesNotMatch(await text({ disk: { days: 90, daysLow: 80, daysHigh: 100 } }), /range/, 'another estimate');
-    assert.doesNotMatch(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }, { stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /range/);
+    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }), /187 days until the disk is full \(176 to 264\)/);
+    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: null } }), /until the disk is full \(not before 176\)/);
+    assert.doesNotMatch(await text({ disk: { days: 90, daysLow: 80, daysHigh: 100 } }), /until the disk is full \(/, 'another estimate');
+    assert.doesNotMatch(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }, { stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /until the disk is full \(/);
     assert.match(await text(null), /187 days until the disk is full/);
 });
 // <Jun Kai end>

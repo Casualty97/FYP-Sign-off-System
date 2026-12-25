@@ -116,7 +116,7 @@ test('a wall that stopped has its own words in the panel, and nobody is told tha
     const wall = (more) => incident({ kind: 'fault', subject: 'wall', severity: 'warn', title: 'Wall screen stopped loading its leaves', evidence: { step: 'wall', state: 'silent', summary: 'No wall page has loaded its leaves since 09:48' }, ...more });
     const row = wall(), { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
     assert.equal(top, 'The page on the wall does not load its leaves. Visitors do not need it to sign off.');
-    assert.match(left, /so a person has to do it\. Go to the wall screen\./);
+    assert.match(left, /^Your next step Go to the wall screen\./);
     assert.doesNotMatch(left, /Tell visitors|may get stuck/);
     assert.equal((/<ol class="inc-steps">([\s\S]*?)<\/ol>/.exec(html)[1].match(/<li>/g) || []).length, 3);
     assert.match(html, /<summary>For the technical team<\/summary>/);
@@ -150,7 +150,7 @@ test('the panel of a step says what it checks, what the check saw and the last f
     const say = (page, key) => { page.run(`mi.step = '${key}'; miStepView(document.getElementById('mt-fault'))`); return { tag: words(page.parts['mt-f-tag'].innerHTML), title: page.parts['mt-f-title'].textContent, sub: page.parts['mt-f-sub'].textContent, body: words(page.parts['mt-f-body'].innerHTML), foot: words(page.parts['mt-f-foot'].innerHTML), tone: page.parts['mt-fault'].dataset.tone }; };
     const fine = say(pageOf({ incidents: [closed(DAY), closed(DAY / 2, { subject: 'save', title: 'Feedback cannot be saved' })] }), 'questions');
     assert.deepEqual([fine.tone, fine.tag, fine.title, fine.sub, fine.foot], ['green', 'Check passed', 'Questions', 'Last checked at 9:58 am.', '']);
-    assert.match(fine.body, /^What this step checks The kiosk loads the questions of the feedback form, .* They come from the database\. 3 questions load, 12 ms\. Check again Last fault: Feedback questions not loading \(2 checks in a row\), Mon 10:00 am, the incident closed\.$/);
+    assert.match(fine.body, /^What this step checks The kiosk loads the questions of the feedback form, .* They come from the database\. 3 questions load, 12 ms\. Check again Last fault: Feedback questions not loading \(2 checks in a row\), ended Mon 10:00 am, the incident closed\.$/);
     assert.doesNotMatch(fine.body, /cannot be saved/);
     // a failed check, a step that was not tried, and an answer that did not come
     const failed = pageOf({ o: overview({ state: 'down' }, { questions: { state: 'down', ms: null, summary: 'No answer in 5 s' }, save: { state: 'skipped', ms: null, summary: 'Not checked: needs questions' } }) });
@@ -183,7 +183,7 @@ test('the fault panel has what it means on top, one next step on the left and wh
     const { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
     assert.equal(top, 'The feedback form shows no questions.');
     // the list begins with something to do: what visitors meet stands on top already
-    assert.match(left, /^Your next step What to try No fix can run for this one, so a person has to do it\. Tell visitors who wait Press Skip Feedback on the page without questions: the pledge comes next\.[^<]* Press Check again on this incident/);
+    assert.match(left, /^Your next step Tell visitors who wait Press Skip Feedback on the page without questions: the pledge comes next\.[^<]* Press Check again on this incident/);
     // the log file is there, folded away under the three steps
     assert.equal((/<ol class="inc-steps">([\s\S]*?)<\/ol>/.exec(html)[1].match(/<li>/g) || []).length, 3);
     assert.match(html, /<details class="mt-proc inc-team"><summary>For the technical team<\/summary><ul>(?:(?!<\/ul>)[\s\S])*app-events-server\.jsonl/);
@@ -193,7 +193,7 @@ test('the fault panel has what it means on top, one next step on the left and wh
     // the mail and the incident file have no such line above their list, so they still get that sentence
     assert.equal(playbooks.helpFor(row, null).steps[0].text, 'Visitors may not be able to answer the feedback form.');
     const start = incident({ subject: 'start', title: 'Kiosk start screen not loading (2 checks in a row)' });
-    assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /so a person has to do it\. Tell visitors who wait The kiosk has a problem [^<]* Open the kiosk page on one tablet/);
+    assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /^Your next step Tell visitors who wait The kiosk has a problem [^<]* Open the kiosk page on one tablet/);
     // no advice yet is one line with its button, and advice gets its box
     assert.match(html, /<div class="mt-adv is-ask">/);
     assert.match(panelOf(incident({ advice: { source: 'rules', at: iso(NOW - MIN), summary: 'Look at the disk.', likelyCauses: [] } }), {}).html, /<div class="mt-adv">/);
@@ -295,13 +295,26 @@ test('a row of Recent activity says when and how it ended, or since when it is o
     page.run('mtPaintFeed()');
     const [open, itself, person] = list.innerHTML.split('<button').slice(1);
     assert.equal(words('<button' + open), 'Database slow: 1,240 ms, usually 12 ms Open since 9:50 am');
-    assert.match(words('<button' + itself), /2 checks in a row\) 9:40 am, closed by itself after 13 min$/);
-    assert.match(words('<button' + person), / Sat 10:00 am, closed by jane after 13 min$/);
+    assert.match(words('<button' + itself), /2 checks in a row\) Ended 9:40 am, closed by itself after 13 min$/);
+    assert.match(words('<button' + person), / Ended Sat 10:00 am, closed by jane after 13 min$/);
+    // a restart is one moment, and nobody saw the end of an outage that was only noticed later
+    const word = (more) => pageOf({ incidents: [closed(5 * MIN, more)] }).run('miEndedAt(incidentsList[0])');
+    assert.deepEqual([word({ kind: 'restarted', subject: 'server', detector: 'services' }), word({ closing: { reason: 'database-back', endKnown: false } }), word({ verdict: 'false-alarm' })], ['', 'Last failed check ', 'Ended ']);
     for (const row of [open, itself, person]) assert.match(row, /data-act="file" data-inc="\d+" title="Open the incident file"/);
     const check = pageOf();
     check.run('mtPaintFeed()');
     assert.equal(words(check.parts['mt-feed-list'].innerHTML), 'All 5 checks passed 9:58 am');
     assert.ok(!check.parts['mt-feed-list'].innerHTML.includes('<button'), 'a check has no file to open');
+});
+
+test('False alarm asks first, because it closes the incident', async () => {
+    const page = pageOf({ incidents: [incident({ id: 7 })] });
+    page.run('did = []; asked = []; answer = false; incidentAction = (id, what, el, body) => did.push([id, what, body.verdict]); uiConfirm = async (options) => { asked.push(options.message); return answer; };');
+    await page.run('miAskFalse(7, null)');
+    assert.match(page.run('asked[0]'), /^Marks this as a false alarm and closes it[.]/);
+    assert.equal(page.run('did.length'), 0);
+    await page.run('answer = true; miAskFalse(7, null)');
+    assert.equal(page.run('JSON.stringify(did)'), '[[7,"verdict","false-alarm"]]');
 });
 
 test('Recent feedback shows the three newest, See all the rest, and an empty week is one line', () => {

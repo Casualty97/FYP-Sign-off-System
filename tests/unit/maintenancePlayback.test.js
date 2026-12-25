@@ -47,7 +47,8 @@ test('an incident counts only between its opening and closing, and a false alarm
     const during = pb.stateAt(data, T0 + 2 * MIN);
     assert.equal(during.o.faults.length, 1);
     assert.equal(during.o.faults[0].quiet, false);
-    assert.equal(pb.stateAt({ ...data, incidents: data.incidents.map((i) => ({ ...i, subject: 'wall' })) }, T0 + MIN).o.faults.length, 0, 'the wall is no step of a sign off');
+    // an incident of the wall screen is no fault of the sign off
+    assert.deepEqual(pb.stateAt({ ...data, incidents: data.incidents.map((i) => ({ ...i, subject: 'wall' })) }, T0 + MIN).o.faults, []);
     assert.equal(during.incidents.length, 1);
     const marked = pb.stateAt(data, T0 + 6 * MIN);
     assert.equal(marked.o.faults[0].quiet, true);

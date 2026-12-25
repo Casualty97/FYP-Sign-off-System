@@ -171,10 +171,6 @@ const maintenanceLocal = (() => {
         return list.length === 1 && list[0].ok !== fine;
     }
 
-    // the band answers first whether visitors can sign off. While the kiosk is closed nobody is stopped
-    const NO_SAVE = [WORDS.unreachable, WORDS.error, WORDS.mixed];
-    const first = (w, base) => (base !== 'meant' && NO_SAVE.some((x) => x.text === w.text) ? 'Visitors may not be able to sign off: ' + w.text[0].toLowerCase() + w.text.slice(1) : w.text);
-
     // the band over the map while the panel shows: a path check that passed before the database stopped working must
     // not read as "all working". An open fault keeps its own sentence
     function band(v, said, local, mode) {
@@ -183,8 +179,10 @@ const maintenanceLocal = (() => {
         const base = v.base || v.s;
         if (base === 'fault' || (base === 'fixing' && !v.back)) return null;
         // v.open and v.back: the sentence starts with "Visitors can sign off", which nobody knows while the database does not work
-        const lead = base === 'ok' || v.open || v.back ? 'The last visitor path check passed.' + (v.back ? ' The kiosk server is back up.' : '') : String(said.text || '');
-        return { s: 'warn', icon: 'alert', pill: said.pill || 'Needs a look', dot: w.title, text: first(w, base), lead };
+        const lead = base === 'ok' || v.open || v.back || /^Visitors can sign off/.test(String(said.text || '')) ? 'The last visitor path check passed.' + (v.back ? ' The kiosk server is back up.' : '') : String(said.text || '');
+        // a database that does not work is told by what it means for visitors, unless the kiosk is closed anyway
+        const text = w.title === WORDS.partial.title || w.title === WORDS.back.title || base === 'meant' ? w.text : 'Visitors may not be able to sign off: ' + w.text.charAt(0).toLowerCase() + w.text.slice(1);
+        return { s: 'warn', icon: 'alert', pill: said.pill || 'Needs a look', dot: w.title, text, lead };
     }
 
     // The Database box of the map while the panel shows: the green of a path check that ran before the database stopped

@@ -28,7 +28,7 @@ const dashboardWidgets = (function () {
         alerts: { url: '/api/admin/intervention-alerts', pick: (d) => d.alerts },
         passport: { url: '/api/admin/journey-passport', pick: (d) => d.passport },
         kiosk: { url: '/api/admin/server/status', pick: (d) => d },
-        overview: { url: '/api/admin/maintenance/overview', pick: (d) => d },
+        overview: { url: '/api/admin/maintenance/overview', pick: (d) => d.overview },
         // the database check answers 500 with the reason when the database is down: an answer, not a failed load
         database: { url: '/api/test-db', pick: (d) => d, anyStatus: true },
         'trends:week': trend('week'),
@@ -49,6 +49,7 @@ const dashboardWidgets = (function () {
     // name -> { status: 'loading' | 'ok' | 'error', value, pending, at: when it last came back, failed: the last try failed }
     const held = {};
     let changed = () => {};
+    let signOff = null; // the sentence of the header button about the sign off checks ({ s, text, sub }), null before its first answer
     let signedOut = false;
 
     async function request(name) {
@@ -235,12 +236,19 @@ const dashboardWidgets = (function () {
         if (inc === 'loading' || al === 'loading') return { tone: 'calm', text: 'Checking what needs you', sub: 'Reading the open incidents and alerts.' };
         const unread = inc !== 'error' ? (al === 'error' ? 'The alerts could not be read.' : '') : al === 'error' ? 'The incidents and the alerts could not be read.' : 'The incidents could not be read.';
         const since = oldSince(['incidents', 'alerts']), old = since ? ' These are from ' + clock(since) + ', newer ones could not be read.' : '';
-        const incidents = needsIncidents().filter((i) => !i.calm), alerts = needsList(), more = incidents.length + alerts.length - 1;
+        const incidents = needsIncidents().filter((i) => !i.calm), alerts = needsList(), p = signOff, bad = !!p && ['warn', 'fault', 'fixing'].includes(p.s);
+        const more = incidents.length + alerts.length - (incidents.length || !bad ? 1 : 0);
         const also = (more > 0 ? ' ' + more + ' more ' + (more === 1 ? 'thing needs' : 'things need') + ' you.' : '') + (unread ? ' ' + unread : '') + old;
-        if (incidents.length) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: incidents[0].sub + '.' + also, id: incidents[0].id };
+        const can = p && p.s !== 'off' ? p.text + ' ' : ''; // whether visitors can sign off, when the checks know it
+        if (incidents.length) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: can + incidents[0].sub + '.' + also, id: incidents[0].id };
+        if (bad) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: (p.sub + also).trim(), id: '' };
         if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: (alerts[0].message || '') + also };
-        if (unread) return { tone: 'warn', text: unread, sub: 'Press Refresh to try again.' };
-        return { tone: old ? 'calm' : 'ok', text: 'No open incident and no alert', sub: old.trim() || (needsIncidents().length ? 'What is still listed needs nobody now.' : 'A fault or an alert that needs staff shows here.') };
+        if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
+        const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));
+        if (!p) return { tone: 'calm', text: none, sub: 'Reading the last sign off check.' };
+        // not known is never green, and Maintenance says what to do about it
+        if (p.s === 'off') return { tone: 'calm', text: p.text, sub: p.sub.replace(' Press Check now to check again.', '') + ' ' + none, id: '' };
+        return { tone: old || p.s !== 'ok' ? 'calm' : 'ok', text: p.text, sub: none };
     }
     // what earns each stamp of the Journey Passport
     const STAMP_HINTS = {
@@ -608,7 +616,7 @@ const dashboardWidgets = (function () {
                 const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
                 // the rough range of the Maintenance page beside the number, when it is about the same estimate
                 const est = got('overview').value && got('overview').value.disk, range = est && !old && !disk.passed && days !== null && Math.round(Number(est.days)) === days && Number.isFinite(est.daysLow) && est.daysLow !== est.daysHigh
-                    ? Number.isFinite(est.daysHigh) && est.daysHigh <= 3650 ? ', rough range ' + est.daysLow + ' to ' + est.daysHigh + ' days' : ', not before ' + est.daysLow + ' days' : '';
+                    ? Number.isFinite(est.daysHigh) && est.daysHigh <= 3650 ? ' (' + est.daysLow + ' to ' + est.daysHigh + ')' : ' (not before ' + est.daysLow + ')' : '';
                 return stat(it.size, head, (days === null ? 'the disk is not filling up' : disk.passed ? 'the estimated full date is over' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
             }
         },
@@ -625,9 +633,11 @@ const dashboardWidgets = (function () {
                 const lead = value(open.length) + '<div class="wg-note">' + (open.length === 1 ? 'open incident' : 'open incidents') + '</div>';
                 if (it.size === 'S') return lead;
                 const closed = got('incidentsClosed').status === 'ok' ? (got('incidentsClosed').value || []).filter(Boolean)[0] : null;
-                const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'handled by ' + i.acknowledged_by : ago(i.opened_at)), '', '', incidentTag(i)));
+                // a click on a row opens that incident, a click beside it the page
+                const row = (i, html) => html.replace('<div class="wg-item">', () => '<div class="wg-item" data-open-incident="' + esc(i.id) + '">');
+                const rows = open.map((i) => row(i, item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'handled by ' + i.acknowledged_by : ago(i.opened_at)), '', '', incidentTag(i))));
                 const ended = closed && closed.closing && closed.closing.endKnown === false ? 'last failed check' : 'closed';
-                if (closed) rows.push(item('soft', plainText(closed.title) || 'Incident', (closed.verdict === 'false-alarm' ? 'False alarm, ' + ended : ended[0].toUpperCase() + ended.slice(1)) + ' ' + ago(closed.resolved_at), '', '', incidentTag(closed)));
+                if (closed) rows.push(row(closed, item('soft', plainText(closed.title) || 'Incident', (closed.verdict === 'false-alarm' ? 'False alarm, ' + ended : ended[0].toUpperCase() + ended.slice(1)) + ' ' + ago(closed.resolved_at), '', '', incidentTag(closed))));
                 const list = rows.length ? '<div class="wg-list">' + rows.slice(0, rowsThatFit(box, 49, -2)).join('') + '</div>' : say('No incidents yet.');
                 return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + list + '</div></div>';
             }
@@ -645,13 +655,13 @@ const dashboardWidgets = (function () {
                 if (!data.history) return say(data.missing || 'Run npm run db:migrate to keep a 24 hour history of the checks.');
                 const checks = healthChecks(data.history);
                 // the newest result of each check in the last 4 half hours: an older one does not say how it is now
-                const latest = checks.map((c) => c.blocks.slice(-4).replace(/-/g, '').slice(-1)).filter((l) => l && 'owd'.includes(l)), without = checks.length - latest.length;
+                const latest = checks.map((c) => c.blocks.slice(-4).replace(/-/g, '').slice(-1)).filter((l) => l && 'owd'.includes(l)), without = checks.length - latest.length, troubled = latest.filter((l) => l !== 'o').length;
                 if (!latest.length) return say('No check gave a result lately.');
                 // an hour a block when half hours would be thinner than 4 pixels
                 const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
                 const strip = '<div class="wg-strip" role="img" aria-label="Health checks over the last 24 hours">' + healthBlocks(data.history, checks, wide ? 48 : 24)
                     .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
-                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + (without ? ', ' + without + ' gave no result' : '') + '</div>';
+                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + (troubled ? ', ' + troubled + (troubled === 1 ? ' needs' : ' need') + ' a look' : '') + (without ? ', ' + without + ' more gave no result' : '') + '</div>';
                 if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';
                 return '<div class="wg-row is-health"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-note">Last 24 hours</div><div class="wg-fill is-strip">' + strip + '</div>' +
                     '<div class="wg-day-x"><span>24 h ago</span><span>now</span></div></div></div>';
@@ -733,6 +743,7 @@ const dashboardWidgets = (function () {
         types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, answer: answer, rangeOf: rangeOf,
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
         onChange: (fn) => { changed = fn; },
+        signOff: (said) => { signOff = said; changed('signOff', true); },
         // how long ago an entry last came back (Infinity before its first load), and whether a load was answered 401
         age: (name) => (held[name] && held[name].at ? Date.now() - held[name].at : Infinity),
         signedOut: () => signedOut,
