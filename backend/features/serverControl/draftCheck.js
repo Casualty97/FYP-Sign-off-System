@@ -71,7 +71,7 @@ function check(change, { now = new Date(), work = {}, saved = null } = {}) {
     const after = outlook(built.list, next, now, work);
     return {
         ...after,
-        manual: next !== 'auto',
+        mode: next,
         closesNow: before.open && !after.open,
         opensNow: !before.open && after.open,
         newlyEndless: after.open && Boolean(after.why) && !(before.open && before.why), // nothing closes the kiosk any more

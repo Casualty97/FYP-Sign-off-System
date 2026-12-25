@@ -502,7 +502,7 @@ const dashboardWidgets = (function () {
                     // while the kiosk page shows its closed screen (kiosk: the kiosk pages' own answer)
                     const running = Boolean(entry.value.kiosk_running), kiosk = entry.value.kiosk || { open: running }, open = running && Boolean(kiosk.open);
                     const closed = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
-                        : kiosk.opensAt ? 'closed in off hours, opens ' + new Date(kiosk.opensAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+                        : kiosk.opensAt ? 'closed in off hours, opens ' + formatPlannedTime(kiosk.opensAt).replace(/^T/, 't') // like on Operating Hours: a day has its date
                         : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '"'
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';

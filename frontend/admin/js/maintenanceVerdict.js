@@ -31,8 +31,11 @@ const maintenanceVerdict = (() => {
     const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const msText = (v) => (v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(2) + ' s');
     const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
-    // today only the time, another day with its weekday in front
-    const when = (ms, now) => (new Date(ms).toDateString() === new Date(now).toDateString() ? clock(ms) : new Date(ms).toLocaleDateString('en-SG', { weekday: 'short' }) + ' ' + clock(ms));
+    // today only the time, another day with its weekday in front, and with its date once the weekday alone could be another week
+    const when = (ms, now) => {
+        const day = (at) => new Date(at).setHours(0, 0, 0, 0), days = Math.abs(Math.round((day(ms) - day(now)) / 86400000));
+        return (days ? new Date(ms).toLocaleDateString('en-SG', { weekday: 'short', ...(days > 6 ? { day: 'numeric', month: 'short' } : {}) }) + ' ' : '') + clock(ms);
+    };
     function ago(ms, now) {
         const mins = Math.round(Math.max(0, now - ms) / 60000);
         if (mins < 1) return 'just now';
