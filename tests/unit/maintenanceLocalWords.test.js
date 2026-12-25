@@ -1158,10 +1158,10 @@ test('before the first load and after a failed load, the page never works out th
 
 test('the band does not say that no incident is open for a silent kiosk server when the list could not be read', () => {
     const read1 = mv.verdict(overview(kioskSilent), { now: NOW, kiosk: null });
-    assert.equal(read1.sub, 'Visitors can still sign off. No incident is open for it. Checked 4 min ago.');
+    assert.equal(read1.sub, 'No incident is open for it. Checked 4 min ago.');
     const lost = mv.verdict(overview(kioskSilent), { now: NOW, kiosk: undefined, kioskUnread: true });
-    assert.deepEqual([lost.s, lost.text], ['warn', 'The kiosk server is not answering.']);
-    assert.equal(lost.sub, 'Visitors can still sign off. Whether an incident is open for it could not be read just now. Checked 4 min ago.');
+    assert.deepEqual([lost.s, lost.text], ['warn', 'Visitors can sign off, but the kiosk server is not answering.']);
+    assert.equal(lost.sub, 'Whether an incident is open for it could not be read just now. Checked 4 min ago.');
     // the mark of the status route counts again while the list cannot be read
     const marked = Object.assign(overview(kioskSilent), { kioskDown: { id: 7, since: new Date(NOW - 10 * MIN).toISOString() } });
     assert.equal(mv.verdict(marked, { now: NOW, kiosk: undefined, kioskUnread: true }).s, 'fault');
@@ -1236,8 +1236,8 @@ const freshRun = (state = 'ok', steps = okSteps()) => overview({ state, nextRunA
 test('the band of a silent kiosk server can be worked out when the page hands over no options', () => {
     const silent = { kioskServer: { answers: false, open: true, checkedAt: new Date(Date.now() - 4 * MIN).toISOString(), stale: false } };
     const said = mv.verdict(Object.assign(freshRun(), silent));
-    assert.deepEqual([said.s, said.text], ['warn', 'The kiosk server is not answering.']);
-    assert.match(said.sub, /^Visitors can still sign off\. No incident is open for it\. Checked 4 min ago\.$/);
+    assert.deepEqual([said.s, said.text], ['warn', 'Visitors can sign off, but the kiosk server is not answering.']);
+    assert.match(said.sub, /^No incident is open for it\. Checked 4 min ago\.$/);
 });
 
 // mtPaint() of maintenance.js with stand-ins for the page parts it writes to and for the painters it calls
