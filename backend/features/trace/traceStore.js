@@ -45,13 +45,13 @@ const WALL_SEEN_SQL = {
 // A save that ended after the recorder stopped waiting for a visitor's screen that left: its row went in without a
 // feedback id, as client_gone. The row goes in again with the id as saved_late (ADD_TRACE_SQL keeps any wall time the
 // wall PC wrote for that id meanwhile), and then the old row without an id goes.
-// A write can go through although its answer was lost. A row with a feedback id is only replaced by a second write, and a
-// row without one is looked for before it is written
-const HAS_ROW_SQL = `SELECT 1 FROM submission_traces
-    WHERE feedback_id IS NULL AND server = ? AND received_at = ? AND outcome = ? AND line_ms <=> ? LIMIT 1`;
-
 const DROP_GONE_SQL = `DELETE FROM submission_traces
     WHERE feedback_id IS NULL AND outcome = 'client_gone' AND server = ? AND received_at = ? LIMIT 1`;
+
+// A write can go through although its answer was lost. A row with a feedback id is only replaced by a second write, and a
+// row without one is looked for before it is written again
+const HAS_ROW_SQL = `SELECT 1 FROM submission_traces
+    WHERE feedback_id IS NULL AND server = ? AND received_at = ? AND outcome = ? AND line_ms <=> ? LIMIT 1`;
 
 const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, last_load_at) VALUES (?, NOW(3), NOW(3)) AS fresh
     ON DUPLICATE KEY UPDATE
@@ -127,21 +127,23 @@ function rowFor(receivedAt) {
 }
 
 async function tryRow(entry) {
-    if (!entry.write || entry.busy || !waiting.has(entry)) return true;
+    if (!entry.write || entry.busy) return true;
     const { write, done } = entry;
     entry.busy = true;
     const ok = await safely(() => write(entry.tries++ > 0));
     entry.busy = false;
     if (entry.write !== write) return tryRow(entry); // there is a newer row to write
     waiting.delete(entry);
-    if (!ok && waiting.size < MAX_WAITING) {
-        waiting.add(entry); // behind the others, so a row that MySQL never takes does not hold them up
+    if (!ok) {
         timer = timer || setTimeout(tryAgain, AGAIN_MS);
         timer.unref();
-        return false;
+        if (waiting.size < MAX_WAITING) {
+            waiting.add(entry); // behind the others, so a row that MySQL never takes does not hold them up
+            return false;
+        }
+        lost.push(entry.at);
+        if (lost.length > 1000) lost.shift();
     }
-    if (!ok) lost.push(entry.at);
-    if (lost.length > 1000) lost.shift();
     done(ok);
     return ok;
 }
@@ -149,7 +151,7 @@ async function tryRow(entry) {
 // every row that waits, up to the first one that fails again
 async function tryAgain() {
     timer = null;
-    for (const entry of [...waiting]) if (!await tryRow(entry)) return;
+    for (const entry of waiting) if (!await tryRow(entry)) return;
 }
 
 // how many sign offs came in from one time to another (ms) that are not in the table, as far as this server knows

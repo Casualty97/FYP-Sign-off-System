@@ -372,6 +372,46 @@ test('the email that a second tap is due stands in the row of the first one, als
     assert.deepEqual([rows(kiosk).map(([outcome, , mail]) => [outcome, mail]), kiosk.impact().emailsUnknown], [[['error', 'queued']], 1]);
 });
 
+test('a second tap whose last page cannot be made says that it is saved, never "try again"', async (t) => {
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    breakLine(t, 'Feedback submitted');
+    assert.match((await signOff(kiosk)).body.message, /^Your feedback is saved, so please do not send it again/);
+});
+
+test('a sign off that was found saved is forgotten after 15 minutes, and takes nothing newer with it', async (t) => {
+    const { KEPT_MS } = require('../../backend/features/feedback/openSignOffs');
+    const plain = setTimeout, soon = () => new Promise((resolve) => { plain(resolve, 5); });
+    const found = async () => {
+        const kiosk = open();
+        cut(kiosk);
+        await signOff(kiosk);
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        kiosk.look = HERE;
+        while (!kiosk.table.length) { t.mock.timers.tick(5); await soon(); }
+        return kiosk;
+    };
+    const old = await found();
+    t.mock.timers.tick(KEPT_MS);
+    t.mock.timers.reset();
+    assert.equal((await signOff(old)).status, 200);
+    assert.equal(old.commits, 2, 'a sign off of its own');
+
+    const kiosk = await found();
+    const other = { answers: { 2: 'something else' } };
+    cut(kiosk);
+    const second = signOff(kiosk, other);
+    while (kiosk.commits < 2) await soon();
+    for (let i = 0; i < 12; i++) { t.mock.timers.tick(5); await soon(); }
+    assert.match((await second).body.message, GONE);
+    t.mock.timers.tick(KEPT_MS);
+    assert.match((await signOff(kiosk, other)).body.message, GONE);
+    assert.equal(kiosk.commits, 2);
+});
+
 test('with the recorder off a second tap is still not saved twice', async () => {
     const kiosk = open({ tracing: false });
     cut(kiosk);
@@ -399,6 +439,41 @@ test('a row whose write fails is kept and written once, and its email comes afte
     assert.deepEqual([rows(kiosk).map(([outcome, , mail]) => [outcome, mail]), seen], [[['saved', 'sent']], [false, true]]);
     await store().tryAgain();
     assert.deepEqual([kiosk.table.length, store().unrecorded(from, Date.now())], [1, 0]);
+});
+
+test('a newer row for the same sign off is written after the old one, whose write is still on its way', async () => {
+    const write = open() && store().rowFor(new Date(5));
+    const done = [];
+    let go;
+    write(async () => { await new Promise((resolve) => { go = resolve; }); done.push('old'); });
+    const newer = write(async (again) => { done.push(['newer', again]); });
+    await settle();
+    assert.deepEqual(done, []);
+    go();
+    assert.deepEqual([await newer, done, store().unrecorded(5, 5)], [true, ['old', ['newer', true]], 0]);
+});
+
+test('the rows that wait are tried again by themselves after 5 seconds, also when the last one found no place', async (t) => {
+    const { rowFor, unrecorded, MAX_WAITING } = open() && store();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let away = true;
+    const write = async () => { if (away) throw new Error('away'); };
+    const own = () => unrecorded(5000, 5999);
+    for (let i = 0; i < MAX_WAITING; i++) rowFor(new Date(5000 + i))(write);
+    await settle();
+    let go;
+    rowFor(new Date(5999))(() => new Promise((resolve) => { go = resolve; }));
+    t.mock.timers.tick(5000);
+    await settle();
+    go(); // while this write was on its way there was no place for the one that failed
+    await settle();
+    away = false;
+    t.mock.timers.tick(4999);
+    await settle();
+    assert.equal(own(), MAX_WAITING);
+    t.mock.timers.tick(1);
+    await settle(MAX_WAITING);
+    assert.equal(own(), 1, 'only the lost one is left');
 });
 
 test('one row that MySQL never takes does not hold up the others, and the memory has a limit', async () => {
