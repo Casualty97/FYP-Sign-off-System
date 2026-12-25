@@ -23,6 +23,12 @@ The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of 
 
 Flagged words (backend/features/analysis/flagged.js): a submission is on the flagged list of Feedback Reports, and gets no leaf on the tree, when its pledge or one of its answers holds a word of the list. In a pledge the word "rubbish" does not count (25 Dec 2026): one of the pledges that the kiosk suggests is to pick up rubbish, and before this change everybody who chose it got no leaf. In an answer the word still counts. A test checks every suggested pledge of the default settings.
 
+**Two analyses at the same time** (backend/features/admin/analysisRuns.js, tests in tests/unit/analysisRuns.test.js)
+
+- Rule-based: any number of people can press Analyze feedback at the same time, and everybody gets the result.
+- Xenova, Qwen, Gemma and LocalGPT: one run at a time. A newer run stops the older one, and the page of the older one says at once that a newer analysis was started. Before 26 Dec 2026 that page got no answer and kept saying "Analyzing".
+- A run whose page was closed stops asking the model.
+
 **How a model answer is read** (backend/features/admin/feedbackModels.js)
 
 - Each comment goes to Ollama with a JSON schema as its `format` (Ollama's structured output) and temperature 0. The schema allows one field, `sentiment`, set to positive, negative or neutral, so the same comment gets the same answer each time.

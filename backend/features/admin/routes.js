@@ -1563,9 +1563,6 @@ function getAnalysisModelName(mode) {
     }
 }
 
-let activeFeedbackAnalysisController = null;
-let activeFeedbackAnalysisRunId = 0;
-
 function createAbortError(message = 'Feedback analysis was cancelled') {
     const abortError = new Error(message);
     abortError.name = 'AbortError';
@@ -1949,20 +1946,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
     // <Jun Kai end>
     console.debug(`🧠 Generating feedback insights using mode: ${forLog(mode)}`); // <Jun Kai/>
 
-    if (activeFeedbackAnalysisController) {
-        activeFeedbackAnalysisController.abort();
-    }
-
-    const analysisController = new AbortController();
-    const analysisRunId = ++activeFeedbackAnalysisRunId;
-    activeFeedbackAnalysisController = analysisController;
-    const { signal } = analysisController;
-
-    req.on('close', () => {
-        if (activeFeedbackAnalysisController === analysisController) {
-            analysisController.abort();
-        }
-    });
+    const signal = require('./analysisRuns').begin(res, modelModes.includes(mode)); // <Jun Kai/> who may run beside whom
 
     const query = `
         SELECT
@@ -1992,14 +1976,9 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
     `;
 
     db.all(query, [], async (err, rows) => {
-        if (signal.aborted || activeFeedbackAnalysisRunId !== analysisRunId) {
-            return;
-        }
+        if (signal.aborted) return; // <Jun Kai/>
 
         if (err) {
-            if (activeFeedbackAnalysisController === analysisController) {
-                activeFeedbackAnalysisController = null;
-            }
             console.error('Error loading feedback insight data:', err);
             return res.status(500).json({ success: false, error: err.message });
         }
@@ -2052,6 +2031,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             if (cacheWrites.length > 0) {
                 await feedbackAnalysisCacheStore.saveMany(cacheWrites);
             }
+            throwIfAnalysisAborted(signal);
             if (run.switchedOff) {
                 return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true });
             }
@@ -2120,10 +2100,6 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 
             if (!res.headersSent) {
                 return res.status(500).json({ success: false, error: error.message });
-            }
-        } finally {
-            if (activeFeedbackAnalysisController === analysisController) {
-                activeFeedbackAnalysisController = null;
             }
         }
     });
