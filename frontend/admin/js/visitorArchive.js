@@ -95,10 +95,10 @@ function vaSgt(value) {
     };
 }
 
-// "9 Nov 2026, 14:32"
+// "9 Nov 2026, 2:32 pm"
 function vaDateTime(value) {
     const t = vaSgt(value);
-    return t ? `${t.day} ${VA_MONTHS[t.month]} ${t.year}, ${t.time}` : '–';
+    return t ? `${t.day} ${VA_MONTHS[t.month]} ${t.year}, ${Number(t.time.slice(0, 2)) % 12 || 12}${t.time.slice(2)} ${t.time < '12' ? 'am' : 'pm'}` : '–';
 }
 
 // '2025-11-09' -> "9 Nov 2025"

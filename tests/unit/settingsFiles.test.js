@@ -675,7 +675,7 @@ test('the status line of System Health never says all is healthy while a setting
     assert.deepEqual(shown({ checks: both('ok', 'ok'), settingsFiles: [] }), ['ok', 'All checks healthy', 'All 2 checks on this page are healthy.']);
     assert.deepEqual(shown({ checks: both('ok', 'ok'), settingsFiles: [file] }), ['warn', '1 settings file needs a look', 'The file could not be read. All 2 checks on this page are healthy.']);
     assert.deepEqual(shown({ checks: both('ok', 'ok'), settingsFiles: [file, file] }).slice(0, 2), ['warn', '2 settings files need a look']);
-    assert.deepEqual(shown({ checks: both('warn', 'ok'), settingsFiles: [file] }).slice(0, 2), ['warn', '1 check needs attention']);
+    assert.deepEqual(shown({ checks: both('warn', 'ok'), settingsFiles: [file] }).slice(0, 2), ['warn', '1 check needs a look']);
     const down = shown({ checks: both('down', 'ok'), settingsFiles: [file] });
     assert.deepEqual(down.slice(0, 2), ['down', '1 check is down']);
     assert.match(down[2], /^The file could not be read\. 1 healthy, 1 down\./);

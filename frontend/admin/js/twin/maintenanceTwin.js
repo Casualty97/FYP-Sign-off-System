@@ -484,6 +484,7 @@ function feet(id, w, d, round = false, status = true) {
     sh.position.set(p.x, y0 + 0.004, p.z);
     sh.renderOrder = -6;
     scene.add(sh);
+    p.shadow = sh;
     if (!status) return;
     const geo = round ? new THREE.RingGeometry(w / 2 - 0.05, w / 2, 64).rotateX(-Math.PI / 2) : ringGeo(w, d, Math.min(0.2, d / 3), 0.05);
     p.ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: P.green, transparent: true, opacity: 0.9, depthWrite: false }));
@@ -843,6 +844,7 @@ function partRects() {
     scene.updateMatrixWorld();
     const out = {};
     for (const [id, p] of Object.entries(PARTS)) {
+        if (!p.g.visible) continue;
         _bb.setFromObject(p.g);
         if (_bb.isEmpty()) continue;
         let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
@@ -1614,7 +1616,7 @@ export function partAt(x, y) {
     if (!r.width || !r.height || x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
     ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const groups = new Map(Object.values(PARTS).map((p) => [p.g, p.id]));
+    const groups = new Map(Object.values(PARTS).filter((p) => p.g.visible).map((p) => [p.g, p.id]));
     const hit = ray.intersectObjects([...groups.keys()], true)[0];
     for (let o = hit && hit.object; o; o = o.parent) if (groups.has(o)) return groups.get(o);
     return null;
@@ -1711,6 +1713,9 @@ export function paint(model) {
         const v = model.parts['t' + n];
         RAILS['t' + n].material.opacity = v && v.hidden ? 0.35 : 1;
     }
+    // the local AI is left out while it is switched off, its line too
+    const ai = PARTS.ai, aiOn = !(model.parts.ai && model.parts.ai.hidden);
+    for (const thing of [ai.g, ai.ring, ai.glow, ai.shadow, RAILS.adminAi]) thing.visible = aiOn;
     cut(!!model.cut);
     if (changed) queueLayout();
     invalidate();

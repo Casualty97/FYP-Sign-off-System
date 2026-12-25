@@ -14,7 +14,7 @@ let incidentsLoading = false;
 let incidentsReloadQueued = false;
 let incidentsLoadedAt = 0;
 let incidentsSelected = null;        // id of the incident in the detail panel (a string), or null
-let incidentsAdvisorOn = true;
+let incidentsAdvisorOn = false; // until the server has said so: a page that does not know offers no AI
 let incidentsAdviceTimer = null;     // refreshes every 5 s while an advice is being prepared
 let incidentsFixTimer = null;        // refreshes every 4 s while a fix is starting
 let incidentsSettingsBusy = false;
@@ -36,12 +36,12 @@ const INCIDENTS_LIST_DAYS = 8;
 const incidentsListUrl = (now) => '/api/admin/aiops/incidents?status=all&limit=' + INCIDENTS_LIST_LIMIT +
     '&since=' + encodeURIComponent(new Date(now - INCIDENTS_LIST_DAYS * 86400000).toISOString());
 
-const INCIDENT_SEVERITY = { critical: { tone: 'down', label: 'Critical' }, warn: { tone: 'warn', label: 'Attention' }, info: { tone: 'info', label: 'Info' } };
+const INCIDENT_SEVERITY = { critical: { tone: 'down', label: 'Fault' }, warn: { tone: 'warn', label: 'Needs a look' }, info: { tone: 'info', label: 'Info' } };
 const INCIDENT_DETECTOR_LABEL = {
     spike: 'Sudden spikes', timeOfDay: 'Unusual for the time of day', drift: 'Slow creep', disk: 'Disk filling up',
     services: 'Services down or slow', tablets: 'Named tablets offline', logs: 'Server errors', path: 'Visitor path check', test: 'Test'
 };
-const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questions: 'Questions', save: 'Saving a sign off' };
+const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questions: 'Questions', save: 'Saving a sign off', wall: 'Wall screen' };
 const INCIDENT_LIKELY = { high: 'Most likely', medium: 'Possible', low: 'Less likely' };
 const INCIDENT_SENSITIVITY = ['Very low', 'Low', 'Normal', 'High', 'Very high'];
 const INCIDENT_METRIC_LABEL = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };
@@ -148,7 +148,7 @@ function incidentMb(mb) {
 
 function incidentClock(iso) {
     const t = incidentMs(iso);
-    return t === null ? '–' : new Date(t).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    return t === null ? '–' : new Date(t).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
 }
 
 function incidentStamp(iso) {
@@ -323,7 +323,7 @@ function incidentFacts(incident) {
             if (e.firstSeen) add('First seen', incidentStamp(e.firstSeen));
             break;
         case 'path':
-            add(INCIDENT_PATH_STEP_LABEL[incident.subject] || incidentWords(incident.subject || 'step'), e.state === 'warn' ? 'Warning' : 'Down', '', e.state === 'warn' ? '' : 'bad');
+            add(INCIDENT_PATH_STEP_LABEL[incident.subject] || incidentWords(incident.subject || 'step'), e.state === 'warn' ? 'Warning' : e.state === 'silent' ? 'Leaves not loading' : 'Down', '', e.state === 'warn' ? '' : 'bad');
             if (incidentIsNumber(e.runs)) add('Failed checks', `${e.runs} in a row`);
             if (e.since) add('Since', incidentClock(e.since));
             if (e.summary) add('Last answer', incidentText(e.summary));
@@ -625,6 +625,7 @@ function incidentSummaryRow(incident, nowMs) {
     const tone = INCIDENT_SEVERITY[incident.severity] ? incident.severity : 'warn';
     const meta = [escapeHtmlSafe(incidentDetectorLabel(incident.detector)), escapeHtmlSafe(incidentAge(incident.opened_at, nowMs))];
     if (incident.status === 'acknowledged') meta.push('being handled');
+    else if (incident.look === 'gone') meta.push('not found any more');
     else if (incident.fix && incident.fix.state === 'offer') meta.push('<span class="inc-tag-fix">Fix available</span>');
     const testTag = incident.test ? '<span class="inc-tag-test">Test</span>' : '';
     return `<button type="button" class="inc-sum-row is-${tone}" data-open-incident="${incident.id}"><span class="inc-dot" aria-hidden="true"></span><span class="inc-num">#${incident.id}</span><span class="inc-sum-text">${escapeHtmlSafe(incidentText(incident.title || 'Incident'))}</span><span class="inc-sum-meta">${testTag}${meta.join(' · ')}</span></button>`;
@@ -645,17 +646,20 @@ function renderHealthIncidentsSummary(data) {
     let chipsHtml = '';
     let rowsHtml;
     if (data.error) rowsHtml = `<div class="inc-sum-empty">Could not reach the anomaly detection: ${escapeHtmlSafe(data.error)}</div>`;
-    else if (data.status && data.status.enabled === false) rowsHtml = '<div class="inc-sum-empty">Anomaly detection is off: nothing is compared and no incident is opened.</div>';
     else {
-        const open = data.open.filter((i) => i.status === 'open').sort(incidentOrder);
+        const off = !!data.status && data.status.enabled === false;
+        // one the newest check did not find any more needs nobody now, so it is counted apart and stands below the rest
+        const gone = data.open.filter((i) => i.status === 'open' && i.look === 'gone').sort(incidentOrder);
+        const open = data.open.filter((i) => i.status === 'open' && i.look !== 'gone').sort(incidentOrder);
         const handled = data.open.filter((i) => i.status === 'acknowledged').sort(incidentOrder);
         if (open.length) chipsHtml += `<span class="inc-chip is-${open.some((i) => i.severity === 'critical') ? 'down' : 'warn'}">${open.length} need${open.length === 1 ? 's' : ''} a look</span>`;
         if (handled.length) chipsHtml += `<span class="inc-chip is-muted">${handled.length} being handled</span>`;
-        const all = open.concat(handled);
+        if (gone.length) chipsHtml += `<span class="inc-chip is-muted">${gone.length} not found any more</span>`;
+        const all = open.concat(handled, gone);
         const nowMs = Date.now();
-        rowsHtml = all.length
+        rowsHtml = (off ? `<div class="inc-sum-empty">Anomaly detection is off: nothing is compared and no incident is opened.${all.length ? ' These were open before that, and nothing checks them now:' : ''}</div>` : '') + (all.length
             ? all.slice(0, 3).map((i) => incidentSummaryRow(i, nowMs)).join('') + (all.length > 3 ? `<div class="inc-sum-more">and ${all.length - 3} more under All incidents</div>` : '')
-            : `<div class="inc-sum-empty">No open incidents. ${escapeHtmlSafe(incidentsWatchingText(data.status || {}, incidentsNamedTablets(data.status || {})))}</div>`;
+            : off ? '' : `<div class="inc-sum-empty">No open incidents. ${escapeHtmlSafe(incidentsWatchingText(data.status || {}, incidentsNamedTablets(data.status || {})))}</div>`);
     }
     incidentsPut(chips, chipsHtml);
     incidentsPut(rows, rowsHtml);
@@ -674,7 +678,7 @@ function renderHardwareIncidentNote(data) {
     let html = '';
     let tone = 'quiet';
     if (data.error) html = '';
-    else if (data.status && data.status.enabled === false) html = '<span>Anomaly detection is off</span> · <button type="button" class="health-card-link" data-open-incident="">Incidents</button>';
+    else if (data.status && data.status.enabled === false && !data.open.some(incidentIsHardware)) html = '<span>Anomaly detection is off</span> · <button type="button" class="health-card-link" data-open-incident="">Incidents</button>';
     else {
         const hardware = data.open.filter(incidentIsHardware).sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || incidentOrder(a, b));
         if (hardware.length) {
@@ -1076,13 +1080,12 @@ async function fillIncidentAdvisorModels(saved) {
 // <Jun Kai start> the switch for all AI features lives on the AI Settings page; read when the drawer opens
 let incidentsAiAllOn = true;
 async function incidentsLoadAiAll() {
+    incidentsAiAllOn = false; // not read: the drawer offers no AI either
     try {
         const response = await fetch('/api/admin/ai-settings', { cache: 'no-store' });
         const data = await response.json();
         if (response.ok && data.success && data.settings) incidentsAiAllOn = data.settings.all !== false;
-    } catch {
-        incidentsAiAllOn = true;
-    }
+    } catch { /* stays off */ }
 }
 // <Jun Kai end>
 
@@ -1091,10 +1094,10 @@ function incidentsAiState() {
     const localAi = incidentsAiAllOn; // <Jun Kai/> the AI Settings switch for all AI features
     const note = document.getElementById('incidents-advisor-help');
     if (note) note.textContent = !localAi ? 'Not used while AI is switched off on the AI Settings page.' : incidentsModelsAsked ? incidentsModelsHelp : 'Ollama is asked for its models once this is saved.';
-    const allOff = document.getElementById('incidents-ai-all-off');
-    if (allOff) {
-        allOff.hidden = localAi;
-    }
+    // with every AI feature off the switch and the model change nothing, so one line stands in their place
+    const allOff = document.getElementById('incidents-ai-all-off'), rows = document.getElementById('incidents-ai-rows');
+    if (allOff) allOff.hidden = localAi;
+    if (rows) rows.hidden = !localAi;
 }
 
 function bindIncidentsDrawer(drawer) {

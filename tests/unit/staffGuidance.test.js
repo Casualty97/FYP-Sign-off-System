@@ -124,8 +124,8 @@ test('the full core step says only what a reading measured: one server, one core
 const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) or an error from the server logs. ' +
     'Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. The History on the Operating Hours page says when the kiosk stopped and started, and why.';
-const ADVICE = 'For what to do next, read the box "Advice from rules" or "AI adviser" in the panel of this incident on the Maintenance & Diagnostics page. ' +
-    'If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.';
+const ADVICE = 'For what to do next, read the advice box in the panel of this incident on the Maintenance & Diagnostics page. ' +
+    'If the incident is still open and the box has no advice yet, press the button in it.';
 
 test('where to look is a step of its own, given once however many causes share it: the server log for a restart, the list of changes for the rest', () => {
     const steps = (group, verdictOf) => guidanceFor(found(group, verdictOf)).steps;
@@ -498,14 +498,14 @@ test('once the readings firmly show the two servers used little of the CPU, othe
     assert.equal(lastStep(guidanceFor(found('memory'))).text.endsWith(`only that the cause was not found there. Look at the possible explanations listed here. ${ADVICE}`), true);
 });
 
-test('the advice is sent to the adviser box by the names and buttons the page really shows, with AI off and with AI on', () => {
+test('the advice is sent to the advice box, which has one button with AI off and with AI on, and names no AI that may be off', () => {
     const page = sourceOf('frontend/admin/js/maintenanceIncidents.js');
     for (const part of ["'<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>'", '<button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button>',
         '<button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button>', "miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all"]) assert.equal(page.includes(part), true, part);
     // a closed incident with no advice gets no button, which is why the sentence only speaks of an open one
-    assert.match(page, /else if \(done\) inner = '<p class="mt-soft">No advice was given for this one\.<\/p>';\r?\n\s*\/\/ AI off: the built in rules still answer\r?\n\s*else if \(!on\) inner = /);
+    assert.match(page, /else if \(done\) inner = '<p class="mt-soft">No advice was given for this one\.<\/p>';\r?\n\s*\/\/ AI off or not running: the built in rules still answer\r?\n\s*else if \(!on\) inner = /);
     assert.equal(sourceOf('frontend/admin/admin.html').includes('<span class="nav-label">Maintenance &amp; Diagnostics</span>'), true);
-    assert.equal(ADVICE.includes('If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.'), true);
+    assert.doesNotMatch(ADVICE, /\bAI\b/);
     // every closing step ends on it, and so does the note of a kind that does not use the readings. Nothing says "the advice shown with this incident".
     for (const out of everyAnswer()) {
         if (out.steps.some((s) => s.key === null) && out.state === 'read') assert.equal(lastStep(out).text.endsWith(` ${ADVICE}`), true, lastStep(out).text);
@@ -844,12 +844,15 @@ function incidentFilePage(more = {}) {
 const shown = (guidance) => incidentFilePage().miFileGuidance({ file: { guidance } });
 const count = (html, part) => html.split(part).length - 1;
 // what is left of the block once the few tags it may use are taken out: any other tag, a button or a link among them, stays
-const withoutItsTags = (html) => html.replace(/<\/?(div|h5|ul|ol|li|span|small|p)( (class|data-v)="[a-z -]*")*>/g, '');
+// the fold around the findings only opens and closes them, so its own tags are taken out too
+const FOLD_TAGS = /<details class="mt-fold" data-k="null:points">|<summary data-act="fold" data-h="points">|<\/?b>|<\/summary>|<\/details>/g;
+const withoutItsTags = (html) => html.replace(FOLD_TAGS, '').replace(/<\/?(div|h5|ul|ol|li|span|small|p)( (class|data-v)="[a-z -]*")*>/g, '');
+const FOLD = (says) => `<details class="mt-fold" data-k="null:points"><summary data-act="fold" data-h="points"><b>What the readings point to</b><span>${says}</span></summary>`;
 const NOTE = 'This advice follows fixed rules on the findings above. It does not use AI and it starts nothing by itself.';
 
 test('the incident file shows the advice in its four groups, each with its own tag, and the steps as a numbered list', () => {
     const html = shown(guidanceFor(found('requests', { blocked: 'seen', restart: 'not known', pool: 'not seen in the readings kept' })));
-    assert.equal(html.startsWith('<div class="mt-srv mt-guide"><h5>What the readings point to</h5><ul class="mt-inv-list mt-srv-list">'), true, html.slice(0, 120));
+    assert.equal(html.startsWith(FOLD('1 confirmed, 3 possible, 1 could not be checked') + '<ul class="mt-inv-list mt-srv-list">'), true, html.slice(0, 220));
     // only the name of a confirmed cause: its sentences are in the findings right above
     assert.equal(html.includes('<li data-v="seen"><span class="mt-inv-here">Confirmed by the readings</span>A server was blocked and could not answer</li>'), true);
     assert.equal(html.includes(FOR), false);
@@ -859,9 +862,11 @@ test('the incident file shows the advice in its four groups, each with its own t
     assert.equal(html.includes('<li data-v="not-seen"><span class="mt-inv-here">Unlikely</span>A server used a full core&#39;s worth of CPU over a reading</li>'), true);
     assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Could not be checked</span>The readings cannot say whether a server started or restarted.' +
         `<small>To find out: ${LOG}</small></li>`), true);
-    assert.equal(html.includes('</ul><h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list"><li>A server stopped answering for a moment.'), true);
+    // the steps stand below the fold, so they are in sight without opening it
+    assert.equal(html.includes('</details><div class="mt-srv mt-guide"><h5>What you can do</h5><ol class="mt-inv-list"><li>A server stopped answering for a moment.'), true);
     assert.equal(count(html, '<ol'), 1);
-    assert.equal(html.endsWith(`</ol><p class="mt-soft mt-inv-note">${NOTE} Confirmed is what the findings above mark as Seen: the readings show it, which is not proof that it caused the incident.</p></div>`), true, html.slice(-200));
+    assert.equal(html.includes(`</ul><p class="mt-soft mt-inv-note">${NOTE} Confirmed is what the findings above mark as Seen: the readings show it, which is not proof that it caused the incident.</p></details>`), true, html);
+    assert.equal(html.endsWith('</ol></div>'), true, html.slice(-200));
     // confirmed first, then possible, then what the readings point away from, then what cannot be told, then the steps
     const places = ['Confirmed by the readings', 'Possible, not confirmed', 'Not seen in the readings kept', 'Unlikely', 'Could not be checked', 'What you can do'].map((part) => html.indexOf(part));
     assert.deepEqual(places, [...places].sort((a, b) => a - b));
@@ -873,12 +878,12 @@ test('the incident file leaves out a group that has nothing, and only speaks of 
     for (const tag of ['Confirmed', 'Possible, not confirmed', 'Could not be checked', 'Not seen in the readings kept', 'mark as Seen']) assert.equal(cpu.includes(tag), false, tag);
     assert.equal(count(cpu, '<span class="mt-inv-here">Unlikely</span>'), 2);
     assert.equal(count(cpu.slice(cpu.indexOf('<ol')), '<li>'), 2);
-    assert.equal(cpu.endsWith(`<p class="mt-soft mt-inv-note">${NOTE}</p></div>`), true);
+    assert.equal(cpu.includes(`<p class="mt-soft mt-inv-note">${NOTE}</p></details>`), true);
     // steps alone, or groups alone, still make a block
     assert.equal(shown({ steps: [{ key: null, text: 'Check the server log.' }] }),
-        `<div class="mt-srv mt-guide"><h5>What the readings point to</h5><h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list"><li>Check the server log.</li></ol><p class="mt-soft mt-inv-note">${NOTE}</p></div>`);
+        `<div class="mt-srv mt-guide"><h5>What you can do</h5><ol class="mt-inv-list"><li>Check the server log.</li></ol><p class="mt-soft mt-inv-note">${NOTE}</p></div>`);
     assert.equal(shown({ possible: [{ text: 'Another program.' }] }),
-        `<div class="mt-srv mt-guide"><h5>What the readings point to</h5><ul class="mt-inv-list mt-srv-list"><li><span class="mt-inv-here">Possible, not confirmed</span>Another program.</li></ul><p class="mt-soft mt-inv-note">${NOTE}</p></div>`);
+        `${FOLD('1 possible')}<ul class="mt-inv-list mt-srv-list"><li><span class="mt-inv-here">Possible, not confirmed</span>Another program.</li></ul><p class="mt-soft mt-inv-note">${NOTE}</p></details>`);
 });
 
 test('a cause the readings show while some of them point away is one line in the incident file, and the readings that point away are still said', () => {
@@ -962,7 +967,7 @@ test('the incident file adds no line under an item that has none: no check, no s
     const told = shown({ unknown: [{ key: null, text: 'One thing.' }, { key: null, text: 'Another thing.', check: '' }, { key: null, text: 'A third thing.', check: null }] });
     assert.equal(told.includes(line('not-known', 'Could not be checked', 'One thing.') + line('not-known', 'Could not be checked', 'Another thing.') + line('not-known', 'Could not be checked', 'A third thing.')), true, told);
     assert.equal(told.includes('Check'), false);
-    assert.equal(told.includes('undefined') || told.includes('null'), false);
+    assert.equal(told.includes('undefined') || told.replace(FOLD_TAGS, '').includes('null'), false);
     // a confirmed cause whose sentences are missing, or are not a list, still shows its name
     const bare = shown({ seen: [{ key: 'blocked', title: 'A server was blocked' }, { key: 'pool', title: 'Requests waited', evidence: 'at noon' }, { key: 'heap', title: 'Close to its limit', evidence: null }] });
     assert.equal(bare.includes(line('seen', 'Confirmed by the readings', 'A server was blocked') + line('seen', 'Confirmed by the readings', 'Requests waited') + line('seen', 'Confirmed by the readings', 'Close to its limit')), true, bare);
@@ -1048,7 +1053,7 @@ test('the advice block sits right under the findings from inside the servers, in
     const html = page.miFileReads(extra, { events: [] });
     const [findings, advice] = [page.miFileServers(extra), page.miFileGuidance(extra)];
     assert.equal(findings.includes('A server was blocked and could not answer'), true, findings);
-    assert.equal(advice.startsWith('<div class="mt-srv mt-guide"><h5>What the readings point to</h5>'), true, advice.slice(0, 80));
+    assert.equal(advice.startsWith(FOLD('1 confirmed, 3 possible')), true, advice.slice(0, 220));
     // the findings come first and the advice follows them with nothing in between, inside the readings part
     assert.equal(html.includes(findings + advice), true);
     assert.equal(html.startsWith('<section') && html.endsWith('</section>'), true);

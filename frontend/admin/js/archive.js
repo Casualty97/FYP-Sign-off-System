@@ -44,8 +44,7 @@ async function loadArchiveData() {
             tbody.innerHTML = `
                 <tr>
                     <td colspan="10" style="text-align: center; padding: 40px; color: #ef4444;">
-                        ❌ Error connecting to server<br>
-                        <small class="text-muted">${error.message}</small>
+                        Could not load the archived feedback: ${escapeHtml(String(error.message || 'no answer').replace(/[.]$/, ''))}. <button type="button" class="ui-link" onclick="loadArchiveData()">Try again</button>
                     </td>
                 </tr>
             `;
