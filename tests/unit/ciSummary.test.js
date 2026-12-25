@@ -191,6 +191,15 @@ test('the program itself: a skipped group is counted, a file that only skips is 
         };
         put('a.test.js', "test('fine', () => {}); describe('group', () => { test('fine too', () => {}); }); describe.skip('left out', () => { test('never', () => {}); });");
         assert.deepEqual(run('true'), [0, 'Unit tests, part 1 of 1: 1 of 1 test files, 2 tests, 2 passed, 1 skipped.']);
+        // Node ends with 0 for a group that breaks while its tests are listed
+        put('b.test.js', "test('fine', () => {}); describe('group', () => { throw new Error('no such module'); });");
+        const [broken, group] = run('');
+        assert.equal(broken, 1);
+        assert.match(group, /^failed: b\.test\.js: group$/m);
+        put('b.test.js', "test('fine', () => {}); test('later', { todo: true }, () => { throw new Error('not yet'); });");
+        assert.equal(run('true')[0], 0, 'a test that is still to do may fail');
+        put('b.test.js', "describe.skip('all of it', () => { test('never', () => {}); });");
+        assert.deepEqual([run('true')[0], run('')[0]], [1, 0], 'a file with only a skipped group is like one with only skipped tests');
         put('b.test.js', "test('needs Python', (t) => t.skip());");
         const [[red, why], [green, said]] = [run('true'), run('')];
         assert.deepEqual([red, green], [1, 0]);
