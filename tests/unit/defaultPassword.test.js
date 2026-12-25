@@ -38,7 +38,7 @@ const db = {
     get(sql, params, callback) {
         statements.push(`${sql} ${JSON.stringify(params)}`);
         if (answers === 'nothing') return;
-        if (answers === 'an error') { setImmediate(() => callback(new Error('connect ECONNREFUSED'))); return; }
+        if (answers === 'an error') { setImmediate(() => callback(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }))); return; }
         let row = account && account.username.toLowerCase() === String(params[0]).toLowerCase() ? { ...account } : undefined;
         if (row && /is_active = 1/.test(sql) && !row.is_active) row = undefined;
         if (row && /\(is_deleted = 0 OR is_deleted IS NULL\)/.test(sql) && row.is_deleted) row = undefined;
@@ -282,6 +282,25 @@ test('a database that is not there yet at the start gives no line and does not e
     await until(() => statements.length);
     for (let i = 0; i < 5; i++) await settle();
     assert.deepEqual([lost, said], [[], []]);
+});
+
+test('when MySQL comes later than the look of the start, the look is taken again until it could ask', async (t) => {
+    defaultPassword.reset();
+    account.password_hash = hashOf(PUBLIC);
+    answers = 'an error';
+    const { run } = startOfTheServer(t);
+    const again = [], real = global.setTimeout;
+    t.mock.method(global, 'setTimeout', (fn, ms, ...rest) => (ms === 60000 ? { unref() {}, at: again.push(fn) } : real(fn, ms, ...rest)));
+    run();
+    await until(() => again.length === 1);
+    again[0]();
+    await until(() => again.length === 2);
+    assert.deepEqual(said, []);
+    answers = 'normal';
+    again[1]();
+    await until(() => said.length);
+    assert.match(said[0][1], /The account root_made_up still has its default password/);
+    assert.equal(again.length, 2);
 });
 
 test('nothing is printed when the account has another password', async () => {

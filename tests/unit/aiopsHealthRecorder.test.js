@@ -115,6 +115,11 @@ test('the mail login is checked every 30 minutes, and an account that is not set
     const third = await recorder.runNow();
     assert.equal(third.results.some((r) => r.key === 'email'), true);
     assert.equal(calls.email, 2);
+    advance(-8 * 60 * 60 * 1000); // the clock of the PC is set back: the next check is not 8 hours away
+    await recorder.runNow();
+    assert.equal(calls.email, 3);
+    await recorder.runNow();
+    assert.equal(calls.email, 3);
 
     const timedOut = { key: 'email', status: 'down', summary: 'Cannot reach the mail server', detail: { error: 'SMTP check timed out after 15000 ms' }, latencyMs: null };
     const other = fakes({ email: timedOut });

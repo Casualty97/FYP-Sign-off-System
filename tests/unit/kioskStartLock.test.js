@@ -58,4 +58,13 @@ test('the exported kiosk start is the shared one', () => {
     assert.equal(control.startKiosk.length, 1);
     assert.equal(control.startKiosk.name, '', 'startKiosk is the wrapper made by sharedStart, not the raw start');
 });
+
+test('a start attempt that lies in the future counts for nothing: the clock of the PC was set back since', (t) => {
+    let now = Date.parse('2026-12-26T09:00:00Z');
+    t.mock.method(Date, 'now', () => now);
+    control.noteStartAttempt();
+    assert.equal(control.lastStartAttempt(), now);
+    now -= 8 * 60 * 60 * 1000;
+    assert.equal(control.lastStartAttempt(), 0, 'or the policies would start no kiosk server for 8 hours');
+});
 // <Jun Kai end>
