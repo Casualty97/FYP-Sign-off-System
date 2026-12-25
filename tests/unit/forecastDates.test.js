@@ -367,10 +367,10 @@ function series(t, points) {
             const sums = new Map();
             for (const x of points.filter((q) => q.t >= now - p[2] * 1000)) {
                 const key = Math.floor(x.t / 1000 / p[0]) * p[0], s = sums.get(key) || { t: key, n: 0, sum: 0, k: 0 };
-                s.n += x.n || 60; s.sum += x.v; s.k++; s.total = Math.max(s.total || 0, x.total || TOTAL);
+                s.n += x.n || 60; s.sum += x.v; s.k++; s.cpu = x.cpu; s.total = Math.max(s.total || 0, x.total || TOTAL);
                 sums.set(key, s);
             }
-            return [...sums.values()].map((s) => ({ t: s.t, n: s.n, disk: 50, diskUsedGb: s.sum / s.k, diskTotalGb: s.total }));
+            return [...sums.values()].map((s) => ({ t: s.t, n: s.n, cpu: s.cpu, disk: 50, diskUsedGb: s.sum / s.k, diskTotalGb: s.total }));
         }
         return [{ next: null, days: 0, oldest: null, newest: null }];
     };
@@ -401,6 +401,16 @@ test('the Hardware page: after two days without a new sample the full date stays
     assert.equal((await ask(9 * DAY, 24)).disk.passed, true);
     // the disk uses the same 30 days of hourly readings at every forecast length, so 40 days later both say the same: no date
     for (const horizon of [24, 720]) assert.equal((await ask(40 * DAY, horizon)).disk, null, 'horizon ' + horizon);
+});
+
+test('the Hardware page: after the clock was set back no kept answer from a time still to come is used', async (t) => {
+    const points = readings().map((p, i) => ({ ...p, cpu: i }));
+    const ask = series(t, points);
+    const long = await ask(0, 720), short = await ask(0, 24);
+    assert.equal(long.disk.measuredAt, new Date(LAST).toISOString());
+    const back = await ask(-DAY, 720), shortBack = await ask(-DAY, 24);
+    assert.equal(back.disk.measuredAt, new Date(LAST - DAY).toISOString());
+    assert.notDeepEqual(shortBack.replay.cpu.usual, short.replay.cpu.usual, 'the past days are read again');
 });
 
 test('the Hardware page: the first samples after a break count at once, and a reading from a time still to come never does', async (t) => {

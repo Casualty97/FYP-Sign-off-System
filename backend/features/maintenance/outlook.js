@@ -340,7 +340,8 @@ function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS, hourly = f
         return running;
     }
     return async function current() {
-        if (clock() - cache.at < CACHE_MS && (!hourly || cache.hour === hourOf(clock()))) return cache.value;
+        const kept = clock() - cache.at; // below 0: the clock was set back
+        if (kept >= 0 && kept < CACHE_MS && (!hourly || cache.hour === hourOf(clock()))) return cache.value;
         let timer;
         const late = new Promise((resolve) => { timer = setTimeout(() => resolve(cache.value), waitMs); });
         try {

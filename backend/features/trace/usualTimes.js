@@ -81,7 +81,7 @@ async function usualTimes(asked, { run = pageQuery, now = Date.now } = {}) {
     const at = now();
     const before = beforeTime(asked, at);
     const forNow = before.getTime() === at;
-    if (forNow && cached && at - cached.at < CACHE_MS && run === pageQuery) return cached.answer;
+    if (forNow && cached && at >= cached.at && at - cached.at < CACHE_MS && run === pageQuery) return cached.answer; // not when the clock was set back
     const rows = await run(PAST_SQL, [before, before]);
     const answer = { before: before.toISOString(), days: DAYS, min: MIN_TIMES, steps: summarise(rows) };
     if (forNow && run === pageQuery) cached = { at, answer };

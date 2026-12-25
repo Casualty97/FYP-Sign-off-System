@@ -30,7 +30,7 @@ const kept = new Map();
 async function usualBefore(fromMs, readUsual, now) {
     const key = new Date(fromMs).toISOString();
     const hit = kept.get(key);
-    if (hit && now - hit.at < CACHE_MS) return hit.answer;
+    if (hit && now >= hit.at && now - hit.at < CACHE_MS) return hit.answer; // not when the clock was set back
     const answer = await readUsual(key);
     kept.set(key, { at: now, answer });
     while (kept.size > CACHE_MAX) kept.delete(kept.keys().next().value);

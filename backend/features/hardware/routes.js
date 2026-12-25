@@ -68,10 +68,12 @@ async function longRows(secondsBack, bucketSeconds) {
 // forecast its answer is kept for LONG_CACHE_MS.
 const REPLAY_PARTS = ['cpu', 'memory', 'gpu'];
 let replayCache = { key: null, at: 0, value: null };
+// an answer from a time still to come (the clock was set back) is not used again
+const stillGood = (cache, key) => cache.key === key && Date.now() >= cache.at && Date.now() - cache.at < LONG_CACHE_MS;
 
 async function replayChecks(current, horizonHours) {
     const key = [horizonHours, current.retentionDays].join('|');
-    if (replayCache.key === key && Date.now() - replayCache.at < LONG_CACHE_MS) return replayCache.value;
+    if (stillGood(replayCache, key)) return replayCache.value;
     const bucketMs = FORECAST_BUCKET_SECONDS * 1000;
     const buckets = await bucketedRows(current.retentionDays * 86400, FORECAST_BUCKET_SECONDS);
     const steps = Math.round((horizonHours * 3600) / FORECAST_BUCKET_SECONDS);
@@ -135,7 +137,7 @@ function diskNow(disk, now) {
 // More than 2 days ahead: one average per day that has at least an hour of samples (closed days are left out)
 async function dailyForecast(current) {
     const key = [current.forecastHours, current.retentionDays, current.intervalSeconds].join('|');
-    if (longCache.key === key && Date.now() - longCache.at < LONG_CACHE_MS) return longCache.value;
+    if (stillGood(longCache, key)) return longCache.value;
     const days = Math.round(current.forecastHours / 24);
     // the daily summaries are kept for good, so the window is not cut to the keep period of the samples
     const windowDays = Math.max(30, 2 * days);
