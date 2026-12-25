@@ -634,16 +634,20 @@ function mtlSignoff(s) {
         const have = mtlNum(s.trendDays) || 0, need = mtlNum(s.needTrendDays) || 10;
         return row('Sign off time', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}. Too few days to see a trend (${have} of ${need}). A day counts with at least ${mtlNum(s.dayMin) || 3} sign offs.</p>`);
     }
+    // the slowest sign offs of the newest days, by their 9 in 10 time
+    const slowest = (t) => {
+        const count = mtlNum(t.newN) || 0, on = `${(mtlNum(t.newDays) || 1) > 1 ? 'since' : 'on'} ${mtlDay(Date.parse(t.since))}`;
+        return `${count < 10 ? 'the slowest' : '1 in 10'} of ${mtlCount(count, 'sign off', 'sign offs')} ${on} took ${mtlMs(mtlNum(t.newTime) || 0)}${count < 10 ? '' : ' or more'}`;
+    };
     // one step up or down some days ago is no rise a day: both times, and one day alone does not count as lasting
     if (s.state === 'changed') {
         const lately = mtlNum(s.newTime) || 0, days = mtlNum(s.newDays) || 1, on = mtlDay(Date.parse(s.since)), slower = s.slower === true;
-        return row(slower ? 'Sign offs take longer now' : 'Sign offs are faster now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: half of ${mtlCount(mtlNum(s.newN) || 0, 'sign off', 'sign offs')} ${days > 1 ? 'since' : 'on'} ${on} took ${mtlMs(lately)} or more. Before that it was ${mtlMs(mtlNum(s.oldTime) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: slower && days > 1 });
+        return row(slower ? 'Sign offs take longer now' : 'Sign offs are faster now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: half of ${mtlCount(mtlNum(s.newN) || 0, 'sign off', 'sign offs')} ${days > 1 ? 'since' : 'on'} ${on} took ${mtlMs(lately)} or more. Before that it was ${mtlMs(mtlNum(s.oldTime) || 0)}.${s.tail ? ` The slow ones began earlier: ${slowest(s.tail)}.` : days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: slower && (days > 1 || !!s.tail) });
     }
     // the usual sign off is as quick as before, and the slowest ones are not
     if (s.state === 'tail') {
-        const days = mtlNum(s.newDays) || 1, on = mtlDay(Date.parse(s.since)), lately = mtlNum(s.newTime) || 0, count = mtlNum(s.newN) || 0;
-        const who = `${count < 10 ? 'the slowest' : '1 in 10'} of ${mtlCount(count, 'sign off', 'sign offs')} ${days > 1 ? 'since' : 'on'} ${on}`;
-        return row('Some sign offs take much longer now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: ${who} took ${mtlMs(lately)}${count < 10 ? '' : ' or more'}. Before that 9 in 10 took under ${mtlMs(mtlNum(s.oldTime) || 0)}. Half of them took under ${mtlMs(mtlNum(s.newMedian) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: days > 1 });
+        const days = mtlNum(s.newDays) || 1, lately = mtlNum(s.newTime) || 0;
+        return row('Some sign offs take much longer now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: ${slowest(s)}. Before that 9 in 10 took under ${mtlMs(mtlNum(s.oldTime) || 0)}. Half of them took under ${mtlMs(mtlNum(s.newMedian) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: days > 1 });
     }
     if (s.state === 'steady') {
         return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}, and no rise is clear.</p>`);

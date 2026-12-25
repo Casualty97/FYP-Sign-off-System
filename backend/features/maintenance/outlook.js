@@ -58,15 +58,18 @@ const LATELY_HOURS = 72;        // the newest hours are held against the hours b
 const SLOW_HOURS = 3;           // so many newest hours in a row over the range before it is told
 const SLOW_FLOOR_MS = 25;       // and so many ms over it, the floor of the journey sheet's steps (usualTimes.js)
 const SERVICES = ['database', 'kiosk'];
-const DAY_TRACES = 200;          // the newest 200 sign offs of each day, so one load test day cannot hide the others
+// the newest 200 saved sign offs of each day, so one load test day cannot hide the others, and 200 of the ones that were
+// not saved, counted on their own: a day with many failed saves must not push the saved ones out
+const DAY_TRACES = 200;
 const CACHE_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
 const WAIT_MS = 1500;
 
 const TRACE_SQL = `SELECT received_at, outcome, feedback_id, line_ms, gate_ms, save_ms FROM (
     SELECT received_at, outcome, feedback_id, line_ms, gate_ms, save_ms,
-        ROW_NUMBER() OVER (PARTITION BY DATE(CONVERT_TZ(received_at, '+00:00', '+08:00')) ORDER BY received_at DESC, id DESC) AS k
-    FROM submission_traces WHERE received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ?) t
+        ROW_NUMBER() OVER (PARTITION BY DATE(CONVERT_TZ(received_at, '+00:00', '+08:00')), (feedback_id IS NOT NULL OR COALESCE(outcome, '') IN ('saved', 'saved_late'))
+            ORDER BY received_at DESC, id DESC) AS k
+    FROM submission_traces WHERE received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ? AND COALESCE(outcome, '') <> 'daily_limit') t
     WHERE k <= ${DAY_TRACES}`;
 const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY AND created_at <= ?`;
 const SNAP_SQL = `SELECT taken_at AS at, meant_open FROM maintenance_snapshots WHERE taken_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND taken_at <= ?`;
@@ -114,8 +117,11 @@ function signoffOutlook(rows) {
     if (days.length < TREND_DAYS) return { ...out, state: 'untested', trendDays: days.length, needTrendDays: TREND_DAYS, dayMin: DAY_MIN };
     const trend = signoffTrend(days);
     if (trend) return { ...out, ...trend, state: 'rising' };
-    const changed = newestDays(days, 0.5), tail = changed ? null : newestDays(days, 0.9);
-    return changed ? { ...out, ...changed, state: 'changed' } : tail && tail.slower ? { ...out, ...tail, state: 'tail' } : out;
+    const changed = newestDays(days, 0.5), tail = newestDays(days, 0.9), slow = tail && tail.slower ? tail : null;
+    if (!changed) return slow ? { ...out, ...slow, state: 'tail' } : out;
+    // the slowest ones were slow for longer already: the first day of a slow middle time is then no single day
+    const longer = changed.slower && slow && slow.newDays > changed.newDays ? slow : null;
+    return { ...out, ...changed, state: 'changed', tail: longer && { since: longer.since, newDays: longer.newDays, newN: longer.newN, newTime: longer.newTime } };
 }
 
 // the days that can count in the trend: [day number, times], oldest first

@@ -97,6 +97,9 @@ test('a sign off time is only called steady after a rise was looked for', () => 
     assert.match(slow.more, /half of 50 sign offs since Wed 16 Dec took 900 ms or more\. Before that it was 200 ms\.<\/p>/);
     assert.match(once.more, /half of 10 sign offs on Wed 16 Dec took 900 ms or more\. Before that it was 200 ms\. One day does not show whether it stays that way\./);
     assert.deepEqual([once.warn, fast.name, fast.warn], [false, 'Sign offs are faster now', false]);
+    const both = words.mtlSignoff({ state: 'changed', n: 100, median: 70, p90: 20000, since: '2026-12-16T04:00:00.000Z', newDays: 1, newN: 10, newTime: 20000, oldTime: 70, slower: true, tail: { since: '2026-12-12T04:00:00.000Z', newDays: 5, newN: 50, newTime: 20000 } });
+    assert.match(both.more, /Before that it was 70 ms\. The slow ones began earlier: 1 in 10 of 50 sign offs since Sat 12 Dec took 20 s or more\.<\/p>$/);
+    assert.equal(both.warn, true, 'the first day of a slow middle time stays amber when some were slow before');
     const tail = { state: 'tail', n: 100, median: 70, p90: 20000, since: '2026-12-16T04:00:00.000Z', newDays: 5, newN: 50, newTime: 20000, oldTime: 72, newMedian: 69, slower: true };
     const some = words.mtlSignoff(tail), few = words.mtlSignoff({ ...tail, newDays: 1, newN: 6 });
     assert.deepEqual([some.name, some.value, some.warn, few.warn], ['Some sign offs take much longer now', 'about 20 seconds', true, false]);

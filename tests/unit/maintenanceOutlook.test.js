@@ -38,6 +38,32 @@ test('sign off time: the slowest saves are the ones whose visitor had left, and 
     assert.deepEqual([signoff.state, signoff.n, signoff.leftOut, signoff.newTime, signoff.slower], ['changed', 200, 0, 20000, true]);
 });
 
+test('sign off time: a day full of failed saves or of blocked repeats does not push the saved ones out of the read', async () => {
+    const { DatabaseSync } = require('node:sqlite');
+    const lite = new DatabaseSync(':memory:');
+    lite.function('CONVERT_TZ', { varargs: true }, (ms) => new Date(Number(ms) + 8 * HOUR).toISOString());
+    lite.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, received_at INTEGER, outcome TEXT, feedback_id INTEGER, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER)');
+    const put = lite.prepare('INSERT INTO submission_traces (received_at, outcome, feedback_id, line_ms, gate_ms, save_ms) VALUES (?, ?, ?, 1, 1, ?)');
+    const noon = T0 - 2 * DAY;
+    for (let i = 0; i < 30; i++) put.run(noon + i * 1000, ['saved', 'saved_late', 'client_gone'][i % 3], i % 3 === 1 ? null : i + 1, 20000);
+    for (let i = 0; i < 250; i++) put.run(noon + 60000 + i * 1000, 'daily_limit', null, null);
+    for (let i = 0; i < 250; i++) put.run(noon + 900000 + i * 1000, i % 2 ? 'error' : null, null, null);
+    const run = async (sql, params) => {
+        if (!sql.includes('submission_traces')) return [];
+        return lite.prepare(sql.replace(/INTERVAL (\d+) DAY/g, (_, n) => String(n * DAY))).all(...params.map(Number));
+    };
+    const { signoff } = await o.load({ run, now: T0 });
+    assert.deepEqual([signoff.n, signoff.leftOut], [30, 200], 'all 30 saved ones, and the 200 newest of the ones that were not saved');
+});
+
+test('sign off time: the first day of a slow middle time keeps the days before on which some were slow already', () => {
+    const at = (days) => o.signoffOutlook(lateSaves(8).filter((r) => r.received_at.getTime() < T0 + days * DAY));
+    const day = at(18);
+    assert.deepEqual([day.state, day.newDays, day.tail && day.tail.newDays, day.tail && day.tail.newN], ['changed', 1, 5, 50]);
+    const step = o.signoffOutlook(days(20, 5, (d) => (d === 19 ? 400 : 60)));
+    assert.deepEqual([step.state, step.newDays, step.tail], ['changed', 1, null], 'every sign off of one day');
+});
+
 test('sign off time: a growing slow tail is told by the 9 in 10 time while the middle time is still as before', () => {
     const at = (days) => o.signoffOutlook(lateSaves(4).filter((r) => r.received_at.getTime() < T0 + days * DAY));
     assert.equal(at(13).state, 'steady', '1 of 10 on the first day is not over the 9 in 10 time yet');
