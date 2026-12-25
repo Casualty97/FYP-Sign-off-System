@@ -4,7 +4,7 @@
 //   node kiosk-check.js marker add <appDir>              adds the visitor "CI marker" to the installed database
 //   node kiosk-check.js marker has <appDir>              exit 0 when the visitor "CI marker" is in the database
 //   node kiosk-check.js visitor add <appDir>             adds one whole visitor with awkward text and an email locked with the kiosk's key
-//   node kiosk-check.js visitor opens <appDir>           exit 0 when that email still opens with the key of this install
+//   node kiosk-check.js visitor opens <appDir>           exit 0 when the emails of all these visitors open with the key of this install
 //   node kiosk-check.js contents <appDir>                one line for each table: rows and a SHA-256 of their contents
 //   node kiosk-check.js scanner <port> <user> <ENV_NAME> prints the Bluetooth scanner's state and message, as the Assets page gets them
 // <Jun Kai start>
@@ -97,10 +97,13 @@ async function visitor(action, appDir) {
             return questions.length ? 0 : 1;
         }
         const [rows] = await conn.query('SELECT email_encrypted FROM users WHERE name = ?', [TRICKY]);
-        const [iv, tag, text] = String(rows.length === 1 && rows[0].email_encrypted).split(':');
-        const open = crypto.createDecipheriv('aes-256-gcm', keyOf(env), Buffer.from(iv, 'hex'), { authTagLength: 16 });
-        open.setAuthTag(Buffer.from(tag, 'hex'));
-        return open.update(text, 'hex', 'utf8') + open.final('utf8') === ADDRESS ? 0 : 1;
+        const opens = (row) => {
+            const [iv, tag, text] = String(row.email_encrypted).split(':');
+            const open = crypto.createDecipheriv('aes-256-gcm', keyOf(env), Buffer.from(iv, 'hex'), { authTagLength: 16 });
+            open.setAuthTag(Buffer.from(tag, 'hex'));
+            return open.update(text, 'hex', 'utf8') + open.final('utf8') === ADDRESS;
+        };
+        return rows.length && rows.every(opens) ? 0 : 1;
     });
 }
 
@@ -126,7 +129,8 @@ async function contents(appDir) {
         const made = [];
         for (const name of tables.map((t) => Object.values(t)[0]).sort()) {
             const [[one]] = await conn.query(`SHOW CREATE TABLE \`${name}\``);
-            made.push(one['Create Table'].replace(/ AUTO_INCREMENT=\d+/, ''));
+            // after a dump and a reload MySQL 8 also prints the character set in front of the collation it belongs to
+            made.push(one['Create Table'].replace(/ AUTO_INCREMENT=\d+/, '').replace(/ CHARACTER SET \w+(?= COLLATE )/g, ''));
         }
         lines.push(`structure ${made.length} ${sha(made.join('\n'))}`);
         const uploads = path.join(appDir, 'uploads');

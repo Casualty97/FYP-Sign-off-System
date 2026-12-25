@@ -172,61 +172,39 @@ try {
             foreach ($d in $case.Days) { $names["$d"] = (Get-Date).AddDays(-$d).ToString('yyyyMMdd-HHmmss') + '-build1' }
             # names the installer does not give are left alone
             foreach ($n in @($names.Values) + @('copy for the visit', '20200101-120000-mine', '20200101-120000-build1 - Copy', '20260230-120000-build1', '20200101-build1')) { New-Item -ItemType Directory -Path (Join-Path $folder $n) -Force | Out-Null }
+            # one with sign offs that are not in the database stays, however old it is
+            $holds = Join-Path $folder '20190101-000000-build1'
+            New-Item -ItemType Directory -Path $holds -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $holds 'NOT-IN-THE-DATABASE.txt') -Value 'made up'
             $gone = @(Get-OldBackups $folder $names['0'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) -join ', '
             $expected = @($case.Gone | ForEach-Object { $names["$_"] } | Sort-Object) -join ', '
             Test-That "backups an update deletes: $($case.Name)" ($gone -eq $expected) "deletes $gone, expected $expected"
         }
     }
-    # the backup step of an update itself, on made up folders and without MySQL: the older backup only goes after everything
-    # is in the new one
+    # the backup of an update itself, on made up folders and without MySQL: only a whole one gets a name with a date
     & {
         . (Join-Path $src 'KioskCommon.ps1')
         function Backup-KioskDatabase($Root, $App, $OutFile) { if ($held -eq 'the database') { throw 'no copy' }; Set-Content -LiteralPath $OutFile -Value 'made up' }
-        function Get-AppliedMigrations { }
+        function Invoke-SignOffs($App, $Arguments) { if ($held -eq 'the last number') { return 1 }; Set-Content -LiteralPath $Arguments[-1] -Value '{}'; return 0 }
         $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install-Kiosk.ps1'), [ref]$null, [ref]$null)
-        $functions = @{}
-        foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $functions[$f.Name] = $f }
-        . ([scriptblock]::Create($functions['Get-OldBackups'].Extent.Text))
-        $try = $functions['Install-Update'].Find({ param($n) $n -is [Management.Automation.Language.TryStatementAst] }, $true)
-        $lines = @($try.Body.Statements | ForEach-Object { $_.Extent.Text })
-        $from = 0..($lines.Count - 1) | Where-Object { $lines[$_].StartsWith('$stamp = ') }
-        $to = 0..($lines.Count - 1) | Where-Object { $lines[$_].StartsWith('if ((Compare-MySqlVersion') }
-        $step = [scriptblock]::Create($lines[$from..($to - 1)] -join "`r`n")
-        $undo = [scriptblock]::Create((@($try.CatchClauses[0].Body.Statements | ForEach-Object { $_.Extent.Text } | Where-Object { $_.StartsWith('if ($backup ') }) -join "`r`n"))
-        $Info = [pscustomobject]@{ build = 7 }
-        foreach ($held in @('', 'the database', 'backend\.env', 'backend\data\settings.json')) {
+        . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Save-Backup' }, $true).Extent.Text))
+        foreach ($held in @('', 'the database', 'the last number', 'backend\.env', 'backend\data\settings.json')) {
             $root = Join-Path $work ([guid]::NewGuid().ToString('N'))
             $app = Join-Path $root 'app'
-            $older = Join-Path $root 'data\backups\20200101-000000-build1'
-            foreach ($p in @($older, (Join-Path $app 'backend\data'))) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
+            foreach ($p in @((Join-Path $root 'data\backups\20200101-000000-build1'), (Join-Path $app 'backend\data'))) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
             foreach ($p in @('backend\.env', 'backend\data\settings.json')) { Set-Content -LiteralPath (Join-Path $app $p) -Value 'made up' }
             $lock = $null
             if ($held -eq 'backend\.env') { [IO.File]::Delete((Join-Path $app $held)) }
             if ($held -like 'backend\data*') { $lock = [IO.File]::Open((Join-Path $app $held), 'Open', 'ReadWrite', 'None') }
-            $stopped = $false
-            $backup = $null
-            $backupWhole = $false
-            try { . $step } catch { $stopped = $true } finally { if ($lock) { $lock.Dispose() } }
-            $stays = Test-Path -LiteralPath $older
-            $whole = (Test-Path -LiteralPath (Join-Path $backup 'database.sql')) -and (Test-Path -LiteralPath (Join-Path $backup 'env.txt')) -and (Test-Path -LiteralPath (Join-Path $backup 'backend-data\settings.json'))
-            . $undo # also after a whole backup: a later step of the update can fail
-            $left = @(Get-ChildItem -LiteralPath (Join-Path $root 'data\backups') -Directory | ForEach-Object { $_.Name }) -join ', '
-            if ($held) {
-                Test-That "an update stops when $held cannot be copied into the backup, and the older backup stays" ($stopped -and $stays -and -not $whole) "stopped $stopped, the older one stays $stays, whole $whole"
-                Test-That "half a backup is deleted again ($held was missing in it)" ($left -eq (Split-Path $older -Leaf)) "left: $left"
-            }
-            else {
-                Test-That 'an update deletes a backup of years ago once the new one is whole' (-not $stopped -and -not $stays -and $whole) "stopped $stopped, the older one stays $stays, whole $whole"
-                Test-That 'a whole backup stays when a later step of the update fails' ($left -eq (Split-Path $backup -Leaf)) "left: $left"
-            }
+            $first = $null
+            try { $first = Save-Backup $root $app 7 } catch { } finally { if ($lock) { $lock.Dispose() } }
+            $dated = @(Get-ChildItem -LiteralPath (Join-Path $root 'data\backups') -Directory | Where-Object { $_.Name -match '^\d' } | ForEach-Object { $_.Name }) -join ', '
+            if ($held) { Test-That "half a backup never looks like a whole one ($held was missing in it), and the older one stays" (-not $first -and $dated -eq '20200101-000000-build1') "with a date: $dated"; continue }
+            $second = Save-Backup $root $app 7
+            $files = @(@('database.sql', 'last.json', 'env.txt', 'backend-data\settings.json') | Where-Object { Test-Path -LiteralPath (Join-Path $first.Folder $_) }).Count
+            Test-That 'a whole backup holds the database, the last numbers and the settings, and the note can name it' ($files -eq 4 -and $first.Name -match '^\d{8}-\d{6}-build7$' -and $first.Sha256 -eq (Get-Sha256 (Join-Path $first.Folder 'database.sql'))) "$files files in $($first.Name)"
+            Test-That 'two backups in the same second get two folders' ($first.Name -ne $second.Name -and (Test-Path -LiteralPath $first.Folder) -and (Test-Path -LiteralPath $second.Folder)) "$($first.Name), $($second.Name)"
         }
-        # half a backup that cannot be deleted is told, or somebody could count on it
-        $notes = New-Object Collections.ArrayList
-        function Remove-Tree { $false }
-        function Write-Note([string]$Text) { [void]$notes.Add($Text) }
-        $backupWhole = $false
-        . $undo
-        Test-That 'half a backup that cannot be deleted is told with its folder' ($notes.Count -eq 1 -and "$($notes[0])".EndsWith($backup)) "told: $($notes -join ' | ')"
     }
 
     $r = Invoke-Installer (@('-Update') + $common)
