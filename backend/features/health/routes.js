@@ -36,7 +36,7 @@ router.get('/', auth.requireAuth, requestLimit.emailRefreshes, async (req, res) 
         // Check now asked too often (requestLimit.emailRefreshes): the email result is the kept one, and the card says why
         if (req.emailRefreshLimited) health.checks = health.checks.map((c) => (c.key === 'email' ? { ...c, limited: true } : c));
         // damaged settings files are told beside the checks, not as one: the background checks and the incidents do not use them
-        res.json({ success: true, health: { ...health, hidden, settingsFiles: settingsFile.problems() } });
+        res.json({ success: true, health: { ...health, hidden, settingsFiles: settingsFile.problems(), offlineAfterBroken: Boolean(healthSettings.note().problem) } });
     } catch (error) {
         console.error('❌ Health checks failed:', error);
         res.status(500).json({ success: false, error: 'Health checks failed: ' + error.message });
@@ -73,7 +73,7 @@ router.put('/layout', auth.requireAuth, (req, res) => {
 
 // GET /api/admin/health/settings  the System Health settings every admin works with: when a tablet counts as offline
 router.get('/settings', auth.requireAuth, (req, res) => {
-    res.json({ success: true, settings: healthSettings.read(), limits: healthSettings.LIMITS, defaults: healthSettings.DEFAULTS });
+    res.json({ success: true, settings: healthSettings.read(), ...healthSettings.note(), limits: healthSettings.LIMITS, defaults: healthSettings.DEFAULTS });
 });
 
 // PUT /api/admin/health/settings  (System Admin) { tabletOfflineMinutes }; out of range is refused with the field
@@ -86,7 +86,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
         res.json({ success: true, settings: result.settings });
     } catch (error) {
         console.error('❌ Could not save the health settings:', error);
-        res.status(500).json({ success: false, error: 'Could not save the settings' });
+        res.status(500).json({ success: false, error: error.forStaff || 'Could not save the settings' });
     }
 });
 

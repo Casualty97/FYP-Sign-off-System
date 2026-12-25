@@ -7377,7 +7377,7 @@ router.put('/countdown-management', auth.requireAdmin, (req, res) => { // <Jun K
 // Schedule, mode and automation files plus the kiosk status probe live in features/serverControl/control.js
 const serverControl = require('../serverControl/control');
 const scheduler = require('../serverControl/scheduler');
-const { readSchedulesConfig, writeSchedulesConfig, readModeConfig, writeModeConfig, resolveKioskStatus, logKioskStatusIfNeeded } = serverControl;
+const { readSchedulesConfig, policiesToChange, writeSchedulesConfig, readModeConfig, writeModeConfig, resolveKioskStatus, logKioskStatusIfNeeded } = serverControl;
 
 // <Jun Kai start>
 // Schedules are "policies" since supervisor meeting 03 (4 Nov 2026): Active or Stop, list order = priority.
@@ -7386,7 +7386,10 @@ const schedulePolicies = require('../serverControl/policies');
 const kioskOpenState = require('../serverControl/openState'); // whether the kiosk page is open now (Close kiosk, policies)
 const policyDraftCheck = require('../serverControl/draftCheck'); // what a change would do, before it is saved
 // every save below is recorded before and after, so Maintenance & Diagnostics can undo a save that closed the kiosk
-router.use('/server-schedules', require('../serverControl/policyChanges').middleware);
+const policyChanges = require('../serverControl/policyChanges');
+router.use('/server-schedules', policyChanges.middleware);
+// a save that was refused says why in staff words (forStaff, core/settingsFile.js)
+const notSaved = (res, err, sentence) => res.status(err.status || 500).json({ success: false, error: err.forStaff || sentence });
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -7409,7 +7412,7 @@ function placement(list, policy) {
 router.get('/server-schedules', auth.requireAuth, (req, res) => {
   try {
     const config = readSchedulesConfig();
-    res.json({ success: true, schedules: config.schedules.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
+    res.json({ success: true, unknown: Boolean(config.unknown), schedules: config.schedules.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
   } catch (err) {
     console.error('❌ Error fetching schedules:', err);
     res.status(500).json({ success: false, error: 'Failed to load the policies' });
@@ -7421,7 +7424,7 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
   const checked = schedulePolicies.normalize(req.body || {});
   if (checked.error) return res.status(400).json({ success: false, error: checked.error });
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange();
     if (config.schedules.some((s) => sameName(s.schedule_name, checked.policy.schedule_name))) {
       return res.status(400).json({ success: false, error: `A policy called "${checked.policy.schedule_name}" already exists` });
     }
@@ -7432,12 +7435,12 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
       created_at: new Date().toLocaleString('sv-SE')
     };
     config.schedules = schedulePolicies.place(config.schedules, policy).list;
-    if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
+    writeSchedulesConfig(config);
     console.debug(`✅ Policy "${policy.schedule_name}" added (${policy.action}, ${policy.schedule_type})`);
     res.json({ success: true, message: 'Policy created', schedule: policy, ...placement(config.schedules, policy) });
   } catch (err) {
     console.error('❌ Error adding policy:', err);
-    res.status(500).json({ success: false, error: 'Failed to create the policy' });
+    notSaved(res, err, 'Failed to create the policy');
   }
 });
 
@@ -7445,7 +7448,7 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
 router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   const scheduleId = parseInt(req.params.id, 10);
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange();
     const index = config.schedules.findIndex((s) => s.id === scheduleId);
     if (index === -1) return res.status(404).json({ success: false, error: 'Policy not found' });
     const existing = config.schedules[index];
@@ -7458,13 +7461,13 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
     const placed = schedulePolicies.place(config.schedules, updated, index);
     const moved = placed.moved;
     config.schedules = placed.list;
-    if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
+    writeSchedulesConfig(config);
     const where = placement(config.schedules, updated);
     if (!moved) { where.placedAbove = null; where.reason = null; }
     res.json({ success: true, message: 'Policy updated', schedule: updated, moved, ...where });
   } catch (err) {
     console.error('❌ Error updating policy:', err);
-    res.status(500).json({ success: false, error: 'Failed to update the policy' });
+    notSaved(res, err, 'Failed to update the policy');
   }
 });
 
@@ -7472,7 +7475,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
 // (POST, because PUT /server-schedules/:id would take "reorder" for an id.)
 router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange();
     const body = req.body || {};
     let ordered;
     if (body.order === 'default') {
@@ -7486,11 +7489,27 @@ router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <
       ordered = ids.map((id) => known.get(id));
     }
     config.schedules = ordered;
-    if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
+    writeSchedulesConfig(config);
     res.json({ success: true, schedules: ordered.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
   } catch (err) {
     console.error('❌ Error reordering policies:', err);
-    res.status(500).json({ success: false, error: 'Failed to save the order' });
+    notSaved(res, err, 'Failed to save the order');
+  }
+});
+
+// POST /api/admin/server-schedules/again  { key }  writes a new policy file while the old one is damaged or gone, with the
+// list the page was shown (policyChanges.saveAgain). The key says which list that was
+router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
+  try {
+    const again = policyChanges.saveAgain();
+    if (!again || again.key !== (req.body || {}).key) return res.status(409).json({ success: false, error: 'This list has changed in the meantime. Load the page again.' });
+    writeSchedulesConfig({ schedules: again.schedules });
+    kioskOpenState.reset();
+    console.log(`✅ The policy file was saved again with ${again.schedules.length} policies by ${req.session.user.username}`);
+    res.json({ success: true, saved_count: again.schedules.length });
+  } catch (err) {
+    console.error('❌ Error saving the policies again:', err);
+    notSaved(res, err, 'Failed to save the policies');
   }
 });
 
@@ -7509,8 +7528,10 @@ router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
         return res.status(400).json({ success: false, error: 'from must be a date like 2026-11-10, within 10 years of today' });
       }
     }
-    const manual = serverControl.readModeConfig().mode !== 'auto';
-    res.json({ success: true, preview: { ...schedulePolicies.preview(readSchedulesConfig().schedules, now, days, start), manual } });
+    const { mode } = serverControl.readModeConfig();
+    const { schedules, unknown } = readSchedulesConfig();
+    if (unknown) return res.status(503).json({ success: false, error: 'The policies are not known, so there is no plan to show.' });
+    res.json({ success: true, preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } });
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
     res.status(500).json({ success: false, error: 'Failed to build the preview' });
@@ -7540,7 +7561,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
   console.debug(`🗑️  Deleting schedule ID ${scheduleId}`);
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     const originalLength = config.schedules.length;
     
     config.schedules = config.schedules.filter(s => s.id !== scheduleId);
@@ -7552,9 +7573,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
       });
     }
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     console.debug(`✅ Schedule deleted successfully`);
     
@@ -7565,10 +7584,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
     
   } catch (err) {
     console.error('❌ Error deleting schedule:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to delete schedule'
-    });
+    notSaved(res, err, 'Failed to delete schedule'); // <Jun Kai/>
   }
 });
 
@@ -7581,7 +7597,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
   console.debug(`🔄 Toggling schedule ID ${forLog(scheduleId)} to ${forLog(is_active)}`); // <Jun Kai/>
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     const schedule = config.schedules.find(s => s.id === scheduleId);
     
     if (!schedule) {
@@ -7595,9 +7611,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
     schedule.is_active = is_active;
     schedule.updated_at = new Date().toLocaleString('sv-SE')
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     const status = is_active ? 'enabled' : 'disabled';
     console.debug(`✅ Schedule ${status} successfully`);
@@ -7609,10 +7623,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
     
   } catch (err) {
     console.error('❌ Error toggling schedule:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to toggle schedule'
-    });
+    notSaved(res, err, 'Failed to toggle schedule'); // <Jun Kai/>
   }
 });
 
@@ -7622,15 +7633,13 @@ router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { /
   console.debug('✅ Enabling all schedules');
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = true;
     });
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     res.json({
       success: true,
@@ -7640,10 +7649,7 @@ router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { /
     
   } catch (err) {
     console.error('❌ Error enabling schedules:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to enable schedules'
-    });
+    notSaved(res, err, 'Failed to enable schedules'); // <Jun Kai/>
   }
 });
 
@@ -7653,15 +7659,13 @@ router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { 
   console.debug('⏸️  Disabling all schedules');
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = false;
     });
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     res.json({
       success: true,
@@ -7671,10 +7675,7 @@ router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { 
     
   } catch (err) {
     console.error('❌ Error disabling schedules:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to disable schedules'
-    });
+    notSaved(res, err, 'Failed to disable schedules'); // <Jun Kai/>
   }
 });
 
@@ -7963,11 +7964,15 @@ router.post('/server/start', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sy
     console.log('▶️  Manual server start requested');
     // <Jun Kai start> a start by hand goes into the History list too, with who pressed it
     const username = (req.session.user && req.session.user.username) || 'unknown';
-    serverControl.recordEvent('start', `Start kiosk was pressed on the admin page by ${username}`);
     // a kiosk closed with Close kiosk opens again: the kiosk pages take their closed screen away by themselves
     const opened = Boolean(serverControl.readModeConfig().kioskClosed);
+    try {
+        if (opened) serverControl.setKioskClosed(null);
+    } catch (err) {
+        return notSaved(res, err, 'The kiosk could not be opened (the mode file could not be saved)');
+    }
+    serverControl.recordEvent('start', `Start kiosk was pressed on the admin page by ${username}`);
     if (opened) {
-        serverControl.setKioskClosed(null);
         kioskOpenState.reset();
         serverControl.recordEvent('opened', `The kiosk page was opened again by ${username}`);
         console.log(`✅ Kiosk page opened again by ${username}`);
@@ -8040,7 +8045,11 @@ router.post('/server/close', auth.requireAdmin, (req, res) => {
         return res.status(409).json({ success: false, error: 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open' });
     }
     if (serverControl.readModeConfig().kioskClosed) return res.json({ success: true, message: 'The kiosk is already closed' });
-    if (!serverControl.setKioskClosed(username)) return res.status(500).json({ success: false, error: 'The kiosk could not be closed (the mode file could not be saved)' });
+    try {
+        serverControl.setKioskClosed(username);
+    } catch (err) {
+        return notSaved(res, err, 'The kiosk could not be closed (the mode file could not be saved)');
+    }
     kioskOpenState.reset();
     serverControl.recordEvent('closed', `Close kiosk was pressed on the admin page by ${username}: the kiosk page shows the closed screen until Start kiosk is pressed`);
     console.log(`⏸️  Kiosk page closed by ${username}`);
@@ -8096,11 +8105,12 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
       updated_by: (req.session.user && req.session.user.username) || 'unknown'
     };
     
-    if (!writeModeConfig(config)) {
-      throw new Error('Failed to write mode configuration');
-    }
-    
     // <Jun Kai start>
+    // the same mode saved again (after its file was damaged) is no switch: Close kiosk stays, and so does the History
+    const before = readModeConfig();
+    if (before.mode === mode && before.kioskClosed) config.kioskClosed = before.kioskClosed;
+    writeModeConfig(config);
+    if (before.mode === mode) return res.json({ success: true, mode, again: true, message: `${mode.toUpperCase()} mode was saved again` });
     console.log(`✅ Server mode changed to ${mode.toUpperCase()} by ${config.updated_by}`);
     serverControl.recordEvent('mode', mode === 'auto' ? `Automatic mode was switched on by ${config.updated_by}: the policies decide when the kiosk runs` : `Manual mode was switched on by ${config.updated_by}: the policies are paused`);
     // <Jun Kai end>
@@ -8113,10 +8123,7 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
     
   } catch (err) {
     console.error('❌ Error changing mode:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to change server mode'
-    });
+    notSaved(res, err, 'Failed to change server mode'); // <Jun Kai/>
   }
 });
 
@@ -8149,7 +8156,10 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
 router.get('/server/automation', auth.requireAuth, (req, res) => {
     // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it)
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 10));
-    scheduler.getStatus((automation) => res.json({ success: true, automation }), { limit });
+    const again = policyChanges.saveAgain();
+    const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask, key: again.key } };
+    if (again && again.note) files.policies.problem = again.note;
+    scheduler.getStatus((automation) => res.json({ success: true, automation, files }), { limit });
     // <Jun Kai end>
 });
 

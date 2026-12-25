@@ -4404,6 +4404,7 @@
                     </div>
                     <!-- the open CPU, memory, GPU or disk incident, or a quiet link to the incidents on the Maintenance &amp; Diagnostics page (incidents.js) -->
                     <div class="hw-inc" id="hardware-incidents-note" hidden></div>
+                    <p id="hardware-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p><!-- <Jun Kai/> -->
                     <div class="hw-room">
                         <!-- <Jun Kai start> the cards' column: how fresh the numbers are, then the cards -->
                         <div class="hw-side">
@@ -4563,6 +4564,7 @@
                                 <button type="button" class="ui-btn ui-btn-icon inc-drawer-close" onclick="closeHardwareSettings()" aria-label="Close" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                             </div>
                             <div class="inc-drawer-body" id="hardware-drawer-body">
+                                <p id="hardware-drawer-problem" class="ui-note ui-note-warn" role="status" hidden></p><!-- <Jun Kai/> -->
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Forecast sampling</div>
                                     <div class="hw-drawer-text">The graphs and the forecast are built from these samples. A forecast needs samples going back at least as far as it looks ahead, and a CPU, memory or GPU forecast line is only drawn once it has beaten simple guesses when replayed on these samples. Forecasts more than 2 days ahead also use the daily summaries, which are kept for good.</div>
@@ -5199,10 +5201,20 @@
                         <!-- <Jun Kai start> what the automation did: a drawer from the right -->
                         <div class="ui-row">
                             <button type="button" class="ui-btn ui-btn-secondary" id="schedule-history-btn" onclick="openScheduleHistory()" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></svg>History</button>
-                            <button class="ui-btn ui-btn-primary" onclick="showAddScheduleModal()">New policy</button>
+                            <button class="ui-btn ui-btn-primary" id="policy-new" onclick="showAddScheduleModal()">New policy</button>
                         </div>
                         <!-- <Jun Kai end> -->
                     </div>
+
+                    <!-- <Jun Kai start> while the policy file or the mode file cannot be used -->
+                    <p id="policies-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
+                    <button type="button" class="ui-btn ui-btn-secondary ui-file-again" id="policies-again" onclick="savePoliciesAgain()" hidden></button>
+                    <p id="mode-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
+                    <div class="ui-row ui-file-again" id="mode-again" role="group" aria-label="Save the mode again" hidden>
+                        <button type="button" class="ui-btn ui-btn-secondary" onclick="saveModeAgain('auto')">Save as automatic mode</button>
+                        <button type="button" class="ui-btn ui-btn-secondary" onclick="saveModeAgain('manual')">Save as manual mode</button>
+                    </div>
+                    <!-- <Jun Kai end> -->
 
                     <!-- <Jun Kai start> -->
                     <div class="policy-tiles">

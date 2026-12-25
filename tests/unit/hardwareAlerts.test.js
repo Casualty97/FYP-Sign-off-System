@@ -6,21 +6,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-// an in-memory backend/data for the settings module
-const memory = {};
-const jsonFilePath = require.resolve('../../backend/core/jsonFile');
-require.cache[jsonFilePath] = {
-    id: jsonFilePath, filename: jsonFilePath, loaded: true,
-    exports: {
-        readJson: (file, fallback) => (Object.prototype.hasOwnProperty.call(memory, file) ? JSON.parse(JSON.stringify(memory[file])) : fallback),
-        writeJsonAtomic: (file, data) => { memory[file] = JSON.parse(JSON.stringify(data)); },
-        waitForSave: () => false
-    }
-};
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// a data folder of its own for the settings module
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hardware-alerts-'));
+test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 const paths = require('../../backend/core/paths');
+paths.dataFile = (name) => path.join(DIR, name);
 const settings = require('../../backend/features/hardware/settings');
 const FILE = paths.dataFile(settings.FILE_NAME);
-const reset = (data) => { for (const key of Object.keys(memory)) delete memory[key]; if (data) memory[FILE] = data; };
 
 // the rule System Health and the Hardware page used before the alert lines could be changed
 const before = (percent) => (percent >= 95 ? 'down' : percent >= 85 ? 'warn' : 'ok');
@@ -58,7 +54,7 @@ test('validateAlerts: whole numbers in range, red above amber, the field named, 
 });
 
 test('saving the sampling keeps the alert lines, and saving the alert lines keeps the sampling', () => {
-    reset({ intervalSeconds: 60, retentionDays: 30, forecastHours: 24 });
+    fs.writeFileSync(FILE, JSON.stringify({ intervalSeconds: 60, retentionDays: 30, forecastHours: 24 }));
     settings.writeAlerts(settings.validateAlerts({ cpu: { warn: 70, critical: 90 } }).alerts);
     assert.deepEqual(settings.read(), { intervalSeconds: 60, retentionDays: 30, forecastHours: 24 }, 'the sampling is still there');
     const sampling = settings.validate({ intervalSeconds: 120, retentionDays: 14, forecastHours: 48 });
@@ -67,7 +63,6 @@ test('saving the sampling keeps the alert lines, and saving the alert lines keep
     assert.deepEqual(settings.readAlerts().cpu, { warn: 70, critical: 90 }, 'the CPU line survived the sampling save');
     // what the forecast check builds from the stored settings is untouched by the lines
     assert.deepEqual(settings.validate({ ...settings.read(), forecastHours: 720 }).settings, { intervalSeconds: 120, retentionDays: 14, forecastHours: 720 });
-    reset();
 });
 
 test('System Health takes the worse of CPU and memory for the Server PC card', () => {

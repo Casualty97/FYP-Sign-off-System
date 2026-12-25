@@ -21,6 +21,7 @@ const resources = require('./resources');
 // the newest kiosk server check and the opening hours: the page names a kiosk server that does not answer even when no
 // incident is open
 const { kioskServer } = require('./kioskStatus');
+const readiness = require('./readiness');
 const { logAudit } = require('../../core/audit');
 const windows = require('./windows'); // <Jun Kai/>
 const archiveRoom = require('./archiveRoom');
@@ -58,9 +59,24 @@ function kioskQuiet() {
     }
 }
 
-// GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run and when the next one is due
+const openNow = () => { try { return require('../serverControl/openState').current(); } catch { return null; } };
+
+// The tablets as they are now: the newest round of System Health can be minutes old, and the band must not say that
+// visitors can sign off while the map beside it shows every tablet offline. null when the database does not answer in time
+const tabletsNow = () => oneRead('tablets', () => require('../health/checks').checkTablets());
+
+// what this state of the path check may claim (readiness.js)
+async function withReadiness(status) {
+    const tablets = await tabletsNow(), now = Date.now();
+    let hours = null;
+    try { hours = readiness.hoursOf(require('../serverControl/openState').policiesInForce(), now); } catch { /* no hours are known */ }
+    return { ...status, readiness: readiness.decide({ status, open: openNow(), hours, tablets, now }) };
+}
+
+// GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run, when the next one is due and readiness
 router.get('/status', auth.requireAuth, async (req, res) => {
-    res.json({ success: true, status: { ...runner.status(), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    const [status, down] = await Promise.all([withReadiness(runner.status()), kioskDown()]);
+    res.json({ success: true, status: { ...status, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
@@ -68,17 +84,16 @@ router.get('/status', auth.requireAuth, async (req, res) => {
 // outlook (outlook). Each is null while the database cannot
 // answer, so the page shows no made-up number. While the kiosk is closed now, visitors says 'closed' (outlook.closedNow)
 router.get('/overview', auth.requireAuth, async (req, res) => {
-    const [week, line, disk, ahead, down] = await Promise.all([
+    const [now, week, line, disk, ahead, down] = await Promise.all([
+        withReadiness(runner.overview()),
         checksLog.week().catch(() => null),
         checksLog.line().catch(() => null),
         predict.current().catch(() => null),
         outlook.current().catch(() => null),
         kioskDown()
     ]);
-    let open = null;
-    try { open = require('../serverControl/openState').current(); } catch { open = null; }
-    const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, open, Date.now()) } : ahead;
-    res.json({ success: true, overview: { ...runner.overview(), week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, openNow(), Date.now()) } : ahead;
+    res.json({ success: true, overview: { ...now, week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/local  what can still be shown while the database does not answer (localView.js): the
@@ -98,7 +113,12 @@ router.get('/windows', auth.requireAuth, async (req, res) => {
     if (!windows.SIZES.includes(hours)) return res.status(400).json({ success: false, error: 'hours must be 1, 2 or 4' });
     const now = Date.now();
     let list = null;
-    try { list = require('../serverControl/openState').policiesInForce(); } catch { list = null; }
+    let hoursKnown = false;
+    try {
+        const openState = require('../serverControl/openState');
+        list = openState.policiesInForce();
+        hoursKnown = openState.hoursKnown();
+    } catch { list = null; }
     let archiveRuns = null;
     let archiveOn = false;
     try {
@@ -111,7 +131,7 @@ router.get('/windows', auth.requireAuth, async (req, res) => {
     } catch { archiveRuns = null; }
     const [rows, disk] = await Promise.all([windows.rows().catch(() => null), predict.current().catch(() => null)]);
     const evidence = rows ? windows.evidenceByHour({ ...rows, now: rows.at }) : null;
-    const answer = windows.recommend({ now, hours, list, evidence: rows && rows.snaps ? evidence : null, archiveRuns, archiveOn, disk, tickMs: require('../archive/settingsReview').TICK_MINUTES * 60 * 1000 });
+    const answer = windows.recommend({ now, hours, list, hoursKnown, evidence: rows && rows.snaps ? evidence : null, archiveRuns, archiveOn, disk, tickMs: require('../archive/settingsReview').TICK_MINUTES * 60 * 1000 });
     const admin = !!(req.session && req.session.user && req.session.user.role === 'system_admin');
     if (!admin) answer.quiet = answer.quiet.map((q) => ({ ...q, fill: null }));
     res.json({ success: true, windows: { ...answer, records: rows ? 'read' : 'unreadable' } });
@@ -191,7 +211,7 @@ router.post('/check-now', auth.requireAuth, requestLimit.manualChecks, async (re
     if (!runner.isStarted()) return res.status(503).json({ success: false, error: 'The visitor path check has not started yet. Try again in a minute.' });
     const run = await runner.runNow({ trigger: 'button', by: req.session.user.username });
     if (!run) return res.status(500).json({ success: false, error: 'The check could not run. Try again.' });
-    res.json({ success: true, run, status: runner.status() });
+    res.json({ success: true, run, status: await withReadiness(runner.status()) });
 });
 
 // An Operating Hours save that closed the kiosk. The page offers Undo and Keep to a System Admin; the kiosk itself
@@ -219,7 +239,7 @@ router.post('/policy-change/:id/undo', auth.requireAdmin, (req, res) => {
     console.log(`↩️ Operating Hours change ${changeId(req)} undone by ${who}`);
     // the visitor path is checked again, so the page shows the open kiosk straight away
     if (runner.isStarted()) runner.runNow({ trigger: 'undo', by: who }).catch(() => {});
-    res.json({ success: true, change: result.change });
+    res.json({ success: true, change: result.change, note: result.note });
 });
 
 // POST /api/admin/maintenance/policy-change/:id/keep  the close was meant: nothing changes, the page stops asking
