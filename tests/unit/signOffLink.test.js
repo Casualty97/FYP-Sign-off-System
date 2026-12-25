@@ -18,7 +18,7 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").rep
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 function browser(hash = '#feedback-data', role = 'admin') {
-    const p = { asks: [], windows: [], lateMs: 1, entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
+    const p = { asks: [], windows: [], lateMs: 1, user: 'staff', entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
     const here = () => p.entries[p.at];
     const el = (more) => {
         const names = new Set(), hears = {};
@@ -30,7 +30,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     Object.values(pages).forEach((page) => page.classList.add('page'));
     // the link in the open side panel of the Feedback page
     pages['feedback-data-page'].querySelectorAll = () => (p.link ? [p.link] : []);
-    const dialog = el({ open: false, showModal() { this.open = true; }, close() { this.open = false; setTimeout(() => dialog.hears.close(), p.lateMs); } }); // the close event comes later
+    const dialog = el({ open: false, shown: 0, showModal() { this.open = true; this.shown += 1; }, close() { this.open = false; setTimeout(() => dialog.hears.close(), p.lateMs); } }); // the close event comes later
     const rowEl = el(), range = el();
     const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el(), 'mt-sign-list': el(), 'asset-range-alert': el() };
     p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ids[id] || null,
@@ -42,7 +42,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
         location: { pathname: '/admin', search: '', get hash() { return here().hash; } }, event: undefined,
         history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state) { p.entries.splice(p.at + 1, Infinity, { hash: here().hash, state }); p.at += 1; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
         addEventListener: (type, run) => { p.hears[type] = run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
-        sessionStorage: { getItem: (k) => ({ loggedUser: 'staff', userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
+        sessionStorage: { getItem: (k) => ({ loggedUser: p.user, userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
         incidentsFetch: (url) => (url.includes('/usual') || url.includes('/traces') ? new Promise(none) : new Promise((resolve, reject) => { p.asks.push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
         maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
@@ -101,14 +101,27 @@ test('a link pasted into a new tab opens after the sign in, and closing it stays
     assert.deepEqual([p.went, p.hash(), p.dialog.open], [[], '#maintenance', false]);
     // pasted on Maintenance itself, then on top of an open journey, then another page by its address
     await p.follow('#signoff=5');
+    const shown = p.dialog.shown;
     await p.follow('#signoff=6');
-    assert.deepEqual([p.dialog.open, p.asks.at(-1).url.endsWith('=6')], [true, true]);
+    assert.deepEqual([p.dialog.open, p.asks.at(-1).url.endsWith('=6'), p.dialog.shown - shown], [true, true, 0], 'the open sheet stays and changes its words');
     await p.follow('#users');
     assert.deepEqual([p.dialog.open, p.on(), p.hash(), p.said], [false, 'maintenance-page', '#maintenance', 'This address names no page that your account can open.']);
     // the way back never leaves this page, wherever the journey was opened
     await p.move(-1);
     p.run('rfClose()');
     assert.deepEqual([p.went, p.hash()], [[], '#maintenance']);
+});
+
+test('nothing opens over the sign in, and the address waits for it', async () => {
+    const p = browser('#feedback-data');
+    p.user = null;
+    for (const to of ['#signoff=7341', '#nonsense', '#signoff=7341']) {
+        await p.follow(to);
+        assert.deepEqual([p.on(), p.dialog.open, p.asks.length, p.hash(), p.said], ['', false, 0, to, undefined]);
+    }
+    p.user = 'staff';
+    await p.start();
+    assert.deepEqual([p.on(), p.dialog.open, p.asks.length], ['maintenance-page', true, 1]);
 });
 
 test('Back, Forward and an address open the page they name, but never change the page under an open window', async () => {
