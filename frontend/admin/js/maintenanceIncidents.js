@@ -578,8 +578,13 @@ function miFixHtml(inc, data) {
         if (miNext(fix).self) say += ' At most ' + fix.limits.max + ' runs by itself on this incident: ' + fix.limits.left + ' left.';
         return '<div class="mt-do"><p class="mt-go-q">' + miEsc(fix.label) + '</p><p class="mt-go-why">' + miEsc(say) + '</p>' + approve + miProcedureHtml(fix) + '</div>';
     }
+    // whether a fix can run is only known from the incident's own detail, which comes a moment after its row
+    if (!data) {
+        const entry = incidentsDetail.get(String(inc.id));
+        return '<div class="mt-do"><p class="mt-go-why">' + (entry && entry.error ? 'The details of this incident could not be read. Reload the page to try again.' : 'Reading the incident.') + '</p></div>';
+    }
     const steps = miStepsOf(data, false);
-    return '<div class="mt-do"><p class="mt-go-q">' + (steps ? 'What to try' : 'A person has to look at this one') + '</p><p class="mt-go-why">' + (data && data.fixKind
+    return '<div class="mt-do"><p class="mt-go-q">' + (steps ? 'What to try' : 'A person has to look at this one') + '</p><p class="mt-go-why">' + (data.fixKind
         ? 'Fixes are switched off, so nothing starts by itself. A System Admin can switch them on in Detection settings.' : 'No fix can run for this one, so a person has to do it.') + '</p>' + (steps ? '<div class="mt-next">' + steps + '</div>' : '') + '</div>';
 }
 

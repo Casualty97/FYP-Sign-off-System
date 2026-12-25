@@ -502,8 +502,8 @@ const maintenanceGuide = (() => {
     // a guide that draws no steps, in one line
     const offText = (guide) => (guide.refused || guide.v === VERSION ? (own(WORDS.refused, guide.refused) ? WORDS.refused[guide.refused] : WORDS.refused.error) : WORDS.note.newer);
 
-    // What is known so far, in five rows at most, as [kind, text, small print]: the newest answer of the database, two
-    // possible causes, what is not known, and what found nothing. The rest stands under "All checks and their times"
+    // What is known so far in a few rows, as [kind, text, small print, sign]: the newest answer of the database, two possible
+    // causes, what ran but not when it began, what is not known, and what found nothing. The rest stands under "All checks"
     const FOUND_ICON = { lead: 'clock', clear: 'tick', unknown: 'minus', said: 'clock' };
     const firstOf = (text) => (/^.*?[.?](?= |$)/.exec(text) || [text])[0];
     function foundRows(guide, view) {
@@ -516,14 +516,18 @@ const maintenanceGuide = (() => {
                 return ['said', first, text.slice(first.length).trim()];
             }
             if (!r) return ['lead', num(s.slowInRow) && s.slowInRow > 0 ? slowText(guide, true, view) : 'The database was slow when this incident opened at ' + t(guide.opening) + '.', WORDS.note.cause];
-            const small = [res && res.result !== 'unknown' ? resultName(res).replace(':', '.') : '', num(r.usual) ? 'Usually ' + msText(r.usual) + '.' : ''].filter(Boolean).join(' ');
+            const small = [res && res.result !== 'unknown' ? resultName(res).replace(/:$/, '.') : '', num(r.usual) ? 'Usually ' + msText(r.usual) + '.' : ''].filter(Boolean).join(' ');
             if (r.failed === true) return ['lead', 'The database did not answer at ' + t(r.at) + '.', small];
             if (r.waited === true) return ['lead', 'The database answered at ' + t(r.at) + ', but the questions of the app had to wait, for example for a lock.', small];
             if (r.failed !== false || !num(r.ms)) return ['unknown', 'The check at ' + t(r.at) + ' gave no usable answer.', small];
             return [s.band === 'under' ? 'clear' : s.band === 'slow' ? 'lead' : 'said', 'The database took ' + msText(r.ms) + ' at ' + t(r.at) + '.', small];
         };
-        const causes = leads.slice(0, 2).map((c, i) => ['lead', firstOf(checkLine(c, guide, view).text), WORDS.outcome.lead + (i === 1 && leads.length > 2 ? '. ' + count(leads.length - 2, 'more', 'more') + ' below.' : '.'), 'search']);
-        return [newest(), ...causes, ...(unknown.length ? [['unknown', 'Not known: ' + names(unknown), unknown.some((c) => RECORDS.includes(c.key)) ? WORDS.note.nothingRan : '']] : []),
+        // one sentence for a check, and how many of its runs are only listed below
+        const row = (kind, c, small, more) => [kind, firstOf(checkLine(c, guide, view).text), small + '.' + (more > 0 ? ' ' + count(more, 'more', 'more') + ' below.' : '')];
+        const others = (c) => Math.max(0, (rowsOf(c) || []).length - 1);
+        const causes = leads.slice(0, 2).map((c, i) => [...row('lead', c, WORDS.outcome.lead, others(c) + (i === 1 ? leads.length - 2 : 0)), 'search']);
+        const beside = arr(s.clear).filter((c) => RECORDS.includes(c.key) && rowsOf(c).length).map((c) => row('said', c, checkLine(c, guide, view).tag, others(c)));
+        return [newest(), ...causes, ...beside, ...(unknown.length ? [['unknown', 'Not known: ' + names(unknown), unknown.some((c) => RECORDS.includes(c.key)) ? WORDS.note.nothingRan : '']] : []),
             ...(clear.length ? [['clear', 'Nothing found: ' + names(clear), noLead(leads, arr(s.clear)) ? WORDS.note.noLead : '']] : [])];
     }
 
@@ -585,6 +589,9 @@ const maintenanceGuide = (() => {
         // the next step with its buttons, one at a time
         const question = full ? null : n.next === 'asked-restart' ? 'restart' : own(WORDS.button, n.next) ? n.next : null, step = stepWords(guide, view);
         html += p(step.title, 'mt-go-q') + p(step.text, 'mt-go-why');
+        // before a restart, what to make sure of stands above how it is done
+        const first = n.next === 'restart' ? p(step.dont, 'mt-go-dont') : '';
+        html += first;
         // the sentence of the playbook, with its bold parts
         if (question && n.next === 'restart') html += '<p class="mt-go-why">' + (typeof guide.restartStep === 'string' && guide.restartStep ? incidentStepHtml(guide.restartStep) : miEsc(WORDS.note.restart)) + '</p>';
         if (question) html += answerRow(question);
@@ -594,7 +601,7 @@ const maintenanceGuide = (() => {
         // Under the buttons, where the reader pressed: what the server said to the last press, then why a button is
         // missing or cannot be used while a press is out. A sentence that both would say stands once
         html += (told !== (hold || wait) ? note : '') + soft((full ? '' : hold) || wait || (!view.sending ? '' : view.sending === 'other' ? WORDS.note.other : WORDS.note.sending));
-        html += p(step.dont, 'mt-go-dont');
+        if (!first) html += p(step.dont, 'mt-go-dont');
         // a question that can still be answered while another step comes first
         if (answers.includes('restart') && question !== 'restart') html += '<div class="mt-go-later">' + p(WORDS.later.restart) + answerRow('restart') + '</div>';
         if (answers.includes('backup') && n.next !== 'backup') html += '<div class="mt-go-later">' + p(WORDS.later.backup) + answerRow('backup', 'not-found-out') + '</div>';
@@ -628,12 +635,13 @@ const maintenanceGuide = (() => {
         html += listHtml([...clear.filter((c) => !empty.includes(c)), ...(restart ? [restart] : [])], guide, view);
         html += newestHtml(guide, { ...view, brief: !closed }, archive ? { archive: null } : {});
         if (used) html += soft(blindText(s));
-        if (s.unread > 0) html += soft(say('note', 'unread', { n: s.unread }));
+        const unreadable = s.unread > 0 ? soft(say('note', 'unread', { n: s.unread })) : '';
+        html += unreadable;
         const more = again.length && n.next !== 'retry' ? row([tryAgain(false)]) : '';
         return parts({
             next, found: '<h4>' + (closed ? 'What was found' : 'Found so far') + '</h4><ul class="mt-known-list">' + foundRows(guide, view).map(([v, text, small, icon]) => '<li data-v="' + v + '">' + uiIcon(icon || FOUND_ICON[v], 13) +
                 '<span>' + miEsc(text) + (small ? '<small>' + miEsc(small) + '</small>' : '') + '</span></li>').join('') + '</ul>' + more,
-            all: '<details class="mt-proc mt-all"><summary>' + (used ? 'All checks and their times' : 'How this help works') + '</summary><div class="mt-walk-all">' + (used ? html : '') + soft(WORDS.note.rules) + '</div></details>'
+            all: '<details class="mt-proc mt-all"><summary>' + (used ? 'All checks and their times' : 'How this help works') + '</summary><div class="mt-walk-all">' + (used ? html : earlier(guide, view).slice(-1).map(soft).join('') + unreadable) + soft(WORDS.note.rules) + '</div></details>'
         });
     }
 

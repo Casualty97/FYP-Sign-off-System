@@ -11189,7 +11189,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* what is brought into view after an answer keeps clear of the edge, also while the section still slides in by 8px */
 .mt-walk .mt-btns, .mt-walk-note { scroll-margin: 18px 0; }
 /* while a press is out the buttons stay in the tab order and only look switched off */
-.mt-walk .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.mt-walk .mt-btn[aria-disabled="true"], .mt-known .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .mt-walk-list { margin: 6px 0 0; font-size: 13px; }
 .mt-walk-list li[data-v="lead"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
 .mt-walk-list li[data-v="unknown"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }

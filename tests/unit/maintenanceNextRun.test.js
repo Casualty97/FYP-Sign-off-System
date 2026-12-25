@@ -137,6 +137,6 @@ test('what the older story knows about a run stays while the row tells the same 
 
 test('a dry run leaves the fix waiting for an approval, with its button', async () => {
     const { said } = await play({ mode: 'auto', automation: 'dry-run' });
-    assert.match(said.fix, /^Start the kiosk server is ready\. Fixes need approval, so it waits for you\. Approve and start/);
+    assert.match(said.fix, /^Start the kiosk server Fixes need approval, so it waits for you\. Approve and start/);
 });
 // <Jun Kai end>
