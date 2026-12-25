@@ -462,6 +462,9 @@ test('better, the same and worse come from the rules, with both figures, the ala
     const slow = guideOf([opened(), started(14)], {}, {}, { runs: [{ at: iso(at(40)), results: [{ key: 'database', status: 'warn', latencyMs: 1240 }] }], now: at(41) });
     has(say(slow), 'The database was under the alarm line when this help last checked it, at 06:31: 14 ms, usually 11 ms. Next step: The regular check at 06:40 was slow again (1,240 ms). Check the database again first.');
     assert.deepEqual(acts(html(slow)), ['guide-recheck']);
+    // slow at both: nothing was quick in between, so it is not "again"
+    const both = guideOf([opened(), startedWith(reading(31, 1240, { rounds: 'stopped' })), answered(33, 'disk', 'nothing'), answered(34, 'backup', 'no')], {}, {}, { runs: [{ at: iso(at(36)), results: [{ key: 'database', status: 'warn', latencyMs: 1250 }] }], now: at(38) });
+    has(say(both), 'The database was slow when this help last checked it, at 06:31: 1,240 ms, usually 11 ms. Next step: The regular check at 06:36 was slow too (1,250 ms). Check the database again first.');
     // an answer of another version of the server has no figure
     has(say({ ...slow, next: { ...slow.next, regular: undefined } }), 'The regular check at a time that is not recorded was slow again. Check the database again first.');
     hasNot(say({ ...guideOf([opened(), started(14)]), summary: { ...guideOf([opened(), started(14)]).summary, band: null } }), 'under the alarm line');

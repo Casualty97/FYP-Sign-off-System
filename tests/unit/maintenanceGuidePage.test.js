@@ -536,6 +536,13 @@ test('a page that stays open follows the regular checks, and loads the incident 
     p.round(12);
     await p.list(2);
     has(p.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    // the admin server starts again: the page brings the steps back by itself, and follows the next check
+    w.guide = w.make();
+    await p.list(3);
+    p.round(1240);
+    await p.list(2);
+    p.round(12);
+    assert.equal(await p.loads(() => p.list(4)), 1);
     // it closes while the box is open: one load for that, and none for the checks after it
     await w.store.update(w.id, { status: 'resolved', resolved_at: new Date(w.k.now).toISOString() });
     assert.equal(await p.loads(() => p.list(2)), 1);

@@ -121,7 +121,7 @@ const maintenanceGuide = (() => {
             'check-unsure': 'The last check of this help gave no usable answer. Check the database again first.',
             'check-woke-up': 'At the last check of this help the server PC had just woken up or the server had just started, and the first answers after that can be slow. Check the database again in a few minutes.',
             'check-quick': (f, t) => 'The regular check at ' + regularText(f.regular, t, 'under the alarm line again') + '. Check the database again first.',
-            'check-slow': (f, t) => 'The regular check at ' + regularText(f.regular, t, 'slow again') + '. Check the database again first.',
+            'check-slow': (f, t) => 'The regular check at ' + regularText(f.regular, t, f.slow ? 'slow too' : 'slow again') + '. Check the database again first.',
             'check-restart': 'Check the database again to see whether the restart helped.',
             'wait-backup': (f, t) => 'Staff said that work on the database was planned around ' + t(f.around) + '. If it still runs, let it end. Then check the database again. Do not restart the server or MySQL before that.',
             retry: (f) => 'Try the checks without a result again: ' + (f.names || 'the archive and the servers') + '. The restart of MySQL, which is the last step, waits for them.',
