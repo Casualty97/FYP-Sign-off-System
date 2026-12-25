@@ -157,11 +157,11 @@ test('the fault panel has what it means on top, one next step on the left and wh
     assert.equal(top, 'The feedback form shows no questions.');
     // the list begins with something to do: what visitors meet stands on top already
     assert.match(left, /^Your next step What to try No fix can run for this one, so a person has to do it\. Press Check again on this incident/);
-    assert.doesNotMatch(left, /Visitors cannot answer the feedback form/);
+    assert.doesNotMatch(left, /Visitors may not be able to answer the feedback form/);
     assert.match(right, /^What was found Flagged: questions, the questions answered 500, 2 failed checks in a row Check again/);
     assert.equal(html.split('mt-go-k').length - 1, 1);
     // the mail and the incident file have no such line above their list, so they still get that sentence
-    assert.equal(playbooks.helpFor(row, null).steps[0].text, 'Visitors cannot answer the feedback form.');
+    assert.equal(playbooks.helpFor(row, null).steps[0].text, 'Visitors may not be able to answer the feedback form.');
     // a first step that asks for something stays, also when it begins with what visitors meet
     const start = incident({ subject: 'start', title: 'Kiosk start screen not loading (2 checks in a row)' });
     assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /so a person has to do it\. Visitors may see an error instead of the start screen\. Open the kiosk page on one tablet/);
