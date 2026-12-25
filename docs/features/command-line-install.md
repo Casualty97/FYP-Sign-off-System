@@ -185,12 +185,13 @@ Two things on the disk tell it everything: is there a note, and is there an `app
 | while the new build was unpacked | no | the old build, open | the kiosk starts as always | deletes `app.new` |
 | from closing the kiosk until the database changes | no | the old build, closed | the kiosk opens itself and starts, because nothing had changed | opens it, deletes the leftovers |
 | during the database changes | yes | the old build, closed | stays closed and says why | loads the backup back, deletes the note, opens the old build |
-| during the swap | yes | missing | nothing to start | puts the old build and its data back, then the same as above |
-| between deleting the note and the last rename | no | missing | nothing to start | finishes the rename: the new build |
+| during the swap, before the note is deleted | yes | missing | nothing to start | puts the old build and its data back, then the same as above |
+| during the swap, with no note (deleted, or no database change) | no | missing | nothing to start | finishes the swap: the new build |
 | after the last rename | no | the new build | the new build starts | keeps it, deletes `app.old` |
+| on the way back after a failed check | yes | either build, closed, or missing | stays closed and says why | finishes the way back: the old build |
 
-An update without database changes writes no note, so its database is never touched and the kiosk can always start
-again. The note is only deleted after the old build and its database are back, so a second power cut during the repair
+An update without database changes never loads a backup. It writes a note only on the way back after a failed check, so
+that the folders are finished too. The note is only deleted after the old build and its database are back, so a second power cut during the repair
 changes nothing: the next run does it again.
 
 "Stays closed" means: the window and a message box say that an update stopped half way, and which file repairs it.
