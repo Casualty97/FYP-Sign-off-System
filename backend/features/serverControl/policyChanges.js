@@ -148,6 +148,52 @@ function keep(id, who, { file = FILE, at = Date.now() } = {}) {
 // The page sends this back with the button, so the button never saves another list than the one it was shown for
 const keyOf = (schedules) => crypto.createHash('sha256').update(JSON.stringify(schedules)).digest('hex').slice(0, 16);
 
+// A page sends the key of what it had read with every change, so a change made on an older state is refused instead of
+// taking back the change of somebody faster. The key is made of what the policies say, not of the date of a save: dates
+// have whole seconds, and a policy that says the same again is the same
+const contentOf = (p) => [p.id, policies.actionOf(p), policies.isEnabled(p), ...policies.FIELDS.filter((f) => f !== 'action' && f !== 'is_active').map((f) => p[f] || null)];
+const policyKey = (p) => (p ? keyOf(contentOf(p)) : null);
+const listKey = (list) => keyOf(list.map(contentOf));
+const forPage = (list) => ({ key: listKey(list), schedules: list.map((p) => ({ ...p, action: policies.actionOf(p), key: policyKey(p) })) });
+
+const OLD_PAGE = 'This page is older than the last update of the kiosk, so nothing was changed. Load it again (F5), then make the change once more.';
+
+// null while `seen`, the key the page had, is still the key of the policy with this id (without an id: of the whole list).
+// If not: { status, body } of the refusal, with who was faster when the list of changes above leads up to the state of now
+function newer(list, seen, id) {
+    const find = (from) => from.find((p) => p.id === id);
+    const keyIn = (from) => (id === undefined ? listKey(from) : policyKey(find(from)));
+    const now = keyIn(list);
+    const gone = now === null;
+    if (!gone && typeof seen !== 'string') return { status: 409, body: { error: OLD_PAGE } };
+    if (now === seen) return null;
+    const since = [];
+    let at = now;
+    for (const c of readAll().reverse()) {
+        const known = areObjects(c.before) && areObjects(c.after);
+        if (!known || keyIn(c.after) !== at) { since.length = 0; break; } // changed without a record in between
+        if (keyIn(c.before) === at) continue;
+        since.unshift(c);
+        at = keyIn(c.before);
+        if (id !== undefined || at === seen) break;
+    }
+    if (id === undefined && at !== seen) since.length = 0;
+    const when = (c) => {
+        const date = new Date(c.at);
+        const time = date.toLocaleString('en-SG', { hour: 'numeric', minute: '2-digit' });
+        return policies.localYmd(date) === policies.localYmd(new Date()) ? `at ${time}` : `on ${date.toLocaleString('en-SG', { day: 'numeric', month: 'short' })} at ${time}`;
+    };
+    const [last] = since;
+    if (gone) return { status: 404, body: { gone: true, error: last ? `${last.who} deleted "${find(last.before).schedule_name}" ${when(last)}.` : 'This policy is not in the list any more.' } };
+    if (id !== undefined) {
+        const name = `"${find(list).schedule_name}"`;
+        return { status: 409, body: { changed: true, policy: forPage([find(list)]).schedules[0],
+            error: last ? `${last.who} changed ${name} ${when(last)}, after this page had read it.` : `${name} was changed after this page had read it. Who changed it is not known.` } };
+    }
+    const told = since.slice(-3).map((c) => `${c.who} ${c.summary} ${when(c)}`).join(', ') + (since.length > 3 ? `, and ${since.length - 3} more before that` : '');
+    return { status: 409, body: { changed: true, error: `The list was changed after this page had read it${told ? `: ${told}.` : '. Who changed it is not known.'}` } };
+}
+
 // What a System Admin can save while the policy file is damaged or gone, for the button under its note: { label, ask,
 // schedules, key }, or null. The policies this server read last, or after a restart the ones after the newest change here.
 // When that is not known either, nothing is offered: an empty list would look like a repair and lose every policy.
@@ -189,5 +235,5 @@ function middleware(req, res, next) {
     next();
 }
 
-module.exports = { record, pending, lastUndo, undo, keep, saveAgain, middleware, summary, readAll, FILE };
+module.exports = { record, pending, lastUndo, undo, keep, saveAgain, middleware, summary, readAll, forPage, newer, FILE };
 // <Jun Kai end>

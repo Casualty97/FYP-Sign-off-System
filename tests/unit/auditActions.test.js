@@ -169,15 +169,18 @@ test('each action leaves one row, with its text from the answer, the saved setti
 
     await leaves('POST /api/admin/server-schedules', DAILY, 'ADD_POLICY policy:Weekend closed');
     const [{ id }] = require('../../backend/features/serverControl/control').readSchedulesConfig().schedules;
-    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: false }, 'SWITCH_OFF_POLICY policy:Weekend closed');
-    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: true }, 'SWITCH_ON_POLICY policy:Weekend closed');
-    await leaves(`PUT /api/admin/server-schedules/${id}`, { schedule_name: 'Holiday' }, 'EDIT_POLICY policy:Holiday');
-    await leaves('POST /api/admin/server-schedules/reorder', { ids: [id] }, 'REORDER_POLICIES policies 1');
-    await leaves('POST /api/admin/server-schedules/disable-all', {}, 'DISABLE_ALL_POLICIES policies 1');
-    await leaves('POST /api/admin/server-schedules/enable-all', {}, 'ENABLE_ALL_POLICIES policies 1');
+    // the key of what the page had read goes with every change
+    const read = async () => (await (await fetch(`${base}/api/admin/server-schedules`, { headers: { 'x-admin': 'staff' } })).json());
+    const one = async () => ({ seen: (await read()).schedules[0].key }), all = async () => ({ seen: (await read()).key });
+    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: false, ...await one() }, 'SWITCH_OFF_POLICY policy:Weekend closed');
+    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: true, ...await one() }, 'SWITCH_ON_POLICY policy:Weekend closed');
+    await leaves(`PUT /api/admin/server-schedules/${id}`, { schedule_name: 'Holiday', ...await one() }, 'EDIT_POLICY policy:Holiday');
+    await leaves('POST /api/admin/server-schedules/reorder', { ids: [id], ...await all() }, 'REORDER_POLICIES policies 1');
+    await leaves('POST /api/admin/server-schedules/disable-all', await all(), 'DISABLE_ALL_POLICIES policies 1');
+    await leaves('POST /api/admin/server-schedules/enable-all', await all(), 'ENABLE_ALL_POLICIES policies 1');
     fs.writeFileSync(paths.dataFile('kiosk-schedules.json'), '{"cut');
     await leaves('POST /api/admin/server-schedules/again', { key: require('../../backend/features/serverControl/policyChanges').saveAgain().key }, 'POLICIES_SAVED_AGAIN policies 1');
-    await leaves(`DELETE /api/admin/server-schedules/${id}`, {}, 'DELETE_POLICY policy:Holiday');
+    await leaves(`DELETE /api/admin/server-schedules/${id}`, await one(), 'DELETE_POLICY policy:Holiday');
 
     await leaves('POST /api/admin/server/mode', { mode: 'manual' }, 'SERVER_MODE_UPDATED server_mode:manual');
     await leaves('POST /api/admin/server/close', {}, 'CLOSE_KIOSK server');

@@ -92,7 +92,15 @@ function newScheduler() {
     return require(file);
 }
 const session = { user: { id: 1, username: 'tester', role: 'system_admin' } };
-function send(method, url, body = {}, query = {}) {
+// a change is sent like a page does that has just read the list: with the key of what it saw (policyChanges.newer)
+function seenBy(method, url) {
+    const id = Number(url.split('/')[2]);
+    if (!url.startsWith('/server-schedules/') || method === 'GET' || url.endsWith('/again')) return {};
+    const { key, schedules } = require('../../backend/features/serverControl/policyChanges').forPage(control.readSchedulesConfig().schedules);
+    return { seen: id ? schedules.find((p) => p.id === id)?.key : key };
+}
+function send(method, url, change = {}, query = {}) {
+    const body = { ...seenBy(method, url), ...change };
     return new Promise((resolve, reject) => {
         const finished = [];
         const req = { method, url, originalUrl: url, body, query, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {}, sessionID: 'one', session, get() { return undefined; } };

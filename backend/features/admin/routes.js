@@ -7399,6 +7399,13 @@ const notSaved = (res, err, sentence) => res.status(err.status || 500).json({ su
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
+// true when the change was refused: its page had read an older state than the list of now (policyChanges.newer)
+function olderPage(req, res, list, id) {
+  const no = policyChanges.newer(list, (req.body || {}).seen, id);
+  if (no) res.status(no.status).json({ success: false, ...no.body });
+  return Boolean(no);
+}
+
 // Where a saved policy ended up, for the toast on the page
 function placement(list, policy) {
   const index = list.indexOf(policy);
@@ -7418,7 +7425,7 @@ function placement(list, policy) {
 router.get('/server-schedules', auth.requireAuth, (req, res) => {
   try {
     const config = readSchedulesConfig();
-    res.json({ success: true, unknown: Boolean(config.unknown), schedules: config.schedules.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
+    res.json({ success: true, unknown: Boolean(config.unknown), ...policyChanges.forPage(config.schedules) });
   } catch (err) {
     console.error('❌ Error fetching schedules:', err);
     res.status(500).json({ success: false, error: 'Failed to load the policies' });
@@ -7456,7 +7463,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
   try {
     const config = policiesToChange();
     const index = config.schedules.findIndex((s) => s.id === scheduleId);
-    if (index === -1) return res.status(404).json({ success: false, error: 'Policy not found' });
+    if (olderPage(req, res, config.schedules, scheduleId)) return;
     const existing = config.schedules[index];
     const checked = schedulePolicies.normalize(req.body || {}, existing);
     if (checked.error) return res.status(400).json({ success: false, error: checked.error });
@@ -7482,6 +7489,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
 router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const config = policiesToChange();
+    if (olderPage(req, res, config.schedules)) return;
     const body = req.body || {};
     let ordered;
     if (body.order === 'default') {
@@ -7496,7 +7504,7 @@ router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <
     }
     config.schedules = ordered;
     writeSchedulesConfig(config);
-    res.json({ success: true, schedules: ordered.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
+    res.json({ success: true, ...policyChanges.forPage(ordered) });
   } catch (err) {
     console.error('❌ Error reordering policies:', err);
     notSaved(res, err, 'Failed to save the order');
@@ -7523,22 +7531,27 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
 // GET /api/admin/server-schedules/preview?days=7[&from=2026-11-10]  which policy decides each part of those days (up to
 // 42 days: the month calendar asks for a whole month);
 // manual: true in manual mode, where the policies are paused and the page shows the days empty
+function policyPlan(query) {
+  const days = Math.min(42, Math.max(1, parseInt(query.days, 10) || 7));
+  const now = new Date();
+  let start = now;
+  if (query.from !== undefined) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(query.from));
+    start = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+    if (!start || start.getMonth() !== Number(m[2]) - 1 || Math.abs(start - now) > 10 * 366 * 86400000) {
+      return { status: 400, error: 'from must be a date like 2026-11-10, within 10 years of today' };
+    }
+  }
+  const { mode } = serverControl.readModeConfig();
+  const { schedules, unknown } = readSchedulesConfig();
+  if (unknown) return { status: 503, error: 'The policies are not known, so there is no plan to show.' };
+  return { preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } };
+}
 router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
   try {
-    const days = Math.min(42, Math.max(1, parseInt(req.query.days, 10) || 7));
-    const now = new Date();
-    let start = now;
-    if (req.query.from !== undefined) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.from));
-      start = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
-      if (!start || start.getMonth() !== Number(m[2]) - 1 || Math.abs(start - now) > 10 * 366 * 86400000) {
-        return res.status(400).json({ success: false, error: 'from must be a date like 2026-11-10, within 10 years of today' });
-      }
-    }
-    const { mode } = serverControl.readModeConfig();
-    const { schedules, unknown } = readSchedulesConfig();
-    if (unknown) return res.status(503).json({ success: false, error: 'The policies are not known, so there is no plan to show.' });
-    res.json({ success: true, preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } });
+    const { status, error, preview } = policyPlan(req.query);
+    if (error) return res.status(status).json({ success: false, error });
+    res.json({ success: true, preview });
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
     res.status(500).json({ success: false, error: 'Failed to build the preview' });
@@ -7569,16 +7582,9 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
-    const originalLength = config.schedules.length;
+    if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
     
     config.schedules = config.schedules.filter(s => s.id !== scheduleId);
-    
-    if (config.schedules.length === originalLength) {
-      return res.status(404).json({
-        success: false,
-        error: 'Schedule not found'
-      });
-    }
     
     writeSchedulesConfig(config); // <Jun Kai/>
     
@@ -7605,14 +7611,8 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
     const schedule = config.schedules.find(s => s.id === scheduleId);
-    
-    if (!schedule) {
-      return res.status(404).json({
-        success: false,
-        error: 'Schedule not found'
-      });
-    }
     
     // Update active status
     schedule.is_active = is_active;
@@ -7641,6 +7641,7 @@ router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { /
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules)) return; // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = true;
@@ -7667,6 +7668,7 @@ router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { 
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules)) return; // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = false;
@@ -8164,7 +8166,10 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
             platform: process.platform,
             health,
             // <Jun Kai start> whether the kiosk page is open now (the kiosk pages' own answer), who closed it by
-            // hand, and the server PC's name for the hibernate warning
+            // hand, and the server PC's name for the hibernate warning. The mode and the key of the policies tell an
+            // open Operating Hours page that somebody else changed them
+            mode: serverControl.readModeConfig().mode,
+            list_key: policyChanges.forPage(readSchedulesConfig().schedules).key,
             kiosk: kioskOpenState.current(),
             closed_by_admin: serverControl.readModeConfig().kioskClosed || null,
             server_name: require('os').hostname()
@@ -8176,12 +8181,15 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
 // GET /api/admin/server/automation
 // What the scheduler will do next: mode, next stop and start, wake timer state, recent automatic actions
 router.get('/server/automation', auth.requireAuth, (req, res) => {
-    // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it)
+    // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it). With ?days= and ?from= the policies and
+    // the calendar of those days come along, read in the same moment, so the page never shows two states at once
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 10));
     const again = policyChanges.saveAgain();
     const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask, key: again.key } };
     if (again && again.note) files.policies.problem = again.note;
-    scheduler.getStatus((automation) => res.json({ success: true, automation, files }), { limit });
+    const { schedules, unknown } = readSchedulesConfig();
+    const page = req.query.days === undefined ? {} : { list: { unknown: Boolean(unknown), ...policyChanges.forPage(schedules) }, plan: policyPlan(req.query) };
+    scheduler.getStatus((automation) => res.json({ success: true, automation, files, ...page }), { limit });
     // <Jun Kai end>
 });
 
