@@ -63,7 +63,9 @@ test('a virus scanner holds the start file for a moment: the sign tries again an
     let tries = 0;
     t.mock.method(fs, 'renameSync', (from, to) => { tries += 1; if (tries < 3) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return real(from, to); });
     const run = await runSign(app);
-    assert.deepEqual([run.result, tries, run.started.length, run.said.length], ['started', 3, 1, 1]);
+    assert.deepEqual([run.result, tries, run.started.length, run.boxes.length], ['started', 3, 1, 0]);
+    assert.equal(run.said.length, 2, 'why it waits is said once, then that it starts');
+    assert.match(run.said[0], /does not let it rename startAll\.put-away\.js \(EBUSY\).*run install\.cmd of a kiosk package/);
 });
 
 test('an update that has to be taken back: nothing starts, and the reason, the build and the next step are told once', async (t) => {
@@ -91,6 +93,8 @@ test('what cannot be read never counts as "nothing at stake"', async (t) => {
         harm(kiosk);
         const run = await runSign(kiosk.app);
         assert.deepEqual([run.result, run.started.length, run.boxes.length], ['waits', 0, 1], name);
+        // without these files an uninstall was cut off, and its repair deletes update.cmd with the app
+        if (name.startsWith('no ')) assert.ok(run.said[0].includes('Run install.cmd of a kiosk package') && !run.said[0].includes('update.cmd'), run.said[0]);
     }
 });
 

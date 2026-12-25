@@ -41,8 +41,9 @@ function look(app) {
         const next = build ? ` of build ${build} or newer: it repairs this first.` : ': it says what to do, because the note of that update cannot be read.';
         return { state: 'blocked', text: `The kiosk was not started: the update${build ? ` to build ${build}` : ''} stopped half way (was the PC turned off?), and the version and database from before it have to be put back first. No visitor can sign off until then. ${how}${next}` };
     }
+    // the repair of a cut uninstall removes this folder, and update.cmd with it: only install.cmd of a package helps
     for (const needed of [path.join(app, 'backend', '.env'), path.join(app, '..', 'mysql', 'bin', 'mysqld.exe')]) {
-        if (there(needed) === 'gone') return { state: 'blocked', text: `The kiosk was not started: an update or uninstall stopped half way and ${needed} is missing. ${how}: it repairs this first.` };
+        if (there(needed) === 'gone') return { state: 'blocked', text: `The kiosk was not started: an update or uninstall stopped half way and ${needed} is missing. Run install.cmd of a kiosk package: it repairs this first.` };
     }
     return { state: 'ready' };
 }
@@ -63,14 +64,18 @@ function showBox(text, open = spawn) {
 async function run(app, { box = showBox, say = console.log, wait = (ms) => new Promise((done) => setTimeout(done, ms)), start = startKiosk } = {}) {
     let said = '';
     for (;;) {
-        const now = look(app);
+        let now = look(app);
         if (now.state === 'open') { say('The update is done.'); return 'open'; }
         if (now.state === 'ready') {
-            // takes this file's place in one step. A virus scanner can hold one of the two for a moment
-            try { fs.renameSync(path.join(app, PUT_AWAY), path.join(app, 'startAll.js')); } catch { await wait(LOOK_AGAIN_MS); continue; }
-            say('An update or uninstall was cut off before it changed the database: the kiosk starts as before.');
-            start(path.join(app, 'startAll.js'));
-            return 'started';
+            let held = null;
+            try { fs.renameSync(path.join(app, PUT_AWAY), path.join(app, 'startAll.js')); } catch (error) { held = error; } // takes this file's place in one step
+            if (!held) {
+                say('An update or uninstall was cut off before it changed the database: the kiosk starts as before.');
+                start(path.join(app, 'startAll.js'));
+                return 'started';
+            }
+            // a virus scanner can hold one of the two for a moment
+            now = { state: 'held', text: `The kiosk does not start yet: Windows does not let it rename ${PUT_AWAY} (${held.code}). It tries again. When this text stays, run install.cmd of a kiosk package.` };
         }
         if (now.text !== said) {
             say(now.text);
