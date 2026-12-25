@@ -88,15 +88,16 @@ test('the clean ups of a start are done when MySQL comes 40 minutes late, not 6 
     assert.deepEqual(printed, [], 'the log is not filled meanwhile: db.js tells that MySQL is not there');
     const DELETE = 'DELETE FROM audit_logs';
     assert.equal(count(DELETE), 0);
-    // MySQL is there for the count and gone again at the delete
-    db.only = DELETE;
+    // MySQL is there again, but gone once more when the old audit lines are deleted
+    db.only = DELETE; db.asked = [];
     await pass(t, 2 * MIN);
+    assert.equal(count('FROM feedback f JOIN users u'), 1, 'the expired sign offs were looked at');
     assert.ok(count(DELETE) > 0);
     assert.deepEqual(printed, []);
     db.fault = null; db.asked = [];
     await pass(t, 2 * MIN);
-    assert.equal(count('FROM feedback f JOIN users u'), 1, 'the expired sign offs were looked at');
     assert.equal(count(DELETE), 1, 'the old audit lines were deleted');
+    assert.equal(count('FROM feedback f JOIN users u'), 0, 'and the sign offs wait for their next normal run');
     await pass(t, 10 * MIN);
     assert.equal(count(DELETE), 1, 'once');
     await pass(t, 24 * HOUR - 55 * MIN);
