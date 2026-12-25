@@ -104,7 +104,7 @@ async function checkDatabase({ keySample = true } = {}) {
 }
 
 async function checkOllama() {
-    const base = { key: 'ollama', label: 'Ollama (local LLM)' };
+    const base = { key: 'ollama', label: 'Local AI (Ollama)' };
     // <Jun Kai start> nothing in the app uses Ollama (AI Settings page: the advisor and the Feedback Reports modes are off), so it is not even asked
     if (!aiopsSettings.localAiOn()) {
         return { ...base, status: 'off', summary: 'Switched off on the AI Settings page', detail: { url: OLLAMA_URL, hint: 'The incident advisor and the Feedback Reports AI modes are switched off on the AI Settings page.' }, latencyMs: null };

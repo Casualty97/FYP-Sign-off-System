@@ -72,6 +72,17 @@ function renderEmailFields() {
 }
 // <Jun Kai end>
 
+// <Jun Kai start>
+// The saved settings did not come: the fields hold nothing of them, so they cannot be saved, and the status and the preview
+// say for themselves what they know
+function emailConfigUnread(why) {
+  setEmailStatus('error', `The saved settings could not be read: ${String(why).replace(/[.]$/, '')}. Press Reset to try again.`);
+  document.getElementById('email-save').disabled = true;
+  loadEmailHealth();
+  loadEmailPreview();
+}
+// <Jun Kai end>
+
 async function loadEmailConfig() {
   try {
     setEmailStatus('info', 'Loading email settings...');
@@ -82,7 +93,7 @@ async function loadEmailConfig() {
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      setEmailStatus('error', data.error || 'Failed to load email config.');
+      emailConfigUnread(data.error || 'no answer'); // <Jun Kai/>
       return;
     }
 
@@ -115,11 +126,12 @@ async function loadEmailConfig() {
     }
 
     setEmailStatus('success', 'Settings loaded');
+    document.getElementById('email-save').disabled = false; // <Jun Kai/>
     loadEmailHealth();
     loadEmailPreview();
   } catch (err) {
     console.error(err);
-    setEmailStatus('error', 'Failed to load email config.');
+    emailConfigUnread('no answer from the server'); // <Jun Kai/>
   }
 }
 

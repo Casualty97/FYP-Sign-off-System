@@ -117,15 +117,20 @@ test('System Health says "All checks healthy" only when every shown check that i
     assert.equal(health({ disk: 'ok' }, { keys: ['disk', 'server'] })[1], 'No faults found, 1 check gave no result');
     // a fault or a warning comes first, as before
     assert.deepEqual(health({ disk: 'down', tablets: 'unknown', server: 'ok' }), ['down', '1 check is down', '1 healthy, 1 down, 1 unknown. The ones to look at are listed first.']);
-    assert.deepEqual(health({ disk: 'warn', ollama: 'off' }).slice(0, 2), ['warn', '1 check needs attention']);
+    assert.deepEqual(health({ disk: 'warn', ollama: 'off' }).slice(0, 2), ['warn', '1 check needs a look']);
     assert.equal(health({ tablets: 'unknown' }, { files: [{ text: 'A file is damaged.' }] })[1], '1 settings file needs a look');
 });
 
 test('the warnings of a healthy check stand on their own and the top of System Health names them', () => {
     const two = { warnings: { database: ['The first <warning>.', 'The second.'] } };
-    assert.deepEqual(health({ database: 'ok', disk: 'ok' }, two), ['ok', 'All checks healthy', 'All 2 checks on this page are healthy. 2 warnings on the The database card.']);
+    // somebody has to read them, so the line is amber and not green
+    assert.deepEqual(health({ database: 'ok', disk: 'ok' }, two), ['warn', 'All checks answer, 2 warnings to read', 'All 2 checks on this page are healthy. 2 warnings on the The database card.']);
     assert.equal(health({ database: 'ok', disk: 'ok' }, { ...two, keys: ['disk'] })[2], 'All 1 checks on this page are healthy. 2 warnings on the The database card, which is hidden under Customise.');
     assert.equal(health({ database: 'ok' }, { warnings: { database: ['One.'] } })[2], 'All 1 checks on this page are healthy. 1 warning on the The database card.');
+    assert.deepEqual(health({ database: 'ok' }, { warnings: { database: ['One.'] } }).slice(0, 2), ['warn', 'All checks answer, 1 warning to read']);
+    assert.deepEqual(health({ database: 'ok', disk: 'unknown' }, { warnings: { database: ['One.'] } }).slice(0, 2), ['warn', 'No faults found, 1 warning to read'], 'a check with no result did not answer');
+    assert.deepEqual(health({ database: 'ok', disk: 'warn' }, two).slice(0, 2), ['warn', '1 check needs a look']);
+    assert.deepEqual(health({ database: 'ok' }, { warnings: { database: [] } }).slice(0, 2), ['ok', 'All checks healthy']);
     assert.equal(health({ database: 'ok' }, { warnings: { database: [] } })[2], 'All 1 checks on this page are healthy.');
     // the card: one note for each warning, above the small text and not in it
     const source = read('health.js'), page = vm.createContext({ HEALTH_STATUS_TONE: {}, HEALTH_ICON_NAME: {}, HEALTH_STATUS_LABEL: {}, uiIcon: () => '', uiPill: () => '', healthNote: () => '', healthHistoryStrip: () => '',
@@ -137,13 +142,43 @@ test('the warnings of a healthy check stand on their own and the top of System H
     assert.ok(!page.html.slice(page.html.indexOf('health-card-detail')).includes('The second.'));
 });
 
+test('System Health keeps the open incidents in sight while the detection is off, and counts the ones not found any more apart', () => {
+    const parts = { 'incidents-summary-chips': {}, 'incidents-summary-rows': {} }, page = vm.createContext({ document: { getElementById: (id) => parts[id] || null, addEventListener() {} }, console, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => null }, setInterval() {}, window: {} });
+    vm.runInContext(read('incidents.js'), page, { filename: 'incidents.js' });
+    vm.runInContext("escapeHtmlSafe = String; incidentText = String; incidentsPut = (el, html) => { el.html = html; }; incidentsWatchingText = () => 'Watching.'; incidentsNamedTablets = () => 0;", page);
+    const said = (open, enabled = true) => {
+        page.data = { open, status: { enabled } };
+        vm.runInContext('renderHealthIncidentsSummary(data)', page);
+        const text = (id) => parts[id].html.replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').trim();
+        return [text('incidents-summary-chips'), text('incidents-summary-rows')];
+    };
+    const inc = (id, more) => ({ id, status: 'open', severity: 'critical', detector: 'services', title: 'Fault ' + id, opened_at: '2026-12-05T05:00:00Z', look: 'found', ...more });
+    assert.match(said([], false)[1], /^Anomaly detection is off: nothing is compared and no incident is opened\.$/);
+    assert.match(said([inc(1)], false)[1], /is opened\. These were open before that, and nothing checks them now: .*#1 Fault 1/);
+    assert.equal(said([inc(1)], false)[0], '1 needs a look');
+    assert.deepEqual(said([]), ['', 'No open incidents. Watching.']);
+    const [chips, rows] = said([inc(1, { look: 'gone' }), inc(2, { severity: 'warn' }), inc(3, { look: 'old' })]);
+    assert.equal(chips, '2 need a look 1 not found any more');
+    // the line on the Hardware page follows the same rule
+    const note = (open, enabled) => {
+        page.data = { open, status: { enabled } };
+        vm.runInContext("document.getElementById = (id) => (id === 'hardware-incidents-note' ? (box = { classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {} }) : null); renderHardwareIncidentNote(data)", page);
+        return vm.runInContext('box.html || box.innerHTML', page).replace(/<[^>]*>/g, ' ');
+    };
+    assert.match(note([], false), /Anomaly detection is off/);
+    assert.match(note([inc(4, { detector: 'disk' })], false), /Fault 4/);
+    assert.ok(rows.indexOf('Fault 1') > rows.indexOf('Fault 2') && /Fault 1.*not found any more/.test(rows), rows);
+});
+
 test('results of System Health older than three rounds are told as old, also when the clock was set back', () => {
-    const time = new Date(NOW).toLocaleTimeString('en-SG', { hour12: false }), said = (state, now) => health({ disk: state }, { now });
+    const time = new Date(NOW).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', second: '2-digit' }), said = (state, now) => health({ disk: state }, { now });
     assert.equal(said('ok', NOW + 90000)[0], 'ok');
     for (const now of [NOW + 90001, NOW - 90001]) assert.deepEqual(said('ok', now), ['muted', `Last checked at ${time}`, `These results are from ${time}, no newer ones came since. All 1 checks on this page are healthy.`]);
     const down = said('down', NOW + 90001);
     assert.deepEqual(down.slice(0, 2), ['down', '1 check is down']);
     assert.ok(down[2].startsWith(`These results are from ${time}`));
+    // a warning of an old answer is old too, so the time stands at the top and not the warning
+    assert.deepEqual(health({ disk: 'ok' }, { now: NOW + 90001, warnings: { disk: ['One.'] } }).slice(0, 2), ['muted', `Last checked at ${time}`]);
     // the answer is stamped when it comes, and the 30 second timer looks at its age even while a request hangs
     const page = read('health.js');
     assert.match(page, /healthLast = \{ \.\.\.health, readAt: Date\.now\(\) \};/);
@@ -161,7 +196,9 @@ test('the Dashboard widgets say what was checked, not that all is well', async (
     const checks = (blocks) => draw('health', (url) => (url.includes('layout') ? { options: [], hidden: [] } : { history: { from: 0, slotMs: 1800000, slots: 48, checks: blocks } }));
     const day = (end) => 'o'.repeat(48 - end.length) + end;
     assert.match(await checks({ disk: day('o'), server: day('o-') }), /2 of 2 checks passing(?!,)/);
-    assert.match(await checks({ disk: day('o'), tablets: day('u'), email: day('----') }), /1 of 1 checks passing, 2 gave no result/);
+    assert.match(await checks({ disk: day('o'), tablets: day('u'), email: day('----') }), /1 of 1 checks passing, 2 more gave no result/);
+    assert.match(await checks({ disk: day('o'), tablets: day('w'), kiosk: day('d'), email: day('----') }), /1 of 3 checks passing, 2 need a look, 1 more gave no result/);
+    assert.match(await checks({ disk: day('o'), tablets: day('w') }), /1 of 2 checks passing, 1 needs a look(?!,)/);
     assert.match(await checks({ disk: day('----') }), /No check gave a result lately\./);
     assert.match(await draw('incidents', () => ({ incidents: [] })), /0 open incidents/);
     assert.match(await draw('status', () => ({ kiosk_running: true, message: 'Database is working' })), /Both are working/);

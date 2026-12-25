@@ -28,7 +28,7 @@ const maintenanceTwinPlan = (() => {
         return Number.isInteger(n) && n >= 0 && n <= 100 ? n : null;
     }
 
-    const part = (node) => ({ s: tone(node && node.s), sub: (node && node.line) || '' });
+    const part = (node) => ({ s: tone(node && node.s), sub: (node && node.line) || '', ...(node && node.gone ? { hidden: true } : {}) });
 
     // "Closed now", or "Closed, opens 8:00 am" from the line of the map's Kiosk server box
     function closedText(node) {
