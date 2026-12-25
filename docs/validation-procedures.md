@@ -1065,19 +1065,19 @@ down what it says, or that it is not there and whether Anomaly detection was on.
 
 ### Part D: a power cut half way through an update
 
-The installer document says: "A run that stopped half way (power cut) is finished first by the next `install.cmd`."
+The installer document says: "After a power cut the next `install.cmd` or `update.cmd` repairs first and then goes on."
 This part cuts the power on purpose, by hand, and writes down what the next run does.
 
 Do it twice, each time starting from the older build (the snapshot from after part A):
 
 - Once during the step "Kiosk build X to Y". In this step the new build is unpacked into a folder `app.new` next to
-  the running one, and the settings, keys, visitor photos and logs are moved into it. The database is not changed
-  yet.
-- Once during the step "Database changes of the new version".
+  the running one. The kiosk is still open and nothing else is changed yet.
+- Once during the step "Settings and database changes of the new version". Use a newer package that brings a database
+  change (its `version.json` lists one that the older build does not have), or this part cannot show the important case.
 
 The folders are only switched in the later step "Switch to the new version", which renames `app` to `app.old` and
-`app.new` to `app` (`Install-Update` in `scripts/install/package/Install-Kiosk.ps1`). That step is two folder moves
-and is over in a moment, so it is hard to hit by hand. If the folder list of step 4 shows `app.old` and no `app`,
+`app.new` to `app` (`Install-Update` in `scripts/install/package/Install-Kiosk.ps1`) and moves the settings, keys,
+visitor photos and logs in between. That step is only renames and is over in a moment, so it is hard to hit by hand. If the folder list of step 4 shows `app.old` and no `app`,
 the cut landed inside it. Write that down as a third case.
 
 A cut can also land after the switch, while the step "Check the new version" runs or while the folder `app.old` is
@@ -1097,41 +1097,35 @@ case. In this case `app` is already the newer build and the database changes wer
    Get-ChildItem C:\RPXperienceKiosk\data\backups -Name
    ```
 
-   On a Wall PC, also write down what the kiosk's own window says after the sign in. After a cut during the database
-   changes the kiosk must not start: "The kiosk was not started: the update to build Y stopped half way". After a cut in
-   "Kiosk build X to Y" that depends on the moment: the kiosk starts normally while the new build is still being
-   unpacked, and does not start once `backend\.env` has moved into `app.new`.
+   On a Wall PC, also write down what the kiosk's own window says after the sign in. After a cut during "Settings and
+   database changes of the new version" the kiosk must not start when the package brings a database change: a window
+   and a message box say "The kiosk was not started: the update to build Y stopped half way". After a cut before that
+   step the older build must start by itself.
 
 5. Run `.\install.cmd` in the folder of the newer package again. Write down the first lines it prints and its exit
    code.
 6. Run `kiosk-status.cmd`, sign in on the admin page, and count the tables with part A of check 2.
 
 What you should see in step 4: after a cut in either of the two chosen steps, the install folder holds both `app`
-and `app.new`.
+and `app.new`. After a cut during the database changes `data` also holds the note `update-unfinished.json`.
 
 What you should see in step 5, from `Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`, before the
 update goes on:
 
-- After a cut in either of the two chosen steps: "an unfinished new version was found: its data goes back and the
-  folder is removed".
-- After a cut inside "Switch to the new version", when `app.old` is there and `app` is not: "an update stopped half
-  way: the previous version is put back first". The line above follows it when the folder `app.new` is still there.
-- Then, in every case: "the leftovers of the unfinished run are cleared". This line can also show alone, when only
-  the record of the stopped run was left.
-- In the fourth case (`app` and `app.old`, no `app.new`) that line shows alone too. The code removes `app.old`
-  without a line of its own and puts nothing back, so the newer build stays in `app` although its check never
-  finished. The install record is only written at the end of an update (`Save-InstallInfo` in `Install-Kiosk.ps1`),
-  so it still names the older build X. The run then goes on with "build X is installed: it is updated to build Y,
-  keeping all data", and the whole update runs again, with its check of the new version (start screen, database,
-  feedback questions).
+- After a cut while the note was there: "The update to build Y stopped half way (was the PC turned off?): the version
+  and database from before it are put back", then "the present database is saved as ..." and "the database is back as
+  it was before the update". Only then the update starts again and makes a new backup.
+- After a cut in the last moment of "Switch to the new version", when neither the note nor `app` is there: "an update
+  stopped at its last step: it is finished now". The newer build is in `app`.
+- Then, in every case: "the leftovers of the unfinished run are cleared". This line shows alone after a cut before the
+  database changes and after a cut once the newer build is in `app`.
 
-The main reason for this part: after a cut during "Database changes of the new version" the database can hold some of
-the new changes while the older build is put back. The installer notes in `data\install-state.json` that the changes
-have begun and which backup belongs to them, and the run of step 5 loads that backup back before it does anything
-else. It must print "The database was being changed when that update stopped: putting it back" and then "the database
-is back as it was before the unfinished update". Only then it starts the update again and makes a new backup.
-`tests/install/put-back.ps1` does this in CI by ending the installer, its programs and MySQL. A real power cut is
-still needed here, because only that shows whether the note and the backup had really reached the disk.
+The table "When an update fails or is cut off" in `docs/features/command-line-install.md` lists every state.
+
+The main reason for this part: after a cut during the database changes the database can hold some of the new changes
+while the older build is put back, so the backup has to be loaded back. `tests/install/put-back.ps1` does this in CI by
+ending the installer, its programs and MySQL. A real power cut is still needed here, because only that shows whether
+the note and the backup had really reached the disk.
 
 When that backup is missing or was changed, the run of step 5 stops with exit code 3 and changes nothing. Write down
 the sentence and keep the whole `data` folder. Also write down the `schema_migrations` count of step 6 and whether the

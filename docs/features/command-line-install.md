@@ -149,41 +149,83 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
 1. Check the running version: the start screen, the database and the feedback questions, the way a visitor uses
    them (`update-check.js before`, run with the old version's own Node.js). Skipped when the old version does not
    answer on its port, or with `-NoStart`.
-2. Stop the kiosk servers of this folder (only node.exe whose command line is inside it, never every node.exe).
-3. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
+2. Unpack the new build into `app.new`. The kiosk stays open until this is done.
+3. Close the kiosk: the real `startAll.js` is put away as `startAll.put-away.js`, a stop sign (`app-closed.js`) takes its
+   place, and the servers of this folder are stopped (only node.exe whose command line is inside it, never every
+   node.exe). Every way to start the kiosk runs `node startAll.js`, so from here on nobody can start it and no visitor
+   can save anything, also when the installed version is older than this rule.
+4. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
    (the last five are kept, but none that is older than 90 days, because deleted visitors are still in there; the one
-   of this update always stays). The update stops here when one of the three cannot be copied.
-4. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
-5. The new build unpacked into `app.new`, then the app's data moved into it: `backend\.env`, `backend\data`,
-   `backend\certs`, `backend\cache`, `uploads`, `logs`, the downloaded AI model, and pictures uploaded on the admin
-   page (every file in `assets` that the old build did not ship, from its `.shipped-assets.txt`).
-6. The new database changes (`setup.js install` never drops a table).
-7. Swap: `app` becomes `app.old`, `app.new` becomes `app`; start and wait for the admin page.
-8. Check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
-   one more try puts the previous version back. A step that failed in step 1 too, or that the check could not run,
-   keeps the new version with a note, because the update did not break it.
+   of this update always stays). The folder is called `unfinished` until everything is in it. The update stops here
+   when one of the three cannot be copied. `last.json` in it holds the number of the last sign off.
+5. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
+6. Copy `backend\.env` into `app.new`. Only when the package brings a database change that this database does not have
+   yet: write the note `data\update-unfinished.json`, which says "take this update back" and names the backup and its
+   SHA-256. Then make the database changes (`setup.js install` never drops a table).
+7. Swap: `app` becomes `app.old`; the app's own data moves from there into `app.new` (`backend\data`, `backend\certs`,
+   `backend\cache`, `uploads`, `logs`, the downloaded AI model, and `backend\.env` last); the note is deleted; `app.new`
+   becomes `app`. Pictures uploaded on the admin page (every file in `assets` that the old build did not ship, from its
+   `.shipped-assets.txt`) were copied in step 6.
+8. Start, wait for the admin page and check the new version the same way (`update-check.js after`). Until the check is
+   done nothing can be saved (`backend/core/updateHold.js` answers 503), so a sign off cannot get lost when the check
+   fails. A step that worked in step 1 and still fails after one more try puts the previous version back. A step that
+   failed in step 1 too, or that the check could not run, keeps the new version with a note, because the update did
+   not break it.
 9. Delete `app.old`.
 
-If a step fails, the previous build comes back: the swap is undone, the data is moved back, and the backup is loaded
-back when the package brought any database change that was not there yet. A change that stopped half way is not in the
-list of applied changes, so the list alone does not decide this.
+### When an update fails or is cut off
 
-A run that stopped half way (power cut) is finished first by the next `install.cmd` or `update.cmd`, the nightly
-update included. `data\install-state.json` says where the update was: which backup it made, the SHA-256 of
-`database.sql` in it, whether the database changes had begun, and whether the new version was already in place. What
-the next run does:
+If a step fails, the previous build comes back with its data, and the backup is loaded back when the package brought a
+database change that was not there yet. A change that stopped half way is not in the list of applied changes, so the
+list alone does not decide this.
 
-- The changes had begun and the new version was not in place: the folders go back and that backup is loaded back. The
-  note is only deleted after that worked, so a second power cut is no problem, and no later backup is made from the
-  half changed database.
-- That backup is missing or is not the same file any more: the run stops with exit code 3 and leaves the database as
-  it is. The message names the file, and how to go on without it.
-- The cut came during the backup: the unfinished backup folder is deleted, because nothing had changed yet.
-- The new version was already in place: it stays, with its database.
+After a power cut the next `install.cmd` or `update.cmd` (the nightly update included) repairs first and then goes on.
+Two things on the disk tell it everything: is there a note, and is there an `app` folder.
 
-Until that run, `start-kiosk.cmd` does not start the kiosk and says why (the settings are in `app.new`, or a sign off
-saved now would be lost when the backup is loaded). `uninstall.cmd` refuses to run without `-RemoveData`, because the
-photos and keys can still be in `app.new`. `kiosk-status.cmd` shows the same sentence.
+| The cut came | Note | `app` | A start before the repair | What the next run does |
+|---|---|---|---|---|
+| while the new build was unpacked | no | the old build, open | the kiosk starts as always | deletes `app.new` |
+| from closing the kiosk until the database changes | no | the old build, closed | the kiosk opens itself and starts, because nothing had changed | opens it, deletes the leftovers |
+| during the database changes | yes | the old build, closed | stays closed and says why | loads the backup back, deletes the note, opens the old build |
+| during the swap | yes | missing | nothing to start | puts the old build and its data back, then the same as above |
+| between deleting the note and the last rename | no | missing | nothing to start | finishes the rename: the new build |
+| after the last rename | no | the new build | the new build starts | keeps it, deletes `app.old` |
+
+An update without database changes writes no note, so its database is never touched and the kiosk can always start
+again. The note is only deleted after the old build and its database are back, so a second power cut during the repair
+changes nothing: the next run does it again.
+
+"Stays closed" means: the window and a message box say that an update stopped half way, and which file repairs it.
+`kiosk-status.cmd` shows the same. While the installer is still working, the message says that the kiosk is being updated,
+and the window closes by itself. `uninstall.cmd` refuses to run without `-RemoveData` while the note is there, because the
+database can be half changed.
+
+### Sign offs that are newer than the backup
+
+The kiosk is closed from before the backup until the check is done, so normally there are none. There can be some when
+an older installer or a person started the kiosk in between. Before a database is replaced, the installer therefore:
+
+1. checks the SHA-256 of the backup. A missing or different file stops the run with exit code 3 and changes nothing;
+2. counts the visitors saved after the backup, and since when. Their rows go to `newer-sign-offs.json` in the backup folder;
+3. saves the whole present database next to it as `before-put-back.sql`;
+4. loads the backup and copies those rows into it. All of them or none.
+
+| | A person runs it | The nightly update (`-NonInteractive`) |
+|---|---|---|
+| no newer sign offs | puts everything back | the same |
+| newer sign offs, counted | says how many and since when, asks (Enter means yes) and copies them into the backup | changes nothing, exit code 3 |
+| it cannot be counted | asks (Enter means no) | changes nothing, exit code 3 |
+
+If the rows do not fit into the older database, the file `NOT-IN-THE-DATABASE.txt` in the backup folder says so. An update
+never deletes that folder, and every run of the installer and `kiosk-status.cmd` name it until somebody deletes the file.
+Staff can open `newer-sign-offs.json` in Notepad and read the names, comments and times. Emails and contact details are
+locked in there the same way as in the database. `before-put-back.sql` is for a developer: it can be loaded into a MySQL on
+a test PC.
+
+What stays impossible: only new rows are copied back. A change to an older row in that time (an admin who edited a
+visitor, a visit counter, the log of admin actions) is only in `before-put-back.sql`.
+
+### The update history
 
 Every update is written to `backend\data\update-checks.json` (the last 20, kept or put back, with the result of the
 check). A put back also leaves a record in `backend\data\update-putbacks.json`. The next check of the anomaly
@@ -260,11 +302,9 @@ build may be needed again.
 CI job `package` (Windows runner): builds the package, runs `tests/install/kiosk-data.test.ps1` (the passphrase
 lock) and `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a
 put back build, which old backups an update deletes, and that every command the scripts call exists), then
-`tests/install/power-cut.test.ps1` (an update that fails or is cut off at each step, on made up folders with stand ins
-for MySQL and the servers), `tests/install/put-back.ps1` (the real package with a real database change: one that fails
-half way, one that works in a version that then fails, and an update killed in the middle of the change; after each
-one every compared table, the structure and the photos must have the same hashes as before) and
-`tests/install/package-flow.ps1`: the one
+`tests/install/power-cut.test.ps1` (an update, an uninstall and an install over kept data, cut off after every single
+file operation, on made up folders with stand ins for MySQL and the servers; with `-Twice` every repair is cut off
+once more) and `tests/install/package-flow.ps1`: the one
 command install from a download, the MySQL service stopped and started again, a repair through the package's
 `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
@@ -272,7 +312,14 @@ a refused older package, the installed `update.cmd` with another source, an expo
 data, a reinstall cut off half way and then finished, a full uninstall, a laptop install that loads the exported
 data (the same hashes as before the export), and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
 that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`, and `tests/unit/updateCheck.test.js`
-for the update check (the steps, the decision and the files it keeps).
+for the update check (the steps, the decision and the files it keeps), and `tests/unit/installClosedApp.test.js` for the
+stop sign, the newer sign offs and the hold on saving.
+
+`tests/install/put-back.ps1` runs the real thing on a runner of its own: the installer of an older release, which does
+not know the stop sign, updated by a package with a real database change. The change fails half way, the new version
+fails after it, the installer and MySQL are killed in the middle of it, a visitor signs off in between, and an older
+uninstaller runs in between. After each one every compared table, the structure and the photos must have the same
+hashes as before.
 
 Not covered by CI (the runner is already an administrator and has the Visual C++ runtime): the real Windows prompt,
 answered by a different administrator account while a standard user installs, the questions when `install.cmd` is
