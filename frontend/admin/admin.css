@@ -10907,6 +10907,14 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-go .mt-go-later .mt-btns { margin-top: 7px; }
 .mt-go .mt-go-later .mt-btn { min-height: 32px; padding: 0 12px; font-size: 13px; }
 .mt-fault .mt-all { margin-top: 14px; }
+/* what to do for a fault: what to tell visitors who wait stands above the steps, and what only a technician can use is
+   folded under them (incidentStepsList in incidents.js). The panel of a database that does not answer has the same line */
+.mt-next .inc-tell, .mt-local-do .mt-go-tell { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--wg-blue); border-radius: 0 8px 8px 0; background: var(--theme-card-bg); font-size: 14px; line-height: 1.45; }
+.mt-next .inc-tell b { display: block; margin-bottom: 1px; }
+.mt-local-do { margin-top: 10px; }
+.mt-local-do .mt-go-tell { margin: 12px 0 0; }
+.mt-next .inc-team { margin-top: 10px; font-size: 14px; line-height: 1.45; }
+.mt-next .inc-team li { margin-top: 4px; }
 .mt-walk-all { font-size: 14px; line-height: 1.5; }
 .mt-walk-all p { margin: 6px 0 0; }
 .mt-walk-all .mt-soft { font-size: 13px; color: var(--wg-soft); }
