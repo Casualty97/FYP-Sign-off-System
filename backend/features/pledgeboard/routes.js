@@ -438,3 +438,4 @@ router.get('/', (req, res) => {
 });
 
 module.exports = router;
+module.exports.formatPledgeRow = formatPledgeRow; // <Jun Kai/> the alerts of the Dashboard count the waiting pledges with it

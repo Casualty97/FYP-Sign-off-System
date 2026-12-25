@@ -46,6 +46,15 @@ Feedback today, This month, Feedback trends, Leaves, Pledges and Daily leaves an
 
 Two numbers count something else on purpose: the Feedback page lists what is not archived, so its "This month" can show fewer rows than the widget, and Feedback breakdown counts the submissions of that page.
 
+**The intervention alerts** (getInterventionAlerts in backend/features/admin/routes.js, numbers from backend/features/admin/alertCounts.js, tests in tests/unit/alertCounts.test.js)
+
+- The database counts every sign off of today, of this week and of last week. Weeks begin on Monday in Singapore. Before 26 Dec 2026 the alerts read the newest 800 answers, so from about 27 visitors a day on last week was cut short and a topic seemed to grow although the same number of visitors wrote about it.
+- A topic grew when at least 2 texts of this week are about it and at least half as many again as in all of last week. Archived feedback counts for this. Negative texts count until they are archived.
+- Pledges wait for a decision: as many as the Pledgeboard lists as pending, however old they are (formatPledgeRow in backend/features/pledgeboard/routes.js decides).
+- The photo alert stays silent while the camera and the photo upload are both switched off on Parameters, because visitors have no photo step then. A folder that cannot be written is told all the same.
+- A question that fails gives an error, and the widget keeps its last alerts with the time they are from.
+- With 20,000 sign offs in two weeks the four questions took about 1.4 seconds on the test PC, with 60 sign offs a day under 0.1 seconds.
+
 **Roles**
 
 - A widget type can name the roles that may have it (roles in catalogue.js). Visitor Data Archive and Audit log are only for a System Admin, because their routes answer 403 to every other role.

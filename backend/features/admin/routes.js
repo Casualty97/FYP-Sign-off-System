@@ -59,7 +59,7 @@
 //
 // 2. ADMIN INTERVENTION ALERTS
 //    GET /intervention-alerts         - Return dashboard alerts for food waste, low pledge rate, negative feedback and upload risk (DONE BY CAEDEN)
-//    getInterventionAlertsFromRows    - Build severity-ranked staff action alerts from recent feedback, pledges and health checks (DONE BY CAEDEN)
+//    getInterventionAlerts            - Build severity-ranked staff action alerts from the counts of alertCounts.js and the health checks (DONE BY CAEDEN, <Jun Kai/>)
 //    resolveHealthDetails fallback    - Keep alerts route available even when camera/storage health checks fail (DONE BY CAEDEN)
 //
 // FIND COMMAND
@@ -487,61 +487,23 @@ function buildJourneyPassport(rows) {
     };
 }
 
-// Dashboard intervention alerts for staff action.
-router.get('/intervention-alerts', auth.requireAuth, (req, res) => {
-    const activeCampaign = getActiveCampaignSettings();
-    const feedbackQuery = `
-        SELECT id, comment, metadata, photo_path, processed_photo_path, created_at
-        FROM feedback
-        WHERE is_active = 1
-          AND archive_status = 'not_archived'
-          AND created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
-        ORDER BY created_at DESC
-        LIMIT 800
-    `;
-
-    const answersQuery = `
-        SELECT fa.answer_value AS text, fa.created_at
-        FROM feedback_answers fa
-        JOIN feedback f ON fa.feedback_id = f.id
-        WHERE fa.answer_value IS NOT NULL
-          AND TRIM(fa.answer_value) != ''
-          AND f.is_active = 1
-          AND f.archive_status = 'not_archived'
-          AND fa.created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
-        ORDER BY fa.created_at DESC
-        LIMIT 800
-    `;
-
-    db.all(feedbackQuery, [], (feedbackErr, feedbackRows) => {
-        if (feedbackErr) {
-            console.error('Error loading intervention feedback data:', feedbackErr);
-            return res.status(500).json({ success: false, error: feedbackErr.message });
+// Dashboard intervention alerts for staff action. <Jun Kai start> The database counts, see alertCounts.js
+router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
+    try {
+        const activeCampaign = getActiveCampaignSettings(), counts = await require('./alertCounts').read();
+        let health = null;
+        try {
+            health = resolveHealthDetails();
+        } catch (healthError) {
+            console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-
-        db.all(answersQuery, [], async (answersErr, answerRows) => {
-            if (answersErr) {
-                console.error('Error loading intervention answer data:', answersErr);
-                return res.status(500).json({ success: false, error: answersErr.message });
-            }
-
-            let health = null;
-            try {
-                health = resolveHealthDetails();
-            } catch (healthError) {
-                console.warn('Intervention alert health check unavailable:', healthError.message);
-            }
-
-            const alerts = await getInterventionAlertsFromRows(feedbackRows || [], answerRows || [], health, activeCampaign);
-            res.json({
-                success: true,
-                generatedAt: new Date().toISOString(),
-                activeCampaign,
-                alerts
-            });
-        });
-    });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: await getInterventionAlerts(counts, health, activeCampaign) });
+    } catch (error) {
+        console.error('Error loading the numbers for the alerts:', error);
+        res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
+    }
 });
+// <Jun Kai end>
 
 // RP Xperience Centre Journey Passport dashboard summary for repeat engagement tracking.
 router.get('/journey-passport', auth.requireAuth, (req, res) => {
@@ -1839,42 +1801,6 @@ function buildTimelineFromItems(items) {
 }
 
 
-function formatSgtDateKey(date) {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Asia/Singapore',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    }).formatToParts(date);
-    const lookup = Object.fromEntries(parts.map(part => [part.type, part.value]));
-    return `${lookup.year}-${lookup.month}-${lookup.day}`;
-}
-
-function getSgtDateKey(value) {
-    const date = value ? new Date(value) : new Date();
-    if (Number.isNaN(date.getTime())) return '';
-    return formatSgtDateKey(date);
-}
-
-function getSgtWeekStartKey(daysAgo = 0) {
-    const now = new Date();
-    const sgtNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Singapore' }));
-    sgtNow.setDate(sgtNow.getDate() - daysAgo);
-    const day = sgtNow.getDay();
-    const mondayOffset = day === 0 ? 6 : day - 1;
-    sgtNow.setDate(sgtNow.getDate() - mondayOffset);
-    return formatSgtDateKey(sgtNow);
-}
-
-function parseAlertMetadata(metadata) {
-    if (!metadata || typeof metadata !== 'string') return {};
-    try {
-        return JSON.parse(metadata);
-    } catch {
-        return {};
-    }
-}
-
 function buildInterventionAlert(id, severity, title, message, suggestedAction, metric) {
     return {
         id,
@@ -1901,101 +1827,50 @@ function getCampaignKeywordList(campaign) {
     return keywords.map(keyword => normalizeInsightText(keyword).toLowerCase()).filter(Boolean);
 }
 
-async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, campaign = null) {
-    const todayKey = getSgtDateKey();
-    const thisWeekStart = getSgtWeekStartKey(0);
-    const previousWeekStart = getSgtWeekStartKey(7);
-    const textItems = [];
+// <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
+async function getInterventionAlerts(counts, health, campaign = null) {
+    const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
+    const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
+    const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
 
-    (feedbackRows || []).forEach(row => {
-        const metadata = parseAlertMetadata(row.metadata);
-        const dateKey = getSgtDateKey(row.created_at);
-        const pledge = normalizeInsightText(row.comment);
-        if (isUsefulInsightText(pledge)) {
-            textItems.push({
-                text: pledge,
-                dateKey,
-                created_at: row.created_at,
-                source: 'Pledge'
-            });
-        }
-        row._alertMetadata = metadata;
-        row._alertDateKey = dateKey;
-    });
-
-    (answerRows || []).forEach(row => {
-        const text = normalizeInsightText(row.text);
-        if (isUsefulInsightText(text)) {
-            textItems.push({
-                text,
-                dateKey: getSgtDateKey(row.created_at),
-                created_at: row.created_at,
-                source: 'Answer'
-            });
-        }
-    });
-
-    const todayFeedback = (feedbackRows || []).filter(row => row._alertDateKey === todayKey);
-    const todayPledges = todayFeedback.filter(row => normalizeInsightText(row.comment).length > 0);
-    const todayPhotos = todayFeedback.filter(row => row.photo_path || row.processed_photo_path);
-    const pledgeRate = todayFeedback.length > 0 ? todayPledges.length / todayFeedback.length : 1;
-    const photoRate = todayFeedback.length > 0 ? todayPhotos.length / todayFeedback.length : 1;
-
-    const thisWeekItems = textItems.filter(item => item.dateKey >= thisWeekStart);
-    const previousWeekItems = textItems.filter(item => item.dateKey >= previousWeekStart && item.dateKey < thisWeekStart);
-    //const negativeThisWeek = thisWeekItems.filter(item => classifySentiment(item.text) === 'negative');
-    const negativeThisWeekResults = await Promise.all(
-        thisWeekItems.map(async item => {
-            const sentiment = await classifySentiment(item.text, analysis_modes.RULE_BASED);
-            return sentiment === 'negative';
-        })
-    );
-
-    const negativeThisWeek = thisWeekItems.filter((_, index) => negativeThisWeekResults[index]);
-    //const negativePreviousWeek = previousWeekItems.filter(item => classifySentiment(item.text) === 'negative');
-    const negativePreviousWeekResults = await Promise.all(
-        previousWeekItems.map(async item => {
-            const sentiment = await classifySentiment(item.text, analysis_modes.RULE_BASED);
-            return sentiment === 'negative';
-        })
-    );
-
-    const negativePreviousWeek = previousWeekItems.filter((_, index) => negativePreviousWeekResults[index]);
-
-    const negativeRate = thisWeekItems.length > 0 ? negativeThisWeek.length / thisWeekItems.length : 0;
+    const texts = counts.texts.map(item => ({ ...item, text: normalizeInsightText(item.text) })).filter(item => isUsefulInsightText(item.text));
+    const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
+    const thisWeek = texts.filter(item => item.thisWeek);
+    // what needs a review is not archived yet; a topic is compared with all of last week, archived or not
+    const negativeItems = [];
+    for (const item of thisWeek) if (await classifySentiment(item.text, analysis_modes.RULE_BASED) === 'negative') negativeItems.push(item);
+    const negativeThisWeek = sum(negativeItems, 'open');
+    const negativeRate = negativeThisWeek > 0 ? negativeThisWeek / sum(thisWeek, 'open') : 0;
+    // <Jun Kai end>
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
     const focusKeywords = campaignKeywords.length > 0 ? campaignKeywords : foodWasteKeywords;
-    const focusThisWeek = thisWeekItems.filter(item => countKeywordHits(item.text, focusKeywords) > 0);
-    const focusPreviousWeek = previousWeekItems.filter(item => countKeywordHits(item.text, focusKeywords) > 0);
-    const pendingPledges = (feedbackRows || []).filter(row => {
-        const metadata = row._alertMetadata || {};
-        return normalizeInsightText(row.comment) && metadata.pledgeStatus === 'pending';
-    });
+    const about = (items) => sum(items.filter(item => countKeywordHits(item.text, focusKeywords) > 0), 'n'); // <Jun Kai/>
+    const focusThisWeek = about(thisWeek), focusPreviousWeek = about(texts.filter(item => !item.thisWeek)); // <Jun Kai/>
 
     const alerts = [];
 
-    if (focusThisWeek.length >= 2 && focusThisWeek.length >= Math.max(2, Math.ceil(focusPreviousWeek.length * 1.5))) {
+    if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
         const focusTitle = campaign?.title ? `${campaign.title} comments increased this week` : 'Food waste comments increased this week';
         alerts.push(buildInterventionAlert(
             campaign?.title ? 'campaign-focus-comments' : 'food-waste-complaints',
-            focusThisWeek.length >= 4 ? 'high' : 'medium',
+            focusThisWeek >= 4 ? 'high' : 'medium',
             focusTitle,
-            `${focusThisWeek.length} campaign-related concern(s) were detected this week, compared with ${focusPreviousWeek.length} last week.`,
+            `${focusThisWeek} campaign-related concern(s) were detected this week, compared with ${focusPreviousWeek} last week.`,
             campaign?.title
                 ? 'Review recent feedback against the active campaign focus and update pledge examples if the same issue repeats.'
                 : 'Review recent free-text feedback for food waste patterns and share the repeated issue with the sustainability or operations lead.',
-            `${focusThisWeek.length} this week`
+            `${focusThisWeek} this week`
         ));
     }
 
-    if (todayFeedback.length >= 3 && pledgeRate < 0.4) {
+    if (todayFeedback >= 3 && pledgeRate < 0.4) {
         alerts.push(buildInterventionAlert(
             'low-pledge-rate-today',
             pledgeRate < 0.2 ? 'high' : 'medium',
             'Low pledge rate today',
-            `${todayPledges.length} of ${todayFeedback.length} visitor(s) submitted a pledge today.`,
+            `${todayPledges} of ${todayFeedback} visitor(s) submitted a pledge today.`,
             campaign?.title
                 ? `Check whether the pledge step is visible and whether the ${campaign.title} examples are clear enough for visitors.`
                 : 'Check whether the pledge step is enabled, visible, and easy to complete. Consider refreshing the pledge examples for the current campaign.',
@@ -2003,41 +1878,55 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
         ));
     }
 
-    if ((negativeThisWeek.length >= 3 && negativeRate >= 0.3) || pendingPledges.length >= 2) {
+    // <Jun Kai start> two alerts, each with its own title: negative texts, and pledges that wait on the Pledgeboard
+    if (negativeThisWeek >= 3 && negativeRate >= 0.3) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
-            negativeThisWeek.length >= 5 || pendingPledges.length >= 4 ? 'high' : 'medium',
+            negativeThisWeek >= 5 ? 'high' : 'medium',
             'Negative feedback needs review',
-            `${negativeThisWeek.length} negative text response(s) and ${pendingPledges.length} pending pledge(s) were detected in the active feedback set.`,
-            'Open the feedback insight summary and pledge moderation table, then resolve the repeated concern before the next kiosk session.',
-            `${negativeThisWeek.length} negative`
+            `${negativeThisWeek} negative texts were written this week, ${Math.round(negativeRate * 100)}% of the texts of this week.`,
+            'Open Feedback Reports and resolve the repeated concern before the next kiosk session.',
+            `${negativeThisWeek} negative`
         ));
     }
 
+    if (counts.waiting >= 2) {
+        alerts.push(buildInterventionAlert(
+            'pledges-waiting',
+            counts.waiting >= 4 ? 'high' : 'medium',
+            'Pledges wait for a decision',
+            `${counts.waiting} pledges wait on the Pledgeboard until somebody approves or rejects them.`,
+            'Open Pledgeboard, show the pending ones and approve or reject each.',
+            `${counts.waiting} waiting`
+        ));
+    }
+    // <Jun Kai end>
+
     const storageIssue = health?.storage && health.storage.ok === false;
-    const cameraIssue = health?.camera && health.camera.ok === false;
-    if (storageIssue || cameraIssue || (todayFeedback.length >= 3 && photoRate < 0.25)) {
-        const severity = storageIssue || cameraIssue ? 'high' : 'medium';
+    // <Jun Kai/> with the photo step switched off for visitors (health.camera.ok is false then) nobody can send a photo
+    const fewPhotos = health?.camera?.ok !== false && todayFeedback >= 3 && photoRate < 0.25;
+    if (storageIssue || fewPhotos) {
+        const severity = storageIssue ? 'high' : 'medium';
         alerts.push(buildInterventionAlert(
             'camera-upload-risk',
             severity,
             'Camera or upload flow may need attention',
             storageIssue
                 ? health.storage.message
-                : (cameraIssue ? health.camera.message : `${todayPhotos.length} of ${todayFeedback.length} visitor(s) submitted a photo today.`),
+                : `${todayPhotos} of ${todayFeedback} visitor(s) submitted a photo today.`,
             'Check kiosk camera permissions, upload folders, and the photo feature flags before the next visitor group arrives.',
             storageIssue ? `${health.storage.failing} folder issue(s)` : `${Math.round(photoRate * 100)}% photo rate`
         ));
     }
 
-    if (alerts.length === 0 && todayFeedback.length > 0) {
+    if (alerts.length === 0 && todayFeedback > 0) {
         alerts.push(buildInterventionAlert(
             'monitoring-normal',
             'low',
             'No urgent intervention detected',
             'Today\'s kiosk activity does not show repeated concerns, low pledge engagement, or upload risk.',
             'Continue monitoring the dashboard after the next visitor group.',
-            `${todayFeedback.length} feedback today`
+            `${todayFeedback} feedback today`
         ));
     }
 
