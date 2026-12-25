@@ -10,6 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { writeAtomic } = require('./jsonFile');
 
 const CERT_FILE = 'selfsigned.pem';
 const KEY_FILE = 'selfsigned.key';
@@ -57,14 +58,11 @@ function makeCert({ days = DAYS, addresses = ownAddresses() } = {}) {
     return { key: pems.private, cert: pems.cert };
 }
 
-// each file is written under a temporary name first and then renamed, so the kiosk server never reads half a file
+// each file is written under a temporary name first and then renamed, so the kiosk server never reads half a file.
+// writeAtomic tries again for a moment when a virus scanner holds the old file, or the server would run on plain http
 function save(certsDir, made) {
     fs.mkdirSync(certsDir, { recursive: true });
-    for (const [file, text] of [[KEY_FILE, made.key], [CERT_FILE, made.cert]]) {
-        const target = path.join(certsDir, file);
-        fs.writeFileSync(target + '.new', text);
-        fs.renameSync(target + '.new', target);
-    }
+    for (const [file, text] of [[KEY_FILE, made.key], [CERT_FILE, made.cert]]) writeAtomic(path.join(certsDir, file), text);
 }
 
 function describe(certPem) {
