@@ -277,6 +277,9 @@ test('startAll.js: a kiosk server that ends by itself leaves the admin server ru
     // one that ends before it says that it answers is started again, whatever the admin server said
     const never = runStartAll((servers) => { servers[0].emit('message', 'answers'); servers[1].emit('exit', 1, null); global.runTimers(); });
     assert.deepEqual([never.result.scripts, never.result.killed], [['server.js', 'kioskServer.js', 'kioskServer.js'], [false, false, false]], never.text.slice(-400));
+    // and the real kiosk server says it once its port is open
+    const source = fs.readFileSync(path.join(ROOT, 'backend', 'kioskServer.js'), 'utf8');
+    assert.match(source, /server\.listen\(PORT, host, \(\) => \{[^}]*\}[^}]*process\.send\('answers', \(\) => \{\}\);/);
     // a Ctrl+C later still stops the admin server and leaves its own reason
     const later = runStartAll((servers) => { servers[1].emit('exit', 1, null); process.emit('SIGINT'); });
     assert.deepEqual([later.result.killed[0], later.note.reason], [true, 'ctrl-c'], later.text.slice(-400));

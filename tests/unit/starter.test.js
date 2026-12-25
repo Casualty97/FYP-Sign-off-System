@@ -39,7 +39,7 @@ function standIn(over = {}) {
         noteFile: s.noteFile,
         pidFile: s.pidFile,
         now: () => s.clock + s.set,
-        steady: () => s.clock,
+        steady: () => s.clock - T0, // counts from the start of the program, not from 1970
         timers: {
             set: (fn, ms) => { const wait = { fn, ms }; s.waits.push(wait); return wait; },
             clear: (wait) => { if (s.waits.includes(wait)) s.waits.splice(s.waits.indexOf(wait), 1); }
@@ -182,6 +182,17 @@ test('a stop on purpose while a kiosk server waits for its next start: nothing i
     gaveUp.starter.ended(KIOSK, 1, null);
     assert.equal(gaveUp.starter.ended(ADMIN, 1, null), false, 'the admin server failed two starts');
     assert.equal(gaveUp.waits.length, 0, 'so the kiosk server is not started any more');
+});
+
+test('a kiosk server that startAll.js has started again is its own: a stop on purpose looks for no other one', () => {
+    const lookupsAfter = (ends) => {
+        const s = standIn();
+        fs.writeFileSync(s.pidFile, '5150'); // an old id, the file is never deleted
+        for (let i = 0; i < ends; i++) { s.starter.ended(KIOSK, 1, null); s.runWaits(); }
+        s.starter.beginStop('ctrl-c');
+        return s.lookups;
+    };
+    assert.deepEqual([lookupsAfter(1), lookupsAfter(2), lookupsAfter(3)], [[], [], [5150]], 'after the third end none of its own runs');
 });
 
 test('a clock that is set during a start changes no decision: a server that ended at once stays a failed start', () => {
