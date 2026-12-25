@@ -15,7 +15,7 @@ const T0 = Date.parse('2026-12-01T02:00:00.000Z');
 const row = (t, ms) => ({ received_at: new Date(t), outcome: 'saved', feedback_id: 1, line_ms: 2, gate_ms: 1, save_ms: ms - 3, reply_ms: 10 });
 // n sign offs a day for the given days, each day's times from dayMs(d) with a small fixed wobble
 const days = (count, n, dayMs) => Array.from({ length: count }, (_, d) =>
-    Array.from({ length: n }, (_, i) => row(T0 + d * DAY + i * 60000, dayMs(d) + [0, 8, -8, 4, -4][i % 5]))).flat();
+    Array.from({ length: n }, (_, i) => row(T0 + d * DAY + i * 60000, dayMs(d, i) + [0, 8, -8, 4, -4][i % 5]))).flat();
 
 test('a sign off time is the three steps up to the save added up, and a missing step gives nothing', () => {
     assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: 40, reply_ms: 7 }), 43);
@@ -46,7 +46,7 @@ test('sign off time: a day full of failed saves or of blocked repeats does not p
     const put = lite.prepare('INSERT INTO submission_traces (received_at, outcome, feedback_id, line_ms, gate_ms, save_ms) VALUES (?, ?, ?, 1, 1, ?)');
     const noon = T0 - 2 * DAY;
     for (let i = 0; i < 30; i++) put.run(noon + i * 1000, ['saved', 'saved_late', 'client_gone'][i % 3], i % 3 === 1 ? null : i + 1, 20000);
-    for (let i = 0; i < 250; i++) put.run(noon + 60000 + i * 1000, 'daily_limit', null, null);
+    for (let i = 0; i < 250; i++) put.run(noon + 1800000 + i * 1000, 'daily_limit', null, null);
     for (let i = 0; i < 250; i++) put.run(noon + 900000 + i * 1000, i % 2 ? 'error' : null, null, null);
     const run = async (sql, params) => {
         if (!sql.includes('submission_traces')) return [];
@@ -62,6 +62,12 @@ test('sign off time: the first day of a slow middle time keeps the days before o
     assert.deepEqual([day.state, day.newDays, day.tail && day.tail.newDays, day.tail && day.tail.newN], ['changed', 1, 5, 50]);
     const step = o.signoffOutlook(days(20, 5, (d) => (d === 19 ? 400 : 60)));
     assert.deepEqual([step.state, step.newDays, step.tail], ['changed', 1, null], 'every sign off of one day');
+});
+
+test('sign off time: most sign offs got quicker and some very slow is told as the slow ones', () => {
+    const at = (from) => o.signoffOutlook(days(20, 10, (d, i) => (d < from ? 400 : i < 2 ? 20000 : 60)));
+    assert.deepEqual([at(16).state, at(16).slower, at(16).newDays, at(16).newMedian], ['tail', true, 4, 60]);
+    assert.equal(o.signoffOutlook(days(20, 10, (d) => (d < 16 ? 400 : 60))).slower, false, 'quicker without slow ones stays quicker');
 });
 
 test('sign off time: a growing slow tail is told by the 9 in 10 time while the middle time is still as before', () => {

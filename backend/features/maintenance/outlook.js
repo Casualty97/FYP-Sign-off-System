@@ -118,9 +118,11 @@ function signoffOutlook(rows) {
     const trend = signoffTrend(days);
     if (trend) return { ...out, ...trend, state: 'rising' };
     const changed = newestDays(days, 0.5), tail = newestDays(days, 0.9), slow = tail && tail.slower ? tail : null;
-    if (!changed) return slow ? { ...out, ...slow, state: 'tail' } : out;
+    // slow ones are told before a middle time that got quicker
+    if (slow && !(changed && changed.slower)) return { ...out, ...slow, state: 'tail' };
+    if (!changed) return out;
     // the slowest ones were slow for longer already: the first day of a slow middle time is then no single day
-    const longer = changed.slower && slow && slow.newDays > changed.newDays ? slow : null;
+    const longer = slow && slow.newDays > changed.newDays ? slow : null;
     return { ...out, ...changed, state: 'changed', tail: longer && { since: longer.since, newDays: longer.newDays, newN: longer.newN, newTime: longer.newTime } };
 }
 
