@@ -145,6 +145,36 @@ test('a read cut at its row limit never rules a cause out', async () => {
     }
 });
 
+test('a step is never ruled out while other sign offs ended in it', async () => {
+    const failed = (extra) => ({ outcome: 'error', feedback_id: null, reply_ms: null, save_ms: null, ...extra });
+    const gone = { outcome: 'client_gone', reply_ms: null };
+    const causes = async (list, base = {}) => (await run(DB_SLOW, { journeys: [...rows(5, base), ...list.map((extra, i) => sign(5 + i, extra))], health: [] })).out;
+    const verdicts = (out) => ['gate', 'queue', 'save', 'reply'].map((c) => cause(out, c).verdict).join(', ');
+    // five usual saves: every step is ruled out. With three more that failed in the save, the save is not
+    assert.equal(verdicts(await causes([])), 'ruled-out, ruled-out, ruled-out, ruled-out');
+    const out = await causes([failed(), failed(), failed({ save_ms: 30000 })]);
+    assert.equal(verdicts(out), 'ruled-out, ruled-out, not-checked, ruled-out');
+    assert.match(cause(out, 'save').because, /for the 5 timed sign offs in this stretch\. 3 more sign offs were not seen to get through this step \(an error, or the visitor's screen left first\), so it is not ruled out for them\.$/);
+    // only the step they ended in
+    assert.equal(verdicts(await causes([failed({ gate_ms: null })])), 'not-checked, ruled-out, ruled-out, ruled-out');
+    assert.equal(verdicts(await causes([failed({ line_ms: null, gate_ms: null })])), 'ruled-out, not-checked, ruled-out, ruled-out');
+    // saved, but the visitor's screen had left or got an error: nobody knows how long the answer took
+    const left = await causes([gone, { outcome: 'error', reply_ms: 3 }]);
+    assert.equal(verdicts(left), 'ruled-out, ruled-out, ruled-out, not-checked');
+    assert.match(cause(left, 'reply').because, /2 more sign offs were saved without a normal answer .* not ruled out for them\.$/);
+    // a screen that left before the save went through, and one over the daily limit, which got its answer
+    assert.match(cause(await causes([{ ...gone, feedback_id: null }]), 'save').because, /1 more sign off was not seen to get through this step .* not ruled out for it\.$/);
+    assert.equal(verdicts(await causes([{ outcome: 'daily_limit', feedback_id: null, save_ms: null }])), 'ruled-out, ruled-out, ruled-out, ruled-out');
+    // one very long save is no proof that the delay was not widespread when another one failed
+    const far = (more) => run(DB_SLOW, { journeys: [...rows(28, (i) => (i === 0 ? { save_ms: 5000 } : {})), ...more], health: [] });
+    assert.equal(cause((await far([])).out, 'save').verdict, 'not-widespread');
+    assert.equal(cause((await far([sign(28, failed())])).out, 'save').verdict, 'not-checked');
+    // a slow save stays supported and says how many more did not get through
+    const slow = cause(await causes([failed()], { save_ms: 900 }), 'save');
+    assert.equal(slow.verdict, 'supported');
+    assert.match(slow.because, /1 more sign off was not seen to get through this step/);
+});
+
 test('the usual times before one stretch are read once and kept', async () => {
     times.forget();
     const r = readers();

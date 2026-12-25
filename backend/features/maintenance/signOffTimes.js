@@ -6,7 +6,7 @@
 // sending the answer back (reply_ms). The middle time of each step in the stretch is compared with the usual time of
 // the 30 days before it, with the same rule the journey sheet uses (usualTimes.js, maintenanceTwinPlan.js usual()).
 // Each possible cause then gets one verdict: supported, weakened, not widespread (a usual step with one or more very
-// long waits), ruled out (only for the sign offs that were timed), or not checked. Nothing here starts a probe: it reads what was already recorded, and while the database is slow or
+// long waits), ruled out (only for the sign offs that were timed, and never while others ended in that step), or not checked. Nothing here starts a probe: it reads what was already recorded, and while the database is slow or
 // down at its last check it reads nothing new at all.
 const usual = require('../trace/usualTimes');
 
@@ -75,6 +75,18 @@ function overChance(over, n) {
     return Math.min(1, sum);
 }
 
+// The sign offs that were not seen to finish a step. They are not among its times, so a usual middle time of the others
+// says nothing about them. One that was not saved ended in the first step without a time, or else in the save. A saved
+// one without a success answer has no answer time. One over the daily limit got its answer, so it ended nowhere
+function endedIn(rows) {
+    const out = { line: 0, gate: 0, save: 0, reply: 0 };
+    for (const r of rows) {
+        if (r.outcome === 'saved' || r.outcome === 'daily_limit') continue;
+        out[usual.saved(r) ? 'reply' : usual.wholeMs(r.line_ms) === null ? 'line' : usual.wholeMs(r.gate_ms) === null ? 'gate' : 'save'] += 1;
+    }
+    return out;
+}
+
 const signOffs = (n) => (n === 1 ? '1 timed sign off' : n + ' timed sign offs');
 const took = (j) => 'took a middle time of ' + j.ms + ' ms, usually ' + j.median + ' ms (9 in 10 took ' + j.p90 + ' ms or less)';
 const notJudged = (j) => (j.state === 'none'
@@ -112,6 +124,7 @@ function table({ steps, archives, health, rows }) {
     const out = [];
     const add = (cause, claim, verdict, because) => out.push({ cause, claim, verdict, because });
     const { gate, line, save, reply } = steps;
+    const ended = endedIn(rows);
 
     const archiveClaim = 'An archive delete held the saves at the save gate';
     if (gate.state === 'none' || gate.state === 'few') add('gate', archiveClaim, 'not-checked', notJudged(gate));
@@ -157,6 +170,16 @@ function table({ steps, archives, health, rows }) {
     if (reply.state === 'none' || reply.state === 'few') add('reply', replyClaim, 'not-checked', notJudged(reply));
     else if (reply.state === 'slow') add('reply', replyClaim, 'supported', 'Sending the answer ' + took(reply) + '.');
     else usualStep(add, 'reply', replyClaim, 'Sending the answer', reply);
+
+    // a step is not ruled out, and no widespread delay is denied, while other sign offs ended in it
+    for (const [cause, key] of [['gate', 'gate'], ['queue', 'line'], ['save', 'save'], ['reply', 'reply']]) {
+        const n = ended[key], row = out.find((c) => c.cause === cause);
+        if (!n) continue;
+        if (row.verdict === 'ruled-out' || row.verdict === 'not-widespread') row.verdict = 'not-checked';
+        row.because += ' ' + n + (n === 1 ? ' more sign off was' : ' more sign offs were') + (key === 'reply'
+            ? ' saved without a normal answer (an error, or the visitor\'s screen had left), so this step is not ruled out for '
+            : ' not seen to get through this step (an error, or the visitor\'s screen left first), so it is not ruled out for ') + (n === 1 ? 'it.' : 'them.');
+    }
 
     add('hidden', 'Database connections all in use, lock waits or long open transactions', 'not-checked',
         'The kiosk has no reading of these, so they were not checked. Nothing here rules them out.');
@@ -209,5 +232,5 @@ async function forStretch(incident, receipt, data, win, {
     return { ...base, state: 'judged', anySlow, anyTail, causes };
 }
 
-module.exports = { forStretch, table, judge, middleOf, overChance, forget, CAUSES, MIN_TIMED, LONG_WAIT_TIMES };
+module.exports = { forStretch, table, judge, endedIn, middleOf, overChance, forget, CAUSES, MIN_TIMED, LONG_WAIT_TIMES };
 // <Jun Kai end>
