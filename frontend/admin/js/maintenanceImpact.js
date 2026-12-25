@@ -60,7 +60,7 @@ const maintenanceImpact = (() => {
             } else {
                 out.lead = (r.journeysCut ? 'At least ' : '') + d.saved + ' of ' + plural(d.received, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
                 if (d.late) out.lines.push(plural(d.late, 'sign off') + (d.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
-                if (d.answeredError) out.lines.push((d.answeredError === d.saved ? (d.saved === 1 ? 'It' : 'All of them') : d.answeredError + ' of the saved ones') + ' got an error as the answer after the save, so the visitor may think it was not saved, or may have sent it again.');
+                if (d.answeredError) out.lines.push((d.answeredError === d.saved ? (d.saved === 1 ? 'It' : 'All the saved ones') : d.answeredError + ' of the saved ones') + ' got an error as the answer after the save, so the visitor may think it was not saved, or may have sent it again.');
                 if (d.unknown) out.lines.push('For ' + plural(d.unknown, 'sign off') + ' it is not known whether ' + (d.unknown === 1 ? 'it was' : 'they were') + ' saved: the connection to the database broke during the save, or the end of the save was not recorded.');
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
@@ -92,7 +92,7 @@ const maintenanceImpact = (() => {
     // stand behind "no sign off was saved ...", which only speaks of sign offs that were answered in time
     function between(a) {
         const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, one = a.firstSignOff ? 'earlier sign off' : 'sign off';
-        return (n ? ' ' + plural(n, one) + (n === 1 ? ' was' : ' were') + ' saved, but the visitor got an error or had already left.' : '')
+        return (n ? ' ' + plural(n, one) + (n === 1 ? ' was' : ' were') + ' saved, but the visitor got an error or had left over a minute before.' : '')
             + (u ? ' For ' + plural(u, one) + ' it is not known whether ' + (u === 1 ? 'it was' : 'they were') + ' saved.' : '');
     }
 
@@ -110,18 +110,18 @@ const maintenanceImpact = (() => {
         if (a.endKnown === false) return unseen(a, signOffsKnown, fresh ? 'the first minute' : looked, hour ? '' : ' so far', ctx);
         if (signOffsKnown && r.server === 'kiosk') {
             // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again
-            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '', more = between(a), answered = a.savedOnlyBefore ? ' and answered' : '';
+            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '', more = between(a), clean = a.savedOnlyBefore ? ' without a problem' : '';
             const f = a.firstSignOff;
             if (f && f.via === 'wall') out.push('A visitor\'s leaf reached a wall screen ' + after(f) + '. The wall screens load their leaves from the kiosk server.' + failed + more);
-            else if (f) out.push('The first sign off through the kiosk server was saved' + answered + ' ' + after(f) + '.' + failed + more);
-            else out.push((fresh ? 'No sign off has gone through the kiosk server or reached a wall screen since it ended yet.' : 'No sign off went through the kiosk server or reached a wall screen in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
+            else if (f) out.push((a.savedOnlyBefore ? 'A' : 'The first') + ' sign off through the kiosk server was saved ' + after(f) + '.' + failed + more);
+            else out.push((fresh ? 'No sign off has gone through the kiosk server' + clean + ' or reached a wall screen since it ended yet.' : 'No sign off went through the kiosk server' + clean + ' or reached a wall screen in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
         } else if (signOffsKnown) {
             if (a.firstSignOff) {
                 const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
-                out.push('The first visitor sign off was saved' + (a.savedOnlyBefore ? ' and answered ' : ' ') + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : '') + between(a));
+                out.push((a.savedOnlyBefore ? 'A' : 'The first') + ' visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : '') + between(a));
             } else {
-                const answered = a.savedOnlyBefore ? ' and answered' : '';
-                out.push((fresh ? 'No visitor sign off has been saved' + answered + ' since it ended yet.' : 'No visitor sign off was saved' + answered + ' in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : '') + between(a));
+                const clean = a.savedOnlyBefore ? ' without a problem' : '';
+                out.push((fresh ? 'No visitor sign off has been saved' + clean + ' since it ended yet.' : 'No visitor sign off was saved' + clean + ' in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : '') + between(a));
             }
         }
         if (a.walksKnown) {

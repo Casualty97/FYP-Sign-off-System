@@ -18,6 +18,9 @@ const SNAP_EVERY_MS = 5 * MIN;
 const HOLD_MS = 2 * SNAP_EVERY_MS;
 // how long after the end the receipt looks for a visitor and a passed path check
 const AFTER_MS = 60 * MIN;
+// the rows are read by the time they came in, so the read starts this much earlier: a sign off that came in shortly
+// before and hung is saved after it
+const HUNG_MS = 10 * MIN;
 // the same day the playback can show at once; a longer incident is counted over its first day only
 const MAX_SPAN_MS = playback.MAX_SPAN_MS;
 // what each part keeps: feedback submissions 30 days (traceStore.js), snapshots 8 days (snapshots.js), path check
@@ -273,7 +276,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             failedBefore: before(failedRow),
             unknownBefore: before(unknownRow),
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
-            savedOnlyBefore: before((r) => savedOnly(r) && !proofOf(r, kioskOnly, !endKnown)),
+            savedOnlyBefore: before((r) => savedOnly(r) && !(firstSaved && r === firstSaved.row)),
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
             firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null,
@@ -313,9 +316,9 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         const closing = closingOf(incident, { resolved: last('resolved'), reopened: last('reopened') });
         // one read covers the incident and the hour after it; an incident cut at a day reads its last hour apart, so
         // the read's row caps can never hide the visitors after it
-        const [data, recordedFrom] = await Promise.all([load(win.from, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
+        const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
         if (!win.open && win.cut) {
-            const after = await load(win.realTo, win.afterTo);
+            const after = await load(Math.max(win.to + 1, win.realTo - HUNG_MS), win.afterTo);
             data.journeys = data.journeys && after.journeys ? data.journeys.concat(after.journeys) : null;
             data.walks = (data.walks || []).concat(after.walks || []);
             data.health = (data.health || []).concat(after.health || []);

@@ -453,10 +453,12 @@ test('the impact of an incident: a save answered with an error is no failure and
 
     const only = read([erred(end - 5 * MIN), row(end - 4 * MIN, 'save_unknown'), erred(end + 5 * MIN), row(end + 6 * MIN, 'saved_late', { feedback_id: 44 }), row(end + 7 * MIN, 'save_unknown')]);
     assert.deepEqual([only.after.firstSignOff, only.after.failedBefore, only.after.unknownBefore, only.after.savedOnlyBefore], [null, 0, 1, 2]);
-    assert.match(words.recovery(only, ctx)[0], /^No visitor sign off was saved and answered in the hour after it ended\. 2 sign offs were saved, but the visitor got an error or had already left\. For 1 sign off it is not known whether it was saved\.$/);
+    assert.match(words.recovery(only, ctx)[0], /^No visitor sign off was saved without a problem in the hour after it ended\. 2 sign offs were saved, but the visitor got an error or had left over a minute before\. For 1 sign off it is not known whether it was saved\.$/);
     const during = words.during(only, ctx);
     assert.match(during.lead, /^1 of 2 sign offs/);
     assert.match(during.lines[0], /^It got an error as the answer after the save/);
+    const two = read([erred(end - 5 * MIN), erred(end - 4 * MIN), row(end - 3 * MIN, 'error')]);
+    assert.match(words.during(two, ctx).lines[0], /^All the saved ones got an error as the answer after the save/);
     assert.match(during.lines[1], /^For 1 sign off it is not known whether it was saved/);
     assert.ok(!during.lines.some((text) => /failed: the save went wrong/.test(text)));
 
@@ -466,7 +468,7 @@ test('the impact of an incident: a save answered with an error is no failure and
 
     const then = read([erred(end + 5 * MIN), row(end + 6 * MIN, 'error'), saved(end + 9 * MIN), erred(end + 10 * MIN)]);
     assert.deepEqual([then.after.firstSignOff.afterMs, then.after.failedBefore, then.after.savedOnlyBefore], [9 * MIN, 1, 1]);
-    assert.match(words.recovery(then, ctx)[0], /^The first visitor sign off was saved and answered 9 min after it ended \(12:00\)\. 1 sign off failed before it\. 1 earlier sign off was saved, but the visitor got an error or had already left\.$/);
+    assert.match(words.recovery(then, ctx)[0], /^A visitor sign off was saved 9 min after it ended \(12:00\)\. 1 sign off failed before it\. 1 earlier sign off was saved, but the visitor got an error or had left over a minute before\.$/);
     assert.equal(words.recovery(read([saved(end + 5 * MIN)]), ctx)[0], 'The first visitor sign off was saved 5 min after it ended (12:00).');
 
     // an outage nobody saw end only asks whether the database answered again, and a confirmed save shows that
@@ -492,11 +494,40 @@ test('the impact of an incident: a save answered with an error is no failure and
     assert.equal(wall.after.firstSignOff.via, 'wall');
     assert.equal(wall.after.savedOnlyBefore, 0, 'it is the proof itself');
     const both = read([erred(end + 5 * MIN, { server: 'kiosk' }), saved(end + 8 * MIN, { server: 'kiosk' })], kioskDown);
-    assert.match(words.recovery(both, ctx)[0], /^The first sign off through the kiosk server was saved and answered 8 min after it ended \(12:00\)\. 1 earlier sign off was saved, but/);
+    assert.match(words.recovery(both, ctx)[0], /^A sign off through the kiosk server was saved 8 min after it ended \(12:00\)\. 1 earlier sign off was saved, but/);
     const none = read([erred(end + 5 * MIN, { server: 'kiosk' })], kioskDown);
     assert.equal(none.after.firstSignOff, null);
-    assert.match(words.recovery(none, ctx)[0], /1 sign off was saved, but the visitor got an error/);
+    assert.match(words.recovery(none, ctx)[0], /^No sign off went through the kiosk server without a problem or reached a wall screen in the hour after it ended\. 1 sign off was saved, but the visitor got an error/);
+    assert.match(words.recovery(read([], kioskDown), ctx)[0], /^No sign off went through the kiosk server or reached a wall screen in the hour after it ended\.$/);
+    // a leaf that a wall loaded later than the first proof, or after the hour, does not hide the save itself
+    for (const [wall3d_ms, more, sentence] of [[9 * MIN, [saved(end + 2 * MIN, { server: 'kiosk' })], /^A sign off through the kiosk server was saved 2 min after it ended \(12:00\)\. 1 earlier sign off/],
+        [70 * MIN, [], /^No sign off went through the kiosk server without a problem .* 1 sign off was saved, but/]]) {
+        const slow = read([erred(end + MIN, { server: 'kiosk', wall3d_ms }), ...more], kioskDown);
+        assert.equal(slow.after.savedOnlyBefore, 1);
+        assert.match(words.recovery(slow, ctx)[0], sentence);
+    }
     // "the tablets kept working" needs an answer too
     assert.equal(read([erred(end - 5 * MIN), saved(end - 4 * MIN)], kioskDown).tabletsSaved, 1);
+});
+
+test('a save that hung over the end of an incident is found, however long the incident was and also when it came in before it', async () => {
+    const impact = require('../../backend/features/maintenance/impact');
+    const MIN = 60000, end = Date.parse('2026-12-20T04:00:00Z');
+    const table = [];
+    const add = (receivedAt, savedAt) => table.push({ id: table.length + 1, t: receivedAt, received_at: new Date(receivedAt), committed_at: new Date(savedAt), outcome: 'saved', feedback_id: 50 + table.length, server: 'main', line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, email_state: 'sent' });
+    // reads the rows of a stretch by the time they came in, like the real one
+    const load = async (from, to) => ({ journeys: table.filter((r) => r.t >= from && r.t <= to), walks: [], snaps: [], health: [], incidents: [] });
+    const receipt = (from) => impact.forIncident({ opened_at: new Date(from), resolved_at: new Date(end) }, { load, oldest: async () => end - 9000 * MIN, tracing: () => true, snapEvery: () => 5 * MIN, now: end + 120 * MIN });
+    add(end - 2000, end + 3000);
+    for (const minutes of [1 / 60, 10, 24 * 60, 24 * 60 + 3, 25 * 60]) {
+        const read = await receipt(end - minutes * MIN);
+        assert.equal(read.after.firstSignOff && read.after.firstSignOff.afterMs, 3000, `${minutes} minutes`);
+    }
+    // the stretches of a long incident overlap nowhere: each sign off counts once
+    table.length = 0;
+    const from = end - 24 * 60 * MIN - 3 * MIN;
+    for (const at of [from - 1, from, from + 24 * 60 * MIN - 1, from + 24 * 60 * MIN, from + 24 * 60 * MIN + 1]) add(at, end + 5 * MIN);
+    const long = await receipt(from);
+    assert.deepEqual([long.cut, long.during.received], [true, 3]);
 });
 // <Jun Kai end>

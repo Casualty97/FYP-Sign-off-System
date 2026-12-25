@@ -54,9 +54,9 @@ Who gets the visitor passport of an email (backend/features/feedback/recentSignO
 What a visitor is told when something goes wrong (the end of POST /submit-feedback in routes.js, 26 Dec 2026):
 
 - Nothing was saved: "Feedback could not be submitted. Please try again."
-- The database had confirmed the save and something after it went wrong: the answer is still an error (500), but it says that the feedback is saved and asks not to send it again. A second try is stopped by the daily limit for the email (1 a day when nothing else is set), and with a higher limit or none it is saved twice.
+- The database had confirmed the save and something after it went wrong: the answer is still an error (500), but it says that the feedback is saved and asks not to send it again. A second try is stopped by the daily limit for the email (1 a day when nothing else is set). With a higher limit, no limit or no email it is saved twice.
 - The connection to the database broke before it answered the commit (withTransaction in backend/core/db.js marks the error with `commitUnknown`): the feedback may be saved or not. The visitor is asked to tell a staff member before sending it again. A commit that MySQL answered with an error is not saved.
-- Before 26 Dec 2026 a fault while remembering the device for the passport came out as "please try again" for a sign off that was saved. The walls were not told, no email went out, and a second try was refused by the daily limit or, with a higher limit, saved twice.
+- Before 26 Dec 2026 a fault while remembering the device for the passport came out as "please try again" for a sign off that was saved. The walls were not told, no email went out, and a second try was refused by the daily limit or, with a higher limit, saved twice. A row of that time whose save lost its connection reads as not saved, because nothing in it says that the end of the save is not known.
 - The server does not recognise a second try of the same sign off. Only the daily limit stops it, and that counts emails, not tries.
 <!-- <Jun Kai end> -->
 
