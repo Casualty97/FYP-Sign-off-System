@@ -293,15 +293,14 @@ function Repair-Leftovers([string]$Root) {
     if (-not (Test-Path -LiteralPath $app)) {
         if ((Test-WholeApp $new) -and -not (Test-Path -LiteralPath $noteFile)) {
             Write-Note 'an update stopped at its last step: it is finished now'
-            if (Test-Path -LiteralPath $old) { Move-AppData $old $new $Root }
             Move-App $Root $new $app
         } elseif (Test-Path -LiteralPath $old) {
             Write-Note 'an update stopped half way: the previous version is put back first'
-            if (Test-Path -LiteralPath $new) { Move-AppData $new $old $Root }
             Move-App $Root $old $app
         } elseif (-not (Remove-AppFolder $new $kept $Root)) { Write-Note "$new could not be deleted" }
     }
     if (Test-Path -LiteralPath $app) {
+        # own data that is still in one of them goes into app first (Remove-AppFolder)
         foreach ($folder in @($new, $old)) {
             if (-not (Remove-AppFolder $folder $app $Root)) { Write-Note "$folder could not be deleted, the next run tries again" }
         }
