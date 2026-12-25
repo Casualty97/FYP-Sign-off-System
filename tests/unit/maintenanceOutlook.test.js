@@ -257,6 +257,23 @@ test('answer times: the range of the hourly medians, and how often the range hel
     assert.equal(o.serviceOutlook(odd, T0).checks.database.usual, 20);
 });
 
+test('answer times: newest hours that are all slow are told, although the range of the week has not moved', () => {
+    // 14 days at 10 to 19 ms, and the newest hours at 200 ms
+    const lately = (slow, now = T0, ms = 200) => o.serviceOutlook(checks(14 * 24, (i) => (i < slow ? ms : 10 + (i % 10))), now).checks.database;
+    const six = lately(6);
+    assert.equal(six.high, 19, 'the range of the week hardly notices 6 hours');
+    assert.deepEqual(six.lately, { hours: 6, since: new Date(T0 - 6 * HOUR).toISOString(), ms: 200, high: 18 });
+    assert.deepEqual([0, 2, 3, 60].map((slow) => (lately(slow).lately || {}).hours), [undefined, undefined, 3, 60], 'three hours in a row, not two');
+    assert.equal(lately(6, T0, 40).lately, null, 'only 22 ms over the range');
+    assert.equal(lately(6, T0 + 3 * HOUR).lately, null, 'the checks stopped three hours ago: nothing is said about now');
+    // one normal hour ends it, and a check that is usually slow is not slow lately
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 6 && i !== 1 ? 200 : 10)), T0).checks.database.lately, null);
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i % 4 ? 10 : 200)), T0).checks.database.lately, null);
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 6 ? 260 : i % 4 ? 180 : 200)), T0).checks.database.lately, null, 'not one and a half times the range');
+    // fewer than 48 hours before the newest 3 days: there is no usual range to hold them against
+    assert.equal(o.serviceOutlook(checks(72 + 40, (i) => (i < 6 ? 200 : 10)), T0).checks.database.lately, null);
+});
+
 test('answer times: the replay counts held and tried for each check, and beats the hour before only when it guessed closer', () => {
     // 14 days of hourly rows. The database is a flat 20 ms with one 50 ms hour at the end; the kiosk swings 10, 30, 10, 30
     const rows = Array.from({ length: 14 * 24 }, (_, i) => [

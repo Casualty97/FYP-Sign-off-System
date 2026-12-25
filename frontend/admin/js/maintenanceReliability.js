@@ -155,7 +155,7 @@ const maintenanceReliability = (() => {
         if (t.unwatched) out.push(plural(t.unwatched, 'day') + ' had no health check saved, so nothing is known about ' + (t.unwatched === 1 ? 'it' : 'them') + '.');
         if (t.older) out.push(plural(t.older, 'day') + ' worked out by older rules ' + (t.older === 1 ? 'is' : 'are') + ' shown but left out of the totals.');
         if (t.down > 0) out.push('Down for ' + dur(t.down) + ' in all.');
-        if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' on average until a fault counted as recovered.' + (num(quietMinutes) > 0 ? ' That includes the wait at the end: an incident only closes once the fault has stayed away for ' + plural(num(quietMinutes), 'minute') + ' (as it is set now).' : ''));
+        if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' on average until a fault counted as recovered' + (t.recoverN > 1 ? ', the longest ' + dur(t.recoverMax) : '') + '.' + (num(quietMinutes) > 0 ? ' That includes the wait at the end: an incident only closes once the fault has stayed away for ' + plural(num(quietMinutes), 'minute') + ' (as it is set now).' : ''));
         if (t.faults && t.recoverN < t.faults) out.push('Time to recover is known for ' + t.recoverN + ' of ' + plural(t.faults, 'fault') + ': a fault that is still open, or that was written after it was over, has none.');
         if (t.faults) out.push('Time to detect is known for ' + t.detectN + ' of ' + plural(t.faults, 'fault') + (t.detectN ? ' (' + dur(t.detectSum / t.detectN) + ' on average)' : '') + ': only some kinds of fault save when the problem began, for example a service that stopped answering.');
         return out;

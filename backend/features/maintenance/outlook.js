@@ -24,7 +24,8 @@
 //             guessed the hour closer than the simplest guess, the hour before it. Only a check whose middle beat
 //             that guess over at least 48 compared hours lets the page call the range a forecast; otherwise it is only
 //             the usual range. Both replays use the rule of the Hardware forecast (hardware/forecast.js): enough
-//             checks, and a miss at least 10 % smaller than the simple guess.
+//             checks, and a miss at least 10 % smaller than the simple guess. A range of a week hardly moves when a
+//             check has been slow for some hours, so the newest hours are looked at on their own (slowLately).
 // Every part says how much history it has and says "not ready" below its minimum, so no number is made up from a
 // few points. Statistics only, no AI. The pure functions are unit-tested in tests/unit/maintenanceOutlook.test.js.
 // <Jun Kai start>
@@ -53,6 +54,9 @@ const EVIDENCE_DAYS = 9;        // the snapshots are kept 8 days (snapshots.js);
 const SERVICE_DAYS = 7;
 const MIN_SERVICE_HOURS = 48;
 const MIN_COMPARED_HOURS = 48;  // hours compared with the hour before, needed before the range can beat that guess
+const LATELY_HOURS = 72;        // the newest hours are held against the hours before these
+const SLOW_HOURS = 3;           // so many newest hours in a row over the range before it is told
+const SLOW_FLOOR_MS = 25;       // and so many ms over it, the floor of the journey sheet's steps (usualTimes.js)
 const SERVICES = ['database', 'kiosk'];
 const DAY_TRACES = 200;          // the newest 200 sign offs of each day, so one load test day cannot hide the others
 const CACHE_MS = 10 * 60 * 1000;
@@ -249,6 +253,22 @@ function closedNow(visitors, state, now) {
     return visitors.hourAt && hourOf(Date.parse(visitors.hourAt)) !== hourOf(now) ? { ...visitors, old: true } : visitors;
 }
 
+// medians: Map of hour -> its median time. The newest hours of a check when they are all over the usual range of the
+// hours before the newest 3 days, or null: { hours, since, ms (their median), high (9 in 10 of the hours before) }.
+// Null too when the newest hour is not of now, because an old one says nothing about how it answers now
+function slowLately(medians, now) {
+    const hour = Math.floor(now / HOUR_MS);
+    const list = Array.from(medians).filter(([h]) => h > hour - SERVICE_DAYS * 24 && h <= hour).sort((a, b) => b[0] - a[0]);
+    const before = asc(list.filter(([h]) => h <= hour - LATELY_HOURS).map(([, v]) => v));
+    if (!list.length || list[0][0] < hour - 1 || before.length < MIN_SERVICE_HOURS) return null;
+    const high = pct(before, 0.9);
+    const end = list.findIndex(([, v]) => v <= high);
+    const slow = end < 0 ? list : list.slice(0, end);
+    const ms = slow.length ? median(slow.map(([, v]) => v)) : 0;
+    if (slow.length < SLOW_HOURS || ms < CHANGED_TIMES * high || ms - high < SLOW_FLOOR_MS) return null;
+    return { hours: slow.length, since: new Date(slow[slow.length - 1][0] * HOUR_MS).toISOString(), ms, high };
+}
+
 // rows: the database and wall page check times of the past 14 days -> for each check the 10th, 50th and 90th
 // percentile of the hourly medians of the past 7 days, and a replay over those 7 days' hours: how many fell inside the
 // range of the 7 days before each of them (held of tried), and whether the middle of that range guessed them closer
@@ -294,7 +314,7 @@ function serviceOutlook(rows, now) {
         }
         const mean = (sum) => (compared ? Math.round((sum / compared) * 10) / 10 : null);
         checks[key] = { hours: recent.length, low: pct(recent, 0.1), usual: pct(recent, 0.5), high: pct(recent, 0.9),
-            held, tried, compared, usualMiss: mean(usualOff), lastMiss: mean(lastOff), beats: enoughChecks(compared, MIN_COMPARED_HOURS) && beatsGuess(usualOff, lastOff) };
+            held, tried, compared, usualMiss: mean(usualOff), lastMiss: mean(lastOff), beats: enoughChecks(compared, MIN_COMPARED_HOURS) && beatsGuess(usualOff, lastOff), lately: slowLately(medians, now) };
     }
     return { state: ready ? 'ready' : 'learning', needHours: MIN_SERVICE_HOURS, needCompared: MIN_COMPARED_HOURS, days: SERVICE_DAYS, checks };
 }

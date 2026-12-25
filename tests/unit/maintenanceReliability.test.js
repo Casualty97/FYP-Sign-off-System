@@ -128,9 +128,9 @@ test('the line says how many faults have a recover time and the notes say the sa
     }));
     assert.equal(card.line(t), 'No down time seen in the time watched in the past 7 days (168 h of 168 h). 3 faults.');
     const notes = card.notes(t);
-    assert.ok(notes.includes('It took 15 min on average until a fault counted as recovered.'));
+    assert.ok(notes.includes('It took 15 min on average until a fault counted as recovered, the longest 15 min.'));
     // most of that time can be the wait before an incident closes, so the wait is named
-    assert.ok(card.notes(t, 10).includes('It took 15 min on average until a fault counted as recovered. That includes the wait at the end: an incident only closes once the fault has stayed away for 10 minutes (as it is set now).'));
+    assert.ok(card.notes(t, 10).includes('It took 15 min on average until a fault counted as recovered, the longest 15 min. That includes the wait at the end: an incident only closes once the fault has stayed away for 10 minutes (as it is set now).'));
     assert.ok(card.notes(t, 1).some((s) => s.includes('stayed away for 1 minute (as')));
     assert.equal(rel.getState().quietMinutes, require('../../backend/features/aiops/settings').DEFAULTS.clearAfterMinutes, 'the server names the wait');
     assert.match(src, /R\.notes\(t, mtr\.data\.recorder && mtr\.data\.recorder\.quietMinutes\)/);

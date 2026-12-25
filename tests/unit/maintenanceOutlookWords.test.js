@@ -77,6 +77,15 @@ test('answer times: a range is only a forecast when its middle guessed closer th
     assert.match(none.more, /Database: the range held for 140 of 160 hours, but no hour could be compared with the hour before yet\./);
 });
 
+test('answer times: slow newest hours are the answer, not the usual range of the week', () => {
+    const slow = { hours: 6, since: '2026-12-16T04:00:00.000Z', ms: 200, high: 18 };
+    const row = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ lately: slow }), kiosk: check({ lately: null }) } });
+    assert.equal(row.value, 'slower than usual now');
+    assert.match(row.more, /^<p class="mt-why">Database: about 200 ms in the last 6 hours with a check, since Wed 16 Dec, .+\. Before that 9 in 10 hours were at 18 ms or less\.<\/p>/);
+    assert.match(row.more, /The past 7 days: Database 10 ms to 18 ms, Kiosk server 10 ms to 18 ms \(8 in 10 hours\)\./);
+    assert.ok(!/Kiosk server: about/.test(row.more));
+});
+
 test('a sign off time is only called steady after a rise was looked for', () => {
     const early = words.mtlSignoff({ state: 'untested', n: 21, median: 400, p90: 800, trendDays: 3, needTrendDays: 10, dayMin: 3 });
     assert.deepEqual([early.name, early.value, !!early.wait, !!early.warn], ['Sign off time', 'about 0.4 seconds', false, false]);

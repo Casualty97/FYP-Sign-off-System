@@ -681,6 +681,12 @@ function mtlService(s) {
         return ` ${name}: the range held for ${mtlNum(c.held) || 0} of ${tried} hours${vs}.`;
     }).join('');
     const lead = forecast ? '' : ' This is the usual range, not a forecast.';
+    // the newest hours come first when they are slow: a range over a week hardly moves for some hours
+    const slow = named.filter(([, c]) => c.lately);
+    if (slow.length) {
+        const told = slow.map(([name, c]) => `${name}: about ${mtlMs(mtlNum(c.lately.ms) || 0)} in the last ${mtlCount(mtlNum(c.lately.hours) || 0, 'hour', 'hours')} with a check, since ${mtlDay(Date.parse(c.lately.since))}, ${mtlHour(new Date(c.lately.since).getHours())}. Before that 9 in 10 hours were at ${mtlMs(mtlNum(c.lately.high) || 0)} or less.`).join(' ');
+        return row('slower than usual now', `<p class="mt-why">${told}</p><p class="mt-why">The past ${mtlDays(days)}: ${parts.join(', ')} (8 in 10 hours).${replay}</p>`);
+    }
     return row(`${forecast ? 'usually' : 'usual range'} under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${lead}${replay}</p>`);
 }
 
