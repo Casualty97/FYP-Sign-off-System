@@ -46,14 +46,14 @@ The Visitors widget counts two things and its words say which: the visitors who 
 
 Feedback today, This month, Feedback trends, Leaves, Pledges and Daily leaves and pledges use one rule: a sign off counts on the day it was made, in Singapore time. It still counts after its feedback was archived, and after it was deleted, because the table deleted_record_counts keeps how many records of a day were deleted. The visitor number of the kiosk follows the same rule. Before 26 Dec 2026 these widgets left out archived feedback, so the curve of the year dropped to 0 for a month whose feedback had moved to Archived Feedback.
 
-Two numbers count something else on purpose: the Feedback page lists what is not archived, so its "This month" can show fewer rows than the widget, and Feedback breakdown counts the submissions of that page.
+These count something else on purpose: the Feedback page lists what is not archived, so its "This month" can show fewer rows than the widget. Feedback breakdown, Visitors, Journey Passport and Most stamps also leave out archived feedback.
 
 **The intervention alerts** (getInterventionAlerts in backend/features/admin/routes.js, numbers from backend/features/admin/alertCounts.js, tests in tests/unit/alertCounts.test.js)
 
-- The database counts every sign off of today, of this week and of last week. Weeks begin on Monday in Singapore. Before 26 Dec 2026 the alerts read the newest 800 answers, so from about 27 visitors a day on last week was cut short and a topic seemed to grow although the same number of visitors wrote about it.
+- The database counts every sign off of today, of this week and of last week that was not deleted. Weeks begin on Monday in Singapore. Before 26 Dec 2026 the alerts read the newest 800 answers, so from about 27 visitors a day on last week was cut short and a topic seemed to grow although the same number of visitors wrote about it.
 - A topic grew when at least 2 texts of this week are about it and at least half as many again as in all of last week. Archived feedback counts for this. Negative texts count until they are archived.
 - Pledges wait for a decision: as many as the Pledgeboard lists as pending, however old they are (formatPledgeRow in backend/features/pledgeboard/routes.js decides).
-- The photo alert stays silent while the camera and the photo upload are both switched off on Parameters, because visitors have no photo step then. A folder that cannot be written is told all the same.
+- The photo alert stays silent while the camera is switched off on Parameters, because a visitor at the kiosk has no photo step then, even when phones may still upload a photo. A folder that cannot be written is told all the same.
 - A question that fails gives an error, and the widget keeps its last alerts with the time they are from.
 - With 20,000 sign offs in two weeks the four questions took about 1.4 seconds on the test PC, with 60 sign offs a day under 0.1 seconds.
 

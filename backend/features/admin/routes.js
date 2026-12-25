@@ -1837,7 +1837,7 @@ async function getInterventionAlerts(counts, health, campaign = null) {
     const negativeItems = [];
     for (const item of thisWeek) if (await classifySentiment(item.text, analysis_modes.RULE_BASED) === 'negative') negativeItems.push(item);
     const negativeThisWeek = sum(negativeItems, 'open');
-    const negativeRate = negativeThisWeek > 0 ? negativeThisWeek / sum(thisWeek, 'open') : 0;
+    const openThisWeek = sum(thisWeek, 'open'), negativeRate = negativeThisWeek > 0 ? negativeThisWeek / openThisWeek : 0;
     // <Jun Kai end>
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
@@ -1881,7 +1881,7 @@ async function getInterventionAlerts(counts, health, campaign = null) {
             'negative-feedback-spike',
             negativeThisWeek >= 5 ? 'high' : 'medium',
             'Negative feedback needs review',
-            `${negativeThisWeek} negative texts were written this week, ${Math.round(negativeRate * 100)}% of the texts of this week.`,
+            `${negativeThisWeek} of the ${openThisWeek} texts of this week that are not archived are negative.`,
             'Open Feedback Reports and resolve the repeated concern before the next kiosk session.',
             `${negativeThisWeek} negative`
         ));
@@ -1900,8 +1900,8 @@ async function getInterventionAlerts(counts, health, campaign = null) {
     // <Jun Kai end>
 
     const storageIssue = health?.storage && health.storage.ok === false;
-    // <Jun Kai/> with the photo step switched off for visitors (health.camera.ok is false then) nobody can send a photo
-    const fewPhotos = health?.camera?.ok !== false && todayFeedback >= 3 && photoRate < 0.25;
+    // <Jun Kai/> with the camera switched off on Parameters a visitor at the kiosk has no photo step, so few photos say nothing
+    const fewPhotos = health?.camera?.cameraCaptureEnabled !== false && todayFeedback >= 3 && photoRate < 0.25;
     if (storageIssue || fewPhotos) {
         const severity = storageIssue ? 'high' : 'medium';
         alerts.push(buildInterventionAlert(
@@ -1940,6 +1940,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
     // <Jun Kai start> refused here, before a running analysis is stopped and before anything is cached: the engines
     // turn every failure into "neutral", which would be cached as a real answer
     const modelModes = [analysis_modes.XENOVA, analysis_modes.LOCALGPT, analysis_modes.QWEN, analysis_modes.GEMMA];
+    if (mode !== analysis_modes.RULE_BASED && !modelModes.includes(mode)) return res.status(400).json({ success: false, error: 'That analysis mode is not on the list' });
     if (modelModes.includes(mode) && !aiSettings.on('reportModels')) { // <Jun Kai/> AI Settings page
         return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true });
     }

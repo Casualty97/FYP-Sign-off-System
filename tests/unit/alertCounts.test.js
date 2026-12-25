@@ -25,10 +25,10 @@ const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql,
     asked.push(sql);
     const code = fail(asked.length);
     if (code) throw Object.assign(new Error('stand in'), { code });
-    const active = signOffs.filter((row) => row.is_active !== 0), since = (from) => active.filter((row) => row.at >= from), pledge = (row) => (row.comment || '').trim() !== '';
+    const active = signOffs.filter((row) => row.is_active !== 0 || !/f\.is_active = 1/.test(sql)), since = (from) => active.filter((row) => row.at >= from), pledge = (row) => (/TRIM\(f\.comment\) != ''/.test(sql) ? (row.comment || '').trim() : row.comment || '') !== '';
     if (/AS photos/.test(sql)) {
         const today = since(params[0]), sum = (rule) => (today.length ? String(today.filter(rule).length) : null);
-        return [[{ feedback: today.length, pledges: sum(pledge), photos: sum((row) => row.photo_path) }]];
+        return [[{ feedback: today.length, pledges: sum(pledge), photos: sum((row) => row.photo_path || (/f\.processed_photo_path IS NOT NULL/.test(sql) && row.processed_photo_path)) }]];
     }
     if (/MD5\(f\.comment\)/.test(sql)) return [counted(since(params[1]).filter(pledge).map((row) => ({ text: row.comment, row })), params[0])];
     if (/MD5\(fa\.answer_value\)/.test(sql)) return [counted(since(params[1]).flatMap((row) => (row.answers || []).map((text) => ({ text, row }))), params[0])];
@@ -56,7 +56,7 @@ const at = (text) => new Date(text + '+08:00');
 const add = (n, day, more = {}) => { for (let i = 0; i < n; i++) signOffs.push({ at: at(`${day}T10:00:00`), comment: 'I will walk to school', metadata: '{"pledgeStatus":"approved"}', photo_path: 'x.jpg', answers: ['5', 'Solar panels follow the sun'], ...more }); };
 const FOOD = { answers: ['5', 'I learned about food waste'] };
 const everyDay = (from, to, rule) => { for (let day = from; day <= to; day++) rule(`2026-12-${day}`); };
-const CAMERA = { ok: true }, STORAGE = { ok: true };
+const CAMERA = { ok: true, cameraCaptureEnabled: true }, STORAGE = { ok: true };
 
 test.beforeEach((t) => {
     t.mock.timers.enable({ apis: ['Date'], now: at('2026-12-26T17:30:00').getTime() }); // Saturday, the week began on 21 December
@@ -103,13 +103,21 @@ test('a pledge waits when the Pledgeboard says so, however old it is, and has it
 test('negative texts of this week that are not archived ask for a review, without a word about pledges', async () => {
     add(3, '2026-12-22', { answers: ['The floor was dirty'] }); add(4, '2026-12-19', { answers: ['The floor was dirty'] });
     const [alert, ...others] = await alerts();
-    assert.deepEqual([others.length, alert.id, alert.severity, alert.message], [0, 'negative-feedback-spike', 'medium', '3 negative texts were written this week, 50% of the texts of this week.']);
-    signOffs[0].archive_status = 'archived';
+    assert.deepEqual([others.length, alert.id, alert.severity, alert.message], [0, 'negative-feedback-spike', 'medium', '3 of the 6 texts of this week that are not archived are negative.']);
+    add(7, '2026-12-22', { answers: ['The floor was dirty'], comment: null, archive_status: 'archived' });
+    assert.equal((await alerts())[0].message, '3 of the 6 texts of this week that are not archived are negative.');
+    add(5, '2026-12-23', { answers: [] });
+    assert.deepEqual(await ids(), [], '3 of 11 are less than 30%');
+    signOffs.splice(-5); signOffs[0].archive_status = 'archived';
     assert.deepEqual(await ids(), []);
 });
 
 test('with the photo step switched off nobody is asked to look at the camera', async () => {
-    health.camera = { ok: false, message: 'Camera capture and photo upload are disabled in feature flags.' };
+    add(10, '2026-12-26', { photo_path: null });
+    health.camera = { ok: true, cameraCaptureEnabled: false, photoUploadEnabled: true };
+    assert.deepEqual(await ids(), ['low monitoring-normal'], 'only a phone can send a photo then');
+    signOffs = [];
+    health.camera = { ok: false, cameraCaptureEnabled: false, message: 'Camera capture and photo upload are disabled in feature flags.' };
     assert.deepEqual(await ids(), [], 'not one visitor');
     add(10, '2026-12-26', { photo_path: null });
     assert.deepEqual(await ids(), ['low monitoring-normal']);
@@ -118,6 +126,22 @@ test('with the photo step switched off nobody is asked to look at the camera', a
     health = { camera: CAMERA, storage: STORAGE };
     const [alert] = await alerts();
     assert.deepEqual([alert.severity, alert.message], ['medium', '0 of 10 visitor(s) submitted a photo today.']);
+});
+
+test('metadata that was damaged by hand stops no alert', async () => {
+    for (const metadata of ['null', '5', '[]', '{', '']) { add(1, '2026-09-01', { metadata }); add(1, '2026-09-01', { metadata, comment: 'I hate this' }); }
+    const { status } = await answer(), { waiting } = await alertCounts.read();
+    assert.deepEqual([status, waiting], [200, 5]);
+});
+
+test('spaces are no pledge and no answer, what was deleted counts nowhere, and a processed photo is a photo', async () => {
+    add(1, '2026-12-26', { comment: '   ', photo_path: null, processed_photo_path: 'p.jpg' }); add(9, '2026-12-26', { is_active: 0 });
+    const { today, texts, waiting } = await alertCounts.read();
+    assert.deepEqual([today, texts.map(({ text, n }) => [text, n]), waiting], [{ feedback: 1, pledges: 0, photos: 1 }, [['5', 1], ['Solar panels follow the sun', 1]], 0]);
+    const sql = asked.map((question) => question.replace(/\s+/g, ' '));
+    assert.match(sql[2], /fa\.answer_value IS NOT NULL AND TRIM\(fa\.answer_value\) != ''/);
+    assert.ok(sql.slice(1, 3).every((question) => /SUM\(f\.archive_status = 'not_archived'\) AS open/.test(question)));
+    assert.match(sql[3], /\(f\.metadata IS NULL OR f\.metadata NOT LIKE '%"pledgeStatus":"approved"%'\)/);
 });
 
 test('today begins at midnight in Singapore', async () => {

@@ -16,7 +16,8 @@ function begin(res, usesModel) {
             if (!res.headersSent) res.status(409).json({ success: false, error: REPLACED_TEXT, replaced: true });
         }
     };
-    if (usesModel) {
+    if (res.destroyed) controller.abort(); // the browser left during the sign in check, so this run replaces nobody
+    else if (usesModel) {
         if (modelRun) modelRun.replace();
         modelRun = run;
     }

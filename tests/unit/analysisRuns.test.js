@@ -15,7 +15,7 @@ const Module = require('module');
 const FILE = path.resolve(__dirname, '../../backend/features/admin/routes.js');
 const source = fs.readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n');
 const from = source.indexOf("\nrouter.get('/feedback-insight-summary'"), text = source.slice(from, source.indexOf('\n// Sentiment AI analysis of feedback answers', from));
-const { REPLACED_TEXT } = require('../../backend/features/admin/analysisRuns');
+const { REPLACED_TEXT, begin } = require('../../backend/features/admin/analysisRuns');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const modes = { RULE_BASED: 'rule-based', XENOVA: 'xenova', LOCALGPT: 'localgpt', QWEN: 'qwen', GEMMA: 'gemma' };
@@ -52,6 +52,17 @@ function press(mode) {
     });
     return { answer, leave: () => request.destroy() };
 }
+
+test('a mode that is not on the list is refused before anything is read', async () => {
+    for (const mode of ['anything', 'constructor', '%20']) assert.deepEqual([(await press(mode).answer).status, asked], [400, []], mode);
+});
+
+test('a browser that left before the analysis began stops nobody and starts nothing', () => {
+    const response = (destroyed) => ({ destroyed, headersSent: false, told: 0, on() {}, status() { return this; }, json() { this.told += 1; } });
+    const working = response(false), first = begin(working, true), late = begin(response(true), true);
+    assert.deepEqual([first.aborted, working.told, late.aborted], [false, 0, true]);
+    assert.deepEqual([begin(response(false), true).aborted, first.aborted, working.told], [false, true, 1], 'the next one does replace it');
+});
 
 test('two people press Analyze at the same moment: both get the rule-based result', async () => {
     for (const gap of [0, 20, 60]) {
