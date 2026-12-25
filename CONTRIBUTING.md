@@ -51,10 +51,10 @@ happened in 2 of the last 300 runs. Now they start side by side, and the unit te
 | Kind of change | Required check before | Now |
 | --- | --- | --- |
 | pages only | about 3 min (worked out) | 84 s |
-| servers | 3 min 31 s | 2 min 3 s |
+| servers | 3 min 29 s | 2 min 3 s |
 | the installer | 12 min 43 s | 9 min 30 s |
 
-The numbers before are the middle values of green pull request runs from 23 to 25 December 2026: 44 runs that touched the
+The numbers before are the middle values of green pull request runs from 23 to 25 December 2026: 42 runs that touched the
 servers without the package, and 8 with it. None of those runs changed only pages, so that number is worked out from the times of the
 jobs such a change would have waited for. The numbers now are one trial run each, so expect some seconds more or less.
 The price is runner time: a change of the servers now uses about 4 minutes more of it (15 instead of 11), because the
@@ -71,7 +71,7 @@ How a job that did not run is kept from looking green:
 - The unit tests are dealt out to the parts by Node itself, so a new test file needs no list. `tests/run-unit.js` looks
   for the files a second time, fails when a file ran no test or only skipped its tests, and passes on the names of the files that ran.
   `ci-summary` checks that the parts together are every file on each system, and shows the numbers. A test file that hangs
-  is ended after 5 minutes and named. On your own PC a file that skipped all its tests is only named, because the test of
+  is ended after 5 minutes and named, and a part where many files hang is stopped after 8. On your own PC a file that skipped all its tests is only named, because the test of
   the asset scanner needs Python and skips itself without it.
 - `.github/scripts/scan-report.js` only calls a scan done when its result is complete: for the page scan one new report
   for each of the five pages, for CodeQL one result file with rules in it, for `npm audit` and ESLint an answer that says
@@ -80,13 +80,15 @@ How a job that did not run is kept from looking green:
   the exact command of each check, the few steps that may have a condition and the two lists of paths, so a change that
   switches one of these off fails a unit test. For everything else it keeps a fingerprint of each job of `ci.yml`,
   `release.yml` and `maintenance.yml`. After a change on purpose the test shows the new fingerprint: look whether the job
-  still does its whole work, then write it down there. New versions of the actions do not need that.
+  still does its whole work, then write it down there. New versions of the actions do not need that,
+  except for the two that are pinned to a commit (dorny/paths-filter and ankane/setup-mysql).
 
 `code-scan` and `app-scan` do not stop a merge. `ci-summary` says so and shows how far they are. When one of them
 fails, the run is red, and a red run of main makes no release.
 
-A new job needs: its place in `needs` of `ci-summary` (or `scan-summary`), and a line in `JOBS` of `ci-summary.js` that
-says when it runs. The unit tests fail until both are there.
+A new job needs three things: its place in `needs` of `ci-summary` (or `scan-summary`), a line in `JOBS` of
+`ci-summary.js` that says when it runs, and the new fingerprints in `tests/unit/ciWorkflow.test.js`. The unit tests fail
+until all are there.
 
 To run one part of the unit tests as CI does: `npm run test:unit -- --part 1/2`.
 

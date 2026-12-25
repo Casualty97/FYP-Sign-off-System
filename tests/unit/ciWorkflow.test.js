@@ -213,7 +213,8 @@ test('the workflow starts for every kind of change, and the two lists of paths a
     assert.ok(jobs.smoke.lines.some((line) => /^ {8}os: \$\{\{ .*fromJSON\(/.test(line) && line.includes('windows-latest') && line.includes('ubuntu-latest')));
 });
 
-// Every job, and the head of each file, with a fingerprint of all its lines except comments and the versions of the actions.
+// Every job, and the head of each file, with a fingerprint of all its lines except comments and the versions of the actions
+// (an action that is pinned to a commit counts with it).
 // The tests above know the known traps. This one makes sure that no other edit goes through without anybody looking:
 // if it fails, check that the job still does its whole work, and then write down the new fingerprint.
 const FINGERPRINTS = {
@@ -249,7 +250,8 @@ test('no job of the CI, the release and the weekly run changes without a new fin
         let part = 'head';
         const parts = { head: [] };
         for (const line of linesOf(name)) {
-            if (/^\s*(#|$)/.test(line)) continue;
+            // after a line that ends with \ a comment or an empty line cuts the command in two, so there it counts
+            if (/^\s*(#|$)/.test(line) && !/\\$/.test(parts[part].at(-1) || '')) continue;
             const start = 'jobs' in parts && /^ {2}([\w-]+):/.exec(line);
             if (line === 'jobs:') parts.jobs = [];
             if (start) parts[part = start[1]] = [];
@@ -259,6 +261,7 @@ test('no job of the CI, the release and the weekly run changes without a new fin
         now[name] = Object.fromEntries(Object.entries(parts).map(([key, lines]) => [key, crypto.createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 12)]));
     }
     assert.deepEqual(now, FINGERPRINTS);
+    assert.deepEqual(fs.readdirSync(FOLDER).sort(), Object.keys(FINGERPRINTS).sort(), 'every workflow file has its fingerprints');
 });
 
 test('the last words of ci-summary name exactly the jobs it does not count', () => {
