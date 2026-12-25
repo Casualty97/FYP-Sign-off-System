@@ -635,8 +635,9 @@ function createFaultMail(overrides = {}) {
         const newest = { since: record.since, until: record.until, endKnown: record.endKnown !== false, dueAt: heardAt + quietMs, quietMs, heardAt, pauses: [] };
         // The parts of an outage with a pause of the checks come together, at the first answer after the last of them. So a
         // part that began after the end of the one before it, and before that one was handed in (heardAt), goes on with the
-        // same outage: no check found the database answering in between
-        if (joins && record.since > waiting.until && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...waiting.pauses, [waiting.until, record.since]] });
+        // same outage: no check found the database answering in between. The end of a part before a pause is never known. With a
+        // known end a check that was only held (outage.js, answered) saw the database answer, so the next one is another outage
+        if (joins && !waiting.endKnown && record.since > waiting.until && record.since < waiting.heardAt) Object.assign(waiting, newest, { since: waiting.since, pauses: [...waiting.pauses, [waiting.until, record.since]] });
         else if (joins) Object.assign(waiting, newest, { times: waiting.times + 1 });
         else if (mailed || on()) state.backs.push({ ...newest, first: record.since, times: 1 });
         save();

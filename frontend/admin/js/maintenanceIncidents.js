@@ -1296,10 +1296,12 @@ function miFileSteps(inc, data) {
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';
-                out.push(['is-wait', ev.at, (d.automatic ? (ev.nothing || d.dryRun ? 'Due by itself: ' : 'Ran by itself: ') + fixName : d.by ? d.by + ' approved: ' + fixName : ev.nothing ? 'A fix was asked for' : 'A fix ran') +
-                    (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : ev.nothing ? ' (it was ' + miBusy(ev) + ', ' + miNone(ev) + ')' : '') + (d.automatic || d.by ? '' : '. ' + MI_WHO_LOST)]);
+                // notStarted: the database did not save this record in time, so the run was called off (fixes.js)
+                out.push(['is-wait', ev.at, (d.automatic ? (ev.nothing || d.dryRun || ev.notStarted ? 'Due by itself: ' : 'Ran by itself: ') + fixName : d.by ? d.by + ' approved: ' + fixName : ev.nothing || ev.notStarted ? 'A fix was asked for' : 'A fix ran') +
+                    (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : ev.notStarted ? ' (nothing was started)' : ev.nothing ? ' (it was ' + miBusy(ev) + ', ' + miNone(ev) + ')' : '') + (d.automatic || d.by ? '' : '. ' + MI_WHO_LOST)]);
                 break;
             case 'fix-done':
+                if (d.notStarted) { out.push(['is-wait', ev.at, miNoStop(d.message || 'Not started')]); break; }
                 out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The start answered' : d.ok === false ? 'The start is recorded as failed' : 'The start answered, but its result cannot be read') + (d.message ? ': ' + miNoStop(d.message) : '') + (ev.lost ? '. ' + MI_WHO_LOST : '')]);
                 break;
             case 'fix-stopped':
