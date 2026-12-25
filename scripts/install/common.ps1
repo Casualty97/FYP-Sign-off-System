@@ -98,3 +98,4 @@ function Show-NetworkNote {
     Write-Info 'the connection, Network profile type). The installer does not change that setting.'
 }
 # <Jun Kai end>
+# trial of the CI run, never merged
