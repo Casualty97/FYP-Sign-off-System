@@ -216,7 +216,17 @@ function withTransaction(work, done) {
             }
             // <Jun Kai end>
             connection.commit((commitErr) => {
-                if (commitErr) return connection.rollback(() => { connection.release(); done(commitErr); });
+                // <Jun Kai start>
+                if (commitErr) {
+                    // An error that MySQL sent (it has an sqlState) says that nothing was saved. When the connection broke
+                    // before an answer came, the work may be saved or not, and nobody here can tell
+                    if (commitErr.fatal || !commitErr.sqlState) {
+                        commitErr.commitUnknown = true;
+                        traceContext.note(trace, 'commit_unknown');
+                    }
+                    return connection.rollback(() => { connection.release(); done(commitErr); });
+                }
+                // <Jun Kai end>
                 connection.release();
                 traceContext.note(trace, 'committed', result); // <Jun Kai/> result.feedbackId is the saved feedback's id
                 done(null, result);
