@@ -47,6 +47,8 @@ function allRuns(mine, withLost = false) {
             nothing: /already running/i.test(message),
             // it got the answer of a start that something else had begun (sharedStart in serverControl/control.js)
             joined: results.some((d) => d.joined === true), lost, first: event,
+            // its 'fix' event was given up before anything was started and only landed later (the fixer in fixes.js)
+            notStarted: results.some((d) => d.notStarted === true),
             ids: [event, ...answers, ...verified].map((one) => one.id)
         });
     });
@@ -55,20 +57,30 @@ function allRuns(mine, withLost = false) {
 
 // a run that started nothing itself. A shared start that failed is told as failed
 const startedNothing = (run) => run.nothing || (run.joined && run.started !== false);
-// the real runs: a test or a dry run started nothing
-const fixRuns = (mine) => allRuns(mine).filter((run) => !run.test && !run.dryRun);
+// the real runs: a test or a dry run started nothing, and a run that was called off was never started
+const fixRuns = (mine) => allRuns(mine).filter((run) => !run.test && !run.dryRun && !run.notStarted);
 // The events of a timeline for the page. Those of a run that started nothing itself get nothing: true, so the page never
 // words them as a fix that ran, and joined: true when the kiosk server was being started by something else. The answer of a
-// run whose own event is lost gets lost: true.
+// run whose own event is lost gets lost: true. Those of a run that was called off get notStarted: true.
 function shownEvents(events) {
     const marks = new Map(allRuns(inOrder(events), true).flatMap((run) => run.ids.map((id) => [id, {
-        ...(startedNothing(run) ? { nothing: true, ...(run.nothing ? {} : { joined: true }) } : {}), ...(run.lost && id === run.first.id ? { lost: true } : {})
+        ...(startedNothing(run) ? { nothing: true, ...(run.nothing ? {} : { joined: true }) } : {}), ...(run.lost && id === run.first.id ? { lost: true } : {}),
+        ...(run.notStarted ? { notStarted: true } : {})
     }])));
     return events.map((event) => ({ ...event, ...marks.get(event.id) }));
 }
 
 // the newest run, with the answer and the check that belong to it
 const newestRun = (fix, done, verified) => allRuns(inOrder([fix, done, verified].filter(Boolean)), true).pop() || null;
+
+// The newest 'fix', 'fix-done' and 'fix-verified' events of a whole timeline, for fixRun, closingOf and fixes.fixStatus.
+// The events of a run that was called off are left out, so the run before it stays the newest one.
+function newestStarted(events) {
+    const off = fixes.calledOff(events);
+    const kept = inOrder(events).filter((e) => !(['fix', 'fix-done'].includes(e.type) && off.has(detailOf(e).attempt)));
+    const last = (type) => kept.filter((e) => e.type === type).pop() || null;
+    return { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified') };
+}
 
 // An incident that closed because its alarm stayed quiet. The app sees that the alarm stopped, but never why it stopped: a
 // start from Operating Hours or by hand on the PC is not on the incident. So a fix is only told as what ended the fault
@@ -91,7 +103,7 @@ function quietEnd(row, closedAt, run, conf = {}) {
 }
 
 // The newest fix of an incident for the page, from its newest 'fix', 'fix-done', 'fix-verified' and 'reopened' events, or
-// null when none was started.
+// null when none was started (a run that was called off is none).
 // began    when it began, the time the fault emails name
 // at       when its start answered, or when it began while no answer is recorded
 // label    the name of the fix, or null when the event of its beginning is lost
@@ -105,7 +117,7 @@ function quietEnd(row, closedAt, run, conf = {}) {
 // earlier  it ran before the incident last opened again, so it says nothing about how the incident ended
 function fixRun({ fix = null, done = null, verified = null, reopened = null } = {}) {
     const run = newestRun(fix, done, verified);
-    if (!run) return null;
+    if (!run || run.notStarted) return null;
     const { first: began, done: answer, by, automatic, test, dryRun } = run, label = run.lost ? null : run.label;
     const proof = test || dryRun ? null : startedNothing(run) ? 'nothing' : run.lost ? 'unknown' : run.check === 'unknown' && run.started === false ? 'failed' : run.check;
     return {
@@ -151,5 +163,5 @@ function closingOf(row, { fix = null, done = null, verified = null, resolved = n
     };
 }
 
-module.exports = { fixRuns, fixRun, shownEvents, quietEnd, closedAsFalseAlarm, closingOf, endUnseen, inOrder, detailOf };
+module.exports = { fixRuns, fixRun, shownEvents, newestStarted, quietEnd, closedAsFalseAlarm, closingOf, endUnseen, inOrder, detailOf };
 // <Jun Kai end>

@@ -244,7 +244,7 @@ function miNext(fix) {
     if (fix.automation !== 'on' || !['auto', 'delayed'].includes(fix.mode) || fix.test) return { self: false, say: (it) => it + ' waits for a System Admin to approve it.' };
     if (!lim) return { self: null, say: (it) => 'Whether ' + it + ' still runs by itself could not be read.' + ask };
     if (lim.stop === 'tries') return { self: false, say: (it) => it + ' ran by itself ' + lim.used + ' times and the incident is still open, so it waits for a System Admin now.' };
-    const held = { acknowledged: 'now, because the incident was acknowledged', off: 'while anomaly detection is switched off', closed: 'while Operating Hours keep the kiosk closed' }[lim.stop];
+    const held = { acknowledged: 'now, because the incident was acknowledged', off: 'while anomaly detection is switched off', closed: 'while Operating Hours keep the kiosk closed or cannot be read' }[lim.stop];
     if (held) return { self: false, say: (it) => it + ' does not run by itself ' + held + '.' + ask };
     const next = miMs(lim.notBefore);
     return { self: true, say: (it) => (next === null || next <= Date.now() ? it + ' runs by itself at the next check, if the kiosk server still does not answer.'
@@ -422,9 +422,9 @@ function miEffectRows(inc, short) {
         if (off.length) rows.push(['off', miUpper(miJoin(off)) + ' cannot be checked while this step fails.']);
         else if (ok.length) rows.push(['ok', 'Still working: ' + miJoin(ok) + '.']);
     } else if (miIsKiosk(inc) && steps.every((x) => x.state === 'ok')) {
-        rows.push(['ok', 'Visitors can still give feedback on the tablets. They use the main server, and the latest path check passed.']);
+        rows.push(['ok', 'The latest sign off checks passed. The tablets use the main server, not the kiosk server.']);
     } else if ((MI_PC.includes(inc.detector) || inc.detector === 'logs' || inc.detector === 'test') && steps.every((x) => x.state === 'ok')) {
-        rows.push(['ok', 'Visitors can still give feedback: the latest path check passed.']);
+        rows.push(['ok', 'The latest sign off checks passed.']);
     }
     return rows;
 }
@@ -681,7 +681,7 @@ function miPartView(fault) {
         ? '<span><b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not watched.') + '</b> ' + miEsc(node.title) + '</span>'
         : flagged
             ? '<span><b>Flagged:</b> ' + miEsc(said || 'its check needs a look') + '</span>'
-            : '<span><b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'It works as usual.') : miEsc(node.line ? node.line + '.' : 'Not checked.')) + '</span>';
+            : '<span><b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'Its last check passed.') : miEsc(node.line ? node.line + '.' : 'Not checked.')) + '</span>';
     const since = Date.now() - 7 * MI_DAY;
     const last = incidentsList.filter((i) => miDone(i) && miPartOf(i) === id && (miMs(i.resolved_at) || 0) >= since)
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
@@ -702,9 +702,10 @@ function miPolicyView(fault) {
     miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
     miText(P.sub, back ? 'Put back ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
     const icon = { bad: 'cross', off: 'minus', ok: 'check' };
-    const rows = back ? [['ok', 'Visitors can give feedback again.']]
+    const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
+    const rows = back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
-            : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ['ok', 'Still working: everything else a visitor needs.']];
+            : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [['ok', 'The latest sign off checks passed.']] : [])];
     const effect = '<section class="mt-sec"><h4>What it means</h4><ul class="mt-eff">' +
         rows.map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(icon[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul></section>';
     let act;
@@ -932,20 +933,22 @@ function mtBandExtra(v) {
             // v.note: the newest kiosk server check failed, which says more than who marked it
             if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
         } else if (back) {
-            text = 'Everything a visitor needs is working again.';
+            // the sign off checks never stopped passing while only the kiosk server was down
+            text = miIsKiosk(back) ? 'The kiosk server answers again.' : 'The sign off checks pass again.';
             // "Closed" alone could mean the kiosk here
             sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (v.sub || ''));
         } else if (mi.policy.undone && !busy) {
-            text = 'Everything a visitor needs is working again.';
+            text = 'The sign off checks pass again.';
             sub = 'Put back ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
         }
     }
     // the path works, but an incident of another kind (a tablet, the disk, the server PC) is open
-    if (base === 'ok' || base === 'meant') {
+    if (base === 'ok' || base === 'meant' || v.level) {
         const open = miOpen();
         if (open.some((i) => !i.test)) pill = 'Fault open';
         else if (open.length) pill = 'Test incident';
     }
+    if (v.link === 'tablets') sub += ' <button type="button" class="ui-link" data-act="tablets">View tablets</button>';
     const named = v.incidentId === undefined || v.incidentId === null ? null : miIncident(v.incidentId);
     const first = named && !miDone(named) ? named : miOpen()[0];
     // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
@@ -1019,7 +1022,7 @@ async function miPolicyDo(kind, id) {
         if (kind === 'undo') {
             mi.policy.change = null;
             mi.policy.undone = { at: data.change.at, who: data.change.who };
-            showNotification('Operating Hours are back as they were before the change.', 'success');
+            showNotification('Operating Hours are back as they were before the change.' + (data.note ? ' ' + data.note : ''), data.note ? 'warning' : 'success');
         } else {
             mi.policy.change = { ...mi.policy.change, kept: data.kept };
         }
@@ -1102,7 +1105,7 @@ function miFeedRows() {
         const ok = steps.filter((x) => x.state === 'ok').length;
         let text;
         if (bad) text = 'Path check: ' + (st ? 'step ' + st.n + ', ' + st.label.toLowerCase() + ', ' : 'a step ') + (bad.state === 'down' ? 'failed.' : 'needs a look.');
-        else if (mtVerdict().base === 'meant') text = 'Path check passed. The kiosk is closed by Operating Hours.';
+        else if (mtVerdict().base === 'meant') text = 'Path check passed. ' + maintenanceVerdict.closedText(o);
         else text = 'Path check passed: ' + (ok === steps.length ? 'all ' + ok + ' steps.' : ok + ' of ' + steps.length + ' steps, the rest not checked.');
         rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', text });
     }
@@ -1296,10 +1299,12 @@ function miFileSteps(inc, data) {
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';
-                out.push(['is-wait', ev.at, (d.automatic ? (ev.nothing || d.dryRun ? 'Due by itself: ' : 'Ran by itself: ') + fixName : d.by ? d.by + ' approved: ' + fixName : ev.nothing ? 'A fix was asked for' : 'A fix ran') +
-                    (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : ev.nothing ? ' (it was ' + miBusy(ev) + ', ' + miNone(ev) + ')' : '') + (d.automatic || d.by ? '' : '. ' + MI_WHO_LOST)]);
+                // notStarted: the database did not save this record in time, so the run was called off (fixes.js)
+                out.push(['is-wait', ev.at, (d.automatic ? (ev.nothing || d.dryRun || ev.notStarted ? 'Due by itself: ' : 'Ran by itself: ') + fixName : d.by ? d.by + ' approved: ' + fixName : ev.nothing || ev.notStarted ? 'A fix was asked for' : 'A fix ran') +
+                    (d.test ? ' (test, nothing was started)' : d.dryRun ? ' (dry run, nothing was started)' : ev.notStarted ? ' (nothing was started)' : ev.nothing ? ' (it was ' + miBusy(ev) + ', ' + miNone(ev) + ')' : '') + (d.automatic || d.by ? '' : '. ' + MI_WHO_LOST)]);
                 break;
             case 'fix-done':
+                if (d.notStarted) { out.push(['is-wait', ev.at, miNoStop(d.message || 'Not started')]); break; }
                 out.push([d.ok ? '' : 'is-bad', ev.at, (d.ok ? 'The start answered' : d.ok === false ? 'The start is recorded as failed' : 'The start answered, but its result cannot be read') + (d.message ? ': ' + miNoStop(d.message) : '') + (ev.lost ? '. ' + MI_WHO_LOST : '')]);
                 break;
             case 'fix-stopped':
@@ -1336,7 +1341,7 @@ function miFileSteps(inc, data) {
 }
 
 // what the list of changes never holds. Change this line when one of these gets its own audit row
-const MI_NOT_LISTED = 'This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
+const MI_NOT_LISTED = 'This list does not hold sign ins, views, downloads and exports, starts and stops by the operating hours, or an archive run that has not ended yet.';
 
 // which log lines of those 30 minutes could not be read, '' when all of them were
 function miFileLogsNote(file) {
@@ -1350,6 +1355,24 @@ function miFileLogsNote(file) {
     ].join(' ');
 }
 
+// what could not be read of the changes themselves, '' when all of them were
+function miFileUnreadNote(file) {
+    const { readable, damaged, unread, only } = file.waiting || {}, some = (n, one, more) => (n ? [n + (n === 1 ? ' entry of this time ' + one : ' entries of this time ' + more)] : []);
+    return [
+        ...(only ? ['Only changes that are not saved in the database yet are shown.'] : []),
+        ...(readable ? [] : ['Changes that are not saved yet could not be read.']),
+        ...some(damaged, 'is damaged and cannot be shown.', 'are damaged and cannot be shown.'),
+        ...some(unread, 'was not opened and is not shown.', 'were not opened and are not shown.')
+    ].join(' ');
+}
+
+// older versions wrote no row for many changes, so for an incident from before that a missing row proves nothing
+function miFileSinceNote(file) {
+    const what = 'Changes of the operating hours, Start, Close, the mode and some other settings ';
+    if (!Number.isFinite(file.allSince)) return what + 'may be missing for older incidents.';
+    return miMs(file.from) < file.allSince ? what + 'have rows only since ' + miStamp(new Date(file.allSince).toISOString()) + '.' : '';
+}
+
 // under the list of changes: how many rows are not shown, which records do not reach back to those 30 minutes, and what
 // the list never holds
 function miFileChangesNote(file) {
@@ -1357,6 +1380,7 @@ function miFileChangesNote(file) {
     const left = [...some(cut.actions, 'admin action', 'admin actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
     return [
         left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, admin actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
+        miFileUnreadNote(file), miFileSinceNote(file),
         kept.actions ? 'The admin actions are kept for ' + kept.actions + ' days, so older ones may be missing here.' : '',
         kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : '',
         miFileLogsNote(file), MI_NOT_LISTED
@@ -1370,7 +1394,7 @@ function miFileChanges(extra, inc) {
     else if (!Array.isArray(extra.file.changes)) body = '<p class="mt-soft">What changed could not be read.</p>';
     else {
         const { changes, notKept = {} } = extra.file, note = miFileChangesNote(extra.file);
-        const none = notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
+        const none = miFileUnreadNote(extra.file) ? 'No changed setting was found in the part that could be read.' : notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
             : 'No changed setting and no logged error was found in these 30 minutes.';
         if (!changes.length) body = '<p class="mt-soft">' + miEsc(none + ' ' + note) + '</p>';
         else body = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>' + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
@@ -1815,6 +1839,7 @@ function miAct(event) {
         case 'busiest': loadIncidentBusiest(el.dataset.kind); break;
         case 'hardware': showPage('hardware'); break;
         case 'hours': showPage('server-schedule'); break;
+        case 'tablets': showHealthTablets(); break;
         case 'show-policy': miShowPolicy(); break;
         case 'close-file': miCloseFile(); break;
         case 'print': miPrint(); break;

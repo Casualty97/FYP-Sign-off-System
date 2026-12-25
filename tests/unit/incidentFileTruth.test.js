@@ -6,6 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const vm = require('vm');
 
@@ -16,16 +17,25 @@ const iso = (ms) => new Date(ms).toISOString();
 
 // the two tables behind parts 1 and 2 of the file. The statement is followed as MySQL would: its times, its pattern of
 // actions to leave out and its limit
-const tables = { audit: [], hardware: [], failed: null };
+const tables = { audit: [], hardware: [], failed: null, land: null };
 const file = require.resolve('../../backend/core/db');
 require.cache[file] = { id: file, filename: file, loaded: true, exports: { all(sql, params, done) {
     const table = sql.includes('audit_logs') ? 'audit' : 'hardware', time = table === 'audit' ? 'created_at' : 'sampled_at';
     if (tables.failed === table) return done(new Error('the read failed'));
     const left = sql.includes('NOT REGEXP ?') ? new RegExp(params[2]) : null;
     const limit = sql.endsWith('LIMIT ?') ? params[params.length - 1] : Number(sql.split('LIMIT ')[1]);
-    return done(null, tables[table].filter((row) => row[time] >= params[0] && row[time] <= params[1] && !(left && left.test(row.action))).sort((a, b) => b[time] - a[time]).slice(0, limit));
+    const rows = tables[table].filter((row) => row[time] >= params[0] && row[time] <= params[1] && !(left && left.test(row.action))).sort((a, b) => b[time] - a[time]).slice(0, limit);
+    if (table === 'audit' && tables.land) { tables.land(); tables.land = null; } // right after the statement has looked at the table
+    return done(null, rows);
 } } };
-const { fileFor, changesOf, NOISE } = require('../../backend/features/maintenance/incidentFile');
+// the entries that wait are files in a folder of these tests. since: when every change began to have a row
+const pendingAudit = require('../../backend/core/pendingAudit');
+const auditSince = require('../../backend/core/auditSince');
+const box = { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'incident-file-')), since: 1 };
+test.after(() => fs.rmSync(box.dir, { recursive: true, force: true }));
+pendingAudit.between = (...given) => pendingAudit.createPendingAudit({ dir: box.dir, now: () => T + 20 * MIN }).between(...given);
+auditSince.allSince = () => box.since;
+const { fileFor, changesOf, PLAIN, NOISE } = require('../../backend/features/maintenance/incidentFile');
 
 const audit = (action, before, who = 'staff1') => ({ action, admin_username: who, created_at: new Date(T - before * MIN) });
 const log = (message, before) => ({ at: iso(T - before * MIN), level: 'warn', message });
@@ -42,7 +52,7 @@ function filePage(now = T + 20 * MIN) {
 const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').trim();
 // the log lines as the log reader hands them over: every line was read unless a test says otherwise
 const WHOLE = { from: null, to: T + 20 * MIN, missing: [], unread: [] };
-const NOT_LISTED = ' This list does not hold sign ins, views, downloads and exports, starts and stops of the kiosk server, operating hours, or an archive run that has not ended yet.';
+const NOT_LISTED = ' This list does not hold sign ins, views, downloads and exports, starts and stops by the operating hours, or an archive run that has not ended yet.';
 const wholePart1 = async (logs, now, reach) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), Object.assign([...logs], { reach }), now) }, {})).split('10:00 ')[1];
 const part1 = async (logs = [], now = T + 20 * MIN, reach = WHOLE) => (await wholePart1(logs, now, reach)).replace(NOT_LISTED, '');
 const NOTHING = 'No changed setting and no logged error was found in these 30 minutes.';
@@ -119,6 +129,144 @@ test('records that no longer reach back to those minutes never read as "nothing 
     assert.equal(await part1([], T + 400 * DAY), `No record of a change is left. The admin actions are kept for 365 days, so older ones may be missing here. ${LOGS}`);
     tables.audit = [audit('AIOPS_SETTINGS_UPDATE', 20)];
     assert.ok((await part1([], T + 8 * DAY)).endsWith(`Detection settings were saved by staff1 Admin actions ${LOGS}`));
+});
+
+const waitName = (ms, n = 0) => `${ms}-00000000-0000-4000-8000-${String(n).padStart(12, '0')}.json`;
+// puts one entry into the folder; text: what stands in the file instead of the entry
+function wait(action, before, { n = 0, who = 'staff1', end = '', text } = {}) {
+    const at = T - before * MIN, name = waitName(at, n);
+    const entry = { id: name.slice(14, 50), at, action, username: who, targetType: 'policy:SecretName', targetId: null, ip: '10.9.8.7', userAgent: 'SecretBrowser' };
+    fs.writeFileSync(path.join(box.dir, name + end), text === undefined ? JSON.stringify(entry) : text);
+}
+function empty(t) {
+    const clear = () => { for (const name of fs.readdirSync(box.dir)) fs.rmSync(path.join(box.dir, name)); Object.assign(tables, { audit: [], failed: null, land: null }); box.since = 1; };
+    clear();
+    t.after(clear);
+    return clear;
+}
+const CLOSED = '09:50 The kiosk page was closed by staff1 Admin actions', PART = 'No changed setting was found in the part that could be read.';
+const ONLY = 'Only changes that are not saved in the database yet are shown.', LOCKED = 'Changes that are not saved yet could not be read.';
+
+test('a change that still waits to be saved is in part 1, also while the table does not answer', async (t) => {
+    const clear = empty(t);
+    wait('CLOSE_KIOSK', 10);
+    wait('LOGIN_FAILED', 9, { n: 1 });
+    wait('START_KIOSK', 31, { n: 2 });
+    wait('START_KIOSK', -1, { n: 3 });
+    assert.equal(await part1(), CLOSED);
+    assert.doesNotMatch(JSON.stringify(await fileFor(iso(T), [])), /Secret|10\.9/, 'action, admin and time only');
+    tables.failed = 'audit';
+    assert.equal(await part1(), `${CLOSED} ${ONLY}`);
+    clear();
+    tables.failed = 'audit';
+    assert.equal(await part1(), 'What changed could not be read.');
+});
+
+test('a change that is saved while the file is made is shown once, and equal changes of one second stay two', async (t) => {
+    const clear = empty(t);
+    const row = { action: 'CLOSE_KIOSK', admin_username: 'staff1', created_at: new Date(T - 10 * MIN) };
+    const land = () => { fs.rmSync(path.join(box.dir, waitName(T - 10 * MIN + 700))); tables.audit = [row]; };
+    // the table keeps whole seconds, the name of the file does not
+    wait('CLOSE_KIOSK', 10 - 700 / MIN);
+    tables.land = land;
+    assert.equal(await part1(), CLOSED, 'right after the table was read');
+    assert.equal(await part1(), CLOSED, 'the row alone');
+    wait('CLOSE_KIOSK', 10 - 700 / MIN);
+    assert.equal(await part1(), CLOSED, 'the row is there and the file as well');
+    wait('CLOSE_KIOSK', 10 - 800 / MIN, { n: 1 });
+    wait('CLOSE_KIOSK', 10 - 700 / MIN, { n: 2, who: 'staff2' });
+    wait('CLOSE_KIOSK', 9, { n: 3 });
+    wait('START_KIOSK', 10 - 700 / MIN, { n: 4 });
+    assert.deepEqual((await fileFor(iso(T), [])).changes.map((c) => [c.at.slice(14, 19), c.text]), [
+        ['50:00', 'The kiosk page was closed by staff1'], ['50:00', 'The kiosk page was closed by staff1'], ['50:00', 'The kiosk page was closed by staff2'],
+        ['50:00', 'Start kiosk was pressed by staff1'], ['51:00', 'The kiosk page was closed by staff1']
+    ], 'in the order they were made');
+    // a waiting entry and its row are inside or outside the 30 minutes together
+    clear();
+    const edge = async () => (await fileFor(iso(T + 300), [])).changes.length;
+    wait('CLOSE_KIOSK', -700 / MIN);
+    const waits = await edge();
+    clear();
+    tables.audit = [{ ...row, created_at: new Date(T) }];
+    assert.deepEqual([waits, await edge()], [1, 1]);
+});
+
+test('300 waiting changes give the newest 12 and say that there are more, and a real change is never lost among views', async (t) => {
+    const clear = empty(t);
+    const opened = t.mock.method(fs, 'readFileSync');
+    for (let n = 0; n < 300; n++) wait('SAVE_THEME', 20 - n / 60, { n });
+    opened.mock.resetCalls();
+    const text = await part1();
+    assert.ok(opened.mock.calls.filter((c) => String(c.arguments[0]).startsWith(box.dir)).length <= 13, 'the files that are not shown stay closed');
+    assert.equal(text.split('Save theme by staff1').length - 1, 12);
+    assert.ok(text.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: at least 1 admin action.'), text);
+    clear();
+    wait('CLOSE_KIOSK', 10);
+    for (let n = 1; n <= 99; n++) wait('VIEW_LAYOUT_HEALTH', 9, { n });
+    assert.equal(await part1(), CLOSED);
+    for (let n = 100; n <= 101; n++) wait('VIEW_LAYOUT_HEALTH', 9, { n });
+    assert.equal(await part1(), `${PART} 2 entries of this time were not opened and are not shown.`);
+});
+
+test('what could not be read of the waiting changes is told, and "No changed setting was found" never stands alone then', async (t) => {
+    const clear = empty(t);
+    wait('', 40, { text: '{"id":' });
+    assert.equal(await part1(), NOTHING, 'a damaged file of another time');
+    wait('', 20, { n: 1, text: '{"id":' });
+    assert.equal(await part1(), `${PART} 1 entry of this time is damaged and cannot be shown.`);
+    wait('', 20, { n: 2, text: '{"id":', end: '.damaged' });
+    wait('CLOSE_KIOSK', 10, { n: 3 });
+    assert.equal(await part1(), `${CLOSED} 2 entries of this time are damaged and cannot be shown.`);
+    // the values were refused by the database, or the server stopped before the file had its name: the entry is whole
+    clear();
+    for (const end of ['.damaged', '.123.tmp']) { wait('CLOSE_KIOSK', 10, { end }); assert.equal(await part1(), CLOSED, end); clear(); }
+    // another program holds one file, or the whole folder
+    const held = (name, only) => {
+        const real = fs[name];
+        return t.mock.method(fs, name, (file, ...more) => { if (String(file).startsWith(only)) throw Object.assign(new Error('held'), { code: 'EBUSY' }); return real(file, ...more); });
+    };
+    wait('CLOSE_KIOSK', 10);
+    let broken = held('readFileSync', box.dir);
+    assert.equal(await part1(), `${PART} 1 entry of this time was not opened and is not shown.`);
+    broken.mock.restore();
+    broken = held('readdirSync', box.dir);
+    assert.equal(await part1(), `${PART} ${LOCKED}`);
+    assert.equal(await part1([], T + 400 * DAY), `${PART} ${LOCKED} The admin actions are kept for 365 days, so older ones may be missing here. The server log lines are kept for 7 days, so warnings and errors of that time may be missing here.`);
+    tables.audit = [audit('SAVE_THEME', 20)];
+    assert.equal(await part1(), `09:40 Save theme by staff1 Admin actions ${LOCKED}`);
+    tables.failed = 'audit';
+    assert.equal(await part1(), 'What changed could not be read.');
+    broken.mock.restore();
+});
+
+test('an incident from before every change had a row says so, and one after it does not', async (t) => {
+    empty(t);
+    const WHAT = 'Changes of the operating hours, Start, Close, the mode and some other settings', SINCE = `${WHAT} have rows only since 25 Dec 2026, 08:10.`;
+    const from = T - 30 * MIN;
+    for (const since of [1, from]) { box.since = since; assert.equal(await part1(), NOTHING, String(since)); }
+    box.since = Date.parse('2026-12-25T00:10:00.000Z');
+    assert.equal(await part1(), `${NOTHING} ${SINCE}`);
+    box.since = from + 1;
+    assert.match(await part1(), /have rows only since/, 'it began within these 30 minutes');
+    box.since = null;
+    assert.equal(await part1(), `${NOTHING} ${WHAT} may be missing for older incidents.`);
+    tables.audit = [audit('SAVE_THEME', 20)];
+    assert.equal(await part1(), `09:40 Save theme by staff1 Admin actions ${WHAT} may be missing for older incidents.`);
+});
+
+test('an answer without the new fields is not taken for a complete one', async (t) => {
+    empty(t);
+    const { waiting, allSince, ...old } = await fileFor(iso(T), Object.assign([], { reach: WHOLE }), T + 20 * MIN);
+    assert.deepEqual([waiting, allSince], [{ readable: true, damaged: 0, unread: 0, only: false }, 1]);
+    const said = words(filePage().miFileChanges({ file: old }, {}));
+    assert.ok(said.includes(`${PART} ${LOCKED} Changes of the operating hours`), said);
+});
+
+test('every change that core/auditActions.js can write has its sentence', () => {
+    const { ACTIONS } = require('../../backend/core/auditActions');
+    const changes = Object.values(ACTIONS).flatMap((entry) => entry.actions).filter((action) => changesOf([audit(action, 5)], [], T - 30 * MIN, T).length);
+    assert.ok(changes.length > 35, String(changes.length));
+    assert.deepEqual(changes.filter((action) => !Object.hasOwn(PLAIN, action)), []);
 });
 
 test('the busiest programmes are the ones saved for the opening the file is about, with their time', () => {

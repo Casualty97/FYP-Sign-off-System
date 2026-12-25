@@ -234,7 +234,6 @@
 //     router.post('/parameters/reset' - Reset parameters to defaults (DONE BY USER)
 //
 // 25. HELPER FUNCTIONS
-//     function deleteUserPhotos()     - Delete user photo files from filesystem (DONE BY PRETI)
 //     function deleteOverlayFiles()   - Delete overlay image files from assets directory (DONE BY PRETI)
 //     function checkDirectoryForPhotos() - Check if directory contains image files (DONE BY PRETI)
 //     async function createUploadsZip() - Create ZIP archive of uploads directory (DONE BY PRETI)
@@ -248,6 +247,10 @@
 const express = require('express');
 const { normalizeVipTabletIp } = require('../feedback/vipTablet');
 const router = express.Router();
+// <Jun Kai start> an admin who has to type the password again and typed a wrong one: that try has its row, a database that does
+// not answer has none
+const logWrongPassword = (err, username, req) => { if (err && loginLimit.isWrongPassword(err)) logAudit('PASSWORD_VERIFY_FAILED', username, null, null, req); };
+// <Jun Kai end>
 const auth = require('../../core/auth');
 // <Jun Kai start>
 const rememberMe = require('../../core/rememberMe');
@@ -280,7 +283,6 @@ const db = require('../../core/db');
 const multer = require('multer');
 const path = require('path');
 const paths = require('../../core/paths');
-const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const fs = require('fs');
 const https = require('https');
 const { createZipArchive } = require('../../core/zip');
@@ -302,12 +304,15 @@ const feedbackAnalysisCacheStore = require('../analysis/cacheStore');
 // <Jun Kai start>
 const deletedCounts = require('../archive/deletedCounts');
 const archivedLeaves = require('../archive/archivedLeaves'); // <Jun Kai/> VIP leaves are kept by Permanent Data Deletion
+const { photosOfDeleted } = require('../archive/photoDelete'); // <Jun Kai/> the photos go after their rows, and are tried again when they stay
+const photoQuery = async (sql, params) => (await db.pool.promise().query(sql, params))[0]; // <Jun Kai/>
 const { toSgtDay } = require('../archive/visitorSchedule');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 // the Local AI models switch of the incident settings: off, the analysis modes that run a model are refused
 const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings page
 const { saveRoute } = require('../aiSettings/saveRoute'); // <Jun Kai/> saving the AI Settings page
 const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
+const { feedbackSummary, manyNegative } = require('../analysis/summary'); // <Jun Kai/> its summary in plain sentences
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -586,33 +591,11 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
 
 // ==================== 2. AUDIT LOGGING FUNCTIONS ====================
 
-// <Jun Kai start> what these actions change is not in the database (settings that are kept in files, a sign out), so they
-// also go through while it is down, and their entries then wait on this PC (core/pendingAudit.js). Every other action of
-// this file needs the database, and some write their entry before the work: kept, such an entry would say later that
-// something was done that never happened
-const WITHOUT_DATABASE = /^(FORM_UI_UPDATED|PARAMETERS?_.+|EMAIL_CONFIG_UPDATED|BADGE_EMAIL_TEMPLATES_UPDATED|LOGOUT)$/;
+// <Jun Kai start> every row goes through core/audit.js, which keeps it on this PC while the database is down. The routes that
+// add, edit or delete a user, an overlay or a question have no call here: core/auditActions.js writes their row when the
+// answer says that it worked
+const { logAudit } = require('../../core/audit');
 // <Jun Kai end>
-function logAudit(action, adminUsername, targetType = null, targetId = null, req = null) {
-    if (WITHOUT_DATABASE.test(action)) return require('../../core/audit').logAudit(action, adminUsername, targetType, targetId, req); // <Jun Kai/>
-    // target_id is an INT column: text ids such as 'form-ui' go into target_type instead
-    let targetIdValue = null;
-    let targetTypeValue = targetType;
-    if (targetId !== null && targetId !== undefined && /^\d+$/.test(String(targetId))) targetIdValue = Number(targetId);
-    else if (targetId) targetTypeValue = String(targetType ? `${targetType}:${targetId}` : targetId).slice(0, 50);
-    
-    const ip = req ? req.ip || req.headers['x-forwarded-for'] || req.connection.remoteAddress : 'unknown';
-    const userAgent = req ? req.headers['user-agent'] : 'unknown';
-    
-    const query = `
-        INSERT INTO audit_logs (action, admin_username, target_type, target_id, ip_address, user_agent)
-        VALUES (?, ?, ?, ?, ?, ?)
-    `;
-    
-    // Fire and forget - don't await
-    db.run(query, [action, adminUsername, targetTypeValue, targetIdValue, ip, userAgent], (err) => {
-        if (err) console.error('Audit log failed:', err);
-    });
-}
 
 // Lost & Found reports for the admin Administration section - changes made by nick
 router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
@@ -639,6 +622,7 @@ router.post('/lost-found-reports/:id/contact', auth.requireAuth, auth.requireAdm
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Report id required' });
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
+        logWrongPassword(loginErr, username, req);
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can see a contact.' });
         lostFoundStore.getLostFoundContact(id, (err, contact) => {
@@ -660,6 +644,7 @@ router.post('/lost-found-reports/export.csv', auth.requireAuth, auth.requireAdmi
     const password = req.body && req.body.password;
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
+        logWrongPassword(loginErr, username, req);
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can export the contacts.' });
         exportLostFoundCsv(req, res, username);
@@ -1039,10 +1024,11 @@ router.post('/login', (req, res, next) => {
     
     // <Jun Kai start> a limit on wrong passwords (backend/core/loginLimit.js). It counts the try before the password is
     // looked at, so it also holds for tries that arrive together, and it settles each try once. The lines of the audit
-    // log are written when the password was looked at, so a try that took too long for the page has its lines too
+    // log are written when the password was looked at, so a try that took too long for the page has its lines too. A try
+    // while the database is down has none: nobody looked at the password, and such tries are not limited
     const look = (answer) => auth.loginUser(username, password, (err, user) => {
         const locked = answer(err, user);
-        if (err) logAudit('LOGIN_FAILED', username, null, null, req);
+        if (err && loginLimit.isWrongPassword(err)) logAudit('LOGIN_FAILED', username, null, null, req);
         if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
     });
     loginLimit.signIn(username, req.ip, look).then(({ blocked, retryAfterMs, byAddress, late, err, user }) => {
@@ -1874,8 +1860,10 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
             // <Jun Kai start>
             // both deletes are counted (deleted_record_counts, so the visitor number never repeats) and take turns with
             // kiosk saves, like the archive's
+            const photos = photosOfDeleted([feedback]);
             deletedCounts.deleteWhere('feedback', 'id = ?', [feedback.id], (err, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(err);
+                if (refused || deletedCount === 0) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
                 if (err) {
                     console.error('❌ Error deleting feedback:', err);
@@ -1884,37 +1872,21 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                 if (deletedCount === 0) {
                     return res.status(404).json({ error: 'Feedback not found or already deleted' });
                 }
-                logAudit('DELETE_FEEDBACK', username, 'feedback', id, req);
                 deletedCounts.deleteWhere('users', 'id = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id)',
                     [feedback.user_id], (userErr) => {
                         if (userErr) console.error('⚠️ Could not remove the empty visitor row:', userErr.message);
                     });
-            // <Jun Kai end>
 
                 // Step 3: Delete associated photos from filesystem
-                deleteUserPhotos(feedback, (photoError) => {
-                    if (photoError) {
-                        console.error('⚠️ Warning: Some photos could not be deleted:', photoError);
-                        // Still return success since database deletion worked
-                        return res.json({
-                            success: true,
-                            message: 'Feedback deleted successfully, but some photos could not be removed',
-                            warning: photoError.message,
-                            // <Jun Kai start>
-                            changes: deletedCount
-                            // <Jun Kai end>
-                        });
-                    }
-
-                    console.debug('✅ All photos deleted successfully');
-                    res.json({
-                        success: true,
-                        message: 'Feedback and all associated data deleted successfully',
-                        // <Jun Kai start>
-                        changes: deletedCount
-                        // <Jun Kai end>
-                    });
-                });
+                // the audit line comes after them, because it says how many could not be deleted
+                photos.finish(photoQuery).finally(() => logAudit('DELETE_FEEDBACK', username, photos.auditType('feedback'), id, req)).then(({ left }) => res.json({
+                    success: true,
+                    message: left ? `Feedback deleted. ${photos.answer()}` : 'Feedback and all associated data deleted successfully',
+                    photosLeft: left,
+                    photoNote: photos.answer(),
+                    changes: deletedCount
+                }));
+                // <Jun Kai end>
             });
         });
     } catch (error) {
@@ -2144,18 +2116,18 @@ function buildSuggestedActions(concerns, sentiment) {
             priority: concern.count >= 3 ? 'High' : 'Medium'
         }));
 
-    if (total > 0 && sentiment.negative / total >= 0.35) {
+    if (manyNegative(sentiment)) { // <Jun Kai/> says how many, there is no normal value to compare with
         actions.unshift({
-            title: 'Negative feedback above normal',
-            action: 'Run a quick review of recent visitor comments and fix the most repeated issue before the next kiosk session.',
+            title: 'Many negative answers',
+            action: `${sentiment.negative} of ${total} responses are negative. Read the newest ones and repair what they name most often.`,
             priority: 'High'
         });
     }
 
     if (actions.length === 0) {
         actions.push({
-            title: 'Maintain current visitor experience',
-            action: 'No repeated concern was detected. Continue monitoring next week and collect more free-text responses.',
+            title: 'Nothing to act on yet',
+            action: 'No common concern was found in the negative responses.',
             priority: 'Low'
         });
     }
@@ -2188,30 +2160,6 @@ function buildTimelineFromItems(items) {
         .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-
-function buildWeeklySummary(items, sentiment, concerns, compliments) {
-    const total = sentiment.total || 0;
-    const dominantSentiment = [
-        ['positive', sentiment.positive],
-        ['neutral', sentiment.neutral],
-        ['negative', sentiment.negative]
-    ].sort((a, b) => b[1] - a[1])[0][0];
-    const topConcern = concerns[0]?.label || 'No repeated concern detected';
-    const topCompliment = compliments[0]?.label || 'No repeated compliment detected';
-    const pledgeCount = items.filter(item => item.source === 'Pledge').length;
-
-    return {
-        responseWindow: 'last 7 days',
-        totalResponses: total,
-        pledgeMentions: pledgeCount,
-        dominantSentiment,
-        topConcern,
-        topCompliment,
-        summaryText: total === 0
-            ? 'No visitor comments were available for analysis in the last 7 days.'
-            : `In the last 7 days, ${total} visitor text response(s) were analyzed. The overall tone is ${dominantSentiment}. The most repeated concern is ${topConcern.toLowerCase()}, while the strongest positive signal is ${topCompliment.toLowerCase()}.`
-    };
-}
 
 function formatSgtDateKey(date) {
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -2581,19 +2529,14 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
                 sentiment
             );
 
-            const weeklySummary = buildWeeklySummary(
-                items,
-                sentiment,
-                topConcerns,
-                topCompliments
-            );
+            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments); // <Jun Kai/>
 
             return res.json({
                 success: true,
                 sentiment,
                 analyzedItems: items,
                 insights: {
-                    weeklySummary,
+                    summary,
                     topConcerns,
                     topCompliments,
                     suggestedActions,
@@ -2969,43 +2912,15 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
-
-            // Delete photos from filesystem
-            // <Jun Kai start>
-            // only once the rows are deleted, and only for the rows that went (the delete can now be refused)
-            const deletePhotos = (deletedIds) => feedbackData.filter(feedback => deletedIds.has(feedback.id)).forEach(feedback => {
-            // <Jun Kai end>
-                if (feedback.photo_path) {
-                    const photoPath = insideUploads(feedback.photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (photoPath && fs.existsSync(photoPath)) {
-                        try {
-                            fs.unlinkSync(photoPath);
-                            console.debug(`🗑️ Deleted photo: ${feedback.photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting photo ${feedback.photo_path}:`, err);
-                        }
-                    }
-                }
-
-                if (feedback.processed_photo_path) {
-                    const processedPath = insideUploads(feedback.processed_photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (processedPath && fs.existsSync(processedPath)) {
-                        try {
-                            fs.unlinkSync(processedPath);
-                            console.debug(`🗑️ Deleted processed photo: ${feedback.processed_photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting processed photo ${feedback.processed_photo_path}:`, err);
-                        }
-                    }
-                }
-            });
 
             // Hard delete feedback (CASCADE will delete feedback_answers)
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], (deleteErr, deletedCount, deletedIds) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
+                if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -3015,9 +2930,6 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-                // <Jun Kai start>
-                deletePhotos(new Set(deletedIds));
-                // <Jun Kai end>
 
                 // Check for orphaned users and delete them
                 const userIds = [...new Set(feedbackData.map(f => f.user_id))];
@@ -3029,15 +2941,17 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 });
                 // <Jun Kai end>
 
-                // Log deletion
-                logAudit('DELETE_ARCHIVE_SELECTED', username, 'archived_feedback', deletedCount, req);
-                
+                // Log deletion after the photos, because the line says how many could not be deleted
+                const { left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_SELECTED', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
+                const photoNote = photos.answer(); // <Jun Kai/>
+
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries`);
                 res.json({
                     success: true,
                     deletedCount: deletedCount,
                     vipKept, vipNote: archivedLeaves.vipKeptText(vipKept), // <Jun Kai/>
-                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}`
+                    photosLeft, photoNote, // <Jun Kai/>
+                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
             });
         });
@@ -3126,47 +3040,16 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
-            // Delete photos from filesystem
-            let photosDeleted = 0;
-            // <Jun Kai start>
-            // only once the rows are deleted, and only for the rows that went (the delete can now be refused)
-            const deletePhotos = (deletedIds) => feedbackData.filter(feedback => deletedIds.has(feedback.id)).forEach(feedback => {
-            // <Jun Kai end>
-                if (feedback.photo_path) {
-                    const photoPath = insideUploads(feedback.photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (photoPath && fs.existsSync(photoPath)) {
-                        try {
-                            fs.unlinkSync(photoPath);
-                            photosDeleted++;
-                            console.debug(`🗑️ Deleted photo: ${feedback.photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting photo ${feedback.photo_path}:`, err);
-                        }
-                    }
-                }
-                
-                if (feedback.processed_photo_path) {
-                    const processedPath = insideUploads(feedback.processed_photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (processedPath && fs.existsSync(processedPath)) {
-                        try {
-                            fs.unlinkSync(processedPath);
-                            photosDeleted++;
-                            console.debug(`🗑️ Deleted processed photo: ${feedback.processed_photo_path}`);
-                        } catch (err) {
-                            console.error(`❌ Error deleting processed photo ${feedback.processed_photo_path}:`, err);
-                        }
-                    }
-                }
-            });
-            
-            // Hard delete feedback
+            // Hard delete feedback (CASCADE will delete feedback_answers)
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
             // by id, not by date again: the rows found above, without the VIP leaves
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], (deleteErr, deletedCount, deletedIds) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
+                if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -3176,9 +3059,6 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-                // <Jun Kai start>
-                deletePhotos(new Set(deletedIds));
-                // <Jun Kai end>
 
                 // Check for orphaned users and delete them
                 const userIds = [...new Set(feedbackData.map(f => f.user_id))];
@@ -3190,9 +3070,10 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 });
                 // <Jun Kai end>
 
-                // Log deletion
-                logAudit('DELETE_ARCHIVE_BY_DATE', username, 'archived_feedback', deletedCount, req);
-                
+                // Log deletion after the photos, because the line says how many could not be deleted
+                const { deleted: photosDeleted, left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_BY_DATE', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
+                const photoNote = photos.answer(); // <Jun Kai/>
+
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries before ${forLog(beforeDate)}`); // <Jun Kai/>
                 console.log(`🗑️ Total photos deleted: ${photosDeleted}`);
                 
@@ -3201,7 +3082,8 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                     deletedCount: deletedCount,
                     photosDeleted: photosDeleted,
                     vipKept, vipNote: archivedLeaves.vipKeptText(vipKept), // <Jun Kai/>
-                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}`
+                    photosLeft, photoNote, // <Jun Kai/>
+                    message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
             });
         });
@@ -3220,6 +3102,7 @@ router.post('/verify-photo-access', auth.requireAuth, auth.requireAdmin, request
     }
     
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err) {
             return res.status(401).json({ error: 'Invalid password' });
         }
@@ -3253,6 +3136,7 @@ router.post('/decrypt-email', auth.requireAuth, requestLimit.passwordChecks, (re
     
     // Verify the user's password first
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err) {
             console.error('❌ Password verification failed:', err);
             return res.status(401).json({ error: 'Invalid password' });
@@ -3472,8 +3356,6 @@ router.post('/users', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, as
     const { username, full_name, role, password } = req.body;
     const currentUsername = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
-    logAudit('ADD_USER', currentUsername, 'user', null, req);
-
     console.debug('➕ Adding new user:', { username, full_name, role, currentUsername });
     
     // First, check if current user is system admin
@@ -3582,8 +3464,6 @@ router.delete('/users/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
-    logAudit('DELETE_USER', username, 'user', id, req);
-    
     console.debug('🗑️ Attempting to SOFT DELETE user ID:', forLog(id), 'by:', username); // <Jun Kai/> no line breaks from the request
     
     // Check if current user is system admin
@@ -3663,8 +3543,6 @@ router.post('/users/:id/restore', auth.requireAuth, auth.requireAdmin, (req, res
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
-    logAudit('RESTORE_USER', username, 'user', id, req);
-    
     console.debug('🔄 Attempting to RESTORE user ID:', forLog(id), 'by:', username); // <Jun Kai/>
     
     // Check if current user is system admin
@@ -3712,8 +3590,6 @@ router.post('/users/:id/restore', auth.requireAuth, auth.requireAdmin, (req, res
 router.delete('/users/:id/permanent', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    
-    logAudit('PERMANENT_DELETE_USER', username, 'user', id, req);
     
     console.debug('🗑️ Attempting to PERMANENTLY DELETE user ID:', forLog(id), 'by:', username); // <Jun Kai/>
     
@@ -3796,8 +3672,6 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
     const passwordBad = password && password.trim() !== '' ? accountEmail.passwordProblem(password, username || '') : null;
     if (passwordBad) return res.status(400).json({ error: passwordBad });
     // <Jun Kai end>
-    logAudit('EDIT_USER', currentUsername, 'user', id, req); // <Jun Kai/> the admin who made the edit, not the account that was edited
-    
     console.debug('✏️ Updating admin user:', { id, username, full_name, role, currentUsername });
     
     // Check if current user is system admin
@@ -4087,7 +3961,6 @@ router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, (
 router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit.passwordChecks, requestLimit.heavyWork, (req, res) => { // <Jun Kai/> system admins only
     const { password } = req.body || {}; // <Jun Kai/> in the body: a password in the address is kept in logs and the browser history
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DOWNLOAD_EXCEL', username, null, null, req);
     
     if (!password) {
         return res.status(400).json({ error: 'Password required' });
@@ -4095,9 +3968,11 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
     
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
+        logAudit('DOWNLOAD_EXCEL', username, null, null, req); // <Jun Kai/> the password was right, so the download starts now
         
         // Get all feedback data for Excel (excluding archived)
         const query = `
@@ -4134,9 +4009,9 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
                 if (row.email_encrypted) {
                     try {
                         decryptedEmail = auth.decryptEmail(row.email_encrypted);
-                        console.debug(`✅ Decrypted email for user: ${row.name}`);
+                        console.debug(`✅ Decrypted email of feedback ${row.id}`); // <Jun Kai/> never the name of the visitor
                     } catch (error) {
-                        console.error(`❌ Failed to decrypt email for user ${row.name}:`, error.message);
+                        console.error(`❌ Failed to decrypt email of feedback ${row.id}:`, error.message); // <Jun Kai/>
                         decryptedEmail = '[Decryption Failed]';
                     }
                 }
@@ -4178,7 +4053,6 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
 router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requestLimit.passwordChecks, requestLimit.heavyWork, (req, res) => { // <Jun Kai/> system admins only
     const { password } = req.body || {}; // <Jun Kai/> in the body: a password in the address is kept in logs and the browser history
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DOWNLOAD_ARCHIVE_EXCEL', username, null, null, req);
     
     if (!password) {
         return res.status(400).json({ error: 'Password required' });
@@ -4186,9 +4060,11 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
     
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
+        logWrongPassword(err, username, req); // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
+        logAudit('DOWNLOAD_ARCHIVE_EXCEL', username, null, null, req); // <Jun Kai/> the password was right, so the download starts now
         
         // Get all archived feedback data
         const query = `
@@ -4226,9 +4102,9 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
                 if (row.email_encrypted) {
                     try {
                         decryptedEmail = auth.decryptEmail(row.email_encrypted);
-                        console.debug(`✅ Decrypted email for archived user: ${row.name}`);
+                        console.debug(`✅ Decrypted email of archived feedback ${row.id}`); // <Jun Kai/>
                     } catch (error) {
-                        console.error(`❌ Failed to decrypt email for user ${row.name}:`, error.message);
+                        console.error(`❌ Failed to decrypt email of feedback ${row.id}:`, error.message); // <Jun Kai/>
                         decryptedEmail = '[Decryption Failed]';
                     }
                 }
@@ -4271,7 +4147,6 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
 router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimit.passwordChecks, requestLimit.heavyWork, async (req, res) => { // <Jun Kai/> system admins only
     const { password } = req.body || {}; // <Jun Kai/> in the body: a password in the address is kept in logs and the browser history
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DOWNLOAD_PHOTOS', username, null, null, req);
     
     if (!password) {
         return res.status(400).json({ error: 'Password required' });
@@ -4284,6 +4159,7 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
                 // <Jun Kai start> a wrong password gets the 401 below, so requestLimit.passwordChecks counts it. It was
                 // answered as a failed ZIP, which is not counted, so only the limit on downloads held for wrong ones. An
                 // error of the database is not a wrong password
+                logWrongPassword(err, username, req);
                 if (err && (err.code || err.fatal)) reject(err);
                 else resolve(user);
                 // <Jun Kai end>
@@ -4293,6 +4169,7 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
         if (!verifyUser || verifyUser.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
+        logAudit('DOWNLOAD_PHOTOS', username, null, null, req); // <Jun Kai/> the password was right, so the download starts now
         
         const uploadsPath = paths.UPLOADS;
         
@@ -4423,8 +4300,6 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
     const { display_name, theme_id } = req.body;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
-    logAudit('ADD_OVERLAY', username, 'overlay', null, req);
-    
     console.debug('🎨 Adding new overlay:', { display_name, theme_id, username });
     
     // First, check if user exists and has system_admin role
@@ -4645,8 +4520,6 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
 router.delete('/overlays/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
-    logAudit('DELETE_OVERLAY', username, 'overlay', id, req);
-    
     console.debug('🗑️ Attempting to delete overlay ID:', forLog(id)); // <Jun Kai/>
     
     const checkUserQuery = 'SELECT * FROM admin_users WHERE username = ? AND is_active = 1';
@@ -4941,8 +4814,6 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) 
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
-    logAudit('DELETE_QUESTION', username, 'question', id, req);
-    
     console.debug('🗑️ Attempting to delete question ID:', forLog(id)); // <Jun Kai/>
     
     // First, check if user exists and has system_admin role
@@ -5101,74 +4972,6 @@ router.get('/audit-logs', auth.requireAuth, auth.requireAdmin, (req, res) => { /
 
 // ==================== 17. HELPER FUNCTIONS ====================
 
-// Helper function to delete user photos from filesystem
-function deleteUserPhotos(feedback, callback) {
-    const filesToDelete = [];
-    
-    // Add raw photo if exists
-    if (feedback.photo_path) {
-        // Handle both absolute and relative paths
-        let photoFullPath;
-        if (feedback.photo_path.startsWith('photos/')) {
-            photoFullPath = insideUploads(feedback.photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-        } else {
-            photoFullPath = path.join(paths.UPLOADS, 'photos', path.basename(feedback.photo_path));
-        }
-        filesToDelete.push({
-            path: photoFullPath,
-            type: 'raw photo'
-        });
-    }
-    
-    // Add processed photo if exists
-    if (feedback.processed_photo_path) {
-        let processedFullPath;
-        if (feedback.processed_photo_path.startsWith('processed/')) {
-            processedFullPath = insideUploads(feedback.processed_photo_path); // <Jun Kai/> null when the stored path leaves the uploads folder
-        } else {
-            processedFullPath = path.join(paths.UPLOADS, 'processed', path.basename(feedback.processed_photo_path));
-        }
-        filesToDelete.push({
-            path: processedFullPath,
-            type: 'processed photo'
-        });
-    }
-    
-    console.debug('🗑️ Files to delete:', filesToDelete.map(f => f.path));
-    
-    if (filesToDelete.length === 0) {
-        console.debug('ℹ️ No photos to delete');
-        return callback(null);
-    }
-    
-    let deletedCount = 0;
-    let errorOccurred = null;
-    let processedCount = 0;
-    
-    filesToDelete.forEach(fileInfo => {
-        if (fs.existsSync(fileInfo.path)) {
-            try {
-                fs.unlinkSync(fileInfo.path);
-                console.debug(`✅ Deleted ${fileInfo.type}:`, fileInfo.path);
-                deletedCount++;
-            } catch (error) {
-                console.error(`❌ Error deleting ${fileInfo.type}:`, fileInfo.path, error);
-                errorOccurred = error;
-            }
-        } else {
-            console.debug(`⚠️ ${fileInfo.type} not found, skipping:`, fileInfo.path);
-        }
-        
-        processedCount++;
-        
-        // Call callback when all files are processed
-        if (processedCount === filesToDelete.length) {
-            console.debug(`🗑️ Photo deletion complete: ${deletedCount}/${filesToDelete.length} files deleted`);
-            callback(errorOccurred);
-        }
-    });
-}
-
 // Helper function to delete overlay files
 function deleteOverlayFiles(overlay, callback) {
     const filesToDelete = [];
@@ -5232,7 +5035,7 @@ function checkDirectoryForPhotos(dirPath) {
                 // Check if it's an image file
                 const ext = path.extname(item.name).toLowerCase();
                 if (['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'].includes(ext)) {
-                    console.debug(`📸 Image file found: ${item.name} (${ext})`);
+                    console.debug(`📸 Image file found (${ext})`); // <Jun Kai/> its name can hold the name of a visitor
                     return true;
                 } else {
                     console.debug(`📄 Other file found: ${item.name} (${ext})`);
@@ -5834,7 +5637,7 @@ router.delete('/vips/:name', auth.requireAuth, auth.requireAdmin, (req, res) => 
             return res.status(404).json({ success: false, error: 'VIP not found' });
         }
 
-        console.debug(`✅ VIP deleted: ${forLog(name)}`); // <Jun Kai/>
+        console.debug('✅ VIP deleted'); // <Jun Kai/> without the name
         logAudit('DELETE_VIP', req.session.user.username, 'vip', null, req); // <Jun Kai/> without the name, so it does not outlive the VIP
         return res.json({
             success: true,
@@ -7574,7 +7377,7 @@ router.put('/countdown-management', auth.requireAdmin, (req, res) => { // <Jun K
 // Schedule, mode and automation files plus the kiosk status probe live in features/serverControl/control.js
 const serverControl = require('../serverControl/control');
 const scheduler = require('../serverControl/scheduler');
-const { readSchedulesConfig, writeSchedulesConfig, readModeConfig, writeModeConfig, resolveKioskStatus, logKioskStatusIfNeeded } = serverControl;
+const { readSchedulesConfig, policiesToChange, writeSchedulesConfig, readModeConfig, writeModeConfig, resolveKioskStatus, logKioskStatusIfNeeded } = serverControl;
 
 // <Jun Kai start>
 // Schedules are "policies" since supervisor meeting 03 (4 Nov 2026): Active or Stop, list order = priority.
@@ -7583,7 +7386,10 @@ const schedulePolicies = require('../serverControl/policies');
 const kioskOpenState = require('../serverControl/openState'); // whether the kiosk page is open now (Close kiosk, policies)
 const policyDraftCheck = require('../serverControl/draftCheck'); // what a change would do, before it is saved
 // every save below is recorded before and after, so Maintenance & Diagnostics can undo a save that closed the kiosk
-router.use('/server-schedules', require('../serverControl/policyChanges').middleware);
+const policyChanges = require('../serverControl/policyChanges');
+router.use('/server-schedules', policyChanges.middleware);
+// a save that was refused says why in staff words (forStaff, core/settingsFile.js)
+const notSaved = (res, err, sentence) => res.status(err.status || 500).json({ success: false, error: err.forStaff || sentence });
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -7606,7 +7412,7 @@ function placement(list, policy) {
 router.get('/server-schedules', auth.requireAuth, (req, res) => {
   try {
     const config = readSchedulesConfig();
-    res.json({ success: true, schedules: config.schedules.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
+    res.json({ success: true, unknown: Boolean(config.unknown), schedules: config.schedules.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
   } catch (err) {
     console.error('❌ Error fetching schedules:', err);
     res.status(500).json({ success: false, error: 'Failed to load the policies' });
@@ -7618,7 +7424,7 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
   const checked = schedulePolicies.normalize(req.body || {});
   if (checked.error) return res.status(400).json({ success: false, error: checked.error });
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange();
     if (config.schedules.some((s) => sameName(s.schedule_name, checked.policy.schedule_name))) {
       return res.status(400).json({ success: false, error: `A policy called "${checked.policy.schedule_name}" already exists` });
     }
@@ -7629,12 +7435,12 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
       created_at: new Date().toLocaleString('sv-SE')
     };
     config.schedules = schedulePolicies.place(config.schedules, policy).list;
-    if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
+    writeSchedulesConfig(config);
     console.debug(`✅ Policy "${policy.schedule_name}" added (${policy.action}, ${policy.schedule_type})`);
     res.json({ success: true, message: 'Policy created', schedule: policy, ...placement(config.schedules, policy) });
   } catch (err) {
     console.error('❌ Error adding policy:', err);
-    res.status(500).json({ success: false, error: 'Failed to create the policy' });
+    notSaved(res, err, 'Failed to create the policy');
   }
 });
 
@@ -7642,7 +7448,7 @@ router.post('/server-schedules', auth.requireAdmin, (req, res) => { // <Jun Kai/
 router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   const scheduleId = parseInt(req.params.id, 10);
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange();
     const index = config.schedules.findIndex((s) => s.id === scheduleId);
     if (index === -1) return res.status(404).json({ success: false, error: 'Policy not found' });
     const existing = config.schedules[index];
@@ -7655,13 +7461,13 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
     const placed = schedulePolicies.place(config.schedules, updated, index);
     const moved = placed.moved;
     config.schedules = placed.list;
-    if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
+    writeSchedulesConfig(config);
     const where = placement(config.schedules, updated);
     if (!moved) { where.placedAbove = null; where.reason = null; }
     res.json({ success: true, message: 'Policy updated', schedule: updated, moved, ...where });
   } catch (err) {
     console.error('❌ Error updating policy:', err);
-    res.status(500).json({ success: false, error: 'Failed to update the policy' });
+    notSaved(res, err, 'Failed to update the policy');
   }
 });
 
@@ -7669,7 +7475,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
 // (POST, because PUT /server-schedules/:id would take "reorder" for an id.)
 router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange();
     const body = req.body || {};
     let ordered;
     if (body.order === 'default') {
@@ -7683,11 +7489,27 @@ router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <
       ordered = ids.map((id) => known.get(id));
     }
     config.schedules = ordered;
-    if (!writeSchedulesConfig(config)) throw new Error('Failed to write config file');
+    writeSchedulesConfig(config);
     res.json({ success: true, schedules: ordered.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
   } catch (err) {
     console.error('❌ Error reordering policies:', err);
-    res.status(500).json({ success: false, error: 'Failed to save the order' });
+    notSaved(res, err, 'Failed to save the order');
+  }
+});
+
+// POST /api/admin/server-schedules/again  { key }  writes a new policy file while the old one is damaged or gone, with the
+// list the page was shown (policyChanges.saveAgain). The key says which list that was
+router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
+  try {
+    const again = policyChanges.saveAgain();
+    if (!again || again.key !== (req.body || {}).key) return res.status(409).json({ success: false, error: 'This list has changed in the meantime. Load the page again.' });
+    writeSchedulesConfig({ schedules: again.schedules });
+    kioskOpenState.reset();
+    console.log(`✅ The policy file was saved again with ${again.schedules.length} policies by ${req.session.user.username}`);
+    res.json({ success: true, saved_count: again.schedules.length });
+  } catch (err) {
+    console.error('❌ Error saving the policies again:', err);
+    notSaved(res, err, 'Failed to save the policies');
   }
 });
 
@@ -7706,8 +7528,10 @@ router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
         return res.status(400).json({ success: false, error: 'from must be a date like 2026-11-10, within 10 years of today' });
       }
     }
-    const manual = serverControl.readModeConfig().mode !== 'auto';
-    res.json({ success: true, preview: { ...schedulePolicies.preview(readSchedulesConfig().schedules, now, days, start), manual } });
+    const { mode } = serverControl.readModeConfig();
+    const { schedules, unknown } = readSchedulesConfig();
+    if (unknown) return res.status(503).json({ success: false, error: 'The policies are not known, so there is no plan to show.' });
+    res.json({ success: true, preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } });
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
     res.status(500).json({ success: false, error: 'Failed to build the preview' });
@@ -7737,7 +7561,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
   console.debug(`🗑️  Deleting schedule ID ${scheduleId}`);
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     const originalLength = config.schedules.length;
     
     config.schedules = config.schedules.filter(s => s.id !== scheduleId);
@@ -7749,9 +7573,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
       });
     }
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     console.debug(`✅ Schedule deleted successfully`);
     
@@ -7762,10 +7584,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
     
   } catch (err) {
     console.error('❌ Error deleting schedule:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to delete schedule'
-    });
+    notSaved(res, err, 'Failed to delete schedule'); // <Jun Kai/>
   }
 });
 
@@ -7778,7 +7597,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
   console.debug(`🔄 Toggling schedule ID ${forLog(scheduleId)} to ${forLog(is_active)}`); // <Jun Kai/>
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     const schedule = config.schedules.find(s => s.id === scheduleId);
     
     if (!schedule) {
@@ -7792,9 +7611,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
     schedule.is_active = is_active;
     schedule.updated_at = new Date().toLocaleString('sv-SE')
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     const status = is_active ? 'enabled' : 'disabled';
     console.debug(`✅ Schedule ${status} successfully`);
@@ -7806,10 +7623,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
     
   } catch (err) {
     console.error('❌ Error toggling schedule:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to toggle schedule'
-    });
+    notSaved(res, err, 'Failed to toggle schedule'); // <Jun Kai/>
   }
 });
 
@@ -7819,15 +7633,13 @@ router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { /
   console.debug('✅ Enabling all schedules');
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = true;
     });
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     res.json({
       success: true,
@@ -7837,10 +7649,7 @@ router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { /
     
   } catch (err) {
     console.error('❌ Error enabling schedules:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to enable schedules'
-    });
+    notSaved(res, err, 'Failed to enable schedules'); // <Jun Kai/>
   }
 });
 
@@ -7850,15 +7659,13 @@ router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { 
   console.debug('⏸️  Disabling all schedules');
   
   try {
-    const config = readSchedulesConfig();
+    const config = policiesToChange(); // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = false;
     });
     
-    if (!writeSchedulesConfig(config)) {
-      throw new Error('Failed to write config file');
-    }
+    writeSchedulesConfig(config); // <Jun Kai/>
     
     res.json({
       success: true,
@@ -7868,10 +7675,7 @@ router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { 
     
   } catch (err) {
     console.error('❌ Error disabling schedules:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to disable schedules'
-    });
+    notSaved(res, err, 'Failed to disable schedules'); // <Jun Kai/>
   }
 });
 
@@ -8160,11 +7964,15 @@ router.post('/server/start', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sy
     console.log('▶️  Manual server start requested');
     // <Jun Kai start> a start by hand goes into the History list too, with who pressed it
     const username = (req.session.user && req.session.user.username) || 'unknown';
-    serverControl.recordEvent('start', `Start kiosk was pressed on the admin page by ${username}`);
     // a kiosk closed with Close kiosk opens again: the kiosk pages take their closed screen away by themselves
     const opened = Boolean(serverControl.readModeConfig().kioskClosed);
+    try {
+        if (opened) serverControl.setKioskClosed(null);
+    } catch (err) {
+        return notSaved(res, err, 'The kiosk could not be opened (the mode file could not be saved)');
+    }
+    serverControl.recordEvent('start', `Start kiosk was pressed on the admin page by ${username}`);
     if (opened) {
-        serverControl.setKioskClosed(null);
         kioskOpenState.reset();
         serverControl.recordEvent('opened', `The kiosk page was opened again by ${username}`);
         console.log(`✅ Kiosk page opened again by ${username}`);
@@ -8237,7 +8045,11 @@ router.post('/server/close', auth.requireAdmin, (req, res) => {
         return res.status(409).json({ success: false, error: 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open' });
     }
     if (serverControl.readModeConfig().kioskClosed) return res.json({ success: true, message: 'The kiosk is already closed' });
-    if (!serverControl.setKioskClosed(username)) return res.status(500).json({ success: false, error: 'The kiosk could not be closed (the mode file could not be saved)' });
+    try {
+        serverControl.setKioskClosed(username);
+    } catch (err) {
+        return notSaved(res, err, 'The kiosk could not be closed (the mode file could not be saved)');
+    }
     kioskOpenState.reset();
     serverControl.recordEvent('closed', `Close kiosk was pressed on the admin page by ${username}: the kiosk page shows the closed screen until Start kiosk is pressed`);
     console.log(`⏸️  Kiosk page closed by ${username}`);
@@ -8293,11 +8105,12 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
       updated_by: (req.session.user && req.session.user.username) || 'unknown'
     };
     
-    if (!writeModeConfig(config)) {
-      throw new Error('Failed to write mode configuration');
-    }
-    
     // <Jun Kai start>
+    // the same mode saved again (after its file was damaged) is no switch: Close kiosk stays, and so does the History
+    const before = readModeConfig();
+    if (before.mode === mode && before.kioskClosed) config.kioskClosed = before.kioskClosed;
+    writeModeConfig(config);
+    if (before.mode === mode) return res.json({ success: true, mode, again: true, message: `${mode.toUpperCase()} mode was saved again` });
     console.log(`✅ Server mode changed to ${mode.toUpperCase()} by ${config.updated_by}`);
     serverControl.recordEvent('mode', mode === 'auto' ? `Automatic mode was switched on by ${config.updated_by}: the policies decide when the kiosk runs` : `Manual mode was switched on by ${config.updated_by}: the policies are paused`);
     // <Jun Kai end>
@@ -8310,10 +8123,7 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
     
   } catch (err) {
     console.error('❌ Error changing mode:', err);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to change server mode'
-    });
+    notSaved(res, err, 'Failed to change server mode'); // <Jun Kai/>
   }
 });
 
@@ -8346,7 +8156,10 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
 router.get('/server/automation', auth.requireAuth, (req, res) => {
     // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it)
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 10));
-    scheduler.getStatus((automation) => res.json({ success: true, automation }), { limit });
+    const again = policyChanges.saveAgain();
+    const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask, key: again.key } };
+    if (again && again.note) files.policies.problem = again.note;
+    scheduler.getStatus((automation) => res.json({ success: true, automation, files }), { limit });
     // <Jun Kai end>
 });
 

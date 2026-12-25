@@ -15,6 +15,11 @@ function errorText(error) {
     return inner ? String(inner.message) : String(error.code || '');
 }
 
+// The second reason the read guard (readGuard.js) ends a statement of a round of the monitoring: the database answered
+// a question on a connection of its own, and only this statement still waits, for a locked table or a free connection.
+// Such an error has held: true and none of the codes above, because the database is not down.
+const isHeld = (error) => !!error && error.held === true;
+
 // The driver puts the whole statement with its values into the error of a failed question (error.sql), and MySQL quotes a
 // value in some of its messages. Most of the code prints such an error as it is, so the name, the pledge and the answers
 // of a visitor stood in the log. db.js gives every new connection to keepValuesOut, so no error brings a value along: the
@@ -52,5 +57,5 @@ function keepValuesOut(connection) {
     }
 }
 
-module.exports = { NOT_ANSWERING, errorText, keepValuesOut };
+module.exports = { NOT_ANSWERING, errorText, isHeld, keepValuesOut };
 // <Jun Kai end>

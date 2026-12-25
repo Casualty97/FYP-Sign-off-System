@@ -51,7 +51,7 @@ function spanHours(rows) {
 // awakeSeconds: time since the server started or the PC woke up; watchSeconds: time the PC has been awake with the
 // kiosk meant to be on (both null when unknown).
 function assembleInput({
-    now, intervalSeconds, rows, hourRows, memoryBuckets, diskBuckets, diskPoints, totalGb, percent,
+    now, intervalSeconds, rows, hourRows, memoryBuckets, diskBuckets, diskPoints, totalGb, percent, readAt,
     runs, healthEverySeconds, devices, events, known, historyHours, quiet, awakeSeconds, watchSeconds, path
 } = {}) {
     const at = toMs(now);
@@ -63,7 +63,7 @@ function assembleInput({
         samples: { cpu: series(rows, 'cpu'), memory: series(rows, 'memory'), gpu: series(rows, 'gpu'), disk: series(rows, 'disk') },
         hourSeries: { cpu: series(hourRows, 'cpu'), memory: series(hourRows, 'memory'), gpu: series(hourRows, 'gpu') },
         driftSeries: { memory: points(memoryBuckets), disk: points(diskBuckets) },
-        disk: { points: points(diskPoints), totalGb: num(totalGb), percent: num(percent) },
+        disk: { points: points(diskPoints), totalGb: num(totalGb), percent: num(percent), readAt: num(readAt) },
         // everySeconds: the gap between two health rounds, which tells the services detector what a missed round is
         health: { runs: Array.isArray(runs) ? runs : [], everySeconds: num(healthEverySeconds) },
         tablets: { devices: Array.isArray(devices) ? devices : [] },
