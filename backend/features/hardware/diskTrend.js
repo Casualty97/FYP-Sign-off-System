@@ -74,11 +74,11 @@ function events(steps, totalGb) {
     const drops = steps.filter((s) => s.gb < 0 && over(s) < -limit); // a slow day on a fast disk is no clean up
     const cleanUps = drops.filter((s) => !drops.includes(steps[steps.indexOf(s) - 1])).length;
     const at = jumps.map((s) => steps.indexOf(s));
-    const isPair = (i) => at.includes(i) && at.includes(i + 1) && !at.includes(i - 1) && !at.includes(i + 2) && i + 2 < steps.length;
+    const isPair = (i) => !at.includes(i - 1) && at.includes(i + 1) && i + 2 < steps.length;
     const jumpCount = jumps.length - at.filter(isPair).length;
     const leftOut = [...(jumpCount < JUMPS_ARE_GROWTH ? jumps : []), ...(cleanUps < CLEAN_UPS_ARE_USUAL ? drops : [])];
-    // nothing is left out when hardly a step would remain
-    return { leftOut: steps.length - leftOut.length < WEEK_MIN_STEPS ? [] : leftOut, cleanUps };
+    // at least half of the steps always remain: the limit is five times the middle distance from the usual step
+    return { leftOut, cleanUps };
 }
 
 // The events as the pages tell them: how many GB more or less than a usual day and the hour of the biggest change,

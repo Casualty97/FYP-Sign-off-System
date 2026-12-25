@@ -104,6 +104,11 @@ test('sign off time: one slow day at the end is not called a rise, and not stead
     assert.equal(out.since, '2026-12-09T16:00:00.000Z', 'that day in Singapore');
 });
 
+test('sign off time: a few ms more on a very even kiosk are no change', () => {
+    assert.equal(o.signoffOutlook(days(20, 5, (d) => (d === 19 ? 16 : 10))).state, 'steady', '6 ms');
+    assert.equal(o.signoffOutlook(days(20, 5, (d) => (d === 19 ? 46 : 10))).state, 'changed', '36 ms');
+});
+
 test('sign off time: a step up some days ago is told as a step, never as so many ms more each day', () => {
     for (const slow of [2, 5, 8]) {
         const out = o.signoffOutlook(days(20, 5, (d) => (d >= 20 - slow ? 900 : 200)));
