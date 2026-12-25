@@ -1,0 +1,138 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the last word of a CI run (.github/scripts/ci-summary.js) and for the proof that every unit test file ran
+// (tests/run-unit.js). Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { JOBS, review, unitParts, describeScans } = require('../../.github/scripts/ci-summary');
+const runUnit = require('../run-unit');
+
+const FILES = ['a.test.js', 'b.test.js', 'c.test.js'];
+const part = (index, files, more = {}) => JSON.stringify({ part: index, of: 2, found: 3, all: runUnit.digest(FILES), files, tests: files.length * 2, passed: files.length * 2, skipped: 0, ...more });
+// a pull request of a person that changed the servers and not the installer, with every job as it should be
+function goodRun(change = {}) {
+    const needs = {};
+    for (const name of Object.keys(JOBS.required)) needs[name] = { result: 'success', outputs: {} };
+    needs.changes.outputs = { backend: 'true', install: 'false' };
+    needs.unit.outputs = { part1: part(1, ['a.test.js', 'c.test.js']), part2: part(2, ['b.test.js']) };
+    needs.smoke.outputs = { Linux: 'done', Windows: 'done' };
+    needs.package.result = needs['installer-checks'].result = 'skipped';
+    for (const [name, value] of Object.entries(change)) if (value === null) delete needs[name]; else needs[name] = { ...needs[name], ...value };
+    return needs;
+}
+const PR = { event: 'pull_request', actor: 'a-person' };
+const problemsOf = (change, run = PR) => review('required', goodRun(change), run).problems;
+
+test('a run where every job that had to run passed is fine, and a skip on purpose says why', () => {
+    const { problems, rows, unit } = review('required', goodRun(), PR);
+    assert.deepEqual(problems, []);
+    assert.equal(Object.fromEntries(rows).package, 'skipped on purpose: the change does not touch the installer');
+    assert.equal(unit, 'Unit tests: 3 of 3 test files ran in 2 part(s), 6 tests, 6 passed, 0 skipped.');
+});
+
+test('every single job that fails, is cancelled, is missing or is skipped by surprise is a problem', () => {
+    const all = { backend: 'true', install: 'true' }, base = { changes: { outputs: all }, package: { result: 'success' }, 'installer-checks': { result: 'success' } };
+    assert.deepEqual(problemsOf(base), []);
+    let tried = 0;
+    for (const name of Object.keys(JOBS.required)) for (const [change, says] of [[{ result: 'failure' }, /failed/], [{ result: 'cancelled' }, /did not finish/], [{ result: 'skipped' }, /SKIPPED BY SURPRISE/], [{ result: '' }, /missing/], [null, /missing/]]) {
+        const found = problemsOf({ ...base, [name]: change && { ...base[name], ...change } });
+        assert.ok(found.some((problem) => problem.startsWith(`${name}: `) && says.test(problem)), `${name} ${JSON.stringify(change)}: ${found}`);
+        tried++;
+    }
+    assert.equal(tried, Object.keys(JOBS.required).length * 5);
+});
+
+test('on main every job has to run, whatever changed', () => {
+    const main = { event: 'push', actor: 'a-person' }, found = problemsOf({ 'pr-rules': { result: 'skipped' } }, main);
+    assert.deepEqual(found.map((problem) => problem.split(':')[0]).sort(), ['installer-checks', 'package']);
+    assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' }, package: { result: 'success' }, 'installer-checks': { result: 'success' }, changes: { outputs: {} } }, main), []);
+});
+
+test('the pull request rules may only be skipped for Dependabot', () => {
+    assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' } }, { event: 'pull_request', actor: 'dependabot[bot]' }), []);
+    assert.equal(problemsOf({ 'pr-rules': { result: 'skipped' } }).length, 1);
+});
+
+test('when nobody knows what changed, or a job has no rule, the run is not fine', () => {
+    assert.match(problemsOf({ changes: { outputs: {} } }).join(), /"backend" changed.*"install" changed/);
+    assert.match(problemsOf({ changes: { outputs: { backend: 'true' } } }).join(), /"install" changed/);
+    assert.match(problemsOf({ extra: { result: 'success' } }).join(), /extra: this script has no rule/);
+    assert.match(problemsOf({}, {}).join(), /the kind of run is not known/);
+});
+
+test('one green result for the smoke test is not enough: each system it had to run on must have reached the end', () => {
+    assert.match(problemsOf({ smoke: { outputs: { Linux: 'done' } } }).join(), /did not reach its end on Windows/);
+    assert.match(problemsOf({ smoke: { outputs: { Windows: 'done' } } }).join(), /did not reach its end on Linux/);
+    // a change of the pages only runs it on Linux
+    assert.deepEqual(problemsOf({ changes: { outputs: { backend: 'false', install: 'false' } }, smoke: { outputs: { Linux: 'done' } } }), []);
+});
+
+test('the parts of the unit tests have to be the whole', () => {
+    const of = (part1, part2, more = {}) => unitParts({ part1, part2, ...more }).problems.join();
+    assert.equal(of(part(1, ['a.test.js', 'c.test.js']), part(2, ['b.test.js'])), '');
+    assert.match(of(part(1, ['a.test.js']), part(2, ['b.test.js'])), /ran 2 unit test files and there are 3/);
+    assert.match(of(part(1, FILES), part(2, ['b.test.js'])), /more than one part/);
+    assert.match(of(part(1, ['a.test.js', 'b.test.js']), part(2, ['other.test.js'])), /ran 3 unit test files/);
+    assert.match(of(part(1, ['a.test.js', 'c.test.js']), ''), /part2 .* no readable record.*part 2 of 2/);
+    assert.match(unitParts({ part1: part(1, FILES) }).problems.join(), /part 2 of 2 of the unit tests left no record/);
+    assert.match(of(part(1, FILES), part(1, [])), /part 1 of 2.*part 2 of 2/);
+    assert.match(of(part(1, ['a.test.js', 'c.test.js']), part(2, ['b.test.js'], { all: 'x' })), /did not see the same test files/);
+    assert.match(unitParts({}).problems.join(), /no part/);
+    assert.match(unitParts(undefined).problems.join(), /no part/);
+});
+
+test('the scans have their own look, and a scan that was skipped by mistake is a problem there', () => {
+    const needs = (code, app, backend = 'true') => ({ changes: { result: 'success', outputs: { backend, install: 'false' } }, 'code-scan': { result: code }, 'app-scan': { result: app } });
+    assert.deepEqual(review('scans', needs('success', 'success'), PR).problems, []);
+    assert.deepEqual(review('scans', needs('success', 'skipped', 'false'), PR).problems, []);
+    assert.match(review('scans', needs('success', 'skipped'), PR).problems.join(), /app-scan: SKIPPED BY SURPRISE/);
+    assert.match(review('scans', needs('failure', 'success'), PR).problems.join(), /code-scan: failed/);
+    const job = (name, status, conclusion = null) => ({ name, status, conclusion }), run = { ...PR, areas: { backend: 'true' } };
+    assert.deepEqual(describeScans([job('code-scan (actions)', 'completed', 'success'), job('code-scan (javascript-typescript)', 'in_progress'), job('app-scan', 'completed', 'skipped')], run),
+        ['code-scan (actions): passed', 'code-scan (javascript-typescript): not finished yet', 'app-scan: SKIPPED BY SURPRISE: it had to run for this change']);
+    assert.deepEqual(describeScans([job('app-scan', 'completed', 'failure')], run), ['code-scan: not started yet', 'app-scan: failed']);
+});
+
+test('the program itself ends red or green, and says that the scans could not be read when GitHub does not answer', () => {
+    const run = (needs, group = 'required') => {
+        const env = { ...process.env, NEEDS: typeof needs === 'string' ? needs : JSON.stringify(needs), EVENT: 'pull_request', ACTOR: 'a-person', GITHUB_API_URL: 'http://127.0.0.1:1', GITHUB_STEP_SUMMARY: '' };
+        const r = spawnSync(process.execPath, [path.join(__dirname, '..', '..', '.github', 'scripts', 'ci-summary.js'), group], { encoding: 'utf8', env });
+        return [r.status, r.stdout];
+    };
+    const [good, words] = run(goodRun());
+    assert.equal(good, 0, words);
+    assert.match(words, /Not part of this check: code-scan \(CodeQL\) and app-scan \(ZAP\)[\s\S]*could not be read/);
+    const [bad, why] = run(goodRun({ static: { result: 'skipped' } }));
+    assert.equal(bad, 1);
+    assert.match(why, /::error::static: SKIPPED BY SURPRISE/);
+    assert.notEqual(run('not a list')[0], 0);
+    assert.notEqual(run('{}')[0], 0);
+    assert.notEqual(run(goodRun(), 'other')[0], 0);
+});
+
+test('a run of the unit tests is only whole when every file ran and every file ran a test', () => {
+    const line = (file, tests = 2) => ({ file, counts: { tests, passed: tests, skipped: 0, todo: 0 }, ms: 5 }), whole = { index: 1, total: 1 };
+    const of = (lines, p = whole, found = FILES) => runUnit.check(found, lines, p).problems.join();
+    assert.equal(of(FILES.map((file) => line(file))), '');
+    assert.match(of([line('a.test.js'), line('b.test.js')]), /c\.test\.js did not run/);
+    assert.match(of([...FILES.map((file) => line(file)), line('a.test.js')]), /ran twice/);
+    assert.match(of([line('a.test.js'), line('b.test.js'), line('c.test.js', 0)]), /c\.test\.js ran no test/);
+    assert.match(of([...FILES.map((file) => line(file)), line('d.test.js')]), /d\.test\.js ran and is no known/);
+    assert.match(of([], { index: 2, total: 2 }), /this part ran no test file/);
+    assert.match(of([], whole, []), /no test file was found/);
+    // one part cannot know whether the others ran the rest: it passes on its names for that
+    const one = runUnit.check(FILES, [line('b.test.js')], { index: 2, total: 2 });
+    assert.deepEqual([one.problems, one.result.files, one.result.found], [[], ['b.test.js'], 3]);
+    assert.equal(unitParts({ part1: JSON.stringify(runUnit.check(FILES, [line('a.test.js'), line('c.test.js')], { index: 1, total: 2 }).result), part2: JSON.stringify(one.result) }).problems.length, 0);
+});
+
+test('the search for test files finds this one, and only a real part is taken', () => {
+    const found = runUnit.findTests();
+    assert.ok(found.includes(path.basename(__filename)) && found.length > 200, `${found.length} files`);
+    assert.deepEqual(runUnit.readPart([]), { index: 1, total: 1 });
+    assert.deepEqual(runUnit.readPart(['--part', '2/3']), { index: 2, total: 3 });
+    for (const args of [['--part'], ['--part', '3/2'], ['--part', '0/2'], ['--part', '1'], ['--part', '1/'], ['--part', '1/2', 'x'], ['1/2']]) assert.throws(() => runUnit.readPart(args), /usage/, args.join(' '));
+});
+// <Jun Kai end>
