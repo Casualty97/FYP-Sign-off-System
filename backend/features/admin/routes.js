@@ -7509,8 +7509,9 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
   try {
     const again = policyChanges.saveAgain();
     if (!again || again.key !== (req.body || {}).key) return res.status(409).json({ success: false, error: 'This list has changed in the meantime. Load the page again.' });
+    const { schedules: before } = readSchedulesConfig();
     writeSchedulesConfig({ schedules: again.schedules });
-    kioskOpenState.reset();
+    kioskOpenState.noteChange({ readPolicies: () => before }, () => `${req.session.user.username} put the policies back`);
     console.log(`✅ The policy file was saved again with ${again.schedules.length} policies by ${req.session.user.username}`);
     res.json({ success: true, saved_count: again.schedules.length });
   } catch (err) {
@@ -7964,12 +7965,17 @@ router.post('/parameters/vip-leaf/select', auth.requireAdmin, (req, res) => {
     }
 });
 
+// <Jun Kai/> Start, Close and Stop and hibernate are for manual mode
+const MANUAL_FIRST = 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open';
+
 // POST /api/admin/server/start
 // Manually start the kiosk service
 router.post('/server/start', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     console.log('▶️  Manual server start requested');
     // <Jun Kai start> a start by hand goes into the History list too, with who pressed it
     const username = (req.session.user && req.session.user.username) || 'unknown';
+    // the page has no Start button in automatic mode, so this comes from a page that still shows the other mode
+    if (serverControl.readModeConfig().mode === 'auto') return res.status(409).json({ success: false, error: MANUAL_FIRST });
     // a kiosk closed with Close kiosk opens again: the kiosk pages take their closed screen away by themselves
     const opened = Boolean(serverControl.readModeConfig().kioskClosed);
     try {
@@ -8047,9 +8053,7 @@ router.post('/server/restart', auth.requireAdmin, (req, res) => { // <Jun Kai/> 
 // admin page keeps working; the hibernate below is the button that puts the whole server PC to sleep.
 router.post('/server/close', auth.requireAdmin, (req, res) => {
     const username = (req.session.user && req.session.user.username) || 'unknown';
-    if (serverControl.readModeConfig().mode === 'auto') {
-        return res.status(409).json({ success: false, error: 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open' });
-    }
+    if (serverControl.readModeConfig().mode === 'auto') return res.status(409).json({ success: false, error: MANUAL_FIRST });
     if (serverControl.readModeConfig().kioskClosed) return res.json({ success: true, message: 'The kiosk is already closed' });
     try {
         serverControl.setKioskClosed(username);
@@ -8067,6 +8071,10 @@ router.post('/server/close', auth.requireAdmin, (req, res) => {
 // Manually stop the kiosk service
 router.post('/server/stop', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     const username = (req.session.user && req.session.user.username) || 'unknown';
+    // <Jun Kai start>
+    const { mode } = serverControl.readModeConfig();
+    if (mode !== 'manual') return res.status(409).json({ success: false, error: mode === 'auto' ? MANUAL_FIRST : 'The mode is not known. Choose it again on Operating Hours first.' });
+    // <Jun Kai end>
     console.log('⏹️  Manual stop requested by', username);
     res.json({ success: true, message: 'Computer entering hibernate mode. Please wait...' });
     // let the response reach the page first
@@ -8112,13 +8120,21 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
     };
     
     // <Jun Kai start>
-    // the same mode saved again (after its file was damaged) is no switch: Close kiosk stays, and so does the History
+    // Close kiosk stays until Start kiosk is pressed: automatic mode only sets it aside (openState.js)
     const before = readModeConfig();
-    if (before.mode === mode && before.kioskClosed) config.kioskClosed = before.kioskClosed;
+    const closed = before.kioskClosed;
+    if (closed) config.kioskClosed = closed;
     writeModeConfig(config);
+    // the same mode saved again (after its file was damaged) is no switch, so the History gets no line
     if (before.mode === mode) return res.json({ success: true, mode, again: true, message: `${mode.toUpperCase()} mode was saved again` });
     console.log(`✅ Server mode changed to ${mode.toUpperCase()} by ${config.updated_by}`);
     serverControl.recordEvent('mode', mode === 'auto' ? `Automatic mode was switched on by ${config.updated_by}: the policies decide when the kiosk runs` : `Manual mode was switched on by ${config.updated_by}: the policies are paused`);
+    kioskOpenState.noteChange({ readMode: () => before.mode, readClosed: () => closed }, (is) => {
+      const switched = `${config.updated_by} switched ${mode === 'auto' ? 'automatic' : 'manual'} mode on`;
+      if (mode === 'manual') return is.open ? switched : `${switched}, and ${closed.by || 'somebody'} had closed the kiosk with Close kiosk before`;
+      if (is.open) return `${switched}. ${closed.by || 'Somebody'} had closed it with Close kiosk`;
+      return `${switched} (${is.closedBy ? `"${is.closedBy}" keeps it closed now` : 'no Active policy covers this moment'})`;
+    });
     // <Jun Kai end>
     
     res.json({

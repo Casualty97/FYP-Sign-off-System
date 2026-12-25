@@ -265,6 +265,7 @@ test('a request that is refused, finds no record or changes nothing leaves no ro
         assert.deepEqual([status, answer.success, rows()], [200, false, []], route);
     }
     await send('POST /api/admin/server/mode', { mode: 'manual' });
+    require('../../backend/features/serverControl/control').setKioskClosed(null); // closed by a test above, and only Start kiosk ends that
     await send('POST /api/admin/server/close');
     assert.equal(rows().length, 2);
     await pause();

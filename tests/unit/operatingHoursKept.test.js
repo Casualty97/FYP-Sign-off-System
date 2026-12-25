@@ -621,7 +621,7 @@ test('a file that was only held while the server started is saved later without 
     assert.deepEqual([names().length, data(MODE).mode], [2, 'manual']);
 });
 
-test('the same mode saved again keeps Close kiosk and writes no History line; a switch of the mode takes the mark away', async () => {
+test('the same mode saved again keeps Close kiosk and writes no History line; a switch of the mode keeps it too, until Start kiosk', async () => {
     scene();
     mode('manual', { kioskClosed: { by: 'boss' } });
     control.readModeConfig();
@@ -629,7 +629,10 @@ test('the same mode saved again keeps Close kiosk and writes no History line; a 
     assert.equal((await send('POST', '/server/mode', { mode: 'manual' })).status, 200);
     assert.deepEqual([data(MODE).kioskClosed, events()], [{ by: 'boss' }, ['mode']]);
     for (const next of ['auto', 'manual']) assert.equal((await send('POST', '/server/mode', { mode: next })).status, 200);
-    assert.deepEqual([data(MODE).kioskClosed, events()], [undefined, ['mode', 'mode', 'mode']]);
+    // whether the switch opened or closed the kiosk page depends on the time of day here: operatingHoursTruth.test.js has those lines
+    assert.deepEqual([data(MODE).kioskClosed, events().filter((type) => type === 'mode')], [{ by: 'boss' }, ['mode', 'mode', 'mode']]);
+    assert.equal((await send('POST', '/server/start')).body.opened, true);
+    assert.equal(data(MODE).kioskClosed, undefined);
 });
 
 test('the History keeps its lines, and off hours are written down once, whatever happens to its file', async (t) => {

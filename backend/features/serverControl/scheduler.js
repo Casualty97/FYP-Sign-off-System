@@ -64,7 +64,8 @@ function tick(now = new Date()) {
 
     if (switchedOn) control.recordEvent('on', `on hours started: "${decision.winner.policy.schedule_name}" is in force`, state.dryRun);
 
-    if (decision.switchedOff) {
+    // the last enabled policy was switched off: nothing decides the hours any more, so the kiosk is open
+    if (decision.switchedOff && list.some(policies.isEnabled)) {
         // lastHibernateKey (name kept for saved files) marks this switch-off as recorded
         control.setLastHibernateKey(decision.key);
         control.recordEvent('off', `off hours started: ${policies.offReason(decision.due)} (the kiosk page shows the closed screen; the kiosk server keeps running)`, state.dryRun);

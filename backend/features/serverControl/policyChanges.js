@@ -120,7 +120,7 @@ function undo(id, who, { file = FILE, at = Date.now() } = {}) {
     } catch (error) {
         return { status: error.status || 500, error: error.forStaff || 'The policies could not be saved.' };
     }
-    openState.reset();
+    openState.noteChange({ readPolicies: () => change.after }, () => `${who} put back the policies from before a change: ${summary(change.after, change.before)}`);
     try {
         return { status: 200, change: record({ who, before: change.after, after: change.before, at, undoOf: change.id, file }) };
     } catch (error) {
@@ -176,8 +176,11 @@ function middleware(req, res, next) {
     const before = copy(schedules);
     res.on('finish', () => {
         if (res.statusCode < 200 || res.statusCode >= 300) return;
+        const who = (req.session && req.session.user && req.session.user.username) || 'unknown';
+        const after = control.readSchedulesConfig().schedules;
+        openState.noteChange({ readPolicies: () => before }, () => `${who} ${summary(before, after)}`);
         try {
-            const entry = record({ who: req.session && req.session.user && req.session.user.username, before, after: control.readSchedulesConfig().schedules });
+            const entry = record({ who, before, after });
             if (entry) console.log(`🕒 Operating Hours: ${entry.who} ${entry.summary}`);
         } catch (error) {
             console.error('⚠️ Could not record the Operating Hours change:', error.message);
