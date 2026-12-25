@@ -3040,6 +3040,11 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
             if (feedbackData.length === 0) {
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
+            // the last window named a number. When it is another one by now, the person has not agreed to it
+            const { expected } = req.body;
+            if (expected !== undefined && Number(expected) !== feedbackData.length) {
+                return res.status(409).json({ success: false, count: feedbackData.length, error: `Nothing was deleted. The number has changed to ${feedbackData.length} since it was counted. Close this window and press Preview how many again.` });
+            }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
             const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>

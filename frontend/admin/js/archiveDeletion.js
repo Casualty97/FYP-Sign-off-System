@@ -80,6 +80,14 @@ async function previewBulkDelete() {
         showNotification('Please select a date first', 'error'); // <Jun Kai/> a kit message instead of a browser box
         return;
     }
+
+    // <Jun Kai start>
+    // The last window takes its number from here, so the count of another day must not stay: not while this one is
+    // counted, not when the count fails, and not when an older answer comes last
+    const day = dateInput.value;
+    if (previewDiv) previewDiv.hidden = true;
+    if (bulkDeleteBtn) bulkDeleteBtn.disabled = true;
+    // <Jun Kai end>
     
     try {
         const response = await fetch('/api/admin/archive/preview-deletion', {
@@ -90,12 +98,13 @@ async function previewBulkDelete() {
             },
             body: JSON.stringify({
                 dateRange: {
-                    before: dateInput.value
+                    before: day // <Jun Kai/>
                 }
             })
         });
         
         const data = await response.json();
+        if (dateInput.value !== day) return; // <Jun Kai/> another day was picked since
         
         if (data.success) {
             if (previewNumber) previewNumber.textContent = data.count;
@@ -176,7 +185,8 @@ async function bulkDeleteByDate() {
     }
     
     // Show confirmation modal
-    const modal = showDeletionConfirmationModal(count, 'date', dateInput.value);
+    const day = dateInput.value; // <Jun Kai/> the day the window names is the day that is sent
+    const modal = showDeletionConfirmationModal(count, 'date', day);
     
     // <Jun Kai/> a refusal (a wrong password) is thrown, so the window shows it and stays open for another try
     modal.onconfirm = async (password) => {
@@ -187,7 +197,8 @@ async function bulkDeleteByDate() {
                 'x-username': sessionStorage.getItem('loggedUser')
             },
             body: JSON.stringify({
-                beforeDate: dateInput.value,
+                beforeDate: day, // <Jun Kai/>
+                expected: count, // <Jun Kai/> the server deletes nothing when it is another number by now
                 password: password
             })
         });
