@@ -125,6 +125,7 @@ test('a run of the unit tests is only whole when every file ran and every file r
     assert.match(of([line('a.test.js'), line('b.test.js')]), /c\.test\.js did not run/);
     assert.match(of([...FILES.map((file) => line(file)), line('a.test.js')]), /ran twice/);
     assert.match(of([line('a.test.js'), line('b.test.js'), line('c.test.js', 0)]), /c\.test\.js ran no test/);
+    assert.match(of([line('a.test.js'), line('b.test.js'), { empty: 'c.test.js' }], { index: 1, total: 2 }), /^c\.test\.js ran no test$/);
     // skipped tests are no tests that ran
     const skips = (skipped, todo) => ({ file: 'c.test.js', counts: { tests: 2, passed: 0, skipped, todo } });
     assert.match(of([line('a.test.js'), line('b.test.js'), skips(2, 0)]), /c\.test\.js ran no test/);
