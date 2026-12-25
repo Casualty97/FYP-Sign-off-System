@@ -111,6 +111,9 @@ test('a page that stops is found after ten minutes, and one that loads again end
     await w.go(MIN);
     assert.equal(w.state(), 'silent');
     assert.equal(w.watch.state().lastAt, iso(w.last), 'the time of the last load, not of the look');
+    // between two looks the time goes on
+    w.pass(MIN / 2);
+    assert.equal(w.watch.state().lastAt, iso(w.last));
     await w.go(MIN, true);
     assert.equal(w.state(), 'running');
 });
@@ -252,7 +255,10 @@ test('anything worse keeps the sentence, and the wall stands behind it', () => {
         assert.match(down.text, /the kiosk server (does not answer|is not answering)\.$/);
         assert.doesNotMatch(down.sub, /has not loaded its leaves/);
     }
-    assert.doesNotMatch(mv.verdict(page({ state: 'silent' }), { now: NOW, failed: true }).text, /wall/);
+    const fixing = say({ state: 'silent' }, { kioskDown: { id: 2 } }, { kiosk: { id: 2, fixing: true, sub: 'The fix runs.' } });
+    assert.deepEqual([fixing.s, fixing.sub], ['fixing', 'The fix runs.']);
+    const lost = mv.verdict(page({ state: 'silent' }), { now: NOW, failed: true });
+    assert.doesNotMatch(lost.text + lost.sub, /wall/, 'an answer that did not come says nothing about the wall');
 });
 
 test('after a kiosk server that is back, the wall is named only with a load from after the fault', () => {
