@@ -15,17 +15,21 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-start-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-// Loads backend/core/db.js in its own process with a stand-in for mysql2: the connection fails `failures` times with
-// `code`, then works. Waits are cut to 1 ms; `clockStep` is how far the clock moves at every look, so the 5 minutes pass.
-function startDb({ failures, code, clockStep = 0 }) {
+// Loads backend/core/db.js in its own process with a stand-in for mysql2. answers: what each try to connect gets, as
+// [code, how often]; after the last one the connection works. Waits are cut to 1 ms. jump: how many ms both clocks move at
+// every look (a PC that sleeps, a clock that is set). hold: a timer of its own keeps the process going, as an open port does
+function startDb({ answers, jump = 0, hold = true }) {
     const script = `
         const Module = require('module');
+        const answers = ${JSON.stringify(answers)}.flatMap(([code, times]) => Array(times).fill(code));
         let tries = 0;
+        const holding = ${hold} && setInterval(() => {}, 1000);
         const pool = {
             on() {},
             getConnection(callback) {
-                tries++;
-                if (tries <= ${failures}) { const error = new Error('stand-in ${code}'); error.code = '${code}'; return callback(error); }
+                const code = answers[tries++];
+                if (code) return callback(Object.assign(new Error('stand-in ' + code), { code }));
+                clearInterval(holding);
                 callback(null, { release() {} });
             },
             promise() { return {}; }
@@ -34,36 +38,65 @@ function startDb({ failures, code, clockStep = 0 }) {
         Module._load = function (request, ...rest) { return request === 'mysql2' ? { createPool: () => pool } : load.call(this, request, ...rest); };
         const realTimeout = setTimeout;
         global.setTimeout = (fn, ms, ...args) => realTimeout(fn, ms >= 1000 ? 1 : ms, ...args);
-        let clock = 1000000;
-        Date.now = () => (clock += ${clockStep});
-        process.on('exit', (exitCode) => console.log('TRIES ' + tries + ' EXIT ' + exitCode));
-        require(${JSON.stringify(path.join(ROOT, 'backend', 'core', 'db.js'))});
+        let moved = 0;
+        const [date, steady] = [Date.now(), performance.now()];
+        Date.now = () => date + (moved += ${jump});
+        performance.now = () => steady + (moved += Math.max(0, ${jump}));
+        const db = require(${JSON.stringify(path.join(ROOT, 'backend', 'core', 'db.js'))});
+        console.log('AT FIRST ' + db.reached());
+        process.on('exit', (exitCode) => console.log('TRIES ' + tries + ' EXIT ' + exitCode + ' REACHED ' + db.reached()));
     `;
     const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 30000 });
-    const match = /TRIES (\d+) EXIT (\d+)/.exec(result.stdout || '');
-    return { tries: match ? Number(match[1]) : null, exitCode: match ? Number(match[2]) : null, text: `${result.stdout}${result.stderr}` };
+    const match = /TRIES (\d+) EXIT (\d+) REACHED (\w+)/.exec(result.stdout || '');
+    const text = `${result.stdout}${result.stderr}`;
+    return { tries: match && Number(match[1]), exitCode: match && Number(match[2]), reached: match && match[3], text, lines: (words) => text.split('\n').filter((line) => line.includes(words)).length };
 }
+const AWAY = 'ECONNREFUSED', LOGIN = 'ER_ACCESS_DENIED_ERROR';
 
-test('a MySQL that is not answering yet is waited for: 40 failed tries still end connected', () => {
-    const run = startDb({ failures: 40, code: 'ECONNREFUSED' });
-    assert.deepEqual([run.tries, run.exitCode], [41, 0], run.text.slice(-400));
-    assert.match(run.text, /Connected to MySQL database/);
-    assert.match(run.text, /MySQL is not answering yet: trying for 5 minutes/);
-    const lines = run.text.split('\n').filter((line) => line.includes('Error connecting')).length;
-    assert.ok(lines < 12, `the log gets a line a minute while it waits, not one per try (${lines} lines for 40 tries)`);
+test('a MySQL that does not answer is waited for however long it takes, with a quiet log', () => {
+    const run = startDb({ answers: [[AWAY, 480]] }); // 40 minutes of tries, 5 seconds apart
+    assert.deepEqual([run.tries, run.exitCode, run.reached], [481, 0, 'true'], run.text.slice(-400));
+    assert.match(run.text, /AT FIRST false/, 'the database only counts as reached once it took a connection');
+    assert.equal(run.lines('Error connecting'), 3, 'only the first tries are errors');
+    assert.equal(run.lines('Still waiting for MySQL (stand-in ECONNREFUSED). Please check'), 40, 'then one line about every minute');
+    assert.equal(run.lines('Connected to MySQL database'), 1);
+    assert.match(run.text, /Connected to MySQL database: \S+ \(it answered less than a minute after this server started\)/);
 });
 
-test('a MySQL that never answers ends the server once the 5 minutes are over', () => {
-    // every look at the clock moves it 20 seconds, so the 5 minutes pass after about 15 tries
-    const run = startDb({ failures: 1000, code: 'ETIMEDOUT', clockStep: 20000 });
-    assert.equal(run.exitCode, 1, run.text.slice(-400));
-    assert.ok(run.tries > 6 && run.tries < 40, `it gave up after the 5 minutes, not after 6 tries (${run.tries} tries)`);
+test('a PC that slept or a clock that was set at any look changes nothing: the wait is never counted in time', () => {
+    for (const jump of [11 * 60000, -11 * 60000]) {
+        const run = startDb({ answers: [[AWAY, 20], ['ETIMEDOUT', 20]], jump });
+        assert.deepEqual([run.tries, run.exitCode], [41, 0], run.text.slice(-400));
+    }
+    assert.match(startDb({ answers: [[AWAY, 1]], jump: 11 * 60000 }).text, /it answered \d+ min after this server started/);
 });
 
-test('a MySQL that answers with an error still ends the server after 6 tries', () => {
-    const run = startDb({ failures: 1000, code: 'ER_ACCESS_DENIED_ERROR' });
-    assert.deepEqual([run.tries, run.exitCode], [6, 1], run.text.slice(-400));
-    assert.match(run.text, /attempt 6\/6/);
+test('every fault that goes away by itself is waited for: taken connections, a stop, a network that is not up yet', () => {
+    for (const code of ['ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_SERVER_SHUTDOWN', 'PROTOCOL_CONNECTION_LOST', 'ENETDOWN', 'ECONNABORTED']) {
+        const run = startDb({ answers: [[code, 30]] });
+        assert.deepEqual([run.tries, run.exitCode], [31, 0], code + run.text.slice(-400));
+    }
+});
+
+test('a fault that somebody has to repair ends the server after 6 tries in a row, with what to check', () => {
+    for (const code of [LOGIN, 'ER_BAD_DB_ERROR', 'ER_HOST_NOT_PRIVILEGED']) {
+        const run = startDb({ answers: [[code, 1000]] });
+        assert.deepEqual([run.tries, run.exitCode, run.reached], [6, 1, 'false'], run.text.slice(-400));
+        assert.match(run.text, /attempt 6\/6/);
+        assert.match(run.text, /Please check:\n {3}1\. MySQL Server is running/);
+    }
+});
+
+test('the 6 tries begin when MySQL answers, and begin again when it went away in between', () => {
+    let run = startDb({ answers: [[AWAY, 40], [LOGIN, 1000]] });
+    assert.deepEqual([run.tries, run.exitCode], [46, 1], 'a wrong login after a long wait still gets its 6 tries, and then ends the server');
+    run = startDb({ answers: [[LOGIN, 5], [AWAY, 1], [LOGIN, 5], ['ER_CON_COUNT_ERROR', 1], [LOGIN, 5]] });
+    assert.deepEqual([run.tries, run.exitCode], [18, 0], 'tries from before MySQL went away do not count');
+});
+
+test('a script that only loads db.js can end while MySQL does not answer', () => {
+    const run = startDb({ answers: [[AWAY, 1000]], hold: false });
+    assert.deepEqual([run.tries, run.exitCode, run.reached], [1, 0, 'false'], run.text.slice(-400));
 });
 
 test('a side pool keeps the shared settings and takes the options of its own pool on top', () => {
@@ -237,10 +270,13 @@ test('startAll.js: Ctrl+C and a closed window leave their own stop note, and bot
 });
 
 test('startAll.js: a kiosk server that ends by itself leaves the admin server running, and nothing is noted yet', () => {
-    const run = runStartAll((servers) => servers[1].emit('exit', 1, null));
+    const run = runStartAll((servers) => { servers[1].emit('message', 'answers'); servers[1].emit('exit', 1, null); });
     assert.deepEqual(run.result.killed, [false, false], run.text.slice(-400));
     assert.equal(run.note, null, 'the programs did not stop, so there is no stop note');
     assert.match(run.text, /Process ended: backend[\\/]kioskServer\.js \(code 1\)\. The admin server keeps running\./);
+    // one that ends before it says that it answers is started again, whatever the admin server said
+    const never = runStartAll((servers) => { servers[0].emit('message', 'answers'); servers[1].emit('exit', 1, null); global.runTimers(); });
+    assert.deepEqual([never.result.scripts, never.result.killed], [['server.js', 'kioskServer.js', 'kioskServer.js'], [false, false, false]], never.text.slice(-400));
     // a Ctrl+C later still stops the admin server and leaves its own reason
     const later = runStartAll((servers) => { servers[1].emit('exit', 1, null); process.emit('SIGINT'); });
     assert.deepEqual([later.result.killed[0], later.note.reason], [true, 'ctrl-c'], later.text.slice(-400));
