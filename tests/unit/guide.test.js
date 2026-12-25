@@ -953,7 +953,7 @@ test('the health check gives the status and the time that a reading is made of, 
     // and gets the same status and time
     assert.deepEqual([sampled.length, /^SELECT email_encrypted FROM users /.test(sampled[0])], [1, true]);
     const bare = await one(14, answers, { keySample: false });
-    assert.deepEqual([bare.check, bare.rest.detail.hint, sampled.length, asked.length], [fast.check, undefined, 1, 2]);
+    assert.deepEqual([bare.check, bare.rest.detail.warnings, sampled.length, asked.length], [fast.check, undefined, 1, 2]);
     const slow = await one(1240, answers);
     assert.deepEqual([slow.check, slow.reading.ms, slow.reading.failed], [{ status: 'warn', latencyMs: 1240 }, 1240, false]);
     const refused = await one(3, (done) => done(denied()));

@@ -93,9 +93,20 @@ test('the System Health database card shows the development key line, and its st
         const checks = require('../../backend/features/health/checks');
         const card = await checks.checkDatabase();
         assert.equal(card.status, 'ok', 'the incident engine still reads it as "the database answers"');
-        assert.match(card.detail.hint, /ENCRYPTION_KEY is not set/);
+        assert.match(card.detail.warnings[0], /^ENCRYPTION_KEY is not set/);
+        assert.equal(card.detail.hint, undefined, 'the page shows it as a warning, not as a line of the small text');
+        assert.equal('warnings' in (await checks.checkDatabase({ keySample: false })).detail, false, 'a caller that only wants the time gets no warnings');
         assert.ok(!card.summary.includes('ENCRYPTION_KEY'), 'the line stays out of the summary');
-        assert.ok(!/DB_PASSWORD/.test(card.detail.hint), 'the database password is a terminal line only');
+        // a look at the key that fails is no fault of the database, and there is nothing to warn of
+        const realLines = keyCheck.cardLines;
+        keyCheck.cardLines = async () => { throw new Error('the look at the key failed'); };
+        try {
+            const other = await checks.checkDatabase();
+            assert.deepEqual([other.status, other.detail.warnings], ['ok', undefined]);
+        } finally {
+            keyCheck.cardLines = realLines;
+        }
+        assert.ok(!/DB_PASSWORD/.test(card.detail.warnings.join(' ')), 'the database password is a terminal line only');
     } finally {
         if (hadKey !== undefined) process.env.ENCRYPTION_KEY = hadKey;
         delete require.cache[dbPath].exports.get;

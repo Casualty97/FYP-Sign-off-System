@@ -95,11 +95,11 @@ test('the card of a closed kiosk says that the checks passed only when each of t
 });
 
 // the status line of System Health for these check states; keys: the cards this admin shows
-function health(states, { keys = Object.keys(states), files = [], readAt = NOW, now = NOW } = {}) {
+function health(states, { keys = Object.keys(states), files = [], readAt = NOW, now = NOW, warnings = {} } = {}) {
     const page = vm.createContext({ Date: class extends Date { static now() { return now; } }, healthError: null, document: { getElementById: () => null }, healthCardKeys: () => keys,
-        healthLast: { checkedAt: iso(readAt), readAt, settingsFiles: files, checks: Object.entries(states).map(([key, state]) => ({ key, status: state })) },
+        healthLast: { checkedAt: iso(readAt), readAt, settingsFiles: files, checks: Object.entries(states).map(([key, state]) => ({ key, label: `The ${key}`, status: state, detail: { warnings: warnings[key] } })) },
         setHealthStatus: (...args) => { page.said = args; } });
-    vm.runInContext(`${/function renderHealthSummary[\s\S]*?\n\}/.exec(read('health.js'))[0]}\nrenderHealthSummary();`, page);
+    vm.runInContext(`${/const healthWarnings = .*/.exec(read('health.js'))[0]}\n${/function renderHealthSummary[\s\S]*?\n\}/.exec(read('health.js'))[0]}\nrenderHealthSummary();`, page);
     return page.said.slice(0, 3);
 }
 
@@ -119,6 +119,22 @@ test('System Health says "All checks healthy" only when every shown check that i
     assert.deepEqual(health({ disk: 'down', tablets: 'unknown', server: 'ok' }), ['down', '1 check is down', '1 healthy, 1 down, 1 unknown. The ones to look at are listed first.']);
     assert.deepEqual(health({ disk: 'warn', ollama: 'off' }).slice(0, 2), ['warn', '1 check needs attention']);
     assert.equal(health({ tablets: 'unknown' }, { files: [{ text: 'A file is damaged.' }] })[1], '1 settings file needs a look');
+});
+
+test('the warnings of a healthy check stand on their own and the top of System Health names them', () => {
+    const two = { warnings: { database: ['The first <warning>.', 'The second.'] } };
+    assert.deepEqual(health({ database: 'ok', disk: 'ok' }, two), ['ok', 'All checks healthy', 'All 2 checks on this page are healthy. 2 warnings on the The database card.']);
+    assert.equal(health({ database: 'ok', disk: 'ok' }, { ...two, keys: ['disk'] })[2], 'All 1 checks on this page are healthy. 2 warnings on the The database card, which is hidden under Customise.');
+    assert.equal(health({ database: 'ok' }, { warnings: { database: ['One.'] } })[2], 'All 1 checks on this page are healthy. 1 warning on the The database card.');
+    assert.equal(health({ database: 'ok' }, { warnings: { database: [] } })[2], 'All 1 checks on this page are healthy.');
+    // the card: one note for each warning, above the small text and not in it
+    const source = read('health.js'), page = vm.createContext({ HEALTH_STATUS_TONE: {}, HEALTH_ICON_NAME: {}, HEALTH_STATUS_LABEL: {}, uiIcon: () => '', uiPill: () => '', healthNote: () => '', healthHistoryStrip: () => '',
+        escapeHtmlSafe: (text) => String(text).replace(/</g, '&lt;'), check: { key: 'database', label: 'MySQL database', status: 'ok', summary: 'Answered in 3 ms', detail: { database: 'x', host: 'y', warnings: two.warnings.database } } });
+    vm.runInContext(`${/const healthWarnings = .*/.exec(source)[0]}\n${/function healthDetailLines[\s\S]*?\n\}/.exec(source)[0]}\n${/function renderHealthCard[\s\S]*?\n\}/.exec(source)[0]}\nhtml = renderHealthCard(check);`, page);
+    const notes = page.html.match(/<p class="ui-note ui-note-warn health-card-warn">.*?<\/p>/g);
+    assert.deepEqual([...notes], ['<p class="ui-note ui-note-warn health-card-warn">The first &lt;warning>.</p>', '<p class="ui-note ui-note-warn health-card-warn">The second.</p>']);
+    assert.ok(page.html.indexOf('health-card-warn') < page.html.indexOf('health-card-detail'));
+    assert.ok(!page.html.slice(page.html.indexOf('health-card-detail')).includes('The second.'));
 });
 
 test('results of System Health older than three rounds are told as old, also when the clock was set back', () => {

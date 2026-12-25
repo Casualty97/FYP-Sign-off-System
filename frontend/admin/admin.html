@@ -226,10 +226,14 @@
                 <!-- <Jun Kai start> the sidebar of the redesign (navigation N1): the same pages regrouped by task, groups that fold,
                      plainer names and a page search (Ctrl K). data-was is the earlier name, so the search still finds it;
                      data-admin-only marks a page only a System Admin sees. Folding, search and roles: js/sidebar.js -->
+                <!-- in a narrow window the menu stands over the page, folded behind this button that names the open page -->
+                <div class="nav-top">
+                <button type="button" class="nav-menu-btn" id="nav-menu-btn" aria-expanded="false" aria-controls="admin-sidebar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><b>Menu</b><span id="nav-menu-page"></span><em class="nav-group-badge nav-menu-badge" id="nav-menu-badge" hidden></em><svg class="nav-menu-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
                 <div class="nav-search" id="nav-search-box">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                     <input type="search" id="nav-search" placeholder="Search pages" autocomplete="off" spellcheck="false" aria-label="Search pages" aria-controls="admin-sidebar">
                     <kbd>Ctrl K</kbd>
+                </div>
                 </div>
                 <div class="nav-search-empty" id="nav-search-empty" role="status" hidden>No page matches</div>
                 <div class="sidebar-section" id="main-section">
@@ -554,6 +558,8 @@
                                 </tbody>
                             </table>
                         </div>
+                        <!-- <Jun Kai/> the list is folded to the newest five (analysis.js) -->
+                        <div class="ui-card-body va-history-foot" id="flagged-foot" hidden><span class="ui-fact-hint" id="flagged-more-text"></span><button type="button" class="ui-btn ui-btn-secondary" id="flagged-more" aria-expanded="false" onclick="flaggedMoreClick()">Show all</button></div>
                     </section>
 
                     <section class="ui-card fr-card feedback-analyse" aria-labelledby="feedback-analysis-header">
@@ -2481,6 +2487,7 @@
                             <h2>Archived Feedback</h2>
                             <p>Feedback older than the auto-archive period (Kiosk Settings). After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
                         </div>
+                        <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
                     </div>
 
                     <div class="ui-card fb-card">
@@ -2526,7 +2533,6 @@
                             <span class="ui-spacer"></span>
                             <button type="button" class="ui-btn ui-btn-secondary" onclick="decryptAllArchiveEmails()" id="decrypt-archive-emails-btn" style="display: none;">Show emails</button>
                             <button type="button" class="ui-btn ui-btn-secondary" onclick="reEncryptAllArchiveEmails()" id="re-encrypt-archive-btn" style="display: none;">Hide emails</button>
-                            <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
                             <button type="button" class="ui-btn ui-btn-icon" onclick="refreshArchiveData()" title="Load the list again" aria-label="Load the list again" data-fb-icon="refresh"></button>
                         </div>
 

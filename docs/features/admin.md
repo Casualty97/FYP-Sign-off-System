@@ -113,3 +113,11 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31. Update 
 - Unchanged on purpose: a browser signed in with "Keep me signed in" is not signed out this way (12 Nov 2026, PR #21).
 - The page's own requests (the Incidents count every minute) keep the 30-minute server session alive, so this page timer
   is what signs an idle admin out; a closed browser still loses its session after 30 minutes on the server.
+
+## The menu in a narrow window (25 Dec 2026)
+
+Up to 1024 pixels wide the menu stands above the page instead of beside it. That is also the case in a wide window at a high zoom: a window of 1440 pixels has room for 960 at 150 %. There the menu is folded into one row: a button "Menu" that names the open page, and the page search. The button opens the list under it, in as many columns as fit. A page picked with the mouse or from the search folds the list again, and Escape does too. The keyboard then stands on the button. A page that is opened from somewhere else, for example with a button on another page, folds the list as well and leaves the keyboard where it is. A search shows its matches without opening the list, and the button then folds them. The button also shows how many incidents need a look, like the headings of the menu, so a folded menu does not hide it. A page without a link in the menu (Live Pulse) goes by its own heading there.
+
+When the window gets narrow, or somebody zooms in, while the keyboard is on a link of the menu, the list opens around that link. Without that the link would go away and take the keyboard with it.
+
+The code is `navSetMenu`, `navNameMenu`, `navCloseMenu` and `navMirrorBadges` in frontend/admin/js/sidebar.js, and the rule for 1024 pixels after `.nav-menu-btn` in admin.css. In a wide window the button is hidden and nothing changes. Tests: tests/unit/narrowMenu.test.js.

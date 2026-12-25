@@ -63,7 +63,7 @@ const defaultPassword = require('../../backend/core/defaultPassword');
 const settle = async () => { await Promise.all(compares); await new Promise(setImmediate); };
 async function until(done) { while (!done()) await new Promise(setImmediate); }
 const card = (more = {}) => ({ key: 'database', status: 'ok', summary: 'MySQL answered in 2 ms', detail: { database: 'made_up', ...more } });
-const hint = async () => (await defaultPassword.withLine([{ key: 'kiosk', status: 'ok' }, card()]))[1].detail.hint;
+const hint = async () => (await defaultPassword.withLine([{ key: 'kiosk', status: 'ok' }, card()]))[1].detail.warnings?.join(' ');
 const LINE = /^The account root_made_up still has its default password, which everyone can read in the public code\./;
 
 test.beforeEach(() => {
@@ -104,8 +104,8 @@ test('while the default password opens the account, the database card says so an
     const text = await hint();
     assert.match(text, LINE);
     assert.match(text, /To change it, sign in as root_made_up, open the Users page, press Edit my account and set a new password\.$/);
-    const checks = await defaultPassword.withLine([{ key: 'kiosk', status: 'ok' }, card({ hint: 'ENCRYPTION_KEY is not set.' })]);
-    assert.match(checks[1].detail.hint, /^ENCRYPTION_KEY is not set\. The account root_made_up /, 'a hint that is there stays');
+    const checks = await defaultPassword.withLine([{ key: 'kiosk', status: 'ok' }, card({ warnings: ['ENCRYPTION_KEY is not set.'] })]);
+    assert.match(checks[1].detail.warnings.join(' '), /^ENCRYPTION_KEY is not set\. The account root_made_up /, 'a warning that is there stays');
     assert.deepEqual({ ...checks[1], detail: { database: checks[1].detail.database } }, card(), 'the status, the summary and the rest stay the same');
     assert.deepEqual(checks[0], { key: 'kiosk', status: 'ok' });
 });
@@ -304,7 +304,7 @@ test('System Health shows the line to a System Admin only, because it says that 
         await ask('system_admin');
         await settle();
         const shown = await ask('system_admin');
-        assert.match(shown.detail.hint, LINE);
+        assert.match(shown.detail.warnings.join(' '), LINE);
         assert.equal(shown.status, 'ok', 'the card keeps its own status');
         statements = [];
         for (const role of ['IT_admin', 'IT_staff', '']) assert.deepEqual(await ask(role), card(), `role "${role}"`);

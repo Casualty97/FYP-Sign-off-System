@@ -47,6 +47,8 @@ Incidents (11 Nov 2026, moved 13 Nov 2026): the incidents the anomaly detection 
 
 - Monitor system and application health (LLM/AI training and anomaly detection) (Admin Screen point 3): the health monitoring is this page; the anomaly detection half is built (the Incidents panel, November 2026, see docs/features/aiops.md); the LLM advisor comes in the next PR. The supervisor had nothing specific in mind for "LLM training", so the team defined it as statistical anomaly detection plus a local LLM advisor, both switchable off.
 
+Warnings on a healthy card (25 Dec 2026): the MySQL database card stays Healthy while the database answers, because the anomaly detection and the reliability numbers read its state that way. What still needs somebody (no email key, stored emails that do not open with the key, a sign in that everyone can read in the code) stands on the card as yellow notes, one for each warning (`detail.warnings` in the answer of the server). The line at the top of the page says how many warnings there are and on which card, also when that card is hidden under Customise. A System Admin sees the note about the sign in, the other roles do not.
+
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
 - None open.

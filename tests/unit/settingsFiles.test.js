@@ -666,7 +666,7 @@ test('the status line of System Health never says all is healthy while a setting
     const shown = (health) => {
         const page = vm.createContext({ healthLast: { checkedAt: '2026-12-23T00:00:00Z', ...health }, healthError: null, document: { getElementById: () => null },
             healthCardKeys: () => ['server', 'disk'], setHealthStatus: (...args) => { page.said = args; } });
-        vm.runInContext(`${/function renderHealthSummary[\s\S]*?\n\}/.exec(source)[0]}\nrenderHealthSummary();`, page);
+        vm.runInContext(`${/const healthWarnings = .*/.exec(source)[0]}\n${/function renderHealthSummary[\s\S]*?\n\}/.exec(source)[0]}\nrenderHealthSummary();`, page);
         return page.said.slice(0, 3);
     };
     const both = (a, b) => [{ key: 'server', status: a }, { key: 'disk', status: b }];

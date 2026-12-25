@@ -290,6 +290,7 @@ const emailService = require('../email/service');
 const emailConfigStore = require('../email/configStore');
 const {
     FLAGGED_FEEDBACK_KEYWORDS,
+    analyzeFlaggedPledge, // <Jun Kai/>
     analyzeFlaggedFeedbackText
 } = require('../analysis/flagged');
 const badgeEmailTemplateStore = require('../email/templateStore');
@@ -1728,7 +1729,7 @@ router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
 
         const flagged = (rows || [])
             .map(row => {
-                const analysis = analyzeFlaggedFeedbackText(row.text);
+                const analysis = row.source === 'Comment' ? analyzeFlaggedPledge(row.text) : analyzeFlaggedFeedbackText(row.text); // <Jun Kai/> the comment is the pledge
                 if (!analysis.flagged) return null;
 
                 return {
