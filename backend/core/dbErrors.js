@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // The MySQL error codes that mean the database is not answering at all (not running, still starting, being stopped, the
-// connection dropped), as opposed to answering with an error. db.js waits longer for these at a start, and the anomaly
+// connection dropped), as opposed to answering with an error. db.js waits for these at a start, and the anomaly
 // detection counts a failed check with one of them as a database outage (aiops/outage.js).
 // <Jun Kai start>
 const NOT_ANSWERING = ['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST',
