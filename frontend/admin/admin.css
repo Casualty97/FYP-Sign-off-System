@@ -10762,7 +10762,8 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
     .mt-out-tog svg { grid-column: 2; grid-row: 1 / span 2; }
 }
 @media (max-width: 560px) {
-    /* a phone: the time of a feedback goes under its words */
+    /* a phone: every second day under the timeline has its name, and the time of a feedback goes under its words */
+    .mt-axis span:nth-child(even):not(.is-today) { display: none; }
     .rf-row { grid-template-columns: 8px minmax(0, 1fr) auto 10px; }
     .rf-row > b { grid-column: 2; grid-row: 1; }
     .rf-row > time { grid-column: 2; grid-row: 2; }
