@@ -195,6 +195,8 @@ An update without database changes never loads a backup. It writes a note only o
 that the folders are finished too. The note is only deleted after the old build and its database are back, so a second
 power cut during the repair changes nothing: the next run does it again. One case is different: when somebody ran an older
 package in between, that package can have deleted `app.old`. Then the new build stays, because the database still fits it.
+It can also have opened the old build again while the note was still there. Visitors may have signed off since then, so
+the run stops with exit code 3, changes nothing and names the backup: a developer decides which database counts.
 
 "Stays closed" means: the window and a message box say that an update stopped half way, and which file repairs it.
 `kiosk-status.cmd` shows the same. While an installer or uninstaller is still working, the window says so and ends by
