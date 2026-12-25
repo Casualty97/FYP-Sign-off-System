@@ -63,6 +63,14 @@ async function signOff(kiosk, { ip = TABLET, ...more } = {}) {
     await settle(60);
     return answer;
 }
+// waits for something that has to come, and fails when it does not
+async function until(check) {
+    for (let i = 0; i < 400; i++) {
+        if (check()) return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(`waited too long for ${check}`);
+}
 const passport = async (kiosk, ip = TABLET) => (await request(kiosk, 'POST', '/api/feedback/visitor-passport', { ip, body: { email: EMAIL } })).body.passport;
 const noAddresses = (t) => t.mock.method(os, 'networkInterfaces', () => { throw new Error('uv_interface_addresses failed'); });
 const card = (kiosk) => kiosk.table.map((row) => page.rfOutcome(row).short);
@@ -249,7 +257,7 @@ test('a visitor who left while the save was still going on: not known, and saved
     let go;
     kiosk.onCommit = (answer) => { kiosk.leave(); go = answer; };
     const sent = signOff(kiosk);
-    while (!kiosk.table.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => kiosk.table.length);
     assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].feedback_id], ['client_gone', null]);
     assert.deepEqual([kiosk.impact().failed, kiosk.impact().unknown], [0, 1]);
     assert.deepEqual(card(kiosk), ["The visitor's screen left before the save finished"]);
@@ -277,11 +285,11 @@ test('a visitor who left while waiting in the line of saves still gets a row, an
     let go;
     kiosk.onCommit = (answer) => { kiosk.onCommit = null; go = answer; };
     const first = signOff(kiosk);
-    while (!go) await new Promise((resolve) => setTimeout(resolve, 2));
+    await until(() => go);
     const second = signOff(kiosk, { ip: '192.168.50.78', email: 'lim@example.com' });
     await settle();
     kiosk.leave();
-    while (!kiosk.table.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => kiosk.table.length);
     assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].line_ms], ['client_gone', null]);
     assert.deepEqual([kiosk.impact().received, kiosk.impact().unknown], [1, 1]);
     go();
@@ -298,10 +306,45 @@ test('a late save is recorded although the first write of its row failed', async
     let go;
     kiosk.onCommit = (answer) => { kiosk.leave(); go = answer; };
     const sent = signOff(kiosk);
-    while (!failed) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => failed);
     go();
     await sent;
     assert.deepEqual(kiosk.table.map((r) => [r.outcome, r.email_state]), [['saved_late', 'sent']]);
+});
+
+test('the email of a late row: due first, then how it ended, also when the first of the two writes is slow', async () => {
+    const written = [];
+    const setEmail = async (key, email) => {
+        if (email.state === 'queued') await new Promise((resolve) => setTimeout(resolve, 40));
+        written.push([Number.isInteger(key.feedbackId), email.state]);
+    };
+    const kiosk = open({ goneWaitMs: 5, store: { setEmail } });
+    let go;
+    kiosk.onCommit = (answer) => { kiosk.leave(); go = answer; };
+    const sent = signOff(kiosk);
+    await until(() => kiosk.table.length);
+    go();
+    await sent;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.deepEqual(written, [[true, 'queued'], [true, 'sent']]);
+});
+
+test('the recorder only reads an answer: one it cannot read still goes out, and one that says nothing of an email leaves it open', async () => {
+    const answerWith = async (body) => {
+        const kiosk = open();
+        let sent = null, end = null;
+        const res = { statusCode: 200, json(given) { sent = given; }, end() {}, on(name, step) { if (name === 'finish') end = step; } };
+        const passed = await new Promise((resolve) => { kiosk.recorder({ method: 'POST', path: '/submit-feedback', body: {} }, res, () => resolve(true)); });
+        res.json(body);
+        end();
+        await settle();
+        assert.equal(passed && sent, body);
+        return kiosk.table[0].email_state;
+    };
+    assert.equal(await answerWith({ success: true, get data() { throw new Error('no data'); } }), null);
+    assert.equal(await answerWith({ success: true, data: {} }), null);
+    assert.equal(await answerWith({ success: false, data: { emailQueued: true } }), null);
+    assert.equal(await answerWith({ success: true, data: { emailQueued: true } }), 'queued');
 });
 
 test('a clock that is set back does not put saves ahead of a sign off that had none', () => {
@@ -417,6 +460,10 @@ test('the impact of an incident: a save answered with an error is no failure and
     assert.match(during.lines[1], /^For 1 sign off it is not known whether it was saved/);
     assert.ok(!during.lines.some((text) => /failed: the save went wrong/.test(text)));
 
+    const limited = read([row(end + 5 * MIN, 'daily_limit'), saved(end + 9 * MIN)]);
+    assert.deepEqual([limited.after.failedBefore, limited.after.savedOnlyBefore, limited.after.unknownBefore], [0, 0, 0]);
+    assert.ok(during.lines.includes('Thank you emails: 0 sent, 1 with no result recorded.'), during.lines.join());
+
     const then = read([erred(end + 5 * MIN), row(end + 6 * MIN, 'error'), saved(end + 9 * MIN), erred(end + 10 * MIN)]);
     assert.deepEqual([then.after.firstSignOff.afterMs, then.after.failedBefore, then.after.savedOnlyBefore], [9 * MIN, 1, 1]);
     assert.match(words.recovery(then, ctx)[0], /^The first visitor sign off was saved and answered 9 min after it ended \(12:00\)\. 1 sign off failed before it\. 1 earlier sign off was saved, but the visitor got an error or had already left\.$/);
@@ -443,6 +490,9 @@ test('the impact of an incident: a save answered with an error is no failure and
     const kioskDown = { detector: 'services', kind: 'down', subject: 'kiosk' };
     const wall = read([erred(end + 5 * MIN, { server: 'kiosk', wall2d_ms: 2000 })], kioskDown);
     assert.equal(wall.after.firstSignOff.via, 'wall');
+    assert.equal(wall.after.savedOnlyBefore, 0, 'it is the proof itself');
+    const both = read([erred(end + 5 * MIN, { server: 'kiosk' }), saved(end + 8 * MIN, { server: 'kiosk' })], kioskDown);
+    assert.match(words.recovery(both, ctx)[0], /^The first sign off through the kiosk server was saved and answered 8 min after it ended \(12:00\)\. 1 earlier sign off was saved, but/);
     const none = read([erred(end + 5 * MIN, { server: 'kiosk' })], kioskDown);
     assert.equal(none.after.firstSignOff, null);
     assert.match(words.recovery(none, ctx)[0], /1 sign off was saved, but the visitor got an error/);
