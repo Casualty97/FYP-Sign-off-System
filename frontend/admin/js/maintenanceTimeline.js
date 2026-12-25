@@ -587,7 +587,7 @@ function mtlSignoff(s) {
         return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: half of ${n} recent sign offs took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}, and no rise is clear.</p>`);
     }
     const per = mtlNum(s.msPerDay) || 0, low = mtlNum(s.lowPerDay) || 0, high = mtlNum(s.highPerDay) || 0;
-    return row('Sign off gets slower', `by ${mtlMs(per)} a day`, `<p class="mt-range">With the day to day ups and downs seen so far: ${mtlMs(low)} to ${mtlMs(high)} a day (a rough spread, not a probability). In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +
+    return row('Sign off gets slower', `by ${mtlMs(per)} a day`, `<p class="mt-why">With the day to day ups and downs seen so far: ${mtlMs(low)} to ${mtlMs(high)} a day (a rough spread, not a probability). In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +
         `<p class="mt-why">Why: on ${mtlNum(s.tried) || 0} past days a line through the daily times guessed better than the usual time (off by ${mtlMs(mtlNum(s.lineMiss) || 0)} against ${mtlMs(mtlNum(s.flatMiss) || 0)}).</p>`, { warn: true });
 }
 
