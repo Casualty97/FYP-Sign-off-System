@@ -756,8 +756,8 @@ function miPolicyView(fault) {
     let act;
     if (back) act = '<div class="mt-do" data-s="done"><p><b>Put back ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk is open.</p></div>';
     else if (kept) act = '<div class="mt-do" data-s="done"><p><b>Kept</b> by ' + miEsc(kept.by) + ' ' + miEsc(miAt(kept.at)) + '. The kiosk stays closed by Operating Hours.</p></div>';
-    else if (undoing) act = '<div class="mt-do"><p>Putting the policy back. Checking the visitor path once more.</p></div>';
-    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can undo this change or keep it.</p></div>';
+    else if (undoing) act = '<div class="mt-do"><p>Restoring the previous settings. The visitor path is checked once more after that.</p></div>';
+    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can restore the previous settings or keep the kiosk closed.</p></div>';
     else {
         const dis = mi.policy.doing ? ' disabled' : '';
         act = '<div class="mt-do"><p class="mt-go-q">Was the kiosk closed on purpose?</p><p class="mt-go-why">If nobody meant to close it, restore the previous settings and the kiosk opens again.</p><div class="mt-btns">' +
@@ -1086,7 +1086,7 @@ function miPolicyBand(v) {
         return { text: v.text, pill: 'Closed on purpose', tone: 'meant',
             sub: miEsc(c.kept.by) + ' kept the change ' + miAt(c.kept.at) + '. The kiosk stays closed by Operating Hours.' };
     }
-    const sub = mi.policy.doing === 'undo' ? 'Putting the policy back. Checking the visitor path once more.'
+    const sub = mi.policy.doing === 'undo' ? 'Restoring the previous settings. The visitor path is checked once more after that.'
         : miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miAt(c.at) + '.';
     return { text: 'The kiosk is closed in opening hours.', pill: 'Closed', tone: 'warn', sub };
 }

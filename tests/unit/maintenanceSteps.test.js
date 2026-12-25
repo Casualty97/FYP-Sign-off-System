@@ -183,6 +183,11 @@ test('while the detail of an incident is read the panel does not say that no fix
     assert.equal(panelOf(row, { fixKind: true }).left, 'Your next step A person has to look at this one Fixes are switched off, so nothing starts by itself. A System Admin can switch them on in Detection settings.');
 });
 
+test('only the checks after a real start say that something is being fixed', () => {
+    const page = pageOf(), topic = (fix) => { page.set({ fix }); return page.run("miFixTopic({ status: 'open' }, fix)"); }, check = { state: 'checking' };
+    assert.deepEqual([{ state: 'started', check }, { state: 'started', test: true, check }, { state: 'started', dryRun: true, check }, { state: 'running' }].map(topic), ['Being fixed', 'What happened', 'What happened', 'Being fixed']);
+});
+
 test('a kiosk that was closed in opening hours asks whether that was on purpose, and only a System Admin gets the buttons', () => {
     const card = (more = {}, role = 'system_admin', doing = null) => {
         const page = pageOf();
@@ -195,10 +200,16 @@ test('a kiosk that was closed in opening hours asks whether that was on purpose,
     assert.match(asked.right, /^What was found Changed: jane switched the kiosk to closed in Operating Hours/);
     assert.match(asked.html, /data-act="policy-undo" data-id="4">Restore previous settings<\/button><button type="button" class="mt-btn" data-act="policy-keep" data-id="4">Keep it closed</);
     const staff = card({}, 'admin');
-    assert.equal(staff.left, 'Your next step A System Admin can undo this change or keep it.');
+    assert.equal(staff.left, 'Your next step A System Admin can restore the previous settings or keep the kiosk closed.');
     assert.doesNotMatch(staff.html, /<button/);
     assert.match(card({ kept: { by: 'jane', at: iso(NOW - MIN) } }).left, /^What happened Kept by jane/);
-    assert.match(card({}, 'system_admin', 'undo').left, /^Being put back Putting the policy back/);
+    assert.match(card({}, 'system_admin', 'undo').left, /^Being put back Restoring the previous settings/);
+    // once it was put back there is no change left to name, so the right side has no heading over nothing
+    const page = pageOf();
+    page.set({ undone: { at: iso(NOW - MIN), who: 'jane' } });
+    page.run("mi.policy.change = null; mi.policy.undone = undone; miPolicyView(document.getElementById('mt-fault'))");
+    assert.match(sides(page).left, /^What happened Put back .* by jane/);
+    assert.equal(sides(page).right, '');
 });
 
 test('the line about the past 7 days counts what the server counted, and nothing it did not say', () => {
