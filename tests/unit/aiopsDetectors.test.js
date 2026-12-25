@@ -394,6 +394,34 @@ test('services flags a slow database only after two slow answers in a row', () =
     assert.deepEqual(services(runs.slice(-4), 5), [], 'needs a baseline first');
 });
 
+test('services: the newest check names what it still finds, also when that is not enough for an alarm', () => {
+    const only = { detectors: Object.fromEntries(d.DETECTOR_KEYS.map((key) => [key, { enabled: key === 'services', sensitivity: 3 }])) };
+    const look = (runs, more) => d.runAll({ now: NOW, health: { runs, everySeconds: 300, ...more }, quiet: more && more.quiet }, only);
+    const bad = look([run(5, [ok('database'), ok('kiosk')]), run(0, [ok('database', 760), down('kiosk')])]);
+    assert.deepEqual([bad.anomalies, bad.still], [[], ['services:down:kiosk', 'services:slow:database']], 'one check alone opens nothing');
+    assert.deepEqual(look([run(5, [ok('database', 760), down('kiosk')]), run(0, [ok('database'), ok('kiosk')])]).still, [], 'the newest check is fine');
+    assert.deepEqual(look([run(5, [ok('kiosk')]), run(0, [ok('database'), down('kiosk')])], { quiet: true }).still, [], 'the kiosk server is meant to be off in quiet hours');
+    // a follow-up only times the database, and a slow database that does not answer any more is not fast
+    assert.deepEqual(look([run(1, [ok('database', 760), down('email')]), followUp(0, ok('database', 14))]).still, ['services:down:email']);
+    assert.deepEqual(look([run(5, [ok('database', 760)]), run(0, [down('database')])]).still, ['services:down:database', 'services:slow:database']);
+    assert.deepEqual(look([run(5, [ok('database', 760)]), run(0, [{ key: 'database', status: 'warn', latencyMs: null }])]).still, ['services:slow:database'], 'an answer without a time says nothing');
+    assert.deepEqual(look([run(5, [ok('database', 499)]), run(0, [ok('database', 500)])]).still, ['services:slow:database'], 'the alarm line itself counts, as in the alarm');
+    assert.deepEqual(look([]).still, []);
+});
+
+test('services: what is usual comes from the rounds before the start as well, but never a down alarm', () => {
+    const before = dbRounds([...quietDb(20)], 30), slow = [run(10, [ok('database', 700)]), run(5, [ok('database', 760)]), run(0, [ok('database', 770)])];
+    const find = (runs, past) => d.detectServices({ runs, before: past, now: NOW, sensitivity: 3, quiet: false, everySeconds: 300 });
+    assert.deepEqual(find(slow), [], 'nothing to compare with');
+    const [found] = find(slow, before);
+    assert.match(found.title, /^Database slow: 770 ms, usually 1\d ms$/);
+    assert.deepEqual(find(slow.slice(0, 2), before), [], 'the first round after a start is not one of the two');
+    // stored rounds that overlap the ones in memory are left out, and those of more than 24 hours ago do not count
+    assert.equal(find(slow, [...before, run(5, [ok('database', 12)])]).length, 1);
+    assert.deepEqual(find(slow, dbRounds(quietDb(20), 25 * 60)), []);
+    assert.deepEqual(find([run(0, [ok('database'), down('kiosk')])], [run(6, [ok('database'), down('kiosk')])]), [], 'a kiosk server that was down before the start is not the first of two');
+});
+
 test('services: a follow-up reading a minute later confirms or clears a slow database answer', () => {
     const rounds = dbRounds([...quietDb(23), 820], 1);
     const confirmed = services([...rounds, followUp(0, ok('database', 790))]);

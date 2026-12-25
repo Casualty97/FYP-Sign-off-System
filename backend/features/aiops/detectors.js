@@ -578,11 +578,12 @@ function streakOf(history, bad, afterWake) {
 // runs: health check runs, oldest first. A service is down when its last two results say so (one run alone is not
 // enough; for the mail login a wake round is not one of the two). The database is also slow when its last two answers
 // in a row, not counting a wake round, took 500 ms or more and were far above the regular rounds of the last 24 hours.
-function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
+// before: the stored rounds from before this start of the server. Only the slow rule reads them, for what is usual
+function detectServices({ runs, before, now, sensitivity, quiet, everySeconds }) {
     const nowMs = toMs(now);
     const list = markRounds(runs, everySeconds);
     const out = [];
-    const historyOf = (key) => list
+    const historyOf = (key, rounds = list) => rounds
         .map((run) => ({ at: run.at, wake: run.wake, followUp: run.followUp, result: run.results.find((r) => r && r.key === key) }))
         .filter((entry) => entry.result);
     for (const key of Object.keys(SERVICES)) {
@@ -608,7 +609,8 @@ function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
     }
     // A check that found the database down has no answer time, so it is left out here; while the newest check says
     // down, the down rule above speaks for the database
-    const database = historyOf('database').filter((entry) => entry.at >= nowMs - DAY);
+    const past = markRounds(before, everySeconds).filter((run) => !list.length || run.at < list[0].at);
+    const database = historyOf('database', [...past, ...list]).filter((entry) => entry.at >= nowMs - DAY);
     const latency = database
         .filter((entry) => entry.result.status !== 'down' && entry.result.latencyMs !== null && Number.isFinite(Number(entry.result.latencyMs)))
         .map((entry) => ({ t: entry.at, v: Number(entry.result.latencyMs), wake: entry.wake, followUp: entry.followUp }));
@@ -634,6 +636,27 @@ function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
                 }));
         }
     }
+    return out;
+}
+
+// What the newest check still finds, also when that is not enough for an alarm: the first round after a start, a slow
+// answer with nothing to compare it with, or a slow database that does not answer any more. An incident of one of these
+// is not over, so it stays open and counts as seen. In quiet hours the kiosk server is meant to be off
+function stillBad(runs, quiet) {
+    const newest = (key, fits) => {
+        for (let i = runs.length - 1; i >= 0; i--) {
+            const found = runs[i] && Array.isArray(runs[i].results) ? runs[i].results.find((r) => r && r.key === key) : null;
+            if (found && fits(found, runs[i])) return found;
+        }
+        return null;
+    };
+    const down = (r) => r.status === 'down', timed = (r) => r.latencyMs !== null && r.latencyMs !== undefined && Number.isFinite(Number(r.latencyMs));
+    const out = Object.keys(SERVICES).filter((key) => !(key === 'kiosk' && quiet)).filter((key) => {
+        const last = newest(key, (r, run) => run.followUp !== true);
+        return last && down(last);
+    }).map((key) => `services:down:${key}`);
+    const last = newest('database', (r) => down(r) || timed(r));
+    if (last && (down(last) || Number(last.latencyMs) >= LATENCY_FLOOR_MS)) out.push('services:slow:database');
     return out;
 }
 
@@ -771,6 +794,7 @@ function runAll(input, settings) {
     const notes = {};
     const held = [];   // fingerprint prefixes nothing looked at in this check: their open incidents stay as they are
     const closed = []; // prefixes of detectors that are switched off: their open incidents are closed
+    const still = [];  // fingerprints the newest check still finds: their open incidents stay open and count as seen
     const metrics = (group, keys, detect, sensitivity) => combine(keys.map((metric) => ({
         metric, result: detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds })
     })));
@@ -788,7 +812,8 @@ function runAll(input, settings) {
         },
         services: (sensitivity) => {
             const runs = (data.health && data.health.runs) || [];
-            const found = detectServices({ runs, now, sensitivity, quiet, everySeconds: data.health && data.health.everySeconds });
+            const found = detectServices({ runs, before: data.health && data.health.before, now, sensitivity, quiet, everySeconds: data.health && data.health.everySeconds });
+            still.push(...stillBad(runs, quiet));
             // a follow-up reading holds the database only, so it is not a run
             const full = runs.filter((entry) => !(entry && entry.followUp === true)).length;
             if (!full) return { anomalies: found, state: 'no-data', note: 'No health check runs yet', held: ['services:'] };
@@ -844,7 +869,7 @@ function runAll(input, settings) {
             held.push(`${key}:`);
         }
     }
-    return { anomalies, states, notes, held, closed };
+    return { anomalies, states, notes, held, closed, still };
 }
 
 // What each sensitivity level means for each detector, in numbers, for the settings drawer of the Incidents panel. Built
