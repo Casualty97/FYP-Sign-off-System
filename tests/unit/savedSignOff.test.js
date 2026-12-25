@@ -133,7 +133,7 @@ test('a fault between the save and the answer: the visitor is told that it is sa
     assert.deepEqual([c.saved, c.answeredError, c.failed, c.unknown], [1, 1, 0, 0]);
 });
 
-test('a fault after the answer went out changes nothing for the visitor and does not end the server', async (t) => {
+test('a fault after the answer went out changes nothing for the visitor, and the row stays saved', async (t) => {
     const kiosk = open();
     const loose = [];
     const onLoose = (error) => loose.push(error.message);
