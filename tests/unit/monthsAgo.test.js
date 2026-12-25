@@ -141,9 +141,18 @@ inEveryZone('sentiment chart: a day without feedback stands in it as 0, up to to
     assert.deepEqual(all.drawn.filter((day) => day.positive).map((day) => [day.date, day.positive]), [['2026-11-01', 1], ['2026-11-02', 2], ['2026-11-30', 1], ['2026-12-24', 1]]);
     assert.ok(all.drawn.every((day) => day.neutral === 0 && day.negative === 0));
     assert.equal(all.heading, 'Text responses over time (all time)');
+    const page = read('analysis.js');
+    assert.match(page, /<h4 id="feedbackDemographicsHeading">Text responses over time \(all time\)<\/h4>/);
+    assert.match(page, /Each point counts the text responses of one day\. One visitor can give several\. Archived feedback is not counted\./);
     const week = chartAt('2026-12-26T09:00:00+08:00', 'weekly', items);
     assert.deepEqual([week.heading, week.drawn.map((day) => day.positive)], ['Text responses over time (weekly)', [0, 0, 0, 0, 0, 1, 0, 0]]);
     assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', 'weekly', items.slice(0, 4)).drawn.map((day) => day.positive), Array(8).fill(0), 'a week with nothing in it');
     assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', 'all', []).drawn, []);
+});
+
+inEveryZone('sentiment chart: it begins with the oldest text that was read, never with days whose feedback is archived, and ends today', () => {
+    const items = ['2026-12-24', '2026-12-25', '2037-01-10'].map((day) => ({ date: day + 'T05:00:00.000Z', sentiment: 'neutral' }));
+    for (const range of ['all', 'yearly', 'monthly', 'weekly']) assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', range, items).drawn.map((day) => [day.date, day.neutral]), [['2026-12-24', 1], ['2026-12-25', 1], ['2026-12-26', 0]], range);
+    assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', 'all', items.slice(2)).drawn, [], 'only a text of the future');
 });
 // <Jun Kai end>

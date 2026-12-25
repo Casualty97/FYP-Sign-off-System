@@ -9,11 +9,11 @@ const fs = require('fs');
 const path = require('path');
 const Module = require('module');
 
-let signOffs = [], deleted = [], asked = [], fail = () => null; // sign offs: { at, comment, archive_status, is_active }
+let signOffs = [], deleted = [], asked = [], sent = [], fail = () => null; // sign offs: { at, comment, archive_status, is_active }
 const dayOf = (at) => new Date(at.getTime() + 8 * 3600000).toISOString().slice(0, 10);
 const groups = (rows) => [...rows.reduce((map, r) => map.set(r.day, [...(map.get(r.day) || []), r]), new Map())];
 const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => {
-    asked.push(sql);
+    asked.push(sql); sent = params;
     const code = fail(sql);
     if (code) throw Object.assign(new Error('stand in'), { code });
     const [from, to, first, last] = params;
@@ -43,6 +43,20 @@ const many = (n, text, more) => Array.from({ length: n }, () => ({ at: at(text),
 test.beforeEach((t) => {
     t.mock.timers.enable({ apis: ['Date'], now: at('2026-12-26T01:30:00').getTime() }); // Saturday in Singapore, still Friday in UTC
     signOffs = []; deleted = []; asked = []; fail = () => null;
+});
+
+test('one question reads what is there and what was deleted, by the days of Singapore', async () => {
+    await signOffDays.lastDays(7);
+    const [live, gone, ...more] = asked[0].replace(/\s+/g, ' ').split(' UNION ALL '); // ALL: two equal days are two rows
+    assert.equal(more.length, 0);
+    assert.equal(live, "SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d') AS day, COUNT(*) AS feedback, SUM(comment IS NOT NULL AND TRIM(comment) != '') AS pledges FROM feedback WHERE is_active = 1 AND created_at >= ? AND created_at < ? GROUP BY day");
+    assert.equal(gone, "SELECT DATE_FORMAT(record_day, '%Y-%m-%d') AS day, SUM(IF(kind = 'feedback', record_count, 0)) AS feedback, SUM(IF(kind = 'pledge', record_count, 0)) AS pledges FROM deleted_record_counts WHERE kind IN ('feedback', 'pledge') AND record_day >= ? AND record_day <= ? GROUP BY day");
+    assert.deepEqual(sent, [at('2026-12-20T00:00:00'), at('2026-12-27T00:00:00'), '2026-12-20', '2026-12-26']);
+});
+
+test('the words of a day are the same in every time zone', () => {
+    const zone = process.env.TZ;
+    try { for (const other of ['America/Los_Angeles', 'Pacific/Kiritimati', 'UTC']) { process.env.TZ = other; assert.equal(signOffDays.label('2026-12-26'), 'Sat\nDec 26', other); } } finally { process.env.TZ = zone || 'UTC'; }
 });
 
 test('archived feedback still counts on its day, in the curve of the year too', async () => {

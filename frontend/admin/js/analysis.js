@@ -637,7 +637,7 @@ async function analyzeFeedbackData() {
                 <div class="fr-trend-head">
                     <div>
                         <h4 id="feedbackDemographicsHeading">Text responses over time (all time)</h4>
-                        <p class="fr-sub">Each point counts the text responses of one day. One visitor can give several.</p>
+                        <p class="fr-sub">Each point counts the text responses of one day. One visitor can give several. Archived feedback is not counted.</p>
                     </div>
                     <div class="fr-ranges" id="timeRangeButtons" role="group" aria-label="Range">
                         <button type="button" class="btn-range" data-range="weekly">Weekly</button>
@@ -812,7 +812,7 @@ function createSentimentLineChart(timelineData) {
 
 // Build timeline data from analyzed items if timeline is not provided (Done by Yu Kang)
 // <Jun Kai/> from and to: the first and the last day of the chart (YYYY-MM-DD), else those of the items
-function buildTimelineFromItems(items, from, to) {
+function buildTimelineFromItems(items, from = '', to = todaySGT()) {
     const dateMap = {};
 
     items.forEach(item => {
@@ -838,14 +838,14 @@ function buildTimelineFromItems(items, from, to) {
     });
 
     // <Jun Kai start> every day stands in the chart, one without feedback as 0: 2 and 30 November used to stand side by
-    // side like two days in a row
-    const known = [...Object.keys(dateMap), from, to].filter((date) => /^\d{4}-\d\d-\d\d$/.test(date)).sort();
+    // side like two days in a row. It begins with the oldest text that was read, because older feedback is archived, not 0
+    const days = Object.keys(dateMap).filter((date) => /^\d{4}-\d\d-\d\d$/.test(date) && date <= to).sort();
     const timeline = [];
-    for (let day = Date.parse(known[0]); day <= Date.parse(known.at(-1)); day += 86400000) {
+    if (days.length) for (let day = Date.parse(days[0] > from ? days[0] : from); day <= Date.parse(to); day += 86400000) {
         const date = new Date(day).toISOString().slice(0, 10);
         timeline.push({ date, ...(dateMap[date] || { positive: 0, neutral: 0, negative: 0 }) });
     }
-    return from ? timeline.filter((day) => day.date >= from) : timeline;
+    return timeline;
     // <Jun Kai end>
 }
 
@@ -864,7 +864,7 @@ function updateLineChartForRange(range) {
         return;
     }
 
-    createSentimentLineChart(buildTimelineFromItems(items, rangeStart(range), todaySGT())); // <Jun Kai/>
+    createSentimentLineChart(buildTimelineFromItems(items, rangeStart(range))); // <Jun Kai/>
 
     // Update the heading to show the current range
     const heading = document.getElementById('feedbackDemographicsHeading');

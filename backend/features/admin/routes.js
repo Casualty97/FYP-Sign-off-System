@@ -1257,7 +1257,7 @@ router.get('/visitor-trends', auth.requireAuth, async (req, res) => {
     }
 });
 
-// Daily digital tree leaf and pledge counts: every sign off grew a leaf on its day
+// Daily digital tree leaf and pledge counts: a sign off grows a leaf on its day
 router.get('/leaf-pledge-trends', auth.requireAuth, async (req, res) => {
     try {
         const days = await signOffDays.lastDays(Math.min(30, Math.max(1, Math.floor(Number(req.query.days)) || 6)));
