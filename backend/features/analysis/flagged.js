@@ -34,6 +34,11 @@ const FLAGGED_FEEDBACK_KEYWORDS = [
     'worst'
 ];
 
+// <Jun Kai start> in a pledge "rubbish" is what a visitor picks up: one of the pledges that the kiosk suggests says so
+// (pledgePresets in backend/config/defaults/parametersConfig.json). In an answer the word is still a complaint.
+const PLEDGE_KEYWORDS = FLAGGED_FEEDBACK_KEYWORDS.filter((word) => word !== 'rubbish');
+// <Jun Kai end>
+
 function normalizeFlaggedText(value) {
     return String(value || '').replace(/\s+/g, ' ').trim();
 }
@@ -97,14 +102,20 @@ function analyzeFlaggedFeedbackText(text, keywords = FLAGGED_FEEDBACK_KEYWORDS) 
     };
 }
 
-function isFeedbackFlagged(textValues, keywords = FLAGGED_FEEDBACK_KEYWORDS) {
-    return (Array.isArray(textValues) ? textValues : [textValues])
-        .some(value => analyzeFlaggedFeedbackText(value, keywords).flagged);
+// <Jun Kai start>
+const analyzeFlaggedPledge = (text) => analyzeFlaggedFeedbackText(text, PLEDGE_KEYWORDS);
+
+// one submission: its pledge first, then its answers
+function isFeedbackFlagged(textValues) {
+    const [pledge, ...answers] = Array.isArray(textValues) ? textValues : [textValues];
+    return analyzeFlaggedPledge(pledge).flagged || answers.some((text) => analyzeFlaggedFeedbackText(text).flagged);
 }
+// <Jun Kai end>
 
 module.exports = {
     FLAGGED_FEEDBACK_KEYWORDS,
     analyzeFlaggedFeedbackText,
+    analyzeFlaggedPledge, // <Jun Kai/>
     getFlaggedKeywordMatches,
     isFeedbackFlagged,
     normalizeFlaggedText
