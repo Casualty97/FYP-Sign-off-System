@@ -273,8 +273,8 @@ test('after a fix whose checks passed the whole page says that the kiosk server 
     }
     const again = from({ answers: false, checkedAt: iso(NOW - MIN) });
     assert.deepEqual([again.s, again.text, again.act.label, again.page.run('mtVerdict().kiosk')], ['fault', 'The kiosk server does not answer.', 'Show the next step', 'down']);
-    assert.match(again.sub, /The checks after Start the kiosk server passed, but the check at 9:59 am got no answer again\./);
-    assert.match(panel(again), /cannot load its pages\..*The kiosk server stopped answering again\. The checks after Start the kiosk server had passed at 9:55 am\. The check at 9:59 am got no answer from it\..*Try again/);
+    assert.match(again.sub, /The checks after the fix &quot;Start the kiosk server&quot; passed, but the check at 9:59 am got no answer again\./);
+    assert.match(panel(again), /cannot load its pages\..*The kiosk server stopped answering again\. The checks after the fix &quot;Start the kiosk server&quot; had passed at 9:55 am\. The check at 9:59 am got no answer from it\..*Try again/);
     // a busy server PC beside it still counts as open, and the fixed one does not
     const row = kiosk({ look: 'found', fix: FIXED }), o = overview({ ages: [4560, 4580], kioskServer: { answers: true, open: true, checkedAt: iso(NOW - MIN), stale: false } });
     assert.equal(band({ o, incidents: [row] }).pill, 'Incident open');

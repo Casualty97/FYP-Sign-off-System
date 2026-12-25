@@ -99,8 +99,8 @@ test('the band and the panel say the same about the next run by itself, and it i
         `The fix "${LABEL}" does not run by itself now, because the incident was acknowledged. A System Admin can approve it.`,
         `The fix "${LABEL}" does not run by itself while anomaly detection is switched off. A System Admin can approve it.`,
         `The fix "${LABEL}" does not run by itself while Operating Hours keep the kiosk closed or cannot be read. A System Admin can approve it.`,
-        `${LABEL}: the start is recorded as failed. This one needs a person.`,
-        `${LABEL}: the start is recorded as failed. If nobody approves it, it runs by itself not before ${clock(22)}.`,
+        `The fix "${LABEL}": the start is recorded as failed. This one needs a person.`,
+        `The fix "${LABEL}": the start is recorded as failed. If nobody approves it, it runs by itself not before ${clock(22)}.`,
         'Found at 9:00 am. This one needs a person.'
     ]) assert.ok(seen.has(words), `${words}\nnot in:\n${[...seen].join('\n')}`);
 });
@@ -130,7 +130,7 @@ test('what the older story knows about a run stays while the row tells the same 
     assert.match(said.fix, /Failed to start server\. What to try next Open the logs folder .* It runs by itself at the next check, if the kiosk server still does not answer\./);
     assert.equal(page.show(row, card, true).fix, said.fix);
     const later = page.show({ ...row, fix: { ...row.fix, at: at(17) }, fixRun: { ...row.fixRun, at: at(17) } }, card, true).fix;
-    assert.ok(later.startsWith('Fix ran by itself The start is recorded as failed. Start the kiosk server ran at 9:17 am. What to try next'), later);
+    assert.ok(later.startsWith('Fix ran by itself The start is recorded as failed. The fix &quot;Start the kiosk server&quot; ran at 9:17 am. What to try next'), later);
     const omar = { ...row.fixRun, at: at(17), by: 'omar', automatic: false };
     assert.match(page.show({ ...row, fix: { ...row.fix, at: at(17) }, fixRun: omar }, card, true).fix, /^Approved by omar The start is recorded as failed\./);
 });
