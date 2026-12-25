@@ -140,9 +140,9 @@ test('the opening that counts is the last one of the past day, and hours that sa
     const policy = (id, start_time, end_time, more) => ({ id, schedule_name: `P${id}`, action: 'active', schedule_type: 'daily', start_time, end_time, is_active: true, ...more });
     const day = [policy(1, '09:00', '18:00')], lunch = [policy(1, '09:00', '12:00'), policy(2, '13:00', '18:00')];
     assert.equal(hoursOf(null, at(14)), null);
-    assert.deepEqual([hoursOf(day, at(14)), hoursOf(day, at(8)), hoursOf(day, at(20))], [{ since: at(9) }, null, null]);
-    assert.deepEqual([hoursOf(lunch, at(11)), hoursOf(lunch, at(12, 30)), hoursOf(lunch, at(13, 5))], [{ since: at(9) }, null, { since: at(13) }]);
-    assert.deepEqual(hoursOf([policy(1, '00:00', '12:00'), policy(2, '12:00', '00:00')], at(14)), { since: at(14, 0, 4) }, 'open day and night: since a day ago at least');
+    assert.deepEqual([hoursOf(day, at(14)), hoursOf(day, at(8)), hoursOf(day, at(20))], [{ since: at(9), opened: true }, null, null]);
+    assert.deepEqual([hoursOf(lunch, at(11)), hoursOf(lunch, at(12, 30)), hoursOf(lunch, at(13, 5))], [{ since: at(9), opened: true }, null, { since: at(13), opened: true }]);
+    assert.deepEqual(hoursOf([policy(1, '00:00', '12:00'), policy(2, '12:00', '00:00')], at(14)), { since: at(14, 0, 4), opened: false }, 'open day and night: since a day ago at least');
 });
 
 test('the strongest line needs all of it: the kiosk known to be open, no open fault and a run that is not from the future', () => {

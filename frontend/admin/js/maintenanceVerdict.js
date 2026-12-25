@@ -165,6 +165,8 @@ const maintenanceVerdict = (() => {
         const fine = v.level === 'ready' ? CAN : ['passed', 'quiet'].includes(v.level) ? PASSED : v.works || '';
         const lead = v.mayNot ? v.text.replace(/\.$/, '') + ', and ' : fine ? fine + ', but ' : v.s === 'meant' ? 'The kiosk is closed, and ' : '';
         const beside = (text) => (lead ? lead + lower(text) : text);
+        // the page on the wall itself (o.wall, backend wallPresence.js) stopped, although the kiosk server works
+        const wall = reached && (!kiosk || back) && !(ks && ks.answers === false) ? wallFact(o, now) : null;
         const more = lead ? (v.level === 'quiet' && !v.mayNot ? 'No tablet is reporting. ' : '') : NOT_KNOWN + '. ';
         if (kiosk && !back && reached && v.s !== 'fault') {
             // a form without questions stops visitors, the kiosk server only the wall: the button stays with the step then
@@ -202,9 +204,16 @@ const maintenanceVerdict = (() => {
             v = { ...v, s: 'warn', open: true, pill: 'Fault open', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + (open.text || 'a fault is open') + '.',
                 sub: [open.sub, v.sub].filter(Boolean).join(' '), dot: 'Fault open', incidentId: open.id };
         }
+        // The wall is no part of a sign off, so it is the second fact, and behind another open fault it only gets the line below
+        const wallFirst = !!wall && calmNow && !open;
+        if (wallFirst) {
+            v = { ...v, s: 'warn', open: true, wall: true, pill: 'Needs a look', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + lower(wall.text), sub: wall.sub, dot: 'Needs a look: wall screen', incidentId: wall.id };
+        } else if (wall && v.s !== 'fault') v.sub += ' ' + wall.text;
         // The kiosk server works again. Good news stands beside the first fact and never in front of something that needs a look
-        if (back && reached && calmNow && !open) {
-            v = { ...v, s: 'fixing', back: true, pill: kiosk.pill, text: v.text.replace(/\.$/, '') + ', and the kiosk server is back up.', sub: kiosk.sub, dot: 'Kiosk server is back up', incidentId: kiosk.id };
+        if (back && reached && calmNow && !open && !wallFirst) {
+            // the wall is only named when its page loaded after the fault began: the best proof there is that it runs again
+            const w = o.wall, again = !!w && w.state === 'running' && !!mark && toMs(w.lastAt) > toMs(mark.since);
+            v = { ...v, s: 'fixing', back: true, pill: kiosk.pill, text: v.text.replace(/\.$/, '') + ', and the kiosk server is back up.', sub: kiosk.sub + (again ? ' A wall page loaded its leaves at ' + when(toMs(w.lastAt), now) + '.' : ''), dot: 'Kiosk server is back up', incidentId: kiosk.id };
         } else if (back && reached && v.s !== 'fault') v.sub += ' The kiosk server is back up.';
         // a list that could not be read is not an empty one
         if (calmNow && !told && o.openFaults === null) v.sub += ' Whether a fault is open could not be read just now.';
@@ -214,6 +223,38 @@ const maintenanceVerdict = (() => {
         // a check going on never covers a fault or a warning
         if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Checking the five steps now.' });
         return v;
+    }
+
+    // The page on the wall as the band says it, null when there is nothing to say: it runs, it is not known, nobody needs it
+    // now, or an admin marked its alarm as false (the box on the map still shows it then). Only that its page loads is known,
+    // never that the screen is on
+    function wallFact(o, now) {
+        const w = o.wall, at = w ? toMs(w.lastAt) : NaN;
+        if (!w || w.quiet || !['silent', 'not-seen'].includes(w.state) || !Number.isFinite(at)) return null;
+        const mins = Math.floor((now - at) / 60000), marked = w.incidentId === null || w.incidentId === undefined ? undefined : w.incidentId;
+        const since = w.state === 'silent' && mins < 60 ? 'for ' + plural(Math.max(1, mins), 'minute') : 'since ' + wallWhen(at, now);
+        return { id: marked, text: 'The wall screen has not loaded its leaves ' + since + '.', sub: 'Go to the wall and press F5 there. If the tree is not on it, open the tree page again.' };
+    }
+    // a weekday alone would be wrong for a day of last week
+    const wallWhen = (at, now) => (now - at < 6 * 86400000 ? when(at, now) : new Date(at).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' }));
+    // the Tree wall box: what a wall page itself showed, never the monitor. own: the box has its own words for a click on it
+    function wallBox(o, now) {
+        const box = wallSaid(o, now);
+        return box && { ...box, own: true };
+    }
+    function wallSaid(o, now) {
+        const w = o && o.wall, at = w ? toMs(w.lastAt) : NaN, last = Number.isFinite(at) ? ' The last one was at ' + wallWhen(at, now) + '.' : '';
+        const idle = (line, title) => ({ s: 'idle', k: 'unknown', line, title: title + last });
+        if (!w || w.state === 'off') return null;
+        if (w.state === 'running') return { s: 'ok', line: 'Page runs', title: 'A wall page loaded its leaves at ' + wallWhen(at, now) + '. This shows that the page runs, not that the screen is on.' };
+        if (w.state === 'silent') return { s: 'warn', line: 'Leaves stopped', title: 'No wall page has loaded its leaves since ' + wallWhen(at, now) + '.' + (w.quiet ? ' It was marked as a false alarm.' : '') };
+        if (w.state === 'not-seen') return { s: 'warn', line: 'Not seen yet', title: 'No wall page has loaded its leaves since the kiosk opened.' + last };
+        if (w.state === 'unread') return idle('Could not be read', 'It could not be read when a wall page last loaded its leaves.');
+        if (w.state === 'waiting') return idle('Not known yet', 'No wall page loaded its leaves in the last 10 minutes. It is too early to say more.');
+        if (w.state === 'closed') return idle('Not checked now', 'The wall is only checked while the kiosk is open.');
+        if (w.state === 'no-hours') return idle('Not checked now', 'The wall is only checked while Operating Hours say that the kiosk is open.');
+        if (w.state === 'no-tree') return idle('Not checked', 'The saved layout of the wall shows no tree, so its page loads no leaves.');
+        return idle('No wall seen', 'No wall page has loaded its leaves in the last 7 days.');
     }
 
     // The one button at the end of the band: the way to the first thing that needs somebody. f holds what the page knows.
@@ -312,7 +353,7 @@ const maintenanceVerdict = (() => {
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
         // the boxes no check watches: their state is only ever expected from the parts they need (the walk of the one
-        // table), never seen. k: 'expected' or 'unknown' tells the page to draw them apart from a box a check saw.
+        // table), never seen. Only the tree wall can say more (wallBox), as long as nothing it needs is down. k: 'expected' or 'unknown' tells the page to draw them apart from a box a check saw.
         // What counts as seen: the database step of a run that is not too old (state 'unknown' past 3 intervals), and
         // the kiosk server by the live twin's rule, its own check if fresh, else an open "Kiosk server down" fault
         const seen = {};
@@ -332,6 +373,8 @@ const maintenanceVerdict = (() => {
                 out[id] = { s: 'warn', k: 'expected', line: WORDS[id][0], title: 'Expected, not seen: no check watches the ' + name(id) + ' itself, and ' + list(because) + (because.length > 1 ? ' it needs are' : ' it needs is') + ' down.' };
                 return;
             }
+            const box = id === 'tree' ? wallBox(o, now || Date.now()) : null;
+            if (box) { out[id] = box; return; }
             const needs = maintenanceDependencies.providers(id);
             const allOk = needs.length && needs.every((p) => seen[p] === 'ok');
             out[id] = { s: 'idle', k: 'unknown', line: 'Not monitored', title: WORDS[id][1] + ' No check watches it. ' + (allOk ? 'What it needs, ' + list(needs.map((p) => 'the ' + name(p))) + (needs.length > 1 ? ', are' : ', is') + ' working, but that does not show the ' + name(id) + ' works.' : 'Nothing it needs was seen down, but that does not show it works.') };

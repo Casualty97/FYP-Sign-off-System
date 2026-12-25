@@ -42,6 +42,30 @@ const RULES = {
     }
 };
 
+// The page on the wall (wallPresence.js) is no step of the check: visitors sign off on the tablets without it. A warning
+// at every sensitivity, because the limit comes from how often the page asks, not from a choice. No minutes in the title:
+// they would be old as soon as they are saved
+const WALL = 'path:fault:wall';
+function wallFinding(wall) {
+    const at = toMs(wall.lastAt), tree = wall.kind === '3d' ? '3D tree' : '2D tree';
+    return {
+        step: 'wall',
+        severity: 'warn',
+        title: 'Wall screen stopped loading its leaves',
+        explanation: `The ${tree} page on the wall last loaded its leaves at ${sgtTime(at)} (Singapore time). While it runs it does so at least every 2 minutes, and the kiosk server worked after that. So the page stopped: it can be closed or frozen, or it still shows an earlier year. A sign off does not need it.`,
+        evidence: { step: 'wall', state: 'silent', kind: wall.kind, since: new Date(at).toISOString(), summary: 'No wall page has loaded its leaves since then' }
+    };
+}
+// what an open incident of the wall does: running closes it, silent and not seen since the opening keep it, and while the
+// kiosk is closed or the answer is not known nothing is decided
+function addWall(wall, { findings, held, still, unread }) {
+    const state = wall && wall.state;
+    if (state === 'silent') findings.push(wallFinding(wall));
+    else if (state === 'not-seen') still.push(WALL);
+    else if (['off', 'unused', 'no-tree', 'no-hours'].includes(state)) unread.push(WALL);
+    else if (state !== 'running') held.push(WALL);
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 const level = (s) => Math.min(5, Math.max(1, Math.round(Number(s) || 3)));
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text);
@@ -96,7 +120,7 @@ function finding(key, severity, title, means, streak, last) {
     };
 }
 
-// path: { runs (last 24 h, oldest first), intervalSeconds, lastRunAt }; health: the health recorder's runs
+// path: { runs (last 24 h, oldest first), intervalSeconds, lastRunAt, wall (wallPresence.js, only from the server) }; health: the health recorder's runs
 function detectPath({ path, health, now, sensitivity } = {}) {
     const runs = path && Array.isArray(path.runs) ? path.runs : [];
     if (!runs.length) return { findings: [], state: 'no-data', note: 'No visitor path check runs yet', held: ['path:'] };
@@ -149,6 +173,7 @@ function detectPath({ path, health, now, sensitivity } = {}) {
         if (enough(warn)) findings.push(finding(key, 'warn', rule.warn.title, rule.warn.means, warn, last));
         else if (bad) still.push(`path:fault:${key}`);
     }
+    if (path.wall !== undefined) addWall(path.wall, { findings, held, still, unread });
     return { findings, state: 'ok', note: null, held, still, unread };
 }
 

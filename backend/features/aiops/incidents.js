@@ -584,7 +584,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 // offers False alarm, so "not marked wrong" stands in for Correct), latestEvents(ids, type, byId) -> { id: event } (the one with the latest time, or with byId the one written last),
 // verdicts(detector, sinceMs) -> [{ verdict, verdict_at }] newest first, deleteByFingerprintPrefix(prefix) -> count,
 // countByFingerprintPrefix(prefix) -> count, prune(beforeMs) -> count. Test incidents (fingerprint "test:...", or the
-// detector 'test' of before 17 Nov 2026) never count for examples() and verdicts(), so they never teach the advisor or tune a detector. Dates in can be Dates or ISO strings; dates out are ISO strings; evidence and detail are objects.
+// detector 'test' of before 17 Nov 2026) never count for examples() and verdicts(), so they never teach the advisor or tune a detector.
+// The wall screen does not count for verdicts() either: a false alarm there must not make the sign off alarm less sensitive. Dates in can be Dates or ISO strings; dates out are ISO strings; evidence and detail are objects.
 function memoryStore() {
     const incidents = [];
     const events = [];
@@ -651,7 +652,7 @@ function memoryStore() {
                 .sort(byResolved).slice(0, limit).map(copy);
         },
         async verdicts(detector, sinceMs) {
-            return incidents.filter((row) => row.detector === detector && row.verdict && ms(row.verdict_at) >= sinceMs && !isTest(row))
+            return incidents.filter((row) => row.detector === detector && row.fingerprint !== WALL_FINGERPRINT && row.verdict && ms(row.verdict_at) >= sinceMs && !isTest(row))
                 .sort((a, b) => ms(b.verdict_at) - ms(a.verdict_at)).slice(0, 20).map((row) => ({ verdict: row.verdict, verdict_at: row.verdict_at }));
         },
         async deleteByFingerprintPrefix(prefix) {
@@ -772,8 +773,8 @@ function sqlStore(db) {
             return rows.map(fromRow);
         },
         async verdicts(detector, sinceMs) {
-            const rows = await all('SELECT verdict, verdict_at FROM incidents WHERE detector = ? AND verdict IS NOT NULL AND verdict_at >= ? AND fingerprint NOT LIKE ? ORDER BY verdict_at DESC LIMIT 20',
-                [String(detector || ''), new Date(sinceMs), `${TEST_PREFIX}%`]);
+            const rows = await all('SELECT verdict, verdict_at FROM incidents WHERE detector = ? AND verdict IS NOT NULL AND verdict_at >= ? AND fingerprint NOT LIKE ? AND fingerprint <> ? ORDER BY verdict_at DESC LIMIT 20',
+                [String(detector || ''), new Date(sinceMs), `${TEST_PREFIX}%`, WALL_FINGERPRINT]);
             return rows.map((row) => ({ verdict: row.verdict, verdict_at: iso(row.verdict_at) }));
         },
         // only by an exact prefix ("example:", the Example incidents removed on 17 Nov 2026), never a pattern a caller builds
@@ -809,7 +810,8 @@ function sqlStore(db) {
 // tablet or the disk? Only these change the sentence at the top of the Maintenance page and the button in the header. A
 // busy server PC or more log lines than usual do not
 const SIGN_OFF_DETECTORS = ['path', 'tablets', 'disk'];
-const touchesSignOff = (incident) => !!incident && (SIGN_OFF_DETECTORS.includes(incident.detector)
+const WALL_FINGERPRINT = 'path:fault:wall'; // the page on the wall (maintenance/wallPresence.js): no part of a sign off
+const touchesSignOff = (incident) => !!incident && incident.fingerprint !== WALL_FINGERPRINT && (SIGN_OFF_DETECTORS.includes(incident.detector)
     || (incident.detector === 'services' && ['down', 'slow'].includes(incident.kind)));
 
 module.exports = { createEngine, touchesSignOff, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, LOOK_KEPT_MS, TEST_RESOLVE_MS, DOWN_QUIET_MS, LIST_LIMIT, LIST_MAX };

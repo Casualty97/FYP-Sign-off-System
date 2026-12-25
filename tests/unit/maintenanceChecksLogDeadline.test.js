@@ -188,6 +188,9 @@ test('the start of the path check asks the two overview reads once', { timeout: 
     put('feedback/routes', { saveFeedbackToDatabase() {} });
     put('feedback/validationRules', { validateFeedbackSubmission() {} });
     put('feedback/pledgeSentiment', { detectPledgeSentimentRule() {} });
+    // the looks at the wall screens have a database question of their own
+    let walls = 0;
+    put('maintenance/wallPresence', { start() { walls++; } });
     const RUNNER = require.resolve('../../backend/features/maintenance/runner');
     delete require.cache[RUNNER];
     const runner = require(RUNNER);
@@ -195,6 +198,7 @@ test('the start of the path check asks the two overview reads once', { timeout: 
     runner.startOnServer({ port: 1, host: '127.0.0.1', cert: null });
     assert.equal(runner.isStarted(), true);
     assert.deepEqual(f.started, { week: 1, line: 1 });
+    assert.equal(walls, 1);
     await f.end();
 });
 
