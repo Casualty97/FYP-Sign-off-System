@@ -26,7 +26,7 @@ const MT_EDGE_STEPS = Object.fromEntries(maintenanceDependencies.EDGES.filter((e
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
-const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, hover: null, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
+const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '',
     // the answer of GET /maintenance/local while the database is in doubt, when it was asked and the last question (on
     // mtNow's clock), the answers that decide the panel, its state and the timer of a question asked at once
@@ -52,22 +52,23 @@ function mtBuild() {
     if (!band || !pathEl) return;
     mt.built = true;
     band.innerHTML = '<span class="mt-band-ic"></span><div class="mt-band-text"><strong id="mt-verdict"></strong><span id="mt-verdict-sub"></span></div>' +
-        '<div class="mt-record" hidden><span class="mt-record-cap">This week, by itself</span><div class="mt-stat" data-n="passed" hidden><b></b><span></span></div><div class="mt-stat" data-n="fixed" hidden><b></b><span></span></div></div>';
-    const chip = (key) => { const st = maintenanceVerdict.STEP[key]; return '<span class="mt-sc" data-step="' + key + '"><em>' + st.n + '</em><span>' + st.chip + '</span><b></b></span>'; };
+        '<span class="mt-pill" id="mt-pill" hidden><i></i><span id="mt-pill-word"></span></span>';
+    // the five steps of a visitor's sign off, in the order a visitor meets them. A click opens the panel of the step
+    const row = document.getElementById('mt-steps');
+    row.innerHTML = maintenanceVerdict.cards(null).map((c) => '<button type="button" class="mt-step" data-step="' + c.key + '"><span class="mt-step-ic">' + uiIcon(c.icon, 20) + '<i></i></span>' +
+        '<span class="mt-step-text"><strong>' + c.name + '</strong><span class="mt-step-line"></span></span></button>').join('');
     const nodeHtml = (id) => {
         const N = MT_NODES[id];
         if (id === 'pc') return '<div class="mt-node mt-tile" data-node="pc" tabindex="0" role="button" aria-label="Server PC: CPU, memory, GPU and disk">' + MT_READ.map((r) => '<span class="mt-hw" data-k="' + r[0] + '"><em>' + r[1] + '</em><b></b><i><u></u></i></span>').join('') + '</div>';
-        return '<button type="button" class="mt-node' + (N.steps ? ' has-steps' : '') + '" data-node="' + id + '"><span class="mt-n-ic">' + uiIcon(N.icon, 16) + '</span><strong>' + N.name + '</strong><span class="mt-n-line"></span>' +
-            (N.steps ? '<span class="mt-chips">' + N.steps.map(chip).join('') + '</span>' : '') + '</button>';
+        return '<button type="button" class="mt-node" data-node="' + id + '"><span class="mt-n-ic">' + uiIcon(N.icon, 18) + '</span><strong>' + N.name + '</strong><span class="mt-n-line"></span></button>';
     };
-    // one header row over both views: the title on the left, the Map | Live twin switch on the right, and in the live twin
-    // the path check steps beside the switch. The live twin covers the map and its caption, so the card keeps its height
-    pathEl.innerHTML = '<div class="mt-views" id="mt-views"><div class="mt-head"><div class="mt-map-title"><h3>The visitor path</h3><span id="mt-path-when"></span></div>' +
-        '<div class="mt-steps" id="mt-steps"><span class="mt-steps-cap"></span><span class="mt-steps-row">' + Object.keys(maintenanceVerdict.STEP).map((k) => '<span class="mt-step" data-step="' + k + '"><i>' + maintenanceVerdict.STEP[k].n + '</i>' + maintenanceVerdict.STEP[k].chip + '<em></em></span>').join('') + '</span></div>' +
-        '<div class="mt-view" role="group" aria-label="Show the visitor path as"><button type="button" data-view="map" aria-pressed="true">Map</button><button type="button" data-view="twin" aria-pressed="false">Live twin</button></div></div>' +
+    // one header row over both views: the title on the left and the Map | Live twin switch on the right. The live twin
+    // covers the map, so the card keeps its height
+    pathEl.innerHTML = '<div class="mt-views" id="mt-views"><div class="mt-head"><div class="mt-map-title"><h3>Visitor sign off</h3><span id="mt-path-when"></span></div>' +
+        '<div class="mt-view" role="group" aria-label="Show the visitor sign off as"><button type="button" data-view="map" aria-pressed="true">Map</button><button type="button" data-view="twin" aria-pressed="false">Live twin</button></div></div>' +
         '<div class="mt-map" id="mt-map"><svg class="mt-lines" aria-hidden="true"><rect class="mt-frame" rx="16"/>' + MT_EDGES.map((k) => '<path data-e="' + k + '"/>').join('') + '</svg>' +
         '<span class="mt-pc-label">Server PC</span>' +
-        Object.keys(MT_NODES).map(nodeHtml).join('') + '<div class="mt-total" id="mt-total"><b></b><span></span></div></div><p class="mt-caption" id="mt-caption"></p>' +
+        Object.keys(MT_NODES).map(nodeHtml).join('') + '</div>' +
         '<div class="mt-twin" id="mt-twin" hidden><div class="mt-twin-stage" id="mt-twin-stage"><canvas id="mt-twin-canvas" aria-hidden="true"></canvas><div class="mt-twin-labels" id="mt-twin-labels"></div><p class="mt-twin-wait">Loading the live twin…</p><span class="mt-twin-turn">Drag to turn.</span></div>' +
         '<div class="mt-twin-foot"><span class="mt-twin-legend"><span class="mt-twin-legend-cap">Moves only on real events:</span>' + MT_TWIN_KEYS.map(([c, t]) => '<span class="mt-key" data-c="' + c + '"><i></i>' + t + '</span>').join('') + '</span>' +
         '<button type="button" class="mt-play-open" title="Show how the parts looked at a moment of the last 24 hours">Play back 24 h</button>' +
@@ -76,25 +77,19 @@ function mtBuild() {
         '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-live">Back to live</button>' +
         '<span class="mt-play-inc" role="group" aria-label="Before, during and after the incident" hidden><span class="mt-play-inc-name"></span>' +
         MT_STOP_KEYS.map((k) => '<button type="button" data-stop="' + k + '" aria-pressed="false">' + MT_STOP_WORDS[k] + '</button>').join('') + '</span></div></div></div></div>' +
-        '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p>';
+        '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p><div id="mt-part-slot"></div>';
     const map = mtQ('#mt-map'), E = mt.el;
-    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), steps: mtQ('#mt-steps'), stepsCap: mtQ('.mt-steps-cap', pathEl), step: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), total: mtQ('#mt-total'), caption: mtQ('#mt-caption'), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, chips: {}, edge: {}, chip: {}, hw: {} });
+    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), step: {}, stepLine: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, edge: {}, hw: {} });
     const pb = mtQ('.mt-play', pathEl);
     E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
     mtPlayWire();
     pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
-    Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); E.chips[id] = mtQ('.mt-chips', E.node[id]); });
+    Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); });
     MT_EDGES.forEach((k) => { E.edge[k] = mtQ('[data-e="' + k + '"]', E.svg); });
-    Object.keys(maintenanceVerdict.STEP).forEach((k) => { E.chip[k] = mtQ('.mt-sc[data-step="' + k + '"]', map); E.step[k] = mtQ('.mt-step[data-step="' + k + '"]', E.steps); });
+    row.querySelectorAll('.mt-step').forEach((el) => { E.step[el.dataset.step] = el; E.stepLine[el.dataset.step] = mtQ('.mt-step-line', el); });
     MT_READ.forEach((r) => { const el = mtQ('.mt-hw[data-k="' + r[0] + '"]', map); E.hw[r[0]] = { b: mtQ('b', el), u: mtQ('u', el) }; });
-    document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>What happened</h3></div><div class="mt-feed-list" id="mt-feed-list"></div>';
+    document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>Recent activity</h3><button type="button" class="ui-link" id="mt-feed-all" data-act="feed-all" hidden>See all</button></div><div class="mt-feed-list" id="mt-feed-list"></div>';
     document.getElementById('mt-check').addEventListener('click', mtCheckNow);
-    const hoverOf = (t) => { const n = t.closest && t.closest('.mt-node'); return n ? n.dataset.node : null; };
-    const setHover = (id) => { if (id !== mt.hover) { mt.hover = id; mtPaintCaption(); } };
-    map.addEventListener('pointerover', (e) => setHover(hoverOf(e.target)));
-    map.addEventListener('pointerleave', () => setHover(null));
-    map.addEventListener('focusin', (e) => setHover(hoverOf(e.target)));
-    map.addEventListener('focusout', () => setHover(null));
     if (window.ResizeObserver) new ResizeObserver(mtLayout).observe(map);
 }
 
@@ -104,9 +99,9 @@ function mtLayout() {
     if (!W0 || !H0) return;
     G.W = W0;
     Object.keys(MT_NODES).forEach((id) => { G.w[id] = E.node[id].offsetWidth; G.h[id] = E.node[id].offsetHeight; });
-    const hang = (id) => (E.chips[id] ? Math.max(0, E.chips[id].offsetTop + E.chips[id].offsetHeight - G.h[id]) : 0), most = (a) => Math.max.apply(null, a);
+    const most = (a) => Math.max.apply(null, a);
     const cw = {}; Object.keys(MT_COLS).forEach((c) => { cw[c] = most(MT_COLS[c].map((id) => G.w[id])); });
-    const rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id]))), rb = MT_ROWS.map((r) => most(r.map(hang)));
+    const rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id])));
     const lab = Math.ceil(E.pcLabel.offsetHeight / 2), fx = 12, e0 = 1, boxes = 2 * e0 + cw.a + cw.k + cw.d + cw.o + 2 * fx;
     // on a phone the four columns do not fit, so the map keeps the width it needs and scrolls sideways inside the card
     // instead of pushing the whole page wider than the screen
@@ -118,13 +113,9 @@ function mtLayout() {
     cx.k = fl + fx + cw.k / 2; cx.d = cx.k + cw.k / 2 + spare * 0.38 + cw.d / 2;
     const fr = cx.d + cw.d / 2 + fx; cx.o = W - e0 - cw.o / 2;
     // the rows never drift far apart on a tall map: the spare height goes above and below the frame instead
-    const fpT = lab + 5, fpB = 7, used = rh[0] + rb[0] + rh[1] + rb[1] + rh[2], free = (H0 - lab - fpT - fpB - 1 - used) / 2;
-    let g = mtClamp(free, 3, 40), ft = lab + Math.max(0, free - g);
-    // the top row starts under the Map | Live twin switch, which sits over the top right corner
-    // (a map that scrolls sideways slides the SERVER PC label under the switch, so there the label starts below it too)
-    const sb = E.switcher.offsetTop + E.switcher.offsetHeight, under = Math.max(sb + 6 - fpT, W > W0 ? sb + 4 + lab : 0);
-    if (ft < under) { ft = under; g = mtClamp((H0 - ft - fpT - fpB - 1 - used) / 2, 3, 40); }
-    const cy = [ft + fpT + rh[0] / 2]; cy[1] = cy[0] + rh[0] / 2 + rb[0] + g + rh[1] / 2; cy[2] = cy[1] + rh[1] / 2 + rb[1] + g + rh[2] / 2;
+    const fpT = lab + 5, fpB = 7, used = rh[0] + rh[1] + rh[2], free = (H0 - lab - fpT - fpB - 1 - used) / 2;
+    const g = mtClamp(free, 3, 40), ft = lab + Math.max(0, free - g);
+    const cy = [ft + fpT + rh[0] / 2]; cy[1] = cy[0] + rh[0] / 2 + g + rh[1] / 2; cy[2] = cy[1] + rh[1] / 2 + g + rh[2] / 2;
     const fb = cy[2] + rh[2] / 2 + fpB;
     Object.keys(MT_NODES).forEach((id) => {
         const N = MT_NODES[id]; G.x[id] = cx[N.col]; G.y[id] = cy[N.row];
@@ -148,7 +139,7 @@ function mtLayout() {
         dt: 'M' + R('database') + ' ' + y1 + ' L' + L('tree') + ' ' + y1,
         dp: 'M' + x0 + ' ' + y1 + ' C' + (x0 + 13) + ' ' + y1 + ' ' + (x0 + 13) + ' ' + y2 + ' ' + Math.min(x1, x0 + 30) + ' ' + y2 + ' L' + x1 + ' ' + y2,
         ae: up + ' L' + xa + ' ' + ym + ' C' + mid(xa, xe) + ' ' + ym + ' ' + mid(xa, xe) + ' ' + y0 + ' ' + xe + ' ' + y0,
-        da: 'M' + Math.round(G.x.database) + ' ' + (Bt('database') + hang('database')) + ' L' + Math.round(G.x.database) + ' ' + Tp('archive'),
+        da: 'M' + Math.round(G.x.database) + ' ' + Bt('database') + ' L' + Math.round(G.x.database) + ' ' + Tp('archive'),
         ia: up + ' L' + (xi - ri) + ' ' + ym + ' Q' + xi + ' ' + ym + ' ' + xi + ' ' + Bt('ai'),
         kt: 'M' + xk + ' ' + Bt('kiosk') + ' Q' + xk + ' ' + yk + ' ' + (xk + 22) + ' ' + yk + ' L' + xa + ' ' + yk + ' C' + mid(xa, xt) + ' ' + yk + ' ' + mid(xa, xt) + ' ' + yt + ' ' + xt + ' ' + yt
     };
@@ -156,59 +147,44 @@ function mtLayout() {
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
     ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round([fl, ft, fr - fl, fb - ft][i])));
     E.pcLabel.style.transform = 'translate(' + Math.round(fl + 14) + 'px,' + Math.round(ft - lab) + 'px)';
-    mt.titleMax = Math.max(80, Math.round(fl - 8)) + 'px';
     mtFitHead();
-    const tw = E.total.offsetWidth, th = E.total.offsetHeight;
-    E.total.style.transform = 'translate(' + Math.round(mtClamp(G.x.tablets - tw / 2, 0, fl - tw - 6)) + 'px,' + Math.round(Math.min(H0 - th, (Bt('tablets') + Math.min(H0, fb + 1)) / 2 - th / 2)) + 'px)';
-    mtPlaceChips();
 }
-// the header row in the live twin: the steps lose their caption first and then go, so they never push into the title.
-// The 3D stage starts under the row
+// the 3D stage starts under the header row
 function mtFitHead() {
     const E = mt.el;
     if (!E.head) return;
-    const twin = E.views.classList.contains('is-twin');
-    // the map keeps the title clear of its left column; the twin stage starts under the header, so the title needs no limit there
-    E.title.style.maxWidth = twin ? '' : mt.titleMax || '';
-    E.steps.classList.remove('no-cap', 'no-ms', 'no-room');
-    if (twin) {
-        const over = () => E.title.offsetWidth + E.steps.offsetWidth + E.switcher.offsetWidth + 24 > E.head.clientWidth;
-        for (const c of ['no-cap', 'no-ms', 'no-room']) if (over()) E.steps.classList.add(c);
-    }
     E.views.style.setProperty('--mt-head-b', Math.ceil(E.head.offsetTop + E.head.offsetHeight + 8) + 'px');
 }
-// the four path check steps in the live twin header, in the same states as the chips on the map
-function mtPaintSteps(chips, o) {
-    const E = mt.el, mins = o && o.everySeconds ? Math.round(o.everySeconds / 60) : 0;
-    const cap = mins ? 'Path check,<br>every ' + (mins === 1 ? 'minute' : mins + ' min') : 'Path check';
-    if (E.stepsCap.innerHTML !== cap) E.stepsCap.innerHTML = cap;
-    chips.forEach((c) => {
-        const el = E.step[c.key];
+// the five steps under the band. A step is only written when it changed, so a button keeps its focus
+const MT_STEP_MARK = { ok: 'check', warn: 'alert', fail: 'cross', closed: 'clock', idle: 'minus' };
+function mtPaintSteps(cards) {
+    const E = mt.el;
+    cards.forEach((c) => {
+        const el = E.step[c.key], key = c.s + '|' + c.text;
         if (!el) return;
+        el.classList.toggle('is-busy', mt.checking);
+        if (el.title !== c.title) el.title = c.title;
+        if (el.dataset.key === key) return;
+        el.dataset.key = key;
         el.dataset.s = c.s;
-        el.title = c.title;
-        const em = el.lastChild, text = c.s === 'blocked' || c.s === 'idle' ? '' : c.b;
-        if (em.textContent !== text) em.textContent = text;
+        E.stepLine[c.key].textContent = c.text;
+        mtQ('.mt-step-ic i', el).innerHTML = uiIcon(MT_STEP_MARK[c.s], 11);
+        el.setAttribute('aria-label', c.name + ': ' + c.text + '. Show details');
     });
 }
-// the walk of a path check in the 3D view lights the header steps one by one, the way the mock does
+// the steps as the page knows them now: the last check, an open incident and a database that stopped working since
+function mtStepCards() {
+    const cards = maintenanceVerdict.cards(mt.overview, { failed: mt.failed, readAt: mt.stateReadAt, faults: typeof miStepFaults === 'function' ? miStepFaults(mt.health) : null });
+    maintenanceLocal.toneSteps(cards, mt.local, mt.localMode);
+    return cards;
+}
+// the walk of a path check in the 3D view lights the steps one by one
 function mtTwinStep(key, state) {
     const E = mt.el, all = Object.values(E.step);
     if (state === 'begin') all.forEach((el) => { el.classList.remove('is-now'); el.classList.add('is-wait'); });
     else if (state === 'end') all.forEach((el) => el.classList.remove('is-wait', 'is-now'));
     else if (E.step[key]) { E.step[key].classList.remove('is-wait'); E.step[key].classList.toggle('is-now', state === 'now'); }
 }
-// the chips hang under their box; at the edge of the map they move in so nothing is cut
-function mtPlaceChips() {
-    const G = mt.G;
-    if (!G.W) return;
-    Object.keys(mt.el.chips).forEach((id) => {
-        const c = mt.el.chips[id]; if (!c) return;
-        const cw = c.offsetWidth, left = G.x[id] - G.w[id] / 2, abs = mtClamp(left + (G.w[id] - cw) / 2, 1, G.W - 1 - cw);
-        c.style.left = Math.round(abs - left) + 'px';
-    });
-}
-
 function mtVerdict() {
     if (!mt.loaded) return { s: 'off', base: 'off', pill: 'Loading', icon: 'clock', text: 'Reading the last check.', sub: '' };
     // once the incidents are read, the page knows where the fix of a kiosk server that is down stands
@@ -231,10 +207,11 @@ function mtPaint() {
     if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
     E.band.dataset.s = down ? down.s : v.s;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(down ? down.icon : v.icon, 16);
-    // an open incident that the sentence does not name puts its own word in the pill, in amber
+    // an open incident that the sentence does not name shows as a pill at the end of the band, in amber
     const pill = document.getElementById('mt-pill');
-    pill.dataset.s = said.tone || (said.pill ? 'warn' : v.s);
-    document.getElementById('mt-pill-word').textContent = said.pill || v.pill;
+    pill.hidden = !said.pill;
+    pill.dataset.s = said.tone || 'warn';
+    document.getElementById('mt-pill-word').textContent = said.pill || '';
     const head = document.getElementById('mt-verdict');
     if (head.textContent !== said.text) head.textContent = said.text;
     if (mt.subHtml !== said.sub) {
@@ -247,18 +224,7 @@ function mtPaint() {
     const btn = document.getElementById('mt-check');
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
-    let moved = false;
-    const chips = maintenanceVerdict.chips(o);
-    chips.forEach((c) => {
-        const el = E.chip[c.key], key = c.s + '|' + c.b;
-        if (el.dataset.key !== key) {
-            el.dataset.key = key; el.dataset.s = c.s; moved = true;
-            if (c.s === 'blocked') el.lastChild.innerHTML = uiIcon('minus', 9); else el.lastChild.textContent = c.b;
-        }
-        el.title = c.title;
-        el.classList.toggle('is-busy', mt.checking);
-    });
-    mtPaintSteps(chips, o);
+    mtPaintSteps(mtStepCards());
     const nodes = maintenanceVerdict.nodes(o, mt.health);
     // an open incident colours its part too
     if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
@@ -280,21 +246,15 @@ function mtPaint() {
         const on = MT_EDGE_STEPS[k].map((key) => steps.find((x) => x.key === key)).filter(Boolean);
         E.edge[k].classList.toggle('is-off', on.length > 0 && on.every((x) => x.state === 'skipped'));
     });
-    const t = maintenanceVerdict.total(o, mt.checking);
-    E.total.dataset.s = t.s;
-    E.total.firstChild.textContent = t.b;
-    E.total.lastChild.textContent = t.small;
     const run = o && o.lastRun;
-    // one short line under the title; who started the walk is in the tip
-    E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last walk ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';
+    // one short line under the title; who started the check is in the tip
+    E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last checked ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';
     E.when.title = !mt.checking && run && run.trigger === 'button' ? 'Started by Check now' : '';
-    if (moved) mtPlaceChips();
-    mtPaintCaption();
     if (typeof miPaintAll === 'function') miPaintAll();
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o, mt.overviewStale, mt.overviewReadAt);
     if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
-    mt.twinIn = { o, nodes, chips };
+    mt.twinIn = { o, nodes, chips: maintenanceVerdict.chips(o) };
     mtTwinRepaint();
     mtLocalPaint();
     if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
@@ -363,17 +323,6 @@ async function mtLocalSync(quick) {
     const fresh = mt.localVotes[mt.localVotes.length - 1] !== last;
     mt.localSoon = fresh && maintenanceLocal.soon(mt.localMode, mt.localVotes) ? setTimeout(() => { mt.localSoon = 0; mtLocalSync(true); }, maintenanceLocal.againMs(mt.local)) : 0;
     mtPaint();
-}
-
-function mtPaintCaption() {
-    if (!mt.built) return;
-    const o = mt.failed ? null : mt.overview, N = mt.hover && MT_NODES[mt.hover];
-    const said = o && Object.assign({}, o, { checking: mt.checking || o.checking });
-    const html = maintenanceVerdict.caption(said, N ? { name: N.name, steps: N.steps || [] } : null, N ? N.about : '');
-    // the other texts it can show now sit hidden in the same place (admin.css), so the caption is as tall as the longest
-    const others = [maintenanceVerdict.caption(said, null, '')].concat(Object.values(MT_NODES).map((n) => maintenanceVerdict.caption(said, { name: n.name, steps: n.steps || [] }, n.about)));
-    const full = '<span>' + html + '</span>' + others.map((t) => '<span class="mt-cap-size" aria-hidden="true">' + t + '</span>').join('');
-    if (mt.capHtml !== full) { mt.capHtml = full; mt.el.caption.innerHTML = full; }
 }
 
 function mtPaintLive() {
@@ -787,8 +736,6 @@ function mtPlayShow(on, text) {
     P.open.hidden = on;
     // the legend is about the live dots and lines, which the playback does not show
     P.legend.hidden = on;
-    // the step pills keep showing the newest live walk, so they fade while the twin shows a past moment
-    if (mt.el.steps) { mt.el.steps.classList.toggle('mt-steps-past', on); mt.el.steps.title = on ? 'The newest live walk, not the moment being played back' : ''; }
     P.say.textContent = text || '';
     if (!on) {
         P.tag.hidden = true;

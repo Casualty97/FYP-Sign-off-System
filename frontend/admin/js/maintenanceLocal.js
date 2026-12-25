@@ -192,6 +192,18 @@ const maintenanceLocal = (() => {
         node.title = w.tip;
     }
 
+    // The five steps at the top of the page, by the same rule: Saving says what the panel knows, and the two steps that
+    // need the database claim nothing from a check before it stopped working
+    function toneSteps(cards, local, mode) {
+        const w = wordsOf(modeOf(local, mode), local);
+        if (!w || !Array.isArray(cards)) return;
+        cards.forEach((c) => {
+            if (c.s === 'fail' || c.s === 'warn') return;
+            if (c.key === 'db') Object.assign(c, { s: 'warn', text: w.box, title: w.tip });
+            else if (c.key === 'questions' || c.key === 'save') Object.assign(c, { s: 'idle', text: 'Not known now', title: 'This step needs the database.' });
+        });
+    }
+
     function reasonWords(db) {
         const r = db.reason, wait = num(db.waitMs);
         if (r === 'no-answer-in-time') return 'The database did not answer within ' + (wait !== null && wait > 0 ? (wait === 1000 ? '1 second' : wait / 1000 + ' seconds') : 'the short wait') + '.';
@@ -437,7 +449,7 @@ const maintenanceLocal = (() => {
             panel.parts.map(part).join('') + changes;
     }
 
-    return { hint, shows, due, againMs, vote, judge, soon, unread, band, tone, saved, view, html, span, waits,
+    return { hint, shows, due, againMs, vote, judge, soon, unread, band, tone, toneSteps, saved, view, html, span, waits,
         ASK_EVERY_MS, ASK_CALM_MS, SLOW_OVERVIEW_MS, OLD_AFTER_MS, VOTES_KEPT, VOTES_FOR_MS, TITLE };
 })();
 // <Jun Kai end>

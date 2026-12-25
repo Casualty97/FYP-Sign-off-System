@@ -91,7 +91,7 @@ function mtlBuild() {
     if (mtl.built) return;
     const box = document.getElementById('mt-time');
     if (!box) return;
-    box.innerHTML = '<div class="mt-time-top"><div class="mt-time-say"><h3>Timeline</h3><span class="mt-time-sum"></span></div>' +
+    box.innerHTML = '<div class="mt-time-top"><div class="mt-time-say"><h3>Timeline</h3><span class="mt-week" id="mt-week" hidden></span><span class="mt-time-sum"></span></div>' +
         '<div class="mt-time-acts"><span class="mt-filter" role="group" aria-label="Show on the timeline">' +
         '<button type="button" data-f="all" class="is-on" aria-pressed="true">All</button>' +
         '<button type="button" data-f="faults" aria-pressed="false">Faults</button>' +
@@ -173,8 +173,6 @@ function mtlSet(open, anim, save) {
     const done = () => {
         E.box.classList.remove('is-moving');
         if (mtl.open) mtlPaint(true); else E.lanes.hidden = true;
-        // the side column changes height with the timeline in a narrow window
-        if (incidentsPageOpen()) { miPaintPanel(); mtFitFeed(); }
     };
     if (still) done(); else mtl.timer = setTimeout(done, 340);
 }
@@ -433,11 +431,9 @@ function mtPaintAhead(o) {
     const say = learning ? 'needs ' + mtlDays(mtlNum(d.readyDays) || 6) + ' of readings' : 'looks ' + mtlDays(mtlNum(d && d.aheadDays) || 14) + ' ahead';
     mtlWinLoad(false);
     mtlRoomLoad();
-    const html = `<div class="mt-ahead-top"><h3>Predicted</h3><span>${say}</span></div>` + mtlPred(d) + mtlOutlook(o.outlook);
-    if (miSet(box, html) || box.hidden) {
-        box.hidden = false;
-        mtFitFeed();
-    }
+    const html = `<div class="mt-ahead-top"><h3>Forecasts</h3><span>${say}</span></div>` + mtlPred(d) + mtlOutlook(o.outlook);
+    miSet(box, html);
+    box.hidden = false;
 }
 
 // the dates of a forecast come from the server and stay the same until new readings come. This says from when an old one is

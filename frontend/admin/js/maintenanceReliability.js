@@ -224,7 +224,6 @@ function mtrPaint(force) {
     E.tog.setAttribute('aria-expanded', String(mtr.open));
     E.tog.firstElementChild.textContent = mtr.open ? 'Hide days' : 'Show days';
     E.body.hidden = !mtr.open;
-    if (force) mtrFit();
     if (!mtr.data && !mtr.error) return;
     const days = mtr.data ? R.pick(mtr.data.days, Date.now()) : [];
     const key = JSON.stringify([mtr.error, days, mtr.data && mtr.data.recorder]);
@@ -233,7 +232,6 @@ function mtrPaint(force) {
     if (!mtr.data) {
         E.sum.textContent = mtr.error;
         E.body.innerHTML = '<p class="mt-soft">' + escapeHtml(mtr.error) + '</p>';
-        mtrFit();
         return;
     }
     const t = R.summary(days);
@@ -251,17 +249,9 @@ function mtrPaint(force) {
     if (warn.length) E.sum.textContent = 'Not up to date · ' + E.sum.textContent;
     E.body.innerHTML = warn.map((s) => '<p class="mt-rel-warn">' + escapeHtml(s) + '</p>').join('')
         + mtrTable(days.map(R.cells)) + foot.map((s) => '<p class="mt-soft">' + escapeHtml(s) + '</p>').join('');
-    mtrFit();
 }
 
 const mtrStamp = (at) => new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-
-// the side column takes its height from this column, so its cards are fitted again after this card changes height
-function mtrFit() {
-    if (typeof incidentsPageOpen !== 'function' || !incidentsPageOpen()) return;
-    if (typeof miPaintPanel === 'function') miPaintPanel();
-    if (typeof mtFitFeed === 'function') mtFitFeed();
-}
 
 // maintenance.js calls this every time it paints the page
 function mtPaintReliability() {
