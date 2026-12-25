@@ -3,6 +3,8 @@
 // right after the sign off, so only that device gets the passport of that email (POST /visitor-passport in routes.js).
 // Only a hash of the email and the address of the connection is kept, in memory. The hash needs a key that is made new at
 // every start and is never written anywhere. After 15 minutes, or when the server stops, nothing is left.
+// This is an extra: the sign off is saved before it. When a device cannot be remembered or looked up, the passport is not
+// shown to anybody, and the visitor still gets the answer that the sign off is saved.
 // <Jun Kai start>
 const crypto = require('crypto');
 const { plain } = require('../../core/requestAddress');
@@ -27,18 +29,29 @@ function remember(req, email) {
     recent.set(hash, timer);
 }
 
+let warned = false;
+function attempt(step) {
+    try {
+        return step();
+    } catch (error) {
+        if (!warned) console.warn(`The device of a sign off could not be remembered (${error.message}), so the visitor passport is not shown there. The sign off itself is saved.`);
+        warned = true;
+        return false;
+    }
+}
+
 // Mounted before the sign off route: remembers the email once the route says that the sign off is saved
 function watch(req, res, next) {
     if (req.method !== 'POST') return next();
     const json = res.json;
     res.json = function (body) {
-        if (body?.success === true && body.data?.email) remember(req, body.data.email);
+        attempt(() => { if (body?.success === true && body.data?.email) remember(req, body.data.email); });
         return json.call(this, body);
     };
     next();
 }
 
-const signedOffHere = (req, email) => recent.has(hashOf(req, email));
+const signedOffHere = (req, email) => attempt(() => recent.has(hashOf(req, email)));
 
 module.exports = { watch, signedOffHere, KEPT_MS };
 // <Jun Kai end>

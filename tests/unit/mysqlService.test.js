@@ -292,8 +292,8 @@ const ANSWERS = [SERVICE, DEV, ELSEWHERE, { kind: 'none' }, { kind: 'unknown' },
 
 test('the steps name the proven service the way the Services window lists it, and say what to do when it runs already', () => {
     assert.deepEqual(steps('down', SERVICE), ['Press the [[Windows]] key, type **Services** and open it.', `Find ${SHOWN} in the list: it runs the kiosk's database.`,
-        'If its status is not **Running**, right-click it and choose **Start**.', 'Wait a minute: this incident closes once the database answers.',
-        'If it is **Running** and this incident stays open, ask IT to restart it.',
+        'If its status is not **Running**, right-click it and choose **Start**.', 'Press **Check now** in **System Health**: the card **MySQL database** shows at once whether it answers. This incident closes by itself some minutes later.',
+        'If it is **Running** and the card still shows a problem, ask IT to restart it.',
         'If it will not start, open **Event Viewer**, **Windows Logs**, **Application**, look for MySQL errors and tell the team.']);
     assert.equal(steps('down', DEV)[1], "Find **MySQL84** in the list: it runs the kiosk's database.");
     assert.equal(steps('slow', SERVICE)[3], `If it stays slow for an hour, restart MySQL by hand at a quiet time: **Services**, right-click ${SHOWN}, **Restart**.`);
@@ -302,7 +302,7 @@ test('the steps name the proven service the way the Services window lists it, an
 test('without proof the step is the hint, and no step tells staff to start or restart a MySQL service themselves', () => {
     for (const mysql of ANSWERS.slice(2)) {
         const down = steps('down', mysql), slow = steps('slow', mysql), label = JSON.stringify(mysql);
-        assert.deepEqual(down, [`${mysqlService.hint(mysql)}.`, 'Wait a minute: this incident closes once the database answers.'], label);
+        assert.deepEqual(down, [`${mysqlService.hint(mysql)}.`, 'Press **Check now** in **System Health**: the card **MySQL database** shows at once whether it answers. This incident closes by itself some minutes later.'], label);
         assert.match(down[0], /[Aa]sk IT|[Cc]heck with IT/, label);
         assert.doesNotMatch(down[0], /choose Start|right-click/, label);
         assert.equal(slow[slow.length - 1], "If it stays slow for an hour, ask IT to restart the kiosk's database at a quiet time. Do not restart a MySQL service yourself.", label);
