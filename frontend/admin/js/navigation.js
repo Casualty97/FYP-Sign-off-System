@@ -641,7 +641,8 @@ function reopenAdminPageFromAddress() {
     else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');
 }
 
-const adminWindowOpen = () => [...document.querySelectorAll('dialog[open], .modal')].some((box) => box.getClientRects().length);
+// the window or drawer that is open on the screen
+const adminWindow = () => [...document.querySelectorAll('dialog[open], .modal')].filter((box) => box.getClientRects().length).pop();
 
 // Back, Forward and a link inside the page only change the part after "#", so the page or the sign off that it names is
 // opened here. showPage writes the address without this event.
@@ -654,10 +655,12 @@ window.addEventListener('hashchange', (event) => {
     const page = key && document.getElementById(`${key}-page`), open = document.querySelector('.page.active');
     // An open window keeps its page: the text in it is not saved yet, and a window of a page that is hidden would still
     // block the whole screen. pushState: after it is closed, Back goes to the same page as before
-    if (!page || (page !== open && adminWindowOpen())) {
+    const box = adminWindow();
+    if (!page || (page !== open && box)) {
         if (page) history.pushState(null, '');
         rememberAdminPage(open.id.slice(0, -5));
         showNotification(page ? 'Close the open window first.' : 'This address names no page that your account can open.', 'warning');
+        if (box) box.append(document.querySelector('.notification')); // under a window nobody sees it
         return;
     }
     if (signOff) { openSignOff(location.hash.slice(9), page !== open); return; }

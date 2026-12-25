@@ -34,7 +34,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     const rowEl = el(), range = el();
     const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el(), 'mt-sign-list': el(), 'asset-range-alert': el() };
     p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ids[id] || null,
-        querySelectorAll: (q) => (q === '.page' ? Object.values(pages) : q === 'dialog[open], .modal' ? p.windows : []), querySelector: (q) => (q === '.page.active' ? Object.values(pages).find((page) => page.classList.contains('active')) : /mt-play-range/.test(q) ? range : /data-trace="1"/.test(q) ? rowEl : null) };
+        querySelectorAll: (q) => (q === '.page' ? Object.values(pages) : q === 'dialog[open], .modal' ? p.windows : []), querySelector: (q) => (q === '.notification' ? p.note : q === '.page.active' ? Object.values(pages).find((page) => page.classList.contains('active')) : /mt-play-range/.test(q) ? range : /data-trace="1"/.test(q) ? rowEl : null) };
     const moved = async (to) => { const oldURL = 'http://x/admin' + here().hash; to(); await settle(); await p.hears.hashchange({ oldURL }); await settle(); };
     const none = () => {};
     const ctx = vm.createContext({
@@ -42,7 +42,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
         location: { pathname: '/admin', search: '', get hash() { return here().hash; } }, event: undefined,
         history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state) { p.entries.splice(p.at + 1, Infinity, { hash: here().hash, state }); p.at += 1; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
         addEventListener: (type, run) => { p.hears[type] = run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
-        sessionStorage: { getItem: (k) => ({ loggedUser: 'staff', userRole: role })[k] || null }, showNotification: (text) => { p.said = text; },
+        sessionStorage: { getItem: (k) => ({ loggedUser: 'staff', userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
         incidentsFetch: (url) => (url.includes('/usual') || url.includes('/traces') ? new Promise(none) : new Promise((resolve, reject) => { p.asks.push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
         maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
@@ -117,9 +117,9 @@ test('Back, Forward and an address open the page they name, but never change the
     await p.follow('#users');
     assert.equal(p.on(), 'users-page');
     // a drawer with typed text: hidden with its page it would still block the whole screen
-    p.windows = [{ getClientRects: () => [] }, { getClientRects: () => [{}] }];
+    p.windows = [{ getClientRects: () => [{}], append: (note) => { note.on = 'window'; } }, { getClientRects: () => [] }];
     const drawer = p.windows;
-    const stays = () => assert.deepEqual([p.on(), p.hash(), p.said, p.dialog.open], ['users-page', '#users', 'Close the open window first.', false]);
+    const stays = () => assert.deepEqual([p.on(), p.hash(), p.said, p.note.on, p.dialog.open], ['users-page', '#users', 'Close the open window first.', 'window', false]);
     for (let i = 0; i < 2; i += 1) {
         p.said = '';
         await p.move(-1);
@@ -281,6 +281,18 @@ test('the side panel of a visitor has the link, and keeps the keyboard on it whe
     p.document.activeElement = p.link;
     p.run('view.sync()');
     assert.equal(p.back, true);
+});
+
+test('the email preview adds no step of its own to Back and Forward', async () => {
+    const made = (name) => ({ name, hidden: true, cloneNode: () => made(name + ' copy'), replaceWith(next) { page.frame = next; } });
+    const page = { frame: made('frame') }, first = page.frame;
+    const ctx = vm.createContext({ console, fetch: async () => ({ ok: true, json: async () => ({ success: true, preview: { html: '<p>Hello</p>' } }) }),
+        document: { addEventListener() {}, getElementById: (id) => (id === 'email-preview-frame' ? page.frame : null) } });
+    ctx.window = ctx;
+    vm.runInContext(read('email') + ';globalThis.load = loadEmailPreview', ctx);
+    await ctx.load();
+    await ctx.load();
+    assert.deepEqual([page.frame.name, page.frame.srcdoc, page.frame.hidden, 'srcdoc' in first], ['frame copy copy', '<p>Hello</p>', false, false]);
 });
 
 test('a past dot of the live twin opens its journey by its number and its arrival', () => {
