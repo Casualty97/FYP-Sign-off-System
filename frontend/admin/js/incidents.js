@@ -323,7 +323,7 @@ function incidentFacts(incident) {
             if (e.firstSeen) add('First seen', incidentStamp(e.firstSeen));
             break;
         case 'path':
-            add(INCIDENT_PATH_STEP_LABEL[incident.subject] || incidentWords(incident.subject || 'step'), e.state === 'warn' ? 'Warning' : 'Down', '', e.state === 'warn' ? '' : 'bad');
+            add(INCIDENT_PATH_STEP_LABEL[incident.subject] || incidentWords(incident.subject || 'step'), e.state === 'warn' ? 'Warning' : e.state === 'silent' ? 'Leaves not loading' : 'Down', '', e.state === 'warn' ? '' : 'bad');
             if (incidentIsNumber(e.runs)) add('Failed checks', `${e.runs} in a row`);
             if (e.since) add('Since', incidentClock(e.since));
             if (e.summary) add('Last answer', incidentText(e.summary));

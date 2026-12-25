@@ -27,6 +27,8 @@ function said(inc, data = {}) {
         effect: [...page.run('miEffect(inc)')], flag: page.run('miFlag(inc)'), part: page.run('miPartOf(inc)'), page };
 }
 
+const incidentTile = (page, state) => page.run(`(({ label, value }) => ({ label, value }))(incidentFacts({ detector: 'path', subject: 'wall', status: 'open', evidence: { state: '${state}' } })[0])`);
+
 test('questions that load again: the tablets that opened the page during the fault still need somebody', () => {
     const gone = said(row({ look: 'gone' }));
     assert.equal(gone.panel, 'Look at each tablet ' + TABLETS + ' The newest check did not find the fault any more. When it stays that way, the incident closes by itself.');
@@ -34,6 +36,11 @@ test('questions that load again: the tablets that opened the page during the fau
     const over = said(ended(10 * MIN));
     assert.ok(over.panel.endsWith(TABLETS), over.panel);
     assert.equal(over.todo, TABLETS);
+    // the band says it too in the minutes after the end
+    const band = (inc) => said(inc).page.run('mt.overview = { state: "ok", lastRun: null, faults: [] }; mt.failed = false; miAutoShow = miPolicyLoad = () => {}; mtBandExtra({ s: "ok", text: "Visitors can sign off.", sub: "Checked 1 min ago." })');
+    assert.equal(band(ended(5 * MIN)).text, 'The sign off checks pass again.');
+    assert.ok(words(band(ended(5 * MIN)).sub).endsWith(TABLETS + ' Checked 1 min ago.'), band(ended(5 * MIN)).sub);
+    assert.ok(!band(ended(5 * MIN, { subject: 'save' })).sub.includes(TABLETS));
     // a day later the tablets were opened again anyway
     assert.ok(said(ended(DAY - MIN)).panel.includes(TABLETS));
     const old = said(ended(DAY + MIN));
@@ -67,14 +74,15 @@ test('an incident of the wall screen is told as the wall, not as a step of the s
     assert.deepEqual(wall.effect, ['The page on the wall does not load its leaves. Visitors do not need it to sign off.', 'The page on the wall did not load its leaves. Visitors do not need it to sign off.']);
     assert.equal(wall.flag, 'wall screen, no wall page loaded its leaves for 12 minutes');
     assert.equal(wall.part, 'tree');
-    assert.equal(wall.page.run('INCIDENT_PATH_STEP_LABEL.wall'), 'Wall screen');
+    const tile = (state) => ({ ...incidentTile(wall.page, state) });
+    assert.deepEqual([tile('silent'), tile('down')], [{ label: 'Wall screen', value: 'Leaves not loading' }, { label: 'Wall screen', value: 'Down' }]);
     const logged = (inc) => { const p = said(inc, { incident: inc }).page; p.run('miLoadFile("7"); miPaintFile()'); return words(p.parts['mt-file'].innerHTML); };
     assert.ok(logged(row({ subject: 'wall' })).includes('Logged by the wall screen check'));
     assert.ok(logged(row()).includes('Logged by the path check'));
 });
 
 test('one failed check or one quiet tablet does not prove that every visitor was stopped', () => {
-    for (const subject of ['start', 'db', 'save']) {
+    for (const subject of ['start', 'db', 'save', 'mail']) {
         for (const text of said(row({ subject })).effect) assert.match(text, /\bmay not\b/, subject);
     }
     const quiet = said(row({ detector: 'tablets', kind: 'offline', subject: 'x', evidence: { name: 'Entrance' } }));

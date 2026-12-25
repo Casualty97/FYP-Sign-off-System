@@ -484,7 +484,7 @@ function miEffect(inc) {
     if (step === 'db') return ['Feedback from visitors may not be saved.', 'Feedback from visitors may not have been saved.'];
     if (step === 'questions') return ['The feedback form shows no questions.', 'The feedback form showed no questions.'];
     if (step === 'save') return ['Visitors may not be able to save their sign off.', 'Visitors may not have been able to save their sign off.'];
-    if (step === 'mail') return ['Visitors do not get their email after feedback.', 'Visitors did not get their email after feedback.'];
+    if (step === 'mail') return ['Visitors may not get their email after feedback.', 'Visitors may not have got their email after feedback.'];
     if (d === 'tablets') {
         const name = e.name || (Array.isArray(e.names) && e.names.length ? miJoin(e.names.map(String)) : 'a tablet');
         return ['Visitors at ' + name + ' may not be able to give feedback.', 'Visitors at ' + name + ' may not have been able to give feedback.'];
@@ -1093,7 +1093,7 @@ function mtOpenFault() {
 // what such a fault is called after "Visitors can sign off, but". '' when it has no words of its own
 function miBandWords(inc) {
     const e = miEv(inc), d = inc.detector;
-    if (d === 'services') return inc.kind === 'slow' ? 'the database is slow' : inc.subject === 'email' ? 'no email can be sent' : '';
+    if (d === 'services') return inc.kind === 'slow' ? 'the database is slow' : inc.subject === 'email' ? 'emails may not be sent' : '';
     if (d === 'tablets') return e.name ? (/^tablet\b/i.test(e.name) ? '' : 'the tablet ') + e.name + ' is offline' : '';
     return d !== 'disk' ? '' : inc.kind === 'full' ? 'the disk is almost full' : 'the disk is filling up';
 }
@@ -1177,7 +1177,7 @@ function mtBandExtra(v) {
             // said when the checks closed the incident: a person can close one while the server is still down
             text = !miIsKiosk(back) ? 'The sign off checks pass again.' : back.closing && back.closing.reason === 'quiet' ? 'The kiosk server answers again.' : v.text;
             // "Closed" alone could mean the kiosk here
-            sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (v.sub || ''));
+            sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (miTabletsAfter(back) ? miTabletsAfter(back) + ' ' : '') + (v.sub || ''));
         } else if (mi.policy.undone && !busy) {
             text = 'The sign off checks pass again.';
             sub = 'Previous settings restored ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
