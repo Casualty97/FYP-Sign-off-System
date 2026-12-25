@@ -7,7 +7,7 @@
     "lint": "eslint .",
     "contracts": "node tests/contracts/run.js",
     "routes:update": "node tests/contracts/run.js --update-snapshot",
-    "test:unit": "node --require ./tests/unit/consoleToStderr.js --test \"tests/unit/**/*.test.js\"",
+    "test:unit": "node tests/run-unit.js",
     "check": "npm run lint && npm run contracts && npm run test:unit",
     "smoke": "node tests/smoke.js --no-submit",
     "smoke:full": "node tests/smoke.js",
