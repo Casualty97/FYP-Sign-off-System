@@ -394,6 +394,7 @@ app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user 
 app.use(adminSessions.dropEnded);
 app.use('/api/admin', rememberRestore);
 app.use('/api/pledgeboard/admin', rememberRestore); // the admin page's pledge routes ask for a sign-in too
+app.use(require('./core/auditActions').watch); // the Audit Logs rows of the admin actions that write none themselves
 app.use('/api/admin/remember', rememberRoutes);
 // sign-out after no activity: the minutes every admin page counts (backend/core/idleSignOut.js)
 const { router: idleSignOutRoutes } = require('./core/idleSignOut');
@@ -740,6 +741,8 @@ function printServerInfo(isHttps) {
     // <Jun Kai start>
     // audit entries wait in files on this PC while the database is down; first, so everything below can use it
     require('./core/pendingAudit').start();
+    // from when on every change of an admin has an audit row, for the incident file
+    require('./core/auditSince').start();
     // why the last run ended and this one began, and the policy check after the PC was off (History on Server Schedule)
     kioskRunLog.begin({ port: PORT, https: isHttps, host: addressNow });
     hardwareSampler.start();
@@ -771,6 +774,7 @@ function kioskPageLine() {
             const setting = String(process.env.KIOSK_AUTOMATION || 'on').toLowerCase();
             const why = setting === 'off' ? 'automation is off on this machine'
                 : setting === 'dry-run' ? 'automation only logs on this machine'
+                : !kioskOpenState.hoursKnown() ? 'the mode or the policies could not be read'
                 : require('./features/serverControl/control').readModeConfig().mode !== 'auto' ? 'Manual mode' : 'Automatic mode';
             return `🚪 Kiosk page: open now (${why})`;
         }

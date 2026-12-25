@@ -42,7 +42,7 @@ function setup({ aiFile = null, model = async () => MODEL_ANSWER, refused = () =
     if (aiFile) fs.writeFileSync(aiPath, JSON.stringify(aiFile));
     // the incident settings file in memory; null: not written yet, as on a fresh install
     let aiopsFile = null;
-    const aiopsStore = { read: () => (aiopsFile ? JSON.parse(JSON.stringify(aiopsFile)) : null), write: (value) => { aiopsFile = JSON.parse(JSON.stringify(value)); } };
+    const aiopsStore = { note: () => ({ problem: null, held: false, builtIn: false }), partProblem: () => null, read: () => (aiopsFile ? JSON.parse(JSON.stringify(aiopsFile)) : null), write: (value) => { aiopsFile = JSON.parse(JSON.stringify(value)); } };
     const writeJson = (file, value) => { if (refused(path.basename(file))) throw new Error('no space left (test)'); writeJsonAtomic(file, value); };
     const ai = createStore({ file: () => aiPath, aiops: aiopsStore, writeJson });
     const incidentSettings = () => settings.repair(aiopsFile || {});

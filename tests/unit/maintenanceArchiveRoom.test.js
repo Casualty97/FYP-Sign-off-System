@@ -173,7 +173,7 @@ test('the reader caches for 10 minutes, retries a failed preview after a minute 
     fail = true;
     const kept = await current();
     assert.equal(calls, 2);
-    assert.equal(kept, first, 'a failed read keeps the last answer');
+    assert.deepEqual(kept, first, 'a failed read keeps the last answer');
     now += 30 * 1000;
     await current();
     assert.equal(calls, 2, 'not asked again within the minute');

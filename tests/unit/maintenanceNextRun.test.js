@@ -98,7 +98,7 @@ test('the band and the panel say the same about the next run by itself, and it i
         `${LABEL} ran by itself 2 times and the incident is still open, so it waits for a System Admin now.`,
         `${LABEL} does not run by itself now, because the incident was acknowledged. A System Admin can approve it.`,
         `${LABEL} does not run by itself while anomaly detection is switched off. A System Admin can approve it.`,
-        `${LABEL} does not run by itself while Operating Hours keep the kiosk closed. A System Admin can approve it.`,
+        `${LABEL} does not run by itself while Operating Hours keep the kiosk closed or cannot be read. A System Admin can approve it.`,
         `${LABEL}: the start is recorded as failed. This one needs a person.`,
         `${LABEL}: the start is recorded as failed. If nobody approves it, it runs by itself not before ${clock(22)}.`,
         'Found at 9:00 am. This one needs a person.'

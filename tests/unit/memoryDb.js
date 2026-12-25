@@ -9,9 +9,9 @@ const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 // Only the tables and columns the tests need. A time is kept as a number and comes back as a Date, as mysql2 gives it.
 const TABLES = `
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email_encrypted TEXT);
-    CREATE TABLE feedback (id INTEGER PRIMARY KEY, user_id INTEGER, metadata TEXT, photo_path TEXT, processed_photo_path TEXT,
+    CREATE TABLE feedback (id INTEGER PRIMARY KEY, user_id INTEGER, metadata TEXT, photo_path TEXT COLLATE NOCASE, processed_photo_path TEXT COLLATE NOCASE,
         data_retention TEXT DEFAULT 'longterm', is_active INTEGER DEFAULT 1, created_at INTEGER);
-    CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT, feedback_progress TEXT);
+    CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT COLLATE NOCASE, feedback_progress TEXT);
     CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, created_at INTEGER);
 `;
 
@@ -34,8 +34,10 @@ function memoryDb() {
             await new Promise((resolve) => setImmediate(resolve)); // a real answer never comes in the same moment
             const error = await db.before(sql, params);
             if (error) throw error;
-            const values = params.map((value) => (value instanceof Date ? value.getTime() : value));
-            const statement = lite.prepare(fromMysql(sql));
+            if (/^SET /.test(sql)) return [];
+            const values = params.flat().map((value) => (value instanceof Date ? value.getTime() : value));
+            let nth = 0; // IN (?) takes a list, as in mysql2
+            const statement = lite.prepare(fromMysql(sql).replace(/\?/g, () => [params[nth++]].flat().map(() => '?').join(', ')));
             if (!/^\s*SELECT/i.test(sql)) return { affectedRows: Number(statement.run(...values).changes) };
             return statement.all(...values).map((row) => {
                 const plain = { ...row };
@@ -52,7 +54,13 @@ function memoryDb() {
         ask(sql, params).then((result) => done.call({ lastID: null, changes: result.affectedRows }, null), (error) => done.call({ lastID: null, changes: 0 }, error));
     };
     db.query = db.all;
-    db.pool = { promise: () => ({ query }) };
+    db.held = 0;      // the connections that were taken from the pool and not given back
+    db.destroyed = 0; // the ones that were closed instead
+    const getConnection = async () => {
+        db.held++;
+        return { query, release: () => { db.held--; }, destroy: () => { db.held--; db.destroyed++; } };
+    };
+    db.pool = { promise: () => ({ query, getConnection }) };
 
     // for the tests themselves: never counted in asked, never stopped by before
     db.add = (table, row) => {

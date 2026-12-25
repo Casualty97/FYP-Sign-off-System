@@ -192,6 +192,16 @@ test('a database that answered between two outages: they stay two, also when nob
         await k.run(30);
         assert.deepEqual(k.backs().map((m) => m.subject), [`${BACK} (it was down 2 times since ${day('9:09 am')})`]);
     });
+    // a check that was only held (core/readGuard.js) found the database answering, so no pause is told between the two
+    await play({}, async (k) => {
+        await k.down(4); // 9:09 to 9:12
+        k.w.dbError = failed('stand in: a table is locked', undefined, { held: true });
+        await k.run(2); // 9:13 and 9:14
+        await k.down(4); // 9:15 to 9:18
+        await k.run(30);
+        assert.deepEqual(k.log(), [`9:10 am ${FAULT}`, `9:29 am ${BACK} (it was down 2 times since ${day('9:09 am')})`]);
+        assert.equal(k.w.sent[1].lines[1], `It was not answering from ${day('9:15 am')} to ${day('9:19 am')} (Singapore time), 4 minutes. The checks counted 2 outages since ${day('9:09 am')}, and this was the last one.`);
+    });
     // an outage that was over joins one with a pause: 2 outages, and the last one has the pause
     await play({}, async (k) => {
         await k.down(3); // 9:09 to 9:11

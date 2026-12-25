@@ -499,14 +499,20 @@ function detectDrift({ series, metric, now, sensitivity }) {
 
 // points: 30 days of hourly used GB; percent: disk_percent now. Straight-line forecast from forecast.diskForecast,
 // trusted once the points span forecast.DISK_READY_DAYS (6 days, the same wait as every page that shows a full date;
-// a day was enough before 16 Dec 2026); the percent rules need no history.
-function detectDisk({ points, totalGb, percent, sensitivity }) {
-    const list = clean(points || []);
+// a day was enough before 16 Dec 2026); the percent rules need no history. readAt: when percent was read. When the newest
+// reading is too old for the pages that show a full date (forecast.ageOf, 26 hours), nothing is known about the disk now,
+// however full it was then. An open incident is held, or it would be closed as if the disk had recovered.
+function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
+    const nowMs = toMs(now);
+    const list = clean(points || []).filter((p) => !(p.t > nowMs)); // none from a time still to come (the clock was ahead)
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
     const last = list.length ? list[list.length - 1] : null;
+    const unknown = (note) => ({ ...noData(note), held: ['disk:'] });
+    const newest = last ? last.t : toMs(readAt);
+    if (Number.isFinite(nowMs) && Number.isFinite(newest) && forecast.ageOf({ measuredAt: new Date(newest).toISOString() }, nowMs).stale) return unknown('No disk sample for more than a day');
     const given = percent === null || percent === undefined || percent === '' ? NaN : Number(percent);
     const percentNow = Number.isFinite(given) ? given : last && total ? (last.v / total) * 100 : null;
-    if (percentNow === null) return noData('No disk samples yet');
+    if (percentNow === null) return last ? unknown('The newest disk sample has no value') : noData('No disk samples yet');
     const fit = list.length >= 2 && total ? forecast.diskForecast(list, total) : null;
     const ready = forecast.diskReady(fit);
     const usedGb = last ? last.v : total ? (percentNow / 100) * total : null;
@@ -590,9 +596,15 @@ function detectServices({ runs, now, sensitivity, quiet, everySeconds }) {
         const latest = history[history.length - 1].result;
         const summary = cut(String(latest.summary || ''), 140);
         const service = SERVICES[key];
-        out.push(anomaly('services', 'down', key, service.severity, `${service.title} (${n} checks in a row)`,
-            `The health check could not reach ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time.${summary ? ` Last message: ${summary}` : ''}`,
-            { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary, ...(service.afterWake === true ? { rule: 2 } : {}) }));
+        // A database check that got no answer in time (checks.js marks it) proves no more than that: the database may be
+        // running and too slow. With one of those in the row the words hold for both, and say neither down nor reach.
+        const late = key === 'database' ? failed.all.filter((entry) => entry.result.detail && entry.result.detail.noAnswer === true).length : 0;
+        const found = late
+            ? `The health check got no answer from ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time: ${late === n ? 'each time' : `in ${late} of them`} no answer came in time${late === n ? '' : ', in the others the connection failed'}.`
+            : `The health check could not reach ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time.`;
+        out.push(anomaly('services', 'down', key, service.severity, `${late ? 'Database not answering' : service.title} (${n} checks in a row)`,
+            `${found}${summary ? ` Last message: ${summary}` : ''}`,
+            { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary, ...(late ? { noAnswer: late } : {}), ...(service.afterWake === true ? { rule: 2 } : {}) }));
     }
     // A check that found the database down has no answer time, so it is left out here; while the newest check says
     // down, the down rule above speaks for the database
@@ -770,7 +782,10 @@ function runAll(input, settings) {
             ? { anomalies: [], state: 'muted', note: settleNote, held: ['timeOfDay:'] }
             : metrics(data.hourSeries, ['cpu', 'memory', 'gpu'], detectTimeOfDay, sensitivity)),
         drift: (sensitivity) => metrics(data.driftSeries, ['memory', 'disk'], detectDrift, sensitivity),
-        disk: (sensitivity) => combine([{ metric: 'disk', result: detectDisk({ ...(data.disk || {}), sensitivity }) }]),
+        disk: (sensitivity) => {
+            const result = detectDisk({ ...(data.disk || {}), sensitivity, now });
+            return { ...combine([{ metric: 'disk', result }]), held: result ? result.held : null };
+        },
         services: (sensitivity) => {
             const runs = (data.health && data.health.runs) || [];
             const found = detectServices({ runs, now, sensitivity, quiet, everySeconds: data.health && data.health.everySeconds });
