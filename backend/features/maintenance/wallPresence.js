@@ -19,8 +19,6 @@ const LOOK_MS = 60 * 1000;
 // a longer pause between two looks (the PC slept, the database hung), or a clock that moved by itself, starts the count again
 const GAP_MS = 3 * 60 * 1000;
 const JUMP_MS = 30 * 1000;
-// the age comes from the clock of the database, so the same load moves by some milliseconds from look to look
-const SAME_MS = 2 * 1000;
 const READ_MS = 5 * 1000;
 // a wall that was used in this time is one that staff expect. After that nothing is said about it
 const IN_USE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -86,8 +84,8 @@ const worked = (kiosk, loadAt) => Date.parse(kiosk.checkedAt) >= loadAt + ASK_MS
 // The looks. read() answers the rows; facts() what judge needs beside them, read fresh each time. mono: a clock that only
 // goes forward, so a PC clock that is set back or forward is noticed.
 function createWatch({ read, facts, now = Date.now, mono = () => performance.now() }) {
-    // the newest look: { at, mono, rows, fine, since, shut, proved }. since: the start of the looks without a hole. proved:
-    // { load, tick }, from when on the kiosk server was known to work after that load
+    // the newest look: { at, mono, rows, fine, since, shut, proved }. since: the start of the looks without a hole. proved: from
+    // when on the kiosk server has been known to work after the page should have asked again, null when it is not
     let last = null;
     let looking = null, startTick = null, openedAt = null;
 
@@ -99,13 +97,13 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
         if (startTick === null) startTick = tick;
         // hours that are null say that nobody set any; undefined, that they could not be read
         const shut = f.open === false || f.hours === null;
+        // moves on with every look that finds it closed, so it stops at the first one that finds it open
         if (jumped) openedAt = null;
-        else if (last && last.shut && f.open === true && f.hours) openedAt = at;
+        else if (last && last.shut) openedAt = at;
         // while one of these is missing nothing can be proved, and a wall gets its full time again afterwards
         const fine = Array.isArray(rows) && f.open === true && !!f.hours && !!f.kiosk && f.kiosk.answers === true && f.saves !== false;
-        const page = fine ? newestOf(rows) : null, load = page ? at - page.age : NaN;
-        const same = !hole && last.proved && Math.abs(last.proved.load - load) < SAME_MS;
-        const proved = page && worked(f.kiosk, load) ? (same ? last.proved : { load, tick }) : null;
+        const page = fine ? newestOf(rows) : null;
+        const proved = !page || !worked(f.kiosk, at - page.age) ? null : last && last.proved !== null ? last.proved : tick;
         last = { at, mono: tick, rows, fine, shut, proved, since: hole ? tick : last.since };
     }
     const look = () => {
@@ -118,7 +116,7 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
         const at = now(), tick = mono();
         if (!last || tick - last.mono > GAP_MS || Math.abs((at - last.at) - (tick - last.mono)) > JUMP_MS) return { state: last ? 'unread' : 'waiting', kind: null, lastAt: null, ...(last ? {} : { why: 'start' }) };
         const passed = tick - last.mono, rows = last.rows && last.rows.map((row) => ({ ...row, age_ms: isNumber(row.age_ms) ? Number(row.age_ms) + passed : null }));
-        return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved ? tick - last.proved.tick : 0, upMs: tick - startTick, openedAt, now: at });
+        return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved === null ? 0 : tick - last.proved, upMs: tick - startTick, openedAt, now: at });
     }
     return { look, state };
 }

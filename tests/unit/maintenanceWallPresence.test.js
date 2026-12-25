@@ -140,7 +140,7 @@ function world() {
 
 test('a page that stops is found after ten minutes, and one that loads again ends it at once', async () => {
     const w = world();
-    assert.equal(w.state(), 'waiting', 'before the first look nothing is known');
+    assert.deepEqual(w.watch.state(), { state: 'waiting', kind: null, lastAt: null, why: 'start' }, 'before the first look nothing is known');
     await w.watch.look();
     await w.go(30 * MIN, true);
     assert.equal(w.state(), 'running');
@@ -214,6 +214,23 @@ test('hours that were changed during the day count from the opening that a look 
         await w.go(11 * MIN);
         assert.equal(w.state(), 'silent');
     }
+    // open day and night by its hours: the opening that a look saw is still one to name
+    const always = world();
+    always.last = NOW - 3 * HOUR;
+    Object.assign(always, { open: false, hours: { since: NOW - DAY, opened: false } });
+    await always.watch.look();
+    await always.go(MIN);
+    always.open = true;
+    await always.go(MIN);
+    const seen = always.t;
+    await always.go(31 * MIN);
+    assert.deepEqual([always.state(), always.watch.state().opened], ['not-seen', iso(seen)]);
+    // the clock is set back after such an opening: its time lies ahead now and counts no more
+    always.t -= 2 * HOUR;
+    await always.watch.look();
+    await always.go(5 * MIN, true);
+    await always.go(12 * MIN);
+    assert.equal(always.state(), 'silent');
     // a server that started a minute ago does not know whether somebody is just switching the wall on
     const w = world();
     w.last = NOW - 20 * HOUR;
