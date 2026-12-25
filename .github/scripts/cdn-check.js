@@ -1,8 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // Asks for every file that the pages load from the internet and fails when one is gone (weekly, maintenance.yml).
 //   node .github/scripts/cdn-check.js
-// Some addresses in the pages are folders: the library adds the file name itself. A folder always answers 404, so a real
-// file of it is asked for instead.
+// Some addresses in the pages are folders: the library adds the file name itself. The answer for a folder says nothing
+// about its files, so a real file of it is asked for instead.
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
@@ -32,8 +32,8 @@ async function check(addresses, ask = (url) => fetch(url, { method: 'HEAD', sign
     const lines = [];
     for (const address of addresses) {
         const url = fileOf(address);
-        let answer = '';
-        for (let attempt = 1; attempt <= 2 && !/^(ok|404)$/.test(answer); attempt++) {
+        let answer = url.endsWith('/') ? 'a folder, and this check knows no file of it:' : '';
+        for (let attempt = 1; attempt <= 2 && !/^(ok|404|a folder.*)$/.test(answer); attempt++) {
             try { const r = await ask(url); answer = r.ok ? 'ok' : String(r.status); } catch (e) { answer = e.message; }
         }
         lines.push({ ok: answer === 'ok', text: `${answer} ${url}${url === address ? '' : ' (stands for the folder)'}` });
@@ -50,6 +50,6 @@ async function main() {
     process.exitCode = bad.length ? 1 : 0;
 }
 
-module.exports = { addressesIn, fileOf, check };
+module.exports = { addressesIn, pageFiles, fileOf, check };
 if (require.main === module) main();
 // <Jun Kai end>

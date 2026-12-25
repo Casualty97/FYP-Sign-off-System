@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { addressesIn, fileOf, check } = require('../../.github/scripts/cdn-check');
+const { addressesIn, pageFiles, fileOf, check } = require('../../.github/scripts/cdn-check');
 
 const ROOT = path.join(__dirname, '..', '..');
 const workflow = (name) => fs.readFileSync(path.join(ROOT, '.github', 'workflows', name), 'utf8').split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).map((line) => line.trim());
@@ -21,9 +21,9 @@ test('every address is found once, and a folder is replaced by a file of it', ()
 });
 
 test('the folders the pages really use are known here, so none of them is asked for as a folder', () => {
-    const core = ['core.js', 'faceDetect.js'].map((name) => fs.readFileSync(path.join(ROOT, 'frontend', 'feedback', 'js', name), 'utf8'));
-    const folders = addressesIn(core).filter((address) => !/\.[a-z]+$/i.test(address) && !/@[\d.]+$/.test(address));
-    assert.equal(folders.length, 2, folders.join());
+    const pages = pageFiles(path.join(ROOT, 'frontend')).map((name) => fs.readFileSync(name, 'utf8'));
+    const folders = addressesIn(pages).filter((address) => !/\.[a-z]+$/i.test(address) && !/@[\d.]+$/.test(address));
+    assert.ok(folders.length > 0, 'no folder was found');
     for (const address of folders) assert.notEqual(fileOf(address), address, address);
 });
 
@@ -32,6 +32,8 @@ test('a missing file fails, and one short fault of the network does not', async 
     const ask = async (url) => { asked.push(url); if (url === 'gone') return { ok: false, status: 404 }; if (url === 'shaky' && asked.filter((u) => u === url).length === 1) throw new Error('reset'); if (url === 'down') return { ok: false, status: 503 }; return { ok: true, status: 200 }; };
     assert.deepEqual(await check(['fine', 'gone', 'shaky', 'down'], ask), [{ ok: true, text: 'ok fine' }, { ok: false, text: '404 gone' }, { ok: true, text: 'ok shaky' }, { ok: false, text: '503 down' }]);
     assert.deepEqual(asked, ['fine', 'gone', 'shaky', 'shaky', 'down', 'down']);
+    const [folder] = await check(['https://unpkg.com/new/'], ask);
+    assert.deepEqual([folder.ok, asked.length], [false, 6], 'a folder without a known file is not asked for and not fine');
 });
 
 test('the weekly run is red when one of its two checks failed', () => {
@@ -52,6 +54,10 @@ test('a release is only made from main, after a look whether CI passed, and thre
     assert.equal(lines[look + 1], 'shell: bash');
     assert.ok(!lines.some((line) => line.startsWith('continue-on-error')));
     assert.ok(lines.slice(look).some((line) => line.includes('head_sha=$SHA&branch=main&event=push&status=success')));
+    // the look waits for the workflow with the name of ci.yml, and a draft never counts as a release
+    assert.ok(lines.includes(`workflows: [${workflow('ci.yml').find((line) => line.startsWith('name: ')).slice(6)}]`));
+    const tags = lines.filter((line) => line.includes('/releases?per_page=100'));
+    assert.ok(tags.length === 2 && tags.every((line) => line.includes('select(.draft | not)')));
     assert.ok(lines.some((line) => line.includes(`awk -v b="$BUILD" '$1 < b' | sort -rn | awk 'NR > 2 { print $2 }'`)));
 });
 // <Jun Kai end>

@@ -14,10 +14,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: release-main
-  cancel-in-progress: false
-
 jobs:
   build:
     # <Jun Kai/> only a green CI of a push to this repo's main: "branches: [main]" also matches a pull request from a
@@ -30,6 +26,10 @@ jobs:
     # gives the newest one; that is the address get-kiosk.ps1 uses.
     runs-on: windows-latest
     timeout-minutes: 45
+    # one release at a time. It stands here and not above: a start that this job skips must not push out a waiting release
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,11 +47,17 @@ jobs:
         run: |
           SHA=$(git rev-parse HEAD)
           git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main: nothing is published"; exit 1; }
-          GREEN=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&event=push&status=success" --jq .total_count)
+          # right after CI the list can be a moment behind, so it is asked up to five times
+          for try in 1 2 3 4 5; do
+            GREEN=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&event=push&status=success" --jq .total_count) || GREEN=0
+            [ "$GREEN" -gt 0 ] && break
+            [ "$try" = 5 ] || sleep 15
+          done
           if ! [ "$GREEN" -gt 0 ]; then echo "::error::no green CI run of main was found for $SHA: nothing is published"; exit 1; fi
           echo "CI passed for $SHA"
       # CI runs can finish out of order, so this run may belong to an older commit than the newest release. The build
       # number (commits on main) only grows, so a run whose build is not newer than every build release does nothing.
+      # A draft is what an interrupted upload leaves behind. No kiosk can load it, so it does not count as a release.
       - name: Is this build newer than the newest release?
         id: order
         shell: bash
@@ -59,7 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           BUILD=$(git rev-list --count HEAD)
-          NEWEST=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].tag_name' | sed -n -E 's/^build-([0-9]+)-[0-9a-f]{7,}$/\1/p' | sort -n | tail -1)
+          NEWEST=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' | sed -n -E 's/^build-([0-9]+)-[0-9a-f]{7,}$/\1/p' | sort -n | tail -1)
           if [ -n "$NEWEST" ] && [ "$NEWEST" -ge "$BUILD" ]; then
             echo "build $BUILD is not newer than the newest release (build $NEWEST): nothing is published"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -115,7 +121,12 @@ jobs:
           BUILD=$(git rev-list --count HEAD)
           KEEP="build-$BUILD-$(git rev-parse --short=7 HEAD)"
           gh release view "$KEEP" --json tagName --jq .tagName
-          gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].tag_name' | sed -n -E 's/^build-([0-9]+)-[0-9a-f]{7,}$/\1 &/p' | awk -v b="$BUILD" '$1 < b' | sort -rn | awk 'NR > 2 { print $2 }' > old.txt || true
+          # the release is out by now, so a list that cannot be read to its end is said and does not make the run red
+          if ! gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' > tags.txt; then
+            echo "::warning::the list of the releases could not be read to its end, so no older build release was deleted. The next release tries it again"
+            exit 0
+          fi
+          sed -n -E 's/^build-([0-9]+)-[0-9a-f]{7,}$/\1 &/p' tags.txt | awk -v b="$BUILD" '$1 < b' | sort -rn | awk 'NR > 2 { print $2 }' > old.txt
           echo "keeping $KEEP and the two builds before it, deleting $(wc -l < old.txt) older build release(s)"
           while read -r tag; do
             gh release delete "$tag" --yes
