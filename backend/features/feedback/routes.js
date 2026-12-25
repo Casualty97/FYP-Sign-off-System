@@ -643,6 +643,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     const theme = requestBody.theme || 'unknown';
     requestBody.retention = 'longterm';
     const retention = requestBody.retention;
+    let savedId = null; // <Jun Kai/> the id of the feedback, once the database has confirmed that it is saved
     
     try {
         const normalizedRetention = normalizeRetentionSelection(retention);
@@ -693,6 +694,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                 saveDone();
             }
         });
+        if (result) savedId = result.feedbackId; // <Jun Kai/>
 
         if (!dailyLimitCheck.allowed) {
             return res.status(429).json({
@@ -806,14 +808,18 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         }
     } catch (error) {
         console.error('❌ Error in submit-feedback:', error);
+        if (res.headersSent) return; // <Jun Kai/> the visitor has the answer already, and a second one cannot be sent
         const errorResponseTime = Date.now() - startTime;
         console.log(`⚠️ Error response sent in ${errorResponseTime}ms`);
         
-        res.status(500).json({ 
-            success: false, 
-            message: 'Feedback could not be submitted. Please try again.',
-            error: 'The feedback could not be saved.' // <Jun Kai/> the error itself is only printed above
-        });
+        // <Jun Kai start> "try again" only when nothing was saved, or the visitor is saved twice. The page shows the message
+        const [message, reason] = savedId
+            ? ['Your feedback is saved, so please do not send it again. The kiosk could not show the last page.', 'The feedback is saved, but the answer could not be finished.']
+            : error?.commitUnknown
+                ? ['The kiosk could not check whether your feedback was saved. Please tell a staff member before you send it again.', 'It is not known whether the feedback was saved.']
+                : ['Feedback could not be submitted. Please try again.', 'The feedback could not be saved.'];
+        res.status(500).json({ success: false, message, error: reason }); // the error itself is only printed above
+        // <Jun Kai end>
     }
 });
 

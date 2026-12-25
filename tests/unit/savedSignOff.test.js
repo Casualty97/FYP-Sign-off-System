@@ -48,7 +48,9 @@ function open(options = {}) {
         setEmail: async (key, email) => { const row = kiosk.table.find((r) => r.feedback_id === key.feedbackId); if (row) Object.assign(row, { email_state: email.state, email_ms: email.ms }); },
         savedLate: async (row) => { kiosk.table = kiosk.table.filter((r) => r.feedback_id !== null); await add(row); }
     };
-    kiosk.recorder = require('../../backend/features/trace/submissionTrace').createTracer(store, { tracingOn: () => true, goneWaitMs: options.goneWaitMs || 60000 }).watchSubmissions('main');
+    if (options.store) Object.assign(store, options.store);
+    const record = require('../../backend/features/trace/submissionTrace').createTracer(store, { tracingOn: () => options.tracing !== false, goneWaitMs: options.goneWaitMs || 60000 }).watchSubmissions('main');
+    kiosk.recorder = (req, res, next) => { kiosk.res = res; kiosk.leave = () => res.emit('close'); record(req, res, next); }; // leave: the visitor's screen goes away
     kiosk.impact = () => require('../../backend/features/maintenance/impact').countJourneys(kiosk.table);
     return kiosk;
 }
@@ -97,5 +99,281 @@ test('a row that has a feedback id is never shown or counted as not saved, whate
     assert.doesNotMatch(page.rfOutcome(row).short, /not saved/i);
     const counts = require('../../backend/features/maintenance/impact').countJourneys([row]);
     assert.deepEqual([counts.saved, counts.failed], [1, 0]);
+});
+
+// ---- after the commit ----
+
+// makes one line of the route throw: the console line that starts with these words
+const breakLine = (t, words) => {
+    const { debug } = console;
+    console.debug = (text) => { if (String(text).includes(words)) throw new Error('broken on purpose'); };
+    t.after(() => { console.debug = debug; });
+};
+
+test('a fault between the save and the answer: the visitor is told that it is saved and not to send it again', async (t) => {
+    const kiosk = open();
+    breakLine(t, 'Feedback submitted');
+    const { status, body } = await signOff(kiosk);
+    assert.equal(status, 500);
+    assert.equal(kiosk.commits, 1);
+    assert.match(body.message, /^Your feedback is saved, so please do not send it again/);
+    assert.doesNotMatch(JSON.stringify(body), /could not be saved|could not be submitted|try again/i);
+    const [row] = kiosk.table;
+    assert.deepEqual([row.outcome, row.feedback_id !== null, row.email_state], ['error', true, null]);
+    assert.deepEqual(card(kiosk), ['Saved, but the server answered with an error']);
+    const c = kiosk.impact();
+    assert.deepEqual([c.saved, c.answeredError, c.failed, c.unknown], [1, 1, 0, 0]);
+});
+
+test('a fault after the answer went out changes nothing for the visitor and does not end the server', async (t) => {
+    const kiosk = open();
+    const loose = [];
+    const onLoose = (error) => loose.push(error.message);
+    process.on('unhandledRejection', onLoose);
+    t.after(() => process.off('unhandledRejection', onLoose));
+    breakLine(t, 'response sent in');
+    assert.equal((await signOff(kiosk)).status, 200);
+    assert.deepEqual(loose, []);
+    assert.equal(kiosk.table[0].outcome, 'saved');
+    assert.equal(kiosk.table[0].email_state, 'queued', 'the answer promised an email that nobody started');
+});
+
+test('the passport is an extra: a device that cannot be remembered or looked up never throws, and opens nothing', () => {
+    const recent = require('../../backend/features/feedback/recentSignOff');
+    const req = { method: 'POST', socket: { remoteAddress: TABLET } };
+    let answered = null;
+    const res = { json(body) { answered = body; } };
+    recent.watch(req, res, () => {});
+    const body = { success: true, data: { email: { toString() { throw new Error('no text'); } } } };
+    res.json(body);
+    assert.equal(answered, body);
+    const other = 'nobody.else@example.com';
+    assert.equal(recent.signedOffHere(req, other), false);
+    recent.watch(req, res, () => {});
+    res.json({ success: true, data: { email: other } });
+    assert.equal(recent.signedOffHere(req, other), true);
+    assert.equal(recent.signedOffHere({ get socket() { throw new Error('no socket'); } }, EMAIL), false);
+});
+
+test('without the addresses of the PC the passport stays with the device that signed off', async (t) => {
+    const kiosk = open({ answer: (sql) => (/FROM users/.test(sql) && /email_encrypted IS NOT NULL/.test(sql) ? [{ id: 7, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), visit_count: 2 }] : undefined) });
+    const mock = noAddresses(t);
+    for (const ip of [TABLET, '192.168.50.5']) assert.equal((await signOff(kiosk, { ip })).status, 200);
+    assert.ok(await passport(kiosk), 'the tablet itself');
+    assert.equal(await passport(kiosk, '192.168.50.78'), null, 'another device');
+    mock.mock.restore();
+    t.mock.method(os, 'networkInterfaces', () => ({ made: [{ address: '192.168.50.5', family: 'IPv4', internal: false }] }));
+    assert.equal(await passport(kiosk, '192.168.50.5'), null, 'an address of the PC that was not known as one then');
+    assert.equal(await passport(kiosk, '127.0.0.1'), null);
+});
+
+test('a wall that cannot be told and an email that fails leave the sign off saved', async () => {
+    const kiosk = open();
+    require.cache[path.join(ROOT, 'backend/features/tree/routes.js')].exports.nudgeTreeScreens = () => { throw new Error('no screens'); };
+    kiosk.mails.push = () => { throw new Error('mail server down'); };
+    assert.equal((await signOff(kiosk)).status, 200);
+    assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].email_state], ['saved', 'failed']);
+    const c = kiosk.impact();
+    assert.deepEqual([c.saved, c.failed, c.emailsSent, c.emailsFailed, c.emailsUnknown], [1, 0, 0, 1, 0]);
+});
+
+test('an email that was due and never ended is not known, and one that was not due is none', async () => {
+    const kiosk = open({ settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
+    await signOff(kiosk);
+    assert.equal(kiosk.table[0].email_state, 'none');
+    const line = (email_state, since = 60000) => page.rfEmail({ email_state, email_ms: null }, since)[2];
+    assert.equal(line('none'), 'No thank you email. The visitor left no email address, or the email is switched off in settings.');
+    assert.equal(line('queued', 1000), 'The thank you email is on its way to the mail server.');
+    assert.equal(line('queued'), 'A thank you email was due, but whether it was sent was not recorded.');
+    assert.equal(line(null, 1000), 'No thank you email recorded yet.');
+    assert.equal(line(null), 'No thank you email recorded, so it is not known whether one was sent.');
+    assert.equal(line('sent'), 'The mail server took the thank you email.');
+    const c = require('../../backend/features/maintenance/impact').countJourneys([{ outcome: 'saved', feedback_id: 1, email_state: 'queued' }]);
+    assert.deepEqual([c.emailsSent, c.emailsFailed, c.emailsUnknown], [0, 0, 1]);
+});
+
+// ---- the commit itself ----
+
+const lost = () => Object.assign(new Error('Connection lost: The server closed the connection.'), { fatal: true, code: 'PROTOCOL_CONNECTION_LOST' });
+
+test('no answer to the commit is not known: not saved, not failed, and the visitor is not told to try again', async () => {
+    const kiosk = open();
+    kiosk.onCommit = (answer) => answer(lost());
+    const { status, body } = await signOff(kiosk);
+    assert.equal(status, 500);
+    assert.match(body.message, /could not check whether your feedback was saved\. Please tell a staff member/);
+    assert.match(body.error, /not known/);
+    assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].feedback_id], ['save_unknown', null]);
+    assert.deepEqual(card(kiosk), ['Not known if it was saved, the database connection broke']);
+    assert.equal(page.rfOutcome(kiosk.table[0]).saved, null);
+    kiosk.onCommit = null;
+    assert.equal((await signOff(kiosk)).status, 200, 'a later try goes through');
+    const c = kiosk.impact();
+    assert.deepEqual([c.received, c.saved, c.failed, c.unknown], [2, 1, 0, 1]);
+});
+
+test('a commit that the database refused is not saved', async () => {
+    const kiosk = open();
+    kiosk.onCommit = (answer) => answer(Object.assign(new Error('Got error 28 during COMMIT'), { errno: 1180, sqlState: 'HY000' }));
+    const { body } = await signOff(kiosk);
+    assert.match(body.message, /Please try again/);
+    assert.deepEqual([kiosk.table[0].outcome, kiosk.impact().failed, kiosk.impact().unknown], ['error', 1, 0]);
+});
+
+// ---- the visitor's screen ----
+
+test('a visitor who leaves during the save, and an answer that is cut off: saved, and never "the server answered"', async () => {
+    const kiosk = open();
+    kiosk.onCommit = (answer) => { kiosk.leave(); answer(); };
+    await signOff(kiosk);
+    kiosk.onCommit = null;
+    // the walls are told right after the answer was handed over, before it has gone out
+    require.cache[path.join(ROOT, 'backend/features/tree/routes.js')].exports.nudgeTreeScreens = () => {
+        Object.defineProperty(kiosk.res, 'writableFinished', { get: () => false }); // the stand in connection is never slow
+        assert.equal(kiosk.res.writableEnded, true);
+        kiosk.leave();
+    };
+    await signOff(kiosk);
+    assert.deepEqual(kiosk.table.map((r) => [r.outcome, r.feedback_id !== null, r.reply_ms, r.email_state]), [['client_gone', true, null, 'sent'], ['client_gone', true, null, 'sent']]);
+    assert.deepEqual(card(kiosk), Array(2).fill("Saved, but the visitor's screen left first"));
+    for (const row of kiosk.table) assert.doesNotMatch(page.rfSheet(row), /The server sent/);
+});
+
+test('a visitor who left while the save was still going on: not known, and saved late once it ends', async () => {
+    const kiosk = open({ goneWaitMs: 5 });
+    let go;
+    kiosk.onCommit = (answer) => { kiosk.leave(); go = answer; };
+    const sent = signOff(kiosk);
+    while (!kiosk.table.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].feedback_id], ['client_gone', null]);
+    assert.deepEqual([kiosk.impact().failed, kiosk.impact().unknown], [0, 1]);
+    assert.deepEqual(card(kiosk), ["The visitor's screen left before the save finished"]);
+    const states = [];
+    const watched = kiosk.table;
+    go();
+    await sent;
+    assert.equal(kiosk.table.length, 1);
+    assert.notEqual(kiosk.table, watched);
+    states.push(kiosk.table[0].outcome, kiosk.table[0].email_state);
+    assert.deepEqual(states, ['saved_late', 'sent']);
+    assert.deepEqual([kiosk.impact().saved, kiosk.impact().late, kiosk.impact().unknown], [1, 1, 0]);
+});
+
+test('a visitor who left and nothing was saved: not saved, not "not known"', async () => {
+    const kiosk = open({ answer: (sql) => { if (/^\s*INSERT INTO feedback /i.test(sql)) { kiosk.leave(); return new Error('Data too long'); } return undefined; } });
+    await signOff(kiosk);
+    assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].feedback_id], ['client_gone', null]);
+    assert.deepEqual(card(kiosk), ["Not saved, and the visitor's screen left first"]);
+    assert.deepEqual([kiosk.impact().failed, kiosk.impact().unknown], [1, 0]);
+});
+
+// ---- more than one ----
+
+test('genuine sign offs one after another and at the same moment are all saved, each with its own id', async () => {
+    const kiosk = open();
+    await signOff(kiosk);
+    await signOff(kiosk);
+    const both = await Promise.all([signOff(kiosk, { ip: '192.168.50.81' }), signOff(kiosk, { ip: '192.168.50.82', email: 'lim@example.com' })]);
+    assert.deepEqual(both.map((a) => a.status), [200, 200]);
+    assert.equal(kiosk.commits, 4);
+    assert.equal(new Set(kiosk.table.map((r) => r.feedback_id)).size, 4);
+    assert.equal(kiosk.impact().saved, 4);
+});
+
+test('a sign off stopped by the daily limit is no failure', async () => {
+    const kiosk = open({
+        settings: (config) => { config.validationRules = { ...config.validationRules, dailySubmissionLimit: 1 }; },
+        answer: (sql) => (/FROM users/.test(sql) ? [{ id: 7, email_encrypted: kiosk.auth.encryptEmail(EMAIL), visit_count: 1 }] : /COUNT\(\*\) AS count/.test(sql) ? [{ count: 5 }] : undefined)
+    });
+    assert.equal((await signOff(kiosk)).status, 429);
+    assert.deepEqual([kiosk.impact().limit, kiosk.impact().failed], [1, 0]);
+});
+
+// ---- without the database, without the recorder ----
+
+test('a database that does not answer, a recorder that cannot write and a recorder that is off', async () => {
+    const down = open({ answer: () => new Error('connect ECONNREFUSED') });
+    assert.equal((await signOff(down)).status, 500);
+    assert.equal(down.table[0].feedback_id, null);
+    assert.equal(down.impact().saved, 0);
+    const deaf = open({ store: { addTrace: async () => { throw new Error('no table'); } } });
+    assert.equal((await signOff(deaf)).status, 200);
+    assert.deepEqual([deaf.commits, deaf.told, deaf.mails.length], [1, 1, 1]);
+    const off = open({ tracing: false });
+    assert.equal((await signOff(off)).status, 200);
+    assert.deepEqual([off.table.length, off.commits, off.mails.length], [0, 1, 1]);
+});
+
+// ---- what the pages say ----
+
+test('the page and the server read every kind of row the same way', () => {
+    const { saveState } = require('../../backend/features/trace/saveState');
+    const seen = {};
+    for (const outcome of ['saved', 'saved_late', 'error', 'daily_limit', 'client_gone', 'save_unknown', null, 'something new'])
+        for (const feedback_id of [null, undefined, 43]) for (const line_ms of [null, 0]) for (const save_ms of [null, 0]) {
+            const row = { outcome, feedback_id, line_ms, save_ms };
+            const state = saveState(row);
+            assert.equal(page.rfSaveState(row), state, JSON.stringify(row));
+            assert.equal(page.rfOutcome(row).saved, { saved: true, 'not-saved': false, unknown: null }[state], JSON.stringify(row));
+            if (feedback_id === 43) assert.equal(state, 'saved');
+            seen[state] = (seen[state] || 0) + 1;
+        }
+    assert.deepEqual(Object.keys(seen).sort(), ['not-saved', 'saved', 'unknown']);
+    assert.equal(saveState({ outcome: 'client_gone', feedback_id: null, line_ms: null, save_ms: null }), 'not-saved', 'it never reached the saves');
+});
+
+test('the journey says what the server sent, not what the visitor saw', () => {
+    const base = { id: 1, received_at: 1000, committed_at: 1500, line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, email_state: 'sent', email_ms: 900 };
+    const text = (row) => page.rfSheet({ ...base, ...row }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    assert.match(text({ outcome: 'saved', feedback_id: 43 }), /answer that the feedback is saved\. Whether the visitor saw it is not recorded\./);
+    const error = text({ outcome: 'error', feedback_id: 43, email_state: null });
+    assert.match(error, /Feedback 43/);
+    assert.match(error, /sent it an error after the save/);
+    assert.match(error, /The server sent an error back to the visitor's screen/);
+    assert.doesNotMatch(error, /nothing was saved/);
+    assert.match(text({ outcome: 'error', feedback_id: null, committed_at: null }), /nothing was saved/);
+    const unknown = text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
+    assert.match(unknown, /broke before it confirmed the save/);
+    assert.match(unknown, /it is not known whether the feedback was saved/);
+    assert.doesNotMatch(unknown, /nothing was saved|Feedback 43/);
+    assert.match(text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);
+});
+
+test('the impact of an incident: a save answered with an error is no failure and no proof, and is named', () => {
+    const impact = require('../../backend/features/maintenance/impact');
+    const words = vm.runInThisContext(`${fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceImpact.js'), 'utf8')};maintenanceImpact;`);
+    const MIN = 60000, end = Date.parse('2026-12-20T04:00:00Z');
+    const ctx = { test: false, clock: () => '12:00', at: () => 'at 12:00', short: (s) => Math.round(s / 60) + ' min' };
+    const row = (t, outcome, more = {}) => ({ t, outcome, feedback_id: null, server: 'main', line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, committed_at: new Date(t).toISOString(), wall2d_ms: null, wall3d_ms: null, ...more });
+    const win = { from: end - 30 * MIN, to: end, realTo: end, open: false, cut: false, afterTo: end + 60 * MIN, reopened: false };
+    const read = (journeys, incident = {}, more = {}) => impact.receipt(incident, { journeys, walks: [], snaps: [] }, win, end + 120 * MIN, end - 100 * MIN, more);
+    const saved = (t, more) => row(t, 'saved', { feedback_id: 50, ...more }), erred = (t, more) => row(t, 'error', { feedback_id: 43, ...more });
+
+    const only = read([erred(end - 5 * MIN), row(end - 4 * MIN, 'save_unknown'), erred(end + 5 * MIN), row(end + 6 * MIN, 'saved_late', { feedback_id: 44 }), row(end + 7 * MIN, 'save_unknown')]);
+    assert.deepEqual([only.after.firstSignOff, only.after.failedBefore, only.after.unknownBefore, only.after.savedOnlyBefore], [null, 0, 1, 2]);
+    assert.match(words.recovery(only, ctx)[0], /^No visitor sign off was saved and answered in the hour after it ended\. 2 sign offs were saved, but the visitor got an error or had already left\. For 1 sign off it is not known whether it was saved\.$/);
+    const during = words.during(only, ctx);
+    assert.match(during.lead, /^1 of 2 sign offs/);
+    assert.match(during.lines[0], /^It got an error as the answer after the save/);
+    assert.match(during.lines[1], /^For 1 sign off it is not known whether it was saved/);
+    assert.ok(!during.lines.some((text) => /failed: the save went wrong/.test(text)));
+
+    const then = read([erred(end + 5 * MIN), row(end + 6 * MIN, 'error'), saved(end + 9 * MIN), erred(end + 10 * MIN)]);
+    assert.deepEqual([then.after.firstSignOff.afterMs, then.after.failedBefore, then.after.savedOnlyBefore], [9 * MIN, 1, 1]);
+    assert.match(words.recovery(then, ctx)[0], /1 sign off failed before it\. 1 sign off was saved, but the visitor got an error/);
+    assert.equal(words.recovery(read([saved(end + 5 * MIN)]), ctx)[0], 'The first visitor sign off was saved 5 min after it ended (12:00).');
+
+    // an outage nobody saw end only asks whether the database answered again, and a confirmed save shows that
+    const unseen = read([erred(end + 5 * MIN)], {}, { endKnown: false });
+    assert.equal(unseen.after.firstSignOff.afterMs, 5 * MIN);
+    assert.equal(unseen.after.savedOnlyBefore, 0);
+
+    // a kiosk server incident: the leaf of such a save on a wall still shows that the kiosk server gave it out
+    const kioskDown = { detector: 'services', kind: 'down', subject: 'kiosk' };
+    const wall = read([erred(end + 5 * MIN, { server: 'kiosk', wall2d_ms: 2000 })], kioskDown);
+    assert.equal(wall.after.firstSignOff.via, 'wall');
+    const none = read([erred(end + 5 * MIN, { server: 'kiosk' })], kioskDown);
+    assert.equal(none.after.firstSignOff, null);
+    assert.match(words.recovery(none, ctx)[0], /1 sign off was saved, but the visitor got an error/);
 });
 // <Jun Kai end>

@@ -8,6 +8,7 @@
 // would have come: a quiet stretch and a broken one both save nothing, so a "missed visitors" number would be a guess.
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
+const { saveState } = require('../trace/saveState');
 const { latestStart } = require('../aiops/episodes');
 const { closingOf, inOrder } = require('../aiops/fixRuns');
 
@@ -35,9 +36,15 @@ const totalOf = (r) => {
     return { ms: parts.reduce((s, v) => s + (isNumber(v) ? Number(v) : 0), 0), partial: !parts.every(isNumber) };
 };
 
-// the save went through: saved, saved late (it ended over a minute after the visitor's screen left, traceStore.js), or
-// the visitor's screen left after the feedback got its id (as usualTimes.js)
-const savedRow = (r) => r.outcome === 'saved' || r.outcome === 'saved_late' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
+// the save went through, whatever happened to the answer (saveState.js)
+const savedRow = (r) => saveState(r) === 'saved';
+// not saved because something went wrong. The daily limit stopping a sign off is no fault, and a save nobody saw end is
+// not known, so neither counts here
+const failedRow = (r) => saveState(r) === 'not-saved' && r.outcome !== 'daily_limit';
+const unknownRow = (r) => saveState(r) === 'unknown';
+// Saved, but the visitor did not get the answer in time: the server answered with an error, or the save ended over a
+// minute after the visitor's screen left. It shows that the database saved, not that the kiosk worked for a visitor
+const savedOnly = (r) => savedRow(r) && (r.outcome === 'error' || r.outcome === 'saved_late');
 
 // The stretch the receipt covers. open: the incident has no end yet. cut: longer than a day, so only its first day
 // is counted. afterTo: the end of the hour after the incident, or now when that hour has not passed. episodeAt: when
@@ -60,18 +67,22 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
 // where episodes.latestStart puts it, the same way the fault email and the playback find it.
 
 // The submissions received in the stretch: how many were saved (late: of those, how many ended over a minute after the
-// visitor's screen left), stopped by the daily limit, failed (an error, or the screen left before the save went
-// through), and what happened to their thank you emails
+// visitor's screen left; answeredError: of those, how many got an error as the answer), stopped by the daily limit,
+// failed (nothing was saved), unknown (nobody saw how the save ended), and what happened to their thank you emails
+// (emailsUnknown: an email was due and no end of it is recorded)
 function countJourneys(rows) {
-    const out = { received: 0, saved: 0, late: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null, slowestAtLeast: false };
+    const out = { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
         out.received += 1;
         if (savedRow(r)) out.saved += 1;
         else if (r.outcome === 'daily_limit') out.limit += 1;
-        else out.failed += 1;
+        else if (failedRow(r)) out.failed += 1;
+        else out.unknown += 1;
         if (r.outcome === 'saved_late') out.late += 1;
+        if (savedRow(r) && r.outcome === 'error') out.answeredError += 1;
         if (r.email_state === 'sent') out.emailsSent += 1;
         else if (r.email_state === 'failed') out.emailsFailed += 1;
+        else if (r.email_state === 'queued') out.emailsUnknown += 1;
         if (savedRow(r)) {
             // the slowest is "at least" only when a row with a step missing is still slower than every complete one
             const total = totalOf(r);
@@ -162,15 +173,16 @@ function databaseDownIn(incident, data, a, b, own) {
 // their sign offs prove nothing about it. The kiosk server (port 3003) saves the sign offs sent to it, and the wall
 // screens load their leaves from it (trace/wallWatch.js writes when a wall loaded a leaf). The proof of a saved row:
 // { at, via, row }, or null. For any other incident it is the time the row was received.
+// anySave: only whether the database answered again is asked, so a save whose visitor got no answer in time counts too
 const isKioskOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'kiosk';
-function proofOf(r, kioskOnly) {
-    // a save that ended over a minute after the visitor's screen left does not show the kiosk working again
-    if (!savedRow(r) || r.outcome === 'saved_late') return null;
-    if (!kioskOnly) return { at: r.t, via: null, row: r };
+function proofOf(r, kioskOnly, anySave = false) {
+    if (!savedRow(r)) return null;
+    const answered = anySave || !savedOnly(r);
+    if (!kioskOnly) return answered ? { at: r.t, via: null, row: r } : null;
     const committed = msOf(r.committed_at);
     const walls = [r.wall2d_ms, r.wall3d_ms].filter(isNumber).map(Number).filter((v) => v >= 0);
     const wallAt = committed !== null && walls.length ? committed + Math.min(...walls) : null;
-    const kioskAt = r.server === 'kiosk' ? r.t : null;
+    const kioskAt = r.server === 'kiosk' && answered ? r.t : null;
     if (kioskAt === null && wallAt === null) return null;
     return kioskAt !== null && (wallAt === null || kioskAt <= wallAt) ? { at: kioskAt, via: 'kiosk', row: r } : { at: wallAt, via: 'wall', row: r };
 }
@@ -233,9 +245,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const later = (t) => t > end && t <= win.afterTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
         const signOffsKnown = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
-        const proofs = signOffsKnown ? journeys.map((r) => proofOf(r, kioskOnly)).filter((p) => p && later(p.at)) : [];
+        const proofs = signOffsKnown ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
+        // how many of these came in after the end and before the first proof, or null when they were not recorded
+        const before = (test) => (signOffsKnown ? journeys.filter((r) => later(r.t) && counted(r) && test(r) && (!firstSaved || r.t < firstSaved.at)).length : null);
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave
@@ -253,7 +267,10 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             walksKnown,
             // whether the sign offs after the end were recorded, so "none saved" can be told from "not known"
             signOffsKnown,
-            failedBefore: signOffsKnown ? journeys.filter((r) => later(r.t) && counted(r) && !savedRow(r) && r.outcome !== 'daily_limit' && (!firstSaved || r.t < firstSaved.at)).length : null,
+            failedBefore: before(failedRow),
+            unknownBefore: before(unknownRow),
+            // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
+            savedOnlyBefore: before((r) => savedOnly(r) && !proofOf(r, kioskOnly, !endKnown)),
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
             firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null,

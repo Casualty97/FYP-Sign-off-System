@@ -6,9 +6,14 @@
 //   line_left     the submission left the line of saves and asked the save gate (backend/features/archive/saveGate.js)
 //   gate_passed   the save gate let it through
 //   committed     the save's database transaction committed (backend/core/db.js), with the new feedback id
+//   commit_unknown  the connection broke before the database answered the commit (db.js): saved or not, nobody can tell
 //   released      the save step ended, saved or not, and the gate was released
 //   replied       the reply went out (the response's finish event, below)
 //   email_start, email_done   the thank you email (backend/features/email/service.js), which ends after the reply
+// The answer of the route also says whether a thank you email is due, which is kept until the email ends: 'none' or
+// 'queued', then 'sent' or 'failed'. No email state at all means that it was not recorded.
+// What the outcome says about the save is worked out in one place (saveState.js): a feedback id only comes from a
+// confirmed commit, so a row that has one is a saved feedback, even when the answer was an error.
 // Only the first time of each step counts. Recording never stops or slows a submission: the row is written after the
 // reply and any problem is reported once and ignored.
 const traceStore = require('./traceStore');
@@ -31,7 +36,8 @@ const guard = (step) => (...args) => {
 
 // The outcome kept in the row, or null when the submission gets no row: it was turned away before it reached the line
 // of saves (a bad form, too many requests), so nothing about the save can be learned from it
-function outcomeFor(status, gone, reachedLine) {
+function outcomeFor(status, gone, reachedLine, commitUnknown = false) {
+    if (commitUnknown) return 'save_unknown';
     let outcome = null;
     if (status >= 200 && status < 300) outcome = 'saved';
     else if (status === 429 && reachedLine) outcome = 'daily_limit';
@@ -55,6 +61,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         let row = null;
         let emailStartedAt = null;
         let email = null;
+        let emailDue = null; // 'queued' or 'none', from the answer of the route
 
         const gap = (from, to) => (steps[from] === undefined || steps[to] === undefined ? null : Math.max(0, Math.round(steps[to] - steps[from])));
 
@@ -65,11 +72,21 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             }
             if (emailStartedAt === null || email) return;
             email = { state: detail && detail.success ? 'sent' : 'failed', ms: Math.max(0, Math.round(now() - emailStartedAt)) };
-            // before the row is written the email goes into it; after, it is added once that write is done
+            addEmail(email);
+        }
+
+        // before the row is written the email goes into it; after, it is added once the writes before it are done
+        function addEmail(result) {
             if (!finished || !written || !feedbackId) return;
             const key = { feedbackId, receivedAt: new Date(steps.received) };
-            const result = email;
-            written.then((ok) => ok && traceStore.safely(() => store.setEmail(key, result)));
+            written = written.then((ok) => ok && traceStore.safely(() => store.setEmail(key, result)).then(() => ok));
+        }
+
+        // body: what the route answers. Only read here, never changed
+        function answered(body) {
+            if (!body || body.success !== true || !body.data || typeof body.data.emailQueued !== 'boolean') return;
+            emailDue = body.data.emailQueued ? 'queued' : 'none';
+            if (!email) addEmail({ state: emailDue, ms: null });
         }
 
         // The visitor's screen left and the save ended after the recorder stopped waiting (goneWaitMs), so the row went
@@ -83,6 +100,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         }
 
         return {
+            answered,
             mark(step, detail) {
                 if (step === 'email_start' || step === 'email_done') return emailStep(step, detail);
                 if (steps[step] !== undefined) return;
@@ -102,7 +120,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             finish(status, gone) {
                 if (finished) return;
                 finished = true;
-                const outcome = outcomeFor(status, gone, steps.line_left !== undefined);
+                const outcome = outcomeFor(status, gone, steps.line_left !== undefined, feedbackId === null && steps.commit_unknown !== undefined);
                 if (!outcome) return;
                 row = {
                     feedbackId,
@@ -116,7 +134,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                     committedAt: steps.committed === undefined ? null : new Date(steps.committed),
                     outcome,
                     waitedBehind,
-                    emailState: email ? email.state : null,
+                    emailState: email ? email.state : emailDue,
                     emailMs: email ? email.ms : null
                 };
                 written = traceStore.safely(() => store.addTrace(row));
@@ -129,6 +147,11 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
     function follow(trace, res) {
         let gone = false;
         let timer = null;
+        const json = res.json;
+        res.json = function (body) {
+            guard(trace.answered)(body);
+            return json.call(this, body);
+        };
         const end = res.end;
         res.end = function (...args) {
             guard(() => {

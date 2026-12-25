@@ -53,22 +53,39 @@ function rfTotal(t) {
 // the server's clock now, from the time it sent with the last list
 const rfNow = () => (rf.at ? rf.at + (Date.now() - rf.atLocal) : Date.now());
 
-// how a submission ended: the dot, the pill of the journey and the short line of the card. saved is null when the
-// visitor's screen left before the save finished, because the save may still have finished after that
+// whether the feedback is saved: 'saved', 'not-saved' or 'unknown'. The same rule as the server's (backend/features/trace/
+// saveState.js): the feedback id is only recorded once the database has confirmed the save, so it decides
+function rfSaveState(t) {
+    const none = (v) => v === null || v === undefined;
+    if (!none(t.feedback_id) || t.outcome === 'saved' || t.outcome === 'saved_late') return 'saved';
+    if (t.outcome === 'error' || t.outcome === 'daily_limit') return 'not-saved';
+    if (t.outcome === 'client_gone' && (none(t.line_ms) || !none(t.save_ms))) return 'not-saved';
+    return 'unknown';
+}
+
+// how a submission ended: the dot, the pill of the journey and the short line of the card. saved is null when nobody saw
+// how the save ended: the visitor's screen left while it was still going on, or the connection to the database broke
 function rfOutcome(t) {
-    const hasId = t.feedback_id !== null && t.feedback_id !== undefined;
+    const state = rfSaveState(t);
     const w2 = rfMs(t.wall2d_ms) !== null, w3 = rfMs(t.wall3d_ms) !== null;
     const walls = w2 && w3 ? 'both walls loaded it' : w2 ? 'the 2D wall loaded it' : w3 ? 'the 3D wall loaded it' : '';
     if (t.outcome === 'saved') return { kind: 'ok', pill: 'Saved', s: '', saved: true, short: walls ? 'Saved, ' + walls : 'Saved' };
-    if (t.outcome === 'daily_limit') return { kind: 'person', pill: 'Daily limit', s: 'person', saved: false, short: "Not saved because this email reached today's limit" };
-    if (t.outcome === 'error') return { kind: 'bad', pill: 'Error', s: 'open', saved: false, short: 'Not saved because the server hit an error' };
+    if (t.outcome === 'daily_limit' && state !== 'saved') return { kind: 'person', pill: 'Daily limit', s: 'person', saved: false, short: "Not saved because this email reached today's limit" };
+    if (t.outcome === 'error') {
+        return state === 'saved'
+            ? { kind: 'person', pill: 'Saved, then error', s: 'person', saved: true, short: 'Saved, but the server answered with an error' }
+            : { kind: 'bad', pill: 'Error', s: 'open', saved: false, short: 'Not saved because the server hit an error' };
+    }
+    if (t.outcome === 'save_unknown' && state !== 'saved') return { kind: 'bad', pill: 'Not known', s: 'open', saved: null, short: 'Not known if it was saved, the database connection broke' };
     // the save ended over a minute after the visitor's screen left, when the recorder had stopped waiting for it
     if (t.outcome === 'saved_late') return { kind: 'person', pill: 'Saved late', s: 'person', saved: true, short: "Saved late, over a minute after the visitor's screen left" };
     if (t.outcome === 'client_gone') {
-        return hasId
-            ? { kind: 'ok', pill: 'Saved', s: '', saved: true, short: "Saved, but the visitor's screen left first" }
+        if (state === 'saved') return { kind: 'ok', pill: 'Saved', s: '', saved: true, short: "Saved, but the visitor's screen left first" };
+        return state === 'not-saved'
+            ? { kind: 'person', pill: 'Not saved', s: 'person', saved: false, short: "Not saved, and the visitor's screen left first" }
             : { kind: 'person', pill: 'Left early', s: 'person', saved: null, short: "The visitor's screen left before the save finished" };
     }
+    if (state === 'saved') return { kind: 'ok', pill: 'Saved', s: '', saved: true, short: 'Saved, but how it was answered was not recorded' };
     return { kind: 'person', pill: 'Not known', s: 'person', saved: null, short: 'How it ended was not recorded' };
 }
 
@@ -161,7 +178,7 @@ function rfDotItem(t) {
         : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '' };
     const walls = ['2d', '3d'].map((kind) => {
         const ms = rfMs(t['wall' + kind + '_ms']);
-        return ms === null ? null : { kind, text: timed('Leaf on the ' + kind.toUpperCase() + ' wall', ms), slow: slow('wall' + kind, ms) };
+        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms), slow: slow('wall' + kind, ms) };
     }).filter(Boolean);
     return {
         id, server: t.server, receivedAt: miMs(t.received_at),
@@ -347,11 +364,13 @@ function rfSheet(t) {
 // section 1: the four steps on one time line, each bar starting where the step before it ended
 function rfServer(t, total) {
     // when the visitor's screen left first, the server could not send the answer, so it has no reply time
-    const gone = t.outcome === 'client_gone' || t.outcome === 'saved_late';
+    const gone = rfLeft(t), failed = t.outcome === 'error' || t.outcome === 'save_unknown';
     const steps = RF_STAGES.map(([key, field, name, hint]) => ({
         key, name, ms: rfMs(t[field]), none: key === 'reply' && gone ? 'not sent' : 'not recorded',
         hint: key === 'save' && t.outcome === 'daily_limit' ? 'Checked the daily limit, which was already reached'
-            : key === 'reply' && gone ? "The visitor's screen had already left, so the answer did not reach it" : hint
+            : key === 'save' && t.outcome === 'save_unknown' ? 'The connection to the database broke before it confirmed the save'
+            : key === 'reply' && gone ? "The connection to the visitor's screen ended before the answer had gone out"
+            : key === 'reply' && failed ? "Sent an error back to the visitor's screen" : hint
     }));
     const sum = steps.reduce((n, s) => n + (s.ms || 0), 0);
     const timed = steps.filter((s) => s.ms !== null);
@@ -376,7 +395,7 @@ function rfServer(t, total) {
             + (s.ms !== null ? '<b>' + miEsc(rfDur(s.ms)) + '</b>' : '<b class="is-none">' + miEsc(s.none) + '</b>') + '</li>';
     }).join('');
     const lines = [];
-    if (total !== null && !gone) lines.push("<p>The server sent the answer back to the visitor's screen " + miEsc(rfDur(total)) + ' after the feedback arrived.</p>');
+    if (total !== null && !gone) lines.push('<p>The server sent ' + (failed ? 'an error' : 'the answer') + " back to the visitor's screen " + miEsc(rfDur(total)) + ' after the feedback arrived.</p>');
     const behind = rfMs(t.waited_behind);
     if (behind !== null) {
         lines.push('<p class="mt-soft">' + (behind === 0 ? 'No other save was ahead of it in the line.'
@@ -401,6 +420,9 @@ function rfUsualNote(steps) {
         + ' have been timed in the 30 days before this one. So far: ' + n + '.</p>';
 }
 
+// the connection to the visitor's screen ended before the answer had gone out
+const rfLeft = (t) => t.outcome === 'client_gone' || t.outcome === 'saved_late' || (t.outcome === 'save_unknown' && rfMs(t.reply_ms) === null);
+
 // section 2: the visitor's screen, the thank you email and the two walls
 function rfNext(t, o) {
     const items = [];
@@ -411,12 +433,12 @@ function rfNext(t, o) {
             + miEsc(text) + (slow ? '<b class="rf-slow">slower than usual</b>' : '') + (usual ? '<small class="rf-usual">' + miEsc(usual) + '</small>' : '')
             + '</span></li>');
     };
-    const screen = {
-        saved: ['', 'Was told the feedback was saved.'],
-        client_gone: ['is-wait', 'Left before the answer came back.'],
-        saved_late: ['is-wait', 'Left before the answer came back.'],
-        daily_limit: ['is-wait', "Was told this email address has reached today's feedback limit."],
-        error: ['is-bad', 'Was told the save failed.']
+    // only what the server sent is known, not what the screen showed
+    const screen = rfLeft(t) ? ['is-wait', 'Its connection ended before the answer had gone out, so it probably did not show one.'] : {
+        saved: ['', 'The server sent it the answer that the feedback is saved. Whether the visitor saw it is not recorded.'],
+        daily_limit: ['is-wait', "The server sent it the answer that this email address has reached today's feedback limit."],
+        error: ['is-bad', o.saved ? 'The server sent it an error after the save. The visitor may have sent the feedback again.' : 'The server sent it the answer that the save failed.'],
+        save_unknown: ['is-bad', 'The server sent it an error. If the feedback was saved after all, sending it again saves it twice.']
     }[t.outcome] || ['is-none', 'Not recorded.'];
     add([screen[0], "Visitor's screen", screen[1]]);
     if (o.saved === false) {
@@ -424,27 +446,29 @@ function rfNext(t, o) {
     } else {
         const from = miMs(t.committed_at) ?? miMs(t.received_at);
         const since = from === null ? Infinity : rfNow() - from;
-        add(rfEmail(t, since, o.saved));
+        add(rfEmail(t, since));
         if (o.saved) {
             add(rfWall(t, '2d', since));
             add(rfWall(t, '3d', since));
         } else {
-            add(['is-none', 'Walls', t.outcome === 'client_gone' ? "Not followed, because the save had not finished when the visitor's screen left."
+            add(['is-none', 'Walls', t.outcome === 'client_gone' ? "Not followed, because the end of the save was not recorded after the visitor's screen left."
                 : 'Not followed, because it is not known whether the feedback was saved.']);
         }
     }
     return '<section class="mt-fsec"><h4><i>2</i>What happened next</h4><ul class="mt-log is-steps rf-next">' + items.join('') + '</ul></section>';
 }
 
-// no email state means no thank you email was queued: no valid email address, or both emails switched off in settings.
-// It is also empty for the few seconds the email is still being sent
-function rfEmail(t, since, saved) {
+// 'none' and 'queued' are what the server's answer said, 'sent' and 'failed' how the email ended. 'sent' means that the mail
+// server took it, not that it arrived. No state at all means that it was not recorded: an error came first, or the row is
+// an old one from when only the end of an email was kept
+function rfEmail(t, since) {
     const ms = rfMs(t.email_ms);
-    if (t.email_state === 'sent') return ['', 'Email', 'The thank you email was sent' + (ms !== null ? ' in ' + rfDur(ms) : '') + '.', rfUsual(rf.openId, t, 'email', ms)];
+    if (t.email_state === 'sent') return ['', 'Email', 'The mail server took the thank you email' + (ms !== null ? ' after ' + rfDur(ms) : '') + '.', rfUsual(rf.openId, t, 'email', ms)];
     if (t.email_state === 'failed') return ['is-bad', 'Email', 'The thank you email could not be sent' + (ms !== null ? ' (' + rfDur(ms) + ' spent trying)' : '') + '.'];
-    if (since < RF_EMAIL_WAIT_MS) return ['is-wait', 'Email', 'No thank you email recorded yet.'];
-    if (!saved) return ['is-none', 'Email', 'No thank you email recorded.'];
-    return ['is-none', 'Email', 'No thank you email. The visitor left no email address, or the email is switched off in settings.'];
+    if (t.email_state === 'none') return ['is-none', 'Email', 'No thank you email. The visitor left no email address, or the email is switched off in settings.'];
+    if (since < RF_EMAIL_WAIT_MS) return ['is-wait', 'Email', t.email_state === 'queued' ? 'The thank you email is on its way to the mail server.' : 'No thank you email recorded yet.'];
+    if (t.email_state === 'queued') return ['is-none', 'Email', 'A thank you email was due, but whether it was sent was not recorded.'];
+    return ['is-none', 'Email', 'No thank you email recorded, so it is not known whether one was sent.'];
 }
 
 // how long after the save each wall loaded the leaf, or the plain reason it was not timed. The walls show one tree at a
