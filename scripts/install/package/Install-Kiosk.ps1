@@ -88,6 +88,7 @@ function Get-LoginApp([string]$Root) {
     }
     Stop-Here "no app folder in $Root has its settings and its Node.js, so the database cannot be read" $ExitFailed
 }
+function Stop-Undecided { Stop-Here 'the kiosk stays closed until this is decided: run update.cmd or install.cmd by hand, it asks what to do' $ExitRefused }
 # Everything that is needed before the database is replaced by the backup of the note: the backup is the right file,
 # what visitors saved after it is counted and saved, and the present database is copied next to it. Returns $false when
 # the database has to stay as it is. $Closed: the kiosk was closed from the backup until now, in this same run.
@@ -106,15 +107,18 @@ function Confirm-PutBack([string]$Root, $Note, [bool]$Closed) {
     $done = Join-Path $folder 'put-back.json'
     if (Test-Path -LiteralPath $done) { return $true }
     $rows = Join-Path $folder 'newer-sign-offs.json'
-    $code = 0
-    if (-not $Closed) { $code = Invoke-SignOffs $login @('newer', '--since', (Join-Path $folder 'last.json'), '--out', $rows, '--summary', "$done.part") }
+    $code = Invoke-SignOffs $login @('newer', '--since', (Join-Path $folder 'last.json'), '--out', $rows, '--summary', "$done.part")
     $counted = ($code -eq 0 -or $code -eq 10)
+    # counted also when the kiosk was closed: a server started with another Node.js (npm start) is not found and stopped.
+    # But a half changed database cannot always be counted, and then the closed kiosk is the answer: nobody
+    $nobody = ($Closed -and -not $counted)
+    if ($nobody) { $code = 0; $counted = $true }
     if ($code -ne 0) {
         $what = 'It could not be counted whether visitors signed off after the backup was made'
         if ($counted) { $what = "The database holds $((Read-JsonFile "$done.part").text)" }
         Write-Note $what
         if ($script:NonInteractive) {
-            Write-Bad "$what, so nothing was put back: run update.cmd or install.cmd by hand, it asks what to do"
+            Write-Bad "$what, so nothing was put back"
             Remove-Item -LiteralPath $rows, "$done.part" -Force -ErrorAction SilentlyContinue
             return $false
         }
@@ -134,7 +138,7 @@ function Confirm-PutBack([string]$Root, $Note, [bool]$Closed) {
     }
     try {
         if (-not $counted) { Write-JsonFile "$done.part" ([pscustomobject]@{ rowCount = -1 }) }
-        elseif ($Closed) { Write-JsonFile "$done.part" ([pscustomobject]@{ rowCount = 0 }) }
+        elseif ($nobody) { Write-JsonFile "$done.part" ([pscustomobject]@{ rowCount = 0 }) }
         Save-ToDisk "$done.part"
         Move-File "$done.part" $done
     } catch { if ($code -ne 0) { throw }; Write-Note "$($_.Exception.Message)" }
@@ -178,7 +182,6 @@ function Undo-Update([string]$Root, $Note) {
         try { Restore-FromBackup $Root $app $Note } catch { Stop-Here "$($_.Exception.Message). The backup is safe in $Root\data\backups\$($Note.backup). Run install.cmd again." $ExitFailed }
         Write-Ok "the database is back as it was before the update (from the backup in $Root\data\backups\$($Note.backup))"
     } else { Write-Ok 'the database was not changed' }
-    if ($Note.record) { Save-InstallInfo $Root $Note.record }
     $file = Get-UnfinishedFile $Root
     if (Test-Path -LiteralPath $file) { Remove-File $file }
     if (-not (Remove-AppFolder $new $app $Root)) { Write-Note "$new could not be deleted, the next run tries again" }
@@ -276,7 +279,7 @@ function Repair-Leftovers([string]$Root) {
             Remove-File $noteFile
         } else {
             Write-Step "The update to build $($note.to) stopped half way (was the PC turned off?): the version and database from before it are put back"
-            if (-not (Confirm-PutBack $Root $note $false)) { Stop-Here 'the kiosk stays closed until this is decided' $ExitRefused }
+            if (-not (Confirm-PutBack $Root $note $false)) { Stop-Undecided }
             Undo-Update $Root $note
             # for Maintenance and Diagnostics. Not "tried", so the nightly update may try this build again: it did not fail
             Save-UpdateNote $Root $app 'put-back' $note.from $note.to ([long]$note.startedMs) 'the update was cut off (was the PC turned off?)' $false ([bool]$note.database)
@@ -831,7 +834,7 @@ function Save-Backup([string]$Root, [string]$App, $Build) {
         $code = Invoke-Native 'robocopy.exe' @($settings, (Join-Path $part 'backend-data'), '/E', '/XD', 'archives', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2') -Quiet
         if ($code -ge 8) { throw "the settings could not be copied into the backup (robocopy exit code $code)" }
     }
-    Save-ToDisk $sql
+    foreach ($name in @('database.sql', 'last.json', 'env.txt')) { Save-ToDisk (Join-Path $part $name) }
     $sum = Get-Sha256 $sql
     $folder = Get-StampedFolder $Root "build$Build"
     Move-Folder $part $folder
@@ -849,8 +852,7 @@ function Install-Update($Plan, $Pkg, $Info) {
     $closed = $false     # the kiosk is stopped and nothing can start it
     $migrated = $false   # the database changes of the new version have begun
     $inPlace = $false    # the new version is in app
-    # record: install.json of the version before, which may already name the new port and MySQL (Update-MySql)
-    $note = [pscustomobject]@{ from = $Info.build; to = $Pkg.build; startedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); backup = ''; backupSha256 = ''; database = $false; record = $Info }
+    $note = [pscustomobject]@{ from = $Info.build; to = $Pkg.build; startedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); backup = ''; backupSha256 = ''; database = $false }
     $before = @()
     $checkFrom = $Info.build
     $checkStarted = $note.startedMs
@@ -924,7 +926,6 @@ function Install-Update($Plan, $Pkg, $Info) {
         $next.updatedAt = (Get-Date).ToString('s')
         if ("$env:KIOSK_PACKAGE_SOURCE") { $next.source = "$env:KIOSK_PACKAGE_SOURCE" }
         if (@($next.items | Where-Object { $_.id -eq 'app' }).Count -eq 0) { Add-Record $next 'folder' 'app' "kiosk program files in $app" }
-        Save-InstallInfo $root $next
         Write-Ok "build $($Pkg.build) is now in $app, with the settings, keys, visitor photos and logs ($count uploaded picture(s) copied)"
         if ($Plan.Role -eq 'WallPC') { Install-Shortcuts $next $app }
         if (-not $NoStart) {
@@ -939,6 +940,7 @@ function Install-Update($Plan, $Pkg, $Info) {
                 Write-Note 'the result file of the update check does not match this update, so the new version stays'
             }
         }
+        # only now: with the old number in it, the nightly update comes back after a power cut in the check
         Save-InstallInfo $root $next
         [void](Remove-AppFolder $old $app $root)
         Save-UpdateNote $root $app 'kept' $checkFrom $Pkg.build $checkStarted $null $migrated $false
@@ -959,8 +961,9 @@ function Install-Update($Plan, $Pkg, $Info) {
             [void](Stop-KioskServers $root)
             $note.database = $note.database -and $migrated
             if (-not (Confirm-PutBack $root $note (-not $inPlace))) {
-                if (-not $inPlace) { Stop-Here 'the kiosk stays closed until this is decided' $ExitRefused }
+                if (-not $inPlace) { Stop-Undecided }
                 Open-App $app
+                Save-InstallInfo $root $next
                 [void](Remove-AppFolder $old $app $root)
                 Write-Note "build $($Pkg.build) stays, although it failed: the version before does not have those sign offs"
                 Save-UpdateNote $root $app 'kept' $checkFrom $Pkg.build $checkStarted $null $migrated $false
