@@ -260,9 +260,15 @@ const dashboardWidgets = (function () {
             gpu: !gpu ? 'No GPU reading on this PC' : gpu.memoryUsedMb ? gb(gpu.memoryUsedMb) + ' GB' + (gpu.memoryTotalMb ? ' of ' + gb(gpu.memoryTotalMb) + ' GB' : '') + ' memory in use' : '',
             disk: live.disk ? live.disk.usedGb + ' of ' + live.disk.totalGb + ' GB used on the project drive' : ''
         };
+        // the same in the few words that fit on a tile; the whole sentence stands in its tip
+        const brief = {
+            memory: live.memory ? gb(live.memory.usedMb) + ' of ' + gb(live.memory.totalMb) + ' GB' : '',
+            gpu: gpu && gpu.memoryUsedMb ? gb(gpu.memoryUsedMb) + ' GB memory' : '',
+            disk: live.disk ? live.disk.usedGb + ' of ' + live.disk.totalGb + ' GB' : ''
+        };
         return HW_PARTS.map(([key, name, tip]) => {
             const v = now[key], line = lines[key] || { warn: 85, critical: 95 };
-            return { key, name, tip, v, note: notes[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
+            return { key, name, tip, v, note: notes[key] || '', brief: brief[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
         });
     }
     const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -529,6 +535,7 @@ const dashboardWidgets = (function () {
                     const n = p.v === null ? null : Math.round(p.v);
                     const read = hour.filter((pt) => typeof pt[p.key] === 'number'), past = read.map((pt) => pt[p.key]);
                     const note = p.key === 'cpu' ? (past.length ? 'Peak ' + Math.round(Math.max.apply(null, past)) + '% in the last hour' : '') : p.note;
+                    const brief = p.key === 'cpu' ? (past.length ? 'Peak last hour ' + Math.round(Math.max.apply(null, past)) + '%' : '') : p.brief;
                     const tip = (n === null ? 'No reading' : n + '% in use · ' + HW_WORDS[p.level]) + '|' + p.tip + (note ? ', ' + note : '');
                     let tile = '<div class="wg-hw-tile hw-key-' + p.key + '" data-s="' + p.level + '" data-tip="' + esc(tip) + '"><div class="wg-hw-top"><span class="wg-hw-name">' + p.name + '</span>' +
                         (it.size === 'L' ? '<span class="wg-hw-pill">' + HW_WORDS[p.level] + '</span>' : it.size === 'M' ? '<i class="wg-hw-dot" aria-hidden="true"></i>' : '') + '</div>' +
@@ -537,7 +544,7 @@ const dashboardWidgets = (function () {
                     if (it.size === 'L') {
                         const top = Math.min(100, Math.max(10, Math.max.apply(null, past.concat(0)) * 1.25));
                         const tips = read.map((pt) => Math.round(pt[p.key]) + '% in use|' + p.name + ' at ' + clock(pt.t));
-                        tile += '<div class="wg-hw-spark hw-key-value">' + (past.length >= 2 ? line(past, top, false, tips) : '') + '</div><div class="wg-hw-note">' + esc(note || HW_WORDS[p.level]) + '</div>';
+                        tile += '<div class="wg-hw-spark hw-key-value">' + (past.length >= 2 ? line(past, top, false, tips) : '') + '</div><div class="wg-hw-note">' + esc(brief || HW_WORDS[p.level]) + '</div>';
                     }
                     return tile + '</div>';
                 }).join('') + '</div>';
