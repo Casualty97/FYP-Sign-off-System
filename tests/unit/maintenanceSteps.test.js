@@ -156,7 +156,7 @@ test('the fault panel has what it means on top, one next step on the left and wh
     const { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
     assert.equal(top, 'The feedback form shows no questions.');
     // the list begins with something to do: what visitors meet stands on top already
-    assert.match(left, /^Your next step What to try No fix can run for this one, so a person has to do it\. Press Check again on this incident/);
+    assert.match(left, /^Your next step (?:Tell visitors who wait .*? )?Press Check again on this incident/);
     assert.doesNotMatch(left, /Visitors cannot answer the feedback form/);
     assert.match(right, /^What was found Flagged: questions, the questions answered 500, 2 failed checks in a row Check again/);
     assert.equal(html.split('mt-go-k').length - 1, 1);
@@ -164,7 +164,7 @@ test('the fault panel has what it means on top, one next step on the left and wh
     assert.equal(playbooks.helpFor(row, null).steps[0].text, 'Visitors cannot answer the feedback form.');
     // a first step that asks for something stays, also when it begins with what visitors meet
     const start = incident({ subject: 'start', title: 'Kiosk start screen not loading (2 checks in a row)' });
-    assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /so a person has to do it\. Visitors may see an error instead of the start screen\. Open the kiosk page on one tablet/);
+    assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /^Your next step (?:Visitors may see an error instead of the start screen\.|Tell visitors who wait .*?) Open the kiosk page on one tablet/);
     // no advice yet is one line with its button, and advice gets its box
     assert.match(html, /<div class="mt-adv is-ask">/);
     assert.match(panelOf(incident({ advice: { source: 'rules', at: iso(NOW - MIN), summary: 'Look at the disk.', likelyCauses: [] } }), {}).html, /<div class="mt-adv">/);

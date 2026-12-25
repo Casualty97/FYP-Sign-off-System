@@ -59,7 +59,7 @@ test('the answer under the title names the worst thing, whatever is on the board
     // green needs both lists and a passed sign off check
     assert.deepEqual(await said({ incidents: [], alerts: quiet }), ['calm', NONE + '.', 'Reading the last sign off check.', undefined]);
     assert.deepEqual(await said({ incidents: [], alerts: quiet }, OK), ['ok', 'Visitors can sign off.', NONE + '.', undefined]);
-    assert.deepEqual((await said({ incidents: [incident({ look: 'gone' })], alerts: quiet }, OK)).slice(0, 3), ['ok', 'Visitors can sign off.', NONE + '. What is still listed needs nobody now.']);
+    assert.deepEqual((await said({ incidents: [incident({ look: 'gone' })], alerts: quiet }, OK)).slice(0, 3), ['ok', 'Visitors can sign off.', NONE + '. What is still listed is being handled or was not found any more.']);
     assert.deepEqual(await said({ incidents: [], alerts: quiet }, { s: 'meant', text: 'The kiosk is closed.', sub: 'x' }), ['calm', 'The kiosk is closed.', NONE + '.', undefined]);
     assert.deepEqual(await said({ incidents: [], alerts: quiet }, { s: 'off', text: 'Some checks gave no answer.', sub: 'Saving a sign off could not be checked. Press Check now to check again.' }), ['calm', 'Some checks gave no answer.', 'Saving a sign off could not be checked. ' + NONE + '.', '']);
     // a failed check that is no incident yet

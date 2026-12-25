@@ -216,6 +216,7 @@ const miBuild = (value, other) => (value ? 'build ' + String(value) : other);
 // the box on the map an incident belongs to, or null
 function miPartOf(inc) {
     const step = miStepOf(inc);
+    if (inc.detector === 'path' && inc.subject === 'wall') return 'tree';
     if (miIsKiosk(inc)) return 'kiosk';
     if (miIsRestart(inc)) return 'admin';
     if (step) return maintenanceVerdict.PART[step] || 'database';
@@ -456,10 +457,18 @@ function miFixResult(inc, data) {
 
 // ---- what a fault means ----
 
+// The feedback form asks for its questions once, when it opens. A tablet that opened it during the fault stays without them, also
+// after the server gives them again, and no check sees that. Said until a day after the end; '' for every other incident
+function miTabletsAfter(inc) {
+    const lost = inc.detector === 'path' && inc.subject === 'questions' && !inc.test && inc.verdict !== 'false-alarm' && !(miDone(inc) && Date.now() - miMs(inc.resolved_at) > MI_DAY);
+    return lost ? 'Open the kiosk page again on each tablet where the questions are missing.' : '';
+}
+
 // one sentence for visitors: [while it is open, after it ended]
 function miEffect(inc) {
     const e = miEv(inc), d = inc.detector, step = miStepOf(inc);
     const title = miSentence(incidentText(String(inc.title || 'Something needs a look')));
+    if (d === 'path' && inc.subject === 'wall') return ['The page on the wall does not load its leaves. Visitors do not need it to sign off.', 'The page on the wall did not load its leaves. Visitors do not need it to sign off.'];
     if (d === 'path' && e.state === 'warn') {
         const st = maintenanceVerdict.STEP[inc.subject];
         return [st && st.warn ? st.warn : title, title];
@@ -471,16 +480,16 @@ function miEffect(inc) {
         return ['The tablets cannot reach the admin server, so visitors cannot give feedback.', 'The tablets could not reach the admin server' + (gap ? ' for ' + gap : '') + ', so visitors could not give feedback.'];
     }
     if (miIsPutBack(inc)) return ['The kiosk is stopped while the update runs, so visitors cannot give feedback.', 'The kiosk was stopped while the update ran, so visitors could not give feedback.'];
-    if (step === 'start') return ['Visitors cannot start feedback on the tablets.', 'Visitors could not start feedback on the tablets.'];
-    if (step === 'db') return ['Feedback from visitors cannot be saved.', 'Feedback from visitors could not be saved.'];
+    if (step === 'start') return ['Visitors may not be able to start feedback on the tablets.', 'Visitors may not have been able to start feedback on the tablets.'];
+    if (step === 'db') return ['Feedback from visitors may not be saved.', 'Feedback from visitors may not have been saved.'];
     if (step === 'questions') return ['The feedback form shows no questions.', 'The feedback form showed no questions.'];
-    if (step === 'save') return ['Visitors cannot save their sign off.', 'Visitors could not save their sign off.'];
+    if (step === 'save') return ['Visitors may not be able to save their sign off.', 'Visitors may not have been able to save their sign off.'];
     if (step === 'mail') return ['Visitors do not get their email after feedback.', 'Visitors did not get their email after feedback.'];
     if (d === 'tablets') {
         const name = e.name || (Array.isArray(e.names) && e.names.length ? miJoin(e.names.map(String)) : 'a tablet');
-        return ['Visitors at ' + name + ' cannot give feedback.', 'Visitors at ' + name + ' could not give feedback.'];
+        return ['Visitors at ' + name + ' may not be able to give feedback.', 'Visitors at ' + name + ' may not have been able to give feedback.'];
     }
-    if (d === 'disk') return ['The server PC disk is filling up.', 'The server PC disk was filling up.'];
+    if (d === 'disk') return ['The server PC disk is full or filling up.', 'The server PC disk was full or filling up.'];
     if (MI_PC.includes(d)) {
         const metric = INCIDENT_METRIC_LABEL[inc.subject] || INCIDENT_METRIC_LABEL[e.metric] || 'Hardware';
         return [metric + ' use on the server PC is higher than usual.', metric + ' use on the server PC was higher than usual.'];
@@ -526,11 +535,13 @@ function miFlag(inc) {
     const e = miEv(inc), runs = Number(e.runs) || 0;
     if (inc.detector === 'path') {
         const st = maintenanceVerdict.STEP[inc.subject];
-        return [st ? st.label.toLowerCase() : 'visitor path', miLower(miNoStop(e.summary)), runs > 1 ? runs + ' failed checks in a row' : ''].filter(Boolean).join(', ');
+        return [st ? st.label.toLowerCase() : inc.subject === 'wall' ? 'wall screen' : 'visitor path', miLower(miNoStop(e.summary)), runs > 1 ? runs + ' failed checks in a row' : ''].filter(Boolean).join(', ');
     }
     if (inc.detector === 'services' && inc.kind === 'down') {
         const name = miLower(INCIDENT_SERVICE_LABEL[inc.subject] || 'The service');
         const still = inc.closing && inc.closing.stillDown;
+        // the check knows more than that nothing answered, for example that the server cannot be reached
+        if (inc.subject === 'email' && e.summary) return ['mail', miLower(miNoStop(incidentText(String(e.summary)))), runs > 1 ? runs + ' failed checks in a row' : ''].filter(Boolean).join(', ');
         // how long is not known for these two: nobody saw the end, or the checks paused in the middle
         if (e.until && e.endKnown === false) return name + ' did not answer, ' + (runs > 1 ? runs + ' failed checks in a row, the last ' : 'one failed check ') + miAt(e.until);
         if (e.until && still) return name + ' did not answer' + (still.since ? ' ' + miAt(still.since) : '') + ', and answered again ' + miAt(e.until);
@@ -627,7 +638,7 @@ function miFixHtml(inc, data) {
     if (done) {
         const end = miEnding(inc), passed = !!fix && fix.found === 'passed';
         return '<div class="mt-do"' + (end[0] === 'itself' || miFixEnded(inc) ? ' data-s="done"' : '') + '>' + (fix && fix.found ? badge() : '') + '<p><b>' + miEsc(end[1]) + '.</b></p><p>' +
-            miEsc(end[2] + (passed && fix.check ? ' Checked after the fix: ' + maintenanceVerdict.fixProof(fix.check) : '')) + '</p></div>';
+            miEsc(end[2] + (passed && fix.check ? ' Checked after the fix: ' + maintenanceVerdict.fixProof(fix.check) : '')) + '</p>' + (miTabletsAfter(inc) ? '<p><b>' + miTabletsAfter(inc) + '</b></p>' : '') + '</div>';
     }
     if (fix && fix.state === 'running') {
         return '<div class="mt-do">' + badge() + '<p>' + miEsc(miTheFix(fix.label)) + ' is running. This takes about 30 seconds.</p><div class="mt-bar"><u></u></div></div>';
@@ -664,7 +675,8 @@ function miFixHtml(inc, data) {
     }
     // no fix ran, and the fault is not there any more: nothing has to be started or tried
     if (miLook(inc) === 'gone') {
-        return '<div class="mt-do"><p class="mt-go-q">Nothing to do now</p><p class="mt-go-why">The newest check did not find the fault any more.' + (inc.look === 'gone' ? ' When it stays that way, the incident closes by itself.' : '') + '</p></div>';
+        const tablets = miTabletsAfter(inc);
+        return '<div class="mt-do"><p class="mt-go-q">' + (tablets ? 'Look at each tablet' : 'Nothing to do now') + '</p><p class="mt-go-why">' + (tablets ? tablets + ' ' : '') + 'The newest check did not find the fault any more.' + (inc.look === 'gone' ? ' When it stays that way, the incident closes by itself.' : '') + '</p></div>';
     }
     if (fix && fix.state === 'offer') {
         let say = miNextWords(fix, admin);
@@ -679,6 +691,8 @@ function miFixHtml(inc, data) {
         return '<div class="mt-do"><p class="mt-go-why">' + (entry && entry.error ? 'The details of this incident could not be read. Reload the page to try again.' : 'Reading the incident.') + '</p></div>';
     }
     const steps = miStepsOf(data, false);
+    // the steps say by themselves what to do
+    if (steps && !data.fixKind) return '<div class="mt-do"><div class="mt-next">' + steps + '</div></div>';
     return '<div class="mt-do"><p class="mt-go-q">' + (steps ? 'What to try' : 'A person has to look at this one') + '</p><p class="mt-go-why">' + (data.fixKind
         ? 'Fixes are switched off, so nothing starts by itself. A System Admin can switch them on in Detection settings.' : 'No fix can run for this one, so a person has to do it.') + '</p>' + (steps ? '<div class="mt-next">' + steps + '</div>' : '') + '</div>';
 }
@@ -832,14 +846,15 @@ function miPartView(fault) {
     // expected or unknown: no check watches this box, so the panel never says it works (k from maintenanceVerdict.nodes)
     const unwatched = node.k === 'expected' || node.k === 'unknown';
     const said = [id === 'pc' ? 'disk' : miLower(String(node.line || '')), miLower(miNoStop(node.title))].filter(Boolean).join(', ');
-    const flag = unwatched
+    // own: a box that brings its own words (the Tree wall)
+    const flag = node.own ? '<b>' + miEsc(node.line) + '.</b> ' + miEsc(node.title) : unwatched
         ? '<b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not monitored.') + '</b> ' + miEsc(node.title)
         : flagged
             ? '<b>Flagged:</b> ' + miEsc(said || 'its check needs a look')
             : '<b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'Its last check passed.') : miEsc(node.line ? node.line + '.' : 'Not checked.'));
     miCalmView(fault, {
         tone: node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : node.s === 'ok' ? 'green' : 'grey',
-        tag: node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not monitored' : flagged ? 'Flagged' : 'Nothing flagged', title: N.name,
+        tag: node.own ? miEsc(node.line) : node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not monitored' : flagged ? 'Flagged' : 'Nothing flagged', title: N.name,
         sub: !unwatched && o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '',
         heading: 'What it means', about, flag, mine: (i) => miPartOf(i) === id, link: id === 'pc' ? ['hardware', 'Open Hardware'] : null
     });
@@ -1970,13 +1985,13 @@ function miFileShort(key, inc, extra, end) {
     const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
     const effect = miEffectRows(inc)[0][1];
     const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
-    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over';
+    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over', none = (done || rest) && miTabletsAfter(inc) || 'Nothing now.';
     const rows = [
         ['What happened', effect + (cause ? ' ' + cause : '')],
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
         test ? null : ['What visitors met', extra.error ? 'It could not be read.' : !extra.file ? 'Counting the sign offs.' : met ? met.lead : ''],
-        ['What to do', done ? 'Nothing now.' + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 2.' : '')
-            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? 'Nothing now.' : '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
+        ['What to do', done ? none + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 2.' : '')
+            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? none : '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
     ].filter((row) => row && row[1]);
     return '<dl class="mt-short">' + rows.map(([name, text, html]) => '<div><dt>' + name + '</dt><dd>' + (html ? text : miEsc(text)) + '</dd></div>').join('') + '</dl>';
 }
@@ -1997,7 +2012,7 @@ function miPaintFile() {
     const note = extra.note ? '<p class="mt-soft mt-file-ep">' + miEsc(extra.note.trim()) + '</p>' : '';
     const end = miEnding(inc), fix = miFix(inc, data), run = miRun(inc), step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     const where = step ? 'Visitor sign off: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
-    const logged = inc.detector === 'path' ? 'Logged by the path check' : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
+    const logged = inc.detector === 'path' ? (inc.subject === 'wall' ? 'Logged by the wall screen check' : 'Logged by the path check') : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
     const approved = run && run.automatic && run.proof ? 'No approval needed: the fix ' + (run.proof === 'nothing' ? 'was due by itself' : 'ran by itself')
         : run && run.by && !run.automatic ? 'Approved by ' + run.by
             : run && run.proof ? MI_WHO_LOST

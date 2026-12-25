@@ -244,7 +244,7 @@ const dashboardWidgets = (function () {
         if (bad) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: (p.sub + also).trim(), id: '' };
         if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: (alerts[0].message || '') + also };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
-        const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed needs nobody now.' : ''));
+        const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));
         if (!p) return { tone: 'calm', text: none, sub: 'Reading the last sign off check.' };
         // not known is never green, and Maintenance says what to do about it
         if (p.s === 'off') return { tone: 'calm', text: p.text, sub: p.sub.replace(' Press Check now to check again.', '') + ' ' + none, id: '' };
