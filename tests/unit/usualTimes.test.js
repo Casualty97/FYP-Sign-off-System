@@ -29,6 +29,12 @@ test('the percentile is the nearest rank: 9 in 10 of the times are equal to it o
     assert.equal(hundred.filter((ms) => ms <= usual.percentile(hundred, 0.9)).length, 90);
 });
 
+test('a feedback id means the save went through, whatever went wrong after it', () => {
+    const all = [saved(10), { ...saved(20), outcome: 'error' }, { ...saved(30), outcome: 'client_gone' }, { ...saved(40), outcome: 'saved_late' }, { ...saved(50), outcome: 'error', feedback_id: null }, { ...saved(60), outcome: 'client_gone', feedback_id: null }, { ...saved(70), outcome: 'daily_limit', feedback_id: null }];
+    assert.deepEqual(all.map(usual.saved), [true, true, true, true, false, false, false]);
+    assert.deepEqual([usual.summarise(all).save.n, usual.summarise(all).reply.n], [4, 1], 'an answer time only when the answer was a success');
+});
+
 test('below the minimum number of past times a step has no usual time yet', () => {
     const steps = usual.summarise(range(1, usual.MIN_TIMES - 1).map((ms) => saved(ms)));
     assert.deepEqual(steps.line, { n: usual.MIN_TIMES - 1, median: null, p90: null, floor: 25 });

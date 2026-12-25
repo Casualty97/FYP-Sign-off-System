@@ -11,16 +11,50 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 // 1 Dec 2026, 10 am in Singapore
 const T0 = Date.parse('2026-12-01T02:00:00.000Z');
-// a saved sign off whose four steps add up to ms
-const row = (t, ms) => ({ received_at: new Date(t), line_ms: 2, gate_ms: 1, save_ms: ms - 13, reply_ms: 10 });
+// a saved sign off that took ms from the tablet's request to the save
+const row = (t, ms) => ({ received_at: new Date(t), outcome: 'saved', feedback_id: 1, line_ms: 2, gate_ms: 1, save_ms: ms - 3, reply_ms: 10 });
 // n sign offs a day for the given days, each day's times from dayMs(d) with a small fixed wobble
 const days = (count, n, dayMs) => Array.from({ length: count }, (_, d) =>
     Array.from({ length: n }, (_, i) => row(T0 + d * DAY + i * 60000, dayMs(d) + [0, 8, -8, 4, -4][i % 5]))).flat();
 
-test('a sign off time is the four steps added up, and a missing step gives nothing', () => {
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: 40, reply_ms: 7 }), 50);
+test('a sign off time is the three steps up to the save added up, and a missing step gives nothing', () => {
+    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: 40, reply_ms: 7 }), 43);
+    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: 40, reply_ms: null }), 43, 'a late save has no answer time');
     assert.equal(o.signoffMs({ line_ms: 2, gate_ms: null, save_ms: 40, reply_ms: 7 }), null);
     assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: -1, reply_ms: 7 }), null);
+});
+
+// 20 days of 10 sign offs; from the 13th day on more and more saves take 20 seconds, 1 of 10 on that day and then one
+// more each day up to most. Their visitors had left, or got an error although the save had gone through
+const lateSaves = (most) => Array.from({ length: 20 }, (_, d) => Array.from({ length: 10 }, (__, i) => (d >= 12 && i < Math.min(most, d - 11)
+    ? { ...row(T0 + d * DAY + i * 60000, 20000), outcome: ['saved_late', 'error', 'client_gone'][i % 3], reply_ms: null }
+    : row(T0 + d * DAY + i * 60000, 60 + i)))).flat();
+
+test('sign off time: the slowest saves are the ones whose visitor had left, and they are counted', async () => {
+    // through load(), with a database that keeps to the outcome the question asks for
+    const rows = lateSaves(8);
+    const run = async (sql) => (!/submission_traces/.test(sql) ? [] : /outcome = 'saved'/.test(sql) ? rows.filter((r) => r.outcome === 'saved') : rows);
+    const { signoff } = await o.load({ run, now: T0 + 20 * DAY });
+    assert.deepEqual([signoff.state, signoff.n, signoff.leftOut, signoff.newTime, signoff.slower], ['changed', 200, 0, 20000, true]);
+});
+
+test('sign off time: a growing slow tail is told by the 9 in 10 time while the middle time is still as before', () => {
+    const at = (days) => o.signoffOutlook(lateSaves(4).filter((r) => r.received_at.getTime() < T0 + days * DAY));
+    assert.equal(at(13).state, 'steady', '1 of 10 on the first day is not over the 9 in 10 time yet');
+    const second = at(14);
+    assert.deepEqual([second.state, second.newDays, second.newN, second.newTime, second.oldTime], ['tail', 1, 10, 20000, 69]);
+    const later = at(18);
+    assert.deepEqual([later.state, later.newDays, later.newN, later.newTime], ['tail', 5, 50, 20000]);
+    assert.ok(later.median < 100 && later.newMedian < 100, 'the middle time says nothing yet');
+    // slowest sign offs that got quicker are no news of their own
+    const quicker = days(20, 10, () => 100).map((r, i) => (i < 150 && i % 10 < 2 ? { ...r, save_ms: 5000 } : r));
+    assert.equal(o.signoffOutlook(quicker).state, 'steady');
+});
+
+test('sign off time: a sign off that was not saved, or whose end nobody saw, has no time and is counted as left out', () => {
+    const extra = [{ outcome: 'error', feedback_id: null }, { outcome: 'client_gone', feedback_id: null, save_ms: null }, { outcome: 'daily_limit', feedback_id: null }];
+    const out = o.signoffOutlook([...days(10, 5, () => 100), ...extra.map((more) => ({ ...row(T0, 9000), ...more }))]);
+    assert.deepEqual([out.state, out.n, out.leftOut, out.p90], ['steady', 50, 2, 108], 'one over the daily limit got its answer');
 });
 
 test('sign off time: not ready below 20 sign offs or 3 days', () => {
@@ -66,17 +100,17 @@ test('sign off time: a clean rise over too few replayed days is not called a ris
 test('sign off time: one slow day at the end is not called a rise, and not steady either', () => {
     // flat for 9 days, then one bad day: the line guesses the past no better than the median
     const out = o.signoffOutlook(days(10, 5, (d) => (d === 9 ? 400 : 100)));
-    assert.deepEqual([out.state, out.newDays, out.newN, out.newMedian, out.oldMedian, out.slower], ['changed', 1, 5, 400, 100, true]);
+    assert.deepEqual([out.state, out.newDays, out.newN, out.newTime, out.oldTime, out.slower], ['changed', 1, 5, 400, 100, true]);
     assert.equal(out.since, '2026-12-09T16:00:00.000Z', 'that day in Singapore');
 });
 
 test('sign off time: a step up some days ago is told as a step, never as so many ms more each day', () => {
     for (const slow of [2, 5, 8]) {
         const out = o.signoffOutlook(days(20, 5, (d) => (d >= 20 - slow ? 900 : 200)));
-        assert.deepEqual([out.state, out.newDays, out.newMedian, out.oldMedian, out.slower], ['changed', slow, 900, 200, true], slow + ' slow days');
+        assert.deepEqual([out.state, out.newDays, out.newTime, out.oldTime, out.slower], ['changed', slow, 900, 200, true], slow + ' slow days');
     }
     const faster = o.signoffOutlook(days(30, 5, (d) => (d < 20 ? 900 : 200)));
-    assert.deepEqual([faster.state, faster.newDays, faster.newMedian, faster.slower], ['changed', 10, 200, false]);
+    assert.deepEqual([faster.state, faster.newDays, faster.newTime, faster.slower], ['changed', 10, 200, false]);
     // small or usual ups and downs are no change
     assert.equal(o.signoffOutlook(days(12, 5, (d) => (d === 11 ? 120 : 100))).state, 'steady', '20 ms more');
     assert.equal(o.signoffOutlook(days(12, 5, (d) => (d === 11 ? 1200 : 1000))).state, 'steady', 'a fifth more');

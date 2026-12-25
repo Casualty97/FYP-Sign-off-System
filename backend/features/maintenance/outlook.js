@@ -1,10 +1,14 @@
 // Owner: Role 3, Jun Kai.
 // The visitor side of the Forecasts card on Maintenance and Diagnostics, next to the disk prediction (predict.js):
-//   signoff   how long the kiosk takes to save a sign off (submission_traces: line, gate, save and reply added up), and
-//             whether that time is rising. "Rising" is said only when a straight line through the daily medians
+//   signoff   how long the kiosk takes to save a sign off (submission_traces: line, gate and save added up), and whether
+//             that time is rising. Every saved sign off counts, also one that was saved late or whose visitor's screen
+//             had left: those are the slowest. They have no answer time, so the few ms of the answer are in none. The
+//             ones that were not saved, or whose end nobody saw, have no such time: the page says how many. "Rising" is said only when a straight line through the daily medians
 //             would have guessed each past day clearly better than the plain median of the days before it, and better
 //             than the day just before it (a replay over at least 7 days), and its slowest likely growth is still above
-//             zero. When the newest days are far from the usual time without a rise a day, the state is 'changed'. Before there are enough
+//             zero. When the newest days are far from the usual time without a rise a day, the state is 'changed', and
+//             'tail' when only their slowest sign offs are: the 9 in 10 time shows a growing slow tail days before the
+//             middle time does. Before there are enough
 //             days for that replay the state is 'untested': the usual time is known, a rise was not looked for yet.
 //   visitors  how many sign offs were usually recorded at this hour (feedback.created_at) over the past 8 days. It
 //             counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
@@ -55,10 +59,10 @@ const CACHE_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
 const WAIT_MS = 1500;
 
-const TRACE_SQL = `SELECT received_at, line_ms, gate_ms, save_ms, reply_ms FROM (
-    SELECT received_at, line_ms, gate_ms, save_ms, reply_ms,
+const TRACE_SQL = `SELECT received_at, outcome, feedback_id, line_ms, gate_ms, save_ms FROM (
+    SELECT received_at, outcome, feedback_id, line_ms, gate_ms, save_ms,
         ROW_NUMBER() OVER (PARTITION BY DATE(CONVERT_TZ(received_at, '+00:00', '+08:00')) ORDER BY received_at DESC, id DESC) AS k
-    FROM submission_traces WHERE outcome = 'saved' AND received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ?) t
+    FROM submission_traces WHERE received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ?) t
     WHERE k <= ${DAY_TRACES}`;
 const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY AND created_at <= ?`;
 const SNAP_SQL = `SELECT taken_at AS at, meant_open FROM maintenance_snapshots WHERE taken_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND taken_at <= ?`;
@@ -78,9 +82,9 @@ const pct = (sorted, share) => usual.percentile(sorted, share);
 const asc = (list) => [...list].sort((a, b) => a - b);
 const median = (list) => pct(asc(list), 0.5);
 
-// a saved sign off's time in ms: the four steps added up, or null when one is missing
+// a saved sign off's time in ms: the three steps up to the save added up, or null when one is missing
 function signoffMs(row) {
-    const parts = [row.line_ms, row.gate_ms, row.save_ms, row.reply_ms].map((v) => (v === null || v === undefined || v === '' ? NaN : Number(v)));
+    const parts = [row.line_ms, row.gate_ms, row.save_ms].map((v) => (v === null || v === undefined || v === '' ? NaN : Number(v)));
     return parts.every((v) => Number.isFinite(v) && v >= 0) ? Math.round(parts.reduce((s, v) => s + v, 0)) : null;
 }
 
@@ -88,16 +92,17 @@ function signoffMs(row) {
 // steady (looked for, none is clear), changed (the newest days are far from the usual time) or rising, with the numbers
 // behind it
 function signoffOutlook(rows) {
-    const list = (Array.isArray(rows) ? rows : [])
-        .map((r) => ({ t: msOf(r.received_at), ms: signoffMs(r) }))
-        .filter((p) => Number.isFinite(p.t) && p.ms !== null);
+    const seen = (Array.isArray(rows) ? rows : []).filter((r) => Number.isFinite(msOf(r.received_at)));
+    const list = seen.filter(usual.saved).map((r) => ({ t: msOf(r.received_at), ms: signoffMs(r) })).filter((p) => p.ms !== null);
+    // no time to save: not saved, or nobody saw the end. A sign off over the daily limit was answered as it should be
+    const leftOut = seen.filter((r) => r.outcome !== 'daily_limit').length - list.length;
     const byDay = new Map();
     for (const p of list) {
         const key = sgDay(p.t);
         if (!byDay.has(key)) byDay.set(key, []);
         byDay.get(key).push(p.ms);
     }
-    const base = { need: MIN_SIGNOFFS, needDays: MIN_SIGNOFF_DAYS, n: list.length, days: byDay.size };
+    const base = { need: MIN_SIGNOFFS, needDays: MIN_SIGNOFF_DAYS, n: list.length, days: byDay.size, leftOut };
     if (list.length < MIN_SIGNOFFS || byDay.size < MIN_SIGNOFF_DAYS) return { ...base, state: 'learning' };
     const all = asc(list.map((p) => p.ms));
     const out = { ...base, state: 'steady', median: pct(all, 0.5), p90: pct(all, 0.9) };
@@ -105,18 +110,20 @@ function signoffOutlook(rows) {
     if (days.length < TREND_DAYS) return { ...out, state: 'untested', trendDays: days.length, needTrendDays: TREND_DAYS, dayMin: DAY_MIN };
     const trend = signoffTrend(days);
     if (trend) return { ...out, ...trend, state: 'rising' };
-    const changed = newestDays(days);
-    return changed ? { ...out, ...changed, state: 'changed' } : out;
+    const changed = newestDays(days, 0.5), tail = changed ? null : newestDays(days, 0.9);
+    return changed ? { ...out, ...changed, state: 'changed' } : tail && tail.slower ? { ...out, ...tail, state: 'tail' } : out;
 }
 
 // the days that can count in the trend: [day number, times], oldest first
 const trendDaysOf = (byDay) => Array.from(byDay.entries()).filter(([, times]) => times.length >= DAY_MIN).sort((a, b) => a[0] - b[0]);
 
-// The newest days whose middle time is far from that of the days before, or null when the last day is in line. Far is
+// The newest days whose time is far from that of the days before, or null when the last day is in line. share: which
+// time of a day, 0.5 its middle one and 0.9 its 9 in 10 time. Far is
 // CHANGED_SPREADS times the usual change from one day to the next, and at least the save step's floor (usualTimes.js)
 // and CHANGED_TIMES times as long or as short. Without it the middle over 30 days calls a kiosk steady that got slow today
-function newestDays(days) {
-    const mids = days.map(([, times]) => median(times)), was = median(mids);
+function newestDays(days, share) {
+    const of = (list) => pct(asc(list), share);
+    const mids = days.map(([, times]) => of(times)), was = median(mids);
     const limit = Math.max(usual.STEPS.save.floor, CHANGED_SPREADS * median(mids.slice(1).map((v, i) => Math.abs(v - mids[i]))));
     const slower = mids[mids.length - 1] > was;
     const far = (v) => (slower ? v - was > limit && v >= CHANGED_TIMES * was : was - v > limit && was >= CHANGED_TIMES * v);
@@ -124,7 +131,7 @@ function newestDays(days) {
     while (i > 0 && far(mids[i - 1])) i--;
     if (i === mids.length) return null;
     const times = days.slice(i).flatMap(([, list]) => list), before = days.slice(0, i).flatMap(([, list]) => list);
-    return { since: new Date(days[i][0] * DAY_MS - SGT_MS).toISOString(), newDays: days.length - i, newN: times.length, newMedian: median(times), oldMedian: median(before), slower };
+    return { since: new Date(days[i][0] * DAY_MS - SGT_MS).toISOString(), newDays: days.length - i, newN: times.length, newTime: of(times), oldTime: of(before), newMedian: median(times), slower };
 }
 
 // The rise of the daily median, or null when none is clear. days: from trendDaysOf, at least TREND_DAYS. They are
