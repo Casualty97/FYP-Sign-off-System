@@ -139,51 +139,120 @@ function Write-TextFile([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
 }
 function Read-JsonFile([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path)) { return $null }
-    try { return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json) } catch { return $null }
+    for ($try = 1; $true; $try++) {
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        # another program can hold the file for a moment, and that must not look like a damaged file
+        try { $text = [IO.File]::ReadAllText($Path); break } catch { if ($try -ge 6) { return $null } }
+        Start-Sleep -Milliseconds 500
+    }
+    try { return ($text | ConvertFrom-Json) } catch { return $null }
 }
 function Write-JsonFile([string]$Path, $Value) {
     Write-TextFile $Path ($Value | ConvertTo-Json -Depth 8)
 }
 
-# What a running update has done so far (data\install-state.json), for the next run after a power cut. "database" says
-# where the database stands: same, changing (its changes have begun), changed (all done and the new version is in place)
-# or restore (the backup must be loaded back). The file is written beside the old one, pushed to the disk and swapped in,
-# so a power cut leaves the old note or the new one, never half of one.
-function Get-InstallStateFile([string]$Root) { return (Join-Path $Root 'data\install-state.json') }
 function Save-ToDisk([string]$Path) {
     $s = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'Read')
     try { $s.Flush($true) } finally { $s.Dispose() }
 }
-function Save-UpdateState([string]$Root, [hashtable]$Set) {
-    $file = Get-InstallStateFile $Root
-    $state = Read-JsonFile $file
-    if (-not $state) { $state = [pscustomobject]@{} }
-    foreach ($key in $Set.Keys) { $state | Add-Member -NotePropertyName $key -NotePropertyValue $Set[$key] -Force }
-    Write-JsonFile "$file.part" $state
-    Save-ToDisk "$file.part"
-    # antivirus can hold the file for a moment
+# Takes the place of $To in one step when it is there, so there is never a moment without that file.
+# Antivirus can hold a file for a moment, so moving and deleting one is tried a few times
+function Move-File([string]$From, [string]$To) {
     for ($try = 1; $true; $try++) {
         try {
-            if (Test-Path -LiteralPath $file) { [IO.File]::Replace("$file.part", $file, [NullString]::Value) }
-            else { [IO.File]::Move("$file.part", $file) }
+            if ([IO.File]::Exists($To)) { [IO.File]::Replace($From, $To, [NullString]::Value) } else { [IO.File]::Move($From, $To) }
             return
-        } catch { if ($try -ge 5) { throw "the note of the update could not be written ($file): $($_.Exception.Message)" } }
+        } catch { if ($try -ge 6) { throw "could not move $From to ${To}: $($_.Exception.Message)" } }
         Start-Sleep -Milliseconds 500
     }
 }
-# Why the kiosk must not start or be uninstalled yet, or $null. During an update the settings, keys and photos are in
-# app.new, and a sign off saved now would be lost when the backup is loaded back.
-function Get-UnfinishedUpdate([string]$Root) {
-    $file = Get-InstallStateFile $Root
-    if (-not (Test-Path -LiteralPath $file)) { return $null }
-    $state = Read-JsonFile $file
-    if (-not $state) { return "an install or update did not finish, and its note $file cannot be read" }
-    if (@('changing', 'restore') -contains "$($state.database)") { return "the update to build $($state.to) stopped half way (was the PC turned off?), and the database still has to be put back from data\backups\$($state.backup)" }
-    if ("$($state.action)" -eq 'update' -and -not (Test-Path -LiteralPath (Join-Path $Root 'app\backend\.env'))) { return "the update to build $($state.to) stopped half way (was the PC turned off?), and the settings are still in the unfinished new version" }
-    return $null
+function Remove-File([string]$Path) {
+    for ($try = 1; $true; $try++) {
+        try { [IO.File]::Delete($Path); return } catch { if ($try -ge 6) { throw "could not delete ${Path}: $($_.Exception.Message)" } }
+        Start-Sleep -Milliseconds 500
+    }
+}
+# Written beside its place, pushed to the disk and then renamed: a power cut leaves the old file or the new one, never half
+function Copy-WholeFile([string]$From, [string]$To) {
+    [IO.File]::Copy($From, "$To.part", $true)
+    Save-ToDisk "$To.part"
+    Move-File "$To.part" $To
+    Save-ToDisk $To # now the new name is on the disk too
+}
+function Save-WholeJson([string]$Path, $Value) {
+    Write-JsonFile "$Path.part" $Value
+    Save-ToDisk "$Path.part"
+    Move-File "$Path.part" $Path
+    Save-ToDisk $Path
+}
+# A new folder under data\backups with the time in its name, never one that is there already (two in the same second, or
+# a clock that was set back)
+function Get-StampedFolder([string]$Root, [string]$End) {
+    while ($true) {
+        $path = Join-Path $Root "data\backups\$(Get-Date -Format 'yyyyMMdd-HHmmss')-$End"
+        if (-not (Test-Path -LiteralPath $path)) { return $path }
+        Start-Sleep -Milliseconds 300
+    }
 }
 
+# ---- where an update stands ----
+# Two facts on the disk say it, and every script reads only these two:
+#   1. The app is closed: its real start file is put away and a stop sign (app-closed.js) stands in its place. The
+#      installer closes the app before the backup, so from then on no visitor can save anything, in any version.
+#   2. The note data\update-unfinished.json: this update has to be taken back. It is written just before the first
+#      database change and deleted just before the new version takes its place.
+# What the next run does with them (Repair-Leftovers):
+#   no note, app is there      app is the right version: leftovers are cleared and it is opened. The database stays.
+#   no note, app is missing    only the last rename of the update was cut off: it is finished.
+#   a note                     the version before the update and its database go back, then the note is deleted.
+$StartFile = 'startAll.js'
+$PutAwayFile = 'startAll.put-away.js'
+function Test-AppClosed([string]$App) { return (Test-Path -LiteralPath (Join-Path $App $PutAwayFile)) }
+function Close-App([string]$App) {
+    $start = Join-Path $App $StartFile
+    if (-not (Test-AppClosed $App)) {
+        if (-not (Test-Path -LiteralPath $start)) { return } # a damaged version: nothing can start it
+        Copy-WholeFile $start (Join-Path $App $PutAwayFile)
+    }
+    Copy-WholeFile (Join-Path $PSScriptRoot 'app-closed.js') $start
+}
+function Open-App([string]$App) { if (Test-AppClosed $App) { Move-File (Join-Path $App $PutAwayFile) (Join-Path $App $StartFile) } }
+
+function Get-UnfinishedFile([string]$Root) { return (Join-Path $Root 'data\update-unfinished.json') }
+# Why the update has to be taken back first, or $null
+function Get-UnfinishedUpdate([string]$Root) {
+    $file = Get-UnfinishedFile $Root
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    $note = Read-JsonFile $file
+    if (-not $note -or -not $note.to) { return "an update did not finish, and its note $file cannot be read" }
+    return "the update to build $($note.to) stopped half way (was the PC turned off?), and the version and database from before it still have to be put back"
+}
+
+# A file that only the running installer can open. Windows lets go of it when the installer ends, also after a crash,
+# so the stop sign can tell a running update from one that was cut off.
+$script:UpdateLock = $null
+function Get-UpdateLockFile([string]$Root) { return (Join-Path $Root 'data\update-running.lock') }
+function Enter-UpdateLock([string]$Root) {
+    if ($script:UpdateLock -or -not (Test-Path -LiteralPath (Join-Path $Root 'data'))) { return }
+    # the stop sign looks into this file every few seconds, so it can be busy for a moment
+    for ($try = 1; -not $script:UpdateLock; $try++) {
+        try { $script:UpdateLock = New-Object IO.FileStream ((Get-UpdateLockFile $Root), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 8, [IO.FileOptions]::DeleteOnClose) }
+        catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 100 }
+    }
+}
+function Exit-UpdateLock { if ($script:UpdateLock) { $script:UpdateLock.Dispose(); $script:UpdateLock = $null } }
+function Test-UpdateRunning([string]$Root) {
+    $file = Get-UpdateLockFile $Root
+    if (-not (Test-Path -LiteralPath $file)) { return $false }
+    try { [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite').Dispose(); return $false } catch { return $true }
+}
+
+# Sign offs that an earlier put back could not copy into the database: one line for each backup folder that holds some
+function Get-MissingSignOffs([string]$Root) {
+    foreach ($f in @(Get-ChildItem -Path (Join-Path $Root 'data\backups\*\NOT-IN-THE-DATABASE.txt') -ErrorAction SilentlyContinue)) {
+        "$(@([IO.File]::ReadAllLines($f.FullName))[0]) See $($f.FullName)"
+    }
+}
 # KEY=value lines of a .env file, the raw text after the = (quotes and all)
 function Read-EnvLines([string]$Path) {
     $values = @{}
@@ -208,7 +277,7 @@ function Get-InstallInfo([string]$Root) { return (Read-JsonFile (Get-InstallFile
 function Save-InstallInfo([string]$Root, $Info) {
     $dir = Join-Path $Root 'data'
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    Write-JsonFile (Get-InstallFile $Root) $Info
+    Save-WholeJson (Get-InstallFile $Root) $Info
 }
 # One entry per thing made: type folder | service | firewall | shortcut, with what identifies it
 function New-Item-Record([string]$Type, [string]$Id, [string]$Text) {
@@ -251,8 +320,8 @@ function Remove-Tree([string]$Path) {
     return (-not (Test-Path -LiteralPath $Path))
 }
 # A rename on the same drive: instant for any size. Antivirus or an open Explorer window can hold it for a moment.
-function Move-Folder([string]$From, [string]$To) {
-    for ($try = 1; $try -le 6; $try++) {
+function Move-Folder([string]$From, [string]$To, [int]$Tries = 6) {
+    for ($try = 1; $try -le $Tries; $try++) {
         try { [IO.Directory]::Move($From, $To); return } catch { $last = $_.Exception.Message }
         Start-Sleep -Seconds 2
     }
@@ -268,19 +337,47 @@ function Test-EmptyFolder([string]$Path) {
     return ((Test-Path -LiteralPath $Path) -and @(Get-ChildItem -LiteralPath $Path -Force -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0)
 }
 
-# Moves the app's own data (DataItems, the AI model cache) from one app folder to another, e.g. into a new version
-function Move-AppData([string]$FromApp, [string]$ToApp) {
-    foreach ($rel in @($DataItems) + @($ModelCache)) {
+# Moves the app's own data (DataItems, the AI model cache) from one app folder to another, e.g. into a new version.
+# The settings file goes last: the folder that has it is the one the kiosk used, also when this move is done again after a
+# power cut. When a folder (the photos) is on both sides, because a kiosk was started in between, the files of both end up
+# together. Only of two files with the same name one can stay: the one next to the settings file, and the other one goes to
+# a folder of its own under data\backups. During an update both versions have their own settings file, and both keep it.
+function Move-AppData([string]$FromApp, [string]$ToApp, [string]$Root) {
+    $settings = 'backend\.env'
+    $fromCounts = -not (Test-Path -LiteralPath (Join-Path $ToApp $settings))
+    $aside = $null
+    foreach ($rel in @($DataItems | Where-Object { $_ -ne $settings }) + @($ModelCache, $settings)) {
         $src = Join-Path $FromApp $rel
         $dst = Join-Path $ToApp $rel
         if (-not (Test-Path -LiteralPath $src)) { continue }
         if (Test-Path -LiteralPath $dst) {
-            if ($rel -eq $ModelCache) { continue }
+            if ($rel -eq $ModelCache -or $rel -eq $settings -or (Test-EmptyFolder $src)) { continue }
             if (Test-EmptyFolder $dst) { [void](Remove-Tree $dst) }
-            else { throw "$rel is in both $FromApp and $ToApp, so nothing was moved over it" }
+            else {
+                if (-not $aside) { $aside = Get-StampedFolder $Root 'set-aside' }
+                if (-not $fromCounts) { Merge-Folder $src $dst (Join-Path $aside $rel); continue }
+                Merge-Folder $dst $src (Join-Path $aside $rel)
+                if (-not (Remove-Tree $dst)) { throw "$dst could not be deleted" }
+            }
         }
         Move-PathItem $src $dst
     }
+}
+function Merge-Folder([string]$From, [string]$Into, [string]$Aside) {
+    $moved = 0; $same = 0
+    foreach ($f in @(Get-ChildItem -LiteralPath $From -Recurse -File -Force)) {
+        $rel = $f.FullName.Substring((Get-Item -LiteralPath $From -Force).FullName.Length + 1)
+        if (Test-Path -LiteralPath (Join-Path $Into $rel)) { $same++; Move-PathItem $f.FullName (Join-Path $Aside $rel) }
+        else { $moved++; Move-PathItem $f.FullName (Join-Path $Into $rel) }
+    }
+    Write-Note "$From and $Into both had files: $moved of them were put together$(if ($same) { ", and $same with a name that was taken are in $Aside" })"
+}
+# Deletes an app folder that is not needed any more. Own data that is still in it goes to $KeepIn first, so no path
+# through the installer can delete the photos or the key together with the program files.
+function Remove-AppFolder([string]$Path, [string]$KeepIn, [string]$Root) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $true }
+    Move-AppData $Path $KeepIn $Root
+    return (Remove-Tree $Path)
 }
 # Files an admin uploaded into assets\ (overlays, backgrounds, tree leaves): every file the package did not ship
 function Get-UserAssets([string]$App, [string]$ListFile) {
@@ -592,6 +689,23 @@ function Get-AppliedMigrations([string]$Root, [string]$App) {
         $out = & $m.Client "--defaults-extra-file=$cnf" '-N' '-B' '-e' "SELECT name FROM ``$($login.Database)``.schema_migrations ORDER BY name" 2>$null
     } finally { Remove-Item -LiteralPath $cnf -Force -ErrorAction SilentlyContinue }
     return @($out | Where-Object { $_ } | ForEach-Object { "$_".Trim() })
+}
+
+# Unpacks MySQL beside its place and gives that folder back. The caller renames it, so the folder mysql is always whole or
+# missing, never half unpacked, also when the PC goes off
+function Expand-MySql([string]$Root, [string]$Zip) {
+    $next = Join-Path $Root 'mysql.new'
+    if (-not (Remove-Tree $next)) { throw "$next could not be deleted" }
+    New-Item -ItemType Directory -Path $next -Force | Out-Null
+    $code = Invoke-Native $Tar @('-xf', $Zip, '-C', $next) -Quiet
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $next 'bin\mysqld.exe'))) { throw "tar could not unpack the MySQL program files (exit code $code)" }
+    return $next
+}
+
+# Counts, saves or copies back what visitors saved after a backup (newer-sign-offs.js beside this script has the modes and
+# the exit codes). It runs with the Node.js, the settings and the database module of the given app folder.
+function Invoke-SignOffs([string]$App, [string[]]$Arguments) {
+    return (Invoke-Native (Join-Path $App 'runtime\node\node.exe') (@((Join-Path $PSScriptRoot 'newer-sign-offs.js'), $Arguments[0], '--app', $App) + @($Arguments | Select-Object -Skip 1)))
 }
 
 # ---- Windows items: firewall rule, shortcuts, service ----

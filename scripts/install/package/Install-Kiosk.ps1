@@ -77,39 +77,184 @@ function Test-Package {
     return $pkg
 }
 
-# ---------------------------------------------------------------- leftovers of a run that did not finish
-# The database changes of an update that a power cut stopped cannot be finished or taken back one by one, so the backup
-# that update made is loaded back. The note of the update stays until that worked: until then no other update can start,
-# so no later backup is made from the half changed database.
-function Restore-UnfinishedDatabase([string]$Root, $State) {
-    $folder = Join-Path $Root "data\backups\$($State.backup)"
-    $sql = Join-Path $folder 'database.sql'
-    Write-Step 'The database was being changed when that update stopped: putting it back'
-    $sum = ''
-    if ($State.backup -and (Test-Path -LiteralPath $sql)) { $sum = Get-Sha256 $sql }
-    if (-not $sum -or $sum -ne "$($State.backupSha256)") {
-        Stop-Here "the backup $sql is missing or is not the file that update made, so the database was left as it is: it can hold half of the changes of build $($State.to). Put the right file back and run install.cmd again. Only to go on with the database as it is, delete $(Get-InstallStateFile $Root) first." $ExitRefused
+# ---------------------------------------------------------------- taking an update back
+# The same functions take back an update that failed by itself and one that a power cut stopped.
+
+# The app folder that has the login and the Node.js for a look into the database, whichever step the update is at
+function Get-LoginApp([string]$Root) {
+    foreach ($name in @('app', 'app.old', 'app.new')) {
+        $p = Join-Path $Root $name
+        if ((Test-Path -LiteralPath (Join-Path $p 'backend\.env')) -and (Test-Path -LiteralPath (Join-Path $p 'runtime\node\node.exe'))) { return $p }
     }
+    Stop-Here "no app folder in $Root has its settings and its Node.js, so the database cannot be read" $ExitFailed
+}
+# Everything that is needed before the database is replaced by the backup of the note: the backup is the right file,
+# what visitors saved after it is counted and saved, and the present database is copied next to it. Returns $false when
+# the database has to stay as it is. $Closed: the kiosk was closed from the backup until now, in this same run.
+function Confirm-PutBack([string]$Root, $Note, [bool]$Closed) {
+    if (-not $Note.database) { return $true }
+    $folder = Join-Path $Root "data\backups\$($Note.backup)"
+    $sql = Join-Path $folder 'database.sql'
+    $sum = ''
+    if ($Note.backup -and (Test-Path -LiteralPath $sql)) { $sum = Get-Sha256 $sql }
+    if (-not $sum -or $sum -ne "$($Note.backupSha256)") {
+        Stop-Here "the backup $sql is missing or is not the file that update made, so the database was left as it is: it can hold half of the changes of build $($Note.to). Put the right file back and run install.cmd again. Only to go on with the database as it is, delete $(Get-UnfinishedFile $Root) first." $ExitRefused
+    }
+    $login = Get-LoginApp $Root
+    if (-not (Start-KioskMySql $Root (Get-AppDbLogin $login).Port "$((Get-InstallInfo $Root).mode)")) { Stop-Here "the kiosk's MySQL does not answer, so the database could not be put back yet. Its backup is safe in $folder. Run install.cmd again." $ExitFailed }
+    # this file is there: an earlier run did all of the below and was cut off while it loaded the backup
+    $done = Join-Path $folder 'put-back.json'
+    if (Test-Path -LiteralPath $done) { return $true }
+    $rows = Join-Path $folder 'newer-sign-offs.json'
+    $code = 0
+    if (-not $Closed) { $code = Invoke-SignOffs $login @('newer', '--since', (Join-Path $folder 'last.json'), '--out', $rows, '--summary', "$done.part") }
+    $counted = ($code -eq 0 -or $code -eq 10)
+    if ($code -ne 0) {
+        $what = 'It could not be counted whether visitors signed off after the backup was made'
+        if ($counted) { $what = "The database holds $((Read-JsonFile "$done.part").text)" }
+        Write-Note $what
+        if ($script:NonInteractive) {
+            Write-Bad "$what, so nothing was put back: run update.cmd or install.cmd by hand, it asks what to do"
+            Remove-Item -LiteralPath $rows, "$done.part" -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+        $question = 'Load the backup anyway? The present database is copied to a file next to it first'
+        if ($counted) { $question = 'Load the backup? The sign offs above are copied into it, and the present database is kept as a file' }
+        if (-not (Confirm-Choice $question $counted)) { Remove-Item -LiteralPath $rows, "$done.part" -Force -ErrorAction SilentlyContinue; return $false }
+    }
+    $copy = Join-Path $folder 'before-put-back.sql'
+    try {
+        if (Test-Path -LiteralPath $copy) { Remove-File $copy }
+        Backup-KioskDatabase $Root $login "$copy.part"
+        Save-ToDisk "$copy.part"
+        Move-File "$copy.part" $copy
+        Write-Ok "the present database is saved as $copy"
+    } catch {
+        if (-not $counted) { Write-Bad "$($_.Exception.Message), so nothing was put back"; return $false }
+        Write-Note "the present database could not be saved ($($_.Exception.Message)). What visitors saved after the backup is known, so the backup is loaded anyway"
+    }
+    try {
+        if (-not $counted) { Write-JsonFile "$done.part" ([pscustomobject]@{ rowCount = -1 }) }
+        elseif ($Closed) { Write-JsonFile "$done.part" ([pscustomobject]@{ rowCount = 0 }) }
+        Save-ToDisk "$done.part"
+        Move-File "$done.part" $done
+    } catch { if ($code -ne 0) { throw }; Write-Note "$($_.Exception.Message)" }
+    return $true
+}
+# Loads the backup and copies the newer sign offs into it. Doing it twice gives the same result, because the kiosk is closed.
+function Restore-FromBackup([string]$Root, [string]$App, $Note) {
+    $folder = Join-Path $Root "data\backups\$($Note.backup)"
+    Restore-KioskDatabase $Root $App (Join-Path $folder 'database.sql')
+    $done = Join-Path $folder 'put-back.json'
+    if (-not (Test-Path -LiteralPath $done)) { return } # nothing newer, and a full disk did not take the file (Confirm-PutBack)
+    $newer = Read-JsonFile $done
+    if ($newer -and $newer.rowCount -eq 0) { return }
+    $count = -1
+    if ($newer) { $count = [int]$newer.rowCount }
+    if ($count -gt 0 -and (Invoke-SignOffs $App @('add', '--from', (Join-Path $folder 'newer-sign-offs.json'))) -eq 0) { Write-Ok "copied into it: $($newer.text)"; return }
+    $line = "Not in the database: $($newer.text)."
+    if ($count -lt 0) { $line = 'It is not known whether visitors signed off after the backup was made.' }
+    Write-TextFile (Join-Path $folder 'NOT-IN-THE-DATABASE.txt') (@(
+            $line,
+            'newer-sign-offs.json   their names, comments and times (opens in Notepad)',
+            'before-put-back.sql    the whole database as it was before the backup was loaded back',
+            'An update never deletes this folder while this file is in it. Delete this file when the sign offs are not needed any more.'
+        ) -join "`r`n")
+    Write-Bad "$line They are kept in $folder"
+}
+# Puts the version and the database from before the update back, and opens the kiosk. A run that is cut off anywhere in
+# here is done again by the next one, because the note is only deleted once the folders and the database are right.
+function Undo-Update([string]$Root, $Note) {
+    $app = Join-Path $Root 'app'
+    $new = Join-Path $Root 'app.new'
+    $old = Join-Path $Root 'app.old'
+    [void](Stop-KioskServers $Root)
+    if (Test-Path -LiteralPath $old) {
+        if (Test-Path -LiteralPath $app) { Move-App $Root $app $new }
+        if (Test-Path -LiteralPath $new) { Move-AppData $new $old $Root }
+        Move-App $Root $old $app
+    }
+    Write-Ok "build $($Note.from) is in $app, with its data"
+    if ($Note.database) {
+        try { Restore-FromBackup $Root $app $Note } catch { Stop-Here "$($_.Exception.Message). The backup is safe in $Root\data\backups\$($Note.backup). Run install.cmd again." $ExitFailed }
+        Write-Ok "the database is back as it was before the update (from the backup in $Root\data\backups\$($Note.backup))"
+    } else { Write-Ok 'the database was not changed' }
+    if ($Note.record) { Save-InstallInfo $Root $Note.record }
+    $file = Get-UnfinishedFile $Root
+    if (Test-Path -LiteralPath $file) { Remove-File $file }
+    if (-not (Remove-AppFolder $new $app $Root)) { Write-Note "$new could not be deleted, the next run tries again" }
+    Open-App $app
+}
+# A blocked start can come in between and hold the folder, so the servers of this folder are stopped once more
+function Move-App([string]$Root, [string]$From, [string]$To) {
+    # start-kiosk.cmd may have been opened a moment ago: its program only shows up some seconds later, and then holds the folder
+    for ($round = 1; $true; $round++) {
+        [void](Stop-KioskServers $Root)
+        try { Move-Folder $From $To 2; return } catch { if ($round -ge 12) { throw } }
+    }
+}
+
+# ---------------------------------------------------------------- leftovers of a run that did not finish
+function Test-WholeApp([string]$App) {
+    return (@(@('version.json', 'startAll.js', 'runtime\node\node.exe', 'backend\.env') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $App $_)) }).Count -eq 0)
+}
+# The PC went off while MySQL was being replaced: its folder is only ever renamed, so it is whole or missing
+function Repair-MySqlFiles([string]$Root) {
     $info = Get-InstallInfo $Root
-    if (-not $info -or -not (Start-KioskMySql $Root ([int]$info.mysqlPort) $info.mode)) { Stop-Here "the kiosk's MySQL does not answer, so the database could not be put back yet. Its backup is safe in $folder. Run install.cmd again." $ExitFailed }
-    try { Restore-KioskDatabase $Root (Join-Path $Root 'app') $sql } catch { Stop-Here "$($_.Exception.Message). The backup is safe in $folder. Run install.cmd again." $ExitFailed }
-    Write-Ok "the database is back as it was before the unfinished update (from the backup in $folder)"
+    $m = Get-MySqlPaths $Root
+    $old = Join-Path $Root 'mysql.old'
+    if (-not $info -or $info.kept) { return }
+    if (-not (Test-Path -LiteralPath $m.Mysqld) -and (Test-Path -LiteralPath (Join-Path $old 'bin\mysqld.exe'))) {
+        Write-Note 'MySQL was being replaced when an update stopped: its program files are put back'
+        if ("$($info.mode)" -eq 'service') {
+            $r = Invoke-Machine @('-Action', 'Prepare', '-Root', $Root, '-UserSid', (Get-UserSid), '-MySqlZip', (Join-Path $PackageDir 'payload\mysql.zip'), '-MySqlVersion', "$($info.mysqlVersion)", '-MySqlPort', "$($info.mysqlPort)", '-ServerPort', "$($info.port)", '-Service')
+            if (-not $r.ok) { Stop-Here "putting MySQL back needs administrator rights: $($r.error). Run install.cmd again and allow it." $ExitFailed }
+        } else {
+            if (Test-Path -LiteralPath $m.Base) { [void](Remove-Tree $m.Base) }
+            Move-Folder $old $m.Base
+        }
+    }
+    # the new files were in place, but the record did not say so yet
+    $over = @(@((Join-Path $Root 'mysql.new'), $old) | Where-Object { Test-Path -LiteralPath $_ })
+    if ($over.Count -and (Test-Path -LiteralPath $m.Mysqld)) {
+        $have = Get-MySqlVersion $Root
+        if ($have -and $have -ne "$($info.mysqlVersion)") { $info.mysqlVersion = $have; Save-InstallInfo $Root $info }
+        # as a service these folders belong to administrators: the next MySQL update or the uninstall deletes them
+        if ("$($info.mode)" -ne 'service') { foreach ($p in $over) { [void](Remove-Tree $p) } }
+    }
+    # a new port is in my.ini first: MySQL listens there, so the record and the settings follow it
+    $ini = "$(Get-Content -LiteralPath $m.Ini -ErrorAction SilentlyContinue | Where-Object { $_ -match '^port=\d+$' } | Select-Object -First 1)"
+    if ($ini -and $ini -ne "port=$($info.mysqlPort)" -and (Test-Path -LiteralPath (Join-Path $Root 'app\backend\.env'))) {
+        if ((Invoke-Setup (Join-Path $Root 'app') @('set-env') "DB_$($ini.ToUpper())") -ne 0) { Stop-Here "backend\.env could not be given the port of MySQL ($ini)" $ExitFailed }
+        $info.mysqlPort = [int]$ini.Substring(5)
+        Save-InstallInfo $Root $info
+        Write-Ok "the settings follow the port that MySQL uses ($ini)"
+    }
+}
+# A settings file that came back empty from a power cut: every backup has a copy of it (env.txt)
+function Repair-Settings([string]$Root, [string]$App) {
+    $file = Join-Path $App 'backend\.env'
+    if ((Get-AppDbLogin $App).Password) { return }
+    $copy = @(Get-ChildItem -Path (Join-Path $Root 'data\backups\*-build*\env.txt') -ErrorAction SilentlyContinue | Where-Object { Get-EnvValue (Read-EnvLines $_.FullName) 'DB_PASSWORD' '' } | Sort-Object FullName)[-1]
+    if (-not $copy) { Write-Bad "$file has no login for the database, and no backup in $Root\data\backups has a copy of it (env.txt)"; return }
+    Copy-WholeFile $copy.FullName $file
+    Write-Note "$file was empty or damaged: the copy from $($copy.FullName) is used"
 }
 function Repair-Leftovers([string]$Root) {
     $app = Join-Path $Root 'app'
     $new = Join-Path $Root 'app.new'
     $old = Join-Path $Root 'app.old'
-    $fixed = $false
+    $kept = Join-Path $Root 'data\kept\app'
     $stateFile = Join-Path $Root 'data\install-state.json'
     $state = Read-JsonFile $stateFile
     # a new install that stopped half way (the PC was turned off): data kept by an earlier uninstall goes back to
     # data\kept, and this run finishes the install with the same database login (the state file keeps it)
     if ($state -and $state.action -eq 'fresh' -and -not (Test-Path -LiteralPath $app)) {
         Write-Note 'an install stopped half way (was the PC turned off?): it is finished now'
-        Stop-KioskServers $Root | Out-Null
+        [void](Stop-KioskServers $Root)
         if (Test-Path -LiteralPath $new) {
             if ($state.keptMoved) {
-                Move-AppData $new (Join-Path $Root 'data\kept\app')
+                Move-AppData $new $kept $Root
                 Write-Ok 'the data kept by the earlier uninstall is back in data\kept'
             }
             [void](Remove-Tree $new)
@@ -117,48 +262,66 @@ function Repair-Leftovers([string]$Root) {
         $script:Resume = $state
         return
     }
-    $swapped = (Test-Path -LiteralPath $app) -and (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $new)
-    $putBack = $state -and ("$($state.database)" -eq 'restore' -or ("$($state.database)" -eq 'changing' -and -not $swapped))
-    # an app.old that could not be deleted long ago looks the same, so the note says whether the new version was in place
-    if ($putBack) { $swapped = $swapped -and $state.newInPlace -eq $true }
-    if ($putBack) {
-        # also said in the note, because this repair can be cut off as well
-        Save-UpdateState $Root @{ database = 'restore' }
-        if ($swapped) { Stop-KioskServers $Root | Out-Null; Move-Folder $app $new }
-    } elseif ((Test-Path -LiteralPath $stateFile) -and (-not $state -or -not $state.database)) {
-        Write-Note "an unfinished run left no readable note about the database. If it was an update, its database changes may be half done: the backup of that day is in $Root\data\backups"
+    # kept data next to an app: an uninstall, or a new install over kept data, was cut off. The folder with the settings
+    # file gets everything. Without an app the data is installed again.
+    if ((Test-Path -LiteralPath $kept) -and (Test-Path -LiteralPath $app)) {
+        Write-Note 'an uninstall or install stopped half way: the visitor data is put together again'
+        [void](Stop-KioskServers $Root)
+        $script:StartAfter = $true
+        if (Test-Path -LiteralPath (Join-Path $app 'backend\.env')) { if (Remove-AppFolder $kept $app $Root) { [void](Remove-Tree (Join-Path $Root 'data\kept')) } }
+        elseif (-not (Remove-AppFolder $app $kept $Root)) { Stop-Here "$app could not be deleted. Close every window that shows it, or restart the PC, and run install.cmd again" $ExitFailed }
     }
-    # a cut in the middle of the backup: half a backup must not be taken for a whole one later
-    if ($state -and "$($state.backup)" -match '^\d{8}-\d{6}-build\d+$' -and -not $state.backupSha256) {
-        $half = Join-Path $Root "data\backups\$($state.backup)"
-        if (Test-Path -LiteralPath $half) {
-            if (Remove-Tree $half) { Write-Note "the unfinished backup of the stopped update was deleted: $half" }
-            else { Write-Note "the unfinished backup could not be deleted. Do not use it, and delete the folder by hand: $half" }
+    if (-not (Remove-Tree (Join-Path $Root 'data\backups\unfinished'))) { Write-Note "an unfinished backup could not be deleted. Do not use it: $Root\data\backups\unfinished" }
+    $left = (Test-Path -LiteralPath $new) -or (Test-Path -LiteralPath $old) -or (Test-AppClosed $app)
+    if ($left) { [void](Stop-KioskServers $Root); $script:StartAfter = $true }
+    Repair-MySqlFiles $Root
+
+    $noteFile = Get-UnfinishedFile $Root
+    if ((Test-Path -LiteralPath $noteFile) -and ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $old))) {
+        $note = Read-JsonFile $noteFile
+        if (-not $note -or -not $note.to) { Stop-Here "$(Get-UnfinishedUpdate $Root), so nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete that file and run install.cmd again." $ExitRefused }
+        Write-Step "The update to build $($note.to) stopped half way (was the PC turned off?): the version and database from before it are put back"
+        Repair-Settings $Root (Get-LoginApp $Root)
+        if (-not (Confirm-PutBack $Root $note $false)) { Stop-Here 'the kiosk stays closed until this is decided' $ExitRefused }
+        Undo-Update $Root $note
+        # for Maintenance and Diagnostics. Not "tried", so the nightly update may try this build again: it did not fail
+        Save-UpdateNote $Root $app 'put-back' $note.from $note.to ([long]$note.startedMs) 'the update was cut off (was the PC turned off?)' $false ([bool]$note.database)
+    }
+
+    if (-not (Test-Path -LiteralPath $app)) {
+        if ((Test-WholeApp $new) -and -not (Test-Path -LiteralPath $noteFile)) {
+            Write-Note 'an update stopped at its last step: it is finished now'
+            if (Test-Path -LiteralPath $old) { Move-AppData $old $new $Root }
+            Move-App $Root $new $app
+        } elseif (Test-Path -LiteralPath $old) {
+            Write-Note 'an update stopped half way: the previous version is put back first'
+            if (Test-Path -LiteralPath $new) { Move-AppData $new $old $Root }
+            Move-App $Root $old $app
+        } elseif (-not (Remove-AppFolder $new $kept $Root)) { Write-Note "$new could not be deleted" }
+    }
+    if (Test-Path -LiteralPath $app) {
+        foreach ($folder in @($new, $old)) {
+            if (-not (Remove-AppFolder $folder $app $Root)) { Write-Note "$folder could not be deleted, the next run tries again" }
+        }
+        Repair-Settings $Root $app
+        Open-App $app
+        # the record follows the version that is in place now
+        $info = Get-InstallInfo $Root
+        $version = Read-JsonFile (Join-Path $app 'version.json')
+        if ($left -and $info -and $version -and "$($info.build)" -ne "$($version.build)") {
+            $info.build = $version.build
+            $info.commit = $version.commit
+            $info.port = [int](Get-EnvValue (Read-EnvLines (Join-Path $app 'backend\.env')) 'PORT' "$($info.port)")
+            Save-InstallInfo $Root $info
         }
     }
-    if (-not (Test-Path -LiteralPath $app) -and (Test-Path -LiteralPath $old)) {
-        Write-Note 'an update stopped half way: the previous version is put back first'
-        Stop-KioskServers $Root | Out-Null
-        if (Test-Path -LiteralPath $new) { Move-AppData $new $old }
-        Move-Folder $old $app
-        $fixed = $true
+    if (Test-Path -LiteralPath $stateFile) {
+        # written by an installer from before the note above, so it cannot say where the database stands
+        if ($state -and $state.action -eq 'update') { Write-Note "an update by an older installer stopped half way. Its database changes may be half done: the backup of that day is in $Root\data\backups" }
+        Remove-File $stateFile
     }
-    if (Test-Path -LiteralPath $new) {
-        Write-Note 'an unfinished new version was found: its data goes back and the folder is removed'
-        Stop-KioskServers $Root | Out-Null
-        if (Test-Path -LiteralPath $app) { Move-AppData $new $app }
-        [void](Remove-Tree $new)
-        $fixed = $true
-    }
-    if ((Test-Path -LiteralPath $old) -and (Test-Path -LiteralPath $app)) {
-        [void](Remove-Tree $old)
-        $fixed = $true
-    }
-    if ($putBack) { Restore-UnfinishedDatabase $Root $state }
-    if (Test-Path -LiteralPath $stateFile) { Remove-Item -LiteralPath $stateFile -Force; $fixed = $true }
-    if ($fixed) { Write-Ok 'the leftovers of the unfinished run are cleared' }
+    if ($left) { Write-Ok 'the leftovers of the unfinished run are cleared' }
 }
-
 # ---------------------------------------------------------------- checks before installing
 function Test-Before($Plan, $Pkg) {
     $problems = 0
@@ -190,7 +353,7 @@ function Test-Before($Plan, $Pkg) {
     if ($Plan.Action -eq 'fresh' -and (Test-Path -LiteralPath $full)) {
         # an install that stopped half way also left its MySQL program files: they are used again
         $allowed = @('data', 'mysql-data')
-        if ($script:Resume) { $allowed += 'mysql' }
+        if ($script:Resume) { $allowed += @('mysql', 'mysql.new') }
         $other = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $allowed -notcontains $_.Name })
         if ($other.Count) { Write-Bad "$full already exists and holds other files; choose an empty or new folder"; $problems++ }
         elseif ($script:Resume) { Write-Ok "$full holds the install that stopped half way: it is finished now" }
@@ -410,22 +573,17 @@ function New-EnvText([string]$AppPassword, $Plan, $Import) {
 }
 # The Bluetooth asset scanner (backend\features\assets): backend\.env is pointed at the Python inside this install,
 # and on a Wall PC the scanner is turned on (Get-BluetoothPlan has the rules). $Dir is where the new files are now,
-# $App the folder they end up in. Returns the two values as they were when something was written, else $null.
+# $App the folder they end up in.
 function Set-BluetoothEnv([string]$Dir, [string]$App, [string]$RoleNow, [string]$RoleBefore) {
     if (-not (Test-Path -LiteralPath (Join-Path $Dir 'runtime\python\python.exe'))) {
         if ($Bluetooth -eq 'on') { Write-Note 'this package has no Python for the Bluetooth scanner, so -Bluetooth on is skipped' }
-        return $null
+        return
     }
     $current = Read-EnvLines (Join-Path $Dir 'backend\.env')
     $plan = Get-BluetoothPlan $current (Join-Path $App 'runtime\python\python.exe') $RoleNow $RoleBefore $Bluetooth
-    $before = $null
-    if ($plan.Lines.Count) {
-        $before = [pscustomobject]@{ Scanner = (Get-EnvValue $current 'BLUETOOTH_SCANNER' 'off'); Python = (Get-EnvValue $current 'BLUETOOTH_PYTHON' '') }
-        if ((Invoke-Setup $Dir @('set-env') ($plan.Lines -join "`n")) -ne 0) { throw 'backend\.env could not be updated (Bluetooth scanner)' }
-    }
+    if ($plan.Lines.Count -and (Invoke-Setup $Dir @('set-env') ($plan.Lines -join "`n")) -ne 0) { throw 'backend\.env could not be updated (Bluetooth scanner)' }
     if ($plan.Scanner -eq 'on') { Write-Ok "Bluetooth asset scanner: on, with $($plan.Python)" }
     else { Write-Info 'Bluetooth asset scanner: off (install.cmd -Bluetooth on turns it on)' }
-    return $before
 }
 
 function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
@@ -487,9 +645,9 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
             Write-InstallState $root $appPassword $false
             $m = Get-MySqlPaths $root
             if (-not (Test-Path -LiteralPath $m.Mysqld)) {
-                New-Item -ItemType Directory -Path $m.Base -Force | Out-Null
-                $code = Invoke-Native $Tar @('-xf', (Join-Path $PackageDir 'payload\mysql.zip'), '-C', $m.Base) -Quiet
-                if ($code -ne 0 -or -not (Test-Path -LiteralPath $m.Mysqld)) { throw "tar could not unpack MySQL (exit code $code)" }
+                $next = Expand-MySql $root (Join-Path $PackageDir 'payload\mysql.zip')
+                [void](Remove-Tree $m.Base)
+                Move-Folder $next $m.Base
             }
             Add-Record $info 'folder' 'mysql' "MySQL $($Pkg.mysql) program files in $($m.Base)"
             Write-Ok "MySQL $($Pkg.mysql) program files in $($m.Base)"
@@ -524,7 +682,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
             # The state file says so first, so a run after a power cut can move it back too.
             $script:KeptIn = $new
             Write-InstallState $root $appPassword $true
-            Move-AppData $kept $new
+            Move-AppData $kept $new $root
             if ($TestFail -eq 'kill-after-kept') { [Environment]::Exit(9) }
             $n = Copy-UserAssets $kept $new
             Write-Ok "the data kept by the earlier uninstall is back (settings, keys, visitor photos, $n uploaded picture(s))"
@@ -536,11 +694,21 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
         } else {
             if ((Invoke-Setup $new @('set-env') "DB_HOST=127.0.0.1`nDB_PORT=$($Plan.MySqlPort)`nPORT=$($Plan.Port)") -ne 0) { throw 'backend\.env could not be updated' }
         }
-        [void](Set-BluetoothEnv $new $app $Plan.Role '')
+        Set-BluetoothEnv $new $app $Plan.Role ''
         if ($Import) {
             Restore-KioskDatabase $root $new (Join-Path $Import.Content 'database.sql')
             Write-Ok 'the database of the old PC is loaded'
             Import-DataFiles $Import $new
+        }
+        # the kept database can still wait for its backup: an older uninstall.cmd did not know the note of a stopped update
+        $noteFile = Get-UnfinishedFile $root
+        if (Test-Path -LiteralPath $noteFile) {
+            $note = Read-JsonFile $noteFile
+            if (-not $note -or -not $note.to) { Stop-Here "$(Get-UnfinishedUpdate $root)" $ExitRefused }
+            Write-Step "The update to build $($note.to) stopped half way before the kiosk was removed: its backup is loaded first"
+            if (-not (Confirm-PutBack $root $note $false)) { Stop-Here 'the kiosk was not installed: this has to be decided first' $ExitRefused }
+            if ($note.database) { Restore-FromBackup $root $new $note; Write-Ok "the database is back as it was before that update" }
+            Remove-File $noteFile
         }
         $setupArgs = @('install', '--role', $Plan.Role.ToLower(), '--non-interactive', '--admin-later')
         if ((Invoke-Setup $new $setupArgs) -ne 0) { throw 'the database setup did not finish (see above)' }
@@ -608,7 +776,7 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
         if ($Plan.Mode -eq 'process' -and (Test-Path -LiteralPath $root)) { Stop-KioskMySql $root $Plan.MySqlPort 'process' }
         # data kept by an earlier uninstall goes back where it was before anything is deleted
         if ($script:KeptIn -and (Test-Path -LiteralPath $script:KeptIn)) {
-            Move-AppData $script:KeptIn (Join-Path $root 'data\kept\app')
+            Move-AppData $script:KeptIn (Join-Path $root 'data\kept\app') $root
             Write-Ok 'the data kept by the earlier uninstall is back in data\kept'
         }
         $script:KeptIn = $null
@@ -640,38 +808,62 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
 # The backup folders that an update deletes. Each one holds the whole database of its day, so also visitors who were
 # deleted since. The folder of this update always stays, and with it the four newest others that are not older than 90
 # days. The age is read from the name, because a copied folder has new file dates. Other folders are left alone, also
-# one that a person made from a backup ("... - Copy").
+# one that a person made from a backup ("... - Copy"), and one with sign offs that are not in the database.
 function Get-OldBackups([string]$Folder, [string]$OfThisUpdate) {
     $limit = (Get-Date).AddDays(-90)
     $kept = 1
     foreach ($d in @(Get-ChildItem -LiteralPath $Folder -Directory | Sort-Object Name -Descending)) {
-        if ($d.Name -eq $OfThisUpdate -or $d.Name -notmatch '^(\d{8}-\d{6})-build\d+$') { continue }
+        if ($d.Name -eq $OfThisUpdate -or $d.Name -notmatch '^(\d{8}-\d{6})-(build\d+|set-aside)$') { continue }
         $made = [datetime]::MinValue
         if (-not [datetime]::TryParseExact($Matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::CurrentCulture, [Globalization.DateTimeStyles]::None, [ref]$made)) { continue }
+        if (Test-Path -LiteralPath (Join-Path $d.FullName 'NOT-IN-THE-DATABASE.txt')) { continue }
+        if ($d.Name -like '*-set-aside') { if ($made -lt $limit) { $d.FullName }; continue }
         if ($kept -lt 5 -and $made -ge $limit) { $kept++ } else { $d.FullName }
     }
 }
+# The database and the settings as they are now. The folder gets its name with the date once everything is in it, so half
+# a backup never looks like a whole one.
+function Save-Backup([string]$Root, [string]$App, $Build) {
+    $backups = Join-Path $Root 'data\backups'
+    $part = Join-Path $backups 'unfinished'
+    if (-not (Remove-Tree $part)) { throw "the unfinished backup $part could not be deleted" }
+    New-Item -ItemType Directory -Path $part -Force | Out-Null
+    $sql = Join-Path $part 'database.sql'
+    Backup-KioskDatabase $Root $App $sql
+    if ((Invoke-SignOffs $App @('last', '--out', (Join-Path $part 'last.json'))) -ne 0) { throw 'the number of the last sign off could not be read from the database' }
+    Copy-Item -LiteralPath (Join-Path $App 'backend\.env') -Destination (Join-Path $part 'env.txt') -Force -ErrorAction Stop
+    $settings = Join-Path $App 'backend\data'
+    if (Test-Path -LiteralPath $settings) {
+        $code = Invoke-Native 'robocopy.exe' @($settings, (Join-Path $part 'backend-data'), '/E', '/XD', 'archives', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2') -Quiet
+        if ($code -ge 8) { throw "the settings could not be copied into the backup (robocopy exit code $code)" }
+    }
+    Save-ToDisk $sql
+    $sum = Get-Sha256 $sql
+    $folder = Get-StampedFolder $Root "build$Build"
+    Move-Folder $part $folder
+    return [pscustomobject]@{ Name = (Split-Path $folder -Leaf); Folder = $folder; Sha256 = $sum }
+}
 
+# The order matters more than anything else here. The kiosk is closed before the backup, so nothing can be saved after
+# it. The new version gets a copy of the settings file and leaves the old one alone, and the photos, keys and settings
+# only move between the last two renames. So until then going back means: delete app.new and load the backup.
 function Install-Update($Plan, $Pkg, $Info) {
     $root = $Plan.Root
     $app = Join-Path $root 'app'
     $new = Join-Path $root 'app.new'
     $old = Join-Path $root 'app.old'
-    $mode = $Info.mode
-    $swapped = $false
-    $migrated = $false
-    $mayChange = $false
-    $backup = $null
-    $backupSql = $null
-    $backupWhole = $false
+    $hold = Join-Path $root 'data\update-hold'
+    $closed = $false     # the kiosk is stopped and nothing can start it
+    $migrated = $false   # the database changes of the new version have begun
+    $inPlace = $false    # the new version is in app
+    # record: install.json of the version before, which may already name the new port and MySQL (Update-MySql)
+    $note = [pscustomobject]@{ from = $Info.build; to = $Pkg.build; startedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); backup = ''; backupSha256 = ''; database = $false; record = $Info }
     $before = @()
-    $bluetoothBefore = $null
     $checkFrom = $Info.build
-    $checkStarted = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $checkStarted = $note.startedMs
     $checkWork = Join-Path $root 'data\update-check.json'
-    $checkRestored = $false
-    Write-JsonFile (Join-Path $root 'data\install-state.json') ([pscustomobject]@{ action = 'update'; from = $Info.build; to = $Pkg.build; started = (Get-Date).ToString('s'); database = 'same' })
     try {
+        foreach ($p in @($new, $old)) { if (Test-Path -LiteralPath $p) { throw "$p is left from an earlier update and could not be deleted. Close every window that shows it, or restart the PC, and try again" } }
         # Safe Update: the running version is checked first, so the new version can be compared with it after the switch
         Remove-Item -LiteralPath $checkWork -Force -ErrorAction SilentlyContinue
         if (-not $NoStart) {
@@ -679,29 +871,26 @@ function Install-Update($Plan, $Pkg, $Info) {
             if (Test-TcpOpen ([int]$Info.port)) { [void](Invoke-UpdateCheck $app @('before', '--app', $app, '--port', "$($Info.port)", '--work', $checkWork, '--from', "$checkFrom", '--to', "$($Pkg.build)")) }
             else { Write-Note "the running version does not answer on port $($Info.port), so the new version will not be compared with it" }
         }
-        Write-Step 'Stop the kiosk and back up'
+        Write-Step "Kiosk build $($Info.build) to $($Pkg.build)"
+        New-Item -ItemType Directory -Path $new -Force | Out-Null
+        $code = Invoke-Native $Tar @('-xf', (Join-Path $PackageDir 'payload\app.zip'), '-C', $new) -Quiet
+        if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $new 'runtime\node\node.exe'))) { throw "tar could not unpack the kiosk files (exit code $code)" }
+        Write-Ok "build $($Pkg.build) unpacked next to the running one"
+
+        Write-Step 'Close the kiosk and back up'
+        $script:StartAfter = $false
+        $closed = $true
+        Close-App $app
         $n = Stop-KioskServers $root
         if ($n) { Write-Ok "kiosk servers stopped ($n node process(es) of this folder)" } else { Write-Ok 'the kiosk servers were not running' }
-        if (-not (Start-KioskMySql $root ([int]$Info.mysqlPort) $mode)) { throw "the kiosk's MySQL does not answer on port $($Info.mysqlPort)" }
-        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-        $backup = Join-Path $root "data\backups\$stamp-build$($Info.build)"
-        New-Item -ItemType Directory -Path $backup -Force | Out-Null
-        Save-UpdateState $root @{ backup = (Split-Path $backup -Leaf) }
-        $backupSql = Join-Path $backup 'database.sql'
-        Backup-KioskDatabase $root $app $backupSql
-        Copy-Item -LiteralPath (Join-Path $app 'backend\.env') -Destination (Join-Path $backup 'env.txt') -Force -ErrorAction Stop
-        $settings = Join-Path $app 'backend\data'
-        if (Test-Path -LiteralPath $settings) {
-            $code = Invoke-Native 'robocopy.exe' @($settings, (Join-Path $backup 'backend-data'), '/E', '/XD', 'archives', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2') -Quiet
-            if ($code -ge 8) { throw "the settings could not be copied into the backup (robocopy exit code $code)" }
-        }
+        if (-not (Start-KioskMySql $root ([int]$Info.mysqlPort) $Info.mode)) { throw "the kiosk's MySQL does not answer on port $($Info.mysqlPort)" }
+        $backup = Save-Backup $root $app $Info.build
+        $note.backup = $backup.Name
+        $note.backupSha256 = $backup.Sha256
         $before = @(Get-AppliedMigrations $root $app)
-        Save-ToDisk $backupSql
-        Save-UpdateState $root @{ backupSha256 = (Get-Sha256 $backupSql) }
-        $backupWhole = $true
-        Write-Ok "backup of the database and settings in $backup"
+        Write-Ok "backup of the database and settings in $($backup.Folder)"
         # only now: this backup is whole, and it can be the only one that is left
-        foreach ($d in @(Get-OldBackups (Join-Path $root 'data\backups') (Split-Path $backup -Leaf))) {
+        foreach ($d in @(Get-OldBackups (Join-Path $root 'data\backups') $backup.Name)) {
             if (Remove-Tree $d) { Write-Info "an old backup was deleted: $d" }
             else { Write-Note "an old backup could not be deleted, the next update tries again: $d" }
         }
@@ -711,35 +900,44 @@ function Install-Update($Plan, $Pkg, $Info) {
             Update-MySql $Plan $Pkg $Info
         }
 
-        Write-Step "Kiosk build $($Info.build) to $($Pkg.build)"
-        if (Test-Path -LiteralPath $new) { [void](Remove-Tree $new) }
-        New-Item -ItemType Directory -Path $new -Force | Out-Null
-        $code = Invoke-Native $Tar @('-xf', (Join-Path $PackageDir 'payload\app.zip'), '-C', $new) -Quiet
-        if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $new 'runtime\node\node.exe'))) { throw "tar could not unpack the kiosk files (exit code $code)" }
-        Write-Ok "build $($Pkg.build) unpacked next to the running one"
-        Move-AppData $app $new
-        $count = Copy-UserAssets $app $new
-        Write-Ok "settings, keys, visitor photos and logs moved into the new version ($count uploaded picture(s) copied)"
+        Write-Step 'Settings and database changes of the new version'
+        Copy-Item -LiteralPath (Join-Path $app 'backend\.env') -Destination (Join-Path $new 'backend\.env') -Force -ErrorAction Stop
         if ((Invoke-Setup $new @('set-env') "DB_PORT=$($Plan.MySqlPort)`nPORT=$($Plan.Port)") -ne 0) { throw 'backend\.env could not be updated' }
-        $bluetoothBefore = Set-BluetoothEnv $new $app $Plan.Role $Info.role
-
-        Write-Step 'Database changes of the new version'
+        Set-BluetoothEnv $new $app $Plan.Role $Info.role
+        $count = Copy-UserAssets $app $new
         # a change that stops half way is not in the list of applied changes, so what counts is whether this package
         # brings any that the database does not have yet
-        $mayChange = @($Pkg.migrations | Where-Object { $before -notcontains $_ }).Count -gt 0
-        Save-UpdateState $root @{ database = 'changing' }
+        $note.database = @($Pkg.migrations | Where-Object { $before -notcontains $_ }).Count -gt 0
+        if ($note.database) { Save-WholeJson (Get-UnfinishedFile $root) $note }
         $migrated = $true
         if ((Invoke-Setup $new @('install', '--role', $Plan.Role.ToLower(), '--non-interactive', '--admin-later')) -ne 0) { throw 'the database update did not finish (see above)' }
         Test-Fail 'after-migrations'
 
         Write-Step 'Switch to the new version'
-        Move-Folder $app $old
-        Move-Folder $new $app
-        $swapped = $true
-        Save-UpdateState $root @{ database = 'changed'; newInPlace = $true }
-        Write-Ok "build $($Pkg.build) is now in $app"
-        if ($Plan.Role -eq 'WallPC') { Install-Shortcuts $Info $app }
+        # what the setup made here itself (empty folders) must not stand in the way of the real photos and settings
+        foreach ($rel in @($DataItems | Where-Object { $_ -ne 'backend\.env' })) { if (-not (Remove-Tree (Join-Path $new $rel))) { throw "$new\$rel could not be deleted" } }
+        Save-ToDisk (Join-Path $new 'backend\.env')
+        Move-App $root $app $old
+        Move-AppData $old $new $root
+        # from here the database belongs to the new version. A power cut before the next line is finished by the next run
+        if ($note.database) { Remove-File (Get-UnfinishedFile $root) }
+        Move-App $root $new $app
+        $inPlace = $true
+        $next = $Info.PSObject.Copy()
+        $next.build = $Pkg.build
+        $next.commit = $Pkg.commit
+        $next.role = $Plan.Role
+        $next.port = $Plan.Port
+        $next.updatedAt = (Get-Date).ToString('s')
+        if ("$env:KIOSK_PACKAGE_SOURCE") { $next.source = "$env:KIOSK_PACKAGE_SOURCE" }
+        if (@($next.items | Where-Object { $_.id -eq 'app' }).Count -eq 0) { Add-Record $next 'folder' 'app' "kiosk program files in $app" }
+        Save-InstallInfo $root $next
+        Write-Ok "build $($Pkg.build) is now in $app, with the settings, keys, visitor photos and logs ($count uploaded picture(s) copied)"
+        if ($Plan.Role -eq 'WallPC') { Install-Shortcuts $next $app }
         if (-not $NoStart) {
+            # nothing is saved until the check is done (backend\core\updateHold.js)
+            Write-TextFile $hold 'Deleted when the check of the new version is done.'
+            $env:KIOSK_UPDATE_HOLD = $hold
             Start-Kiosk $app
             if (-not (Wait-KioskReady $app $Plan.Port)) { throw 'the new version did not start both servers (the line above says which one did not answer)' }
             Test-Fail 'after-start'
@@ -751,55 +949,59 @@ function Install-Update($Plan, $Pkg, $Info) {
                 Write-Note 'the result file of the update check does not match this update, so the new version stays'
             }
         }
-        [void](Remove-Tree $old)
-        $Info.build = $Pkg.build
-        $Info.commit = $Pkg.commit
-        $Info.role = $Plan.Role
-        $Info.port = $Plan.Port
-        $Info.mysqlPort = $Plan.MySqlPort
-        $Info.mysqlVersion = $Pkg.mysql
-        $Info.updatedAt = (Get-Date).ToString('s')
-        if ("$env:KIOSK_PACKAGE_SOURCE") { $Info.source = "$env:KIOSK_PACKAGE_SOURCE" }
-        if (@($Info.items | Where-Object { $_.id -eq 'app' }).Count -eq 0) { Add-Record $Info 'folder' 'app' "kiosk program files in $app" }
-        Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
-        Save-InstallInfo $root $Info
+        Save-InstallInfo $root $next
+        Clear-UpdateHold $hold
+        [void](Remove-AppFolder $old $app $root)
         Save-UpdateNote $root $app 'kept' $checkFrom $Pkg.build $checkStarted $null $migrated $false
-        $script:Started = -not $NoStart
-        return $Info
+        return $next
     } catch {
         $err = $_
-        if ("$($err.Exception.Message)" -notmatch '^STOP:') { Write-Bad $err.Exception.Message }
+        $code = $ExitFailed
+        $reason = "$($err.Exception.Message)"
+        if ($reason -match '^STOP:(\d+)$') { $code = [int]$Matches[1]; $reason = 'the update was stopped (the install log has the reason)' } else { Write-Bad $reason }
+        if (-not $closed) {
+            if (-not (Remove-AppFolder $new $app $root)) { Write-Note "$new could not be deleted, the next run tries again" }
+            Write-Ok "nothing was changed: build $($Info.build) is still in $app"
+            throw [Management.Automation.RuntimeException]::new("STOP:$code")
+        }
         Write-Step 'The update failed: putting the previous version back'
-        # half a backup cannot be put back, and the next updates would keep it in the place of a whole one
-        if ($backup -and -not $backupWhole -and -not (Remove-Tree $backup)) { Write-Note "the unfinished backup could not be deleted. Do not use it, and delete the folder by hand: $backup" }
+        Remove-Item Env:\KIOSK_UPDATE_HOLD -ErrorAction SilentlyContinue
         try {
-            Stop-KioskServers $root | Out-Null
-            # for a power cut from here on. A full disk must not stop the rest of the way back
-            if ($migrated -and $mayChange) { try { Save-UpdateState $root @{ database = 'restore'; newInPlace = $swapped } } catch { Write-Note "the note for a power cut could not be saved: $($_.Exception.Message)" } }
-            if ($swapped) { Move-Folder $app $new; Move-Folder $old $app }
-            if (Test-Path -LiteralPath $new) { Move-AppData $new $app; [void](Remove-Tree $new) }
-            # the previous version may have no Python inside: the Bluetooth scanner keys go back to what they were
-            if ($bluetoothBefore) { [void](Invoke-Setup $app @('set-env') "BLUETOOTH_SCANNER=$($bluetoothBefore.Scanner)`nBLUETOOTH_PYTHON=$($bluetoothBefore.Python)") }
-            Write-Ok "build $($Info.build) is back in $app, with its data"
-            if ($migrated -and $backupSql -and (Test-Path -LiteralPath $backupSql)) {
-                $after = @(Get-AppliedMigrations $root $app)
-                if ($mayChange -or ($after -join ',') -ne ($before -join ',')) {
-                    Restore-KioskDatabase $root $app $backupSql
-                    $checkRestored = $true
-                    Write-Ok 'the database is back as it was before the update (from the backup)'
-                } else { Write-Ok 'the database was not changed' }
+            if ($inPlace) { Close-App $app }
+            [void](Stop-KioskServers $root)
+            $note.database = $note.database -and $migrated
+            if (-not (Confirm-PutBack $root $note (-not $inPlace))) {
+                if (-not $inPlace) { Stop-Here 'the kiosk stays closed until this is decided' $ExitRefused }
+                Open-App $app
+                [void](Remove-AppFolder $old $app $root)
+                Write-Note "build $($Pkg.build) stays, although it failed: the version before does not have those sign offs"
+                Save-UpdateNote $root $app 'kept' $checkFrom $Pkg.build $checkStarted $null $migrated $false
+                Clear-UpdateHold $hold
+                if (-not $NoStart) { Start-Kiosk $app }
+                $code = $ExitRefused
+            } else {
+                # for a power cut from here on. Without database changes a full disk must not stop the way back
+                if (-not (Test-Path -LiteralPath (Get-UnfinishedFile $root))) { try { Save-WholeJson (Get-UnfinishedFile $root) $note } catch { if ($note.database) { throw }; Write-Note "$($_.Exception.Message)" } }
+                Undo-Update $root $note
+                Clear-UpdateHold $hold
+                Save-UpdateNote $root $app 'put-back' $checkFrom $Pkg.build $checkStarted $reason $migrated $note.database
+                if (-not $NoStart) {
+                    Start-Kiosk $app
+                    if (Wait-KioskReady $app ([int]$Info.port)) { Write-Ok 'the previous version runs again' } else { Write-Note 'the previous version did not answer yet; run kiosk-status.cmd' }
+                }
             }
-            Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
-            $checkReason = "$($err.Exception.Message)"
-            if ($checkReason -match '^STOP:') { $checkReason = 'the update was stopped (the install log has the reason)' }
-            Save-UpdateNote $root $app 'put-back' $checkFrom $Pkg.build $checkStarted $checkReason $migrated $checkRestored
-            if (-not $NoStart) {
-                Start-Kiosk $app
-                if (Wait-KioskReady $app ([int]$Info.port)) { Write-Ok 'the previous version runs again' } else { Write-Note 'the previous version did not answer yet; run kiosk-status.cmd' }
-            }
-        } catch { Write-Bad "putting the previous version back failed: $($_.Exception.Message). Run install.cmd again: it finishes this first." }
-        if ("$($err.Exception.Message)" -match '^STOP:') { throw $err }; throw [Management.Automation.RuntimeException]::new("STOP:$ExitFailed")
-    }
+        } catch {
+            if ("$($_.Exception.Message)" -match '^STOP:(\d+)$') { $code = [int]$Matches[1] } else { Write-Bad "putting the previous version back failed: $($_.Exception.Message)" }
+            # nothing says that this version has to go back, so it is not left closed
+            if ((Test-Path -LiteralPath $app) -and -not (Test-Path -LiteralPath (Get-UnfinishedFile $root))) { try { Open-App $app; $script:StartAfter = $true } catch { } }
+            Write-Bad 'Run install.cmd again: it finishes this first.'
+        }
+        throw [Management.Automation.RuntimeException]::new("STOP:$code")
+    } finally { Clear-UpdateHold $hold }
+}
+function Clear-UpdateHold([string]$File) {
+    Remove-Item Env:\KIOSK_UPDATE_HOLD -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
 }
 
 function Update-MySql($Plan, $Pkg, $Info) {
@@ -810,14 +1012,14 @@ function Update-MySql($Plan, $Pkg, $Info) {
         if (-not $r.ok) { throw "the MySQL update needs administrator rights: $($r.error)" }
     } else {
         $m = Get-MySqlPaths $root
+        # both folders are only renamed, so after a power cut mysql is whole or missing (Repair-MySqlFiles)
+        $next = Join-Path $root 'mysql.new'
+        $oldDir = Join-Path $root 'mysql.old'
+        if (-not (Remove-Tree $oldDir)) { throw "$oldDir could not be deleted" }
+        $replace = (Compare-MySqlVersion $Pkg.mysql $Info.mysqlVersion) -ne 0
+        if ($replace) { [void](Expand-MySql $root (Join-Path $PackageDir 'payload\mysql.zip')) }
         Stop-KioskMySql $root ([int]$Info.mysqlPort) 'process'
-        if ((Compare-MySqlVersion $Pkg.mysql $Info.mysqlVersion) -ne 0) {
-            $next = Join-Path $root 'mysql.new'
-            if (Test-Path -LiteralPath $next) { [void](Remove-Tree $next) }
-            New-Item -ItemType Directory -Path $next -Force | Out-Null
-            $code = Invoke-Native $Tar @('-xf', (Join-Path $PackageDir 'payload\mysql.zip'), '-C', $next) -Quiet
-            if ($code -ne 0) { throw "tar could not unpack MySQL (exit code $code)" }
-            $oldDir = Join-Path $root 'mysql.old'
+        if ($replace) {
             Move-Folder $m.Base $oldDir
             Move-Folder $next $m.Base
         }
@@ -825,14 +1027,12 @@ function Update-MySql($Plan, $Pkg, $Info) {
         if (-not (Start-KioskMySql $root $Plan.MySqlPort 'process')) {
             # the previous program files and my.ini (old version, old port) come back, and that MySQL runs again
             Stop-KioskMySql $root $Plan.MySqlPort 'process'
-            $oldDir = Join-Path $root 'mysql.old'
-            if (Test-Path -LiteralPath $oldDir) { [void](Remove-Tree $m.Base); Move-Folder $oldDir $m.Base }
+            if ($replace) { Move-Folder $m.Base $next; Move-Folder $oldDir $m.Base; [void](Remove-Tree $next) }
             else { Write-MySqlIni $root ([int]$Info.mysqlPort) }
             [void](Start-KioskMySql $root ([int]$Info.mysqlPort) 'process')
             throw "MySQL $($Pkg.mysql) did not start (see $($m.Data)\mysqld.err); the previous MySQL is back"
         }
-        $oldDir = Join-Path $root 'mysql.old'
-        if (Test-Path -LiteralPath $oldDir) { [void](Remove-Tree $oldDir) }
+        [void](Remove-Tree $oldDir)
     }
     # from here the record and the running app use the new MySQL, whatever happens to the rest of the update
     if ([int]$Plan.MySqlPort -ne [int]$Info.mysqlPort) {
@@ -843,7 +1043,6 @@ function Update-MySql($Plan, $Pkg, $Info) {
     Save-InstallInfo $root $Info
     Write-Ok "MySQL $($Pkg.mysql) runs on port $($Plan.MySqlPort) (the data is kept)"
 }
-
 function Show-Done($Info, [bool]$Started) {
     $root = $Info.root
     $app = Join-Path $root 'app'
@@ -878,8 +1077,9 @@ function Invoke-Install {
     $root = [IO.Path]::GetFullPath($root).TrimEnd('\')
     Write-Info "Install folder: $root"
 
-    if (-not $Check -and -not $DryRun -and (Test-Path -LiteralPath $root)) { Repair-Leftovers $root }
+    if (-not $Check -and -not $DryRun -and (Test-Path -LiteralPath $root)) { Enter-UpdateLock $root; $script:RepairedRoot = $root; Repair-Leftovers $root }
     elseif (Get-UnfinishedUpdate $root) { Write-Note "$(Get-UnfinishedUpdate $root). The next run without -Check and -DryRun repairs this first" }
+    foreach ($line in @(Get-MissingSignOffs $root)) { Write-Note $line }
     $info = Get-InstallInfo $root
     if ($info -and -not (Test-Path -LiteralPath (Join-Path $root 'app'))) {
         Write-Note "an install record is in $root, but its program files are not: it is installed again (the data is kept)"
@@ -966,7 +1166,7 @@ function Invoke-Install {
         Write-Ok 'every check passed: install.cmd can install here'
         return $ExitOk
     }
-    if ($problems) { Stop-Here "$problems check(s) failed (see above): nothing was changed" $ExitRefused }
+    if ($problems) { Stop-Here "$problems check(s) failed (see above): nothing was $(if ($action -eq 'fresh') { 'installed' } else { 'updated' })" $ExitRefused }
 
     if ($DryRun) {
         Write-Step 'What the install would do'
@@ -981,9 +1181,9 @@ function Invoke-Install {
             $scannerOn = ($Bluetooth -eq 'on' -or (-not $Bluetooth -and $plan.Role -eq 'WallPC'))
             Write-Would "point backend\.env at the Python inside the install; the Bluetooth asset scanner is $(if ($scannerOn) { 'on' } else { 'off' })"
         } else {
-            Write-Would 'stop the kiosk servers of this folder and back up the database and settings into data\backups'
+            Write-Would "unpack build $($pkg.build) next to the running one, then close the kiosk and back up the database and settings into data\backups"
             if ((Compare-MySqlVersion $pkg.mysql $info.mysqlVersion) -ne 0) { Write-Would "replace MySQL $($info.mysqlVersion) with $($pkg.mysql), keeping its data" }
-            Write-Would "unpack build $($pkg.build) next to the running one, move settings, keys, photos and logs into it, apply the new database changes"
+            Write-Would 'apply the new database changes, and move settings, keys, photos and logs into the new version'
             if ($Bluetooth) { Write-Would "turn the Bluetooth asset scanner $Bluetooth in backend\.env" }
             Write-Would 'switch to it; if anything fails, put the previous version and the database back'
         }
@@ -1021,6 +1221,8 @@ function Invoke-Install {
 $null = Start-KioskLog 'install'
 if (-not (Enter-InstallLock)) { Write-Bad 'another install or uninstall of the kiosk is running; wait for it to finish'; exit $ExitRefused }
 $exitCode = $ExitFailed
+$script:StartAfter = $false   # a repair stopped the servers, and no update has started them again
+$script:RepairedRoot = $null
 try {
     $exitCode = Invoke-Install
 } catch {
@@ -1030,7 +1232,17 @@ try {
     Write-Host ''
     Write-Info "Log file: $script:LogFile"
 } finally {
+    Exit-UpdateLock
     Exit-InstallLock
+}
+# the kiosk was stopped for a repair and this run did not get to an update that starts it again
+if ($script:StartAfter -and -not $NoStart) {
+    $app = Join-Path $script:RepairedRoot 'app'
+    if ((Test-Path -LiteralPath (Join-Path $app 'start-kiosk.cmd')) -and -not (Test-AppClosed $app)) {
+        Write-Step 'Start the kiosk again after the repair'
+        Start-Kiosk $app
+        if (Wait-KioskReady $app ([int](Get-InstallInfo $script:RepairedRoot).port)) { Write-Ok 'the kiosk runs again' } else { Write-Note 'the kiosk did not answer yet; run kiosk-status.cmd' }
+    }
 }
 Write-Log 'END' "exit code $exitCode"
 exit $exitCode

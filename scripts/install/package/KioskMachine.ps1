@@ -78,6 +78,13 @@ function Show-MySqlError($m) {
 
 function Install-MySqlFiles {
     $m = Get-MySqlPaths $Root
+    $old = Join-Path $Root 'mysql.old'
+    # the PC went off while the program files were being replaced: the folder is only renamed, so the old ones are whole
+    if (-not (Test-Path -LiteralPath $m.Mysqld) -and (Test-Path -LiteralPath (Join-Path $old 'bin\mysqld.exe'))) {
+        if (Test-Path -LiteralPath $m.Base) { [void](Remove-Tree $m.Base) }
+        Move-Folder $old $m.Base
+        Write-Ok 'the MySQL program files are back after an update that was cut off'
+    }
     if (Test-Path -LiteralPath $m.Mysqld) {
         # the program files are there: kept when the package brings the same version
         $have = Get-MySqlVersion $Root
@@ -88,27 +95,19 @@ function Install-MySqlFiles {
             & sc.exe stop $ServiceName 2>&1 | Out-Null
             for ($i = 0; $i -lt 60 -and (Get-ServiceState) -ne 'Stopped'; $i++) { Start-Sleep -Seconds 1 }
         }
-        $old = Join-Path $Root 'mysql.old'
-        if (Test-Path -LiteralPath $old) { [void](Remove-Tree $old) }
+        if (-not (Remove-Tree $old)) { throw "$old could not be deleted" }
+        $next = Expand-MySql $Root $MySqlZip
         Move-Folder $m.Base $old
-        try {
-            New-Item -ItemType Directory -Path $m.Base -Force | Out-Null
-            $code = Invoke-Native $Tar @('-xf', $MySqlZip, '-C', $m.Base) -Quiet
-            if ($code -ne 0 -or -not (Test-Path -LiteralPath $m.Mysqld)) { throw "tar could not unpack the MySQL program files (exit code $code)" }
-        } catch {
-            [void](Remove-Tree $m.Base)
-            Move-Folder $old $m.Base
-            throw
-        }
+        try { Move-Folder $next $m.Base } catch { Move-Folder $old $m.Base; throw }
         # the old program files (with the old my.ini) stay until the new MySQL answers, so they can come back
         $script:MySqlOld = $old
         Write-Ok "MySQL program files updated to $MySqlVersion (the old ones stay until it answers)"
         return
     }
     $made = -not (Test-Path -LiteralPath $m.Base)
-    New-Item -ItemType Directory -Path $m.Base -Force | Out-Null
-    $code = Invoke-Native $Tar @('-xf', $MySqlZip, '-C', $m.Base) -Quiet
-    if ($code -ne 0 -or -not (Test-Path -LiteralPath $m.Mysqld)) { throw "tar could not unpack the MySQL program files (exit code $code)" }
+    $next = Expand-MySql $Root $MySqlZip
+    [void](Remove-Tree $m.Base)
+    Move-Folder $next $m.Base
     $undoKind = ''
     if ($made) { $undoKind = 'tree' }
     Add-Made 'folder' 'mysql' "MySQL $(Get-MySqlVersion $Root) program files in $($m.Base)" $undoKind $m.Base
@@ -234,8 +233,10 @@ try {
                     # an update to a newer MySQL that does not start: the previous program files and my.ini come back
                     & sc.exe stop $ServiceName 2>&1 | Out-Null
                     for ($i = 0; $i -lt 30 -and (Get-ServiceState) -ne 'Stopped'; $i++) { Start-Sleep -Seconds 1 }
-                    [void](Remove-Tree $m.Base)
+                    $failed = Join-Path $Root 'mysql.new'
+                    Move-Folder $m.Base $failed
                     Move-Folder $script:MySqlOld $m.Base
+                    [void](Remove-Tree $failed)
                     & sc.exe start $ServiceName 2>&1 | Out-Null
                     Write-Info 'the previous MySQL program files are back'
                 }
@@ -275,9 +276,11 @@ try {
                 Write-Ok "folder $Root removed, with the database and the visitor data"
             }
         } else {
-            if (Test-Path -LiteralPath $m.Base) {
-                if (-not (Remove-Tree $m.Base)) { throw "$($m.Base) could not be deleted" }
-                Write-Ok "MySQL program files removed ($($m.Base))"
+            # with the copies that an update which stopped half way can leave: only administrators can delete them
+            foreach ($p in @($m.Base, (Join-Path $Root 'mysql.new'), (Join-Path $Root 'mysql.old'))) {
+                if (-not (Test-Path -LiteralPath $p)) { continue }
+                if (-not (Remove-Tree $p)) { throw "$p could not be deleted" }
+                Write-Ok "MySQL program files removed ($p)"
             }
             if (Test-Path -LiteralPath $m.Data) { Write-Ok "MySQL data folder kept ($($m.Data)), administrators only" }
         }

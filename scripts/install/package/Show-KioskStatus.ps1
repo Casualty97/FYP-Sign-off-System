@@ -13,7 +13,10 @@ $version = Read-JsonFile (Join-Path $app 'version.json')
 Write-Ok "build $($info.build) in $root ($($info.role)), installed $($info.installedAt), updated $($info.updatedAt)"
 if ($version) { Write-Info "Node.js $($version.node), MySQL $($info.mysqlVersion), commit $($version.commit)" }
 $unfinished = Get-UnfinishedUpdate $root
-if ($unfinished) { Write-Bad "$unfinished. Run update.cmd or install.cmd: it repairs this first" }
+if ($unfinished) { Write-Bad "$unfinished. The kiosk does not start until then: run update.cmd or install.cmd, it repairs this first" }
+elseif (Test-UpdateRunning $root) { Write-Note 'an install or update is working on this kiosk right now' }
+elseif (Test-AppClosed $app) { Write-Note 'an update was cut off before it changed anything: start-kiosk.cmd starts the kiosk as before' }
+foreach ($line in @(Get-MissingSignOffs $root)) { Write-Bad $line }
 if ($info.mode -eq 'service') {
     $state = Get-ServiceState
     if ($state -eq 'Running') { Write-Ok "MySQL service $ServiceName is running (port $($info.mysqlPort))" }

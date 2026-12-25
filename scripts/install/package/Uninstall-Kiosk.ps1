@@ -102,10 +102,10 @@ function Invoke-Uninstall {
         return $ExitOk
     }
 
-    # the visitor photos, settings and keys can still be in app.new, which is deleted below
+    # the database can be half changed, and nobody would know that from the kept data
     $unfinished = Get-UnfinishedUpdate $root
     if ($unfinished -and -not $RemoveData) {
-        Write-Bad "$unfinished. Nothing was removed, because the visitor data could not be kept: run install.cmd first (it repairs this), then uninstall."
+        Write-Bad "$unfinished. Nothing was removed: run install.cmd first (it repairs this), then uninstall."
         return $ExitRefused
     }
 
@@ -150,12 +150,20 @@ function Invoke-Uninstall {
         Write-Ok 'MySQL of this folder stopped'
     }
 
-    if (-not $RemoveData -and (Test-Path -LiteralPath $app)) {
+    # an install or update that stopped half way leaves the photos and the key in another folder than app. Every folder that
+    # is deleted below is emptied of them first, the one with the settings file before the others
+    $folders = @(@('app', 'app.old', 'app.new') | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { -not (Test-Path -LiteralPath (Join-Path $_ 'backend\.env')) })
+    if (-not $RemoveData -and $folders.Count) {
         Write-Step 'Keep the visitor data'
         $kept = Join-Path $root 'data\kept\app'
         if (-not (Test-Path -LiteralPath $kept)) { New-Item -ItemType Directory -Path $kept -Force | Out-Null }
-        $count = Copy-UserAssets $app $kept
-        Move-AppData $app $kept
+        # when the PC goes off from here on, no kiosk starts without its settings
+        if (Test-Path -LiteralPath $app) { Close-App $app }
+        $count = 0
+        foreach ($folder in $folders) {
+            $count += Copy-UserAssets $folder $kept
+            Move-AppData $folder $kept $root
+        }
         Write-KeptReadme $root
         Write-Ok "settings, keys, visitor photos, logs and $count uploaded picture(s) moved to $kept"
     }
