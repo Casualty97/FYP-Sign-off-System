@@ -44,7 +44,7 @@ function scheduleHistoryEscape(text) {
 function scheduleHistoryRow(event, year = new Date().getFullYear()) {
     const { label, tone } = scheduleHistoryLine(event);
     const date = new Date(event.at);
-    const when = date.toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, ...(date.getFullYear() === year ? {} : { year: 'numeric' }) });
+    const when = date.toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', ...(date.getFullYear() === year ? {} : { year: 'numeric' }) });
     return `<li>
                     <span class="ui-time">${scheduleHistoryEscape(when)}</span>
                     <span class="ui-type"><span class="history-dot is-${tone}" aria-hidden="true"></span>${scheduleHistoryEscape(label)}${event.dryRun ? ' (dry run)' : ''}</span>

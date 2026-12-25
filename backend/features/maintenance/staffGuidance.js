@@ -51,9 +51,9 @@ const SAVED = (by) => `Look first at the line "Busiest programmes ${by} when it 
     'and any other Node.js entry may or may not be the kiosk, because other programs can run on Node.js too.';
 const TASK_CPU = 'Then open Task Manager on the server PC and sort by CPU, which shows what uses the CPU now and may differ from the time of the incident.';
 const TASK_MEMORY = 'Then open Task Manager on the server PC and sort by Memory, which shows what holds the memory now and may differ from the time of the incident.';
-// the adviser box in the incident's panel on the Maintenance page: its two names and its two buttons, with AI off and with AI on
-const ADVICE = 'For what to do next, read the box "Advice from rules" or "AI adviser" in the panel of this incident on the Maintenance & Diagnostics page. ' +
-    'If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.';
+// the advice box in the incident's panel on the Maintenance page. Its name and its button depend on the AI switches, so neither is named
+const ADVICE = 'For what to do next, read the advice box in the panel of this incident on the Maintenance & Diagnostics page. ' +
+    'If the incident is still open and the box has no advice yet, press the button in it.';
 
 // the check that would help when the readings cannot answer
 const CHECKS = {

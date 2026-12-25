@@ -64,20 +64,21 @@ function miStamp(iso) {
 // the place scrolled to
 function miSet(el, html) {
     if (!el || mi.html.get(el) === html) return false;
-    const active = document.activeElement;
+    const active = typeof keyboardHolder === 'function' ? keyboardHolder() : document.activeElement;
     const held = active && el.contains(active) && active.dataset && active.dataset.act ? '[data-act="' + active.dataset.act + '"]' + ['inc', 'h'].map((k) => (active.dataset[k] ? '[data-' + k + '="' + active.dataset[k] + '"]' : '')).join('') : null;
     const top = held ? el.scrollTop : 0;
     const opened = el.querySelector('details.mt-proc[open]') !== null;
-    // the saved copies a reader opened in the incident file stay open, each by its own start time
-    const copies = [...el.querySelectorAll('details.mt-srv-ep[open]')].map((d) => d.dataset.k);
+    // what a reader opened in the incident file stays open: the folded evidence, and the saved copies by their start time
+    const copies = [...el.querySelectorAll('details[data-k][open]')].map((d) => d.dataset.k);
     mi.html.set(el, html);
     el.innerHTML = html;
     if (opened) el.querySelectorAll('details.mt-proc').forEach((d) => { d.open = true; });
-    if (copies.length) el.querySelectorAll('details.mt-srv-ep').forEach((d) => { if (copies.includes(d.dataset.k)) d.open = true; });
+    if (copies.length) el.querySelectorAll('details[data-k]').forEach((d) => { if (copies.includes(d.dataset.k)) d.open = true; });
     if (held) {
         const again = el.querySelector(held);
         el.scrollTop = top;
-        if (again) again.focus({ preventScroll: true });
+        if (again && again.disabled && typeof giveKeyboard === 'function') giveKeyboard(again);
+        else if (again) again.focus({ preventScroll: true });
     }
     return true;
 }
@@ -131,6 +132,40 @@ function miLook(inc) {
     const run = inc.detector === 'path' && mt.overview ? mt.overview.lastRun : null, step = run && (run.steps || []).find((x) => x.key === inc.subject);
     if (answers === false || (step && ['down', 'warn'].includes(step.state))) return '';
     return inc.look === 'old' && answers === true ? 'gone' : inc.look;
+}
+
+// Why nobody has looked for the fault of this open incident lately, and what helps: [why, what to do]. It only repeats what
+// the status of the server says (GET /api/admin/aiops/status). null when that names no reason: the page then gives the time
+// alone and no guess
+const MI_NO_READING = {
+    services: ['There is no new System Health check to compare.', 'Open System Health to see when it last ran.'],
+    path: ['There is no new check of the sign off to compare.', 'Press Check now.'],
+    tablets: ['No tablet has a name now, and only named tablets are watched.', 'Give the tablet a name on System Health.'],
+    logs: ['There is no log of the servers to read yet.', '']
+};
+function miWhyOld(inc) {
+    const s = incidentsStatus, now = Date.now();
+    if (!s || !Array.isArray(s.detectors) || miListStale()) return null;
+    const own = s.detectors.find((x) => x && x.key === inc.detector), next = miMs(s.nextTickAt), last = miMs(s.lastTickAt);
+    const at = (ms) => miClock(new Date(ms).toISOString()), due = next === null ? '' : 'The next check is ' + miAt(s.nextTickAt) + '.';
+    if (s.enabled === false) return ['Anomaly detection is switched off, so nothing looks for faults.', 'A System Admin can switch it on with the gear at the top of the Maintenance & Diagnostics page.'];
+    if (own && own.enabled === false) return ['The detector "' + own.label + '" is switched off.', 'A System Admin can switch it on with the gear at the top of the Maintenance & Diagnostics page.'];
+    // the next check is long due: twice the interval, and at least 3 minutes, so a check that takes a while is not called stopped
+    if (next !== null && now - next > Math.max(180, 2 * (Number(s.intervalSeconds) || 60)) * 1000) {
+        return [(last === null ? 'No check for faults has run since the admin server started.' : 'No check for faults has started since ' + at(last) + '.') + ' One was due ' + miAt(s.nextTickAt) + '.', 'A System Admin can restart the application under Operating Hours, in manual mode.'];
+    }
+    if (last === null) return next === null ? null : ['The admin server has just started and has not looked for faults yet.', due];
+    if (s.lastError) {
+        return /^Tables missing/.test(s.lastError) ? ['The checks for faults cannot run, because the database misses tables of this version.', 'A System Admin runs npm run db:migrate on the server PC.']
+            : ['The last check for faults, ' + miAt(s.lastTickAt) + ', failed.', 'Look at Database on System Health.' + (next > now ? ' ' + due : '')];
+    }
+    if (s.quietNow === true && (inc.detector === 'tablets' || miIsKiosk(inc))) return ['The kiosk is closed by Operating Hours, and ' + (inc.detector === 'tablets' ? 'tablets are' : 'the kiosk server is') + ' not watched while it is closed.', 'Nothing to do now. The checks go on when the kiosk opens.'];
+    if (!own) return null;
+    if (own.state === 'no-data') return MI_NO_READING[own.key] || (MI_PC.includes(own.key) || own.key === 'disk' ? ['There is no new reading of the server PC to compare.', 'Open Hardware to see whether it is measured.'] : null);
+    if (own.key === 'services' && own.state === 'learning') return ['Only one System Health check has run since the admin server started, and two are needed.', 'Nothing to do now. The next one follows by itself.'];
+    if (own.state === 'muted' && (own.key === 'spike' || own.key === 'timeOfDay')) return ['The server PC started or woke up a short while ago, and its readings settle first.', 'Nothing to do now. The checks go on by themselves.'];
+    if (own.key === 'tablets' && /^Watching again/.test(own.note || '')) return ['The checks went on a short while ago, and a tablet counts as offline only after some quiet minutes.', 'Nothing to do now. The next checks tell.'];
+    return null;
 }
 
 // The time of a System Health check that found the kiosk server down again after the checks of a fix had passed, or 0. The
@@ -329,7 +364,15 @@ function miStillDown(inc) {
 
 // how an incident ended: [kind, short label, sentence]
 function miEnding(inc) {
-    if (!miDone(inc)) return ['open', 'Still open', 'The kiosk keeps checking, and what it finds is added to this file.'];
+    if (!miDone(inc)) {
+        const over = inc.test || inc.detector === 'test' ? 'test' : miOver(inc), why = over === 'old' ? miWhyOld(inc) : null;
+        return ['open', 'Still open', {
+            test: 'This is a test incident, so nothing checks for it.',
+            gone: 'The newest check did not find the fault any more.' + (inc.look === 'gone' ? ' When it stays that way, the incident closes by itself.' : ''),
+            fixed: 'The checks after the fix passed. The incident closes once the next regular checks see it working too.',
+            old: 'It was last found ' + miAt(inc.last_seen_at) + ' and has not been checked lately, so whether the fault is still there is not known.' + (why ? ' ' + why[0] : '')
+        }[over] || 'The kiosk keeps checking, and what it finds is added to this file.'];
+    }
     const end = miClosed(inc);
     if (inc.verdict !== 'false-alarm') return end;
     const closed = inc.closing && inc.closing.reason === 'false-alarm';
@@ -445,10 +488,15 @@ function miEffect(inc) {
 // the lines under "What it means": the effect, then what else the last path check says
 function miEffectRows(inc, short) {
     const done = miDone(inc), pair = miEffect(inc), over = !done && miOver(inc);
-    const rows = [['bad', done || over ? pair[1] : pair[0]]];
+    // a false alarm did not happen, so the effect of its fault is only what the alarm said
+    const rows = done && inc.verdict === 'false-alarm' ? [['off', 'It was marked as a false alarm. The alarm said: "' + pair[1] + '"']] : [['bad', done || over ? pair[1] : pair[0]]];
     if (over === 'gone') rows.push(['ok', 'The newest check did not find it any more.' + (inc.look === 'gone' ? ' The incident closes when it stays that way.' : '')]);
     if (over === 'fixed') rows.push(['ok', 'The checks after the fix found it working.']);
-    if (over === 'old') rows.push(['off', 'It has not been checked again since ' + miEsc(miClock(inc.last_seen_at)) + ', so whether it is still there is not known.']);
+    if (over === 'old') {
+        const why = miWhyOld(inc);
+        rows.push(['off', 'It was last found ' + miAt(inc.last_seen_at) + ' and has not been checked lately, so whether it is still there is not known.' + (why ? ' ' + why[0] : '')]);
+        if (why && why[1]) rows.push(['info', why[1]]);
+    }
     if (done || over || short) return rows;
     const run = mt.overview && !mt.failed ? mt.overview.lastRun : null;
     const steps = run && Array.isArray(run.steps) ? run.steps : [];
@@ -495,7 +543,7 @@ function miFlag(inc) {
 // ---- the pieces of the fault panel ----
 
 // what it means for the visitors, in one row under the title
-const MI_EFFECT_ICON = { bad: 'cross', off: 'minus', ok: 'check' };
+const MI_EFFECT_ICON = { bad: 'cross', off: 'minus', ok: 'check', info: 'info' };
 const miEffectHtml = (rows) => '<ul class="mt-eff" aria-label="What it means">' +
     rows.map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(MI_EFFECT_ICON[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul>';
 
@@ -530,15 +578,18 @@ function miCauses(inc) {
     return advice && Array.isArray(advice.causes) ? advice.causes.filter((c) => c && c.cause).slice(0, 3) : [];
 }
 
+// whether the page may offer the AI adviser: it is switched on, and System Health does not say that its model is not running
+const miAiHere = () => incidentsAdvisorOn && !(mt.health || []).some((c) => c && c.key === 'ollama' && c.status === 'down');
+
 function miAdviserHtml(inc) {
-    const advice = inc.advice, done = miDone(inc), on = incidentsAdvisorOn !== false, causes = miCauses(inc);
+    const advice = inc.advice, done = miDone(inc), on = miAiHere(), causes = miCauses(inc);
     let inner;
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
     else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('') + incidentAiNote(advice);
     else if (advice) inner = '<div class="mt-none"><b>No likely cause found</b><span>' + (advice.summary ? miT(advice.summary) : 'Nothing in the readings or the earlier incidents explains this.') + '</span></div>' + incidentAiNote(advice);
     else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
-    // AI off: the built in rules still answer
-    else if (!on) inner = '<p class="mt-soft">AI is switched off, so the built in rules give the advice.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
+    // AI off or not running: the built in rules still answer
+    else if (!on) inner = '<p class="mt-soft">Fixed rules look at the readings and at earlier incidents like this one.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
     else inner = '<p class="mt-soft">The AI adviser has not looked at this one yet.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
     const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">' + (advice.source === 'llm' ? 'Ask again' : 'Ask the AI adviser') + '</button>' : '';
     // the box is titled by where its advice came from, not by the feature
@@ -1090,7 +1141,7 @@ function mtBandExtra(v) {
         if (recent) {
             text = 'The latest check passed.';
             // v.note: the newest kiosk server check failed, which says more than who marked it
-            if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
+            if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '. ' + sub;
         } else if (back) {
             // The sign off checks never stopped passing while only the kiosk server was down. That it answers again is only
             // said when the checks closed the incident: a person can close one while the server is still down
@@ -1119,7 +1170,7 @@ function mtBandExtra(v) {
         const other = v.back || (v.alone && base === 'warn') ? 'Another ' : '';
         if (real.length) pill = other + (other ? (over ? 'incident open' : 'fault open') : over ? 'Incident open' : 'Fault open');
         else if (open.length) pill = 'Test incident';
-        if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' : 'The last fault has not been checked again since ' + miEsc(miClock(real[0].last_seen_at)) + '. ') + sub;
+        if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' : 'The last fault was found ' + miEsc(miAt(real[0].last_seen_at)) + (miWhyOld(real[0]) ? '. ' + miEsc(miWhyOld(real[0])[0]) : ' and has not been checked lately.') + ' ') + sub;
     }
     // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
     const policy = base === 'meant' && !busy ? miPolicyBand(v) : null;
@@ -1281,7 +1332,7 @@ function miFeedRows() {
         const tail = done ? end[1] + '.'
             : look === 'fixed' ? 'The checks after the fix passed.'
             : look === 'gone' ? 'The newest check did not find it any more.'
-                : look ? 'Not checked again since ' + miClock(inc.last_seen_at) + '.'
+                : look ? 'Last found ' + miAt(inc.last_seen_at) + ', not checked lately.'
             : inc.fix && inc.fix.state === 'offer' ? miTheFix(inc.fix.label) + miWaits(miFix(inc)) + '.'
                 : inc.fix && inc.fix.state === 'running' ? miTheFix(inc.fix.label) + ' is running.' : '';
         // the title of a restart already says how it ended, so its row says how long the server was gone instead
@@ -1478,6 +1529,7 @@ function miFileSteps(inc, data) {
     const events = data && Array.isArray(data.events) ? data.events.slice() : [];
     events.sort((a, b) => (miMs(a.at) || 0) - (miMs(b.at) || 0));
     const out = [];
+    let hadAi = false; // rule advice needs no reason in an incident that no AI ever looked at
     let fixName = 'the fix';
     // the opening right after this closing says that the outage went on
     const wentOn = (ev) => { const next = events.slice(events.indexOf(ev) + 1).find((e) => ['reopened', 'resolved'].includes(e.type)); return !!next && !!(next.detail || {}).stillDown; };
@@ -1491,7 +1543,8 @@ function miFileSteps(inc, data) {
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : d.stillDown ? 'The checks went on, and the database still did not answer' : 'Found it again']);
                 break;
             case 'advice':
-                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : d.advisorOff ? ', because the AI adviser is switched off' : d.offDuring ? ', because AI was switched off while the model was answering' : '')]);
+                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (!hadAi && !d.offDuring ? '' : d.localAiOff ? ', because the local AI is switched off' : d.advisorOff ? ', because the AI adviser is switched off' : d.offDuring ? ', because AI was switched off while the model was answering' : '')]);
+                if (d.source === 'llm') hadAi = true;
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';
@@ -1574,14 +1627,19 @@ function miFileSinceNote(file) {
 function miFileChangesNote(file) {
     const cut = file.leftOut || {}, kept = file.notKept || {}, some = (n, one, more) => (n ? [n + ' ' + (n === 1 ? one : more)] : []);
     const left = [...some(cut.actions, 'admin action', 'admin actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
-    return [
+    return [[
         left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, admin actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
         miFileUnreadNote(file), miFileSinceNote(file),
         kept.actions ? 'The admin actions are kept for ' + kept.actions + ' days, so older ones may be missing here.' : '',
         kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : '',
-        miFileLogsNote(file), MI_NOT_LISTED
-    ].filter(Boolean).join(' ');
+        miFileLogsNote(file)
+    ].filter(Boolean).join(' '), MI_NOT_LISTED];
 }
+
+// a part of the evidence that a reader opens; the line above it says what is inside. It stays open when the file is painted again
+const miFold = (name, title, inner, more) => '<details class="mt-fold" data-k="' + miEsc(mi.fileId + ':' + name) + '"><summary data-act="fold" data-h="' + name + '"><b>' + miEsc(title) + '</b>' + (more ? '<span>' + miEsc(more) + '</span>' : '') + '</summary>' + inner + '</details>';
+// "1 seen, 3 not seen"
+const miCounts = (words) => [...new Set(words)].map((w) => words.filter((x) => x === w).length + ' ' + w.charAt(0).toLowerCase() + w.slice(1)).join(', ');
 
 function miFileChanges(extra, inc) {
     let body;
@@ -1589,11 +1647,12 @@ function miFileChanges(extra, inc) {
     else if (!extra.file) body = '<p class="mt-soft">Reading what changed.</p>';
     else if (!Array.isArray(extra.file.changes)) body = '<p class="mt-soft">What changed could not be read.</p>';
     else {
-        const { changes, notKept = {} } = extra.file, note = miFileChangesNote(extra.file);
+        const { changes, notKept = {} } = extra.file, [note, never] = miFileChangesNote(extra.file);
         const none = miFileUnreadNote(extra.file) ? 'No changed setting was found in the part that could be read.' : notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
             : 'No changed setting and no logged error was found in these 30 minutes.';
-        if (!changes.length) body = '<p class="mt-soft">' + miEsc(none + ' ' + note) + '</p>';
+        if (!changes.length) body = '<p>' + miEsc(none) + '</p>' + (note ? '<p class="mt-soft">' + miEsc(note) + '</p>' : '');
         else body = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>' + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
+        body += miFold('never', 'What this list never holds', '<p class="mt-soft">' + miEsc(never) + '</p>');
     }
     const causes = miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
     const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
@@ -1766,7 +1825,7 @@ function miFileServers(extra) {
     const s = extra.file ? extra.file.servers : undefined;
     if (extra.error || s === undefined) return '';
     const ev = miSrvChecked(extra.file.evidence);
-    const wrap = (inner) => '<div class="mt-srv"><h5>Inside the admin and kiosk servers</h5>' + inner + '</div>';
+    const TITLE = 'Inside the admin and kiosk servers', wrap = (inner) => '<div class="mt-srv"><h5>' + TITLE + '</h5>' + inner + '</div>';
     if (s === null) return wrap('<p class="mt-soft">The readings from inside the servers could not be read.</p>' + miSrvOthers(null, ev, false, false));
     if (s.test) return wrap('<p class="mt-soft">This is a test incident, so the real readings from inside the servers are not shown for it.</p>');
     if (!s.used) return wrap('<p class="mt-soft">The readings from inside the servers are not used for this kind of incident.</p>');
@@ -1777,9 +1836,10 @@ function miFileServers(extra) {
     const d = copy ? copy.diagnosis : s;
     const why = copy || miSrvCount(s) > 0 ? '' : miSrvWhy(startMs, ev);
     const first = d.reopened && d.started ? 'It opened again at ' + miClock(d.started) + ', so these are the minutes around that latest start. ' : '';
-    return wrap(miSrvBody(d, first, copy ? miSrvSaved(copy, ev) : [], why ? [why] : []) +
+    const found = miSrvList(d.causes).map((c) => MI_SRV_TAG[c.verdict] || String(c.verdict));
+    return miFold('servers', TITLE, miSrvBody(d, first, copy ? miSrvSaved(copy, ev) : [], why ? [why] : []) +
         '<p class="mt-soft mt-inv-note">Seen means the readings show it in these minutes. It does not prove it caused the incident.</p>' +
-        miSrvOthers(startMs, ev, Boolean(s.reopened), ev === null && Boolean(why)));
+        miSrvOthers(startMs, ev, Boolean(s.reopened), ev === null && Boolean(why)), why ? 'no readings kept' : found.length ? miCounts(found) : 'no result');
 }
 
 // under those findings: advice in plain words that follows them (staffGuidance.js on the server). It is only text to read:
@@ -1816,9 +1876,10 @@ function miFileGuidance(extra) {
             : a.limited === false ? item('not-seen', 'Unlikely', a.title, []) : item('not-seen-in-the-readings-kept', 'Not seen in the readings kept', a.title, []))),
         unknown.map((u) => item('not-known', 'Could not be checked', u.texts.filter(Boolean).join(' '), u.check ? ['To find out: ' + u.check] : [])));
     if (!items.length && !steps.length) return '';
-    return '<div class="mt-srv mt-guide"><h5>What the readings point to</h5>' + (items.length ? '<ul class="mt-inv-list mt-srv-list">' + items.join('') + '</ul>' : '') +
-        (steps.length ? '<h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list">' + steps.map((s) => '<li>' + miEsc(s.text) + '</li>').join('') + '</ol>' : '') +
-        '<p class="mt-soft mt-inv-note">' + MI_GUIDE_NOTE + (list('seen').length ? MI_GUIDE_SEEN : '') + '</p></div>';
+    const note = '<p class="mt-soft mt-inv-note">' + MI_GUIDE_NOTE + (seen.length ? MI_GUIDE_SEEN : '') + '</p>';
+    const point = [[seen.length, 'confirmed'], [list('possible').length, 'possible'], [unknown.length, 'could not be checked']].filter(([n]) => n).map(([n, word]) => n + ' ' + word).join(', ');
+    return (items.length ? miFold('points', 'What the readings point to', '<ul class="mt-inv-list mt-srv-list">' + items.join('') + '</ul>' + note, point || 'no cause confirmed') : '') +
+        (steps.length ? '<div class="mt-srv mt-guide"><h5>What you can do</h5><ol class="mt-inv-list">' + steps.map((s) => '<li>' + miEsc(s.text) + '</li>').join('') + '</ol>' + (items.length ? '' : note) + '</div>' : '');
 }
 
 // section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)
@@ -1873,14 +1934,36 @@ function miFileHistory(extra, inc) {
         html += '<h5>Seen, but not yet a pattern</h5>' + r.preliminary.map((f) => '<div class="mt-inv-find mt-inv-prelim"><p><b>' + miEsc(f.title) + '</b></p><p>' + miEsc(f.text) + '</p><p class="mt-soft">' + miEsc(f.halves) + '</p>' +
             (f.missing ? '<p class="mt-soft">What would change this: ' + miEsc(f.missing) + '</p>' : '') + '</div>').join('');
     }
-    html += (r.context || []).map((c) => '<p>' + miEsc(c) + '</p>').join('');
+    const lead = html;
+    html = (r.context || []).map((c) => '<p>' + miEsc(c) + '</p>').join('');
     html += (r.conflicting || []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
     html += (r.timeOnly || []).map((t) => '<p class="mt-soft">' + miEsc(t) + '</p>').join('');
     if (r.tested && r.tested.length) html += '<h5>What was checked</h5><ul class="mt-inv-list">' + r.tested.map((t) => '<li><span>' + miEsc(t.text) + '</span><small>' + miEsc(t.counts) + '</small></li>').join('') + '</ul>';
     if (r.measured && r.measured.length) html += '<h5>Measured around this incident</h5><ul class="mt-inv-list">' + r.measured.map((m) => '<li><span>' + line(m) + '</span></li>').join('') + '</ul>';
     if (r.quality) html += '<p class="mt-soft mt-gap">' + miEsc(r.quality) + '</p>';
+    if (html) html = miFold('history', 'What was checked and measured', html, [[(r.tested || []).length, 'checked'], [(r.measured || []).length, 'measured']].filter(([n]) => n).map(([n, word]) => n + ' ' + word).join(', '));
+    html = lead + html;
     if (r.state === 'findings' || r.state === 'no-cause-found') html += '<p class="mt-soft mt-inv-note">' + miEsc(maintenanceInvestigation.CAVEAT) + '</p>';
     return wrap(html);
+}
+
+// The answer first: what happened, whether it is over, what visitors met and what to do now. Every line repeats what the parts
+// below or the panel say, and none of them guesses
+function miFileShort(key, inc, extra, end) {
+    const done = miDone(inc), test = inc.test || inc.detector === 'test', over = !done && !test ? miOver(inc) : '', false0 = inc.verdict === 'false-alarm';
+    const g = extra.file && extra.file.guidance, seen = g && Array.isArray(g.seen) ? g.seen.filter((c) => c && miStr(c.title)) : [];
+    const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
+    const effect = miEffectRows(inc)[0][1];
+    const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
+    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over';
+    const rows = [
+        ['What happened', effect + (cause ? ' ' + cause : '')],
+        ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
+        test ? null : ['What visitors met', extra.error ? 'It could not be read.' : !extra.file ? 'Counting the sign offs.' : met ? met.lead : ''],
+        ['What to do', done ? 'Nothing now.' + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 2.' : '')
+            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? 'Nothing now.' : '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
+    ].filter((row) => row && row[1]);
+    return '<dl class="mt-short">' + rows.map(([name, text, html]) => '<div><dt>' + name + '</dt><dd>' + (html ? text : miEsc(text)) + '</dd></div>').join('') + '</dl>';
 }
 
 function miPaintFile() {
@@ -1905,9 +1988,10 @@ function miPaintFile() {
             : run && run.proof ? MI_WHO_LOST
             : fix && fix.by && !fix.automatic ? 'Approved by ' + fix.by : 'No fix was approved' + miSinceBack(inc);
     const head = '<div class="mt-file-head"><span class="mt-file-kicker">Incident file</span>' + close + '<h3 id="mt-file-title">' + miT(inc.title || 'Incident #' + key) + '</h3>' +
-        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div>' +
-        '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +
-        (seen > 1 ? '<span>Seen ' + miTimes(seen) + ', last ' + miEsc(miAt(inc.last_seen_at)) + '</span>' : '') + '</p></div>';
+        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div></div>';
+    // who logged it and what was approved stands under the answer
+    const who = '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +
+        (seen > 1 ? '<span>Seen ' + miTimes(seen) + ', last ' + miEsc(miAt(inc.last_seen_at)) + '</span>' : '') + '</p>';
     const steps = miFileSteps(inc, data);
     const did = '<section class="mt-fsec"><h4><i>3</i>What the kiosk did</h4>' + (steps.length
         ? '<ul class="mt-log is-steps">' + steps.map(([cls, at, text]) => '<li' + (cls ? ' class="' + cls + '"' : '') + '><i></i><time>' + miEsc(miClock(at)) + '</time><span>' + miT(text) + '</span></li>').join('') + '</ul>'
@@ -1915,9 +1999,11 @@ function miPaintFile() {
     const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileFixProof(fix) + miFileProof(extra, inc) + '</section>';
     // section 7: what staff checked with the step by step help for a slow database (maintenanceGuide.js), '' for other incidents
     const checked = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.file(key, data) : '';
-    const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-primary" data-act="print">Print the report</button>' +
+    // one main button: the next step while there is one, printing after that
+    const short = miFileShort(key, inc, extra, end);
+    const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-' + (short.includes('data-act="to-panel"') ? 'secondary' : 'primary') + '" data-act="print">Print the report</button>' +
         '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button><span>Kept with the incident on this page</span></div>';
-    const html = head + '<div class="mt-file-body"><div>' + note + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + miFileImpact(extra, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
+    const html = head + short + who + '<div class="mt-file-body"><div>' + note + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + miFileImpact(extra, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
             const bar = el.querySelector('u > i');
@@ -1955,9 +2041,11 @@ function miCloseFile() {
     if (from && from.isConnected && typeof from.focus === 'function') from.focus();
 }
 
+// the paper has no folds to open, so every part is open while it prints
 function miPrint() {
-    const root = document.documentElement;
-    const done = () => { root.classList.remove('mt-print-file'); window.removeEventListener('afterprint', done); };
+    const root = document.documentElement, folded = [...document.querySelectorAll('#mt-file details:not([open])')];
+    folded.forEach((d) => { d.open = true; });
+    const done = () => { folded.forEach((d) => { d.open = false; }); root.classList.remove('mt-print-file'); window.removeEventListener('afterprint', done); };
     root.classList.add('mt-print-file');
     window.addEventListener('afterprint', done);
     window.print();
@@ -2045,6 +2133,7 @@ function miAct(event) {
             break;
         case 'show-disk': mtlShowDisk(); break;
         case 'close-file': miCloseFile(); break;
+        case 'to-panel': miCloseFile(); miShowFault(id); miGoToPanel(); break;
         case 'print': miPrint(); break;
         case 'to-incidents': miCopyLink(); break;
         case 'policy-undo': miPolicyDo('undo', el.dataset.id); break;
