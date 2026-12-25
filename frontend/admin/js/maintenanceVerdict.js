@@ -217,9 +217,10 @@ const maintenanceVerdict = (() => {
                 sub: [open.sub, v.sub].filter(Boolean).join(' '), dot: 'Fault open', incidentId: open.id };
         }
         // The wall is no part of a sign off, so it is the second fact, and behind another open fault it only gets the line below
-        const wallFirst = !!wall && calmNow && !open;
+        const wallFirst = !!wall && !wall.quiet && calmNow && !open;
         if (wallFirst) {
-            v = { ...v, s: 'warn', open: true, wall: true, pill: 'Needs a look', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + lower(wall.text), sub: [wall.sub, ...(v.gaps || [])].join(' '), dot: 'Needs a look: wall screen', incidentId: wall.id };
+            v = { ...v, s: 'warn', open: true, wall: true, pill: 'Needs a look', icon: 'alert', text: v.text.replace(/\.$/, '') + ', but ' + lower(wall.text), sub: [wall.sub, ...(v.gaps || [])].join(' '), dot: 'Needs a look: wall screen', incidentId: wall.id,
+                alone: wall.id === undefined }; // no incident yet: the button must not open another one
         } else if (wall && v.s !== 'fault') v.sub += ' ' + wall.text;
         // The kiosk server works again. Good news stands beside the first fact and never in front of something that needs a look
         if (back && reached && calmNow && !open && !wallFirst) {
@@ -237,15 +238,15 @@ const maintenanceVerdict = (() => {
         return v;
     }
 
-    // The page on the wall as the band says it, null when there is nothing to say: it runs, it is not known, nobody needs it
-    // now, or an admin marked its alarm as false (the box on the map still shows it then). Only that its page loads is known,
-    // never that the screen is on
+    // The page on the wall as the band says it, null when there is nothing to say: it runs, it is not known, or nobody
+    // needs it now. quiet: an admin marked its alarm as false, so it only gets the line under a sentence that stays calm. Only
+    // that its page loads is known, never that the screen is on
     function wallFact(o, now) {
         const w = o.wall, at = w ? toMs(w.lastAt) : NaN;
-        if (!w || w.quiet || !['silent', 'not-seen'].includes(w.state) || !Number.isFinite(at)) return null;
+        if (!w || !['silent', 'not-seen'].includes(w.state) || !Number.isFinite(at)) return null;
         const mins = Math.floor((now - at) / 60000), marked = w.incidentId === null || w.incidentId === undefined ? undefined : w.incidentId;
         const since = w.state === 'silent' && mins < 60 ? 'for ' + plural(Math.max(1, mins), 'minute') : 'since ' + wallWhen(at, now);
-        return { id: marked, text: 'The wall screen has not loaded its leaves ' + since + '.', sub: 'Go to the wall and press F5. If that does not help, open localhost:3003/tree there.' };
+        return { id: marked, quiet: !!w.quiet, text: 'The wall screen has not loaded its leaves ' + since + (w.quiet ? ', and that was marked as a false alarm' : '') + '.', sub: 'Go to the wall and press F5. If that does not help, open localhost:3003/tree there.' };
     }
     // why it is too early to say more
     const WALL_WHY = { looks: 'It was watched for less than 10 minutes without a gap.', kiosk: 'It waits until the kiosk server is known to work since then.', database: 'The last check could not save, so the time of a load may not be saved either.', opening: 'The kiosk opened or its server started less than half an hour ago.' };
@@ -261,7 +262,7 @@ const maintenanceVerdict = (() => {
         const falseMark = w && w.quiet ? ' It was marked as a false alarm.' : '';
         const idle = (line, title) => ({ s: 'idle', k: 'unknown', line, title: title + last });
         if (!w || w.state === 'off') return null;
-        if (w.state === 'running') return { s: 'ok', line: 'Page runs', title: 'A wall page loaded its leaves at ' + wallWhen(at, now) + '. This shows that the page runs, not that the screen is on.' };
+        if (w.state === 'running') return { s: 'ok', line: 'Loaded ' + wallWhen(at, now), title: 'A wall page last loaded its leaves at ' + wallWhen(at, now) + '. After 10 minutes without a load it counts as stopped. It shows the page, not that the screen is on.' };
         if (w.state === 'silent') return { s: 'warn', line: 'Leaves stopped', title: 'No wall page has loaded its leaves since ' + wallWhen(at, now) + '.' + falseMark };
         if (w.state === 'not-seen') return { s: 'warn', line: 'Not seen yet', title: 'No wall page has loaded its leaves ' + (w.opened ? 'since the kiosk opened.' : 'in the last 24 hours.') + last + falseMark };
         if (w.state === 'unread') return idle('Could not be read', 'It could not be read when a wall page last loaded its leaves.');

@@ -56,14 +56,15 @@ function wallFinding(wall) {
         evidence: { step: 'wall', state: 'silent', kind: wall.kind, since: new Date(at).toISOString(), summary: `No wall page has loaded its leaves since ${sgtTime(at)}` }
     };
 }
-// what an open incident of the wall does: running closes it, silent and not seen since the opening keep it, and while the
-// kiosk is closed or the answer is not known nothing is decided
+// what an open incident of the wall does: a page that has run for 10 minutes closes it, silent and not seen since the opening
+// keep it, and while the kiosk is closed, the answer is not known or the page only just started nothing is decided. A wall
+// that is not watched any more (nobody uses it, no hours, no tree, switched off) lets it close too
 function addWall(wall, { findings, held, still, unread }) {
     const state = wall && wall.state;
     if (state === 'silent') findings.push(wallFinding(wall));
     else if (state === 'not-seen') still.push(WALL);
-    else if (['off', 'unused', 'brief', 'no-tree', 'no-hours'].includes(state)) unread.push(WALL);
-    else if (state !== 'running') held.push(WALL);
+    else if (['off', 'unused', 'no-tree', 'no-hours'].includes(state)) unread.push(WALL);
+    else if (state !== 'running' || wall.young) held.push(WALL);
 }
 
 const pad = (n) => String(n).padStart(2, '0');

@@ -37,10 +37,11 @@ function newestOf(rows) {
 }
 
 // What may be said about the wall now. state:
-//   running     a wall page loaded its leaves in the last 10 minutes
+//   running     a wall page loaded its leaves in the last 10 minutes. young: that page has not run for 10 minutes yet
 //   silent      one did since the opening, and none for 10 minutes or longer
 //   not-seen    none since the opening (after half an hour), and one was in use in the last 7 days
-//   brief       the last page ran for less than 10 minutes: somebody who only looked, or a wall that stops again and again
+//   brief       the last page ran for less than 10 minutes, and this server saw none that ran longer in the last 7 days, so
+//               it can be somebody who only looked
 //   waiting     too early to say, with why: start (no look yet), looks (not 10 minutes of looks without a hole), kiosk (the
 //               kiosk server is not known to work since then), database (the last check could not save), opening
 //   closed      the kiosk is closed, so nobody needs the wall
@@ -52,9 +53,10 @@ function newestOf(rows) {
 // rows also have stay_ms, how long that page had been running at its last load. watchedMs: how long looks without a hole have
 // been made while the wall was meant to run. provedMs: for how long the kiosk server has been known to work after the page
 // should have asked again. upMs: how long this server watches. openedAt: when a look saw the kiosk open after one that saw it
-// closed, so hours that somebody changed count from then. kiosk: { answers, checkedAt } of kioskStatus.js.
+// closed, so hours that somebody changed count from then. ranLong: this server saw a page in the last 7 days that ran for
+// 10 minutes, so there is a wall, and a short visit does not explain it any more. kiosk: { answers, checkedAt } of kioskStatus.js.
 // hours: readiness.hoursOf(), undefined when they could not be read. saves: false when the last check could not save. lastAt goes along with every state that has one
-function judge({ rows, watchedMs = 0, provedMs = 0, upMs = 0, openedAt = null, recording = true, treeShown = true, open = null, hours, kiosk = null, saves = true, now } = {}) {
+function judge({ rows, watchedMs = 0, provedMs = 0, upMs = 0, openedAt = null, recording = true, treeShown = true, open = null, hours, kiosk = null, saves = true, ranLong = false, now } = {}) {
     const out = (state, more) => ({ state, kind: null, lastAt: null, ...more });
     if (!recording) return out('off');
     if (!Array.isArray(rows)) return out('unread');
@@ -62,13 +64,14 @@ function judge({ rows, watchedMs = 0, provedMs = 0, upMs = 0, openedAt = null, r
     if (!last) return out('unused');
     if (Number.isNaN(last.age)) return out('unread');
     const at = now - Math.max(0, last.age), seen = { kind: last.kind, lastAt: new Date(at).toISOString() };
-    if (last.age < LIMIT_MS) return out('running', seen);
+    const short = last.stay !== null && last.stay < LIMIT_MS;
+    if (last.age < LIMIT_MS) return out('running', short ? { ...seen, young: true } : seen);
     if (open !== true) return out(open === false ? 'closed' : 'unread', seen);
     if (hours === undefined) return out('unread', seen);
     if (last.age > IN_USE_MS) return out('unused', seen);
     if (!treeShown) return out('no-tree', seen);
     if (!hours) return out('no-hours', seen);
-    if (last.stay !== null && last.stay < LIMIT_MS) return out('brief', seen);
+    if (short && !ranLong) return out('brief', seen);
     if (saves === false) return out('waiting', { ...seen, why: 'database' });
     if (!(watchedMs >= LIMIT_MS)) return out('waiting', { ...seen, why: 'looks' });
     // one check that passed is one moment: a page that waited for the kiosk server needs time to ask again
@@ -87,11 +90,13 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
     // the newest look: { at, mono, rows, fine, since, shut, proved }. since: the start of the looks without a hole. proved: from
     // when on the kiosk server has been known to work after the page should have asked again, null when it is not
     let last = null;
-    let looking = null, startTick = null, openedAt = null;
+    let looking = null, startTick = null, openedAt = null, ranLongAt = null;
 
     async function lookNow() {
         const rows = await read().catch(() => null);
         const at = now(), tick = mono(), f = facts();
+        const long = (rows || []).filter((row) => row && Number(row.stay_ms) >= LIMIT_MS).map((row) => at - Number(row.age_ms));
+        if (long.length) ranLongAt = Math.max(...long);
         const jumped = !!last && Math.abs((at - last.at) - (tick - last.mono)) > JUMP_MS;
         const hole = !last || !last.fine || tick - last.mono > GAP_MS || jumped;
         if (startTick === null) startTick = tick;
@@ -116,7 +121,7 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
         const at = now(), tick = mono();
         if (!last || tick - last.mono > GAP_MS || Math.abs((at - last.at) - (tick - last.mono)) > JUMP_MS) return { state: last ? 'unread' : 'waiting', kind: null, lastAt: null, ...(last ? {} : { why: 'start' }) };
         const passed = tick - last.mono, rows = last.rows && last.rows.map((row) => ({ ...row, age_ms: isNumber(row.age_ms) ? Number(row.age_ms) + passed : null }));
-        return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved === null ? 0 : tick - last.proved, upMs: tick - startTick, openedAt, now: at });
+        return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved === null ? 0 : tick - last.proved, upMs: tick - startTick, openedAt, ranLong: ranLongAt !== null && at - ranLongAt < IN_USE_MS, now: at });
     }
     return { look, state };
 }
