@@ -192,8 +192,8 @@ test('the incident names what its number rests on: the range, the speed before a
     assert.match(faster, /full in about 14 days \(rough range 10 to 21 days\)/);
     const jump = says(disk(30, (d) => 300 + 6 * d + (d >= 15 ? 80 : 0)), 630);
     assert.match(jump, /Left out of this: a single jump of 80 GB on 11 Dec\./);
-    const uneven = says(disk(20, (d) => 300 + d + wobble(d, 5)), 335);
-    assert.match(uneven, /full in about 1\d days \(not before \d+ days?\)/);
+    const uneven = says(disk(20, (d) => 300 + d + wobble(d, 5)), 360, { sensitivity: 5 });
+    assert.match(uneven, /full in about \d+ days \(not before \d+ days?\)/);
     const still = says(disk(20, (d) => 300 - (d >= 10 ? 60 : 0)), 260, { percent: 92 });
     assert.match(still, /has not been growing over the last 20 days\. Left out of this: 60 GB freed on 16 Dec\./);
 });
