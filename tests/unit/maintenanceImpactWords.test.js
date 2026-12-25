@@ -21,7 +21,7 @@ const base = (over = {}) => ({ open: false, cut: false, visitors: 'ok', journeys
 
 test('a quiet incident says nobody sent a sign off, and never turns it into missed visitors', () => {
     const out = words.during(base(), ctx);
-    assert.equal(out.lead, 'No visitor sent a sign off while this incident was open.');
+    assert.equal(out.lead, 'No visitor sign off was recorded while this incident was open.');
     assert.deepEqual(out.soft, [words.QUIET]);
     assert.ok(out.lines.includes('The kiosk was meant to be open the whole time. 2 of 2 tablets were online.'));
     assert.ok(!JSON.stringify(out).match(/missed|lost \d|would have/i));
@@ -41,8 +41,8 @@ test('a reopened incident is worded from its reopening', () => {
     const reopenedAt = new Date(T).toISOString();
     const counts = { received: 3, saved: 3, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null };
     assert.equal(words.during(base({ reopenedAt, during: counts }), ctx).lead, '3 of 3 sign offs sent from its reopening at 16:10 to its end were saved.');
-    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'No visitor sent a sign off since it reopened at 16:10.');
-    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'No visitor sent a sign off in the first day after it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'No visitor sign off was recorded since it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'No visitor sign off was recorded in the first day after it reopened at 16:10.');
 });
 
 test('a slowest time with a stage missing is worded as "at least"', () => {

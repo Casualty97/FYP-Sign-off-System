@@ -17,12 +17,18 @@ function addressesNow(interfaces = os.networkInterfaces()) {
 // A connection whose sender is the PC itself: the loopback address, or one of the PC's own addresses. A browser on the
 // PC that opens https://<the PC's address>:3000 connects from that address, not from 127.0.0.1. Another machine cannot
 // use the PC's address as its own: the answers would go to the PC, so its connection is never set up.
+// When Windows does not tell the PC's addresses, only the loopback address is known to be the PC: every other one counts
+// as another device, which never opens anything. It never throws, because the sign off and its email ask it on their way.
 function isOwnAddress(address, interfaces) {
     const text = String(address || '').replace(/%.*$/, ''); // an IPv6 address may carry a zone (fe80::1%12)
     if (!text) return false;
     if (isThisPc(text)) return true;
     const plain = text.startsWith('::ffff:') ? text.slice(7) : text; // IPv4 written the IPv6 way
-    return addressesNow(interfaces).some((a) => a.address === plain || a.address === text);
+    try {
+        return addressesNow(interfaces).some((a) => a.address === plain || a.address === text);
+    } catch {
+        return false;
+    }
 }
 
 // For the routes that tell about the server itself (its addresses, its table names, the sender address of the emails):

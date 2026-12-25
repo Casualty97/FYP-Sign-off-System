@@ -643,6 +643,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     const theme = requestBody.theme || 'unknown';
     requestBody.retention = 'longterm';
     const retention = requestBody.retention;
+    let savedId = null; // <Jun Kai/> the id of the feedback, once the database has confirmed that it is saved
     
     try {
         const normalizedRetention = normalizeRetentionSelection(retention);
@@ -693,6 +694,12 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                 saveDone();
             }
         });
+        // <Jun Kai start> printed after the commit: a line that says "saved" before it can be about a lost feedback
+        if (result) {
+            savedId = result.feedbackId;
+            console.log(`✅ Saved feedback with ID: ${forLog(savedId)}, Retention: ${forLog(normalizedRetention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`);
+        }
+        // <Jun Kai end>
 
         if (!dailyLimitCheck.allowed) {
             return res.status(429).json({
@@ -806,14 +813,18 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         }
     } catch (error) {
         console.error('❌ Error in submit-feedback:', error);
+        if (res.headersSent) return; // <Jun Kai/> the visitor has the answer already, and a second one cannot be sent
         const errorResponseTime = Date.now() - startTime;
         console.log(`⚠️ Error response sent in ${errorResponseTime}ms`);
         
-        res.status(500).json({ 
-            success: false, 
-            message: 'Feedback could not be submitted. Please try again.',
-            error: 'The feedback could not be saved.' // <Jun Kai/> the error itself is only printed above
-        });
+        // <Jun Kai start> "try again" only when nothing was saved, or the visitor is saved twice. The page shows the message
+        const [message, reason] = savedId
+            ? ['Your feedback is saved, so please do not send it again. The kiosk could not show the last page.', 'The feedback is saved, but the answer could not be finished.']
+            : error?.commitUnknown
+                ? ['The kiosk could not check whether your feedback was saved. Please tell a staff member before you send it again.', 'It is not known whether the feedback was saved.']
+                : ['Feedback could not be submitted. Please try again.', 'The feedback could not be saved.'];
+        res.status(500).json({ success: false, message, error: reason }); // the error itself is only printed above
+        // <Jun Kai end>
     }
 });
 
@@ -1364,7 +1375,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                 }
                 
                 const feedbackId = this.lastID;
-                console.log(`✅ Saved feedback with ID: ${forLog(feedbackId)}, Retention: ${forLog(retention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`); // <Jun Kai/>
+                console.debug(`Feedback ${forLog(feedbackId)} is written, but not committed yet`); // <Jun Kai/>
                 console.debug(`Photo: ${photoPath ? 'yes' : 'no'}, processed photo: ${processedPhotoPath ? 'yes' : 'no'}`); // <Jun Kai/>
                 
                 saveQuestionAnswers(userId, feedbackId, userData, (error) => {
