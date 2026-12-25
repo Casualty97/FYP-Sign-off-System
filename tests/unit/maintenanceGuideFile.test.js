@@ -20,6 +20,8 @@ function above(name, wanted) {
 }
 const { guide, rules, guideOf, words, opened, started, startedWith, answered, rechecked, step, event, closing, reading, archive, run, exported, job, servers, pc, askedOf, CLOSED, RUNNING, POOL, BUSY, INCIDENT, OPENED, EVERY, at, iso, clock, has, hasNot, count } =
     above('maintenanceGuideWords.test.js', 'guide, rules, guideOf, words, opened, started, startedWith, answered, rechecked, step, event, closing, reading, archive, run, exported, job, servers, pc, askedOf, CLOSED, RUNNING, POOL, BUSY, INCIDENT, OPENED, EVERY, at, iso, clock, has, hasNot, count');
+// the panel in one piece
+const panelOf = (g, view) => Object.values(guide.panel(g, view)).join('');
 const { closingOf } = require('../../backend/features/aiops/fixRuns');
 const { filePage, read } = above('incidentFileEpisode.test.js', 'filePage, read');
 
@@ -46,7 +48,7 @@ test('an incident without a guide has no part 7, and one without a saved step ha
     // a guide that cannot be shown is the line of the panel
     for (const [g, code] of [[{ v: 1, refused: 'no-opening' }, 'no-opening'], [{ v: 1, refused: 'error' }, 'error'], [{ v: 1, refused: 'new-code' }, 'error'], [{ v: 1, refused: null }, 'error']]) {
         assert.equal(html(g), only(guide.WORDS.refused[code]), code);
-        has(words(guide.panel(g, VIEW)), words(guide.WORDS.refused[code]));
+        has(words(panelOf(g, VIEW)), words(guide.WORDS.refused[code]));
     }
     assert.equal(html({ ...guideOf([opened(), started()]), v: 2 }), only(guide.WORDS.note.newer));
 });
@@ -75,17 +77,17 @@ test('a file with every kind of step tells what is confirmed, what was found, ea
     const out = html(guideOf(FULL(), CLOSED));
     assert.ok(out.startsWith(WRAP[0]) && out.endsWith(LAST));
     has(words(out), 'Confirmed: at least 3 database checks in a row were slow, and the incident opened on 2026-12-17 at 06:16. The slowest answer that the alarm saw was 1,310 ms. Usual answer: 11 ms. Confirmed: requests waited for a free database connection. Confirmed: an archive ran from 06:11 to 06:24.',
-        'This incident closed at 06:56, because the alarm had been quiet for long enough (10 minutes with today\'s setting). That does not say why it was slow. The slow answers began between 06:09 and 06:14.', '5 leads so far. A lead is not proof.',
+        'This incident closed at 06:56, because the alarm had been quiet for long enough (10 minutes with today\'s setting). That does not say why it was slow. The slow answers began between 06:09 and 06:14.', '5 possible causes so far. That is not proof.',
         'The app keeps no record of these, so none of them is ruled out: MySQL backups,');
     // the restart was offered and nobody said whether it was done: that is not a step that was left out
     hasNot(words(out), 'left out');
     // two steps with one reason stand in one line
     assert.equal(part(guideOf([opened(), started(), closing()], CLOSED)).split('left out').length - 1, 1);
     has(part(guideOf([opened(), started(), closing()], CLOSED)), 'Task Manager and Restart of MySQL: left out, because the incident is closed,');
-    assert.deepEqual(foundOf(out).map(([v, tag, text]) => [v, tag, text.slice(0, 40)]), [['lead', 'A lead, not proven', 'An archive ran from 06:11 to 06:24. Whic'], ['lead', 'A lead, not proven', 'An export was started at 06:12. Its end '], ['lead', 'A lead, not proven', 'The readings from inside the kiosk serve'],
-        ['lead', 'A lead, not proven', 'The server PC was busy: CPU reached 91% '], ['lead', 'A lead, not proven', 'Staff said that MySQL (mysqld) used the '], ['unknown', 'Not known', 'Staff could not find out whether a backu']]);
+    assert.deepEqual(foundOf(out).map(([v, tag, text]) => [v, tag, text.slice(0, 40)]), [['lead', 'Possible cause, not proven', 'An archive ran from 06:11 to 06:24. Whic'], ['lead', 'Possible cause, not proven', 'An export was started at 06:12. Its end '], ['lead', 'Possible cause, not proven', 'The readings from inside the kiosk serve'],
+        ['lead', 'Possible cause, not proven', 'The server PC was busy: CPU reached 91% '], ['lead', 'Possible cause, not proven', 'Staff said that MySQL (mysqld) used the '], ['unknown', 'Not known', 'Staff could not find out whether a backu']]);
     assert.deepEqual(stepsOf(out), [
-        ['06:31', 'Started the checks', 'The check at 06:31: 1,240 ms.', 'Archive: A lead, not proven. Exports and clean ups: A lead, not proven. Kiosk servers: A lead, not proven. Server PC: A lead, not proven.'],
+        ['06:31', 'Started the checks', 'The check at 06:31: 1,240 ms.', 'Archive: Possible cause, not proven. Exports and clean ups: Possible cause, not proven. Kiosk servers: Possible cause, not proven. Server PC: Possible cause, not proven.'],
         ['06:33', 'Answered a question', 'Staff could not find out whether a backup or other work on the database was planned.'],
         ['06:35', 'Answered a question', 'Staff said that MySQL (mysqld) used the disk most when they looked. That was later than the start of the incident.'],
         ['06:46', 'Checked the database again', 'The check at 06:46: 14 ms. Better: under the alarm line at this check, slow at the one before.']
@@ -118,7 +120,7 @@ test('part 7 says what the panel says: each check, the same newest check, and th
     const asFile = (text) => now.reduce((left, part) => left.split(part).join(''), text).split("ms with today's setting.").join('ms with the setting of that time.');
     const seen = new Set();
     for (const [name, g] of Object.entries(states)) {
-        const out = html(g), file = words(out), panel = words(guide.panel(g, { ...VIEW, now: at(60) })), told = new Set();
+        const out = html(g), file = words(out), panel = words(panelOf(g, { ...VIEW, now: at(60) })), told = new Set();
         for (const c of [...g.summary.leads, ...g.summary.notKnown, ...g.summary.clear]) {
             const line = guide.checkLine(c, { every: EVERY }, VIEW), small = line.small.filter((text) => !told.has(text) && told.add(text)), said = words([line.tag, line.text, ...small].join(' '));
             // the panel has the checks that found nothing in one line, and the ones that could not be read in another
@@ -131,10 +133,10 @@ test('part 7 says what the panel says: each check, the same newest check, and th
         }
         assert.equal(foundOf(out).length, g.summary.leads.length + g.summary.notKnown.length + g.summary.clear.length, name);
         // the panel says the newest answer in its first line, so what is left of its reading is a part of the one in the file
-        const read = (text) => words((text.match(/<div class="mt-walk-read">.*?<\/div>/) || [''])[0]), short = asFile(read(guide.panel(g, { ...VIEW, now: at(60) })));
+        const read = (text) => words((text.match(/<div class="mt-walk-read">.*?<\/div>/) || [''])[0]), short = asFile(read(panelOf(g, { ...VIEW, now: at(60) })));
         assert.equal(short === '', read(out) === '', name);
         for (const sentence of short.split(/(?<=\.) /).filter(Boolean)) has(read(out), sentence);
-        if (words(guide.panel(g, VIEW)).includes(now[2])) seen.add(now[2]);
+        if (words(panelOf(g, VIEW)).includes(now[2])) seen.add(now[2]);
         for (const part of now) hasNot(file, part.trim());
         assert.equal(stepsOf(out).length, g.summary.steps.length, name);
         assert.ok(out.endsWith(LAST), name);
@@ -158,8 +160,8 @@ test('a step is told as it was at its time, and the list above it with the resul
     const early = { archive: archive([run(at(11), null, { live: false })]), exports: exported(null) };
     const g = guideOf([opened(), started(1240, early), step(38, 'retry', { checks: [archive([run(at(11), at(24))]), exported([])], reading: reading(38, 1300), result: rules.compare(reading(31, 1240), reading(38, 1300), 5000) })]);
     const out = html(g);
-    assert.deepEqual(stepsOf(out).map((line) => line.slice(0, 2).concat(line[line.length - 1].split(' Kiosk servers')[0])), [['06:31', 'Started the checks', 'Archive: A lead, not proven. Exports and clean ups: Could not be read.'],
-        ['06:38', 'Tried the checks without a result again', 'Archive: A lead, not proven. Exports and clean ups: Nothing recorded.']]);
+    assert.deepEqual(stepsOf(out).map((line) => line.slice(0, 2).concat(line[line.length - 1].split(' Kiosk servers')[0])), [['06:31', 'Started the checks', 'Archive: Possible cause, not proven. Exports and clean ups: Could not be read.'],
+        ['06:38', 'Tried the checks without a result again', 'Archive: Possible cause, not proven. Exports and clean ups: Nothing recorded.']]);
     assert.deepEqual(foundOf(out).filter(([, , text]) => /archive ran|Exports/.test(text)).map(([v]) => v), ['lead', 'clear']);
     // a later reading that the alarm contradicts is told with that, and nothing that looked settled in it stays
     const alarm = guideOf([opened(), started(), rechecked(reading(46, 14), reading(31, 1240), { archive: { code: 'fits', at: at(46) }, waits: { code: 'none-since', from: at(31), to: at(46) } })], { last_seen_at: iso(at(75)) });
@@ -211,7 +213,8 @@ test('part 7 takes every word from the list of the panel: another word there is 
     for (const [place, entry] of places) {
         const text = typeof entry === 'function' ? entry({}, () => 'a time') : entry;
         if (text.length > 24) hasNot(out, text);
-        assert.ok(text, place);
+        // only some steps have a warning
+        assert.ok(text || place.endsWith('/dont]'), place);
     }
     // and each word that only the file has is used in one of its states
     const all = shown.map(words).join('\n');

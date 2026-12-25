@@ -162,9 +162,11 @@ function pathCase(incident) {
     const subject = String((incident && incident.subject) || '');
     return known.split(':')[0] === subject ? known : subject;
 }
+// The first text of these four only says what visitors meet. It is marked, because the Maintenance page says it above its list
+const MEANS_FIRST = ['db', 'questions', 'questions:warn', 'save'];
 function pathSteps(incident) {
     const name = pathCase(incident);
-    return (Object.hasOwn(PATH_STEPS, name) ? PATH_STEPS[name] : PATH_STEPS.other)().map((text) => step(text));
+    return (Object.hasOwn(PATH_STEPS, name) ? PATH_STEPS[name] : PATH_STEPS.other)().map((text, i) => (i === 0 && MEANS_FIRST.includes(name) ? { ...step(text), means: true } : step(text)));
 }
 
 // The database does not answer. Only a service proven to be the kiosk's own is named as the one to start: starting

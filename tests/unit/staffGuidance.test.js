@@ -501,7 +501,7 @@ test('once the readings firmly show the two servers used little of the CPU, othe
 test('the advice is sent to the adviser box by the names and buttons the page really shows, with AI off and with AI on', () => {
     const page = sourceOf('frontend/admin/js/maintenanceIncidents.js');
     for (const part of ["'<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>'", '<button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button>',
-        '<button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button>', 'miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data)']) assert.equal(page.includes(part), true, part);
+        '<button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button>', "miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all"]) assert.equal(page.includes(part), true, part);
     // a closed incident with no advice gets no button, which is why the sentence only speaks of an open one
     assert.match(page, /else if \(done\) inner = '<p class="mt-soft">No advice was given for this one\.<\/p>';\r?\n\s*\/\/ AI off: the built in rules still answer\r?\n\s*else if \(!on\) inner = /);
     assert.equal(sourceOf('frontend/admin/admin.html').includes('<span class="nav-label">Maintenance &amp; Diagnostics</span>'), true);

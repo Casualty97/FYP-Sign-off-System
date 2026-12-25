@@ -22,8 +22,9 @@ const read = (name) => fs.readFileSync(path.join(ADMIN_DIR, name), 'utf8');
 const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').replace(/ ([.,:])/g, '$1').trim();
 const count = (text, part) => text.split(part).length - 1;
 const HELP = { steps: [{ text: 'Ask IT to look at the database.' }] };
-const LIST = '<div class="mt-next"><h5>What to try</h5>';
-const BOX = '<div class="mt-next mt-walk" tabindex="-1" role="group" aria-label="Work through it">';
+const LIST = '<p class="mt-go-q">What to try</p>';
+const BOX = '<div class="mt-go mt-walk" tabindex="-1" role="group" aria-label="Your next step">';
+const KNOWN = '</div><div class="mt-known">';
 const urlOf = (w, route) => `/api/admin/maintenance/guide/${w.id}/${route}`;
 
 // The fault panel of the Maintenance page with the incident of a world in it, in Singapore at the time of that world.
@@ -126,26 +127,31 @@ const PRESSING = 'Another step for this incident is still being worked on or sav
 const BACKUP = ['guide-answer-backup-yes', 'guide-answer-backup-no', 'guide-answer-backup-not-found-out', 'guide-recheck'];
 const DISK = ['guide-answer-disk-mysql', 'guide-answer-disk-other', 'guide-answer-disk-nothing', 'guide-answer-disk-not-checked', 'guide-recheck'];
 
-test('the guide stands under the fix in the place of the list, and a panel without a guide is drawn as before', async () => {
+test('the guide takes the place of the list and of the flagged line, and a panel without a guide keeps both', async () => {
     const w = await world();
     const [old, p] = [await page(w, { guide: false }), await page(w)];
     has(old.body(), LIST);
+    has(old.body(), '<h4>What was found</h4><div class="mt-flag">');
     hasNot(old.body(), 'mt-walk');
-    has(p.body(), 'A person has to do it.</p></div>' + BOX + '<h5>Work through it</h5>');
-    hasNot(p.body(), LIST);
-    assert.deepEqual([p.body().endsWith('proves no cause.</p></div></section>'), p.acts()], [true, ['guide-checks']]);
+    has(p.body(), '<div class="mt-todo">' + BOX + '<p class="mt-go-k">Your next step</p>', KNOWN + '<h4>Found so far</h4>');
+    hasNot(p.body(), LIST, 'mt-flag');
+    assert.equal(count(p.body(), 'Your next step</p>'), 1, 'one next step, not two');
+    // the facts beside it and the folded checks are not in the box that takes the focus
+    assert.ok(p.body().indexOf('<details class="mt-proc mt-all">') > p.body().indexOf(KNOWN));
+    assert.deepEqual([p.body().endsWith('proves no cause.</p></div></details>'), p.acts()], [true, ['guide-checks']]);
     const grey = (words) => `<p class="mt-soft mt-gap">${words}</p>`;
     const drawn = [[null, ''], [undefined, ''], [{ v: 1, refused: 'error' }, grey('The step by step help is not available for this incident right now.')],
         [{ ...p.ctx.card.guide, v: 2 }, grey('The steps of this incident were saved by a newer version of the kiosk than this page knows, so they are not shown. Reload the page.')]];
     for (const [guide, line] of drawn) {
         p.ctx.card.guide = guide;
         p.paint();
-        assert.equal(p.body(), old.body().slice(0, -'</section>'.length) + line + '</section>');
+        assert.equal(p.body(), old.body().split(KNOWN).join(line + KNOWN));
     }
     // an incident of the list whose detail is not loaded yet is drawn without the guide, and a click there sends nothing
     p.run('incidentsList = [miRowOf(mi.seen.get(id))]; incidentsDetail.delete(id); mi.seen.delete(id); mtIncidentsRepaint()');
     p.stale({ act: 'guide-checks' });
-    assert.ok(p.body().endsWith('A person has to do it.</p></div></section>'));
+    hasNot(p.body(), 'mt-walk', LIST);
+    has(p.body(), '<p class="mt-go-why">Reading the incident.</p>');
     // a click on another button of the panel still goes to the page's own handler, with and without the guide
     for (const one of [old, p]) one.stale({ act: 'hide-fault' });
     assert.deepEqual([old.run('mi.faultId'), p.run('mi.faultId'), p.calls.length], [null, null, 0]);
@@ -160,7 +166,7 @@ test('a press sends one request with the opening on the page, and its answer tak
     await p.rest();
     const saved = JSON.parse(JSON.stringify((await w.load()).guide));
     assert.deepEqual([saved.summary.steps.length, p.stores()], [1, [saved, saved]]);
-    has(p.text(), 'The records do not explain it.', 'Nothing recorded: Archive (2:09 pm to 2:22 pm)', 'Next step: Press Ctrl + Shift + Esc');
+    has(p.text(), 'The records do not explain it.', 'Nothing recorded: Archive (2:09 pm to 2:22 pm)', 'Your next step Look at what uses the disk on the server PC Press Ctrl + Shift + Esc');
     assert.deepEqual(p.acts(), DISK);
     await p.go('guide-answer-disk-nothing');
     await p.pass(600);
@@ -170,7 +176,7 @@ test('a press sends one request with the opening on the page, and its answer tak
     assert.deepEqual(p.posts().slice(1).map((call) => [call.url, JSON.parse(call.body)]), [[urlOf(w, 'answer'), { opening: OPENED, key: 'disk', answer: 'nothing' }], [urlOf(w, 'recheck'), { opening: OPENED }]]);
     assert.deepEqual((await w.steps()).map((step) => step.detail.did), ['start', 'answer', 'recheck']);
     assert.deepEqual(JSON.parse(p.run('JSON.stringify(mi.seen.get(id).guide)')), JSON.parse(JSON.stringify((await w.load()).guide)));
-    has(p.text(), 'The same: The database was slow when this help last checked it, at 2:22 pm: 1,240 ms', 'Staff said that nothing stood out in the use of the disk when they looked.', 'Next step: Ask IT whether a backup');
+    has(p.text(), 'The same: The database was slow when this help last checked it, at 2:22 pm: 1,240 ms', 'Staff said that nothing stood out in the use of the disk when they looked.', 'Your next step Ask IT: was a backup');
     assert.equal(p.gets(), 0);
 });
 
@@ -185,13 +191,13 @@ test('a line for screen readers is in the head of the panel from the start, and 
     p.click('guide-checks');
     assert.equal(p.said(), '');
     await p.release();
-    assert.match(p.said(), /^Next step: Press Ctrl \+ Shift \+ Esc on the server PC/);
+    assert.match(p.said(), /^Next step: Look at what uses the disk on the server PC\. Press Ctrl \+ Shift \+ Esc on the server PC/);
     p.next.POST.push('late');
     await p.pass(600);
     p.click('guide-answer-disk-nothing');
     assert.equal(p.said(), '', 'emptied while a press is out, so the same sentence is said a second time too');
     await p.release();
-    assert.match(p.said(), /^Next step: Ask IT whether a backup/);
+    assert.match(p.said(), /^Next step: Ask IT: was a backup or other work on the database planned around 2:14 pm\? A backup reads/);
     // nothing in it is HTML, and no other line of the panel says it a second time
     assert.equal(count(p.body(), 'role="status"'), 0);
 });
@@ -200,7 +206,7 @@ test('the way to the incident file opens it from the last step, also when no ste
     const w = await world(), p = await page(w);
     await p.press('guide-checks');
     for (const act of ['guide-answer-disk-nothing', 'guide-answer-backup-no', 'guide-answer-restart-not-done']) await p.go(act);
-    has(p.text(), 'Next step: It is still slow, and this help has nothing more to try. Open the incident file and give it to IT. Open the incident file Check the database again');
+    has(p.text(), 'Your next step Hand it to IT It is still slow, and this help has nothing more to try. Open the incident file and give it to IT. Open the incident file Check the database again');
     const FILE = '<button type="button" class="mt-btn is-main" data-act="file">Open the incident file</button>';
     assert.equal(count(p.body(), FILE), 1);
     // the guide leaves that button to the page, which has the same act under the panel
@@ -218,9 +224,9 @@ test('no second request goes out while one is on its way, right after an answer,
     p.stale({ act: 'guide-recheck' });
     // The guide of another incident says that the page is busy, and none of its buttons says Checking. A load in the
     // middle of the press says pressing, which is the lock of this very press: the button stays as it is
-    const other = p.run("maintenanceGuide.html('2', mi.seen.get(id))");
+    const whole = "(() => { const { next, found, all, note } = maintenanceGuide.parts('2', mi.seen.get(id)); return next + found + all + note; })()", other = p.run(whole);
     p.run('mi.seen.get(id).guide.pressing = true; mtIncidentsRepaint()');
-    assert.deepEqual([p.posts().length, count(other, 'A step for another incident is still being worked on.'), count(other, ' aria-disabled="true">'), count(other, '>Checking<'), count(p.body(), 'aria-disabled="true">Checking</button>'), p.text().includes(PRESSING), p.run("maintenanceGuide.html('2', mi.seen.get(id))").includes(PRESSING)], [1, 1, 1, 0, 1, false, true]);
+    assert.deepEqual([p.posts().length, count(other, 'A step for another incident is still being worked on.'), count(other, ' aria-disabled="true">'), count(other, '>Checking<'), count(p.body(), 'aria-disabled="true">Checking</button>'), p.text().includes(PRESSING), p.run(whole).includes(PRESSING)], [1, 1, 1, 0, 1, false, true]);
     await p.release();
     // the second click of a double click lands on the question that came with the answer, and an answer is final
     p.click('guide-answer-disk-mysql');
@@ -331,7 +337,7 @@ test('a press that the server refused says why, and the page shows the state tha
     await p.go('guide-answer-disk-nothing');
     assert.deepEqual([note(), p.said()], Array(2).fill('This question was already answered. The saved answer is shown.'));
     assert.deepEqual(p.shown.pop(), ['note', { block: 'nearest' }]);
-    has(p.text(), 'Staff said that MySQL (mysqld) used the disk most when they looked.', 'Next step: Ask IT whether a backup');
+    has(p.text(), 'Staff said that MySQL (mysqld) used the disk most when they looked.', 'Your next step Ask IT: was a backup');
     assert.deepEqual(p.stores()[0], JSON.parse(JSON.stringify((await w.load()).guide)));
     // the next press takes the sentence away. The saved steps cannot be read: nothing changes on the page
     w.how.get = ['fail'];
@@ -389,7 +395,7 @@ test('a press that the server refused says why, and the page shows the state tha
     // it was marked as a false alarm meanwhile: the guide goes, the sentence stays, and the list of the playbook is back
     await w.store.update(w.id, { verdict: 'false-alarm', status: 'resolved' });
     await p.go('guide-recheck');
-    has(p.body(), LIST, '</div><p class="mt-walk-note">This incident has no step by step help, because it was marked as a false alarm.</p></section>');
+    has(p.body(), LIST, '</div><p class="mt-walk-note">This incident has no step by step help, because it was marked as a false alarm.</p>' + KNOWN);
     hasNot(p.body(), BOX);
     assert.deepEqual(p.stores(), [null, null]);
 });
@@ -514,13 +520,13 @@ async function openPage(w) {
 test('a page that stays open follows the regular checks, and loads the incident once for each change', async () => {
     const w = await world(), p = await openPage(w), q = await openPage(w);
     for (const act of ['guide-checks', 'guide-answer-disk-nothing', 'guide-answer-backup-no']) await p.go(act);
-    has(p.text(), 'Next step: This is the last step.');
+    has(p.text(), 'Your next step Last step: restart MySQL in a quiet moment');
     await Promise.all([p.list(2), q.list(2)]);
     assert.equal(await p.loads(() => p.list(10)), 0, 'nothing changed');
     p.round(12);
     assert.deepEqual([await p.loads(() => p.list(10)), await q.loads(() => q.list(10))], [1, 1], 'both open pages');
     // the page of the second admin is loaded 5 minutes later here, and the regular check still counts
-    for (const one of [p, q]) has(one.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    for (const one of [p, q]) has(one.text(), 'was under the alarm line again (12 ms). Check the database again');
     hasNot(p.text(), 'This is the last step');
     p.round(12);
     assert.equal(await p.loads(() => p.list(10)), 0, 'the same once more');
@@ -530,12 +536,12 @@ test('a page that stays open follows the regular checks, and loads the incident 
     p.round(12);
     await p.list(2);
     await p.go('guide-recheck');
-    has(p.text(), 'Next step: This is the last step.');
+    has(p.text(), 'Your next step Last step: restart MySQL in a quiet moment');
     p.round(12);
     await p.pass(16000);
     p.round(12);
     await p.list(2);
-    has(p.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    has(p.text(), 'was under the alarm line again (12 ms). Check the database again');
     // the admin server starts again: the page brings the steps back by itself, and follows the next check
     w.guide = w.make();
     await p.list(3);
@@ -547,6 +553,15 @@ test('a page that stays open follows the regular checks, and loads the incident 
     await w.store.update(w.id, { status: 'resolved', resolved_at: new Date(w.k.now).toISOString() });
     assert.equal(await p.loads(() => p.list(2)), 1);
     for (const ms of [1240, 12]) { p.round(ms); assert.equal(await p.loads(() => p.list(4)), 0, 'closed'); }
+    // a closed one still says how it ended, above what the help has left
+    assert.ok(p.body().indexOf('How it ended</p>') > 0 && p.body().indexOf('How it ended</p>') < p.body().indexOf('mt-walk'));
+});
+
+test('a fix of an incident keeps its block when the incident has the step by step help as well', async () => {
+    const w = await world(), p = await page(w);
+    p.ctx.card.fix = { label: 'The fix', status: { state: 'offer' } };
+    p.paint();
+    assert.ok(p.body().indexOf('<p class="mt-go-q">The fix</p>') > 0 && p.body().indexOf('<p class="mt-go-q">The fix</p>') < p.body().indexOf(BOX));
 });
 
 test('no incident is loaded for a regular check while the box is not open', async () => {
@@ -557,22 +572,22 @@ test('no incident is loaded for a regular check while the box is not open', asyn
     for (const ms of [12, 1240, 12]) { p.round(ms); assert.equal(await p.loads(() => p.list(4)), 0); }
     // it is loaded when the box is opened again
     assert.equal(await p.loads(async () => { p.run('miShowFault(id)'); await p.pass(0); }), 1);
-    has(p.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    has(p.text(), 'was under the alarm line again (12 ms). Check the database again');
 });
 
 test('a restart that this help never offered is asked about in words that are right, and one that it offered as well', async () => {
-    const w = await world(), p = await page(w), ASK = 'Next step: Was MySQL restarted by hand during this incident? If nobody did, press Not done.';
+    const w = await world(), p = await page(w), ASK = 'Your next step Was MySQL restarted by hand during this incident? If nobody did, press Not done.';
     for (const act of ['guide-checks', 'guide-answer-disk-nothing']) await p.go(act);
     await p.pass(60000);
     w.k.rounds.push({ at: new Date(w.k.now).toISOString(), results: [{ key: 'database', status: 'ok', latencyMs: 12 }] });
     await p.go('guide-answer-backup-no');
-    has(p.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    has(p.text(), 'was under the alarm line again (12 ms). Check the database again');
     w.ms = 12;
     await p.go('guide-recheck');
     has(p.text(), ASK);
     hasNot(p.text(), 'last step of this help');
     await p.go('guide-answer-restart-not-done');
-    has(p.text(), 'Staff said that MySQL was not restarted.', 'This help has no further step');
+    has(p.text(), 'Staff said that MySQL was not restarted.', 'No step to take right now');
 });
 
 test('the page loads the guide above the incident panel, has a sentence for each audit row of a press, and colours no result as a fault', () => {
@@ -587,7 +602,7 @@ test('the page loads the guide above the incident panel, has a sentence for each
     const rules = css.split('\n').filter((line) => line.startsWith('.mt-walk'));
     for (const name of new Set(read('js/maintenanceGuide.js').match(/mt-walk[a-z-]*/g))) assert.ok(rules.some((line) => line.startsWith(`.${name} `) || line.startsWith(`.${name}:`)), name);
     has(rules.join('\n'), '.mt-walk-list li[data-v="lead"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }', '.mt-walk-list li[data-v="unknown"] .mt-inv-here { background: transparent; border: 1px dashed',
-        '.mt-walk .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }', '.mt-walk .mt-btns, .mt-walk-note { scroll-margin: 18px 0; }');
+        '.mt-walk .mt-btn[aria-disabled="true"], .mt-known .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }', '.mt-walk .mt-btns, .mt-walk-note { scroll-margin: 18px 0; }');
     hasNot(rules.join('\n'), '--wg-red', '--wg-green', 'data-v="clear"', 'data-v="said"');
     assert.ok(css.trimEnd().endsWith(rules[rules.length - 1] + '\n/* <Jun Kai end> */'), 'the rules of the guide close the block of the Maintenance page');
 });

@@ -459,15 +459,14 @@ function miFlag(inc) {
 
 // ---- the pieces of the fault panel ----
 
-function miEffectHtml(inc, short) {
-    const icon = { bad: 'cross', off: 'minus', ok: 'check' };
-    return '<section class="mt-sec"><h4>What it means</h4><ul class="mt-eff">' +
-        miEffectRows(inc, short).map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(icon[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul></section>';
-}
+// what it means for the visitors, in one row under the title
+const MI_EFFECT_ICON = { bad: 'cross', off: 'minus', ok: 'check' };
+const miEffectHtml = (rows) => '<ul class="mt-eff" aria-label="What it means">' +
+    rows.map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(MI_EFFECT_ICON[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul>';
 
 function miFlagHtml(inc) {
     const again = miDone(inc) ? '' : '<button type="button" class="mt-btn" data-act="again"' + (mt.checking ? ' disabled>Checking' : '>Check again') + '</button>';
-    return '<div class="mt-flag"><span><b>Flagged:</b> ' + miT(miFlag(inc)) + '</span>' + again + '</div>';
+    return '<div class="mt-flag' + (miDone(inc) ? ' is-past' : '') + '"><span><b>Flagged:</b> ' + miT(miFlag(inc)) + '</span>' + again + '</div>';
 }
 
 // Another open incident on a part this incident's part cannot work without (the required lines of the one table,
@@ -510,14 +509,15 @@ function miAdviserHtml(inc) {
     // the box is titled by where its advice came from, not by the feature
     const fromAi = advice ? advice.source === 'llm' : on;
     const from = advice ? (fromAi ? 'From the local AI' + (advice.model ? ' (' + advice.model + ')' : '') : 'From the built in rules' + (advice.fallbackReason ? ' (' + advice.fallbackReason + ')' : '')) + ', ' + miClock(advice.at) : '';
-    return '<div class="mt-adv"><div class="mt-adv-head"' + (from ? ' title="' + miEsc(from) + '"' : '') + '>' + uiIcon(fromAi ? 'brain' : 'clipboard', 14) + '<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>' + again + '</div>' + inner + '</div>';
+    return '<div class="mt-adv' + (advice || inc.adviceBusy ? '' : ' is-ask') + '"><div class="mt-adv-head"' + (from ? ' title="' + miEsc(from) + '"' : '') + '>' + uiIcon(fromAi ? 'brain' : 'clipboard', 14) + '<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>' + again + '</div>' + inner + '</div>';
 }
 
+// what the steps begin with can only say what visitors meet, and the panel says that above them
 function miStepsOf(data, afterFail) {
     const help = data && data.help;
     if (!help) return '';
     const fallback = help.fallback && Array.isArray(help.fallback.steps) && help.fallback.steps.length ? help.fallback.steps : null;
-    return incidentStepsList(afterFail && fallback ? fallback : help.steps);
+    return incidentStepsList((afterFail && fallback ? fallback : Array.isArray(help.steps) ? help.steps : []).filter((step) => !step || step.means !== true));
 }
 
 // under a start or checks that failed: what a person can try, and when the fix runs again by itself (fix null: it does not)
@@ -549,7 +549,7 @@ function miFixHtml(inc, data) {
             miNextHtml(steps, fix) + again + miProcedureHtml(fix) + '</div>';
     }
     const approve = admin && fix ? '<div class="mt-btns"><button type="button" class="mt-btn is-main" data-act="approve">' + (fix.test ? 'Approve' : 'Approve and start') + '</button></div>' : '';
-    const check = fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
+    const check = miFixCheck(fix);
     if (check && check.state === 'not-verified') {
         const steps = miStepsOf(data, true);
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
@@ -577,13 +577,16 @@ function miFixHtml(inc, data) {
         if (fix.test) say += admin ? ' This is a test incident, so approving it starts nothing.' : ' This is a test incident, so nothing is started.';
         if (fix.last && fix.last.at && !(fix.limits && fix.limits.stop === 'tries')) say += ' The incident is still open after the run ' + miAt(fix.last.at) + '.';
         if (miNext(fix).self) say += ' At most ' + fix.limits.max + ' runs by itself on this incident: ' + fix.limits.left + ' left.';
-        return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + miProcedureHtml(fix) + '</div>';
+        return '<div class="mt-do"><p class="mt-go-q">' + miEsc(fix.label) + '</p><p class="mt-go-why">' + miEsc(say) + '</p>' + approve + miProcedureHtml(fix) + '</div>';
     }
-    // the step by step help for a slow database takes the place of the list (maintenanceGuide.js)
-    const steps = typeof maintenanceGuide !== 'undefined' && maintenanceGuide.isFull(data && data.guide) ? '' : miStepsOf(data, false);
-    const off = data && data.fixKind;
-    return '<div class="mt-do"><p>' + (off ? '<b>Fixes are switched off.</b> A System Admin can switch them on in Detection settings.' : '<b>No fix can run for this one.</b> A person has to do it.') + '</p></div>' +
-        (steps ? '<div class="mt-next"><h5>What to try</h5>' + steps + '</div>' : '');
+    // whether a fix can run is only known from the incident's own detail, which comes a moment after its row
+    if (!data) {
+        const entry = incidentsDetail.get(String(inc.id));
+        return '<div class="mt-do"><p class="mt-go-why">' + (entry && entry.error ? 'The details of this incident could not be read. Reload the page to try again.' : 'Reading the incident.') + '</p></div>';
+    }
+    const steps = miStepsOf(data, false);
+    return '<div class="mt-do"><p class="mt-go-q">' + (steps ? 'What to try' : 'A person has to look at this one') + '</p><p class="mt-go-why">' + (data.fixKind
+        ? 'Fixes are switched off, so nothing starts by itself. A System Admin can switch them on in Detection settings.' : 'No fix can run for this one, so a person has to do it.') + '</p>' + (steps ? '<div class="mt-next">' + steps + '</div>' : '') + '</div>';
 }
 
 // what happens next, for the panel: a System Admin reads there that a fix which needs an approval waits for them
@@ -626,6 +629,17 @@ function miPanelParts() {
     return ['tag', 'title', 'sub', 'body', 'foot'].reduce((out, k) => { out[k] = document.getElementById('mt-f-' + k); return out; }, {});
 }
 
+// the checks after a real start. A test and a dry run started nothing, so nothing is checked after them
+const miFixCheck = (fix) => (fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null);
+
+// the small line over the fix block: what the block is about
+function miFixTopic(inc, fix) {
+    if (miDone(inc)) return 'How it ended';
+    if (!fix || fix.state === 'offer') return 'Your next step';
+    const check = miFixCheck(fix);
+    return fix.state === 'running' || (check && check.state === 'checking') ? 'Being fixed' : 'What happened';
+}
+
 function miFaultView(fault) {
     const key = mi.faultId, inc = miIncident(key), data = miData(key), P = miPanelParts();
     if (!inc) {
@@ -653,9 +667,13 @@ function miFaultView(fault) {
     miText(P.title, incidentText(String(inc.title || 'Incident #' + key)));
     const seen = Number(inc.occurrences) || 0;
     miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
-    // the step by step help for a slow database, under the fix. It is worked out first, because it can put a newer guide into data
-    const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.html(key, data) : '';
-    miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + guide + '</section>');
+    // One step on the left, what is known on the right. An incident of a slow database has its own step by step help
+    // (maintenanceGuide.js), which takes the place of "What to try" and of the flagged line. It is worked out first,
+    // because it can put a newer guide into data
+    const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.parts(key, data) : { next: '', found: '', all: '', note: '' };
+    const fixBlock = guide.next && !done && !fix ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
+    miSet(P.body, miEffectHtml(miEffectRows(inc, failed)) + '<div class="mt-todo">' + fixBlock + guide.next + guide.note + '</div>' +
+        '<div class="mt-known">' + (guide.found || '<h4>What was found</h4>' + miFlagHtml(inc)) + miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all);
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
@@ -675,7 +693,7 @@ function miCalmView(fault, w) {
     const past = !incidentsLoadedAt ? '' : last
         ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + (miEndUnknown(last) ? 'last failed check ' : '') + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
         : '<p class="mt-soft">' + miEsc(miNoPastFault()) + '</p>';
-    miSet(P.body, '<section class="mt-sec"><h4>' + w.heading + '</h4><p>' + miEsc(w.about) + '</p></section><section class="mt-sec"><div class="mt-flag"><span>' + w.flag + '</span>' + again + '</div>' + past + '</section>');
+    miSet(P.body, '<div class="mt-todo"><h4>' + w.heading + '</h4><p>' + miEsc(w.about) + '</p></div><div class="mt-known"><div class="mt-flag"><span>' + w.flag + '</span>' + again + '</div>' + past + '</div>');
     miSet(P.foot, w.link ? '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="' + w.link[0] + '">' + w.link[1] + '</button></div>' : '');
 }
 
@@ -722,7 +740,7 @@ function miPartView(fault) {
     });
 }
 
-// an Operating Hours save that closed the kiosk in opening hours: what it does, and Undo or Keep for a System Admin
+// an Operating Hours save that closed the kiosk in opening hours: what it does, and for a System Admin the way back or to keep it
 function miPolicyView(fault) {
     const c = mi.policy.change, back = !c ? mi.policy.undone : null, P = miPanelParts();
     const kept = c && c.kept, undoing = mi.policy.doing === 'undo';
@@ -731,26 +749,24 @@ function miPolicyView(fault) {
     miSet(P.tag, '<i></i>' + (back ? 'Put back' : kept ? 'Closed on purpose' : 'Closed in opening hours'));
     miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
     miText(P.sub, back ? 'Put back ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
-    const icon = { bad: 'cross', off: 'minus', ok: 'check' };
     const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
     const rows = back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
             : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [['ok', 'The latest sign off checks passed.']] : [])];
-    const effect = '<section class="mt-sec"><h4>What it means</h4><ul class="mt-eff">' +
-        rows.map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(icon[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul></section>';
     let act;
     if (back) act = '<div class="mt-do" data-s="done"><p><b>Put back ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk is open.</p></div>';
     else if (kept) act = '<div class="mt-do" data-s="done"><p><b>Kept</b> by ' + miEsc(kept.by) + ' ' + miEsc(miAt(kept.at)) + '. The kiosk stays closed by Operating Hours.</p></div>';
-    else if (undoing) act = '<div class="mt-do"><p>Putting the policy back. Checking the visitor path once more.</p></div>';
-    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can undo this change or keep it.</p></div>';
+    else if (undoing) act = '<div class="mt-do"><p>Restoring the previous settings. The visitor path is checked once more after that.</p></div>';
+    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can restore the previous settings or keep the kiosk closed.</p></div>';
     else {
         const dis = mi.policy.doing ? ' disabled' : '';
-        act = '<div class="mt-do"><p>If nobody meant to close the kiosk, undo the change. Keep it if the kiosk should stay closed.</p><div class="mt-btns">' +
-            '<button type="button" class="mt-btn is-main" data-act="policy-undo" data-id="' + miEsc(c.id) + '"' + dis + '>Undo this change</button>' +
-            '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep</button></div></div>';
+        act = '<div class="mt-do"><p class="mt-go-q">Was the kiosk closed on purpose?</p><p class="mt-go-why">If nobody meant to close it, restore the previous settings and the kiosk opens again.</p><div class="mt-btns">' +
+            '<button type="button" class="mt-btn is-main" data-act="policy-undo" data-id="' + miEsc(c.id) + '"' + dis + '>Restore previous settings</button>' +
+            '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep it closed</button></div></div>';
     }
     const flag = c ? '<div class="mt-flag"><span><b>Changed:</b> ' + miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miEsc(miAt(c.at)) + '</span></div>' : '';
-    miSet(P.body, effect + '<section class="mt-sec">' + flag + act + '</section>');
+    miSet(P.body, miEffectHtml(rows) + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + (back || kept ? 'What happened' : undoing ? 'Being put back' : 'Your next step') + '</p>' + act + '</div></div>' +
+        '<div class="mt-known">' + (flag ? '<h4>What was found</h4>' + flag : '') + '</div>');
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
 }
 
@@ -1062,7 +1078,7 @@ function miPolicyLoad() {
         .finally(() => { mi.policy.loading = false; mtPaint(); });
 }
 
-// the band only says what happened; Undo and Keep are in the policy card of the right column
+// the band only says what happened; the two buttons are in the panel (miPolicyView)
 function miPolicyBand(v) {
     const c = mi.policy.change;
     if (!c) return null;
@@ -1070,7 +1086,7 @@ function miPolicyBand(v) {
         return { text: v.text, pill: 'Closed on purpose', tone: 'meant',
             sub: miEsc(c.kept.by) + ' kept the change ' + miAt(c.kept.at) + '. The kiosk stays closed by Operating Hours.' };
     }
-    const sub = mi.policy.doing === 'undo' ? 'Putting the policy back. Checking the visitor path once more.'
+    const sub = mi.policy.doing === 'undo' ? 'Restoring the previous settings. The visitor path is checked once more after that.'
         : miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miAt(c.at) + '.';
     return { text: 'The kiosk is closed in opening hours.', pill: 'Closed', tone: 'warn', sub };
 }

@@ -107,6 +107,7 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
         const said = await shown(events, more);
         assert.deepEqual([said.title, said.sentence], [title, sentence]);
         assert.deepEqual([said.tag, said.week, said.dot, said.kind, said.box], short);
+        assert.equal(said.topic, 'How it ended');
         // the picture of its row in Recent activity: blue arrows only for a fix that is told as what ended it
         assert.equal(said.feedKind, said.kind !== 'itself' ? 'person' : / with an? .*fix/.test(title) ? 'fix' : 'ok');
         // the mark on the timeline is drawn with that dot
@@ -154,8 +155,8 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         [`The kiosk server was already running, so nothing was started. The kiosk server did not answer every time.${NEEDS}`, ''], 'Nothing was started', ''],
     ['is a dry run with a lost answer', [[1, 'fix', { ...AUTO[2], dryRun: true }]], {}, 'Dry run Dry run: nothing was started.', WAITS, ['No fix was approved Dry run: nothing was started', '9:01 am Due by itself: start the kiosk server (dry run, nothing was started) 4 How it ended'], ''],
     ['is a test with a lost answer', [[1, 'fix', { ...JANE[2], test: true }]], TEST, 'Approved by jane Test: nothing was started.', [undefined, undefined], 'Approved by jane Test: nothing was started', ''],
-    ['ran, and the incident is still open long after it', [JANE, STARTED, FAILED], { now: 40 }, 'Start the kiosk server is ready. Fixes need approval, so it waits for you. The incident is still open after the run at 9:02 am.', WAITS, 'Start the kiosk server waits for approval', 'red'],
-    ['ran before the incident came back', [JANE, STARTED, PASSED, QUIET, [30, 'reopened', {}]], { now: 32 }, 'Start the kiosk server is ready. Fixes need approval, so it waits for you. Approve and start', WAITS, 'No fix was approved since it came back Start the kiosk server waits for approval', 'green']
+    ['ran, and the incident is still open long after it', [JANE, STARTED, FAILED], { now: 40 }, 'Start the kiosk server Fixes need approval, so it waits for you. The incident is still open after the run at 9:02 am.', WAITS, 'Start the kiosk server waits for approval', 'red'],
+    ['ran before the incident came back', [JANE, STARTED, PASSED, QUIET, [30, 'reopened', {}]], { now: 32 }, 'Start the kiosk server Fixes need approval, so it waits for you. Approve and start', WAITS, 'No fix was approved since it came back Start the kiosk server waits for approval', 'green']
 ]) {
     test(`an open incident whose fix ${name}`, async () => {
         routes.engine.fixer = { isRunning: () => false, isVerifying: () => !!more.checking };
@@ -163,7 +164,9 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.equal(said.fix.slice(0, fix.length), fix);
         assert.equal(said.stale, said.fix);
         assert.ok(said.fix.startsWith(said.early.replace(/ (Try again|Approve and start)$/, '')), said.early);
-        assert.equal(said.box, /failed|no clear result/.test(fix) ? 'bad' : /is running|Checking that|is ready|othing was started: the|started nothing itself|It is not recorded/.test(fix) ? '' : 'done');
+        assert.equal(said.box, /failed|no clear result/.test(fix) ? 'bad' : /is running|Checking that|Fixes need approval|othing was started: the|started nothing itself|It is not recorded/.test(fix) ? '' : 'done');
+        // the small line over the block says what the block is about, so a fix that waits is the only next step
+        assert.equal(said.topic, /is running|Checking that/.test(fix) ? 'Being fixed' : /Fixes need approval/.test(fix) ? 'Your next step' : 'What happened');
         assert.equal(said.band[1], band[1]);
         if (band[0] instanceof RegExp) assert.match(said.band[0], band[0]);
         else assert.equal(said.band[0], band[0]);
@@ -171,7 +174,7 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.equal(said.dot, dot);
         assert.equal(said.title, 'Still open');
         if (events.length === 1 && !events[0][2].dryRun && !more.fingerprint) assert.equal(said.ran, false, 'a fix that is still being started did not run yet, so the filter Fixes leaves it out');
-        if (!/is running|Checking that|is ready/.test(fix)) { // reads the same when Offer fixes is switched off after it, only the band then has no fix to offer after a dry run
+        if (!/is running|Checking that|Fixes need approval/.test(fix)) { // reads the same when Offer fixes is switched off after it, only the band then has no fix to offer after a dry run
             const off = await shown(events, { now: 5, closed: null, conf: { offerFixes: false }, ...more });
             assert.deepEqual([off.fix.slice(0, fix.length), /Failed to start/.test(off.fix), /^Dry run/.test(fix) ? said.band : off.band, off.box, off.dot], [fix, /Failed to start/.test(fix), said.band, said.box, dot]);
         }
@@ -194,8 +197,8 @@ test('a fix that ran and may run by itself: the incident is still open, and what
         const again = [AUTO, STARTED, PASSED].map(([minute, ...event]) => [minute + 15, ...event]);
         const { fix, file } = await shown([AUTO, STARTED, PASSED, ...again, [31, 'fix-stopped', { fix: 'start-kiosk', tries: 2 }]], { now: 40, closed: null, conf: conf('auto') });
         assert.ok(file.includes('9:31 am Stopped trying to start the kiosk server by itself after 2 tries, because the incident was still open. A System Admin has to take over. 4 How it ended'), file);
-        assert.match(fix, /^Start the kiosk server is ready\. It ran by itself 2 times and the incident is still open, so it waits for a System Admin now\. Approve and start/);
-        assert.match((await shown([JANE, STARTED, FAILED], { now: 20, closed: null, conf: conf('delayed') })).fix, /^Start the kiosk server is ready\. If nobody approves it, it runs by itself not before 9:30 am\. The incident is still open after the run at 9:02 am\. At most 2 runs/);
+        assert.match(fix, /^Start the kiosk server It ran by itself 2 times and the incident is still open, so it waits for a System Admin now\. Approve and start/);
+        assert.match((await shown([JANE, STARTED, FAILED], { now: 20, closed: null, conf: conf('delayed') })).fix, /^Start the kiosk server If nobody approves it, it runs by itself not before 9:30 am\. The incident is still open after the run at 9:02 am\. At most 2 runs/);
     } finally {
         if (before === undefined) delete process.env.KIOSK_AUTOMATION;
         else process.env.KIOSK_AUTOMATION = before;

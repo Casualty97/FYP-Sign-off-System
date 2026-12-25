@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const playbooks = require('../../backend/features/aiops/playbooks');
 const { incidentPage } = require('./helpers/incidentPage');
 
 process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
@@ -136,6 +137,79 @@ test('the panel of a step says what it checks, what the check saw and the last f
     // closed by the Operating Hours: the way to that page
     const shut = pageOf({ o: overview({ readiness: { open: false, byAdmin: false } }) });
     assert.deepEqual([say(shut, 'start').tag, say(shut, 'start').foot, say(shut, 'mail').tag, say(shut, 'mail').foot, say(pageOf(), 'start').foot], ['Closed', 'Open Operating Hours', 'Check passed', '', '']);
+});
+
+// the fault panel of one incident with the detail the server sends for it: the line under the title, the left and the right
+function panelOf(row, data, error) {
+    const page = pageOf({ incidents: [row] });
+    page.set({ id: String(row.id), data, error });
+    page.run("if (data || error) incidentsDetail.set(id, data ? { data } : { error }); mi.faultId = id; miFaultView(document.getElementById('mt-fault'))");
+    return Object.assign(sides(page), { page });
+}
+function sides(page) {
+    const [top, rest = ''] = page.parts['mt-f-body'].innerHTML.split('<div class="mt-todo">'), [left, right = ''] = rest.split('</div><div class="mt-known">');
+    return { top: words(top), left: words(left), right: words(right), html: page.parts['mt-f-body'].innerHTML };
+}
+
+test('the fault panel has what it means on top, one next step on the left and what was found on the right', () => {
+    const row = incident({ evidence: { state: 'down', summary: 'The questions answered 500', runs: 2 } });
+    const { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
+    assert.equal(top, 'The feedback form shows no questions.');
+    // the list begins with something to do: what visitors meet stands on top already
+    assert.match(left, /^Your next step What to try No fix can run for this one, so a person has to do it\. Press Check again on this incident/);
+    assert.doesNotMatch(left, /Visitors cannot answer the feedback form/);
+    assert.match(right, /^What was found Flagged: questions, the questions answered 500, 2 failed checks in a row Check again/);
+    assert.equal(html.split('mt-go-k').length - 1, 1);
+    // the mail and the incident file have no such line above their list, so they still get that sentence
+    assert.equal(playbooks.helpFor(row, null).steps[0].text, 'Visitors cannot answer the feedback form.');
+    // a first step that asks for something stays, also when it begins with what visitors meet
+    const start = incident({ subject: 'start', title: 'Kiosk start screen not loading (2 checks in a row)' });
+    assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /so a person has to do it\. Visitors may see an error instead of the start screen\. Open the kiosk page on one tablet/);
+    // no advice yet is one line with its button, and advice gets its box
+    assert.match(html, /<div class="mt-adv is-ask">/);
+    assert.match(panelOf(incident({ advice: { source: 'rules', at: iso(NOW - MIN), summary: 'Look at the disk.', likelyCauses: [] } }), {}).html, /<div class="mt-adv">/);
+    // the flagged line of a closed incident is no fault of now, so its dot is grey and there is nothing to check again
+    const over = panelOf(closed(DAY), { help: null });
+    assert.match(over.html, /<div class="mt-flag is-past">/);
+    assert.doesNotMatch(html, /is-past/);
+    assert.doesNotMatch(over.right, /Check again/);
+});
+
+test('while the detail of an incident is read the panel does not say that no fix can run', () => {
+    const row = incident(), wait = panelOf(row, null), lost = panelOf(row, null, 'No answer');
+    assert.equal(wait.left, 'Your next step Reading the incident.');
+    assert.equal(lost.left, 'Your next step The details of this incident could not be read. Reload the page to try again.');
+    assert.equal(panelOf(row, {}).left, 'Your next step A person has to look at this one No fix can run for this one, so a person has to do it.');
+    assert.equal(panelOf(row, { fixKind: true }).left, 'Your next step A person has to look at this one Fixes are switched off, so nothing starts by itself. A System Admin can switch them on in Detection settings.');
+});
+
+test('only the checks after a real start say that something is being fixed', () => {
+    const page = pageOf(), topic = (fix) => { page.set({ fix }); return page.run("miFixTopic({ status: 'open' }, fix)"); }, check = { state: 'checking' };
+    assert.deepEqual([{ state: 'started', check }, { state: 'started', test: true, check }, { state: 'started', dryRun: true, check }, { state: 'running' }].map(topic), ['Being fixed', 'What happened', 'What happened', 'Being fixed']);
+});
+
+test('a kiosk that was closed in opening hours asks whether that was on purpose, and only a System Admin gets the buttons', () => {
+    const card = (more = {}, role = 'system_admin', doing = null) => {
+        const page = pageOf();
+        page.set({ change: { id: 4, at: iso(NOW - 9 * MIN), who: 'jane', summary: 'switched the kiosk to closed', kept: null, ...more }, role, doing });
+        page.run("sessionStorage = { getItem: () => role }; mi.policy.change = change; mi.policy.doing = doing; miPolicyView(document.getElementById('mt-fault'))");
+        return sides(page);
+    };
+    const asked = card();
+    assert.equal(asked.left, 'Your next step Was the kiosk closed on purpose? If nobody meant to close it, restore the previous settings and the kiosk opens again. Restore previous settings Keep it closed');
+    assert.match(asked.right, /^What was found Changed: jane switched the kiosk to closed in Operating Hours/);
+    assert.match(asked.html, /data-act="policy-undo" data-id="4">Restore previous settings<\/button><button type="button" class="mt-btn" data-act="policy-keep" data-id="4">Keep it closed</);
+    const staff = card({}, 'admin');
+    assert.equal(staff.left, 'Your next step A System Admin can restore the previous settings or keep the kiosk closed.');
+    assert.doesNotMatch(staff.html, /<button/);
+    assert.match(card({ kept: { by: 'jane', at: iso(NOW - MIN) } }).left, /^What happened Kept by jane/);
+    assert.match(card({}, 'system_admin', 'undo').left, /^Being put back Restoring the previous settings/);
+    // once it was put back there is no change left to name, so the right side has no heading over nothing
+    const page = pageOf();
+    page.set({ undone: { at: iso(NOW - MIN), who: 'jane' } });
+    page.run("mi.policy.change = null; mi.policy.undone = undone; miPolicyView(document.getElementById('mt-fault'))");
+    assert.match(sides(page).left, /^What happened Put back .* by jane/);
+    assert.equal(sides(page).right, '');
 });
 
 test('the line about the past 7 days counts what the server counted, and nothing it did not say', () => {

@@ -10774,25 +10774,61 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 /* the panel of a fault or a step: it opens under the five steps, with an arrow at its step. The words about a box of the
    map open under the map instead (maintenanceIncidents.js miPaintPanel) */
 #mt-fault-slot:not(:has(> .mt-fault:not([hidden]))) { display: none; }
-.mt-fault { --c: var(--wg-red); --mt-edge: color-mix(in srgb, var(--c) 70%, transparent); position: relative; display: flex; flex-direction: column; box-sizing: border-box; padding: 16px 20px 14px; border: 2px solid var(--mt-edge); border-radius: 18px; background: var(--mt-sheet); box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07); color: var(--wg-ink); scroll-margin: 96px 0 20px; animation: mt-sheet 0.3s cubic-bezier(0.22, 1, 0.3, 1); }
+.mt-fault { --c: var(--wg-red); --mt-edge: color-mix(in srgb, var(--c) 70%, transparent); position: relative; display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr auto; gap: 0 28px; box-sizing: border-box; padding: 16px 20px 16px; border: 2px solid var(--mt-edge); border-radius: 18px; background: var(--mt-sheet); box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07); color: var(--wg-ink); scroll-margin: 96px 0 20px; animation: mt-sheet 0.3s cubic-bezier(0.22, 1, 0.3, 1); }
 .mt-fault.has-arrow { margin-top: 6px; }
 .mt-fault.has-arrow::before { content: ""; position: absolute; left: var(--mt-arrow); top: -10px; width: 15px; height: 15px; border: 2px solid var(--mt-edge); border-right: 0; border-bottom: 0; background: linear-gradient(135deg, var(--mt-sheet) 50%, transparent 50%); transform: translateX(-50%) rotate(45deg); }
-.mt-path .mt-fault { margin-top: 14px; padding: 14px 0 0; border: 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; box-shadow: none; user-select: text; -webkit-user-select: text; }
+.mt-path .mt-fault { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; margin-top: 14px; padding: 14px 0 0; border: 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; box-shadow: none; user-select: text; -webkit-user-select: text; }
 .mt-fault[data-tone="amber"] { --c: var(--wg-amber); }
 .mt-fault[data-tone="green"] { --c: var(--wg-green); }
 .mt-fault[data-tone="grey"] { --c: var(--wg-graphite); }
 @keyframes mt-sheet { from { opacity: 0; transform: translateY(-6px); } }
-.mt-fault-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; align-items: start; }
+.mt-fault-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding-right: 38px; }
 .mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c); }
 .mt-fault-tag i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 /* the round close button of the fault panel and of the incident file */
-.mt-x { display: grid; place-items: center; grid-row: 1 / span 2; grid-column: 2; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
+.mt-x { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
 .mt-x:hover { background: color-mix(in srgb, var(--theme-text-color) 11%, transparent); }
 .mt-x:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-fault-head strong { font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
-.mt-fault-sub { grid-column: 1 / -1; margin-top: 1px; font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-fault-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 30px; align-items: start; }
-.mt-fault-foot { display: flex; flex-direction: column; align-items: flex-start; flex: 0 0 auto; gap: 3px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--wg-line); }
+.mt-fault .mt-x { position: absolute; top: 12px; right: 14px; }
+.mt-fault-sub { font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-path .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
+/* one step on the left (.mt-todo), what is known on the right (.mt-known) with the links under it, and every check below */
+.mt-fault-body { display: contents; }
+.mt-eff, .mt-all, .mt-fault-body > .mt-sec { grid-column: 1 / -1; }
+.mt-todo { grid-row: 3 / span 2; margin-top: 12px; font-size: 14px; line-height: 1.5; }
+.mt-known { grid-column: 2; grid-row: 3; margin-top: 14px; font-size: 14px; line-height: 1.45; }
+.mt-todo h4, .mt-known h4 { margin: 0 0 6px; font-size: 14px; font-weight: 700; line-height: 1.3; }
+.mt-todo p, .mt-known p { margin: 0; text-wrap: pretty; }
+.mt-known .mt-soft { margin-top: 8px; font-size: 13px; color: var(--wg-soft); }
+.mt-known-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.mt-known-list li { --k: var(--wg-graphite); display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 9px; padding: 7px 0; }
+.mt-known-list li + li { border-top: 1px solid var(--wg-line); }
+.mt-known-list li[data-v="lead"] { --k: var(--wg-amber); }
+.mt-known-list li[data-v="clear"] { --k: var(--wg-green); }
+.mt-known-list svg { box-sizing: border-box; width: 22px; height: 22px; padding: 5px; border-radius: 50%; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); stroke-width: 2.6; }
+.mt-known-list small { display: block; font-size: 13px; line-height: 1.45; color: var(--wg-soft); }
+/* the box of the next step: a small topic, the step in a few words, how or why, the buttons, and what not to do meanwhile */
+.mt-go { padding: 14px 18px 16px; border-radius: 14px; background: color-mix(in srgb, var(--wg-blue) 7%, var(--theme-card-bg)); }
+.mt-go + .mt-go, .mt-go + .mt-walk { margin-top: 10px; }
+.mt-go-k { font-size: 13px; font-weight: 700; color: var(--wg-blue); }
+html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
+.mt-go .mt-go-q { max-width: 34em; margin: 2px 0 0; font-size: 18px; font-weight: 700; line-height: 1.35; letter-spacing: -0.008em; text-wrap: balance; }
+.mt-go .mt-go-why { max-width: 46em; margin: 5px 0 0; }
+.mt-go .mt-btns { gap: 8px; margin-top: 12px; }
+.mt-go .mt-btns + .mt-btns { margin-top: 8px; }
+.mt-go .mt-btns .mt-btn { min-height: 38px; padding: 0 16px; font-size: 14px; }
+.mt-go .mt-soft { margin-top: 8px; font-size: 13px; color: var(--wg-soft); }
+.mt-go .mt-go-dont { position: relative; margin: 12px 0 0; padding-left: 25px; }
+.mt-go-dont::before { content: "!"; position: absolute; left: 0; top: 2px; display: grid; place-items: center; box-sizing: border-box; width: 17px; height: 17px; border: 1.5px solid var(--wg-amber); border-radius: 50%; font-size: 12px; font-weight: 800; line-height: 1; color: var(--wg-amber); }
+.mt-go-later { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--wg-line); font-size: 13px; }
+.mt-go .mt-go-later .mt-btns { margin-top: 7px; }
+.mt-go .mt-go-later .mt-btn { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.mt-fault .mt-all { margin-top: 14px; }
+.mt-walk-all { font-size: 14px; line-height: 1.5; }
+.mt-walk-all p { margin: 6px 0 0; }
+.mt-walk-all .mt-soft { font-size: 13px; color: var(--wg-soft); }
+.mt-fault-foot { grid-column: 2; grid-row: 4; align-self: start; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--wg-line); }
 .mt-fault-foot:empty { display: none; }
 .mt-fault-foot > .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
 .mt-foot-links { display: flex; align-items: center; gap: 14px; width: 100%; }
@@ -10807,14 +10843,18 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-sec p + p { margin-top: 3px; }
 .mt-sec .mt-soft { font-size: 13px; color: var(--wg-soft); }
 /* what the fault means for visitors: one line each, with a mark for broken, switched off or still working */
-.mt-eff { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; }
+.mt-eff { display: flex; flex-wrap: wrap; gap: 3px 22px; margin: 5px 0 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; }
 .mt-eff li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 6px; }
 .mt-eff svg { margin-top: 4px; }
 .mt-eff .is-bad svg { color: var(--wg-red); }
 .mt-eff .is-off svg { color: var(--wg-graphite); }
 .mt-eff .is-ok svg { color: var(--wg-green); }
-.mt-flag { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 9px 9px 9px 13px; border-radius: 10px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 13px; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.mt-flag b { font-weight: 700; color: var(--c); }
+/* the flagged line, with a dot in the tone of the incident */
+.mt-flag { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.mt-flag.is-past { --c: var(--wg-graphite); }
+.mt-flag b { font-weight: 700; }
+.mt-flag > span { position: relative; padding-left: 31px; }
+.mt-flag > span::before { content: ""; position: absolute; left: 0; top: -1px; width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle, var(--c) 0 4px, color-mix(in srgb, var(--c) 15%, transparent) 4.5px); }
 .mt-flag .mt-btn { flex: 0 0 auto; }
 .mt-gap { margin-top: 7px !important; }
 .mt-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -10831,7 +10871,7 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-bar u { display: block; width: 100%; height: 100%; border-radius: 4px; background: var(--wg-blue); transform: scaleX(0); transform-origin: left; animation: mt-bar 30s linear forwards; }
 @keyframes mt-bar { to { transform: scaleX(1); } }
 /* the AI adviser: its likely causes, or a line that it is still looking */
-.mt-adv { margin-top: 10px; padding: 11px 13px 12px; border: 1px solid color-mix(in srgb, var(--wg-violet) 28%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--wg-violet) 6%, transparent); }
+.mt-adv { margin-top: 12px; padding: 11px 13px 12px; border: 1px solid color-mix(in srgb, var(--wg-violet) 28%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--wg-violet) 6%, transparent); }
 .mt-fault .mt-adv > p { margin: 2px 0 5px; font-size: 13px; line-height: 1.38; }
 .mt-adv-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-violet); }
 .mt-adv-head .ui-link { margin-left: auto; padding: 0; font-size: 13px; letter-spacing: 0; text-transform: none; }
@@ -10848,23 +10888,25 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-none b { display: block; font-size: 13px; font-weight: 700; line-height: 1.3; }
 .mt-none span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--wg-soft); }
 /* the fix: what it would do, how it went (green when it worked, red when it failed), and what to do by hand after a failed one */
-.mt-do { margin-top: 6px; padding: 7px 9px 8px; border-radius: 12px; background: var(--wg-well); }
+/* the fix block stands in the box of the next step, and its result colours that box */
+.mt-do { margin-top: 2px; }
 .mt-do b { font-weight: 700; }
-.mt-do > p { margin: 0; font-size: 13px; line-height: 1.38; }
+.mt-do > p { margin: 0; }
 .mt-do > p + p { margin-top: 3px; }
-.mt-do[data-s="done"] { background: color-mix(in srgb, var(--wg-green) 11%, transparent); }
+.mt-go:has(> .mt-do[data-s="done"]) { background: color-mix(in srgb, var(--wg-green) 10%, var(--theme-card-bg)); }
 .mt-do[data-s="done"] b { color: var(--wg-green); }
-.mt-do[data-s="bad"] { background: color-mix(in srgb, var(--wg-red) 10%, transparent); }
+.mt-go:has(> .mt-do[data-s="bad"]) { background: color-mix(in srgb, var(--wg-red) 8%, var(--theme-card-bg)); }
 .mt-do[data-s="bad"] b { color: var(--wg-red); }
 .mt-do > .mt-btns:first-child { align-items: center; margin-top: 0; }
 .mt-ran { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: var(--wg-soft); }
-.mt-next { margin-top: 8px; padding: 7px 9px 8px; border-radius: 12px; background: var(--wg-well); }
-.mt-next h5 { margin: 0 0 3px; font-size: 13px; font-weight: 700; }
-.mt-next ol { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.38; }
-/* the steps list of an incident keeps its numbers, in the small size of the panel */
-.mt-next ol.inc-steps { gap: 3px; padding-left: 18px; font-size: 13px; line-height: 1.38; color: inherit; }
+.mt-next { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--wg-line); }
+.mt-do > .mt-next + p { margin-top: 8px; }
+.mt-next h5 { margin: 0 0 6px; font-size: 18px; font-weight: 700; line-height: 1.35; letter-spacing: -0.008em; }
+/* the steps list of an incident keeps its numbers, in the size of the panel */
+.mt-next ol.inc-steps { gap: 5px; margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; color: inherit; }
 .mt-next ol.inc-steps kbd { min-width: 18px; padding: 0 5px; font-size: 12px; line-height: 15px; }
-.mt-do .mt-next { margin: 5px 0 0; padding: 5px 0 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; }
+/* no advice yet: one line and its button */
+.mt-adv.is-ask { padding: 10px 0 0; border: 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; }
 /* "How this fix works": the rules a fix runs under, folded under the fix */
 .mt-proc { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--wg-line); font-size: 13px; line-height: 1.38; }
 .mt-proc > summary { cursor: pointer; width: fit-content; font-weight: 700; color: var(--wg-soft); }
@@ -11048,7 +11090,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 @media (max-width: 860px) {
     .mt-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; }
     .mt-step:nth-child(3)::after { display: none; }
-    .mt-fault-body { grid-template-columns: minmax(0, 1fr); }
+    .mt-fault { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+    .mt-todo, .mt-known, .mt-fault-foot { grid-column: 1; grid-row: auto; }
 }
 /* a phone: the steps stand under each other */
 @media (max-width: 560px) {
@@ -11137,7 +11180,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* what is brought into view after an answer keeps clear of the edge, also while the section still slides in by 8px */
 .mt-walk .mt-btns, .mt-walk-note { scroll-margin: 18px 0; }
 /* while a press is out the buttons stay in the tab order and only look switched off */
-.mt-walk .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.mt-walk .mt-btn[aria-disabled="true"], .mt-known .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .mt-walk-list { margin: 6px 0 0; font-size: 13px; }
 .mt-walk-list li[data-v="lead"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
 .mt-walk-list li[data-v="unknown"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
