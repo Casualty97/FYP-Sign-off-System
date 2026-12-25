@@ -100,7 +100,7 @@ async function stepForecast(current) {
     const replay = await replayChecks(current, horizonHours);
     const part = (key) => forecast.keepIfChecked(stamp(forecast.holtForecast(history.map((p) => p[key]), steps)), replay[key]);
     return {
-        method: `Holt damped trend (double exponential smoothing) over the unbroken run of 10-minute averages in the last ${Math.round(windowSeconds / 3600)} hours: a trend is trusted for about as long as it has been seen, at most 6 hours, and never carries the value further than the readings moved. A dashed line is only drawn for a part whose forecast, made again from at least ${forecast.CHECK_MIN_STARTS} earlier starting points on this PC's samples, came closer than both the last reading held flat and the same time on earlier days. Disk: straight-line fit over the last 30 days. Statistics only, no AI.`,
+        method: `Holt damped trend (double exponential smoothing) over the unbroken run of 10-minute averages in the last ${Math.round(windowSeconds / 3600)} hours: a trend is trusted for about as long as it has been seen, at most 6 hours, and never carries the value further than the readings moved. A dashed line is only drawn for a part whose forecast, made again from at least ${forecast.CHECK_MIN_STARTS} earlier starting points on this PC's samples, came closer than both the last reading held flat and the same time on earlier days. ${DISK_METHOD} Statistics only, no AI.`,
         basis: 'steps',
         windowHours: Math.round(windowSeconds / 3600),
         stepSeconds: FORECAST_BUCKET_SECONDS,
@@ -114,18 +114,22 @@ async function stepForecast(current) {
     // <Jun Kai end>
 }
 
-// the disk full date only once the readings span DISK_READY_DAYS; until then diskWait says how far along they are. The
-// date is counted from the newest reading (diskNow counts the days from now to it)
-function diskPart(points, totalGb, measuredT = points.length ? points[points.length - 1].t : null) {
+// the disk full date only once there are readings on DISK_READY_DAYS days; until then diskWait says how far along they
+// are. The dates are counted from the newest reading (diskNow counts the days from now to them)
+const DISK_METHOD = 'Disk: the average step from one day to the next, over the last 30 days and over the last 7, whichever is faster; a single jump and up to two clean ups are left out.';
+function diskPart(points, totalGb) {
     const fit = forecast.diskForecast(points, totalGb);
-    const measuredAt = measuredT === null ? null : new Date(measuredT).toISOString();
     return {
-        disk: forecast.diskReady(fit) ? { ...fit, measuredAt, fullAt: forecast.dateAfter(measuredAt, fit.daysUntilFull) } : null,
-        diskWait: { readyDays: forecast.DISK_READY_DAYS, recordedDays: fit ? fit.spanDays : 0 }
+        disk: forecast.diskReady(fit) ? fit : null,
+        diskWait: { readyDays: forecast.DISK_READY_DAYS, recordedDays: fit ? fit.recordedDays : 0 }
     };
 }
 
-const diskNow = (disk, now) => disk && { ...disk, ...forecast.ageOf(disk, now), daysUntilFull: forecast.daysUntil(disk.fullAt, disk.measuredAt, now) };
+function diskNow(disk, now) {
+    if (!disk) return disk;
+    const left = (date) => forecast.daysUntil(date, disk.measuredAt, now);
+    return { ...disk, ...forecast.ageOf(disk, now), daysUntilFull: left(disk.fullAt), daysLow: left(disk.earliestAt), daysHigh: left(disk.latestAt) };
+}
 
 // More than 2 days ahead: one average per day that has at least an hour of samples (closed days are left out)
 async function dailyForecast(current) {
@@ -137,18 +141,14 @@ async function dailyForecast(current) {
     const enough = Math.ceil(3600 / current.intervalSeconds);
     const everyDay = (await longRows(windowDays * 86400, 86400)).filter((p) => p.t <= Date.now()); // no day to come (diskPoints.js)
     const daily = everyDay.filter((p) => p.n >= enough);
-    // used space needs no hour to average out, so the newest day counts from its first sample: it holds the newest reading
-    const diskPoints = everyDay.filter((p, i) => p.diskUsedGb !== null && (p.n >= enough || i === everyDay.length - 1)).map((p) => ({ t: p.t, v: p.diskUsedGb }));
-    const diskTotal = diskPoints.length ? everyDay.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
-    // a daily average carries the start of its day, so the time of the newest reading comes from the hourly ones
-    const lastDay = diskPoints.length ? diskPoints[diskPoints.length - 1].t : null;
-    const lastHour = lastDay === null ? null : (await hourlyDisk()).points.pop();
+    // the disk from the same hourly points as every other page, so its full date is the same at every forecast length
+    const { points: diskPoints, totalGb: diskTotal } = await hourlyDisk();
     // <Jun Kai start> CPU, memory and GPU this far ahead cannot be replayed against enough past stretches (48 of them
     // would need months of history), so they get no forecast line, only the spread of the daily averages (17 Dec 2026)
     const replay = {};
     for (const part of REPLAY_PARTS) replay[part] = { verdict: 'unchecked', daily: true, starts: 0, needed: forecast.CHECK_MIN_STARTS, errors: null, band: null, usual: forecast.pastDailyRange(daily.map((p) => p[part])) };
     const value = {
-        method: `CPU, memory and GPU this far ahead: no forecast line, only the daily averages of the last ${windowDays} days (${daily.length} with samples). Disk: straight-line fit over the same days. Statistics only, no AI.`,
+        method: `CPU, memory and GPU this far ahead: no forecast line, only the daily averages of the last ${windowDays} days (${daily.length} with samples). ${DISK_METHOD} Statistics only, no AI.`,
         basis: 'daily',
         windowHours: windowDays * 24,
         stepSeconds: 86400,
@@ -157,7 +157,7 @@ async function dailyForecast(current) {
         memory: null,
         gpu: null,
         replay,
-        ...diskPart(diskPoints, diskTotal, lastHour ? lastHour.t : lastDay)
+        ...diskPart(diskPoints, diskTotal)
     };
     // <Jun Kai end>
     longCache = { key, at: Date.now(), value };
