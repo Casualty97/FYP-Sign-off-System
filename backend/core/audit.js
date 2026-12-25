@@ -1,6 +1,5 @@
 // Owner: shared (lead: Role 3, Jun Kai).
-// Writes one audit_logs row, for every feature router. Only the data exports (features/archive/exportRoutes.js) still have a
-// helper of their own that writes straight to the database.
+// Writes one audit_logs row, for every feature router.
 // In a started server the entry goes to a file on this PC first (pendingAudit.js), so it is not lost while the database
 // is down.
 // <Jun Kai start>

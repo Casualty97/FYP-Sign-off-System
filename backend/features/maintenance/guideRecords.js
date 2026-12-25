@@ -39,10 +39,9 @@ const ROUNDS_SQL = `SELECT id, checked_at, check_key, status, latency_ms FROM he
 const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_archives
     WHERE (started_at <= ? AND (finished_at >= ? OR (started_at >= ? AND finished_at < started_at)))
     OR status IN (?) ORDER BY started_at DESC LIMIT ?`;
-// The rows that the second check counts. A download, a clean up and a delete go through core/audit.js, whose entries wait
-// in files on this PC while the database does not answer, so exports() below asks for those too. A data export
-// (archive/exportRoutes.js) writes straight into the table, so its row is lost when the database does not take it, and the
-// clean up that runs by itself (archive/retention.js) writes none. So an empty list only says that none is recorded. Sign
+// The rows that the second check counts. They go through core/audit.js, whose entries wait in files on this PC while the
+// database does not answer, so exports() below asks for those too. The clean up that runs by itself
+// (archive/retention.js) writes none. So an empty list only says that none is recorded. Sign
 // ins and other actions are not asked for: many of them would fill the list and push out the one export that matters
 const AUDIT_SQL = `SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ?
     AND (action IN (?) OR action LIKE 'DATA_EXPORT%') ORDER BY created_at LIMIT ?`;

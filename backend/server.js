@@ -741,6 +741,8 @@ function printServerInfo(isHttps) {
     // <Jun Kai start>
     // audit entries wait in files on this PC while the database is down; first, so everything below can use it
     require('./core/pendingAudit').start();
+    // from when on every change of an admin has an audit row, for the incident file
+    require('./core/auditSince').start();
     // why the last run ended and this one began, and the policy check after the PC was off (History on Server Schedule)
     kioskRunLog.begin({ port: PORT, https: isHttps, host: addressNow });
     hardwareSampler.start();

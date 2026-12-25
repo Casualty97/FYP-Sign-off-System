@@ -23,6 +23,7 @@ const DAY = 24 * 60 * MINUTE;
 const LIMITS = Object.freeze({
     waiting: 1000, // entries that can wait on this PC
     openShare: 100, // an entry of a request without a sign in is kept only while fewer than this wait
+    opened: 100, // files that one between() opens
     everyMs: MINUTE, // how often waiting entries are tried again
     connectMs: 2000, // for the connection to the database
     answerMs: 5000, // for each answer of the database
@@ -260,6 +261,41 @@ function createPendingAudit(given = {}) {
         setImmediate(run); // what waits since this PC last ran
     }
 
+    // The entry of a file that can get its next name while it is looked for. undefined: the database has it by now
+    function readAnyName(file) {
+        for (const name of new Set([file, nameOf(file), `${nameOf(file)}.damaged`])) {
+            try { return read(name); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        }
+        return undefined;
+    }
+
+    // The entries of [from, to] that the database does not have, newest first: at most max of the actions that wanted()
+    // takes. Of each only the action, the admin and the time in whole seconds, as the table keeps it. Changes nothing
+    //   readable: false when the folder could not be read
+    //   damaged:  how many files of that time hold no whole entry
+    //   unread:   how many files of that time were not opened (held by another program, or too many)
+    //   more:     true when there were max entries and older files are left
+    function between(from, to, { max, wanted }) {
+        const found = { readable: true, entries: [], damaged: 0, unread: 0, more: false };
+        let files;
+        try { files = list(); } catch { return { ...found, readable: false }; }
+        const second = (ms) => Math.floor(ms / 1000) * 1000;
+        const inTime = [...new Map([...files.unfinished, ...files.entries, ...files.damaged].map((file) => [nameOf(file), file]))]
+            .filter(([name]) => second(timeOf(name)) >= from && second(timeOf(name)) <= to && !landed.has(ENTRY.exec(name)[2]))
+            .sort(([a], [b]) => (a < b ? 1 : -1)).map(([, file]) => file);
+        for (const [i, file] of inTime.entries()) {
+            if (found.entries.length === max) { found.more = true; break; }
+            if (i === d.opened) { found.unread += inTime.length - i; break; }
+            let entry;
+            try { entry = readAnyName(file); } catch { found.unread += 1; continue; }
+            if (entry === undefined) continue;
+            // the other server can be writing a file that has no name yet
+            if (!entry) found[file.endsWith('.tmp') && Math.abs(d.now() - timeOf(file)) < d.unfinishedMs ? 'unread' : 'damaged'] += 1;
+            else if (wanted(entry.action)) found.entries.push({ action: entry.action, username: entry.username, at: second(entry.at) });
+        }
+        return found;
+    }
+
     // What waits on this PC and what could not be kept, as numbers only. stopped: why the last run ended early
     function counts() {
         let found = null;
@@ -272,7 +308,7 @@ function createPendingAudit(given = {}) {
         };
     }
 
-    return { keep, run, counts, start, stop: () => clearInterval(timer) };
+    return { keep, run, counts, between, start, stop: () => clearInterval(timer) };
 }
 
 let server = null; // the one of this server; null in tests and scripts, where nothing is kept
@@ -289,6 +325,7 @@ function start(options) {
 module.exports = {
     LIMITS, DIR, createPendingAudit, start, stop,
     keep: (fields, more) => Boolean(server) && server.keep(fields, more),
-    counts: () => (server ? server.counts() : null)
+    counts: () => (server ? server.counts() : null),
+    between: (...given) => (server || createPendingAudit()).between(...given) // the folder is there also when nothing is sent
 };
 // <Jun Kai end>
