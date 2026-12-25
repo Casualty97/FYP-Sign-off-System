@@ -11162,6 +11162,19 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }
+/* the incident file: its short answer on top, and the evidence folded under a line that says what is inside */
+.mt-short { display: grid; gap: 5px; margin: 10px 0 4px; padding: 11px 14px 12px; border-radius: 12px; background: var(--wg-well); font-size: 14px; line-height: 1.42; }
+.mt-short > div { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 2px 12px; }
+.mt-short dt { font-weight: 650; color: var(--wg-soft); }
+.mt-short dd { margin: 0; color: var(--wg-ink); text-wrap: pretty; }
+.mt-short .ui-link { padding: 0; font-size: 14px; font-weight: 650; }
+.mt-fold { margin-top: 8px; font-size: 13px; line-height: 1.36; }
+.mt-fold > summary { cursor: pointer; width: fit-content; }
+.mt-fold > summary span { margin-left: 6px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-fold > summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: 2px; border-radius: 4px; }
+.mt-fold[open] > summary { margin-bottom: 4px; }
+@media (max-width: 560px) { .mt-short > div { grid-template-columns: minmax(0, 1fr); } }
+
 /* printing an incident file: while the print runs the page carries the class mt-print-file, and then only the file is
    printed, over the full width of the paper, in black on white, without its buttons */
 @media print {
