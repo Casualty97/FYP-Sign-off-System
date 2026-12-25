@@ -1,22 +1,18 @@
 // Owner: Role 3, Jun Kai.
 // The disk prediction on the Maintenance page: when the disk will be full, and a rough range around it (not a probability).
-// It starts from the same hourly points as the Hardware page's disk forecast (hardware/diskPoints.js), so the middle
-// value is the same number as "Disk full in" there while that page looks up to 48 hours ahead (its daily forecast
-// further ahead uses daily averages). The range comes from one average a day and how far those spread around the
-// straight line. Statistics only, no AI.
-// slopeRange, dailyMeans, diskOutlook and predictor are unit-tested in tests/unit/maintenancePredict.test.js.
+// The growth, the days left and the range are the one forecast of the whole product (hardware/diskTrend.js, from the
+// hourly points of hardware/diskPoints.js), so the Hardware page and the dashboard show the same date. Here come the
+// states the page words, and the kept answer. Statistics only, no AI.
+// slopeRange, diskOutlook and predictor are unit-tested in tests/unit/maintenancePredict.test.js.
 // <Jun Kai start>
 const forecast = require('../hardware/forecast');
+const { tOf } = require('../hardware/diskTrend'); // the sign off time uses it with slopeRange
 const { hourlyDisk } = require('../hardware/diskPoints');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // a prediction needs 6 days of readings (the same wait as the Hardware page and the dashboard) and looks 14 days ahead
 const READY_DAYS = forecast.DISK_READY_DAYS;
 const AHEAD_DAYS = 14;
-// t values for a range that holds 8 in 10 likely growth rates, by degrees of freedom (days - 2); 1.282 past 30
-const T80 = [NaN, 3.078, 1.886, 1.638, 1.533, 1.476, 1.44, 1.415, 1.397, 1.383, 1.372, 1.363, 1.356, 1.35, 1.345, 1.341,
-    1.337, 1.333, 1.33, 1.328, 1.325, 1.323, 1.321, 1.319, 1.318, 1.316, 1.315, 1.314, 1.313, 1.311, 1.31];
-const tOf = (df) => (df > 30 ? 1.282 : T80[df]);
 const CACHE_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
 // the overview never waits longer than this for the readings
@@ -25,7 +21,8 @@ const WAIT_MS = 1500;
 const round1 = (x) => Math.round(x * 10) / 10;
 const cleanOf = (points) => (Array.isArray(points) ? points : []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v));
 
-// a straight line through the points: the growth in GB a day and the standard error of that growth, or null
+// a straight line through the points: the growth a day and the standard error of that growth, or null. Only the sign off
+// time uses it; a disk keeps what was written to it, so its growth is the average step (diskTrend.js)
 function slopeRange(points) {
     const list = cleanOf(points);
     const n = list.length;
@@ -46,50 +43,28 @@ function slopeRange(points) {
     return { gbPerDay, se: Math.sqrt(sse / (n - 2) / sxx), n };
 }
 
-// one average a (UTC) day: an hourly reading leans on the hour before it, so the range is worked out on days
-function dailyMeans(points) {
-    const days = new Map();
-    for (const p of cleanOf(points)) {
-        const key = Math.floor(p.t / DAY_MS);
-        const day = days.get(key) || { t: 0, v: 0, n: 0 };
-        day.t += p.t;
-        day.v += p.v;
-        day.n += 1;
-        days.set(key, day);
-    }
-    return Array.from(days.values(), (day) => ({ t: day.t / day.n, v: day.v / day.n }));
-}
-
 // points [{ t, v: GB used }] and the disk size -> numbers and dates, the page writes the words. The dates (fullAt,
 // earliestAt, latestAt) are counted from the newest reading (measuredAt, the start of its hour), and so are the days
 // here; atNow counts the days from now each time the answer is given out.
-// state: learning (under 6 days of readings), steady (not growing), filling (the range reaches into the next 14 days),
-// far (the whole range is after them)
+// state: learning (readings on fewer than 6 days), steady (not growing), filling (the range reaches into the next 14
+// days), far (the whole range is after them).
+// spanDays: all the readings; rateDays: the days the growth was measured over (7 when the last week grew faster);
+// netGb: the change over all the readings without the events in leftOut (one jump, up to three clean ups), without the files
+// that came and went, and without what only came today (lately)
 function diskOutlook(points, totalGb) {
     const list = cleanOf(points);
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
     const span = list.length >= 2 ? (list[list.length - 1].t - list[0].t) / DAY_MS : 0;
     const base = { readyDays: READY_DAYS, aheadDays: AHEAD_DAYS, spanDays: round1(span), totalGb: total, measuredAt: list.length ? new Date(list[list.length - 1].t).toISOString() : null };
-    if (!total || round1(span) < READY_DAYS) return { ...base, state: 'learning', recorded: total ? Math.floor(span) : 0 };
     const fit = forecast.diskForecast(list, total);
-    if (!fit) return { ...base, state: 'learning', recorded: 0 };
-    const free = Math.max(0, total - fit.lastUsedGb);
+    if (!forecast.diskReady(fit)) return { ...base, state: 'learning', recorded: fit ? fit.recordedDays : 0 };
     const out = {
-        ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(free),
-        netGb: round1(fit.lastUsedGb - list[0].v), days: fit.daysUntilFull, daysLow: null, daysHigh: null, fullAt: null, earliestAt: null, latestAt: null
+        ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(Math.max(0, total - fit.lastUsedGb)),
+        netGb: round1(fit.lastUsedGb - list[0].v - fit.leftOut.reduce((s, e) => s + e.gb, 0) - (fit.lately && !fit.lately.told ? fit.lately.gb : 0)), rateDays: fit.rateDays, faster: fit.faster,
+        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, cleanUps: fit.cleanUps, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
+        fullAt: fit.fullAt, earliestAt: fit.earliestAt, latestAt: fit.latestAt
     };
-    if (fit.daysUntilFull === null) return { ...out, state: 'steady' };
-    // the range: the fastest and the slowest likely growth; a slowest growth of zero or less leaves the far end open
-    const range = slopeRange(dailyMeans(list));
-    const days = fit.daysUntilFull;
-    if (range) {
-        const fast = range.gbPerDay + tOf(range.n - 2) * range.se;
-        const slow = range.gbPerDay - tOf(range.n - 2) * range.se;
-        out.daysLow = fast > 0 ? Math.min(days, Math.floor(free / fast)) : days;
-        out.daysHigh = slow > 0 ? Math.max(days, Math.ceil(free / slow)) : null;
-    }
-    const date = (d) => forecast.dateAfter(out.measuredAt, d);
-    return { ...out, fullAt: date(days), earliestAt: date(out.daysLow), latestAt: date(out.daysHigh), state: growing(out) };
+    return { ...out, state: fit.daysUntilFull === null ? 'steady' : growing(out) };
 }
 
 const growing = ({ days, daysLow }) => ((daysLow === null ? days : daysLow) <= AHEAD_DAYS ? 'filling' : 'far');
@@ -99,6 +74,8 @@ const growing = ({ days, daysLow }) => ((daysLow === null ? days : daysLow) <= A
 function atNow(value, now, refreshFailed = false) {
     if (!value) return value;
     const out = { ...value, ...forecast.ageOf(value, now), refreshFailed };
+    // what filled the disk hours ago says nothing about this moment
+    if (value.lately && value.lately.days !== null && now - Date.parse(value.measuredAt) > value.lately.hours * 3600000) out.lately = { ...value.lately, days: null };
     if (!value.fullAt) return out;
     const left = (date) => forecast.daysUntil(date, value.measuredAt, now);
     Object.assign(out, { days: left(value.fullAt), daysLow: left(value.earliestAt), daysHigh: left(value.latestAt) });
@@ -149,5 +126,5 @@ function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {
 
 const current = predictor();
 
-module.exports = { current, predictor, slopeRange, dailyMeans, diskOutlook, atNow, daysWithExtra, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
+module.exports = { current, predictor, slopeRange, diskOutlook, atNow, daysWithExtra, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
 // <Jun Kai end>
