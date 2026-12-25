@@ -65,7 +65,7 @@ function miStamp(iso) {
 function miSet(el, html) {
     if (!el || mi.html.get(el) === html) return false;
     const active = document.activeElement;
-    const held = active && el.contains(active) && active.dataset && active.dataset.act ? '[data-act="' + active.dataset.act + '"]' + (active.dataset.inc ? '[data-inc="' + active.dataset.inc + '"]' : '') : null;
+    const held = active && el.contains(active) && active.dataset && active.dataset.act ? '[data-act="' + active.dataset.act + '"]' + ['inc', 'h'].map((k) => (active.dataset[k] ? '[data-' + k + '="' + active.dataset[k] + '"]' : '')).join('') : null;
     const top = held ? el.scrollTop : 0;
     const opened = el.querySelector('details.mt-proc[open]') !== null;
     // the saved copies a reader opened in the incident file stay open, each by its own start time
