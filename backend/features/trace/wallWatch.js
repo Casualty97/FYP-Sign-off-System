@@ -19,10 +19,14 @@ const traceStore = require('./traceStore');
 // is listed with and without the slash at the end, because the server sends /tree on to /tree/ (frontend/tree is a
 // folder) and the browser then names /tree/ as the page.
 const WALL_PAGES = new Map([['/tree', '2d'], ['/tree/', '2d'], ['/3dtree', '3d'], ['/3dtree/', '3d']]);
-// address options of copies that are not the live wall (the demos, the admin's previews, captures and dashboard tile);
+// address options of copies that are not the live wall (the demos, the admin's previews and captures);
 // the 3D tree's quality, orbit, weather and clean options are used on the real wall, so a page with those still counts.
 // The admin's previews and captures also load other addresses (/tree-preview/..., /3dTree/3dTree.html), which never count.
-const NOT_LIVE_OPTIONS = ['capture2d', 'demo', 'demofall', 'demolanding', 'demoyears', 'draft', 'embed', 'preview', 'tile', 'vieweditor', 'year'];
+const NOT_LIVE_OPTIONS = ['capture2d', 'demo', 'demofall', 'demolanding', 'demoyears', 'draft', 'embed', 'preview', 'vieweditor', 'year'];
+// A wall with a saved layout (Wall Studio, frontend/tree/composition.js) shows the tree in a frame of its own, /tree/?tile=tree,
+// and the page around it never asks for the leaves. On the kiosk server that frame is the real wall: the admin's own
+// preview of the layout loads from the admin server, which does not watch. Any other tile is no tree
+const LAYOUT_TILE = 'tree';
 // Both walls ask at least every 2 minutes while they show the live tree (2D: TREE_LIVE_FALLBACK_MS in
 // frontend/tree/tree.js; 3D: leafRefreshMs, at most 120000), so a screen that has not asked for 3 minutes was closed,
 // switched off or showing another year.
@@ -44,8 +48,9 @@ function wallKind(req) {
     } catch {
         return null;
     }
-    for (const option of page.searchParams.keys()) {
+    for (const [option, value] of page.searchParams) {
         if (NOT_LIVE_OPTIONS.includes(option.toLowerCase())) return null;
+        if (option.toLowerCase() === 'tile' && value !== LAYOUT_TILE) return null;
     }
     return WALL_PAGES.get(page.pathname.toLowerCase()) || null;
 }
