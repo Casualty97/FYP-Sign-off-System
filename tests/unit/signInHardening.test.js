@@ -156,6 +156,22 @@ test('the two tree page files are sent to their gated routes, under every spelli
     }
 });
 
+test('the tree page files stay gated when the folder of the pages is opened through a link', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-gates-')), real = path.join(dir, 'real'), link = path.join(dir, 'link');
+    fs.mkdirSync(path.join(real, 'tree'), { recursive: true });
+    for (const file of ['tree.html', 'tree.js']) fs.writeFileSync(path.join(real, 'tree', file), 'x');
+    fs.symlinkSync(real, link, 'junction'); // a short 8.3 folder name behaves the same way: the disk calls the file something else
+    try {
+        for (const root of [real, link]) {
+            assert.equal(pageGates.gatedRoute('/tree/tree.html', root), '/tree', root);
+            assert.equal(pageGates.gatedRoute('/tree/tree.js', root), null, root);
+        }
+    } finally {
+        fs.unlinkSync(link);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('the move to the gated route keeps the options after the ?', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-gates-'));
     fs.mkdirSync(path.join(root, '3dTree'), { recursive: true });
