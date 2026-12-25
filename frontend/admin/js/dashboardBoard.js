@@ -78,9 +78,9 @@ const dashboardBoard = (function () {
         restartPoll();
     }
 
-    // the numbers of the widgets on the board (and of the gallery while it is open), and the alerts for the header
+    // the numbers of the widgets on the board (and of the gallery while it is open), and the incidents and alerts for the header
     function numbers(again) {
-        const names = ['alerts'];
+        const names = ['alerts', 'incidents'];
         items.forEach((it) => names.push(...W.needsOf(it)));
         if (galleryOpen) offered().forEach((type) => names.push(...W.needsOf({ type: type, size: types[type].defaultSize })));
         if (again) live.forEach((st) => { st.sig = ''; });
@@ -95,13 +95,13 @@ const dashboardBoard = (function () {
     function stamp() {
         const now = new Date();
         updated = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' · updated ' +
-            now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            now.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
         header();
     }
     // quiet: numbers from the refresh every 30 seconds
     W.onChange((name, quiet) => {
         live.forEach((st) => { if (W.needsOf(st.it).includes(name)) redraw(st, quiet); });
-        if (name === 'alerts') header();
+        if (name === 'alerts' || name === 'incidents' || name === 'signOff') header();
         if (galleryOpen) fillSoon();
     });
 
@@ -480,6 +480,9 @@ const dashboardBoard = (function () {
         if (!st) return;
         if (e.target.closest('.wg-remove')) { remove(st); return; }
         if (editing) return;
+        // an open incident of the Needs you card
+        const incident = e.target.closest('[data-open-incident]');
+        if (incident) { openIncidentsPage(incident.dataset.openIncident); return; }
         const range = e.target.closest('[data-range]'), kind = e.target.closest('[data-kind]'), go = e.target.closest('[data-go]');
         if (range) {
             // the period of Feedback trends is part of the layout
@@ -565,18 +568,32 @@ const dashboardBoard = (function () {
     window.addEventListener('pointerdown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
 
     // ---------- edit mode and the page header ----------
-    let headSig = '';
+    let headSig = '', answerSig = '';
+    // what needs somebody now, in one line under the title, whatever widgets are on the board
+    function drawAnswer() {
+        const a = W.answer(), box = document.getElementById('wg-answer'), sig = JSON.stringify(a);
+        if (sig === answerSig) return;
+        answerSig = sig;
+        box.hidden = false;
+        box.dataset.s = a.tone;
+        box.querySelector('.wg-answer-ic').innerHTML = icon(a.tone === 'ok' ? 'check' : a.tone === 'calm' ? 'clock' : 'alert', 20);
+        box.querySelector('strong').textContent = a.text;
+        box.querySelector('.wg-answer-sub').textContent = a.sub;
+        const go = box.querySelector('button');
+        go.hidden = a.id === undefined;
+        go.dataset.incident = a.id === undefined ? '' : a.id;
+        go.textContent = a.id === '' ? 'Open Maintenance' : 'Show the next step';
+    }
+    document.querySelector('#wg-answer button').addEventListener('click', (e) => openIncidentsPage(e.currentTarget.dataset.incident));
     function header() {
         if (!ready) return;
-        // the count of Needs you moves to the header while that widget is not on the board
-        const needs = items.some((i) => i.type === 'needs') ? 0 : W.needsCount() || 0;
-        const sig = (editing ? 'edit' : 'view') + needs;
+        drawAnswer();
+        const sig = editing ? 'edit' : 'view';
         if (sig !== headSig) {
             headSig = sig;
             head.innerHTML = editing
                 ? '<button type="button" class="ui-btn ui-btn-secondary" id="wg-reset">Reset</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-add">' + icon('plus') + 'Add widgets</button><button type="button" class="ui-btn ui-btn-primary" id="wg-done">Done</button>'
-                : (needs ? '<span class="wg-needs-pill" id="wg-needs">' + icon('bell', 14) + needs + (needs === 1 ? ' needs you' : ' need you') + '</span>' : '') +
-                    '<button type="button" class="ui-btn ui-btn-secondary wg-refresh" id="dashboard-refresh-btn">' + icon('refresh') + 'Refresh</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-edit">' + icon('grid') + 'Edit widgets</button>';
+                : '<button type="button" class="ui-btn ui-btn-secondary wg-refresh" id="dashboard-refresh-btn">' + icon('refresh') + 'Refresh</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-edit">' + icon('grid') + 'Edit widgets</button>';
         }
         sub.textContent = editing ? 'Drag a widget to move it, pull its corner to resize it, or right click it for more.' : updated || 'Loading...';
     }
@@ -694,7 +711,7 @@ const dashboardBoard = (function () {
     // numbers (a year of feedback, 30 days of hardware, the archive, the audit log and two settings) load every 5
     // minutes. A refresh that fails keeps the numbers on screen, and a 401 (signed out) stops it.
     const EVERY = 30000, SLOW_EVERY = 300000;
-    const SLOW = ['trends:year', 'hwSeries', 'archive', 'audit', 'healthLayout', 'hwLines'];
+    const SLOW = ['trends:year', 'hwSeries', 'overview', 'archive', 'audit', 'healthLayout', 'hwLines'];
     let poll = 0, ticking = false, lastLoad = 0;
     // the next tick comes a full 30 seconds after a load the admin started
     function restartPoll() {
@@ -709,7 +726,7 @@ const dashboardBoard = (function () {
     function tick() {
         if (W.signedOut()) { clearInterval(poll); return; }
         if (ticking || signOutSoon() || !ready || editing || galleryOpen || press || drag || rs || document.visibilityState !== 'visible' || !page.classList.contains('active')) return;
-        const names = ['alerts'];
+        const names = ['alerts', 'incidents'];
         items.forEach((it) => names.push(...W.needsOf(it)));
         const due = names.filter((name) => !SLOW.includes(name) || W.age(name) > SLOW_EVERY - EVERY / 2);
         ticking = true;

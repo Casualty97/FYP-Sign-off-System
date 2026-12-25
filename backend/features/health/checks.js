@@ -11,6 +11,7 @@ const paths = require('../../core/paths');
 const serverControl = require('../serverControl/control');
 const scheduler = require('../serverControl/scheduler');
 const emailService = require('../email/service');
+const { FAULTS } = require('../email/mailFault'); // <Jun Kai/>
 // <Jun Kai start>
 const tabletNames = require('./tabletNames');
 const keyCheck = require('../../core/keyCheck');
@@ -103,7 +104,7 @@ async function checkDatabase({ keySample = true } = {}) {
 }
 
 async function checkOllama() {
-    const base = { key: 'ollama', label: 'Ollama (local LLM)' };
+    const base = { key: 'ollama', label: 'Local AI (Ollama)' };
     // <Jun Kai start> nothing in the app uses Ollama (AI Settings page: the advisor and the Feedback Reports modes are off), so it is not even asked
     if (!aiopsSettings.localAiOn()) {
         return { ...base, status: 'off', summary: 'Switched off on the AI Settings page', detail: { url: OLLAMA_URL, hint: 'The incident advisor and the Feedback Reports AI modes are switched off on the AI Settings page.' }, latencyMs: null };
@@ -169,9 +170,10 @@ async function checkEmail(force = false) {
         const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'));
         result = value.available && value.verified
             ? { ...base, status: 'ok', summary: `${value.service || 'SMTP'} login works, ${ms} ms`, detail: { provider: value.service, sender: value.sender }, latencyMs: ms }
-            : { ...base, status: 'down', summary: 'Cannot log in to the mail server', detail: { sender: value.sender, error: value.error || 'verification failed', hint: 'Check the Mail Account page' }, latencyMs: ms };
+            : { ...base, status: 'down', summary: FAULTS[value.fault] || FAULTS.other, detail: { sender: value.sender, error: value.error || 'verification failed', hint: 'Check the Mail Account page' }, latencyMs: ms };
     } catch (error) {
-        result = { ...base, status: 'down', summary: 'Cannot reach the mail server', detail: { error: error.message }, latencyMs: null };
+        // no answer in 15 s. A check without a sender counts as a mail account that is not set up, but here one was tried
+        result = { ...base, status: 'down', summary: FAULTS.unreachable, detail: { sender: 'the saved account', error: error.message }, latencyMs: null };
     }
     emailCache = { at: Date.now(), result };
     return result;

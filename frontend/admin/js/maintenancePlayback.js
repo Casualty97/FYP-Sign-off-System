@@ -89,7 +89,7 @@ const maintenancePlayback = (() => {
             if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }));
         });
         // the same rules as the live faults (runner.js faults()): path incidents, one for each step
-        const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault')
+        const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall')
             .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
         const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quietAt(inc, t));
         // the snapshot of the health round then: the tablets, the wall screens and whether the kiosk was meant to be open

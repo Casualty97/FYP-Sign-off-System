@@ -72,6 +72,17 @@ function renderEmailFields() {
 }
 // <Jun Kai end>
 
+// <Jun Kai start>
+// The saved settings did not come: the fields hold nothing of them, so they cannot be saved, and the status and the preview
+// say for themselves what they know
+function emailConfigUnread(why) {
+  setEmailStatus('error', `The saved settings could not be read: ${String(why).replace(/[.]$/, '')}. Press Reset to try again.`);
+  document.getElementById('email-save').disabled = true;
+  loadEmailHealth();
+  loadEmailPreview();
+}
+// <Jun Kai end>
+
 async function loadEmailConfig() {
   try {
     setEmailStatus('info', 'Loading email settings...');
@@ -82,7 +93,7 @@ async function loadEmailConfig() {
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      setEmailStatus('error', data.error || 'Failed to load email config.');
+      emailConfigUnread(data.error || 'no answer'); // <Jun Kai/>
       return;
     }
 
@@ -115,11 +126,12 @@ async function loadEmailConfig() {
     }
 
     setEmailStatus('success', 'Settings loaded');
+    document.getElementById('email-save').disabled = false; // <Jun Kai/>
     loadEmailHealth();
     loadEmailPreview();
   } catch (err) {
     console.error(err);
-    setEmailStatus('error', 'Failed to load email config.');
+    emailConfigUnread('no answer from the server'); // <Jun Kai/>
   }
 }
 
@@ -193,7 +205,7 @@ async function loadEmailHealth(refresh) {
       const checked = s.login.cached ? 'Login checked in the last 5 minutes' : `Login checked just now (${Number(s.login.latencyMs || 0).toLocaleString('en-SG')} ms)`;
       setEmailHealth('ok', 'Connected: the kiosk can send email', `Sending as ${s.sender} through ${s.providerName}. ${checked}.`, counts, time);
     } else {
-      setEmailHealth('down', 'The kiosk cannot send email', `${s.login.summary || 'The mail server refused the login.'} Check the account below, save, then Check again.`, counts, time);
+      setEmailHealth('down', 'The kiosk cannot send email', `${s.login.summary || 'The mail check failed'}. ${/log in/i.test(s.login.summary || '') ? 'Check the account below, save, then Check again.' : 'The login itself may be fine, so leave it as it is. If this goes on, the Maintenance & Diagnostics page says what to do.'}`, counts, time);
     }
   } catch (err) {
     console.error(err);

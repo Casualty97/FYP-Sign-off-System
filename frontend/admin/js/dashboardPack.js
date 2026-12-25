@@ -11,7 +11,8 @@ const dashboardPack = (function () {
 
     // how many columns a board this wide has, and the side of one cell
     function metrics(width) {
-        const cols = width >= 900 ? 6 : width >= 560 ? 4 : 2;
+        // 8 on a very wide screen, where 6 square cells of 360 px would be mostly empty
+        const cols = width >= 1900 ? 8 : width >= 900 ? 6 : width >= 560 ? 4 : 2;
         return { W: width, cols: cols, cell: (width - GAP * (cols - 1)) / cols };
     }
 

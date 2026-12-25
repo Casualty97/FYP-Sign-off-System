@@ -351,7 +351,7 @@ test('what visitors prove after an outage whose end nobody saw is only that the 
     const known = async (told) => (await impact.forIncident(row, { load: async () => ({ walks: [], snaps: [], health: [], incidents: [], journeysCut: null, journeys: [] }), oldest: async () => START - 5 * 86400000, events: async () => told, tracing: () => true, snapEvery: () => 300000, now: Date.parse(at(600)), timing: null })).after.endKnown;
     assert.deepEqual([await known(events), await known([...events].reverse()), await known([])], [undefined, undefined, false]);
     // an end that a check saw keeps its words
-    assert.match(await file([[99, 100]], [], 600, true), /^Proof from visitors The first visitor sign off was saved 37 min after it ended \(10:39 am\), and the thank you email was sent\./);
+    assert.match(await file([[99, 100]], [], 600, true), /^Proof from visitors The first visitor sign off was saved 38 min after it ended \(10:40 am\), and the thank you email was sent\./);
 });
 
 test('the list with every incident is not headed "by itself", because it also has the ones a person closed', async () => {

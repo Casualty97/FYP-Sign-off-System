@@ -26,6 +26,9 @@ test('the sizes are the ones the server checks a layout against', () => {
 
 test('a board has 6 columns, 4 on a narrow screen and 2 on a phone, with a 16 px gap', () => {
     assert.deepEqual(board.metrics(1118), { W: 1118, cols: 6, cell: (1118 - 5 * 16) / 6 });
+    assert.equal(board.metrics(2238).cols, 8);
+    assert.equal(board.metrics(1900).cols, 8);
+    assert.equal(board.metrics(1899).cols, 6);
     assert.equal(board.metrics(900).cols, 6);
     assert.equal(board.metrics(899).cols, 4);
     assert.equal(board.metrics(560).cols, 4);

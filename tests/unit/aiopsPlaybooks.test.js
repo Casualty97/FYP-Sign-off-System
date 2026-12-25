@@ -94,6 +94,24 @@ const ALL_CASES = [
     incident('drift', 'rising', 'memory', CLIMB), incident('drift', 'rising', 'disk', CLIMB), incident('drift', 'rising', 'disk', { shape: 'step', riseFrom: '08:10', riseTo: '08:30 on 16 Dec' }),
     ...['start', 'db', 'questions', 'save', 'other'].flatMap((step) => ['down', 'warn'].map((state) => incident('path', 'fault', step, { state })))
 ];
+test('the steps send nobody to the wrong server, the wrong log file or a cause that was not measured', () => {
+    // the tablets use the main server, never the kiosk server
+    assert.doesNotMatch(texts(playbooks.helpFor(incident('tablets', 'all-offline'), null).steps), /Kiosk server|Operating Hours/);
+    // a burst counts the errors of both servers together
+    assert.match(texts(playbooks.helpFor(incident('logs', 'burst', null, { value: 40 }), null).steps), /app-events-server\.jsonl\*\*, and then \*\*app-events-kiosk\.jsonl/);
+    for (const one of [incident('disk', 'full'), incident('disk', 'filling'), incident('drift', 'rising', 'disk', CLIMB)]) {
+        for (const action of playbooks.allowedFor(one)) {
+            const all = texts(playbooks.helpFor(one, { action }).steps);
+            assert.doesNotMatch(all, /most space/);
+            if (/Archive/.test(all)) assert.match(all, /only when its folder is on another drive[^]*ask the team first/);
+        }
+    }
+    // a start can fail although the server answers: then only its data does not load
+    const after = playbooks.helpFor(incident('services', 'down', 'kiosk'), null, { fixKey: 'start-kiosk' }).fallback.steps;
+    assert.doesNotMatch(texts(after), /why the kiosk server stopped|until the kiosk answers/);
+    assert.ok(after.filter((s) => !s.team).every((s) => !/jsonl|Notepad/.test(s.text)) && after.some((s) => s.team && /jsonl/.test(s.text)));
+});
+
 const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localAi) => playbooks.allowedFor(one).flatMap((action) => {
     const help = playbooks.helpFor(one, { action }, { localAi });
     return help.steps.concat(help.fallback ? help.fallback.steps : []).map((s) => s.text);
@@ -166,6 +184,17 @@ test('the busiest programmes: grouped, named plainly, the kiosk\'s own marked ke
     assert.deepEqual(windows.map((p) => p.name), ['Zoom'], "Windows' own processes, the antivirus and this reading's own PowerShell are never listed");
     assert.equal(processes.friendly('msedge.exe'), 'Microsoft Edge');
     assert.equal(processes.friendly('SomeTool#2'), 'SomeTool');
+});
+
+test('what staff say to visitors fits the three errors a tablet can show', () => {
+    const routes = require('fs').readFileSync(require.resolve('../../backend/features/feedback/routes.js'), 'utf8');
+    for (const said of ['could not be submitted. Please try again.', 'is saved, so please do not send it again.', 'could not check whether your feedback was saved.']) assert.ok(routes.includes(said), said);
+    for (const step of ['db', 'save']) {
+        const steps = playbooks.helpFor(incident('path', 'down', step)).steps;
+        assert.match(steps.find((s) => s.tell).text, /do what it says\. Only when it says \*\*Please try again\*\*/, step);
+        assert.match(steps.find((s) => !s.means && !s.tell).text, /\*\*could not check\*\* the save, search the name of the visitor in \*\*Feedback\*\*/, step);
+    }
+    assert.match(playbooks.helpFor(incident('path', 'down', 'questions')).steps.find((s) => s.tell).text, /shows an error, do what it says/);
 });
 
 test('top() reads through the given reader and never throws on an empty answer', async () => {
