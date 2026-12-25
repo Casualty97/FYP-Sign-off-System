@@ -142,8 +142,8 @@ test('until the list of incidents is read, the count in the status speaks for it
     for (const count of [0, null, undefined]) assert.deepEqual(chip(overview({ openFaults: count })), ['ok', 'Visitors can sign off'], String(count));
     // something that says more keeps its own words
     assert.deepEqual(chip(overview({ openFaults: 2, ages: [4560, 4580] })), ['off', 'No tablet is reporting']);
-    page.set({ status: overview({ openFaults: 2, state: 'warn' }, { mail: { state: 'warn', summary: 'Login failed' } }) });
-    assert.equal(page.run('maintenanceVerdict.verdict(status, {}).text'), 'Visitors can sign off, but no email can be sent: the mail login fails.');
+    page.set({ status: overview({ openFaults: 2, state: 'warn' }, { mail: { state: 'warn', summary: 'Not ready: Cannot log in to the mail server' } }) });
+    assert.equal(page.run('maintenanceVerdict.verdict(status, {}).text'), 'Visitors can sign off, but emails may not be sent: the mail login fails.');
     assert.deepEqual(chip(overview({ openFaults: 2 }), { failed: true }), ['off', 'Cannot reach the server']);
 });
 

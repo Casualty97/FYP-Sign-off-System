@@ -13,8 +13,19 @@ const maintenanceVerdict = (() => {
         db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.' },
         questions: { n: 3, label: 'Questions', chip: 'Questions', down: 'Not loading', look: 'No questions', fault: 'The feedback questions do not load.', warn: 'The feedback form has no questions to show.' },
         save: { n: 4, label: 'Saving a sign off', chip: 'Sign off', down: 'Not saving', look: 'Needs a look', fault: 'A test sign off could not be saved.', warn: 'The save check needs a look.' },
-        mail: { n: 5, label: 'Mail', chip: 'Mail', look: 'Login fails', fault: 'The mail login fails.', warn: 'The mail login fails, so emails to visitors cannot be sent.' }
+        mail: { n: 5, label: 'Mail', chip: 'Mail', look: 'Not ready', fault: 'The mail check failed.', warn: 'The mail check failed.' }
     };
+    // what failed about the mail, by the words of the check (health/checks.js): only a refused sign in is about the login
+    const MAIL_FAULTS = [
+        [/log in/i, 'Login fails', 'the mail login fails'],
+        [/reach/i, 'Not reached', 'the mail server cannot be reached'],
+        [/later/i, 'Try later', 'the mail server asks to try again later'],
+        [/certificate/i, 'Not trusted', 'the certificate of the mail server was not accepted']
+    ];
+    function mailFault(step) {
+        const [, look, text] = MAIL_FAULTS.find(([word]) => word.test(String(step.summary || ''))) || [null, STEP.mail.look, 'the mail check failed'];
+        return { look, text };
+    }
     // The sentence at the top answers one question first: can visitors sign off now? MAY_NOT when a step that a sign off needs
     // failed in the check. Never "cannot": the check is one try, made by the server itself, not by a visitor.
     // NOT_KNOWN when no check shows it
@@ -66,8 +77,8 @@ const maintenanceVerdict = (() => {
         if (o.state === 'down') return MAY_NOT + later + ': ' + (info ? lower(step.state === 'down' ? info.fault : info.warn) : 'the last check found a fault.');
         if (!info) return NOT_KNOWN + ': the last check found something to look at.';
         if (step.key === 'questions') return MAY_NOT + later + ': ' + lower(info.warn);
-        if (works(o, step)) return works(o, step) + (step.key === 'mail' ? ', but no email can be sent: the mail login fails.' : ', but the database check cannot run: a table is missing.');
-        return NOT_KNOWN + ': ' + (['mail', 'db'].includes(step.key) ? 'some checks gave no answer, and ' : '') + lower(info.warn);
+        if (works(o, step)) return works(o, step) + (step.key === 'mail' ? ', but emails may not be sent: ' + mailFault(step).text + '.' : ', but the database check cannot run: a table is missing.');
+        return NOT_KNOWN + ': ' + (['mail', 'db'].includes(step.key) ? 'some checks gave no answer, and ' : '') + (step.key === 'mail' ? mailFault(step).text + '.' : lower(info.warn));
     }
     // "can" needs a tablet that reports and an open kiosk (readiness.js, level ready). The checks alone only show that they passed
     const able = (r) => (r.open === true && r.tablets && r.tablets.online ? CAN : PASSED);
@@ -356,7 +367,7 @@ const maintenanceVerdict = (() => {
             out.database = { s: 'warn', line: out.database.line, title: STEP[dbBad.key].label + ' failed: ' + (dbBad.summary || 'no answer') + '. The database answered its own check, so this does not show the whole database is down.' };
         }
         const mail = stepOf(o, 'mail');
-        out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
+        out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: mailFault(mail).look, title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
         // the boxes no check watches: their state is only ever expected from the parts they need (the walk of the one
         // table), never seen. Only the tree wall can say more (wallBox), as long as nothing it needs is down. k: 'expected' or 'unknown' tells the page to draw them apart from a box a check saw.
         // What counts as seen: the database step of a run that is not too old (state 'unknown' past 3 intervals), and
@@ -405,7 +416,7 @@ const maintenanceVerdict = (() => {
             if (unread) say('idle', unread[0], unread[1]);
             else if (!st) say('idle', 'Not checked');
             else if (st.state === 'down') say('fail', info.down || 'Failed', st.summary);
-            else if (st.state === 'warn') say('warn', info.look || 'Needs a look', st.summary);
+            else if (st.state === 'warn') say('warn', key === 'mail' ? mailFault(st).look : info.look || 'Needs a look', st.summary);
             else if (st.state === 'skipped') say('idle', 'Not tried', st.summary);
             else if (st.state !== 'ok') say('idle', /not set up/i.test(st.summary) ? 'Not set up' : 'Not checked', st.summary);
             else if (key === 'start' && closedNow(o)) say('closed', 'Closed now', closedText(o));

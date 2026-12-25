@@ -104,11 +104,11 @@ test('the sentence at the top first answers whether visitors can sign off, and c
         // the certificate check fails before the page loads, so it shows nothing about the page
         [said(bad('start', 'warn')), `${UNKNOWN}: the certificate of the start screen failed the check.`],
         [said(bad('save', 'warn')), `${UNKNOWN}: the save check needs a look.`],
-        [said(bad('mail', 'warn')), `${CAN}, but no email can be sent: the mail login fails.`],
+        [said(bad('mail', 'warn')), `${CAN}, but emails may not be sent: the mail check failed.`],
         [said(bad('db', 'warn')), `${CAN}, but the database check cannot run: a table is missing.`],
         // no tablet reports: the checks passed, and that is all that is known
-        [said(bad('mail', 'warn'), { ages: [7200] }), `${PASSED}, but no email can be sent: the mail login fails.`],
-        [said(bad('mail', 'warn', ['save', 'unknown'])), `${UNKNOWN}: some checks gave no answer, and the mail login fails, so emails to visitors cannot be sent.`],
+        [said(bad('mail', 'warn'), { ages: [7200] }), `${PASSED}, but emails may not be sent: the mail check failed.`],
+        [said(bad('mail', 'warn', ['save', 'unknown'])), `${UNKNOWN}: some checks gave no answer, and the mail check failed.`],
         [said(bad('db', 'warn', ['questions', 'skipped'])), `${UNKNOWN}: some checks gave no answer, and the database check cannot run: a table is missing.`]
     ];
     for (const [got, want] of TABLE) assert.equal(got, want);
@@ -119,7 +119,7 @@ test('the sentence at the top first answers whether visitors can sign off, and c
     // codes of another run say nothing about this one
     const other = overview(bad('mail', 'warn'));
     other.readiness.runAt = 'x';
-    assert.equal(mv.verdict(other, { now: NOW }).text, `${PASSED}, but no email can be sent: the mail login fails.`);
+    assert.equal(mv.verdict(other, { now: NOW }).text, `${PASSED}, but emails may not be sent: the mail check failed.`);
     assert.equal(said({ state: 'down', steps: [] }), `${MAY}: the last check found a fault.`);
     assert.equal(said({ state: 'warn', steps: [] }), `${UNKNOWN}: the last check found something to look at.`);
 });
@@ -135,6 +135,28 @@ test('a fault marked as a false alarm stays red but opens no incident and is not
     // the Admin server box counts open faults only, so it reads as with no fault at all
     assert.equal(mv.nodes(marked, null).admin.line, mv.nodes(overview({ state: 'down', steps: steps() }), null).admin.line);
     assert.equal(mv.nodes(overview({ state: 'down', steps: steps(), faults: [quiet, fault('questions')] }), null).admin.line, '1 fault open');
+});
+
+test('a mail fault is named by what the check saw, and only a refused sign in is called a login', () => {
+    const { mail } = require('../../backend/features/maintenance/probes');
+    for (const [summary, look, text] of [
+        ['Cannot log in to the mail server', 'Login fails', 'the mail login fails'],
+        ['Cannot reach the mail server', 'Not reached', 'the mail server cannot be reached'],
+        ['The mail server asks to try again later', 'Try later', 'the mail server asks to try again later'],
+        ["The mail server's certificate was not accepted", 'Not trusted', 'the certificate of the mail server was not accepted'],
+        ['The mail check failed', 'Not ready', 'the mail check failed'],
+        ['', 'Not ready', 'the mail check failed']
+    ]) {
+        // the step as the real check makes it from the answer of System Health
+        const step = mail({ emailCheck: { status: 'down', summary, at: new Date(NOW).toISOString() }, maxAgeMs: 60000, now: NOW });
+        assert.equal(step.state, 'warn', summary);
+        const seen = overview({ state: 'warn', steps: withStep('mail', step) });
+        assert.equal(mv.verdict(seen, { now: NOW }).text, 'Visitors can sign off, but emails may not be sent: ' + text + '.');
+        assert.equal(mv.cards(seen, { now: NOW }).find((c) => c.key === 'mail').text, look);
+        assert.equal(mv.nodes(seen, []).email.line, look);
+        const half = overview({ state: 'warn', steps: withStep('mail', step).map((s) => (s.key === 'save' ? { ...s, state: 'unknown' } : s)) });
+        assert.equal(mv.verdict(half, { now: NOW }).text, 'It is not known if visitors can sign off: some checks gave no answer, and ' + text + '.');
+    }
 });
 
 test('warnings that never open an incident say so', () => {
@@ -303,7 +325,7 @@ test('the five steps at the top: one card each, in the order a visitor meets the
     assert.deepEqual(all(down).map((c) => c.s), ['ok', 'idle', 'idle', 'fail', 'ok']);
     assert.deepEqual([card(down, 'db'), card(down, 'save')], [['fail', 'No answer', 'connect ECONNREFUSED'], ['idle', 'Not tried', 'Not checked: needs the database']]);
     // a step that needs a look, and mail that nobody set up yet
-    assert.deepEqual(card(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: Invalid login' }) }), 'mail'), ['warn', 'Login fails', 'Not ready: Invalid login']);
+    assert.deepEqual(card(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: Cannot log in to the mail server' }) }), 'mail'), ['warn', 'Login fails', 'Not ready: Cannot log in to the mail server']);
     assert.deepEqual(card(overview({ steps: withStep('mail', { state: 'unknown', ms: null, summary: 'Mail is not set up' }) }), 'mail'), ['idle', 'Not set up', 'Mail is not set up']);
     // the number of questions comes from the check. Without one the card only says that they load
     for (const [detail, said] of [[{ count: 1 }, '1 question loads'], [{ count: 0 }, 'Load'], [{}, 'Load'], [null, 'Load'], [{ count: 'x' }, 'Load']]) {
@@ -485,8 +507,8 @@ test('only a passed path says that visitors can still sign off, and a path fault
     assert.match(unchecked.sub, /^It is not known if visitors can sign off\. No incident/);
     const dbDown = mv.verdict(withServer(overview({ state: 'down', steps: withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }) }), false, true), { now: NOW });
     assert.deepEqual([dbDown.s, dbDown.text], ['fault', 'Visitors may not be able to sign off: the database does not answer.']);
-    const mail = mv.verdict(withServer(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: login failed' }) }), false, true), { now: NOW });
-    assert.equal(mail.text, 'Visitors can sign off, but no email can be sent: the mail login fails.');
+    const mail = mv.verdict(withServer(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: Cannot log in to the mail server' }) }), false, true), { now: NOW });
+    assert.equal(mail.text, 'Visitors can sign off, but emails may not be sent: the mail login fails.');
     assert.equal(mv.verdict(withServer(overview(), false, true), { now: NOW, failed: true }).s, 'off');
     // a check going on never covers it; a closed kiosk keeps its line for the page
     assert.equal(mv.verdict(withServer(overview(), false, true), { now: NOW, checking: true }).s, 'warn');
