@@ -133,6 +133,40 @@ function miLook(inc) {
     return inc.look === 'old' && answers === true ? 'gone' : inc.look;
 }
 
+// Why nobody has looked for the fault of this open incident lately, and what helps: [why, what to do]. It only repeats what
+// the status of the server says (GET /api/admin/aiops/status). null when that names no reason: the page then gives the time
+// alone and no guess
+const MI_NO_READING = {
+    services: ['There is no new System Health check to compare.', 'Open System Health to see when it last ran.'],
+    path: ['There is no new check of the sign off to compare.', 'Press Check now.'],
+    tablets: ['No tablet has a name now, and only named tablets are watched.', 'Give the tablet a name on System Health.'],
+    logs: ['There is no log of the servers to read yet.', '']
+};
+function miWhyOld(inc) {
+    const s = incidentsStatus, now = Date.now();
+    if (!s || !Array.isArray(s.detectors) || miListStale()) return null;
+    const own = s.detectors.find((x) => x && x.key === inc.detector), next = miMs(s.nextTickAt), last = miMs(s.lastTickAt);
+    const at = (ms) => miClock(new Date(ms).toISOString()), due = next === null ? '' : 'The next check is ' + miAt(s.nextTickAt) + '.';
+    if (s.enabled === false) return ['Anomaly detection is switched off, so nothing looks for faults.', 'A System Admin can switch it on with the gear at the top of the Maintenance & Diagnostics page.'];
+    if (own && own.enabled === false) return ['The detector "' + own.label + '" is switched off.', 'A System Admin can switch it on with the gear at the top of the Maintenance & Diagnostics page.'];
+    // the next check is long due: twice the interval, and at least 3 minutes, so a check that takes a while is not called stopped
+    if (next !== null && now - next > Math.max(180, 2 * (Number(s.intervalSeconds) || 60)) * 1000) {
+        return [(last === null ? 'No check for faults has run since the admin server started.' : 'No check for faults has started since ' + at(last) + '.') + ' One was due ' + miAt(s.nextTickAt) + '.', 'A System Admin can restart the application under Operating Hours, in manual mode.'];
+    }
+    if (last === null) return next === null ? null : ['The admin server has just started and has not looked for faults yet.', due];
+    if (s.lastError) {
+        return /^Tables missing/.test(s.lastError) ? ['The checks for faults cannot run, because the database misses tables of this version.', 'A System Admin runs npm run db:migrate on the server PC.']
+            : ['The last check for faults, ' + miAt(s.lastTickAt) + ', failed.', 'Look at Database on System Health.' + (next > now ? ' ' + due : '')];
+    }
+    if (s.quietNow === true && (inc.detector === 'tablets' || miIsKiosk(inc))) return ['The kiosk is closed by Operating Hours, and ' + (inc.detector === 'tablets' ? 'tablets are' : 'the kiosk server is') + ' not watched while it is closed.', 'Nothing to do now. The checks go on when the kiosk opens.'];
+    if (!own) return null;
+    if (own.state === 'no-data') return MI_NO_READING[own.key] || (MI_PC.includes(own.key) || own.key === 'disk' ? ['There is no new reading of the server PC to compare.', 'Open Hardware to see whether it is measured.'] : null);
+    if (own.key === 'services' && own.state === 'learning') return ['Only one System Health check has run since the admin server started, and two are needed.', 'Nothing to do now. The next one follows by itself.'];
+    if (own.state === 'muted' && (own.key === 'spike' || own.key === 'timeOfDay')) return ['The server PC started or woke up a short while ago, and its readings settle first.', 'Nothing to do now. The checks go on by themselves.'];
+    if (own.key === 'tablets' && /^Watching again/.test(own.note || '')) return ['The checks went on a short while ago, and a tablet counts as offline only after some quiet minutes.', 'Nothing to do now. The next checks tell.'];
+    return null;
+}
+
 // The time of a System Health check that found the kiosk server down again after the checks of a fix had passed, or 0. The
 // incident's own "last seen" does not show that: it is the time of a look, which can still rest on a check from before the fix
 function miDownAgain(check) {
@@ -448,7 +482,11 @@ function miEffectRows(inc, short) {
     const rows = [['bad', done || over ? pair[1] : pair[0]]];
     if (over === 'gone') rows.push(['ok', 'The newest check did not find it any more.' + (inc.look === 'gone' ? ' The incident closes when it stays that way.' : '')]);
     if (over === 'fixed') rows.push(['ok', 'The checks after the fix found it working.']);
-    if (over === 'old') rows.push(['off', 'It has not been checked again since ' + miEsc(miClock(inc.last_seen_at)) + ', so whether it is still there is not known.']);
+    if (over === 'old') {
+        const why = miWhyOld(inc);
+        rows.push(['off', 'It was last found ' + miAt(inc.last_seen_at) + ' and has not been checked lately, so whether it is still there is not known.' + (why ? ' ' + why[0] : '')]);
+        if (why && why[1]) rows.push(['info', why[1]]);
+    }
     if (done || over || short) return rows;
     const run = mt.overview && !mt.failed ? mt.overview.lastRun : null;
     const steps = run && Array.isArray(run.steps) ? run.steps : [];
@@ -495,7 +533,7 @@ function miFlag(inc) {
 // ---- the pieces of the fault panel ----
 
 // what it means for the visitors, in one row under the title
-const MI_EFFECT_ICON = { bad: 'cross', off: 'minus', ok: 'check' };
+const MI_EFFECT_ICON = { bad: 'cross', off: 'minus', ok: 'check', info: 'info' };
 const miEffectHtml = (rows) => '<ul class="mt-eff" aria-label="What it means">' +
     rows.map(([kind, text]) => '<li class="is-' + kind + '">' + uiIcon(MI_EFFECT_ICON[kind], 13) + '<span>' + miEsc(text) + '</span></li>').join('') + '</ul>';
 
@@ -1122,7 +1160,7 @@ function mtBandExtra(v) {
         const other = v.back || (v.alone && base === 'warn') ? 'Another ' : '';
         if (real.length) pill = other + (other ? (over ? 'incident open' : 'fault open') : over ? 'Incident open' : 'Fault open');
         else if (open.length) pill = 'Test incident';
-        if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' : 'The last fault has not been checked again since ' + miEsc(miClock(real[0].last_seen_at)) + '. ') + sub;
+        if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' : 'The last fault was found ' + miEsc(miAt(real[0].last_seen_at)) + (miWhyOld(real[0]) ? '. ' + miEsc(miWhyOld(real[0])[0]) : ' and has not been checked lately.') + ' ') + sub;
     }
     // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
     const policy = base === 'meant' && !busy ? miPolicyBand(v) : null;
@@ -1284,7 +1322,7 @@ function miFeedRows() {
         const tail = done ? end[1] + '.'
             : look === 'fixed' ? 'The checks after the fix passed.'
             : look === 'gone' ? 'The newest check did not find it any more.'
-                : look ? 'Not checked again since ' + miClock(inc.last_seen_at) + '.'
+                : look ? 'Last found ' + miAt(inc.last_seen_at) + ', not checked lately.'
             : inc.fix && inc.fix.state === 'offer' ? miTheFix(inc.fix.label) + miWaits(miFix(inc)) + '.'
                 : inc.fix && inc.fix.state === 'running' ? miTheFix(inc.fix.label) + ' is running.' : '';
         // the title of a restart already says how it ended, so its row says how long the server was gone instead
