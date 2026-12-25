@@ -439,9 +439,9 @@ test('better, the same and worse come from the rules, with both figures, the ala
     has(first({ rounds: 'woke-up' }), 'The server PC has just woken up or the server has just started.');
     has(first({ rounds: 'stopped' }), 'The regular checks have not run lately, so this incident may not be up to date.');
     has(first({ line: null }), 'The database answered when this help last checked it, at 06:31: 1,240 ms, usually 11 ms.');
-    has(first({ line: null, usual: null, ms: null, failed: null }), 'The database gave no usable answer when this help last checked it, at 06:31. Next step: The last check gave no usable answer. Check the database again first.', 'The alarm line cannot be worked out for this incident. The usual answer time is not recorded.');
+    has(first({ line: null, usual: null, ms: null, failed: null }), 'The database gave no usable answer when this help last checked it, at 06:31. Next step: The last check of this help gave no usable answer. Check the database again first.', 'The alarm line cannot be worked out for this incident. The usual answer time is not recorded.');
     // the database answers, and what the app asked it waits
-    has(first({ ms: null, failed: null, waited: true }), 'The database answered when this help last checked it, at 06:31, but the questions of the app had to wait, for example for a lock. Next step: The last check gave no usable answer. Check the database again first.');
+    has(first({ ms: null, failed: null, waited: true }), 'The database answered when this help last checked it, at 06:31, but the questions of the app had to wait, for example for a lock. Next step: The last check of this help gave no usable answer. Check the database again first.');
     // "under the alarm line" comes from a code of the rules
     has(first({ ms: 14 }), 'One answer under the alarm line does not show that it will last. The incident closes by itself after 10 minutes without the alarm.');
     // without regular checks no incident closes by itself
@@ -523,7 +523,7 @@ test('what the later checks say about the archive stands beside its lead, and ab
     // nothing is said without a code, and what looked settled is left out once the alarm was seen again long after
     hasNot(then({}), 'the archive alone', 'fits', 'speaks against', 'database connection in the readings', 'The alarm was still seen');
     const again = then({ archive: { code: 'fits', at: at(46) }, waits: { code: 'none-since', from: at(31), to: at(46) } }, { last_seen_at: iso(at(70)) });
-    has(again, 'The alarm was still seen at 07:10, long after the newest check, so that check does not show how it went on.');
+    has(again, 'The alarm was still seen at 07:10, long after this help last checked the database, so that check does not show how it went on.');
     hasNot(again, 'fits the lead', 'No request has waited');
 });
 
@@ -543,7 +543,7 @@ test('the steps for a person come one at a time, and the restart of MySQL comes 
     hasNot(far, 'Ctrl');
     // work that IT planned gets its time first
     const wait = guideOf([...disk, answered(34, 'disk', 'nothing')]);
-    has(say(wait), 'Next step: IT has planned work on the database. Let it end, then check the database again. Do not restart the server or MySQL before that.');
+    has(say(wait), 'Next step: Staff said that work on the database was planned around 06:14. If it still runs, let it end. Then check the database again. Do not restart the server or MySQL before that.');
     assert.deepEqual(acts(html(wait)), ['guide-recheck']);
     const last = guideOf([...disk, answered(34, 'disk', 'nothing'), rechecked(reading(46, 1240))]);
     assert.deepEqual([last.next.next, last.next.askFirst], ['restart', ['exports', 'backup', 'archive']]);
@@ -581,7 +581,7 @@ test('the restart that was offered can be answered an hour later, before a new c
     // quick again: only whether it was done is asked, without the reason for doing it
     const quick = guideOf([...offered, rechecked(reading(46, 12))]);
     assert.equal(quick.next.next, 'asked-restart');
-    has(say(quick), 'Did you restart MySQL by hand?');
+    has(say(quick), 'Next step: Was MySQL restarted by hand during this incident? If nobody did, press Not done.');
     hasNot(say(quick), 'Why this step', 'left out', 'If you restarted');
     assert.deepEqual(acts(html(quick)), [...RESTART, 'guide-recheck']);
     // a check that holds the restart back has its button at the next step, and no second one below
@@ -612,7 +612,7 @@ test('no button is offered while a press is out, no step can be saved, the datab
     const failed = (outer, view) => html(guideOf([opened(), started(null, { archive: archive(null) })], {}, outer), view);
     const wait = { readingAt: at(62), waitMs: 120000 };
     assert.deepEqual(acts(failed(wait)), ['guide-checks']);
-    has(words(failed(wait)), 'The last check of the database gave no usable answer. The next one can start at 07:02.');
+    has(words(failed(wait)), 'The last check of this help gave no usable answer. The next one can start at 07:02.');
     // how long the wait still is comes from the server, and the page counts it down from when it got it
     assert.deepEqual(acts(failed(wait, { shownFor: 119999 })), ['guide-checks']);
     assert.deepEqual(acts(failed(wait, { shownFor: 120000 })), ['guide-recheck', 'guide-checks'], 'at that time the button is back');
@@ -651,7 +651,7 @@ test('a press that was refused says so under the buttons, and one that was not s
     assert.equal(note({ code: 'busy', since: at(40), saving: true }), 'The step sent at 06:40 has not been confirmed as saved yet, because the database has not answered. Nothing more can be saved for this incident until it has.');
     // only the answer "true" says that a step waits to be confirmed
     assert.equal(note({ code: 'busy', since: at(40), saving: 'yes' }), said.busy);
-    assert.equal(note({ code: 'wait', retryAt: at(62) }), 'The last check of the database gave no usable answer. The next one can start at 07:02.');
+    assert.equal(note({ code: 'wait', retryAt: at(62) }), 'The last check of this help gave no usable answer. The next one can start at 07:02.');
     assert.equal(note({ code: 'no-guide', reason: 'new-code' }), 'This incident has no step by step help.');
     assert.deepEqual([note({ code: 'new-code' }), note(null)], [guide.UNKNOWN, undefined]);
     // the results of a press that was not saved for sure stay on the page with what happened to the save
