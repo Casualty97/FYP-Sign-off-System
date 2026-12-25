@@ -186,6 +186,17 @@ test('the busiest programmes: grouped, named plainly, the kiosk\'s own marked ke
     assert.equal(processes.friendly('SomeTool#2'), 'SomeTool');
 });
 
+test('what staff say to visitors fits the three errors a tablet can show', () => {
+    const routes = require('fs').readFileSync(require.resolve('../../backend/features/feedback/routes.js'), 'utf8');
+    for (const said of ['could not be submitted. Please try again.', 'is saved, so please do not send it again.', 'could not check whether your feedback was saved.']) assert.ok(routes.includes(said), said);
+    for (const step of ['db', 'save']) {
+        const steps = playbooks.helpFor(incident('path', 'down', step)).steps;
+        assert.match(steps.find((s) => s.tell).text, /do what it says\. Only when it says \*\*Please try again\*\*/, step);
+        assert.match(steps.find((s) => !s.means && !s.tell).text, /\*\*could not check\*\* the save, search the name of the visitor in \*\*Feedback\*\*/, step);
+    }
+    assert.match(playbooks.helpFor(incident('path', 'down', 'questions')).steps.find((s) => s.tell).text, /shows an error, do what it says/);
+});
+
 test('top() reads through the given reader and never throws on an empty answer', async () => {
     const list = await processes.top('memory', { reader: async () => [{ name: 'Code', cpu: 0, memoryBytes: 2048 * 1024 * 1024 }] });
     assert.deepEqual(list, [{ name: 'Visual Studio Code', cpu: 0, memoryMb: 2048 }]);

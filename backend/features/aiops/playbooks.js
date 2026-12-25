@@ -111,10 +111,12 @@ const CALL_IT = 'call IT support now and read them the title of this incident an
 const DB_CARD = 'open **System Health** in the sidebar, press **Check now** and look at the card **MySQL database**. If it shows a problem, do only what the card says';
 // A tablet keeps the answers when a save fails, until nobody has touched it for 10 minutes or the main server was
 // restarted. A save that hangs shows no error: the button stays on "Submitting" (frontend/feedback)
-const TELL_SAVE = 'If the last button shows an error, wait a minute and press it again. If that fails too, or it stays on **Submitting** for a minute, please try again before you leave the centre.';
+// The error on the tablet is one of three (feedback/routes.js): try again, saved already, or could not be checked
+const TELL_SAVE = 'If the last button shows an error, do what it says. Only when it says **Please try again**, wait a minute and press it again. If that fails too, or it stays on **Submitting** for a minute, please try again before you leave the centre.';
+const COULD_NOT = 'If a tablet says that it **could not check** the save, search the name of the visitor in **Feedback**: if it is listed, it is saved.';
 const TELL_LATER = 'The kiosk has a problem and somebody is looking at it. Please try again before you leave the centre.';
 // a query for the questions that fails gives an empty list too, and then the save can fail as well (feedback/routes.js)
-const TELL_SKIP = 'Press **Skip Feedback** on the page without questions: the pledge comes next. If the last button then shows an error, please try again before you leave the centre.';
+const TELL_SKIP = 'Press **Skip Feedback** on the page without questions: the pledge comes next. If the last button then shows an error, do what it says, or try again before you leave the centre.';
 const NEW_RESULT = 'The visitor path steps on this page show the new result. The text after **Flagged** is the failure that was saved with this incident, so it can be older.';
 const OPEN_LOG = 'Open the **logs** folder in the project folder and open **app-events-server.jsonl** with Notepad.';
 // probes.js writes nothing there. The route of the questions and the real save (feedback/routes.js) do when a query fails
@@ -139,7 +141,7 @@ const PATH_STEPS = {
     }),
     db: () => ({
         means: RULES.db.means, tell: TELL_SAVE,
-        steps: [`${AGAIN} ${STUCK}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
+        steps: [`${AGAIN} ${STUCK} ${COULD_NOT}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: [DISK_CARD, PATH_LOG, NEW_RESULT, CLOSES]
     }),
     'db:warn': () => ({
@@ -166,7 +168,7 @@ const PATH_STEPS = {
     }),
     save: () => ({
         means: RULES.save.means, tell: TELL_SAVE,
-        steps: [`${AGAIN} ${STUCK}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
+        steps: [`${AGAIN} ${STUCK} ${COULD_NOT}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: ['**Feedback** in the sidebar shows when the last sign off of a visitor was saved: look at the newest **Date**.', 'A tablet that says that the email was already used today can mean that the first try was saved after all: look for it in **Feedback**.', DISK_CARD, SAVE_LOG, NEW_RESULT, CLOSES]
     }),
     other: () => ({
