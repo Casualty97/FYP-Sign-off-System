@@ -39,7 +39,8 @@ function middle(values) {
 
 // [{ t, v }] hourly, oldest first -> one value for each 24 hours before the newest reading: { back: how many days
 // before the newest one, t, v }. Days without a reading are missing. The middle one, so a file that is there for an
-// hour changes nothing, and a jump shows as one step instead of two halves
+// hour changes nothing. Always a real reading, the lower of the two in the middle: half way between them would be a
+// level the disk never had, and split a jump at noon into two
 function dailyValues(points) {
     const last = points.length ? points[points.length - 1].t : 0;
     const days = new Map();
@@ -48,7 +49,8 @@ function dailyValues(points) {
         if (!days.has(back)) days.set(back, []);
         days.get(back).push(p);
     }
-    return Array.from(days, ([back, list]) => ({ back, t: middle(list.map((p) => p.t)), v: middle(list.map((p) => p.v)) }));
+    const lower = (values) => values.sort((a, b) => a - b)[(values.length - 1) >> 1];
+    return Array.from(days, ([back, list]) => ({ back, t: lower(list.map((p) => p.t)), v: lower(list.map((p) => p.v)) }));
 }
 
 // from each day to the next one that has readings: { gb, days, from, to }
@@ -61,7 +63,8 @@ function spreadOf(steps, growth) {
 }
 
 // The steps far out of line. leftOut: the ones that are events and no growth. cleanUps: how many clean ups there were
-// (two big drops on neighbouring days are one)
+// (two big drops on neighbouring days are one). Two big jumps on neighbouring days are one as well, a copy that took
+// hours, but only once a usual day came after them: until then it can be growth that has just sped up
 function events(steps, totalGb) {
     const perDay = steps.map((s) => s.gb / s.days);
     const usual = middle(perDay);
@@ -70,7 +73,10 @@ function events(steps, totalGb) {
     const jumps = steps.filter((s) => s.gb > 0 && over(s) > limit);
     const drops = steps.filter((s) => s.gb < 0 && over(s) < -limit); // a slow day on a fast disk is no clean up
     const cleanUps = drops.filter((s) => !drops.includes(steps[steps.indexOf(s) - 1])).length;
-    const leftOut = [...(jumps.length < JUMPS_ARE_GROWTH ? jumps : []), ...(cleanUps < CLEAN_UPS_ARE_USUAL ? drops : [])];
+    const at = jumps.map((s) => steps.indexOf(s));
+    const isPair = (i) => at.includes(i) && at.includes(i + 1) && !at.includes(i - 1) && !at.includes(i + 2) && i + 2 < steps.length;
+    const jumpCount = jumps.length - at.filter(isPair).length;
+    const leftOut = [...(jumpCount < JUMPS_ARE_GROWTH ? jumps : []), ...(cleanUps < CLEAN_UPS_ARE_USUAL ? drops : [])];
     // nothing is left out when hardly a step would remain
     return { leftOut: steps.length - leftOut.length < WEEK_MIN_STEPS ? [] : leftOut, cleanUps };
 }
@@ -88,8 +94,8 @@ function told(leftOut, points, growth) {
             if (!best || change > best.change) best = { change, t: near[i].t };
         }
         const before = out[out.length - 1], gb = s.gb - growth * s.days;
-        if (before && sign < 0 && before.to === s.from) Object.assign(before, { gb: before.gb + gb, to: s.to }); // one clean up over two days
-        else out.push({ gb, t: best ? best.t : s.to.t, to: s.to });
+        if (before && before.sign === sign && before.to === s.from) Object.assign(before, { gb: before.gb + gb, to: s.to }); // one event over two days
+        else out.push({ gb, sign, t: best ? best.t : s.to.t, to: s.to });
     }
     return out.map((e) => ({ gb: round(e.gb, 1), at: new Date(e.t).toISOString() }));
 }
