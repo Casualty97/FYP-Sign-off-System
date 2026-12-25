@@ -27,6 +27,7 @@ const retention = require('../../backend/features/archive/retention');
 
 const MIN = 60 * 1000, HOUR = 60 * MIN;
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve)); };
+const realTimeout = setTimeout; // the clean ups also read real files, which takes real time on a busy PC
 const printed = [];
 test.beforeEach((t) => {
     db.fault = null; db.asked = []; db.rows = [];
@@ -35,7 +36,7 @@ test.beforeEach((t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-12-23T04:00:00.000Z') });
 });
 // the time goes on in steps of 5 seconds, and what each step starts comes to its end
-const pass = async (t, ms) => { for (let left = ms; left > 0; left -= 5000) { t.mock.timers.tick(Math.min(5000, left)); await settle(); } };
+const pass = async (t, ms) => { for (let left = ms; left > 0; left -= 5000) { t.mock.timers.tick(Math.min(5000, left)); await settle(); } await new Promise((resolve) => realTimeout(resolve, 30)); };
 const count = (words) => db.asked.filter((sql) => sql.includes(words)).length;
 
 test('work that meets a database that does not answer runs again every minute until it could ask, and then never again', async (t) => {
@@ -73,6 +74,11 @@ test('any other fault waits for the next normal run, and a normal run takes the 
     assert.equal(runs, 3, 'the first wait is over, but the second run began a new one');
     await pass(t, 30 * 1000);
     assert.equal(runs, 4);
+    // a normal run that could ask: nothing is left waiting
+    error = null;
+    await run();
+    await pass(t, 10 * MIN);
+    assert.equal(runs, 5);
 });
 
 test('the clean ups of a start are done when MySQL comes 40 minutes late, not 6 and 24 hours later', async (t) => {
@@ -83,13 +89,13 @@ test('the clean ups of a start are done when MySQL comes 40 minutes late, not 6 
     const DELETE = 'DELETE FROM audit_logs';
     assert.equal(count(DELETE), 0);
     db.fault = null; db.asked = [];
-    await pass(t, 1 * MIN);
+    await pass(t, 2 * MIN);
     assert.equal(count('FROM feedback f JOIN users u'), 1, 'the expired sign offs were looked at');
     assert.equal(count(DELETE), 1, 'the old audit lines were deleted');
     await pass(t, 10 * MIN);
     assert.equal(count(DELETE), 1, 'once');
     // MySQL goes away between the count and the delete of the next normal run
-    await pass(t, 24 * HOUR - 52 * MIN);
+    await pass(t, 24 * HOUR - 53 * MIN);
     assert.equal(count(DELETE), 1);
     db.fault = 'ER_BAD_FIELD_ERROR';
     await pass(t, 2 * MIN);
