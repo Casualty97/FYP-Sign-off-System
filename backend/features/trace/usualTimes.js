@@ -2,14 +2,14 @@
 // <Jun Kai start>
 // The usual time of each step of a feedback submission, so the journey sheet on Maintenance and Diagnostics can say
 // whether one step of one submission was slower than usual, instead of only which step took longest. Each step is
-// compared with the same step of the submissions before it: the 30 days that submission_traces keeps, newest
-// MAX_ROWS rows and at most 10 of one day. For each step it gives how many of these times there are, the median
+// compared with the same step of the submissions before it: the 30 days that submission_traces keeps, at most the
+// newest 10 of one day. For each step it gives how many of these times there are, the median
 // (half took less) and the 90th percentile (9 in 10 took less). Below MIN_TIMES past times nothing is worked out, because a few submissions do not
 // show what is usual. The page decides "slower than usual" from these numbers (maintenanceTwinPlan.usual).
 const DAYS = 30;           // the same 30 days submissionTrace keeps (traceStore.js KEEP_DAYS)
-const MAX_ROWS = 2000;     // the newest rows only, so one request never reads a very busy month in full
 const MIN_TIMES = 20;      // fewer past times than this: the usual time is not known yet
 const DAY_SHARE = 10;      // the newest so many of a day count, or one load test day would say what is usual
+const DAY_ROWS = 100;      // read for each day: a step that 1 in 10 of them has still finds its 10 times
 const CACHE_MS = 60000;    // the answer for "now" is reused this long
 
 // Each step, which past submissions it is compared with, and how much longer than the median a time must be before it
@@ -31,14 +31,16 @@ const STEPS = {
 // the save went through, whatever went wrong after it: the one rule of saveState.js
 const saved = (r) => saveState(r) === 'saved';
 
-// The submissions that arrived in the 30 days before the time asked for, newest first. A wall time is counted from
-// the save's commit, as on the journey sheet (twinFeed.js LIST_SQL).
-const PAST_SQL = `SELECT received_at, feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, email_state, email_ms,
-    TIMESTAMPDIFF(MICROSECOND, committed_at, wall2d_at) DIV 1000 AS wall2d_ms,
-    TIMESTAMPDIFF(MICROSECOND, committed_at, wall3d_at) DIV 1000 AS wall3d_ms
-    FROM submission_traces
-    WHERE received_at IS NOT NULL AND received_at < ? AND received_at >= ? - INTERVAL ${DAYS} DAY
-    ORDER BY received_at DESC, id DESC LIMIT ${MAX_ROWS}`;
+// The submissions that arrived in the 30 days before the time asked for, newest first, and of each day in Singapore the
+// newest DAY_ROWS: a limit over all days together let a load test of thousands push every other day out of the read. A
+// wall time is counted from the save's commit, as on the journey sheet (twinFeed.js LIST_SQL).
+const PAST_SQL = `SELECT received_at, feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, email_state, email_ms, wall2d_ms, wall3d_ms FROM (
+    SELECT id, received_at, feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, email_state, email_ms,
+        TIMESTAMPDIFF(MICROSECOND, committed_at, wall2d_at) DIV 1000 AS wall2d_ms,
+        TIMESTAMPDIFF(MICROSECOND, committed_at, wall3d_at) DIV 1000 AS wall3d_ms,
+        ROW_NUMBER() OVER (PARTITION BY DATE(CONVERT_TZ(received_at, '+00:00', '+08:00')) ORDER BY received_at DESC, id DESC) AS k
+    FROM submission_traces WHERE received_at < ? AND received_at >= ? - INTERVAL ${DAYS} DAY) t
+    WHERE k <= ${DAY_ROWS} ORDER BY received_at DESC, id DESC`;
 
 const { pageQuery } = require('./twinFeed');
 const { saveState } = require('./saveState');
@@ -102,5 +104,5 @@ async function usualTimes(asked, { run = pageQuery, now = Date.now } = {}) {
     return answer;
 }
 
-module.exports = { usualTimes, summarise, saved, percentile, wholeMs, beforeTime, STEPS, DAYS, MIN_TIMES, MAX_ROWS };
+module.exports = { usualTimes, summarise, saved, percentile, wholeMs, beforeTime, STEPS, DAYS, MIN_TIMES };
 // <Jun Kai end>
