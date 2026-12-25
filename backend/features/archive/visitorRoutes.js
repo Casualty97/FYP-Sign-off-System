@@ -20,6 +20,19 @@ const settingsReview = require('./settingsReview'); // <Jun Kai/> warnings for r
 
 const router = express.Router();
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
+// The same, but it sees the rows of a save that is still open too. The setting is for the one statement after it
+async function queryOpenToo(sql, params) {
+    const connection = await db.pool.promise().getConnection();
+    try {
+        await connection.query('SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED');
+        const [rows] = await connection.query(sql, params);
+        connection.release();
+        return rows;
+    } catch (error) {
+        connection.destroy(); // the setting may still wait for its statement, and the next one is not ours
+        throw error;
+    }
+}
 const httpError = runner.httpError;
 
 const UNLOCK_MS = 10 * 60 * 1000;
@@ -471,7 +484,7 @@ router.delete('/unused-photos', auth.requireAuth, auth.requireAdmin, async (req,
         if (runner.isBusy()) throw httpError(409, 'Wait until the archive has finished.');
         // this line is there for a server that stops in the middle and never gets to the one with the result
         const begin = (count) => logAudit('VISITOR_ARCHIVE_DELETE_PHOTOS_STARTED', req.session.user.username, 'visitor_archive', `${count} ${count === 1 ? 'photo' : 'photos'}`, req);
-        const result = await unusedPhotos.remove(query, shown, begin);
+        const result = await unusedPhotos.remove(query, shown, begin, queryOpenToo);
         logAudit('VISITOR_ARCHIVE_DELETE_PHOTOS', req.session.user.username, 'visitor_archive', `${result.deleted} deleted, ${result.total - result.deleted} not deleted`, req);
         res.json({ success: true, ...result });
     } catch (error) { fail(res, error, 'photo delete'); }

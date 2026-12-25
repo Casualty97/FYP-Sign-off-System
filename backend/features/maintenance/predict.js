@@ -60,21 +60,23 @@ function dailyMeans(points) {
     return Array.from(days.values(), (day) => ({ t: day.t / day.n, v: day.v / day.n }));
 }
 
-// points [{ t, v: GB used }] and the disk size -> numbers only, the page writes the words and the dates.
+// points [{ t, v: GB used }] and the disk size -> numbers and dates, the page writes the words. The dates (fullAt,
+// earliestAt, latestAt) are counted from the newest reading (measuredAt, the start of its hour), and so are the days
+// here; atNow counts the days from now each time the answer is given out.
 // state: learning (under 6 days of readings), steady (not growing), filling (the range reaches into the next 14 days),
 // far (the whole range is after them)
 function diskOutlook(points, totalGb) {
     const list = cleanOf(points);
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
     const span = list.length >= 2 ? (list[list.length - 1].t - list[0].t) / DAY_MS : 0;
-    const base = { readyDays: READY_DAYS, aheadDays: AHEAD_DAYS, spanDays: round1(span), totalGb: total };
+    const base = { readyDays: READY_DAYS, aheadDays: AHEAD_DAYS, spanDays: round1(span), totalGb: total, measuredAt: list.length ? new Date(list[list.length - 1].t).toISOString() : null };
     if (!total || round1(span) < READY_DAYS) return { ...base, state: 'learning', recorded: total ? Math.floor(span) : 0 };
     const fit = forecast.diskForecast(list, total);
     if (!fit) return { ...base, state: 'learning', recorded: 0 };
     const free = Math.max(0, total - fit.lastUsedGb);
     const out = {
         ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(free),
-        netGb: round1(fit.lastUsedGb - list[0].v), days: fit.daysUntilFull, daysLow: null, daysHigh: null
+        netGb: round1(fit.lastUsedGb - list[0].v), days: fit.daysUntilFull, daysLow: null, daysHigh: null, fullAt: null, earliestAt: null, latestAt: null
     };
     if (fit.daysUntilFull === null) return { ...out, state: 'steady' };
     // the range: the fastest and the slowest likely growth; a slowest growth of zero or less leaves the far end open
@@ -86,12 +88,26 @@ function diskOutlook(points, totalGb) {
         out.daysLow = fast > 0 ? Math.min(days, Math.floor(free / fast)) : days;
         out.daysHigh = slow > 0 ? Math.max(days, Math.ceil(free / slow)) : null;
     }
-    const soonest = out.daysLow === null ? days : out.daysLow;
-    return { ...out, state: soonest <= AHEAD_DAYS ? 'filling' : 'far' };
+    const date = (d) => forecast.dateAfter(out.measuredAt, d);
+    return { ...out, fullAt: date(days), earliestAt: date(out.daysLow), latestAt: date(out.daysHigh), state: growing(out) };
 }
 
-// days until full when extraGb more space were free (less when it is negative), worked out the same way as
-// forecast.diskForecast so extraGb 0 gives back disk.days; null when the disk is not growing or still learning
+const growing = ({ days, daysLow }) => ((daysLow === null ? days : daysLow) <= AHEAD_DAYS ? 'filling' : 'far');
+
+// The kept answer as it is given out at the time now: its dates stay, the days are counted from now to them.
+// stale and usable: forecast.ageOf; refreshFailed: the last try to read the disk again brought nothing
+function atNow(value, now, refreshFailed = false) {
+    if (!value) return value;
+    const out = { ...value, ...forecast.ageOf(value, now), refreshFailed };
+    if (!value.fullAt) return out;
+    const left = (date) => forecast.daysUntil(date, value.measuredAt, now);
+    Object.assign(out, { days: left(value.fullAt), daysLow: left(value.earliestAt), daysHigh: left(value.latestAt) });
+    return { ...out, state: growing(out) };
+}
+
+// days until full, counted from the newest reading, when extraGb more space were free (less when it is negative),
+// worked out the same way as forecast.diskForecast, so extraGb 0 gives the days to disk.fullAt; null when the disk is
+// not growing or still learning
 function daysWithExtra(disk, extraGb) {
     if (!disk || !['filling', 'far'].includes(disk.state)) return null;
     const rate = Number(disk.gbPerDay);
@@ -102,30 +118,29 @@ function daysWithExtra(disk, extraGb) {
 }
 
 // the newest prediction: the readings are read again every 10 minutes, and a slow or failed read gives the last answer
+// with the dates it had
 function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {}) {
-    let cache = { at: -Infinity, value: null };
+    let cache = { at: -Infinity, value: null, failed: false };
     let running = null;
     function refresh() {
         if (!running) {
             running = load()
                 .then(({ points, totalGb }) => {
-                    cache = { at: clock(), value: diskOutlook(points, totalGb) };
-                    return cache.value;
+                    cache = { at: clock(), value: { ...diskOutlook(points, totalGb), madeAt: new Date(clock()).toISOString() }, failed: false };
                 })
-                .catch(() => {
-                    cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value };
-                    return cache.value;
-                })
+                .catch(() => { cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value, failed: true }; })
                 .finally(() => { running = null; });
         }
         return running;
     }
     return async function current() {
-        if (clock() - cache.at < CACHE_MS) return cache.value;
+        const kept = clock() - cache.at;
+        if (kept >= 0 && kept < CACHE_MS) return atNow(cache.value, clock(), cache.failed); // below 0: the clock was set back
         let timer;
-        const late = new Promise((resolve) => { timer = setTimeout(() => resolve(cache.value), waitMs); });
+        const late = new Promise((resolve) => { timer = setTimeout(() => resolve('late'), waitMs); });
         try {
-            return await Promise.race([refresh(), late]);
+            const slow = (await Promise.race([refresh(), late])) === 'late';
+            return atNow(cache.value, clock(), slow || cache.failed);
         } finally {
             clearTimeout(timer);
         }
@@ -134,5 +149,5 @@ function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {
 
 const current = predictor();
 
-module.exports = { current, predictor, slopeRange, dailyMeans, diskOutlook, daysWithExtra, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
+module.exports = { current, predictor, slopeRange, dailyMeans, diskOutlook, atNow, daysWithExtra, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
 // <Jun Kai end>

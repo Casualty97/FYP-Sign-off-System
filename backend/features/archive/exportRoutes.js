@@ -46,7 +46,6 @@
 // 11. UTILITY FUNCTIONS
 //     function convertToCSV()         - Convert array of objects to CSV format (DONE BY PRETI)
 //     function getTimestamp()         - Get current timestamp for filenames (DONE BY PRETI)
-//     function logAudit()             - Log admin actions to audit_logs table (DONE BY PRETI)
 //
 // 12. MODULE EXPORTS
 //     module.exports = router         - Export router (DONE BY PRETI)
@@ -58,6 +57,7 @@ const router = express.Router();
 const auth = require('../../core/auth');
 const { csvCell } = require('../../core/csv'); // <Jun Kai/> one CSV cell: 0 is kept, dates in Singapore time, no formulas
 const db = require('../../core/db');
+const { logAudit } = require('../../core/audit'); // <Jun Kai/> the row waits on this PC while the database is down
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
@@ -994,21 +994,6 @@ function convertToCSV(data) {
 // Get timestamp for filenames
 function getTimestamp() {
     return new Date().toISOString().replace(/[:.]/g, '-').split('T')[0];
-}
-
-// Log audit action
-function logAudit(action, adminUsername, targetType, targetId, req) {
-    const ip = req ? req.ip || req.headers['x-forwarded-for'] || req.connection.remoteAddress : 'unknown';
-    const userAgent = req ? req.headers['user-agent'] : 'unknown';
-    
-    const query = `
-        INSERT INTO audit_logs (action, admin_username, target_type, target_id, ip_address, user_agent)
-        VALUES (?, ?, ?, ?, ?, ?)
-    `;
-    
-    db.run(query, [action, adminUsername, targetType, targetId, ip, userAgent], (err) => {
-        if (err) console.error('Audit log failed:', err);
-    });
 }
 
 // ==================== 12. MODULE EXPORTS ====================

@@ -178,5 +178,5 @@ function reset() {
 }
 const sizes = () => ({ tries: tries.size, running: running.size, lines: lines.size });
 
-module.exports = { signIn, message, reset, sizes, forgetName, LATE_TEXT, MAX_NAME_LENGTH, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
+module.exports = { signIn, isWrongPassword, message, reset, sizes, forgetName, LATE_TEXT, MAX_NAME_LENGTH, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
 // <Jun Kai end>

@@ -16,7 +16,7 @@ const fixes = require('./fixes');
 const verifyFix = require('./verifyFix');
 const outageTracker = require('./outage');
 const { createFaultMail } = require('./faultMail');
-const { errorText } = require('../../core/dbErrors');
+const { errorText, isHeld } = require('../../core/dbErrors');
 const processes = require('./processes');
 
 const FIRST_TICK_DELAY_MS = 90 * 1000;
@@ -65,7 +65,9 @@ function createRunner(overrides = {}) {
         lastTickAt: null, nextTickAt: null, lastResult: null, lastError: null,
         states: {}, notes: {}, sampleHours: 0, namedTablets: 0, lastPrune: 0, logged: new Set(),
         // awakeSince: when the server started or the PC last woke up; quietEndedAt: when quiet hours last ended
-        awakeSince: d.now().getTime(), lastTickMs: null, quietWas: false, quietEndedAt: 0,
+        // aliveMs: when a check last ended (began, when the PC slept inside it), or the interval was last changed,
+        // whichever came last
+        awakeSince: d.now().getTime(), aliveMs: null, quietWas: false, quietEndedAt: 0,
         // databaseBackAt: when the database answered again after the last outage outage.js counted
         databaseBackAt: 0
     };
@@ -77,6 +79,13 @@ function createRunner(overrides = {}) {
     const tracker = () => outage || (outage = d.outage());
     // a longer pause between two checks means the PC was asleep or the server was off
     const gapMs = () => Math.max(RESUME_GAP_MS, 3 * state.intervalSeconds * 1000);
+    // A check runs as a round of the read guard (core/readGuard.js): every statement sent while it runs is given up
+    // when the database does not answer it in time, so a check always ends and the next one starts on time. What a
+    // check leaves running after it ended is not limited, so the fault emails get a round of their own (mailLater).
+    // late(): the error a check fails with while a statement of an earlier round still has no answer, or null. A stand
+    // in database of a script has neither, and runs as before.
+    const inRound = (fn) => { const db = d.db(); return typeof db.round === 'function' ? db.round(fn) : fn(); };
+    const late = () => { const db = d.db(); return typeof db.late === 'function' ? db.late() : null; };
 
     // a missing table (before npm run db:migrate) is marked the way the SQL store marks its own
     const tag = (error) => {
@@ -98,19 +107,21 @@ function createRunner(overrides = {}) {
     // fault emails to every admin (faultMail.js); the link in them starts with the address server.js hands to start()
     let linkBase = () => '';
     const faultMail = d.faultMail ? d.faultMail(store, current) : createFaultMail({ store, settings: current, now: d.now, linkBase: () => linkBase() });
-    const mailLater = (job) => Promise.resolve().then(job).catch((error) => logOnce(`fault emails: ${error.message}`));
+    const mailLater = (job) => Promise.resolve().then(() => inRound(job)).catch((error) => logOnce(`fault emails: ${error.message}`));
 
     // true while a policy keeps the kiosk closed, from the answer the kiosk page itself shows (openState.js): no enabled
     // policy, or the automation off or in dry run on this PC, means open. Close kiosk in manual mode is an admin's
-    // closed screen, not a policy. Throws when the mode file cannot be read.
+    // closed screen, not a policy. Throws while the mode or the policies are not known (serverControl/control.js).
     function closedByPolicy(now) {
         const mode = d.control().readModeConfig();
+        const { schedules, unknown } = d.control().readSchedulesConfig();
+        if (mode.mode === 'unknown' || (mode.mode === 'auto' && unknown)) throw new Error('the operating hours are not known');
         const state = d.openState().work({
             now,
             env: d.env(),
             readMode: () => mode.mode,
             readClosed: () => mode.kioskClosed,
-            readPolicies: () => d.control().readSchedulesConfig().schedules
+            readPolicies: () => schedules
         });
         return !state.open && !state.byAdmin;
     }
@@ -180,7 +191,7 @@ function createRunner(overrides = {}) {
     const means = (column, bucketSeconds, secondsBack) => all(
         `SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / ?) * ? * 1000 AS t, AVG(${column}) AS v
          FROM hardware_samples
-         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND
+         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND AND sampled_at <= UTC_TIMESTAMP()
          GROUP BY t ORDER BY t`,
         [bucketSeconds, bucketSeconds, secondsBack]
     );
@@ -195,7 +206,7 @@ function createRunner(overrides = {}) {
             means('memory_percent', 600, DAY / 1000),
             means('disk_percent', 3600, (7 * DAY) / 1000),
             means('disk_used_gb', 3600, (30 * DAY) / 1000),
-            all('SELECT disk_percent AS percent, disk_total_gb AS totalGb FROM hardware_samples ORDER BY sampled_at DESC LIMIT 1', []),
+            all('SELECT disk_percent AS percent, disk_total_gb AS totalGb, UNIX_TIMESTAMP(sampled_at) * 1000 AS readAt FROM hardware_samples WHERE sampled_at <= UTC_TIMESTAMP() ORDER BY sampled_at DESC LIMIT 1', []),
             loadDevices()
         ]);
         reader.readNew();
@@ -211,6 +222,7 @@ function createRunner(overrides = {}) {
             rows, hourRows, memoryBuckets, diskBuckets, diskPoints,
             totalGb: latest[0] ? latest[0].totalGb : null,
             percent: latest[0] ? latest[0].percent : null,
+            readAt: latest[0] ? latest[0].readAt : null,
             runs: afterOutage(d.recorder().runs()),
             healthEverySeconds: conf && conf.healthEverySeconds,
             devices,
@@ -262,8 +274,8 @@ function createRunner(overrides = {}) {
     // detection is never stuck behind it. With the detection or its Services down or slow detector off, nothing is
     // written. A Run now during the timer's check waits for the same write.
     let writing = null;
-    function writeOutages(nowMs) {
-        if (!writing) writing = saveOutages(nowMs).then(() => saveRestarts(nowMs)).then(() => savePutBacks()).finally(() => { writing = null; });
+    function writeOutages(nowMs, aliveMs) {
+        if (!writing) writing = saveOutages(nowMs, aliveMs).then(() => saveRestarts(nowMs)).then(() => savePutBacks()).finally(() => { writing = null; });
         return writing;
     }
     // a query every check needs anyway. An error MySQL sent (it has an sqlState), for example about a table that is missing
@@ -271,12 +283,12 @@ function createRunner(overrides = {}) {
     async function databaseAnswers() {
         try { await store.listOpen(); } catch (error) { if (!error.sqlState || outageTracker.unreachable(error)) throw error; }
     }
-    async function saveOutages(nowMs) {
+    async function saveOutages(nowMs, aliveMs) {
         const tracked = tracker();
         if (!tracked.pending()) return;
         if (!tracked.ready({ nowMs, gapMs: gapMs() }).length) return;
         await databaseAnswers();
-        const records = tracked.ready({ nowMs: d.now().getTime(), gapMs: gapMs() }); // the answer can take many minutes
+        const records = tracked.ready({ nowMs: d.now().getTime(), gapMs: gapMs(), aliveMs }); // the answer can take a while
         const conf = current() || {};
         const services = conf.detectors && conf.detectors.services;
         const on = conf.enabled !== false && !(services && services.enabled === false);
@@ -285,7 +297,7 @@ function createRunner(overrides = {}) {
                 try {
                     await engine.recordOutage({ ...record, pathFailures: pathFailures(record) });
                 } catch (error) {
-                    if (outageTracker.unreachable(error)) throw error;
+                    if (outageTracker.notThrough(error)) throw error;
                     logOnce(`database outage not saved: ${error.message}`);
                 }
             }
@@ -309,7 +321,7 @@ function createRunner(overrides = {}) {
                 try {
                     await engine.recordRestart(record);
                 } catch (error) {
-                    if (outageTracker.unreachable(error)) throw error;
+                    if (outageTracker.notThrough(error)) throw error;
                     logOnce(`restart by startAll.js not saved: ${error.message}`);
                 }
             }
@@ -329,7 +341,7 @@ function createRunner(overrides = {}) {
                 try {
                     await engine.recordPutBack(record);
                 } catch (error) {
-                    if (outageTracker.unreachable(error)) throw error;
+                    if (outageTracker.notThrough(error)) throw error;
                     logOnce(`update put back not saved: ${error.message}`);
                 }
             }
@@ -402,15 +414,24 @@ function createRunner(overrides = {}) {
     }
 
     // one check; the error stays in lastError for the status (and is thrown to run-now)
-    async function runTick() {
+    const runTick = () => inRound(check);
+    async function check() {
         const now = d.now();
         const nowMs = now.getTime();
-        // timers stand still while the PC hibernates, so a long pause since the last check means it just woke up
-        if (state.lastTickMs !== null && nowMs - state.lastTickMs > gapMs()) state.awakeSince = nowMs;
-        state.lastTickMs = nowMs;
+        // Timers stand still while the PC hibernates, so a long pause before this check means it just woke up. The pause
+        // counts from the end of the last check, or from the last change of the interval when that came later. So a
+        // check that took long, or a shorter interval set a while after the last check, is not taken for a wake up.
+        const aliveMs = state.aliveMs;
+        // A wake up later than now is from before the PC clock was set back. The start grace of the outage counter would
+        // wait for that time, for up to as long as the clock went back, so it begins again now.
+        if ((aliveMs !== null && nowMs - aliveMs > gapMs()) || state.awakeSince > nowMs) state.awakeSince = nowMs;
         state.lastTickAt = now.toISOString();
         try {
-            await writeOutages(nowMs);
+            // a statement of an earlier round is still out: this check fails with what late() found by asking the
+            // database (it is silent, or it answers and only that statement waits), and sends nothing after it
+            const waiting = await late();
+            if (waiting) throw waiting;
+            await writeOutages(nowMs, aliveMs);
             const result = await engine.tick();
             tracker().clear(); // this check reached the database: failures too few to count are forgotten
             if (!result.skipped) {
@@ -430,15 +451,29 @@ function createRunner(overrides = {}) {
             state.lastError = null;
             return result;
         } catch (error) {
-            // a broken table stops every check, but the email about the end of an outage still goes out
-            if (!tracker().failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs() })) mailLater(() => faultMail.sweep());
-            // the database has stopped answering long enough to count: one email from the saved address list. With the
-            // detection off no new fault email goes out (settingsReview.js tells the admin that)
-            const outage = typeof tracker().read === 'function' ? tracker().read().current : null;
-            if (outageTracker.counts(outage) && (current() || {}).enabled !== false) mailLater(() => faultMail.outageDown(outage));
+            const tracked = tracker();
+            if (isHeld(error)) {
+                // The database answers, and only a statement of the monitoring waits (a locked table, no free
+                // connection). That is no outage: nothing is counted, no email is asked for, and one that was being
+                // counted ends here. The fault emails wait too, so nothing is sent after the statement that waits.
+                if (typeof tracked.answered === 'function') tracked.answered({ nowMs, gapMs: gapMs(), aliveMs });
+            } else {
+                // a broken table stops every check, but the email about the end of an outage still goes out
+                if (!tracked.failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs(), aliveMs })) mailLater(() => faultMail.sweep());
+                // the database has stopped answering long enough to count: one email from the saved address list. With
+                // the detection off no new fault email goes out (settingsReview.js tells the admin that)
+                const outage = typeof tracked.read === 'function' ? tracked.read().current : null;
+                if (outageTracker.counts(outage) && (current() || {}).enabled !== false) mailLater(() => faultMail.outageDown(outage));
+            }
             state.lastError = error && error.missingTable ? MISSING_TABLES : errorText(error) || 'unknown error';
             logOnce(state.lastError);
             throw error;
+        } finally {
+            // A check that lasted longer than the pause of a wake up did not run all that time: the PC slept inside it.
+            // Its start then stays the last sign of life, so the next check sees the pause. It notes the wake up, and
+            // an outage does not go on through the sleep.
+            const ended = d.now().getTime();
+            state.aliveMs = ended - nowMs > gapMs() ? nowMs : ended;
         }
     }
 
@@ -460,6 +495,8 @@ function createRunner(overrides = {}) {
         const interval = Number(next && next.intervalSeconds) || settings.DEFAULTS.intervalSeconds;
         const changed = interval !== state.intervalSeconds;
         state.intervalSeconds = interval;
+        // the time since the last check was right for the old interval, so it is not judged by the new one
+        if (state.started && changed) state.aliveMs = d.now().getTime();
         if (state.started && changed) schedule(Math.min(interval * 1000, SOON_MS));
         const recorder = state.started && d.recorder ? d.recorder() : null;
         if (recorder && typeof recorder.applySettings === 'function') recorder.applySettings(next);

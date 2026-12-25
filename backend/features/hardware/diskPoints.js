@@ -9,12 +9,13 @@ const db = () => require('../../core/db');
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
 const round1 = (x) => Math.round(Number(x) * 10) / 10;
 
+// a reading from a time still to come (the clock was ahead once) is left out: it would pass as the newest one for days.
 // { points: [{ t: ms, v: GB used }], totalGb: the newest disk size, or null before the first reading }
 async function hourlyDisk(days = 30) {
     const rows = await all(
         `SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 3600) * 3600 AS t, AVG(disk_used_gb) AS used, MAX(disk_total_gb) AS total
          FROM hardware_samples
-         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND
+         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND AND sampled_at <= UTC_TIMESTAMP()
          GROUP BY t ORDER BY t`,
         [days * 86400]
     );

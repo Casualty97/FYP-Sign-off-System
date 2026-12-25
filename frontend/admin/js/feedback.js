@@ -228,7 +228,7 @@ function updateFeedbackCounts(total, filtered, activeFilters) { feedbackView.sho
 function clearFeedbackDateRange() { feedbackView.clearDates(); }
 function renderFeedbackPage() { feedbackView.render(); }
 function updateFeedbackPaginationControls(totalItems, totalPages) { feedbackView.pager(totalItems, totalPages); }
-function feedbackDeleted(feedbackId) { feedbackView.deleted(feedbackId); } // called by feedbackDeletion.js after a delete
+function feedbackDeleted(feedbackId, photoNote) { feedbackView.deleted(feedbackId, photoNote); } // called by feedbackDeletion.js after a delete
 // <Jun Kai end>
 
 // Show the user's typed feedback directly in the admin feedback table. (DONE BY CAEDEN)

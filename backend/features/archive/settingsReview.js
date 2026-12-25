@@ -96,8 +96,13 @@ function timeWarnings(before, after, { now, state, readPolicyList }) {
     }];
 }
 
+function knownPolicies() {
+    if (!openState.hoursKnown()) throw new Error('the operating hours are not known');
+    return openState.policiesInForce();
+}
+
 // before and after are full settings objects (after = validate(...).settings)
-function review(before, after, { now = new Date(), state = {}, readPolicyList = () => openState.policiesInForce() } = {}) {
+function review(before, after, { now = new Date(), state = {}, readPolicyList = knownPolicies } = {}) {
     return { warnings: [...keepWarnings(before || {}, after || {}), ...timeWarnings(before || {}, after || {}, { now, state, readPolicyList })] };
 }
 

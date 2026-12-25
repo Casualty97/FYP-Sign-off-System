@@ -67,6 +67,7 @@ const WATCH_SQL = `SELECT checked_at AS at, check_key, status FROM health_check_
 
 const msOf = (t) => (t instanceof Date ? t.getTime() : typeof t === 'string' ? Date.parse(t) : Number(t));
 const sgDay = (ms) => Math.floor((ms + SGT_MS) / DAY_MS);
+const hourOf = (ms) => Math.floor(ms / HOUR_MS); // Singapore is a whole number of hours from UTC, so its hour changes with this one
 const sgHour = (ms) => Math.floor((ms + SGT_MS) / HOUR_MS) % 24;
 // the nearest rank percentile of an ascending list (the same rule as the journey sheet, usualTimes.percentile)
 const pct = (sorted, share) => usual.percentile(sorted, share);
@@ -182,12 +183,12 @@ function evidenceByHour({ times, rounds, snaps, now }) {
 // For the hour now (Singapore time): the median count in this hour over the past days the kiosk was meant to be open
 // then and watched with no down time (evidenceByHour), and the low and high (the 10th and 90th percentile) of those
 // counts. A day with no sign off in such an hour counts as 0. watchedDays: the days that counted. Fewer than 5 give
-// 'unwatched', never a count.
+// 'unwatched', never a count. hourAt: when that hour began, so the answer is not taken for another hour later.
 function visitorOutlook(times, now, rounds, snaps) {
     const list = (Array.isArray(times) ? times : []).map(msOf).filter((t) => Number.isFinite(t) && t >= now - EVIDENCE_DAYS * DAY_MS && t <= now);
     const days = new Set(list.map(sgDay)).size;
     const hour = sgHour(now);
-    const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days, hour, spanDays: EVIDENCE_DAYS - 1 };
+    const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days, hour, hourAt: new Date(hourOf(now) * HOUR_MS).toISOString(), spanDays: EVIDENCE_DAYS - 1 };
     if (days < MIN_VISITOR_DAYS || list.length < MIN_VISITORS) return { ...base, state: 'learning' };
     const byHour = evidenceByHour({ times: list, rounds, snaps, now });
     const here = asc(byHour[hour]);
@@ -203,12 +204,14 @@ function visitorOutlook(times, now, rounds, snaps) {
     return { ...base, watchedDays: here.length, state: 'ready', usual: pct(here, 0.5), low: pct(here, 0.1), high: pct(here, 0.9), busiestHour: top, busiestUsual: median(byHour[top]) };
 }
 
-// visitors: the visitorOutlook answer (cached up to 10 minutes); state: serverControl/openState.current(), read on
-// every request. While the Operating Hours or an admin keep the kiosk closed now, no sign offs are expected, so the
-// answer is 'closed' instead of a count or "not watched"
+// visitors: the visitorOutlook answer (kept up to 10 minutes and within its hour); state: serverControl/openState.current(),
+// read on every request. While the Operating Hours or an admin keep the kiosk closed now, no sign offs are expected, so the
+// answer is 'closed' instead of a count or "not watched". An answer whose hour is over (the new one could not be read
+// in time) is marked old, so the page names its hour
 function closedNow(visitors, state, now) {
-    if (!visitors || !state || state.open !== false) return visitors;
-    return { state: 'closed', hour: sgHour(now), byAdmin: !!state.byAdmin };
+    if (!visitors) return visitors;
+    if (state && state.open === false) return { state: 'closed', hour: sgHour(now), byAdmin: !!state.byAdmin };
+    return visitors.hourAt && hourOf(Date.parse(visitors.hourAt)) !== hourOf(now) ? { ...visitors, old: true } : visitors;
 }
 
 // rows: the database and wall page check times of the past 14 days -> for each check the 10th, 50th and 90th
@@ -286,19 +289,22 @@ async function load({ run = query, now = Date.now() } = {}) {
 }
 
 // The newest answer: read again every 10 minutes; a slow read gives the last answer and a failed one is tried again
-// after a minute, as the disk prediction does
-function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS } = {}) {
-    let cache = { at: -Infinity, value: null };
+// after a minute, as the disk prediction does. hourly: the answer belongs to the hour it was asked in, so it is also
+// read again when that hour is over
+function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS, hourly = false } = {}) {
+    let cache = { at: -Infinity, hour: null, value: null };
     let running = null;
     function refresh() {
         if (!running) {
-            running = read({ now: clock() })
+            const now = clock();
+            const hour = hourOf(now); // the hour it was asked in, also when the answer comes in the next one
+            running = read({ now })
                 .then((value) => {
-                    cache = { at: clock(), value };
+                    cache = { at: clock(), hour, value };
                     return value;
                 })
                 .catch(() => {
-                    cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value };
+                    cache = { at: clock() - CACHE_MS + RETRY_MS, hour, value: cache.value };
                     return cache.value;
                 })
                 .finally(() => { running = null; });
@@ -306,7 +312,7 @@ function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS } = {}) {
         return running;
     }
     return async function current() {
-        if (clock() - cache.at < CACHE_MS) return cache.value;
+        if (clock() - cache.at < CACHE_MS && (!hourly || cache.hour === hourOf(clock()))) return cache.value;
         let timer;
         const late = new Promise((resolve) => { timer = setTimeout(() => resolve(cache.value), waitMs); });
         try {
@@ -317,7 +323,7 @@ function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS } = {}) {
     };
 }
 
-const current = outlooker();
+const current = outlooker({ hourly: true });
 
 module.exports = {
     current, outlooker, load, signoffOutlook, signoffTrend, visitorOutlook, evidenceByHour, closedNow, serviceOutlook, signoffMs, sgHour, median,

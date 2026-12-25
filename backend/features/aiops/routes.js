@@ -14,7 +14,7 @@ const learning = require('./learning');
 const detectors = require('./detectors');
 const playbooks = require('./playbooks');
 const fixes = require('./fixes');
-const { fixRun, closingOf, shownEvents, inOrder } = require('./fixRuns');
+const { fixRun, closingOf, shownEvents, newestStarted, inOrder } = require('./fixRuns');
 const processes = require('./processes');
 const testIncidents = require('./testIncidents');
 const reliability = require('./reliability');
@@ -68,6 +68,13 @@ function limitsOf(incident, fix, events, reopened, conf) {
 async function listLimits(incident, fix, reopened, conf) {
     if (fix.test || fix.automation !== 'on' || fix.mode === 'ask') return null;
     try { return limitsOf(incident, fix, await engine.store.events(incident.id), reopened, conf); } catch { return null; }
+}
+// The newest events of a fix for the list. When the newest answer is of a run that was called off (fixes.js), the runs
+// that did start are read from the whole timeline, so the run before it stays the newest one. A timeline that cannot be
+// read leaves them as they are, and the rest of the list still comes
+async function startedOf(id, newest) {
+    if (!(newest.done && newest.done.detail && newest.done.detail.notStarted === true)) return newest;
+    try { return { ...newest, ...newestStarted(await engine.store.events(id)) }; } catch { return newest; }
 }
 
 // For the incident card: the rules the fix runs under (fixes.fixProcedure, plain text) and limitsOf
@@ -123,7 +130,7 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
         res.json({
             success: true,
             incidents: await Promise.all(incidents.map(async (i) => {
-                const newest = { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id], resolved: resolvedEvents[i.id] };
+                const newest = await startedOf(i.id, { fix: fixEvents[i.id], done: doneEvents[i.id], verified: verifiedEvents[i.id], reopened: reopenedEvents[i.id], resolved: resolvedEvents[i.id] });
                 const fix = fixOn(i, conf, newest);
                 return {
                     ...i,
@@ -150,7 +157,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const conf = settings.read();
         const last = (type) => inOrder(events).filter((e) => e.type === type).pop() || null; // <Jun Kai/> as they were written, like the list
         const lastAdvice = last('advice');
-        const newest = { fix: last('fix'), done: last('fix-done'), verified: last('fix-verified'), reopened: last('reopened'), resolved: last('resolved') };
+        const newest = { ...newestStarted(events), reopened: last('reopened'), resolved: last('resolved') };
         const fix = fixOn(incident, conf, newest);
         if (fix) Object.assign(fix, fixRules(incident, fix, events, newest.reopened, conf)); // <Jun Kai/>
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
