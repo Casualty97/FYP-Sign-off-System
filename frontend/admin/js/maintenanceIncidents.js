@@ -575,7 +575,8 @@ function miFixHtml(inc, data) {
         if (miNext(fix).self) say += ' At most ' + fix.limits.max + ' runs by itself on this incident: ' + fix.limits.left + ' left.';
         return '<div class="mt-do"><p>' + name + ' is ready. ' + miEsc(say) + '</p>' + approve + miProcedureHtml(fix) + '</div>';
     }
-    const steps = miStepsOf(data, false);
+    // the step by step help for a slow database takes the place of the list (maintenanceGuide.js)
+    const steps = typeof maintenanceGuide !== 'undefined' && maintenanceGuide.isFull(data && data.guide) ? '' : miStepsOf(data, false);
     const off = data && data.fixKind;
     return '<div class="mt-do"><p>' + (off ? '<b>Fixes are switched off.</b> A System Admin can switch them on in Detection settings.' : '<b>No fix can run for this one.</b> A person has to do it.') + '</p></div>' +
         (steps ? '<div class="mt-next"><h5>What to try</h5>' + steps + '</div>' : '');
@@ -649,7 +650,9 @@ function miFaultView(fault) {
     const step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     miText(P.sub, (step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path. ' : '') +
         (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
-    miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + '</section>');
+    // the step by step help for a slow database, under the fix. It is worked out first, because it can put a newer guide into data
+    const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.html(key, data) : '';
+    miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + guide + '</section>');
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
@@ -1822,6 +1825,8 @@ function miAct(event) {
         return;
     }
     const id = el.dataset.inc || mi.faultId;
+    // every button of the step by step help is handled in maintenanceGuide.js
+    if (typeof maintenanceGuide !== 'undefined' && maintenanceGuide.press(id, el)) return;
     switch (el.dataset.act) {
         case 'hide-fault': miHideFault(); break;
         case 'show-fault':

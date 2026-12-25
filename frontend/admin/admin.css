@@ -11144,4 +11144,20 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-rel.is-shut .mt-time-top { flex-wrap: nowrap; }
     .mt-rel.is-shut .mt-time-say { flex: 1 1 0; }
 }
+/* the step by step help for a slow database (maintenanceGuide.js). A lead is amber and never red. A check without a
+   result is an outline, so it never reads like a finding. A check that found nothing keeps the grey tag: green would
+   read as ruled out, and it only says what is recorded */
+.mt-walk:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+.mt-walk div + p, .mt-walk ul + p { margin-top: 7px; }
+/* what is brought into view after an answer keeps clear of the edge, also while the section still slides in by 8px */
+.mt-walk .mt-btns, .mt-walk-note { scroll-margin: 18px 0; }
+/* while a press is out the buttons stay in the tab order and only look switched off */
+.mt-walk .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.mt-walk-list { margin: 6px 0 0; font-size: 12px; }
+.mt-walk-list li[data-v="lead"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
+.mt-walk-list li[data-v="unknown"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
+.mt-walk-read { margin-top: 7px; padding: 6px 9px 7px; border-radius: 10px; background: var(--theme-card-bg); }
+/* what the server said to a press, under the buttons, and the results of a step that was not saved for sure */
+.mt-walk-note { margin-top: 7px; padding: 5px 9px; border-radius: 8px; background: color-mix(in srgb, var(--wg-amber) 16%, transparent); font-size: 12px; line-height: 1.38; }
+.mt-walk-unsaved { margin-top: 7px; padding: 6px 9px 7px; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); border-radius: 10px; }
 /* <Jun Kai end> */
