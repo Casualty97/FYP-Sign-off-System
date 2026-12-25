@@ -1920,9 +1920,7 @@ html[data-theme="dark"] .db-key-grey { background: rgb(100, 116, 139); }
 .fr-modes { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--theme-border-color); border-radius: 10px; background: rgba(148, 163, 184, 0.08); }
 .fr-modes button { padding: 6px 12px; border: 0; border-radius: 7px; background: transparent; color: var(--color-dark-gray); font: inherit; font-size: 13px; cursor: pointer; }
 .fr-modes button[aria-checked="true"] { background: var(--theme-card-bg); color: var(--theme-card-text); font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14); }
-.fr-modes button:disabled { opacity: 0.5; cursor: not-allowed; }
 .fr-modes button:focus-visible { outline: 2px solid var(--l3-focus, #3b82f6); outline-offset: 1px; }
-#feedback-report-page .analysis-mode-note { margin: 0 22px 14px; }
 .fr-results { padding: 18px 22px 22px; border-top: 1px solid var(--theme-border-color); }
 .fr-result-top { display: grid; grid-template-columns: minmax(240px, 0.9fr) minmax(280px, 1.1fr); gap: 22px; }
 .fr-chart { position: relative; height: 300px; padding: 16px; border: 1px solid var(--theme-border-color); border-radius: 12px; }
@@ -7341,9 +7339,7 @@ input:checked + .slider:before {
 /* <Jun Kai start> */
 /* schedule policies and the customisable health page (supervisor meeting 03) */
 /* the kit sets display on fields and grids, which would beat the hidden attribute */
-#health-page [hidden], #incidents-page [hidden], #server-schedule-page [hidden], #schedule-modal [hidden], #visitor-archive-page [hidden], #hardware-page [hidden], #analysis-mode-note[hidden] { display: none !important; }
-/* Feedback Reports: why the AI analysis modes cannot be chosen (Local AI models off) */
-.analysis-mode-note { margin: 12px 0 0; }
+#health-page [hidden], #incidents-page [hidden], #server-schedule-page [hidden], #schedule-modal [hidden], #visitor-archive-page [hidden], #hardware-page [hidden], #feedback-report-page [hidden] { display: none !important; }
 /* keyboard only: a solid ring that clears 3:1 (the soft glow it replaces was 1.67:1); mouse clicks show nothing */
 .ui-switch input:focus-visible + .ui-switch-track { outline: 2px solid #2563eb; outline-offset: 2px; }
 .ui-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -10484,6 +10480,8 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .mt-lines path { fill: none; stroke: var(--mt-rail); stroke-width: 2; stroke-linecap: round; }
 .mt-lines path.is-off { stroke-dasharray: 4 5; }
+/* a part that is switched off on purpose: its place stays free, so no other box moves */
+.mt-lines path.is-gone, .mt-node.is-gone { visibility: hidden; }
 .mt-frame { fill: var(--wg-well); stroke: color-mix(in srgb, var(--theme-text-color) 16%, transparent); stroke-width: 1.5; stroke-dasharray: 5 5; }
 .mt-pc-label { position: absolute; z-index: 1; left: 0; top: 0; padding: 0 7px; border-radius: 999px; background: var(--l3-card); font-size: var(--mt-lab-f); font-weight: 700; line-height: var(--mt-lab-h); letter-spacing: 0.07em; text-transform: uppercase; white-space: nowrap; color: var(--wg-soft); pointer-events: none; }
 /* one header row over both views: the title on the left and the Map | Live twin switch on the right, at the same spot in

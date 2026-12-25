@@ -31,7 +31,7 @@ const maintenanceLocal = (() => {
     const POOL_WORDS = { main: 'main', maintenance: 'maintenance', outlook: 'disk forecast', 'twin-feed': 'live twin',
         'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check', 'maintenance-overview': 'overview reads',
         'pending-audit': 'audit entries' };
-    const MAY_CHANGE = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
+    const MAY_CHANGE = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
     // The words of each state of the panel. 'unreachable' and 'error' are the two kinds of a database that does not work:
     // no answer came, or it answered with a MySQL error
     const WORDS = {
@@ -382,7 +382,7 @@ const maintenanceLocal = (() => {
 
     const IN_FILES = 'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save. Their audit entries wait on the server PC and go into the audit log once the database answers again.';
     const CHANGES = [
-        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
         IN_FILES,
         'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server, but while the database does not work the kiosk server stops again by itself within about 5 minutes.',

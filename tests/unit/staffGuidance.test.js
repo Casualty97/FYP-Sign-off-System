@@ -124,8 +124,8 @@ test('the full core step says only what a reading measured: one server, one core
 const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) or an error from the server logs. ' +
     'Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. The History on the Operating Hours page says when the kiosk stopped and started, and why.';
-const ADVICE = 'For what to do next, read the box "Advice from rules" or "AI adviser" in the panel of this incident on the Maintenance & Diagnostics page. ' +
-    'If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.';
+const ADVICE = 'For what to do next, read the advice box in the panel of this incident on the Maintenance & Diagnostics page. ' +
+    'If the incident is still open and the box has no advice yet, press the button in it.';
 
 test('where to look is a step of its own, given once however many causes share it: the server log for a restart, the list of changes for the rest', () => {
     const steps = (group, verdictOf) => guidanceFor(found(group, verdictOf)).steps;
@@ -498,14 +498,14 @@ test('once the readings firmly show the two servers used little of the CPU, othe
     assert.equal(lastStep(guidanceFor(found('memory'))).text.endsWith(`only that the cause was not found there. Look at the possible explanations listed here. ${ADVICE}`), true);
 });
 
-test('the advice is sent to the adviser box by the names and buttons the page really shows, with AI off and with AI on', () => {
+test('the advice is sent to the advice box, which has one button with AI off and with AI on, and names no AI that may be off', () => {
     const page = sourceOf('frontend/admin/js/maintenanceIncidents.js');
     for (const part of ["'<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>'", '<button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button>',
         '<button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button>', "miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all"]) assert.equal(page.includes(part), true, part);
     // a closed incident with no advice gets no button, which is why the sentence only speaks of an open one
-    assert.match(page, /else if \(done\) inner = '<p class="mt-soft">No advice was given for this one\.<\/p>';\r?\n\s*\/\/ AI off: the built in rules still answer\r?\n\s*else if \(!on\) inner = /);
+    assert.match(page, /else if \(done\) inner = '<p class="mt-soft">No advice was given for this one\.<\/p>';\r?\n\s*\/\/ AI off or not running: the built in rules still answer\r?\n\s*else if \(!on\) inner = /);
     assert.equal(sourceOf('frontend/admin/admin.html').includes('<span class="nav-label">Maintenance &amp; Diagnostics</span>'), true);
-    assert.equal(ADVICE.includes('If the incident is still open and the box has no advice yet, press "Get advice from the rules" or "Ask the AI adviser" in it.'), true);
+    assert.doesNotMatch(ADVICE, /\bAI\b/);
     // every closing step ends on it, and so does the note of a kind that does not use the readings. Nothing says "the advice shown with this incident".
     for (const out of everyAnswer()) {
         if (out.steps.some((s) => s.key === null) && out.state === 'read') assert.equal(lastStep(out).text.endsWith(` ${ADVICE}`), true, lastStep(out).text);

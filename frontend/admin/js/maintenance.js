@@ -256,6 +256,7 @@ function mtPaint() {
         // expected or unknown: a box no check watches, drawn apart from one a check saw
         if (n.k) el.dataset.k = n.k; else delete el.dataset.k;
         el.classList.toggle('is-busy', mt.checking && !!MT_NODES[id].steps);
+        el.classList.toggle('is-gone', !!n.gone);
         if (id === 'pc') { el.title = (n.title ? 'Disk: ' + n.title + '. ' : '') + 'Click to see the server PC.'; return; }
         if (E.line[id].textContent !== n.line) E.line[id].textContent = n.line;
         el.title = n.title;
@@ -266,6 +267,7 @@ function mtPaint() {
         const on = MT_EDGE_STEPS[k].map((key) => steps.find((x) => x.key === key)).filter(Boolean);
         E.edge[k].classList.toggle('is-off', on.length > 0 && on.every((x) => x.state === 'skipped'));
     });
+    E.edge.ia.classList.toggle('is-gone', !!nodes.ai.gone);
     const run = o && o.lastRun;
     // one short line under the title, unless the band just said when it was; who started the check is in the tip
     E.when.textContent = mt.checking ? 'Checking now' : run && !said.sub.includes('Checked ') ? 'Last checked ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';

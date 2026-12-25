@@ -537,7 +537,7 @@
                             <h2>Feedback Reports</h2>
                             <p>Flagged texts and an analysis of what visitors wrote.</p>
                         </div>
-                        <button type="button" class="ui-btn ui-btn-secondary" id="ai-cache-open" onclick="openAiCachePanel()" aria-controls="ai-cache-panel"><span data-fb-icon="settings"></span>AI cache storage</button>
+                        <button type="button" class="ui-btn ui-btn-secondary" id="ai-cache-open" onclick="openAiCachePanel()" aria-controls="ai-cache-panel" hidden><span data-fb-icon="settings"></span>AI cache storage</button>
                     </div>
 
                     <section class="ui-card fr-card" aria-labelledby="fr-flagged-title">
@@ -566,7 +566,7 @@
                         <div class="fr-card-head">
                             <div>
                                 <h3 id="feedback-analysis-header">Feedback analysis</h3>
-                                <p class="fr-sub" id="fr-analysis-sub">Pick a mode and press Analyze feedback.</p>
+                                <p class="fr-sub" id="fr-analysis-sub">Press Analyze feedback for the tone and the main topics of the answers.</p>
                             </div>
                             <div class="fr-analysis-tools">
                                 <label class="ui-sr-only" for="analysis-mode">Analysis mode</label>
@@ -577,11 +577,10 @@
                                     <option value="gemma">Gemma AI</option>
                                     <option value="localgpt">LocalGPT</option>
                                 </select>
-                                <div class="fr-modes" id="fr-modes" role="radiogroup" aria-label="Analysis mode"></div>
+                                <div class="fr-modes" id="fr-modes" role="radiogroup" aria-label="Analysis mode" hidden></div>
                                 <button type="button" id="analyze-feedback-btn" class="ui-btn ui-btn-primary" onclick="analyzeFeedbackData()">Analyze feedback</button>
                             </div>
                         </div>
-                        <div class="ui-note analysis-mode-note" id="analysis-mode-note" hidden>The AI modes are switched off on the AI Settings page. Rule-based analysis still works.</div>
                         <div id="feedback-analysis-results" class="fr-results" style="display: none;">
                             <div id="feedback-analysis-output"></div>
                         </div>
@@ -4184,10 +4183,11 @@
                                     </label>
                                 </section>
                                 <section class="inc-drawer-section">
-                                    <div class="inc-drawer-title">Local AI advisor</div>
+                                    <div class="inc-drawer-title">Advice on incidents</div>
+                                    <div id="incidents-ai-rows">
                                     <label class="inc-toggle-row">
                                         <span class="ui-switch"><input type="checkbox" id="incidents-advisor"><span class="ui-switch-track"></span></span>
-                                        <span class="inc-toggle-text"><strong>Advisor</strong><small>Explains each incident and says which help fits, using the model below on this PC (Ollama). It only suggests. When Local AI models is off or Ollama is not running, it gives rule-based advice. Anomaly detection does not switch it off.</small></span>
+                                        <span class="inc-toggle-text"><strong>Local AI advisor</strong><small>Explains each incident and says which help fits, using the model below on this PC (Ollama). It only suggests. When it is off or Ollama is not running, fixed rules give the advice. Anomaly detection does not switch it off.</small></span>
                                     </label>
                                     <div class="ui-field inc-drawer-field">
                                         <label class="ui-label" for="incidents-advisor-model">Model</label>
@@ -4196,7 +4196,8 @@
                                     </div>
                                     <!-- <Jun Kai start> the switch for all AI models is on the AI Settings page now -->
                                     <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
-                                    <div class="inc-drawer-callout inc-drawer-callout-quiet" id="incidents-ai-all-off" hidden>All AI features are switched off on the AI Settings page, so the advisor gives rule-based advice.</div>
+                                    </div>
+                                    <p class="inc-drawer-note" id="incidents-ai-all-off" hidden>Fixed rules can always give the advice on an incident. To let a model on this PC do it too, see the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
                                     <!-- <Jun Kai end> -->
                                 </section>
                                 <section class="inc-drawer-section">
@@ -4340,7 +4341,7 @@
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Test incident</div>
                                     <div class="inc-test">
-                                        <div class="inc-test-text">Send one incident with made up numbers to see how this page handles it: the chart, the advisor's answer, the steps and, for Kiosk server down while Offer fixes on incidents is on, the fix to approve (approving only writes to its history). It is labelled Test, closes by itself after 10 minutes and tunes nothing.</div>
+                                        <div class="inc-test-text">Send one incident with made up numbers to see how this page handles it: the chart, the advice, the steps and, for Kiosk server down while Offer fixes on incidents is on, the fix to approve (approving only writes to its history). It is labelled Test, closes by itself after 10 minutes and tunes nothing.</div>
                                         <div class="inc-test-row">
                                             <label class="ui-sr-only" for="incidents-test-kind">Kind of test incident</label>
                                             <select class="ui-select" id="incidents-test-kind"></select>

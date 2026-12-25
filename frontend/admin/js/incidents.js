@@ -14,7 +14,7 @@ let incidentsLoading = false;
 let incidentsReloadQueued = false;
 let incidentsLoadedAt = 0;
 let incidentsSelected = null;        // id of the incident in the detail panel (a string), or null
-let incidentsAdvisorOn = true;
+let incidentsAdvisorOn = false; // until the server has said so: a page that does not know offers no AI
 let incidentsAdviceTimer = null;     // refreshes every 5 s while an advice is being prepared
 let incidentsFixTimer = null;        // refreshes every 4 s while a fix is starting
 let incidentsSettingsBusy = false;
@@ -1071,13 +1071,12 @@ async function fillIncidentAdvisorModels(saved) {
 // <Jun Kai start> the switch for all AI features lives on the AI Settings page; read when the drawer opens
 let incidentsAiAllOn = true;
 async function incidentsLoadAiAll() {
+    incidentsAiAllOn = false; // not read: the drawer offers no AI either
     try {
         const response = await fetch('/api/admin/ai-settings', { cache: 'no-store' });
         const data = await response.json();
         if (response.ok && data.success && data.settings) incidentsAiAllOn = data.settings.all !== false;
-    } catch {
-        incidentsAiAllOn = true;
-    }
+    } catch { /* stays off */ }
 }
 // <Jun Kai end>
 
@@ -1086,10 +1085,10 @@ function incidentsAiState() {
     const localAi = incidentsAiAllOn; // <Jun Kai/> the AI Settings switch for all AI features
     const note = document.getElementById('incidents-advisor-help');
     if (note) note.textContent = !localAi ? 'Not used while AI is switched off on the AI Settings page.' : incidentsModelsAsked ? incidentsModelsHelp : 'Ollama is asked for its models once this is saved.';
-    const allOff = document.getElementById('incidents-ai-all-off');
-    if (allOff) {
-        allOff.hidden = localAi;
-    }
+    // with every AI feature off the switch and the model change nothing, so one line stands in their place
+    const allOff = document.getElementById('incidents-ai-all-off'), rows = document.getElementById('incidents-ai-rows');
+    if (allOff) allOff.hidden = localAi;
+    if (rows) rows.hidden = !localAi;
 }
 
 function bindIncidentsDrawer(drawer) {

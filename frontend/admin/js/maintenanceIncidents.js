@@ -530,15 +530,18 @@ function miCauses(inc) {
     return advice && Array.isArray(advice.causes) ? advice.causes.filter((c) => c && c.cause).slice(0, 3) : [];
 }
 
+// whether the page may offer the AI adviser: it is switched on, and System Health does not say that its model is not running
+const miAiHere = () => incidentsAdvisorOn && !(mt.health || []).some((c) => c && c.key === 'ollama' && c.status === 'down');
+
 function miAdviserHtml(inc) {
-    const advice = inc.advice, done = miDone(inc), on = incidentsAdvisorOn !== false, causes = miCauses(inc);
+    const advice = inc.advice, done = miDone(inc), on = miAiHere(), causes = miCauses(inc);
     let inner;
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
     else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('') + incidentAiNote(advice);
     else if (advice) inner = '<div class="mt-none"><b>No likely cause found</b><span>' + (advice.summary ? miT(advice.summary) : 'Nothing in the readings or the earlier incidents explains this.') + '</span></div>' + incidentAiNote(advice);
     else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
-    // AI off: the built in rules still answer
-    else if (!on) inner = '<p class="mt-soft">AI is switched off, so the built in rules give the advice.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
+    // AI off or not running: the built in rules still answer
+    else if (!on) inner = '<p class="mt-soft">Fixed rules look at the readings and at earlier incidents like this one.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
     else inner = '<p class="mt-soft">The AI adviser has not looked at this one yet.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
     const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">' + (advice.source === 'llm' ? 'Ask again' : 'Ask the AI adviser') + '</button>' : '';
     // the box is titled by where its advice came from, not by the feature
@@ -1478,6 +1481,7 @@ function miFileSteps(inc, data) {
     const events = data && Array.isArray(data.events) ? data.events.slice() : [];
     events.sort((a, b) => (miMs(a.at) || 0) - (miMs(b.at) || 0));
     const out = [];
+    let hadAi = false; // rule advice needs no reason in an incident that no AI ever looked at
     let fixName = 'the fix';
     // the opening right after this closing says that the outage went on
     const wentOn = (ev) => { const next = events.slice(events.indexOf(ev) + 1).find((e) => ['reopened', 'resolved'].includes(e.type)); return !!next && !!(next.detail || {}).stillDown; };
@@ -1491,7 +1495,8 @@ function miFileSteps(inc, data) {
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : d.stillDown ? 'The checks went on, and the database still did not answer' : 'Found it again']);
                 break;
             case 'advice':
-                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (d.localAiOff ? ', because the local AI is switched off' : d.advisorOff ? ', because the AI adviser is switched off' : d.offDuring ? ', because AI was switched off while the model was answering' : '')]);
+                out.push(['', ev.at, d.source === 'llm' ? 'The AI adviser looked at it and gave its causes' : 'The adviser used its built in rules' + (!hadAi && !d.offDuring ? '' : d.localAiOff ? ', because the local AI is switched off' : d.advisorOff ? ', because the AI adviser is switched off' : d.offDuring ? ', because AI was switched off while the model was answering' : '')]);
+                if (d.source === 'llm') hadAi = true;
                 break;
             case 'fix':
                 fixName = INCIDENT_FIX_DONE[d.fix] || 'the fix';
