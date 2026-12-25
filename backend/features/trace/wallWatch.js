@@ -28,9 +28,10 @@ const NOT_LIVE_OPTIONS = ['capture2d', 'demo', 'demofall', 'demolanding', 'demoy
 // preview of the layout loads from the admin server, which does not watch. Any other tile is no tree
 const LAYOUT_TILE = 'tree';
 // Both walls ask at least every 2 minutes while they show the live tree (2D: TREE_LIVE_FALLBACK_MS in
-// frontend/tree/tree.js; 3D: leafRefreshMs, at most 120000), so a screen that has not asked for 3 minutes was closed,
-// switched off or showing another year.
-const AWAY_MS = 3 * 60 * 1000;
+// frontend/tree/tree.js; 3D: leafRefreshMs, at most 120000), and a browser can wake the timers of a covered window only once
+// a minute, which makes it 3 minutes and 10 seconds with the time of the load. A screen that has not asked for longer than
+// that was closed, switched off or showing another year.
+const AWAY_MS = 200 * 1000;
 const SCREEN_EVERY_MS = 10 * 1000;  // how often a screen's last load is written
 // A leaf made this recently is new to any screen, even one that has just started, for example a screen that was away
 // and is woken by the live update that brings the leaf. feedback.created_at is kept in whole seconds, so a leaf made

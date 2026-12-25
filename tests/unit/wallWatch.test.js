@@ -137,6 +137,10 @@ test('a feedback id that comes back with a new created_at (the feedback table wa
     assert.equal(seen().length, 2);
 });
 
+test('a page in a covered window, which asks at most every 190 seconds, is not called away', () => {
+    assert.ok(AWAY_MS >= require('../../backend/features/maintenance/wallPresence').ASK_MS);
+});
+
 test('a screen that stopped asking for longer than AWAY_MS starts again, without stamping what it missed', () => {
     const { watch, writes, clock, seen } = watcher();
     watch.saw(asked('/tree'), [leaf(1)], true);
