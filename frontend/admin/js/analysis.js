@@ -599,7 +599,8 @@ async function analyzeFeedbackData() {
         // <Jun Kai start> the same parts as before, styled by the page's classes (light and dark) instead of inline colours
         const modeLabel = document.getElementById('analysis-mode')?.selectedOptions[0]?.textContent || 'Rule-based';
         const sub = document.getElementById('fr-analysis-sub');
-        if (sub) sub.textContent = `${modeLabel} result, ${total} text response${total === 1 ? '' : 's'} analysed`;
+        const read = summary.answersRead || total;
+        if (sub) sub.textContent = `${modeLabel} result, ${read} text response${read === 1 ? '' : 's'} analysed`;
         output.innerHTML = `
             <div class="fr-result-top">
                 <div class="fr-chart">

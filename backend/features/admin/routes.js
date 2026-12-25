@@ -2097,7 +2097,10 @@ function buildInsightCategories(items, categories, sentimentFilter) {
         .slice(0, 5);
 }
 
-function buildSuggestedActions(concerns, sentiment) {
+// <Jun Kai/> when the Dashboard asks for a review, the report by the rules never says that there is nothing to act on
+const asksForReview = (negative, opinions) => negative >= 3 && negative / opinions >= 0.3;
+
+function buildSuggestedActions(concerns, sentiment, byRules) {
     const total = sentiment.total || 0;
     const actions = concerns
         .filter(concern => concern.action)
@@ -2108,7 +2111,7 @@ function buildSuggestedActions(concerns, sentiment) {
             priority: concern.count >= 3 ? 'High' : 'Medium'
         }));
 
-    if (manyNegative(sentiment)) { // <Jun Kai/> says how many, there is no normal value to compare with
+    if (manyNegative(sentiment) || (byRules && asksForReview(sentiment.negative, total))) { // <Jun Kai/> says how many, there is no normal value to compare with
         actions.unshift({
             title: 'Many negative answers',
             action: `${sentiment.negative} of ${total} counted responses are negative. Read the newest ones and repair what they name most often.`,
@@ -2253,7 +2256,6 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
     const opinionsThisWeek = thisWeekItems.map(item => judge(item.text, item.question)).filter(one => one.words.length > 0); // <Jun Kai/> the rule of Feedback Reports
     const negativeThisWeek = opinionsThisWeek.filter(one => one.tone === 'negative'); // <Jun Kai/>
 
-    const negativeRate = opinionsThisWeek.length > 0 ? negativeThisWeek.length / opinionsThisWeek.length : 0; // <Jun Kai/>
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
@@ -2294,7 +2296,7 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
         ));
     }
 
-    const manyNegativeAnswers = negativeThisWeek.length >= 3 && negativeRate >= 0.3; // <Jun Kai/>
+    const manyNegativeAnswers = asksForReview(negativeThisWeek.length, opinionsThisWeek.length); // <Jun Kai/>
     if (manyNegativeAnswers || pendingPledges.length >= 2) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
@@ -2509,7 +2511,8 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 
             const suggestedActions = buildSuggestedActions(
                 topConcerns,
-                sentiment
+                sentiment,
+                !usesModel // <Jun Kai/>
             );
 
             const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments, pledgesLeftOut, rawItems); // <Jun Kai/>

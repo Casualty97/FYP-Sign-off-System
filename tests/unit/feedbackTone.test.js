@@ -111,6 +111,12 @@ test('only an answer with an opinion counts, and the page says how many answers 
     assert.match(got.insights.summary.text, /^All 10 opinions are negative\./);
     assert.equal(got.insights.summary.answersRead, 20);
     assert.equal(got.insights.suggestedActions[0].title, 'Many negative answers');
+    // three words without a topic: the Dashboard asks for a review, so the report does too
+    answers = ten(0).concat(visit('It was awful', 'awful', 'so awful'));
+    assert.equal((await alerts())[0].title, 'Negative feedback needs review');
+    assert.deepEqual((await report()).insights.suggestedActions.map((one) => [one.title, one.action.slice(0, 40)]), [['Many negative answers', '3 of 3 counted responses are negative. R']]);
+    answers = visit('It was awful', 'awful', 'so awful', ...Array(8).fill('It was fun'));
+    assert.equal((await report()).insights.suggestedActions[0].title, 'Nothing to act on yet');
     // nothing written: no opinion is made up from topics, stars and pledges
     answers = ten(0);
     got = await report();
@@ -168,6 +174,9 @@ test('with an AI engine only the pledges are left out', async () => {
         assert.equal(got.insights.summary.pledgesLeftOut, 2);
         // the engine's categories are found as before
         assert.deepEqual(got.insights.topConcerns.map((one) => one.label), ['Content clarity', 'Usability or navigation confusion']);
+        pledges = [];
+        answers = visit('hopeless 1', 'hopeless 2', 'hopeless 3');
+        assert.equal((await report('qwen')).insights.suggestedActions[0].title, 'Nothing to act on yet');
     } finally { models.askOllama = own; aiSettings.on = on; }
 });
 // <Jun Kai end>

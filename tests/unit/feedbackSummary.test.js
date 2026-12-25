@@ -101,6 +101,10 @@ test('the page shows the sentences of the server and works out no tone of its ow
     answer.insights.summary.answersRead = 240;
     await page.analyzeFeedbackData();
     assert.match(elements['feedback-analysis-output'].innerHTML, /<strong>Answers read:<\/strong> 240, an opinion about the visit was found in 100</);
+    assert.equal(elements['fr-analysis-sub'].textContent, 'Rule-based result, 240 text responses analysed');
+    answer.sentiment = split(0, 0, 0);
+    await page.analyzeFeedbackData();
+    assert.match(elements['feedback-analysis-output'].innerHTML, /Negative<\/strong> 0 \(0%\)<[^]*240, an opinion about the visit was found in 0</);
     assert.match(html, /<h4>Summary<\/h4>/);
     assert.doesNotMatch(html, /overall tone|All time<\/span>|AI insight|undefined|repeated/);
 });
