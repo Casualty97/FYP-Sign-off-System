@@ -10414,11 +10414,10 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-header { align-items: center; gap: 18px; margin-bottom: 0; }
 @media (max-width: 720px) { .mt-header { align-items: flex-start; gap: 12px; } }
 .mt-title { min-width: 0; }
-.mt-header .mt-tagline { max-width: none; margin: 0 0 3px; font-size: 13px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; white-space: nowrap; color: var(--wg-blue); }
-/* the long name of the feature is one line or nothing */
-@media (max-width: 720px) { .mt-header .mt-tagline { display: none; } }
+.mt-header .mt-tagline { max-width: none; margin: 0 0 3px; font-size: 13px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; color: var(--wg-blue); }
 .mt-header h2 { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
-@media (max-width: 400px) { .mt-header h2 { font-size: 21px; } }
+/* on a phone the long title stays whole on two lines */
+@media (max-width: 480px) { .mt-header h2 { font-size: clamp(16px, 4.75vw, 21px); text-wrap: wrap; } .mt-header h2 .ui-info { margin-left: 5px; } }
 .mt-header h2 .ui-info { margin-left: 9px; vertical-align: 3px; }
 .mt-head-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 10px; }
 .mt-pill { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); font-size: 14px; font-weight: 650; white-space: nowrap; transition: background 0.25s, color 0.25s; }
