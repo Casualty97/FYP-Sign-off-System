@@ -611,6 +611,7 @@ test('page: the three switches say what happens now, when the next change comes,
     const night = moment(28, 22), closed = { by: 'Ann', at: moment(27, 20, 20).toISOString() };
     const DAYS = '\n\nOpen hours in the next 7 days with this change:\n';
     assert.equal(await asks(auto, { mode: 'manual', closed }), 'The kiosk was closed by Ann on Sun, 27 Dec 8:20 pm. The policies take over. This opens the kiosk now. It closes again Today 6:00 pm.');
+    assert.match(await asks(auto, { mode: 'manual', closed: {} }), /^The kiosk was closed by an admin\. The policies/, 'who and when are not known');
     assert.ok((await asks(auto, { mode: 'manual', now: night })).startsWith(`The policies take over. This closes the kiosk now. No Active policy covers this moment. It opens again Tomorrow 8:00 am.${DAYS}Mon, 28 Dec: 08:00 to 18:00, 20:00 to 21:00`));
     assert.equal(await asks(auto, { mode: 'manual' }), 'The policies take over. The kiosk stays open now. It closes again Today 6:00 pm.');
     assert.equal(await asks(auto, { mode: 'manual', list: [] }), 'The policies take over. The kiosk stays open now, and nothing closes it again: with no enabled policy it is open day and night.');
@@ -705,6 +706,11 @@ test('page: the calendar claims nothing about past days, in the month and in the
     t.mock.timers.setTime(moment(29, 0, 1).getTime());
     await a.wait(60000);
     assert.equal(today(), 3);
+    // while nothing changes, a later week is left alone too, with the words of the bar under the pointer
+    await settle(a.page.openPolicyWeek('2027-02-27'));
+    const { drawn } = a.get('policy-preview');
+    await a.wait(60000);
+    assert.equal(a.get('policy-preview').drawn, drawn);
 });
 
 // ---------------------------------------------------------------- G: a weekday names a day of the next 6 days only

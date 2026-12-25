@@ -948,10 +948,10 @@ function renderPolicyPreview(preview) {
     if (!box || !preview) return;
     renderPolicyPreviewNav(preview);
     // the 60 s refresh only moves the "now" line when the bars did not change, so keyboard focus stays put
-    const key = JSON.stringify([preview.start, preview.mode, preview.days]); // <Jun Kai/>
+    const key = JSON.stringify([preview.start, preview.today, preview.mode, preview.days]); // <Jun Kai/>
     const nowLine = box.querySelector('.policy-now');
-    if (key === policyPreviewKey && nowLine) {
-        nowLine.style.left = `${(preview.nowMin / 14.4).toFixed(3)}%`;
+    if (key === policyPreviewKey) { // <Jun Kai/> a later week has no such line
+        if (nowLine) nowLine.style.left = `${(preview.nowMin / 14.4).toFixed(3)}%`;
         return;
     }
     policyPreviewKey = key;
@@ -1049,7 +1049,7 @@ async function toggleServerMode() {
     const check = await policyCheck({ kind: 'mode', mode: newMode });
     if (isAuto || (check && (check.opensNow || check.closesNow))) {
         const closed = check && check.closedByAdmin, at = closed && formatPlannedTime(closed.at);
-        const message = [closed ? `The kiosk was closed by ${closed.by} ${at.startsWith('Today') ? at.toLowerCase() : `on ${at}`}${isAuto ? '' : ', and nobody has pressed Start kiosk since'}.` : '',
+        const message = [closed ? `The kiosk was closed by ${closed.by || 'an admin'}${at === '–' ? '' : at.startsWith('Today') ? ` ${at.toLowerCase()}` : ` on ${at}`}${isAuto ? '' : ', and nobody has pressed Start kiosk since'}.` : '',
             isAuto && !(check && check.why === 'automation-off') ? 'The policies take over.' : '', policyEffect(check)].filter(Boolean).join(' ');
         if (!(await policyAsk({ title: `Switch to ${isAuto ? 'automatic' : 'manual'} mode?`, message, confirmText: `Switch to ${isAuto ? 'automatic' : 'manual'}` }))) { // <Jun Kai/> a kit window instead of the browser's box
             toggle.checked = !isAuto;
