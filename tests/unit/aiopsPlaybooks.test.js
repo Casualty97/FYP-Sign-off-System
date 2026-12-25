@@ -140,6 +140,15 @@ test('no step tells staff to end a programme in Task Manager: the busy one may b
     assert.match(slow, /ask IT for the backup times/);
 });
 
+test('a wall page that stopped has its own steps, and nothing in them is about visitors who wait', () => {
+    const { steps } = playbooks.helpFor({ detector: 'path', kind: 'fault', subject: 'wall', evidence: { step: 'wall', state: 'silent', summary: 'x' } }, null);
+    assert.equal(steps[0].means, true);
+    assert.match(steps[0].text, /^The page on the wall does not load its leaves/);
+    assert.equal(steps.filter((s) => !s.means && !s.team).length, 3);
+    assert.ok(steps.some((s) => s.text.includes('localhost:3003/tree')));
+    assert.ok(!steps.some((s) => s.tell), 'nobody waits for the wall');
+});
+
 test('every step of every help is well formed: text, even bold marks, closed keys, no unknown placeholders', () => {
     for (const one of ALL_CASES) {
         for (const action of playbooks.allowedFor(one)) {

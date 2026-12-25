@@ -29,7 +29,7 @@ const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 
 
 // steps: { start, db, questions, save, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), onRun = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null };
 
     const everySeconds = () => {
@@ -143,13 +143,22 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
     }
 
     // the runs as the anomaly detection reads them (detector 'path'): only what the fault rules need
-    function pathInput() {
+    function runsInput() {
         const last = lastRun();
         return {
             runs: state.runs.map((run) => ({ at: run.at, trigger: run.trigger, steps: run.steps.map((step) => ({ key: step.key, state: step.state, summary: step.summary })) })),
             intervalSeconds: everySeconds(),
             lastRunAt: last ? last.at : null
         };
+    }
+
+    // and with them what is known about the page on the wall (wallPresence.js). It rides along here only: a wall that stopped
+    // is no fault of a step, so faults() below never counts it
+    function pathInput() {
+        if (!getWall) return runsInput();
+        let wall;
+        try { wall = getWall(); } catch { wall = null; }
+        return { ...runsInput(), wall };
     }
 
     // off when Anomaly detection or its visitor path detector is switched off: then no fault opens an incident either
@@ -168,7 +177,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         try { sensitivity = (((getSettings() || {}).detectors || {}).path || {}).sensitivity; } catch { sensitivity = undefined; }
         let quiet;
         try { quiet = getQuiet() || {}; } catch { quiet = {}; }
-        return detectPath({ path: pathInput(), health: null, now: now(), sensitivity }).findings
+        return detectPath({ path: runsInput(), health: null, now: now(), sensitivity }).findings
             .map((f) => {
                 const fault = { step: f.step, severity: f.severity, title: f.title, since: f.evidence.since, runs: f.evidence.runs };
                 // marked as a false alarm: the incidents keep it closed while it keeps failing
@@ -196,6 +205,7 @@ const runner = createRunner({
         return learning.apply(require('../aiops/settings').read(), learning.read());
     },
     getQuiet: () => require('../aiops/engine').quiet(),
+    getWall: () => require('./wallPresence').state(),
     onRun: (entry) => require('./checksLog').save(entry)
 });
 
@@ -220,6 +230,7 @@ function startOnServer({ port, host, cert }) {
         save: ({ trigger }) => save.run({ trigger }),
         mail: () => probes.mail({ emailCheck: healthRecorder.latest('email'), maxAgeMs: healthRecorder.maxAgeMs('email') })
     });
+    require('./wallPresence').start();
     // the first overview after a start then finds its two database connections open
     require('./checksLog').warm();
 }

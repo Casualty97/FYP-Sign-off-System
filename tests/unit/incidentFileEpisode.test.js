@@ -296,6 +296,15 @@ test('an answer from an older read never undoes a newer read that failed', async
     assert.ok(page.html().includes('What changed could not be read.'));
 });
 
+test('the file of a wall incident says which check wrote it', async () => {
+    for (const [subject, words] of [['wall', 'Logged by the wall screen check'], ['save', 'Logged by the path check']]) {
+        const page = await closedAndRead();
+        page.setRow({ detector: 'path', kind: 'fault', subject });
+        await page.paint();
+        assert.ok(page.html().includes(words), subject);
+    }
+});
+
 test('many paints in a row start at most one read', async () => {
     const page = await closedAndRead();
     reopenLive(page);

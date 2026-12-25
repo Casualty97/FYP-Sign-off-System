@@ -140,7 +140,7 @@ test('the database step stays quiet while the health check already reports the d
     const raised = detect(runs, { health: [healthRun('ok')] });
     assert.deepEqual(prints(raised), ['path:fault:db']);
     assert.equal(raised.findings[0].severity, 'critical');
-    assert.equal(raised.findings[0].title, 'Feedback cannot be saved (2 checks in a row)');
+    assert.equal(raised.findings[0].title, 'Feedback may not be saved (2 checks in a row)');
     assert.deepEqual(prints(detect(runs)), ['path:fault:db'], 'no health runs: the database step decides alone');
 });
 
@@ -175,7 +175,7 @@ test('very high alarms at the first failed run, and says 1 failed check instead 
     const runs = [run(300), run(0, { db: 'down' })];
     assert.deepEqual(detect(runs, { sensitivity: 4 }).findings, [], 'high still needs a second run');
     const [f] = detect(runs, { sensitivity: 5 }).findings;
-    assert.equal(f.title, 'Feedback cannot be saved (1 failed check)');
+    assert.equal(f.title, 'Feedback may not be saved (1 failed check)');
     assert.match(f.explanation, /failed the visitor path check at \d\d:\d\d \(Singapore time\)/);
     assert.equal(f.evidence.unit, 'failed check');
     assert.deepEqual(detect([run(0, { db: 'down' })], { sensitivity: 5 }).findings, [], 'one run in memory is still learning');
