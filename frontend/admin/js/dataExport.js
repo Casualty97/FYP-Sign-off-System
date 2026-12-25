@@ -156,7 +156,7 @@ function updateExportSessionInfo(expiresInMinutes) {
     if (infoElement) {
         const expiryTime = new Date(Date.now() + expiresInMinutes * 60000);
         // <Jun Kai/> one sentence in the green bar
-        infoElement.textContent = `They stay open until ${expiryTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. After that the password is asked again.`;
+        infoElement.textContent = `They stay open until ${expiryTime.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' })}. After that the password is asked again.`;
     }
 }
 

@@ -249,7 +249,7 @@ test('the next question goes out at once only when a new answer disagrees', () =
 test('the band never says all working while the database is not answering, and an open fault keeps its own sentence', () => {
     const ok = { s: 'ok', base: 'ok', pill: 'Ready', icon: 'check', text: 'Visitors can sign off.', sub: 'Checked 2 min ago.' };
     const said = { text: 'The sign off checks pass again.', sub: 'Fixed by itself.', pill: '' };
-    assert.deepEqual(ml.band(ok, said, down()), { s: 'warn', icon: 'alert', pill: 'Needs a look', dot: 'Database not reachable', text: 'The database is not reachable.', lead: 'The last visitor path check passed.' });
+    assert.deepEqual(ml.band(ok, said, down()), { s: 'warn', icon: 'alert', pill: 'Needs a look', dot: 'Database not reachable', text: 'Visitors may not be able to sign off: the database is not reachable.', lead: 'The last visitor path check passed.' });
     // a check that is running keeps the state of the run before it
     assert.equal(ml.band({ s: 'checking', base: 'ok' }, said, down()).lead, 'The last visitor path check passed.');
     // the amber pill of an open incident of another kind stays
@@ -257,6 +257,9 @@ test('the band never says all working while the database is not answering, and a
     // any other state keeps its own headline as the small line
     const closed = ml.band({ s: 'meant', base: 'meant' }, { text: 'The kiosk is closed now.', sub: '' }, down());
     assert.deepEqual([closed.text, closed.lead], ['The database is not reachable.', 'The kiosk is closed now.']);
+    // a sentence that says visitors can sign off is not repeated under one that says they may not
+    assert.equal(ml.band({ s: 'warn', base: 'warn' }, { text: 'Visitors can sign off, but the wall is not loading.' }, down()).lead, 'The last visitor path check passed.');
+    assert.equal(ml.band({ s: 'warn', base: 'warn' }, { text: 'The certificate failed the check.' }, down()).lead, 'The certificate failed the check.');
     assert.equal(ml.band({ s: 'off' }, {}, down()).lead, '');
     for (const v of [{ s: 'fault', base: 'fault' }, { s: 'checking', base: 'fault' }, { s: 'fault' }, { s: 'fixing', base: 'fixing' }, { s: 'fault', base: 'fixing' }]) assert.equal(ml.band(v, said, down()), null);
     // a kiosk server that is back up is good news, and a database that does not work is not
@@ -315,12 +318,12 @@ test('a database that answers with an error is not called not reachable: every h
         ml.tone(nodes, local);
         return [panel.title, band.dot, band.text, nodes.database.line, nodes.database.title, panel.parts[2].head, panel.changes[0]];
     };
-    const MAY = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
-    const ERROR = ['Database answers with an error', 'Database answers with an error', 'The database answers with an error.', 'Answers with an error',
+    const MAY = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
+    const ERROR = ['Database answers with an error', 'Database answers with an error', 'Visitors may not be able to sign off: the database answers with an error.', 'Answers with an error',
         'The database answered the last question of the admin server with an error', 'May not be readable while the database answers with an error', MAY];
-    const AWAY = ['Database not reachable', 'Database not reachable', 'The database is not reachable.', 'Not reachable',
+    const AWAY = ['Database not reachable', 'Database not reachable', 'Visitors may not be able to sign off: the database is not reachable.', 'Not reachable',
         'The database did not answer the last time the admin server asked it', 'Cannot be read until the database is back',
-        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.'];
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.'];
     // the kind the route sends comes first; an answer with no kind is read from its plain error code
     assert.deepEqual(said(down({ database: { reason: 'ER_ACCESS_DENIED_ERROR', kind: 'error' } })), ERROR);
     assert.deepEqual(said(down({ database: { reason: 'ER_BAD_DB_ERROR' } })), ERROR);
@@ -358,7 +361,7 @@ test('a database that comes and goes, parts that could not be read and a databas
     assert.equal(ml.view(up(), { mode: 'back' }).title, 'Database answers again');
     // the band and the map never say all working while one of these is up
     const ok = { s: 'ok', base: 'ok', pill: 'Ready', text: 'Visitors can sign off.' };
-    for (const [mode, dot, text, line] of [['mixed', 'Database comes and goes', 'The database comes and goes.', 'Comes and goes'],
+    for (const [mode, dot, text, line] of [['mixed', 'Database comes and goes', 'Visitors may not be able to sign off: the database comes and goes.', 'Comes and goes'],
         ['partial', 'Parts of the page could not be read', 'The database answers, but parts of this page could not be read.', 'Parts not read'],
         ['back', 'Database answers again', 'The database answers again. The page is reading the Maintenance overview again.', 'Answers again']]) {
         const band = ml.band(ok, { text: '', pill: '' }, up(), mode);
@@ -386,7 +389,7 @@ test('the panel has three separate parts with plain names, and says what cannot 
     assert.deepEqual(part(down(), 'unread').list, NAMES);
     assert.equal(panel.old, '');
     assert.deepEqual(panel.changes, [
-        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking the advisor, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
+        'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
         'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save. Their audit entries wait on the server PC and go into the audit log once the database answers again.',
         'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server, but while the database does not work the kiosk server stops again by itself within about 5 minutes.',
@@ -1158,10 +1161,10 @@ test('before the first load and after a failed load, the page never works out th
 
 test('the band does not say that no incident is open for a silent kiosk server when the list could not be read', () => {
     const read1 = mv.verdict(overview(kioskSilent), { now: NOW, kiosk: null });
-    assert.equal(read1.sub, 'Visitors can still sign off. No incident is open for it. Checked 4 min ago.');
+    assert.equal(read1.sub, 'No incident is open for it. Checked 4 min ago.');
     const lost = mv.verdict(overview(kioskSilent), { now: NOW, kiosk: undefined, kioskUnread: true });
-    assert.deepEqual([lost.s, lost.text], ['warn', 'The kiosk server is not answering.']);
-    assert.equal(lost.sub, 'Visitors can still sign off. Whether an incident is open for it could not be read just now. Checked 4 min ago.');
+    assert.deepEqual([lost.s, lost.text], ['warn', 'Visitors can sign off, but the kiosk server is not answering.']);
+    assert.equal(lost.sub, 'Whether an incident is open for it could not be read just now. Checked 4 min ago.');
     // the mark of the status route counts again while the list cannot be read
     const marked = Object.assign(overview(kioskSilent), { kioskDown: { id: 7, since: new Date(NOW - 10 * MIN).toISOString() } });
     assert.equal(mv.verdict(marked, { now: NOW, kiosk: undefined, kioskUnread: true }).s, 'fault');
@@ -1236,8 +1239,8 @@ const freshRun = (state = 'ok', steps = okSteps()) => overview({ state, nextRunA
 test('the band of a silent kiosk server can be worked out when the page hands over no options', () => {
     const silent = { kioskServer: { answers: false, open: true, checkedAt: new Date(Date.now() - 4 * MIN).toISOString(), stale: false } };
     const said = mv.verdict(Object.assign(freshRun(), silent));
-    assert.deepEqual([said.s, said.text], ['warn', 'The kiosk server is not answering.']);
-    assert.match(said.sub, /^Visitors can still sign off\. No incident is open for it\. Checked 4 min ago\.$/);
+    assert.deepEqual([said.s, said.text], ['warn', 'Visitors can sign off, but the kiosk server is not answering.']);
+    assert.match(said.sub, /^No incident is open for it\. Checked 4 min ago\.$/);
 });
 
 // mtPaint() of maintenance.js with stand-ins for the page parts it writes to and for the painters it calls
@@ -1276,7 +1279,7 @@ test('a band sentence that moves under the database sentence is written as text,
     page.mt.local = down();
     page.mt.localMode = 'down';
     page.paint();
-    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not reachable.');
+    assert.equal(page.ids['mt-verdict'].textContent, 'Visitors may not be able to sign off: the database is not reachable.');
     assert.equal(page.ids['mt-verdict-sub'].innerHTML, 'Open: &lt;img src=x onerror=alert(1)&gt; &amp; more <a href="#i">See it</a>');
 });
 
@@ -1298,13 +1301,13 @@ test('while the panel shows, the band, the header dot, the Database box and the 
     assert.equal(page.el.band.dataset.s, 'warn');
     assert.equal(page.icon.innerHTML, 'icon alert');
     assert.deepEqual([page.ids['mt-pill'].dataset.s, page.ids['mt-pill-word'].textContent], ['warn', 'Needs a look']);
-    assert.equal(page.ids['mt-verdict'].textContent, 'The database is not reachable.');
+    assert.equal(page.ids['mt-verdict'].textContent, 'Visitors may not be able to sign off: the database is not reachable.');
     assert.match(page.ids['mt-verdict-sub'].innerHTML, /^The last visitor path check passed\./);
     assert.deepEqual(box(), ['warn', 'Not reachable']);
     assert.equal(page.el.node.database.said['aria-label'], 'Database: Not reachable');
     assert.equal(page.mt.twinIn.nodes.database.s, 'warn', 'the live map gets the same box');
     const dot = page.dots[2];
-    assert.deepEqual([dot.s, dot.base, dot.dot, dot.pill, dot.text], ['warn', 'warn', 'Database not reachable', 'Needs a look', 'The database is not reachable.']);
+    assert.deepEqual([dot.s, dot.base, dot.dot, dot.pill, dot.text], ['warn', 'warn', 'Database not reachable', 'Needs a look', 'Visitors may not be able to sign off: the database is not reachable.']);
     // every paint brings the panel up to date and lets the page ask the route again when that is due
     assert.deepEqual([page.panelPaints, page.syncs], [3, 3]);
     // the database answers again and the panel has ended: the page says what the path check says, as before

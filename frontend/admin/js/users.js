@@ -213,6 +213,7 @@ function usersSetCount(which, n) {
 // a list that did not load says so in its table, with Try again
 function showUsersLoadError(which, message) {
     const tbody = document.getElementById(`${which}-users-tbody`);
+    usersSetCount(which, '–');
     const again = which === 'active' ? 'loadActiveUsers()' : 'loadDeletedUsers()';
     if (tbody) tbody.innerHTML = usersEmptyRow(`Could not load the accounts: ${escapeHtml(String(message || 'no answer').replace(/\.$/, ''))}. <button type="button" class="ui-link" onclick="${again}">Try again</button>`);
 }
@@ -271,7 +272,7 @@ function usersOpenPages() {
 function usersRoleCards(name, current) {
     const pages = usersOpenPages();
     return `<fieldset class="users-role-cards">
-        <legend class="ui-label">Role</legend>
+        <legend class="ui-label">Role${name === 'edit-user-role' ? `: ${(USERS_ROLES.find((role) => role.value === current) || { name: 'not known' }).name} now` : ''}</legend>
         ${USERS_ROLES.map((role) => `
         <label class="users-role-card">
             <input type="radio" name="${name}" value="${role.value}"${role.value === current ? ' checked' : ''}>

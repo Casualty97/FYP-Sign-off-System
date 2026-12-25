@@ -56,43 +56,18 @@ function updateArchiveSelectionCount() {
     }
 }
 
-// Set quick date for bulk deletion
+// <Jun Kai start>
+// Set quick date for bulk deletion: a Singapore day, as the server counts it
 function setQuickDeleteDate(value) {
+    const months = { '3months': 3, '6months': 6, '1year': 12, '2years': 24, '3years': 36 }[value];
     const dateInput = document.getElementById('bulk-delete-date');
-    if (!dateInput || !value) return;
-    
-    const now = new Date();
-    let targetDate = new Date();
-    
-    switch (value) {
-        case '3months':
-            targetDate.setMonth(now.getMonth() - 3);
-            break;
-        case '6months':
-            targetDate.setMonth(now.getMonth() - 6);
-            break;
-        case '1year':
-            targetDate.setFullYear(now.getFullYear() - 1);
-            break;
-        case '2years':
-            targetDate.setFullYear(now.getFullYear() - 2);
-            break;
-        case '3years':
-            targetDate.setFullYear(now.getFullYear() - 3);
-            break;
-        default:
-            return;
-    }
-    
-    // Format date as YYYY-MM-DD
-    const year = targetDate.getFullYear();
-    const month = String(targetDate.getMonth() + 1).padStart(2, '0');
-    const day = String(targetDate.getDate()).padStart(2, '0');
-    dateInput.value = `${year}-${month}-${day}`;
-    
+    if (!dateInput || !months) return;
+    dateInput.value = formatDateToSGTString(monthsAgoSGT(months));
+
     // Automatically preview
     previewBulkDelete();
 }
+// <Jun Kai end>
 
 // Preview bulk deletion count
 async function previewBulkDelete() {
@@ -105,6 +80,14 @@ async function previewBulkDelete() {
         showNotification('Please select a date first', 'error'); // <Jun Kai/> a kit message instead of a browser box
         return;
     }
+
+    // <Jun Kai start>
+    // The last window takes its number from here, so the count of another day must not stay: not while this one is
+    // counted, not when the count fails, and not when an older answer comes last
+    const day = dateInput.value;
+    if (previewDiv) previewDiv.hidden = true;
+    if (bulkDeleteBtn) bulkDeleteBtn.disabled = true;
+    // <Jun Kai end>
     
     try {
         const response = await fetch('/api/admin/archive/preview-deletion', {
@@ -115,12 +98,13 @@ async function previewBulkDelete() {
             },
             body: JSON.stringify({
                 dateRange: {
-                    before: dateInput.value
+                    before: day // <Jun Kai/>
                 }
             })
         });
         
         const data = await response.json();
+        if (dateInput.value !== day) return; // <Jun Kai/> another day was picked since
         
         if (data.success) {
             if (previewNumber) previewNumber.textContent = data.count;
@@ -201,7 +185,8 @@ async function bulkDeleteByDate() {
     }
     
     // Show confirmation modal
-    const modal = showDeletionConfirmationModal(count, 'date', dateInput.value);
+    const day = dateInput.value; // <Jun Kai/> the day the window names is the day that is sent
+    const modal = showDeletionConfirmationModal(count, 'date', day);
     
     // <Jun Kai/> a refusal (a wrong password) is thrown, so the window shows it and stays open for another try
     modal.onconfirm = async (password) => {
@@ -212,7 +197,8 @@ async function bulkDeleteByDate() {
                 'x-username': sessionStorage.getItem('loggedUser')
             },
             body: JSON.stringify({
-                beforeDate: dateInput.value,
+                beforeDate: day, // <Jun Kai/>
+                expected: count, // <Jun Kai/> the server deletes nothing when it is another number by now
                 password: password
             })
         });
@@ -254,7 +240,8 @@ async function bulkDeleteByDate() {
 function showDeletionConfirmationModal(count, type, date = null) {
     document.getElementById('archive-delete-dialog')?.remove();
     const plural = count !== 1;
-    const when = type === 'date' ? new Date(date).toLocaleDateString() : '';
+    // the month as a word: 10/1/2026 reads as two different days
+    const when = type === 'date' ? new Date(date).toLocaleDateString('en-SG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
     const dialog = document.createElement('dialog');
     dialog.className = 'va-dialog archive-delete-dialog';
     dialog.id = 'archive-delete-dialog';
@@ -272,7 +259,7 @@ function showDeletionConfirmationModal(count, type, date = null) {
             <div class="ui-note ui-note-warn archive-delete-note">
                 <p>These are deleted for good:</p>
                 <ul>
-                    <li><strong>${count}</strong> archived feedback ${plural ? 'entries' : 'entry'}${type === 'date' ? `, everything archived before ${when}` : ''}</li>
+                    <li><strong>${count}</strong> archived feedback ${plural ? 'entries' : 'entry'}${type === 'date' ? `, everything signed off before ${when}` : ''}</li>
                     <li>Their answers and other data</li>
                     <li>Their photos on this PC</li>
                     <li>Visitor records that no other feedback uses</li>
@@ -292,7 +279,7 @@ function showDeletionConfirmationModal(count, type, date = null) {
         </div>
     </form>`;
     dialog.querySelector('h3').textContent = type === 'date'
-        ? `Delete ${count} record${plural ? 's' : ''} archived before ${when}?`
+        ? `Delete ${count} archived record${plural ? 's' : ''} from before ${when}?`
         : `Delete ${count} selected record${plural ? 's' : ''}?`;
 
     const form = dialog.querySelector('form');

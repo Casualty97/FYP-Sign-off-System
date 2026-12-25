@@ -48,7 +48,16 @@ Who gets the visitor passport of an email (backend/features/feedback/recentSignO
 - The thank you page asks for the earlier visits of the visitor's email. Only the device that signed off with this email in the last 15 minutes gets it (the address of the connection, never one from a header). Everybody else gets the answer for an email without a passport. All addresses of the kiosk PC count as one device.
 - To know this, the server keeps a hash of the email together with the address, only in memory. The hash is made with a key that is new at every start and is never written anywhere. It is gone after 15 minutes or when the server stops. After a restart in between, the page shows the current visit only.
 - The answer holds only what the page shows: the numbers of visits and stamps, the badges, and the last five visits with date, badge, topic and the start of the pledge. The name on the page is the one the visitor just typed.
+- The passport is an extra after the save. When the device cannot be remembered, for example because Windows does not tell the addresses of the PC, the passport is not shown there and the log says so once. The visitor still gets the answer that the sign off is saved.
 - Known limits: somebody can still sign off with the email of another person and then see that person's last five visits. That leaves a sign off on the Feedback page and sends an email to that person. Devices behind one shared address, and all visitors who use the same kiosk within 15 minutes, count as one device.
+
+What a visitor is told when something goes wrong (the end of POST /submit-feedback in routes.js, 26 Dec 2026):
+
+- Nothing was saved: "Feedback could not be submitted. Please try again."
+- The database had confirmed the save and something after it went wrong: the answer is still an error (500), but it says that the feedback is saved and asks not to send it again. A second try is stopped by the daily limit for the email (1 a day when nothing else is set). With a higher limit, no limit or no email it is saved twice.
+- The connection to the database broke before it answered the commit (withTransaction in backend/core/db.js marks the error with `commitUnknown`): the feedback may be saved or not. The visitor is asked to tell a staff member before sending it again. A commit that MySQL answered with an error is not saved. The staff member finds the answer by searching the name on the Feedback page. When MySQL stays away at that moment, the row of this sign off in Recent feedback is lost as well, and a second try during the outage only says "try again".
+- Before 26 Dec 2026 a fault while remembering the device for the passport came out as "please try again" for a sign off that was saved. The walls were not told, no email went out, and a second try was refused by the daily limit or, with a higher limit, saved twice. A row of that time whose save lost its connection reads as not saved, because nothing in it says that the end of the save is not known.
+- The server does not recognise a second try of the same sign off. Only the daily limit stops it, and that counts emails, not tries.
 <!-- <Jun Kai end> -->
 
 **Routes** (from tests/contracts/routes.snapshot.txt)

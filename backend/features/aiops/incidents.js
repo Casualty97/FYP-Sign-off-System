@@ -7,6 +7,7 @@
 //   title, explanation, evidence (object), opened_at, last_seen_at, acknowledged_at, acknowledged_by, resolved_at,
 //   resolved_by ('auto' when it cleared by itself), resolve_note, verdict, verdict_by, verdict_at, occurrences }; dates are ISO strings.
 const { TEST_PREFIX, isTest } = require('./fixes');
+const { FAULTS } = require('../email/mailFault');
 const { testIncident, testKinds, TEST_KIND_DEFAULT } = require('./testIncidents');
 
 const SEVERITIES = ['info', 'warn', 'critical'];
@@ -241,7 +242,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         const worse = rank(anomaly.severity) > rank(incident.severity);
         const higher = valueOf(anomaly.evidence) !== null && (valueOf(incident.evidence) === null || valueOf(anomaly.evidence) > valueOf(incident.evidence));
         // the incident shows the worst state seen so far (a fuller disk, a longer outage); the timeline keeps the steps
-        if (worse || higher) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence });
+        // The help for a mail login follows what the check says now: a password that is refused after the network came back
+        // needs other steps than a server that cannot be reached
+        const summaryOf = (evidence) => (evidence && typeof evidence.summary === 'string' ? evidence.summary : null);
+        const otherFault = anomaly.detector === 'services' && anomaly.subject === 'email' && summaryOf(anomaly.evidence) !== null && summaryOf(anomaly.evidence) !== summaryOf(incident.evidence);
+        // once a sign in was refused, a later answer about the network does not make the password right again
+        const refused = otherFault && ((incident.evidence && incident.evidence.refused === true) || summaryOf(incident.evidence) === FAULTS.refused);
+        if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: refused ? { ...anomaly.evidence, refused: true } : anomaly.evidence });
         if (worse) {
             fields.severity = anomaly.severity;
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity }, at);
@@ -584,7 +591,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 // offers False alarm, so "not marked wrong" stands in for Correct), latestEvents(ids, type, byId) -> { id: event } (the one with the latest time, or with byId the one written last),
 // verdicts(detector, sinceMs) -> [{ verdict, verdict_at }] newest first, deleteByFingerprintPrefix(prefix) -> count,
 // countByFingerprintPrefix(prefix) -> count, prune(beforeMs) -> count. Test incidents (fingerprint "test:...", or the
-// detector 'test' of before 17 Nov 2026) never count for examples() and verdicts(), so they never teach the advisor or tune a detector. Dates in can be Dates or ISO strings; dates out are ISO strings; evidence and detail are objects.
+// detector 'test' of before 17 Nov 2026) never count for examples() and verdicts(), so they never teach the advisor or tune a detector.
+// The wall screen does not count for verdicts() either: a false alarm there must not make the sign off alarm less sensitive. Dates in can be Dates or ISO strings; dates out are ISO strings; evidence and detail are objects.
 function memoryStore() {
     const incidents = [];
     const events = [];
@@ -651,7 +659,7 @@ function memoryStore() {
                 .sort(byResolved).slice(0, limit).map(copy);
         },
         async verdicts(detector, sinceMs) {
-            return incidents.filter((row) => row.detector === detector && row.verdict && ms(row.verdict_at) >= sinceMs && !isTest(row))
+            return incidents.filter((row) => row.detector === detector && row.fingerprint !== WALL_FINGERPRINT && row.verdict && ms(row.verdict_at) >= sinceMs && !isTest(row))
                 .sort((a, b) => ms(b.verdict_at) - ms(a.verdict_at)).slice(0, 20).map((row) => ({ verdict: row.verdict, verdict_at: row.verdict_at }));
         },
         async deleteByFingerprintPrefix(prefix) {
@@ -772,8 +780,8 @@ function sqlStore(db) {
             return rows.map(fromRow);
         },
         async verdicts(detector, sinceMs) {
-            const rows = await all('SELECT verdict, verdict_at FROM incidents WHERE detector = ? AND verdict IS NOT NULL AND verdict_at >= ? AND fingerprint NOT LIKE ? ORDER BY verdict_at DESC LIMIT 20',
-                [String(detector || ''), new Date(sinceMs), `${TEST_PREFIX}%`]);
+            const rows = await all('SELECT verdict, verdict_at FROM incidents WHERE detector = ? AND verdict IS NOT NULL AND verdict_at >= ? AND fingerprint NOT LIKE ? AND fingerprint <> ? ORDER BY verdict_at DESC LIMIT 20',
+                [String(detector || ''), new Date(sinceMs), `${TEST_PREFIX}%`, WALL_FINGERPRINT]);
             return rows.map((row) => ({ verdict: row.verdict, verdict_at: iso(row.verdict_at) }));
         },
         // only by an exact prefix ("example:", the Example incidents removed on 17 Nov 2026), never a pattern a caller builds
@@ -809,7 +817,8 @@ function sqlStore(db) {
 // tablet or the disk? Only these change the sentence at the top of the Maintenance page and the button in the header. A
 // busy server PC or more log lines than usual do not
 const SIGN_OFF_DETECTORS = ['path', 'tablets', 'disk'];
-const touchesSignOff = (incident) => !!incident && (SIGN_OFF_DETECTORS.includes(incident.detector)
+const WALL_FINGERPRINT = 'path:fault:wall'; // the page on the wall (maintenance/wallPresence.js): no part of a sign off
+const touchesSignOff = (incident) => !!incident && incident.fingerprint !== WALL_FINGERPRINT && (SIGN_OFF_DETECTORS.includes(incident.detector)
     || (incident.detector === 'services' && ['down', 'slow'].includes(incident.kind)));
 
 module.exports = { createEngine, touchesSignOff, memoryStore, sqlStore, outageAnomaly, OUTAGE_FINGERPRINT, restartAnomaly, RESTART_FINGERPRINT, putBackAnomaly, PUTBACK_FINGERPRINT, SEVERITIES, VERDICTS, SEEN_EVERY_MS, SEEN_LATER_MS, LOOK_KEPT_MS, TEST_RESOLVE_MS, DOWN_QUIET_MS, LIST_LIMIT, LIST_MAX };

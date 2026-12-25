@@ -299,21 +299,25 @@ pinned in `scripts/install/runtime.js`. The result is in `C:\rpkb\dist`.
 
 `release.yml` builds the zip after CI passes on main and publishes it, with `get-kiosk.ps1`, as a normal GitHub
 Release, so `releases/latest/download/<name>` always gives the newest one. The zips are never committed. After
-publishing, it deletes the older releases it made (tags `build-<number>-<commit>` with a lower number), so only the
-newest one stays; a release made by hand is never deleted, and the git tags stay. CI runs can finish out of order,
-so a run for an older commit than the newest release publishes nothing. Keep a copy of a zip elsewhere if an older
-build may be needed again.
+publishing, it deletes the older releases it made (tags `build-<number>-<commit>` with a lower number), except the two
+builds just before the new one, so there is always a build to go back to. A release made by hand is never deleted, and
+the git tags stay. The kiosks and the one command install only ask for the newest release. CI runs can finish out of
+order, so a run for an older commit than the newest release publishes nothing. The workflow can also be started by hand
+("Run workflow"), but it only builds main and stops when CI has not passed for that commit. Keep a copy of a zip
+elsewhere if a build older than the last three may be needed again.
 
 ## Tests
 
-CI job `package` (Windows runner): builds the package, runs `tests/install/kiosk-data.test.ps1` (the passphrase
-lock) and `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a
-put back build, which old backups an update deletes, and that every command the scripts call exists), then
+CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.ps1` (the passphrase lock) and
+`tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a put back
+build, which old backups an update deletes, and that every command the scripts call exists), and
 `tests/install/power-cut.test.ps1` (an update, an uninstall and an install over kept data, cut off after every single
-file operation, on made up folders with stand ins for MySQL and the servers; with `-Twice` every repair is cut off
-once more) and `tests/install/package-flow.ps1`: the one
-command install from a download, the MySQL service stopped and started again, a repair through the package's
-`install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
+file operation, on made up folders with stand ins for MySQL and the servers; with `-Twice` every repair is cut off once
+more). They make their own small files, so they do not wait for the package.
+
+CI job `package` (another Windows runner, at the same time): builds the package, then runs
+`tests/install/package-flow.ps1`: the one command install from a download, the MySQL service stopped and started
+again, a repair through the package's `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
 a refused older package, the installed `update.cmd` with another source, an export, an uninstall that keeps the
 data, a reinstall cut off half way and then finished, a full uninstall, a laptop install that loads the exported

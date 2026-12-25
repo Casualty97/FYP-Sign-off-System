@@ -1375,11 +1375,13 @@ B1, the wall screen browser on the wall PC:
 2. Watch the live twin on "Maintenance and Diagnostics".
 
 What should show: the wall's label reads "Screen open" at first and changes to "No screen since" with a time, 3
-minutes after the wall screen last asked the kiosk server. No incident opens, because no detector watches the wall
-screens (`backend/features/aiops/detectors.js`). Nothing opens the browser again. No code does that.
+minutes after the wall screen last asked the kiosk server. While the kiosk is open, 10 to 12 minutes after the last load
+the page says that the wall screen has not loaded its leaves, and the incident "Wall screen stopped loading its leaves"
+opens (`backend/features/maintenance/wallPresence.js`). The wall must have been watched for those 10 minutes, so do not
+restart a server meanwhile. Nothing opens the browser again. No code does that.
 
 Undo: open the wall page again the way the centre opens it every morning. The label should read "Screen open"
-again after the page has loaded.
+again after the page has loaded, and the incident closes by itself about 10 minutes later.
 
 B2, the browser on one kiosk tablet:
 
@@ -1833,8 +1835,8 @@ Installer:
 Device recovery:
 
 - With "Email every admin about faults" on, a drill sends real emails to every active admin.
-- No detector watches the wall screen browser. A closed wall browser opens no incident, and nothing opens it again
-  (drill B1).
+- A closed wall browser opens an incident after 10 to 12 minutes while the kiosk is open, but nothing opens it again
+  (drill B1). Nothing can tell whether the monitor of the wall is on.
 - No fix of the kiosk starts its own MySQL. After a normal stop of the service, a person has to start it (drill D).
   Windows is set to start the service again only when the MySQL program ended by itself, and no drill on this page
   tests that (`Install-MySqlService` in `scripts/install/package/KioskMachine.ps1`).

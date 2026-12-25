@@ -1074,6 +1074,10 @@ test('without stand ins a press runs the real health check, record reads and set
     const store = memoryStore();
     require.cache[engineFile] = { id: engineFile, filename: engineFile, loaded: true, exports: { store } };
     t.after(() => { if (kept) require.cache[engineFile] = kept; else delete require.cache[engineFile]; });
+    // a server that ran in this copy minutes ago has left its readings, and they would be found
+    const readings = require('../../backend/features/aiops/serverReadings')._state, readingsDir = readings.dir;
+    readings.dir = require('path').join(require('os').tmpdir(), `no-readings-${process.pid}`);
+    t.after(() => { readings.dir = readingsDir; });
     const real = require('../../backend/features/maintenance/guide');
     const opened = Date.now() - 5 * MIN;
     const id = await store.insert(incident({ evidence: { ...EVIDENCE, since: iso(opened - MIN) }, opened_at: iso(opened), last_seen_at: iso(opened + 4 * MIN) }));

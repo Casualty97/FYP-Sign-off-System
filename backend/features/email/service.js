@@ -32,6 +32,7 @@ const paths = require('../../core/paths');
 const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const { getEmailConfig, emailConfigProblem } = require('./configStore');
+const { mailFault } = require('./mailFault'); // <Jun Kai/>
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
 
@@ -1533,6 +1534,7 @@ async function checkEmailService() {
         return {
             available: false,
             error: error.message,
+            fault: mailFault(error), // <Jun Kai/>
             sender: SENDER_EMAIL
         };
     }
