@@ -28,7 +28,7 @@ const dashboardWidgets = (function () {
         alerts: { url: '/api/admin/intervention-alerts', pick: (d) => d.alerts },
         passport: { url: '/api/admin/journey-passport', pick: (d) => d.passport },
         kiosk: { url: '/api/admin/server/status', pick: (d) => d },
-        overview: { url: '/api/admin/maintenance/overview', pick: (d) => d },
+        overview: { url: '/api/admin/maintenance/overview', pick: (d) => d.overview },
         // the database check answers 500 with the reason when the database is down: an answer, not a failed load
         database: { url: '/api/test-db', pick: (d) => d, anyStatus: true },
         'trends:week': trend('week'),
@@ -608,7 +608,7 @@ const dashboardWidgets = (function () {
                 const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
                 // the rough range of the Maintenance page beside the number, when it is about the same estimate
                 const est = got('overview').value && got('overview').value.disk, range = est && !old && !disk.passed && days !== null && Math.round(Number(est.days)) === days && Number.isFinite(est.daysLow) && est.daysLow !== est.daysHigh
-                    ? Number.isFinite(est.daysHigh) && est.daysHigh <= 3650 ? ', rough range ' + est.daysLow + ' to ' + est.daysHigh + ' days' : ', not before ' + est.daysLow + ' days' : '';
+                    ? Number.isFinite(est.daysHigh) && est.daysHigh <= 3650 ? ' (' + est.daysLow + ' to ' + est.daysHigh + ')' : ' (not before ' + est.daysLow + ')' : '';
                 return stat(it.size, head, (days === null ? 'the disk is not filling up' : disk.passed ? 'the estimated full date is over' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
             }
         },
