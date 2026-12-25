@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
-// The used disk space of the last 30 days, one average an hour. The Hardware page's disk forecast up to 48 hours ahead
-// and the Maintenance page's disk prediction both start from these points. Further ahead the Hardware page works on
-// daily averages instead, so its number can differ from the Maintenance page then.
+// The used disk space of the last 30 days, one average an hour. Every disk forecast starts from these points: the
+// Hardware page and the dashboard at every forecast length, and the Maintenance page. The detector reads the same
+// averages with its own query (aiops/engine.js), and forecast.diskForecast rounds both the same way.
 // <Jun Kai start>
 // loaded on first use, so the unit tests run without a database
 const db = () => require('../../core/db');

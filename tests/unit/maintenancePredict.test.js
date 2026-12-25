@@ -4,7 +4,7 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { slopeRange, dailyMeans, diskOutlook, predictor, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS } = require('../../backend/features/maintenance/predict');
+const { slopeRange, diskOutlook, predictor, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS } = require('../../backend/features/maintenance/predict');
 const forecast = require('../../backend/features/hardware/forecast');
 
 const T0 = Date.parse('2026-12-01T00:00:00.000Z');
@@ -27,12 +27,7 @@ test('the growth line: an exact line has no spread, and too few points give noth
     assert.equal(slopeRange(null), null);
 });
 
-test('the range is worked out on one average a day, with the t value for the number of days', () => {
-    assert.deepEqual(dailyMeans([{ t: T0, v: 10 }, { t: T0 + 2 * HOUR, v: 12 }, { t: T0 + DAY, v: 20 }, { t: T0 + DAY, v: null }]), [
-        { t: T0 + HOUR, v: 11 },
-        { t: T0 + DAY, v: 20 }
-    ]);
-    assert.deepEqual(dailyMeans(null), []);
+test('the t value for the number of days', () => {
     assert.equal(tOf(1), 3.078);
     assert.equal(tOf(6), 1.44);
     assert.equal(tOf(31), 1.282);
