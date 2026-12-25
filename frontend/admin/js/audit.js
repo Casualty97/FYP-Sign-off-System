@@ -260,7 +260,7 @@ const AUDIT_SENTENCES = {
     SWITCH_ON_POLICY: 'switched on the operating hours policy "{text}"',
     SWITCH_OFF_POLICY: 'switched off the operating hours policy "{text}"',
     REORDER_POLICIES: 'changed the order of the {n} operating hours policies',
-    POLICIES_SAVED_AGAIN: 'saved the {n} operating hours policies again',
+    POLICIES_SAVED_AGAIN: 'saved the {n} operating hours policies again after their file was damaged or gone',
     ENABLE_ALL_POLICIES: 'switched on all {n} operating hours policies',
     DISABLE_ALL_POLICIES: 'switched off all {n} operating hours policies',
     UNDO_POLICY_CHANGE: 'took back an operating hours change',
