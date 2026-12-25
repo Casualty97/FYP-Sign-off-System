@@ -23,9 +23,9 @@ const HOUR = 3600000;
 const DAY = 24 * HOUR;
 // 25 Dec 2026, 10 am in Singapore: 8 days of hourly readings end here, with 18 GB free and about 3 GB more a day
 const LAST = Date.parse('2026-12-25T02:00:00.000Z');
-const TOTAL = 141.5;
+const TOTAL = 141.8;
 const readings = (end = LAST, perDay = 3) => Array.from({ length: 193 }, (_, i) => ({
-    t: end - (192 - i) * HOUR, v: Math.round((100 + (perDay * i) / 24 + 0.5 * (Math.floor(i / 24) % 2 ? 1 : -1)) * 10) / 10
+    t: end - (192 - i) * HOUR, v: Math.round((100 + (perDay * i) / 24 + 0.2 * (Math.floor(i / 24) % 2 ? 1 : -1)) * 10) / 10
 }));
 
 const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } };
@@ -115,7 +115,7 @@ test('without new readings the dates never move; an old estimate says so and aft
     ]);
     const old = await f.at(96 * HOUR);
     assert.match(f.card(old), /^18\.0 GB was free on Fri 25 Dec The disk may be full in about 2 days\. Last estimate from Fri 25 Dec, newer readings could not be read\. Between 1 and 3 days , Wed 30 Dec to Fri 1 Jan\. Show details/);
-    assert.match(f.card(old), /Used 124 GB of 142 GB Daily growth 3\.0 GB Readings used 8 days up to Fri 25 Dec Time left about 2 days Rough range 1 to 3 days Actual use can change\./);
+    assert.match(f.card(old), /Used 124 GB of 142 GB Daily growth 3\.1 GB \(last 7 days\) Readings used 8 days up to Fri 25 Dec Time left about 2 days Rough range 1 to 3 days Actual use can change\./);
     // the reads work again: new readings, new dates
     f.down = false;
     f.points = readings(LAST + 97 * HOUR);
@@ -367,10 +367,10 @@ function series(t, points) {
             const sums = new Map();
             for (const x of points.filter((q) => q.t >= now - p[2] * 1000)) {
                 const key = Math.floor(x.t / 1000 / p[0]) * p[0], s = sums.get(key) || { t: key, n: 0, sum: 0, k: 0 };
-                s.n += x.n || 60; s.sum += x.v; s.k++; s.total = Math.max(s.total || 0, x.total || TOTAL);
+                s.n += x.n || 60; s.sum += x.v; s.k++; s.cpu = x.cpu; s.total = Math.max(s.total || 0, x.total || TOTAL);
                 sums.set(key, s);
             }
-            return [...sums.values()].map((s) => ({ t: s.t, n: s.n, disk: 50, diskUsedGb: s.sum / s.k, diskTotalGb: s.total }));
+            return [...sums.values()].map((s) => ({ t: s.t, n: s.n, cpu: s.cpu, disk: 50, diskUsedGb: s.sum / s.k, diskTotalGb: s.total }));
         }
         return [{ next: null, days: 0, oldest: null, newest: null }];
     };
@@ -399,8 +399,18 @@ test('the Hardware page: after two days without a new sample the full date stays
     // the kept answer of the long forecast is counted again too
     assert.equal((await ask(2 * DAY + 5 * 60000, 720)).disk.fullAt, long.fullAt);
     assert.equal((await ask(9 * DAY, 24)).disk.passed, true);
-    // only the daily summaries reach back 40 days: the start of the last day stands in for the hour
-    assert.equal((await ask(40 * DAY, 720)).disk.measuredAt, '2026-12-25T00:00:00.000Z');
+    // the disk uses the same 30 days of hourly readings at every forecast length, so 40 days later both say the same: no date
+    for (const horizon of [24, 720]) assert.equal((await ask(40 * DAY, horizon)).disk, null, 'horizon ' + horizon);
+});
+
+test('the Hardware page: after the clock was set back no kept answer from a time still to come is used', async (t) => {
+    const points = readings().map((p, i) => ({ ...p, cpu: i }));
+    const ask = series(t, points);
+    const long = await ask(0, 720), short = await ask(0, 24);
+    assert.equal(long.disk.measuredAt, new Date(LAST).toISOString());
+    const back = await ask(-DAY, 720), shortBack = await ask(-DAY, 24);
+    assert.equal(back.disk.measuredAt, new Date(LAST - DAY).toISOString());
+    assert.notDeepEqual(shortBack.replay.cpu.usual, short.replay.cpu.usual, 'the past days are read again');
 });
 
 test('the Hardware page: the first samples after a break count at once, and a reading from a time still to come never does', async (t) => {
