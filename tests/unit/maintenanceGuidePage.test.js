@@ -136,6 +136,8 @@ test('the guide takes the place of the list and of the flagged line, and a panel
     has(p.body(), '<div class="mt-todo">' + BOX + '<p class="mt-go-k">Your next step</p>', KNOWN + '<h4>Found so far</h4>');
     hasNot(p.body(), LIST, 'mt-flag');
     assert.equal(count(p.body(), 'Your next step</p>'), 1, 'one next step, not two');
+    // the facts beside it and the folded checks are not in the box that takes the focus
+    assert.ok(p.body().indexOf('<details class="mt-proc mt-all">') > p.body().indexOf(KNOWN));
     assert.deepEqual([p.body().endsWith('proves no cause.</p></div></details>'), p.acts()], [true, ['guide-checks']]);
     const grey = (words) => `<p class="mt-soft mt-gap">${words}</p>`;
     const drawn = [[null, ''], [undefined, ''], [{ v: 1, refused: 'error' }, grey('The step by step help is not available for this incident right now.')],

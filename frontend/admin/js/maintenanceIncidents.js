@@ -737,7 +737,7 @@ function miPartView(fault) {
     });
 }
 
-// an Operating Hours save that closed the kiosk in opening hours: what it does, and Undo or Keep for a System Admin
+// an Operating Hours save that closed the kiosk in opening hours: what it does, and for a System Admin the way back or to keep it
 function miPolicyView(fault) {
     const c = mi.policy.change, back = !c ? mi.policy.undone : null, P = miPanelParts();
     const kept = c && c.kept, undoing = mi.policy.doing === 'undo';
@@ -1075,7 +1075,7 @@ function miPolicyLoad() {
         .finally(() => { mi.policy.loading = false; mtPaint(); });
 }
 
-// the band only says what happened; Undo and Keep are in the policy card of the right column
+// the band only says what happened; the two buttons are in the panel (miPolicyView)
 function miPolicyBand(v) {
     const c = mi.policy.change;
     if (!c) return null;

@@ -107,6 +107,7 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
         const said = await shown(events, more);
         assert.deepEqual([said.title, said.sentence], [title, sentence]);
         assert.deepEqual([said.tag, said.week, said.dot, said.kind, said.box], short);
+        assert.equal(said.topic, 'How it ended');
         // the picture of its row in Recent activity: blue arrows only for a fix that is told as what ended it
         assert.equal(said.feedKind, said.kind !== 'itself' ? 'person' : / with an? .*fix/.test(title) ? 'fix' : 'ok');
         // the mark on the timeline is drawn with that dot
@@ -164,6 +165,8 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         assert.equal(said.stale, said.fix);
         assert.ok(said.fix.startsWith(said.early.replace(/ (Try again|Approve and start)$/, '')), said.early);
         assert.equal(said.box, /failed|no clear result/.test(fix) ? 'bad' : /is running|Checking that|Fixes need approval|othing was started: the|started nothing itself|It is not recorded/.test(fix) ? '' : 'done');
+        // the small line over the block says what the block is about, so a fix that waits is the only next step
+        assert.equal(said.topic, /is running|Checking that/.test(fix) ? 'Being fixed' : /Fixes need approval/.test(fix) ? 'Your next step' : 'What happened');
         assert.equal(said.band[1], band[1]);
         if (band[0] instanceof RegExp) assert.match(said.band[0], band[0]);
         else assert.equal(said.band[0], band[0]);

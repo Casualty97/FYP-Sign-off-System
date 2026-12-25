@@ -236,6 +236,18 @@ test('a closed incident says how it closed, and its checks only look in the reco
     hasNot(say(after), 'does not show that it will last');
 });
 
+test('with nothing left to do a closed incident has one grey line, and an open one says how it goes on', () => {
+    const none = (g) => ({ ...g, next: { ...g.next, next: null, answers: [], again: [], recheck: false } });
+    const shut = none(guideOf([opened(), started(), closing()], CLOSED)), BARE = '<div class="mt-walk" tabindex="-1" role="group" aria-label="Your next step">';
+    assert.equal(parts(shut).next, BARE + '<p class="mt-soft">No step to take right now.</p></div>');
+    assert.equal(parts({ ...shut, stepsLeft: 0 }).next, BARE + '<p class="mt-soft">This help has no step left. No more steps can be saved for this incident.</p></div>');
+    // a question that can still be answered, or a step that was not saved, brings the box back
+    has(parts({ ...shut, next: { ...shut.next, answers: ['restart'] } }).next, '<div class="mt-go mt-walk"', '<p class="mt-go-q">No step to take right now</p>', 'data-act="guide-answer-restart-done"');
+    has(parts(shut, { unsaved: { saved: 'no', step: rules.stateOf([opened(), answered(33, 'backup', 'no')], OPENED).steps[0] } }).next, '<div class="mt-go mt-walk"', 'mt-walk-unsaved');
+    const open = none(guideOf([opened(), startedWith(reading(31, 14))]));
+    assert.equal(words(parts(open).next), 'Your next step No step to take right now One answer under the alarm line does not show that it will last. The incident closes by itself after 10 minutes without the alarm.');
+});
+
 test('what holds for two leads stands once, at the first one', () => {
     const two = guideOf([opened(), started(1240, { archive: archive([run(at(12), at(18))]), exports: exported([job(at(13), 'DATA_EXPORT_STARTED')]) })]);
     const text = say(two);
