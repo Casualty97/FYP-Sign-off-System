@@ -88,6 +88,8 @@ function Install-MySqlFiles {
     if (Test-Path -LiteralPath $m.Mysqld) {
         # the program files are there: kept when the package brings the same version
         $have = Get-MySqlVersion $Root
+        # the PC went off before the new MySQL had answered: the old one can still come back
+        if (Test-Path -LiteralPath $old) { $script:MySqlOld = $old }
         if (-not $MySqlVersion -or $have -eq $MySqlVersion) { Write-Ok "MySQL $have program files are already there"; return }
         if ((Compare-MySqlVersion $MySqlVersion $have) -lt 0) { throw "the package brings MySQL $MySqlVersion, older than the MySQL $have already installed; a database is never opened by an older MySQL" }
         Write-Info "MySQL $have is replaced by $MySqlVersion (the data folder is kept and upgraded when the service starts)"
@@ -277,7 +279,7 @@ try {
             # the whole folder, only when it is an install's folder (its record says so)
             if (Test-Path -LiteralPath $Root) {
                 if (-not (Test-Path -LiteralPath (Get-InstallFile $Root))) { throw "$Root has no install record, so it was not deleted" }
-                if (-not (Remove-Tree $Root)) { throw "$Root could not be deleted (is a file in it open?)" }
+                if (-not (Remove-KioskRoot $Root)) { throw "$Root could not be deleted (is a file in it open?)" }
                 Write-Ok "folder $Root removed, with the database and the visitor data"
             }
         } else {

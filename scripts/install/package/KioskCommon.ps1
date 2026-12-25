@@ -151,30 +151,24 @@ function Write-JsonFile([string]$Path, $Value) {
     Write-TextFile $Path ($Value | ConvertTo-Json -Depth 8)
 }
 
+# Antivirus can hold a file for a moment, so a step with one file is tried a few times
+function Invoke-Patiently([string]$What, [scriptblock]$Step) {
+    for ($try = 1; $true; $try++) {
+        try { & $Step; return } catch { if ($try -ge 6) { throw "could not ${What}: $($_.Exception.Message)" } }
+        Start-Sleep -Milliseconds 500
+    }
+}
 function Save-ToDisk([string]$Path) {
-    $s = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'Read')
-    try { $s.Flush($true) } finally { $s.Dispose() }
+    Invoke-Patiently "save $Path" { $s = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'Read'); try { $s.Flush($true) } finally { $s.Dispose() } }
 }
-# Takes the place of $To in one step when it is there, so there is never a moment without that file.
-# Antivirus can hold a file for a moment, so moving and deleting one is tried a few times
+# Takes the place of $To in one step when it is there, so there is never a moment without that file
 function Move-File([string]$From, [string]$To) {
-    for ($try = 1; $true; $try++) {
-        try {
-            if ([IO.File]::Exists($To)) { [IO.File]::Replace($From, $To, [NullString]::Value) } else { [IO.File]::Move($From, $To) }
-            return
-        } catch { if ($try -ge 6) { throw "could not move $From to ${To}: $($_.Exception.Message)" } }
-        Start-Sleep -Milliseconds 500
-    }
+    Invoke-Patiently "move $From to $To" { if ([IO.File]::Exists($To)) { [IO.File]::Replace($From, $To, [NullString]::Value) } else { [IO.File]::Move($From, $To) } }
 }
-function Remove-File([string]$Path) {
-    for ($try = 1; $true; $try++) {
-        try { [IO.File]::Delete($Path); return } catch { if ($try -ge 6) { throw "could not delete ${Path}: $($_.Exception.Message)" } }
-        Start-Sleep -Milliseconds 500
-    }
-}
+function Remove-File([string]$Path) { Invoke-Patiently "delete $Path" { [IO.File]::Delete($Path) } }
 # Written beside its place, pushed to the disk and then renamed: a power cut leaves the old file or the new one, never half
 function Copy-WholeFile([string]$From, [string]$To) {
-    [IO.File]::Copy($From, "$To.part", $true)
+    Invoke-Patiently "copy $From" { [IO.File]::Copy($From, "$To.part", $true) }
     Save-ToDisk "$To.part"
     Move-File "$To.part" $To
     Save-ToDisk $To # now the new name is on the disk too
@@ -208,6 +202,7 @@ function Get-StampedFolder([string]$Root, [string]$End) {
 $StartFile = 'startAll.js'
 $PutAwayFile = 'startAll.put-away.js'
 function Test-AppClosed([string]$App) { return (Test-Path -LiteralPath (Join-Path $App $PutAwayFile)) }
+function Test-AppOpen([string]$App) { return ((Test-Path -LiteralPath (Join-Path $App $StartFile)) -and -not (Test-AppClosed $App)) }
 function Close-App([string]$App) {
     $start = Join-Path $App $StartFile
     if (-not (Test-AppClosed $App)) {
@@ -219,13 +214,21 @@ function Close-App([string]$App) {
 function Open-App([string]$App) { if (Test-AppClosed $App) { Move-File (Join-Path $App $PutAwayFile) (Join-Path $App $StartFile) } }
 
 function Get-UnfinishedFile([string]$Root) { return (Join-Path $Root 'data\update-unfinished.json') }
+# $null when it cannot be read or names no build. Then nobody knows what to do with the database, so nothing goes on
+function Read-UnfinishedNote([string]$Root) {
+    $note = Read-JsonFile (Get-UnfinishedFile $Root)
+    if ($note -and $note.to) { return $note }
+}
 # Why the update has to be taken back first, or $null
 function Get-UnfinishedUpdate([string]$Root) {
     $file = Get-UnfinishedFile $Root
     if (-not (Test-Path -LiteralPath $file)) { return $null }
-    $note = Read-JsonFile $file
+    $note = Read-UnfinishedNote $Root
     if (-not $note) { return "an update did not finish, and its note $file cannot be read" }
-    return "the update to build $($note.to) stopped half way (was the PC turned off?), and the version and database from before it still have to be put back: run update.cmd, or install.cmd of a package of build $($note.to) or newer"
+    $half = "the update to build $($note.to) stopped half way (was the PC turned off?)"
+    # Next to the note the kiosk is always closed. Only an older package, which does not know the note, can have opened it
+    if (Test-AppOpen (Join-Path $Root 'app')) { return "$half, and then an older package opened the kiosk again. A developer has to decide which database counts: the one of now or the backup $($note.backup)" }
+    return "$half, and the version and database from before it still have to be put back: run update.cmd, or install.cmd of a package of build $($note.to) or newer"
 }
 
 # A file that only the running installer can open. Windows lets go of it when the installer ends, also after a crash,
@@ -318,6 +321,13 @@ function Remove-Tree([string]$Path) {
         Start-Sleep -Seconds 2
     }
     return (-not (Test-Path -LiteralPath $Path))
+}
+# Deletes the whole kiosk folder. The record (data\install.json) goes last, so after a cut a second try still finds the rest
+function Remove-KioskRoot([string]$Root) {
+    foreach ($in in @($Root, (Join-Path $Root 'data'))) {
+        foreach ($d in @(Get-ChildItem -LiteralPath $in -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'data' })) { [void](Remove-Tree $d.FullName) }
+    }
+    return (Remove-Tree $Root)
 }
 # A rename on the same drive: instant for any size. Antivirus or an open Explorer window can hold it for a moment.
 function Move-Folder([string]$From, [string]$To, [int]$Tries = 6) {
@@ -618,7 +628,8 @@ function Start-KioskMySql([string]$Root, [int]$Port, [string]$Mode) {
     if ($Mode -eq 'service') {
         & sc.exe start $ServiceName 2>&1 | Out-Null
     } else {
-        Start-Process -FilePath $m.Mysqld -ArgumentList @((ConvertTo-Arg "--defaults-file=$($m.Ini)")) -WindowStyle Hidden | Out-Null
+        # in its own folder: start-kiosk.cmd stands in app, and a program that stands there blocks every update
+        Start-Process -FilePath $m.Mysqld -ArgumentList @((ConvertTo-Arg "--defaults-file=$($m.Ini)")) -WorkingDirectory $m.Base -WindowStyle Hidden | Out-Null
     }
     return (Wait-TcpOpen $Port 90)
 }

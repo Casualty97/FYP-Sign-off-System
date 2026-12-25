@@ -46,7 +46,8 @@ function Write-KeptReadme([string]$Root) {
         '  mysql-data      the database (only administrators can open this folder)',
         '  data\backups    the database copies made before each update',
         '',
-        'To use the data again, run install.cmd of any package with this folder (the default folder, or -InstallDir).',
+        'To use the data again, run install.cmd of a package that is not older than the removed kiosk, with this folder',
+        '(the default folder, or -InstallDir).',
         'To delete it for good, run uninstall.cmd -RemoveData -InstallDir "' + $Root + '" from a package.',
         'The encryption key in data\kept\app\backend\.env is needed to read stored emails and archive zips.'
     ) -join "`r`n"
@@ -194,24 +195,23 @@ function Invoke-Uninstall {
         $m = Get-MySqlPaths $root
         if (Test-Path -LiteralPath $m.Base) { if (Remove-Tree $m.Base) { Write-Ok "removed $($m.Base)" } }
         if ($RemoveData -and (Test-Path -LiteralPath $root)) {
-            if (Remove-Tree $root) { Write-Ok "removed $root, with the database and the visitor data" } else { Write-Bad "$root could not be deleted (is a file in it open?)" }
+            if (Remove-KioskRoot $root) { Write-Ok "removed $root, with the database and the visitor data" } else { Write-Bad "$root could not be deleted (is a file in it open?)" }
         }
     }
 
-    $dataKept = -not $RemoveData
-    if ($dataKept -and (Test-Path -LiteralPath $root)) {
-        $record = [pscustomobject]@{ kept = $true; keptAt = (Get-Date).ToString('s'); build = $info.build; mode = $info.mode; port = $info.port; mysqlPort = $info.mysqlPort; mysqlVersion = $info.mysqlVersion; root = $root; items = @(@($info.items | Where-Object { $_.id -eq 'root' -or $_.id -eq 'mysql-data' })) }
-        Save-InstallInfo $root $record
-    }
-
     Write-Step 'Check that nothing is left'
+    $dataKept = -not $RemoveData
     $left = @(Get-Leftovers $root $info $dataKept)
     if ($left.Count) {
         foreach ($l in $left) { Write-Bad "still there: $l" }
-        # without this record a second try would not know what to remove
-        if ($RemoveData -and (Test-Path -LiteralPath $root)) { Save-InstallInfo $root $info }
+        # with the whole record a second try knows what to remove
+        if (Test-Path -LiteralPath $root) { Save-InstallInfo $root $info }
         Write-Info "Log file: $script:LogFile"
         return $ExitFailed
+    }
+    if ($dataKept -and (Test-Path -LiteralPath $root)) {
+        $record = [pscustomobject]@{ kept = $true; keptAt = (Get-Date).ToString('s'); build = $info.build; mode = $info.mode; port = $info.port; mysqlPort = $info.mysqlPort; mysqlVersion = $info.mysqlVersion; root = $root; items = @(@($info.items | Where-Object { $_.id -eq 'root' -or $_.id -eq 'mysql-data' })) }
+        Save-InstallInfo $root $record
     }
     if ($dataKept) { Write-Ok "the kiosk is removed; only its visitor data is kept in $root (see $root\data\README.txt)" }
     else { Write-Ok 'nothing of the kiosk is left: no folder, service, shortcut, firewall rule or scheduled task' }

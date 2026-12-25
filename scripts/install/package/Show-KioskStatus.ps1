@@ -13,7 +13,7 @@ $version = Read-JsonFile (Join-Path $app 'version.json')
 Write-Ok "build $($info.build) in $root ($($info.role)), installed $($info.installedAt), updated $($info.updatedAt)"
 if ($version) { Write-Info "Node.js $($version.node), MySQL $($info.mysqlVersion), commit $($version.commit)" }
 $unfinished = Get-UnfinishedUpdate $root
-if ($unfinished) { Write-Bad "$unfinished. The kiosk does not start until then" }
+if ($unfinished) { Write-Bad "$unfinished.$(if (Test-AppClosed (Join-Path $root 'app')) { ' The kiosk does not start until then' })" }
 foreach ($line in @(Get-MissingSignOffs $root)) { Write-Bad $line }
 if ($info.mode -eq 'service') {
     $state = Get-ServiceState
