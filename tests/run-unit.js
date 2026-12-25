@@ -14,6 +14,8 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
+// a file that hangs is ended and named after this time, or the job would only stop at its own limit and name nothing
+const FILE_LIMIT_MS = 5 * 60000;
 const relative = (file) => path.relative(path.join(ROOT, 'tests', 'unit'), file).split(path.sep).join('/');
 
 function findTests(dir = path.join(ROOT, 'tests', 'unit')) {
@@ -30,7 +32,7 @@ async function* reporter(source) {
         if (type === 'test:summary' && data.file) yield `${JSON.stringify({ file: relative(data.file), counts: data.counts, ms: Math.round(data.duration_ms) })}\n`;
         // a file without a test passes under its own name and gets no summary
         if (type === 'test:pass' && data.nesting === 0 && path.resolve(ROOT, data.name) === path.resolve(data.file || '')) yield `${JSON.stringify({ empty: relative(data.file) })}\n`;
-        if (type === 'test:fail') yield `${JSON.stringify({ failed: data.name, in: data.file ? relative(data.file) : '' })}\n`;
+        if (type === 'test:fail') yield `${JSON.stringify({ failed: data.name, in: data.file ? relative(data.file) : '', late: data.details?.error?.failureType === 'testTimeoutFailure' })}\n`;
     }
 }
 
@@ -61,7 +63,9 @@ function main() {
     let run, lines = [], broken = null;
     try {
         run = spawnSync(process.execPath, ['--require', './tests/unit/consoleToStderr.js', '--test',
-            ...(part.total > 1 ? [`--test-shard=${part.index}/${part.total}`] : []),
+            `--test-timeout=${FILE_LIMIT_MS}`,
+            // a runner of CI has nothing else to do, so it takes one file for each core. A PC in use keeps one core free (Node's own choice)
+            ...(part.total > 1 ? [`--test-shard=${part.index}/${part.total}`, `--test-concurrency=${os.availableParallelism()}`] : []),
             `--test-reporter=${process.stdout.isTTY ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout',
             '--test-reporter=./tests/run-unit.js', `--test-reporter-destination=${out}`, 'tests/unit/**/*.test.js'], { cwd: ROOT, stdio: 'inherit' });
         try { lines = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch (e) { broken = e.message; }
@@ -72,7 +76,7 @@ function main() {
     const failed = lines.filter((line) => 'failed' in line);
     const say = (text) => { console.log(text); if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n\n`); };
     say(`Unit tests, part ${part.index} of ${part.total}: ${result.files.length} of ${found.length} test files, ${result.tests} tests, ${result.passed} passed, ${result.skipped} skipped.`);
-    for (const line of failed) say(`failed: ${line.in}: ${line.failed}`);
+    for (const line of failed) say(`failed: ${line.in}: ${line.failed}${line.late ? ' (it did not end in time)' : ''}`);
     for (const problem of problems) say(`not complete: ${problem}`);
     if (run.status === 0 && !problems.length && process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `part${part.index}=${JSON.stringify(result)}\n`);
     process.exit(run.status || (run.status === null || problems.length ? 1 : 0));
