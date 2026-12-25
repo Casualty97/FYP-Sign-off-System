@@ -13,7 +13,7 @@ npm run hooks:install  # runs the checks below before every push (optional but r
 |---|---|
 | `npm run lint` | ESLint. Errors fail CI, warnings are listed in the job summary. |
 | `npm run contracts` | Codebase contracts: every `/api/...` the pages call exists, every `onclick` names a real function, every element id a script uses exists, no function declared twice, `.env.example` matches the code, SQL table names exist, CDN scripts are pinned, no key or password is printed, and the route table matches `tests/contracts/routes.snapshot.txt`. |
-| `npm run test:unit` | The unit tests in `tests/unit` (`node --test`). |
+| `npm run test:unit` | The unit tests in `tests/unit` (`node tests/run-unit.js`, which starts `node --test` and checks that every file ran). |
 | `npm run check` | All three of the above. This is what the pre-push hook runs. |
 | `npm run smoke` | Boots both servers against your local MySQL, hits the public endpoints and the admin login, stops them. Needs MySQL running. |
 | `npm run smoke:full` | Same plus one feedback submission. Only run this where `backend/config/emailConfig.json` has no real credentials, or a real email will be sent. |
@@ -22,6 +22,69 @@ npm run hooks:install  # runs the checks below before every push (optional but r
 
 CI also boots the servers on Ubuntu and Windows with a fresh MySQL 8.4, scans new commits for secrets, and checks the
 pull request title and files.
+
+### How the CI run is put together
+
+One run of `.github/workflows/ci.yml` has these jobs. The job `changes` looks which areas a change touches, and the jobs
+below it use that answer.
+
+```
+starts at once                         starts when "changes" is done (about 15 s)
+  pr-rules                               smoke (Linux, Windows)
+  secret-scan                            unit-windows (3 parts)
+  static (ESLint, contracts)             installer-checks    only when the installer is touched
+  unit (2 parts, Linux)                  package             only when the installer is touched
+  dependency-audit                       app-scan            only when the servers are touched
+  code-scan (CodeQL, 2 languages)
+        |                                      |
+        +---> ci-summary: the only check a merge needs (all jobs above but the two scans)
+        +---> scan-summary: code-scan and app-scan
+```
+
+On a pull request, Windows is only used when the change touches the servers, the database or the tests. A push to main
+runs everything.
+
+Until December 2026 the smoke test, the page scan and the package waited for `static` (ESLint, contracts and unit
+tests, about 2 minutes), although they use nothing of it. The waiting saved runner time when `static` failed, and that
+happened in 2 of the last 300 runs. Now they start side by side, and the unit tests run in parts at the same time.
+
+| Kind of change | Required check before | Now |
+| --- | --- | --- |
+| pages only | about 3 min (worked out) | 84 s |
+| servers | 3 min 31 s | 2 min |
+| the installer | 12 min 43 s | 9 min 30 s |
+
+The numbers before are the middle values of green pull request runs from 23 to 25 December 2026: 44 runs that touched the
+servers and 8 with the package. None of those runs changed only pages, so that number is worked out from the times of the
+jobs such a change would have waited for. The numbers now are one trial run each, so expect some seconds more or less.
+The price is runner time: a change of the servers now uses about 3 minutes more of it (14 instead of 11), because the
+unit tests also run on Windows. Runner time is free for a public repository.
+
+The package stays the longest job (about 9 minutes). Its test installs, updates and removes the real package step by step
+on one Windows runner, and every step needs what the one before it left, so it is not split.
+
+How a job that did not run is kept from looking green:
+
+- GitHub counts a skipped job as passed. So `.github/scripts/ci-summary.js` works out, from the kind of run and the
+  areas the job `changes` found, whether each job had to run. A job that had to run and was skipped, cancelled or is missing
+  turns the check red. A skip that is fine is shown with its reason. A job without a rule in that file is red too.
+- The unit tests are dealt out to the parts by Node itself, so a new test file needs no list. `tests/run-unit.js` looks
+  for the files a second time, fails when a file ran no test or only skipped its tests, and passes on the names of the files that ran.
+  `ci-summary` checks that the parts together are every file, and shows the numbers.
+- `.github/scripts/scan-report.js` only calls a scan done when its result is complete: for the page scan one new report
+  for each of the five pages, for CodeQL one result file with rules in it, for `npm audit` and ESLint an answer that says
+  how much was looked at. "Completed, nothing found", "completed with findings" and "not complete" are three answers.
+- `tests/unit/ciWorkflow.test.js` compares the conditions in `ci.yml` with the rules in `ci-summary.js`. It also knows
+  the exact command of each check, the few steps that may have a condition and the two lists of paths, so a change that
+  switches a check off fails a unit test. Whoever changes one of these on purpose changes the test with it.
+
+`code-scan` and `app-scan` do not stop a merge. `ci-summary` says so and shows how far they are. When one of them
+fails, the run is red, and a red run of main makes no release.
+
+A new job needs: its place in `needs` of `ci-summary` (or `scan-summary`), and a line in `JOBS` of `ci-summary.js` that
+says when it runs. The unit tests fail until both are there.
+
+To run one part of the unit tests as CI does: `npm run test:unit -- --part 1/2`.
 
 ## Branches, commits, pull requests
 
