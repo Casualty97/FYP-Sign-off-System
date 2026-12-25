@@ -31,8 +31,8 @@ What a row never holds: a password, a login, the name or email of a visitor or a
 
 The server searches, filters, sorts and counts the whole log, and the page asks for 50 rows at a time. Before 26 Dec 2026 the page loaded the newest 10,000 rows and searched only those, so "Oldest first", a date or a search on a longer log left out the older rows without a word.
 
-- The search looks in what the page shows of a row: the admin, the sentence ("signed in"), the action, the target, the IP address and the time. It does not look in the browser, because no row shows it. The sentences are not in the database, so a search reads every row that the other filters leave, 5000 at a time, and stops when the browser no longer waits. 27,799 rows took about 0.27 seconds on the test PC.
-- The dates are days in Singapore.
+- The search looks in the admin, the sentence of the row ("signed in"), the action, the target, the IP address and the time. A date has its day first: 6/12/2026 is 6 December. It does not look in the browser, because no row shows it. The sentences are not in the database, so a search reads every row that the other filters leave, 5000 at a time, and stops when the browser no longer waits: the page closes a question as soon as it sends the next one. 27,799 rows took about 0.27 seconds on the test PC.
+- The dates are days in Singapore. A row without a time stands under "Unknown date".
 - The Action filter puts the actions in groups (ACTIONS in auditList.js). Download holds every kind of download and export, also those of Data Export. Actions that fit no group, such as a password reset or an email that is sent, only show under "any" or with a search.
 - The answer names the newest row it knew (upTo). The next page sends it back, so rows that are written in the meantime do not move the pages.
 - A question that fails gives an error with Try again, never an empty list.

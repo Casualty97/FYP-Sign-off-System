@@ -2634,7 +2634,7 @@
                             <label class="ui-search">
                                 <span class="ui-sr-only">Search the audit log</span>
                                 <span class="ui-search-icon" data-fb-icon="search"></span>
-                                <input type="search" id="audit-search-input" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
+                                <input type="search" id="audit-search-input" maxlength="200" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
                             </label>
                             <button type="button" class="ui-filter" id="audit-date-button" popovertarget="audit-date-pop" aria-haspopup="dialog">
                                 <span data-fb-icon="calendar"></span><span id="audit-date-label">Any date</span>

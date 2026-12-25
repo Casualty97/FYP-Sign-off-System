@@ -15,6 +15,7 @@ let asked = [];
 let entries = []; // the log of the stand in database, in the order of the ids
 let fail = null; // (sql, number) -> an error code
 let slow = () => {};
+let lost = []; // deleted between the search and the question for the found entries
 const at = (time) => new Date(`${time}+08:00`);
 const entry = (id, action, more = {}) => ({ id, action, admin_username: 'amy', target_type: null, target_id: null, ip_address: '10.0.0.5', user_agent: 'Chrome', created_at: at('2026-12-26T17:00:00'), ...more });
 function reply(sql, params) {
@@ -22,7 +23,8 @@ function reply(sql, params) {
     if (/DISTINCT action/.test(sql)) return [...new Set(entries.map((e) => e.action))].map((action) => ({ action }));
     if (/DISTINCT admin_username/.test(sql)) return [{ name: 'zoe' }, { name: 'amy' }, { name: '' }];
     if (/id > \? ORDER BY id LIMIT 5000/.test(sql)) return entries.filter((e) => e.id <= params[0] && e.id > params.at(-1)).slice(0, 5000);
-    if (/id IN \(\?\)/.test(sql)) return entries.filter((e) => params[0].includes(e.id));
+    if (/id IN \(\?\)/.test(sql)) return entries.filter((e) => params[0].includes(e.id) && !lost.includes(e.id));
+    if (/created_at IS NULL OR created_at < '1971-01-01'/.test(sql)) return [{ entries: 3 }];
     if (/GROUP BY day/.test(sql)) return [{ day: '2026-12-26', entries: 80 }];
     if (/COUNT\(\*\) AS total/.test(sql)) return [{ total: 7 }];
     if (/LIMIT \? OFFSET \?/.test(sql)) return entries.slice(0, params.at(-2));
@@ -51,7 +53,7 @@ async function ask(query, leave) {
     return answers;
 }
 const only = async (query) => { const answers = await ask(query); assert.equal(answers.length, 1, 'one answer'); return answers[0]; };
-test.beforeEach(() => { entries = []; fail = null; });
+test.beforeEach(() => { entries = []; fail = null; lost = []; });
 
 test('every filter goes to the database as a value, never as a part of the question', async () => {
     entries = [entry(3, 'DOWNLOAD_EXCEL'), entry(9, 'LOGIN')];
@@ -65,6 +67,8 @@ test('every filter goes to the database as a value, never as a part of the quest
     const count = asked.find(({ sql }) => /AS total/.test(sql));
     assert.deepEqual([count.params, body.total], [rows.params.slice(0, 9), 7], 'counted with the same filters');
     assert.deepEqual([body.all, body.upTo, body.users, body.days], [2, 9, ['amy', 'zoe'], { '2026-12-26': 80 }]);
+    assert.deepEqual([asked[0].sql, asked[0].params], ['SELECT COUNT(*) AS everything, MAX(id) AS newest FROM audit_logs WHERE id <= ?', [9]], 'the whole log of that moment');
+    assert.match(asked.find(({ sql }) => /GROUP BY day/.test(sql)).sql, /^SELECT DATE_FORMAT\(CONVERT_TZ\(created_at, '\+00:00', '\+08:00'\), '%Y-%m-%d'\) AS day/);
     assert.ok(asked.every(({ sql }) => !sql.includes('OR 1=1')));
 });
 
@@ -82,10 +86,43 @@ test('a typed word is looked for in what the page shows of an entry: its columns
     entries = [entry(1, 'LOGIN', { created_at: at('2026-01-02T09:05:07') }), entry(2, 'DELETE_FEEDBACK', { target_type: 'feedback', target_id: 77, created_at: at('2026-06-30T23:59:59') }),
         entry(3, 'EDIT_POLICY', { target_type: 'policy:50%_off', admin_username: 'Zoe', ip_address: null, user_agent: 'Firefox', created_at: at('2026-07-01T00:00:00') })];
     for (const [word, ids] of [['signed in', [1]], ['deleted feedback #77', [2]], ['ZOE', [3]], ['50%_off', [3]], ['50%', [3]], ['5_', []], ['10.0.0.5', [2, 1]], ['login', [1]], ['nobody', []],
-        ['02/01/2026', [1]], ['1/2/2026, 9:05', [1]], ['30/06/2026, 11:59:59 pm', [2]], ['  signed in ', [1]]]) {
+        ['02/01/2026', [1]], ['30/06/2026, 11:59:59 pm', [2]], ['11:59:59\u202fpm', [2]], ['  signed in ', [1]], ['null', []]]) {
         const { body } = await only({ list: '1', search: word });
         assert.deepEqual(body.logs.map((e) => e.id), ids, `"${word}"`);
         assert.ok(asked.every(({ sql, params }) => !word.trim() || (!sql.includes(word.trim()) && !JSON.stringify(params).includes(word.trim()))), 'the word stays on the server');
+    }
+});
+
+test('a typed date is one day: the day first, as it is written here', async () => {
+    entries = [entry(1, 'LOGIN', { created_at: at('2026-06-12T10:00:00') }), entry(2, 'LOGIN', { created_at: at('2026-11-12T10:00:00') }), entry(3, 'LOGIN', { created_at: at('2026-12-06T10:00:00') }), entry(4, 'LOGIN', { created_at: at('2026-12-11T10:00:00') })];
+    for (const [word, ids] of [['12/11/2026', [2]], ['6/12/2026', [3]], ['12/06/2026', [1]]]) assert.deepEqual((await only({ search: word })).body.logs.map((e) => e.id), ids, word);
+});
+
+test('an entry whose action the page does not know is found by its target too', async () => {
+    entries = [entry(1, 'NEW_THING', { target_type: 'gadget', target_id: 4711 }), entry(2, 'LOGIN')];
+    for (const word of ['gadget', '4711', 'new_thing']) assert.deepEqual((await only({ search: word })).body.logs.map((e) => e.id), [1], word);
+});
+
+test('an entry without a time, or with a damaged one, stands under "unknown" and stops no search and no page', async () => {
+    entries = [entry(1, 'LOGIN', { created_at: null }), entry(2, 'LOGIN', { created_at: new Date(NaN) }), entry(3, 'LOGIN'), entry(4, 'LOGIN')];
+    let { body } = await only({ list: '1', search: 'signed in' });
+    assert.deepEqual([body.logs.map((e) => e.id), body.days], [[4, 3, 2, 1], { '2026-12-26': 2, unknown: 2 }]);
+    ({ body } = await only({ list: '1', search: 'signed in', offset: '3', limit: '1' }));
+    assert.deepEqual([body.logs.map((e) => e.id), body.dayBefore, body.days], [[1], 'unknown', { unknown: 2 }]);
+    ({ body } = await only({ list: '1' }));
+    assert.deepEqual([body.days, asked.filter(({ sql }) => /IS NULL/.test(sql)).map(({ sql, params }) => [sql.split(' WHERE ')[1], params])], [{ '2026-12-26': 80, unknown: 3 }, [["id <= ? AND (created_at IS NULL OR created_at < '1971-01-01')", [4]]]]);
+    entries = [entry(1, 'LOGIN')];
+    ({ body } = await only({ list: '1' }));
+    assert.deepEqual([body.days, asked.some(({ sql }) => /IS NULL/.test(sql))], [{ '2026-12-26': 80 }, false], 'every entry has its time');
+});
+
+test('an entry that the clean up deletes during a search is left out, and no other entry with it', async () => {
+    entries = Array.from({ length: 6 }, (_, i) => entry(i + 1, 'LOGIN'));
+    const page = async () => (await only({ list: '1', search: 'signed in', order: 'asc', limit: '2', offset: '2' })).body;
+    for (const [gone, ids, before] of [[[], [3, 4], '2026-12-26'], [[1, 2], [3, 4], null], [[3], [4], '2026-12-26']]) {
+        lost = gone;
+        const { logs, dayBefore } = await page();
+        assert.deepEqual([logs.map((e) => e.id), dayBefore], [ids, before], `deleted: ${gone}`);
     }
 });
 
@@ -141,7 +178,7 @@ test('any question that fails makes the answer an error with one line in the log
 });
 
 test('a day, an order or an action that does not exist is refused, and a number that is none gets its default', async () => {
-    for (const query of [{ from: '2026-13-01' }, { to: 'yesterday' }, { order: 'id; DROP' }, { action: 'constructor' }, { action: 'x' }]) assert.equal((await only(query)).status, 400, JSON.stringify(query));
+    for (const query of [{ from: '2026-13-01' }, { from: '2026-02-30' }, { to: '2026-1-5' }, { to: 'yesterday' }, { search: ['a', 'b'] }, { user: { name: 'amy' } }, { from: ['2026-12-01', '2026-12-02'] }, { order: 'id; DROP' }, { action: 'constructor' }, { action: 'x' }]) assert.equal((await only(query)).status, 400, JSON.stringify(query));
     entries = [entry(1, 'LOGIN')];
     const { body } = await only({ limit: 'many', offset: '-5', upTo: 'x' });
     assert.deepEqual([body.limit, body.offset], [100, 0]);
@@ -166,6 +203,9 @@ test('Download holds every file that leaves the kiosk, and each group holds what
         const missing = wanted.filter((name) => !has.includes(name) && !GROUPS.some((other) => other !== group && actionsOf(other, [name]).length));
         assert.deepEqual(missing, [], `${group}: these are in no group at all`);
     }
+    const holds = (group, pattern) => { const names = NAMES.filter((name) => pattern.test(name)); assert.ok(names.length, String(pattern)); assert.deepEqual(actionsOf(group, names), names, group); };
+    holds('DELETE', /CLEANUP/); holds('DELETE', /EXPIRE/); holds('ADD', /UPLOADED/);
+    assert.deepEqual(actionsOf('EDIT', ['ADD_POLICY', 'DELETE_POLICY', 'EDIT_POLICY']), ['EDIT_POLICY'], 'what was added or deleted was not edited');
     assert.deepEqual(actionsOf('DOWNLOAD', ['DATA_EXPORT_UNLOCKED', 'DATA_EXPORT_UNLOCK_FAILED', 'EXPORT_DATA', 'DATA_EXPORT_AUDIT_LOG', 'VISITOR_ARCHIVE_DOWNLOAD']), ['EXPORT_DATA', 'DATA_EXPORT_AUDIT_LOG', 'VISITOR_ARCHIVE_DOWNLOAD']);
     assert.deepEqual(actionsOf('VIEW', ['VIEW_LAYOUT_HEALTH', 'VIEW_ENCRYPTED_EMAIL', 'ARCHIVE_BULK_DECRYPT']), ['VIEW_ENCRYPTED_EMAIL', 'ARCHIVE_BULK_DECRYPT']);
     assert.deepEqual(actionsOf('ARCHIVE', ['DATA_EXPORT_PHOTOS_NOT_ARCHIVED', 'DATA_EXPORT_PHOTOS_ARCHIVED', 'UPDATE_ARCHIVE_STATUS']), ['DATA_EXPORT_PHOTOS_ARCHIVED', 'UPDATE_ARCHIVE_STATUS']);
@@ -184,9 +224,9 @@ function openPage() {
     const make = (id) => ({ id, value: '', textContent: '', innerHTML: '', attributes: {}, children: [], classList: { toggle() {} }, setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; }, appendChild(child) { this.children.push(child); }, addEventListener() {} });
     const el = (id) => (elements[id] ||= make(id));
     const context = vm.createContext({
-        URLSearchParams, Intl, Date, setTimeout: (run) => timers.push(run), clearTimeout: (id) => { if (id) timers[id - 1] = null; }, uiIcon: () => '', uiPlaceUnder() {},
+        URLSearchParams, AbortController, Intl, Date, setTimeout: (run) => timers.push(run), clearTimeout: (id) => { if (id) timers[id - 1] = null; }, uiIcon: () => '', uiPlaceUnder() {},
         escapeHtml: (text) => String(text), document: { getElementById: el, querySelectorAll: () => [], createElement: () => make('') },
-        fetch: (url) => new Promise((resolve, reject) => calls.push({ url: decodeURIComponent(url.replace(/\+/g, ' ')), answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) }))
+        fetch: (url, { signal }) => new Promise((resolve, reject) => calls.push({ signal, url: decodeURIComponent(url.replace(/\+/g, ' ')), answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) }))
     });
     vm.runInContext(`let currentAuditPage = 1, auditLogsPerPage = 50, currentSortDirection = 'desc';\n${script('audit.js')}`, context, { filename: 'audit.js' });
     const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -224,6 +264,7 @@ test('a filter asks the server once the typing stops, and until the answer the p
     assert.equal(page.calls.length, 2);
     assert.equal(page.calls[1].url, '/api/admin/audit-logs?list=1&limit=50&offset=0&order=asc&search=signed in&action=DOWNLOAD');
     page.el('filter-ip').value = '10.'; page.run('filterAuditLogs()');
+    assert.deepEqual(page.calls.map(({ signal }) => signal.aborted), [true, true], 'the server need not search on for the filters before');
     page.calls[1].answer(pageOf(0, { total: 0 })); await page.settle();
     assert.deepEqual([page.info(), page.busy()], ['Loading', true], 'an answer to the filters before changes nothing');
     assert.doesNotMatch(page.body(), /No audit logs/);
@@ -231,6 +272,34 @@ test('a filter asks the server once the typing stops, and until the answer the p
     assert.match(page.body(), /^No audit logs match these filters/);
     page.run('filterAuditLogs()'); page.tick(); page.calls[3].answer(pageOf(0, { total: 0, all: 0, days: {} })); await page.settle();
     assert.match(page.body(), /^No audit logs have been recorded yet/);
+});
+
+test('the filters that stand on the page are the ones that are asked for, also after a refresh', async () => {
+    const page = openPage(), admin = page.el('filter-user');
+    page.el('filter-action').value = 'LOGIN'; admin.value = 'amy'; page.el('audit-clear-filters').hidden = true; // as some browsers put them back
+    Object.defineProperty(admin, 'innerHTML', { set() { this.value = ''; } }); // new choices: nothing is chosen
+    page.run('loadAuditLogs()');
+    assert.deepEqual([page.calls[0].url, page.el('audit-clear-filters').hidden], ['/api/admin/audit-logs?list=1&limit=50&offset=0&order=desc&action=LOGIN&user=amy', false]);
+    page.calls[0].answer(pageOf(50)); await page.settle();
+    assert.equal(admin.value, 'amy', 'still chosen');
+    page.run('filterAuditLogs()'); page.run('loadAuditLogs()'); page.tick();
+    assert.equal(page.calls.length, 2, 'Refresh asks at once, and the timer of the typing does not ask again');
+});
+
+test('a slow answer to an older question never takes the place of the newer one', async () => {
+    const page = openPage();
+    page.run('loadAuditLogs()'); page.run('loadAuditLogs()');
+    page.calls[1].answer(pageOf(50, { total: 90 })); await page.settle();
+    page.calls[0].answer({ success: false, error: 'late' }, 500); await page.settle();
+    assert.equal(page.info(), 'Showing 1 to 50 of 90 (15000 in total)');
+});
+
+test('entries without a time stand under Unknown date with their number, not in 1970', async () => {
+    const page = openPage(), answer = pageOf(3, { total: 3, all: 3, days: { '2026-11-03': 2, unknown: 1 } });
+    answer.logs[2].created_at = null;
+    page.run('loadAuditLogs()'); page.calls[0].answer(answer); await page.settle();
+    assert.match(page.body(), /3 November · 2 events .* Unknown date · 1 event /);
+    assert.doesNotMatch(page.body(), /1970/);
 });
 
 test('a page that could not be read says so and keeps the filters, and Try again asks for the same page', async () => {

@@ -6,7 +6,7 @@
 // The server searches, filters, sorts and counts the whole log (backend/features/admin/auditList.js) and gives the 50
 // entries that the page shows. The page keeps no log of its own, so an old entry is found however many there are.
 let auditShown = null; // the answer on the page: null before the first one and after one that failed
-let auditAsks = 0; // the newest question counts: an older answer that comes late changes nothing
+let auditAsk = null; // the newest question. The one before it is closed, so the server stops searching for it
 let auditTimer = null;
 
 function auditFilters() {
@@ -20,7 +20,8 @@ function auditFilters() {
 // upTo: the newest entry of the list whose page is turned, so an entry written meanwhile moves no entry to another page
 async function loadAuditPage(page, upTo) {
     clearTimeout(auditTimer);
-    const mine = ++auditAsks;
+    auditAsk?.abort();
+    const mine = auditAsk = new AbortController();
     currentAuditPage = page;
     showAuditLoading();
     const params = new URLSearchParams({ list: 1, limit: auditLogsPerPage, offset: (page - 1) * auditLogsPerPage, order: currentSortDirection });
@@ -28,14 +29,14 @@ async function loadAuditPage(page, upTo) {
     if (upTo !== undefined) params.set('upTo', upTo);
     let answer = null, why = '';
     try {
-        const response = await fetch(`/api/admin/audit-logs?${params}`);
+        const response = await fetch(`/api/admin/audit-logs?${params}`, { signal: mine.signal });
         const data = await response.json().catch(() => ({}));
         if (response.ok && data.success) answer = data;
         else why = data.error || `the server answered with status ${response.status}`;
     } catch {
         why = 'the server does not answer';
     }
-    if (mine !== auditAsks) return;
+    if (mine.signal.aborted) return; // an older answer changes nothing
     if (answer && page > 1 && !answer.logs.length) return loadAuditPage(1); // the clean up of old entries took this page away
     auditShown = answer;
     document.getElementById('audit-logs-body')?.removeAttribute('aria-busy');
@@ -47,13 +48,14 @@ async function loadAuditPage(page, upTo) {
 
 function loadAuditLogs() {
     prepareAuditFilterBar();
+    showAuditFilterState(); // a browser can put the filters of before a refresh back
     return loadAuditPage(1);
 }
 
 // Runs at every change of a filter. A word is asked for once the typing stops for a quarter of a second
 function filterAuditLogs() {
     showAuditFilterState();
-    auditAsks += 1; // an answer that is still on its way belongs to the filters before
+    auditAsk?.abort(); // its answer belongs to the filters before
     showAuditLoading();
     for (const id of ['prev-audit-btn', 'next-audit-btn']) document.getElementById(id).disabled = true;
     clearTimeout(auditTimer);
@@ -297,7 +299,7 @@ function auditTone(action) {
 }
 
 function auditDate(log) {
-    const date = new Date(log.created_at);
+    const date = new Date(log.created_at || NaN); // an entry without a time is not one of 1970
     return Number.isNaN(date.getTime()) ? null : date;
 }
 
