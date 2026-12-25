@@ -13,9 +13,9 @@ const LOGIN_FAILED = { key: 'email', status: 'down', summary: 'Cannot log in to 
 
 // checks and db that record what they were asked; dbError is a code (or a function of the SQL giving one), email the
 // mail result (or a function giving it), latency the database answer time of each reading in ms
-function fakes({ email = EMAIL_OK, dbError = null, runAllError = null, settings = {}, latency = () => 12.4 } = {}) {
+function fakes({ email = EMAIL_OK, dbError = null, runAllError = null, settings = {}, latency = () => 12.4, stored = () => [] } = {}) {
     let clock = START;
-    const calls = { runAll: [], email: 0, fresh: [], database: 0, sql: [] };
+    const calls = { runAll: [], email: 0, fresh: [], database: 0, sql: [], read: [] };
     const database = () => ({ key: 'database', label: 'MySQL database', status: 'ok', summary: 'MySQL 8 answered in 12 ms', detail: { host: 'localhost' }, latencyMs: latency() });
     const checks = {
         async runAll(options) {
@@ -44,6 +44,11 @@ function fakes({ email = EMAIL_OK, dbError = null, runAllError = null, settings 
             calls.sql.push({ sql, params });
             const code = typeof dbError === 'function' ? dbError(sql) : dbError;
             callback(code ? Object.assign(new Error(code), { code }) : null);
+        },
+        all(sql, params, callback) {
+            calls.read.push({ sql, params });
+            const rows = stored(calls.read.length);
+            callback(rows ? null : Object.assign(new Error('PROTOCOL_SEQUENCE_TIMEOUT'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' }), rows || undefined);
         }
     };
     const recorder = createRecorder({ checks: () => checks, db: () => db, now: () => clock, getSettings: () => settings });
@@ -117,6 +122,43 @@ test('the mail login is checked every 30 minutes, and an account that is not set
     const loginFailed = { ...timedOut, detail: { sender: 'kiosk@example.com', error: 'Invalid login' } };
     const failing = fakes({ email: loginFailed });
     assert.equal((await failing.recorder.runNow()).results.find((r) => r.key === 'email').status, 'down');
+});
+
+test('the newest rounds from before the start are read once, with their database answer alone', async () => {
+    const row = (id, minutesAgo, check_key, latency_ms, status = 'ok') => ({ id, checked_at: new Date(START - minutesAgo * 60000), check_key, status, latency_ms });
+    // the newest rows come first; the round 9 minutes ago has no kiosk check, so it was a follow-up
+    const rows = [row(6, 9, 'database', 820), row(5, 10, 'kiosk', 4), row(4, 10, 'database', 790), row(2, 15, 'kiosk', null, 'down'), row(1, 15, 'database', 13)];
+    const { recorder, calls, advance } = fakes({ stored: (n) => (n === 1 ? null : rows) });
+    assert.deepEqual(recorder.before(), []);
+    await quietly(async () => { await recorder.runNow(); });
+    assert.deepEqual([recorder.before(), calls.read.length], [[], 1], 'the first read got no answer');
+    advance(300 * 1000);
+    await quietly(async () => { await recorder.runNow(); });
+    const [from, to] = calls.read[1].params;
+    assert.deepEqual([+from, +to], [START - 7 * 24 * 3600 * 1000, START - 1000], 'up to the first round of this start, which is in the table as well');
+    assert.deepEqual(recorder.before().map((r) => [(START - r.at) / 60000, r.followUp, r.results.map((x) => [x.key, x.latencyMs])]),
+        [[15, false, [['database', 13]]], [10, false, [['database', 790]]], [9, true, [['database', 820]]]]);
+    advance(300 * 1000);
+    await quietly(async () => { await recorder.runNow(); });
+    assert.equal(calls.read.length, 2, 'not read again');
+    // a round that is older than 24 hours leaves runs() and goes on here, without the kiosk and mail checks
+    advance(25 * 3600 * 1000);
+    await quietly(async () => { await recorder.runNow(); });
+    assert.equal(recorder.runs().length, 1);
+    assert.deepEqual(recorder.before().slice(3).map((r) => [(r.at - START) / 60000, r.followUp, r.results.map((x) => [x.key, x.latencyMs])]),
+        [[0, false, [['database', 12]]], [5, false, [['database', 12]]], [10, false, [['database', 12]]]]);
+    for (let i = 0; i < 300; i++) { advance(25 * 3600 * 1000); await quietly(async () => { await recorder.runNow(); }); }
+    assert.equal(recorder.before().length, 288, 'the newest 288 rounds, so the list cannot grow');
+    // the clock of the PC is set right while a round runs: its round looks old by the new time, but it is the newest one
+    let late = 0;
+    const jump = fakes({ latency: () => { const by = late; late = 0; jump.advance(by); return 12.4; } });
+    late = 25 * 3600 * 1000;
+    await quietly(async () => { await jump.recorder.runNow(); });
+    assert.deepEqual([jump.recorder.runs().length, jump.recorder.before().length], [1, 0]);
+    // a database that did not take the round is not asked for the older ones in the same round
+    const lost = fakes({ dbError: 'ECONNREFUSED' });
+    await quietly(async () => { await lost.recorder.runNow(); });
+    assert.equal(lost.calls.read.length, 0);
 });
 
 test('a run is kept when the insert fails: a missing table is said once, a lost connection only in debug', async () => {

@@ -19,6 +19,11 @@ const MAX_FOLLOW_UPS = 2;
 const KEEP_RUNS_MS = 24 * 60 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
 const SKIP = ['email', 'ollama'];
+// the newest stored rounds of a time window: the kiosk check marks a full round, a follow-up holds the database only
+const BEFORE_SQL = `SELECT id, checked_at, check_key, status, latency_ms FROM health_check_results
+    WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? AND checked_at <= ? ORDER BY checked_at DESC LIMIT ?`;
+const BEFORE_MS = 7 * 24 * 60 * 60 * 1000; // a weekend, or a few days, with the PC off
+const BEFORE_ROUNDS = 288; // 24 hours of rounds at the default interval
 const MISSING_TABLE = '[aiops] table health_check_results is missing: run npm run db:migrate';
 // MySQL not reachable: the health page says so already, so the recorder only mentions it with LOG_LEVEL=debug
 const CONNECTION_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'EPIPE',
@@ -30,9 +35,10 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     const state = {
         started: false, timer: null, every: 0, getSettings, runs: [], inFlight: null, emailDueAt: 0,
         emailRetries: 0, emailFresh: false, nextRunAt: 0, followUps: 0,
-        lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set()
+        lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set(), firstAt: null, older: [], olderRead: false
     };
     const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
+    const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
     // A round runs as a round of the read guard (core/readGuard.js): every statement of it, also the ones the checks
     // send, is given up when the database does not answer it in time. So a round always ends, and the next one is
     // planned on time. A stand in database of a test has no round() and runs as before.
@@ -67,12 +73,16 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         };
     }
 
+    const keepOlder = (rounds) => { state.older = rounds.slice(-BEFORE_ROUNDS); };
+
     // After each new entry, which stays. Older entries that are dated later than now are from before the PC clock was set
     // back. They go, because the detector reads the runs by their time: they would stand as the newest ones and hide a
     // service that is down until the clock has reached their time again.
     function trim() {
         const nowMs = now();
         const added = state.runs[state.runs.length - 1];
+        const old = state.runs.filter((entry) => entry !== added && Date.parse(entry.at) < nowMs - KEEP_RUNS_MS);
+        if (old.length) keepOlder([...state.older, ...require('../maintenance/guideRecords').roundsInMemory(old)]);
         state.runs = state.runs.filter((entry) => entry === added || (Date.parse(entry.at) >= nowMs - KEEP_RUNS_MS && Date.parse(entry.at) <= nowMs));
     }
 
@@ -97,6 +107,20 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
             await run('DELETE FROM health_check_results WHERE checked_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [days]);
         } catch (error) {
             report(error, 'prune');
+        }
+    }
+
+    // The newest stored rounds from before this start, with their database answer alone. The services detector takes the
+    // usual answer time from them, so neither a restart nor a weekend with the PC off makes it forget what is usual. Read
+    // once. A read that failed is tried again with the next round, because right after a start the database may not answer yet
+    async function readBefore() {
+        if (state.olderRead) return;
+        try {
+            const rows = await all(BEFORE_SQL, [new Date(state.firstAt - BEFORE_MS), new Date(state.firstAt - 1000), 3 * BEFORE_ROUNDS]);
+            keepOlder([...require('../maintenance/guideRecords').roundsInTable(rows), ...state.older]);
+            state.olderRead = true;
+        } catch (error) {
+            report(error, 'read');
         }
     }
 
@@ -132,12 +156,15 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
             }
             const at = Number.isNaN(Date.parse(all.checkedAt)) ? new Date(now()).toISOString() : all.checkedAt;
             const entry = { at, results };
+            if (state.firstAt === null) state.firstAt = Date.parse(at);
             state.runs.push(entry);
             trim();
             state.lastRunAt = at;
             state.lastError = null;
             state.runCount++;
             await store(entry);
+            // a database that did not take the round just now is not asked again before the next one
+            if (state.lastError === null) await readBefore();
             await prune();
             if (onRound) {
                 try {
@@ -234,6 +261,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     }
 
     const runs = () => state.runs.slice();
+    // the rounds before those of runs(): the stored ones and the ones that runs() no longer keeps, oldest first
+    const before = () => state.older.slice();
 
     // the newest result of one check, looking back past runs that do not hold it (email is only checked every 30 min),
     // with at: the time of the round that holds it
@@ -251,7 +280,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
 
     const getStatus = () => ({ lastRunAt: state.lastRunAt, lastError: state.lastError, runCount: state.runCount });
 
-    return { start, applySettings, runNow, runs, latest, maxAgeMs, getStatus };
+    return { start, applySettings, runNow, runs, before, latest, maxAgeMs, getStatus };
 }
 
 const recorder = createRecorder({

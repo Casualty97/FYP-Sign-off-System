@@ -224,6 +224,7 @@ function createRunner(overrides = {}) {
             percent: latest[0] ? latest[0].percent : null,
             readAt: latest[0] ? latest[0].readAt : null,
             runs: afterOutage(d.recorder().runs()),
+            runsBefore: d.recorder().before ? d.recorder().before() : [],
             healthEverySeconds: conf && conf.healthEverySeconds,
             devices,
             events: reader.events(24),

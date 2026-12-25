@@ -370,6 +370,48 @@ test('held incidents stay open while nothing looks at them; incidents of a switc
     assert.deepEqual((await store.events(spike.id)).at(-1).detail, { auto: true, reason: 'detector-off' });
 });
 
+test('an incident whose fault the newest check still finds stays open and counts as seen', async () => {
+    const { engine, store, plant, also, advance } = setup();
+    plant(anomaly({ detector: 'services', kind: 'slow', subject: 'database' }), anomaly());
+    await engine.tick();
+    plant();
+    also({ still: ['services:slow:database'], held: ['services:'] });
+    for (let i = 0; i < 3; i++) { advance(11 * MINUTE); await engine.tick(); }
+    const [open, ...more] = await store.list();
+    assert.deepEqual([open.fingerprint, more.length, open.occurrences], ['services:slow:database', 0, 1]);
+    assert.equal(open.last_seen_at, at(33 * MINUTE), 'so its closing tells the last time it was slow');
+    also({ still: [], held: [] });
+    advance(9 * MINUTE); await engine.tick();
+    assert.equal((await store.list()).length, 1, 'quiet for 9 minutes');
+    advance(MINUTE); await engine.tick();
+    assert.equal((await store.list()).length, 0);
+    // a detector that is switched off closes its incidents, whatever its last check found
+    plant(anomaly({ detector: 'services', kind: 'slow', subject: 'database' }));
+    advance(MINUTE); await engine.tick();
+    assert.equal((await store.list()).length, 1);
+    plant();
+    also({ still: ['services:slow:database'], closed: ['services:'] });
+    advance(MINUTE); await engine.tick();
+    assert.equal((await store.list()).length, 0);
+});
+
+test('a false alarm stays quiet while the newest check still finds its fault', async () => {
+    const { engine, store, plant, also, advance } = setup();
+    const slow = anomaly({ detector: 'services', kind: 'slow', subject: 'database' });
+    plant(slow);
+    await engine.tick();
+    const [first] = await store.list();
+    await engine.setVerdict(first.id, 'false-alarm', 'systemadmin');
+    plant();
+    also({ still: ['services:slow:database'] });
+    for (let i = 0; i < 6; i++) { advance(11 * MINUTE); await engine.tick(); }
+    also({});
+    plant(slow);
+    advance(MINUTE);
+    assert.equal((await engine.tick()).quiet, 1, 'after 66 minutes with a slow answer now and then');
+    assert.equal((await store.list({ status: 'all' })).length, 1);
+});
+
 test('a held test incident still resolves itself after 10 minutes', async () => {
     const { engine, store, also, advance } = setup();
     await engine.openTest('systemadmin');

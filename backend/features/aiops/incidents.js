@@ -350,11 +350,14 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // they stay as they are; closed: their detector is switched off, so they are closed at once
         const held = Array.isArray(detected.held) ? detected.held : [];
         const closed = Array.isArray(detected.closed) ? detected.closed : [];
+        // still: the newest check still finds the fault, but not enough of it for an alarm. It is not over, so its incident
+        // stays open and counts as seen
+        const still = Array.isArray(detected.still) ? detected.still : [];
         quiet.clear();
         for (const [fingerprint, row] of quietByFingerprint) {
             if (openByFingerprint.has(fingerprint) || openedNow.has(fingerprint)) continue;
             // a held false alarm stays quiet, like a held incident stays open
-            if (!wanted.has(fingerprint) && startsWithAny(held, fingerprint)) await store.update(row.id, { last_seen_at: at });
+            if (!wanted.has(fingerprint) && (startsWithAny(held, fingerprint) || still.includes(fingerprint))) await store.update(row.id, { last_seen_at: at });
             quiet.set(fingerprint, quietEntry(row));
         }
         for (const incident of open) {
@@ -364,6 +367,10 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             if (!test && startsWithAny(closed, incident.fingerprint)) {
                 await autoResolve(incident, at, 'detector-off');
                 result.resolved++;
+                continue;
+            }
+            if (still.includes(incident.fingerprint)) {
+                await store.update(incident.id, { last_seen_at: at });
                 continue;
             }
             if (!test && startsWithAny(held, incident.fingerprint)) continue;

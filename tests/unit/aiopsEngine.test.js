@@ -38,7 +38,7 @@ function setup(world = {}, overrides = {}, from = START) {
     let t = from;
     const w = {
         devices: [], names: {}, mode: 'manual', schedules: [ON_NOW], kioskClosed: null, env: {},
-        heartbeatsMissing: false, samplesError: null, dbDown: false, healthRuns: [], ...world
+        heartbeatsMissing: false, samplesError: null, dbDown: false, healthRuns: [], healthBefore: [], ...world
     };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiops-engine-'));
     const outageFile = path.join(dir, 'aiops-outage.json');
@@ -68,7 +68,7 @@ function setup(world = {}, overrides = {}, from = START) {
     const runner = createRunner({
         db: () => db,
         store: () => reachable,
-        recorder: () => ({ start() {}, runs: () => w.healthRuns.slice(), latest: () => null, getStatus: () => ({ lastRunAt: null, lastError: null, runCount: 0 }) }),
+        recorder: () => ({ start() {}, runs: () => w.healthRuns.slice(), before: () => w.healthBefore.slice(), latest: () => null, getStatus: () => ({ lastRunAt: null, lastError: null, runCount: 0 }) }),
         hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }),
         control: () => ({ readModeConfig: () => ({ mode: w.mode, kioskClosed: w.kioskClosed }), readSchedulesConfig: () => ({ schedules: w.schedules }) }),
         env: () => w.env,
@@ -406,6 +406,19 @@ test('the gap that counts as a wake-up follows the health check interval from th
         assert.deepEqual(await titles(everyTen), ['Mail login failing (2 checks in a row)'], 'at a 10 minute interval a 20 minute gap is no wake-up');
         assert.deepEqual(await titles(everyFive), [], 'at the usual 5 minutes each of these rounds comes after a wake-up');
     } finally { everyTen.cleanup(); everyFive.cleanup(); }
+});
+
+test('the health rounds from before the start of this server tell what is usual for the database', async () => {
+    const answered = (at, ms) => ({ at: iso(at), results: [{ key: 'database', status: 'ok', latencyMs: ms, summary: 'fine' }, { key: 'kiosk', status: 'ok', latencyMs: 3, summary: 'fine' }] });
+    const s = setup();
+    try {
+        s.world.healthRuns = [10, 5, 0].map((ago) => answered(s.now() + MINUTE - ago * MINUTE, 760));
+        await s.minutes(1);
+        assert.deepEqual(await s.store.list({ status: 'all' }), [], 'nothing to compare the slow answers with');
+        s.world.healthBefore = Array.from({ length: 12 }, (_, i) => answered(s.now() - (75 - 5 * i) * MINUTE, 12));
+        await s.minutes(1);
+        assert.deepEqual((await s.store.list({ status: 'all' })).map((incident) => incident.title), ['Database slow: 760 ms, usually 12 ms']);
+    } finally { s.cleanup(); }
 });
 
 test('an outage counted before a restart is written by the new server, but dropped with the Services down or slow detector off', async () => {
