@@ -88,7 +88,7 @@ async function startScreen({ request, openState, kioskCheck, maxAgeMs, now }) {
     const kiosk = !kioskCheck ? null
         : tooOld(kioskCheck, maxAgeMs, now) ? { state: 'unknown', summary: NOT_RECENT, at: kioskCheck.at || null }
             : { state: kioskCheck.status, summary: kioskCheck.summary, at: kioskCheck.at || null };
-    const detail = { open: open ? open.open !== false : null, opensAt: open ? open.opensAt || null : null, kiosk };
+    const detail = { open: open ? open.open !== false : null, opensAt: open ? open.opensAt || null : null, byAdmin: !!(open && open.byAdmin), kiosk };
     if (answer.status !== 200) return result('down', ms, `The start screen answered ${answer.status}`, detail);
     if (!/text\/html/i.test(answer.type)) return result('down', ms, 'The start screen did not answer with a page', detail);
     return result('ok', ms, 'The start screen loads', detail);

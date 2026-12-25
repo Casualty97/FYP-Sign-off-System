@@ -44,6 +44,9 @@ const maintenanceVerdict = (() => {
     const openFrom = (o, s) => (o.readiness && typeof o.readiness.open === 'boolean' ? o.readiness : s.detail || {});
     const closedNow = (o) => { const s = stepOf(o, 'start'); return !!(s && s.state === 'ok' && openFrom(o, s).open === false); };
     const opensAt = (o) => { const s = stepOf(o, 'start'), t = s ? toMs(openFrom(o, s).opensAt) : NaN; return Number.isFinite(t) ? t : null; };
+    const byAdmin = (o) => { const s = stepOf(o, 'start'); return !!(s && openFrom(o, s).byAdmin); };
+    const closer = (o) => (byAdmin(o) ? 'an admin' : 'Operating Hours');
+    const closedText = (o) => 'The kiosk is closed by ' + closer(o) + '.';
     // the step the verdict is about: the first that failed, else the first that needs a look
     const worstStep = (o) => stepsOf(o).find((x) => x.state === 'down') || stepsOf(o).find((x) => x.state === 'warn') || null;
 
@@ -59,6 +62,8 @@ const maintenanceVerdict = (() => {
         const r = o.readiness && o.readiness.runAt === o.lastRun.at ? o.readiness : {}, tab = r.tablets || {}, last = toMs(tab.lastAt), missing = r.noAnswer || [];
         const tablets = tab.state === 'online' ? (tab.online ? (tab.online === 1 ? '1 tablet is online.' : tab.online + ' tablets are online.') : 'A tablet last reported at ' + when(last, now) + '.')
             : tab.state === 'stopped' ? 'The last one reported at ' + when(last, now) + '.' : ['none-today', 'never'].includes(tab.state) ? 'No tablet has reported today.' : '';
+        // amber only while Operating Hours say that a tablet should be on. Without them every evening would be a warning
+        const tone = tab.gone && tab.expected ? 'warn' : 'off';
         const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Email is not set up.' : 'Email could not be checked.';
         const quietAlarms = !!o.alarms && o.alarms !== 'on';
         // the band shows two lines, so the time comes last and gets shorter the more there is to say. The map has it too ("Last walk")
@@ -69,12 +74,13 @@ const maintenanceVerdict = (() => {
         };
         if (r.level === 'ready') return say({ s: 'ok', pill: 'Ready', text: 'Visitors can sign off.', dot: 'Visitors can sign off' }, tablets, email);
         if (r.level === 'passed') return say({ s: 'ok', pill: 'Checks passed', text: 'The sign off checks passed.', dot: 'Checks passed' }, tablets, email);
-        if (r.level === 'quiet') return say({ s: 'warn', pill: 'Needs a look', icon: 'alert', text: 'No tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' }, tablets,
+        if (r.level === 'quiet') return say({ s: tone, pill: tone === 'warn' ? 'Needs a look' : 'No tablet', icon: tone === 'warn' ? 'alert' : 'clock', text: 'No tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' },
+            tab.state === 'stopped' ? tablets : 'None has reported today.',
             quietAlarms ? email || 'The server checks passed.' : email ? email.slice(0, -1) + ', the rest passed.' : 'The checks on the server passed.');
         if (r.level === 'incomplete') {
-            const names = list(missing.filter((m) => m.why !== 'not-set-up').map((m) => SUBJECT[m.step])), quiet = tab.state === 'stopped';
-            return say({ s: quiet ? 'warn' : 'off', pill: 'No answer', icon: 'alert', text: 'Some checks gave no answer.', dot: 'Some checks gave no answer', link: quiet ? 'tablets' : undefined },
-                names[0].toUpperCase() + names.slice(1) + ' could not be checked.', quiet ? 'No tablet is reporting.' : tablets, mail && mail.why === 'not-set-up' ? email : '');
+            const names = list(missing.filter((m) => m.why !== 'not-set-up').map((m) => SUBJECT[m.step]));
+            return say({ s: tone, pill: 'No answer', icon: 'alert', text: 'Some checks gave no answer.', dot: 'Some checks gave no answer', link: tab.gone ? 'tablets' : undefined },
+                names[0].toUpperCase() + names.slice(1) + ' could not be checked.', tab.gone ? 'No tablet is reporting.' : tablets, mail && mail.why === 'not-set-up' ? email : '');
         }
         if (r.clockBack) return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'It is not known how old the last check is.', sub: 'The clock of the server PC was set back after it. Press Check now to check again.', dot: 'Not checked lately' };
         return { s: 'off', pill: 'Not checked', icon: 'clock', text: 'The result of the last check is not known.', sub: 'Press Check now to check again.', dot: 'Not checked' };
@@ -113,7 +119,8 @@ const maintenanceVerdict = (() => {
             v = { s: down ? 'fault' : 'warn', pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
         } else if (closedNow(o)) {
             const at = opensAt(o);
-            v = { s: 'meant', pill: 'Closed', icon: 'clock', text: 'The kiosk is closed by Operating Hours.', sub: 'Visitors see the closed screen' + (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now), dot: 'Closed' };
+            v = { s: 'meant', pill: 'Closed', icon: 'clock', text: closedText(o), sub: 'Visitors see the closed screen' + (byAdmin(o) ? '. Start kiosk on Operating Hours opens it. Checked ' + ago(toMs(o.lastRun.at), now) + '.'
+                : (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now)), dot: 'Closed' };
         } else {
             v = claim(o, now);
         }
@@ -169,7 +176,7 @@ const maintenanceVerdict = (() => {
             if (st.state === 'warn') return say('Needs a look', 'warn');
             if (st.state === 'skipped') return say('', 'blocked');
             if (st.state === 'unknown') return say(/not set up/i.test(st.summary) ? 'Not set up' : 'Not checked', 'idle');
-            if (key === 'start' && closedNow(o)) return say('Closed by Operating Hours', 'closed');
+            if (key === 'start' && closedNow(o)) return say('Closed by ' + closer(o), 'closed');
             if (key === 'mail') return say('Ready', 'ok');
             return say(Number.isFinite(st.ms) ? msText(st.ms) : 'Passed', 'ok');
         });
@@ -224,7 +231,7 @@ const maintenanceVerdict = (() => {
         else if (kc && kc.status === 'ok') out.kiosk = { s: 'ok', line: openKnown ? 'Open now' : 'Running', title: kc.summary || '' };
         else if (kc && kc.status === 'warn') out.kiosk = { s: 'warn', line: 'Needs a look', title: kc.summary || '' };
         else out.kiosk = { s: 'idle', line: openKnown ? 'Open now' : 'Not checked', title: '' };
-        if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: at ? 'Closed by Operating Hours until ' + when(at, today) : 'Closed by Operating Hours' }; }
+        if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : '') }; }
         if (out.kiosk.s !== 'fail' && o && o.kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         out.database = stepBox(['db', 'questions', 'save'], 'Running');
         // only the database's own check (step 2) shows it down. A failed function that reads it (the questions, saving a
@@ -292,7 +299,7 @@ const maintenanceVerdict = (() => {
                 (fine.length ? ' Step' + (fine.length > 1 ? 's ' : ' ') + list(fine) + (fine.length > 1 ? ' are fine.' : ' is fine.') : '');
         }
         // about the run itself, which can be from before the kiosk closed or opened
-        if (closedNow(o) && stepOf(o, 'start').detail && stepOf(o, 'start').detail.open === false) return '<b>Step 1 found the kiosk closed by Operating Hours,</b> so visitors see the closed screen. The page itself still loads, so the other steps were checked too.';
+        if (closedNow(o) && stepOf(o, 'start').detail && stepOf(o, 'start').detail.open === false) return '<b>Step 1 found the kiosk closed by ' + (stepOf(o, 'start').detail.byAdmin ? 'an admin' : 'Operating Hours') + ',</b> so visitors see the closed screen. The page itself still loads, so the other steps were checked too.';
         const mins = o && o.everySeconds ? Math.round(o.everySeconds / 60) : 0;
         return (mins ? 'Every ' + plural(mins, 'minute') + ', and when you press Check now,' : 'When you press Check now,') + ' the kiosk tries the five things a visitor needs and times steps 1 to 3. Step 4 saves a test sign off and undoes it at once, so no real feedback is kept and no email goes to a visitor.';
     }
@@ -330,6 +337,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, verdict, chips, nodes, total, caption, faultsNote, msText, when, fixLevel, fixProof };
+    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, closedText, verdict, chips, nodes, total, caption, faultsNote, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>

@@ -930,7 +930,8 @@ function mtBandExtra(v) {
             // v.note: the newest kiosk server check failed, which says more than who marked it
             if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '.';
         } else if (back) {
-            text = 'The sign off checks pass again.';
+            // the sign off checks never stopped passing while only the kiosk server was down
+            text = miIsKiosk(back) ? 'The kiosk server answers again.' : 'The sign off checks pass again.';
             // "Closed" alone could mean the kiosk here
             sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (v.sub || ''));
         } else if (mi.policy.undone && !busy) {
@@ -1101,7 +1102,7 @@ function miFeedRows() {
         const ok = steps.filter((x) => x.state === 'ok').length;
         let text;
         if (bad) text = 'Path check: ' + (st ? 'step ' + st.n + ', ' + st.label.toLowerCase() + ', ' : 'a step ') + (bad.state === 'down' ? 'failed.' : 'needs a look.');
-        else if (mtVerdict().base === 'meant') text = 'Path check passed. The kiosk is closed by Operating Hours.';
+        else if (mtVerdict().base === 'meant') text = 'Path check passed. ' + maintenanceVerdict.closedText(o);
         else text = 'Path check passed: ' + (ok === steps.length ? 'all ' + ok + ' steps.' : ok + ' of ' + steps.length + ' steps, the rest not checked.');
         rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', text });
     }

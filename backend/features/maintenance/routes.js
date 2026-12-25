@@ -61,20 +61,22 @@ function kioskQuiet() {
 
 const openNow = () => { try { return require('../serverControl/openState').current(); } catch { return null; } };
 
-// what this state of the path check may claim (readiness.js), from memory only: the header button asks every minute
-function withReadiness(status) {
-    let tablets = null, tabletsMaxAgeMs = NaN;
-    try {
-        const recorder = require('../aiops/healthRecorder');
-        tablets = recorder.latest('tablets');
-        tabletsMaxAgeMs = recorder.maxAgeMs('tablets');
-    } catch { /* the tablets count as not known */ }
-    return { ...status, readiness: readiness.decide({ status, open: openNow(), tablets, tabletsMaxAgeMs, now: Date.now() }) };
+// The tablets as they are now: the newest round of System Health can be minutes old, and the band must not say that
+// visitors can sign off while the map beside it shows every tablet offline. null when the database does not answer in time
+const tabletsNow = () => oneRead('tablets', () => require('../health/checks').checkTablets());
+
+// what this state of the path check may claim (readiness.js)
+async function withReadiness(status) {
+    const tablets = await tabletsNow(), now = Date.now();
+    let hours = null;
+    try { hours = readiness.hoursOf(require('../serverControl/openState').policiesInForce(), now); } catch { /* no hours are known */ }
+    return { ...status, readiness: readiness.decide({ status, open: openNow(), hours, tablets, now }) };
 }
 
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run, when the next one is due and readiness
 router.get('/status', auth.requireAuth, async (req, res) => {
-    res.json({ success: true, status: { ...withReadiness(runner.status()), kioskDown: await kioskDown(), kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    const [status, down] = await Promise.all([withReadiness(runner.status()), kioskDown()]);
+    res.json({ success: true, status: { ...status, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/overview  the status plus the steps, the checks of the past 7 days (week), the same 7 days
@@ -82,7 +84,8 @@ router.get('/status', auth.requireAuth, async (req, res) => {
 // outlook (outlook). Each is null while the database cannot
 // answer, so the page shows no made-up number. While the kiosk is closed now, visitors says 'closed' (outlook.closedNow)
 router.get('/overview', auth.requireAuth, async (req, res) => {
-    const [week, line, disk, ahead, down] = await Promise.all([
+    const [now, week, line, disk, ahead, down] = await Promise.all([
+        withReadiness(runner.overview()),
         checksLog.week().catch(() => null),
         checksLog.line().catch(() => null),
         predict.current().catch(() => null),
@@ -90,7 +93,7 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         kioskDown()
     ]);
     const shown = ahead ? { ...ahead, visitors: outlook.closedNow(ahead.visitors, openNow(), Date.now()) } : ahead;
-    res.json({ success: true, overview: { ...withReadiness(runner.overview()), week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
+    res.json({ success: true, overview: { ...now, week, line, disk, outlook: shown, kioskDown: down, kioskQuiet: kioskQuiet(), kioskServer: kioskServer() } });
 });
 
 // GET /api/admin/maintenance/local  what can still be shown while the database does not answer (localView.js): the
@@ -203,7 +206,7 @@ router.post('/check-now', auth.requireAuth, requestLimit.manualChecks, async (re
     if (!runner.isStarted()) return res.status(503).json({ success: false, error: 'The visitor path check has not started yet. Try again in a minute.' });
     const run = await runner.runNow({ trigger: 'button', by: req.session.user.username });
     if (!run) return res.status(500).json({ success: false, error: 'The check could not run. Try again.' });
-    res.json({ success: true, run, status: withReadiness(runner.status()) });
+    res.json({ success: true, run, status: await withReadiness(runner.status()) });
 });
 
 // An Operating Hours save that closed the kiosk. The page offers Undo and Keep to a System Admin; the kiosk itself

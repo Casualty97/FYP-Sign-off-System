@@ -40,6 +40,7 @@ test('after a fault the page says that the sign off checks pass again, not that 
     const page = incidentsPart();
     const said = (code) => { vm.runInContext(code, page); return vm.runInContext(`mtBandExtra({ s: 'ok', base: 'ok', text: 'x', sub: 'y' }).text`, page); };
     assert.equal(said('miRecentEnd = () => ({});'), 'The sign off checks pass again.');
+    assert.equal(said(`miRecentEnd = () => ({ detector: 'services', kind: 'down', subject: 'kiosk' });`), 'The kiosk server answers again.', 'the sign off checks passed all the time');
     assert.equal(said(`miRecentEnd = () => null; mi.policy.undone = { at: '2026-12-05T05:55:00Z', who: 'systemadmin' };`), 'The sign off checks pass again.');
 });
 

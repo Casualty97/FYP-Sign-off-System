@@ -51,7 +51,7 @@ test('over http the start screen and the questions pass, and the detail carries 
         const start = await probes.startScreen({ request, openState: OPEN, kioskCheck: { status: 'ok', summary: 'Kiosk server answered', at: checkedAt }, maxAgeMs: 11 * 60 * 1000 });
         assert.equal(start.state, 'ok');
         assert.ok(Number.isFinite(start.ms));
-        assert.deepEqual(start.detail, { open: true, opensAt: null, kiosk: { state: 'ok', summary: 'Kiosk server answered', at: checkedAt } });
+        assert.deepEqual(start.detail, { open: true, opensAt: null, byAdmin: false, kiosk: { state: 'ok', summary: 'Kiosk server answered', at: checkedAt } });
         // a kiosk check older than the limit is not shown as the state now; the page itself still passes
         const oldAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
         const old = await probes.startScreen({ request, openState: OPEN, kioskCheck: { status: 'ok', summary: 'Kiosk server answered', at: oldAt }, maxAgeMs: 11 * 60 * 1000 });
