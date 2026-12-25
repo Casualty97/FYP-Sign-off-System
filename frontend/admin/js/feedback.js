@@ -101,6 +101,11 @@ function formatDateToSGTString(sgtDate) {
 }
 
 // <Jun Kai start>
+// Today in Singapore as YYYY-MM-DD, for the names of files. In UTC it is still the day before until 8 am
+function todaySGT() {
+    return formatDateToSGTString(new Date(Date.now() + SGT_OFFSET_MS));
+}
+
 // The same day and time some months ago in Singapore, as a shifted-SGT Date. A shorter month gives its last day:
 // 3 months before 31 December is 30 September, where setMonth alone would go on to 1 October
 function monthsAgoSGT(months) {

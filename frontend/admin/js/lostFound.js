@@ -286,7 +286,7 @@ async function exportLostFoundCsvWithPassword() {
         const blob = await response.blob();
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = `lost_found_reports_${new Date().toISOString().slice(0, 10)}.csv`;
+        link.download = `lost_found_reports_${todaySGT()}.csv`;
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -464,11 +464,11 @@ function setDateRangePreset(preset) {
 
     // Singapore calendar days, same helpers as the feedback presets
     const sgt = getSGTDateComponents();
-    const todaySGT = new Date(Date.UTC(sgt.year, sgt.month, sgt.day));
-    const startDate = preset === 'month' ? monthsAgoSGT(1) : new Date(todaySGT);
+    const today = new Date(Date.UTC(sgt.year, sgt.month, sgt.day));
+    const startDate = preset === 'month' ? monthsAgoSGT(1) : new Date(today);
     if (preset === 'week') startDate.setUTCDate(startDate.getUTCDate() - 7);
 
-    filterDateTo.value = formatDateToSGTString(todaySGT);
+    filterDateTo.value = formatDateToSGTString(today);
     filterDateFrom.value = formatDateToSGTString(startDate);
     filterAuditLogs();
 }
@@ -520,7 +520,7 @@ async function downloadAuditExcel() {
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.setAttribute('href', url);
-        link.setAttribute('download', `audit_logs_${new Date().toISOString().split('T')[0]}.csv`);
+        link.setAttribute('download', `audit_logs_${todaySGT()}.csv`);
         link.style.visibility = 'hidden';
         document.body.appendChild(link);
         link.click();

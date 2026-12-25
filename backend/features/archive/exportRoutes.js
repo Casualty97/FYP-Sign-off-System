@@ -62,6 +62,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
+const { toSgtDay } = require('./visitorSchedule'); // <Jun Kai/> the day in Singapore
 const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { createZipArchive } = require('../../core/zip');
 
@@ -445,9 +446,8 @@ async function buildSchoolImpactReport() {
 
     const topicCounts = new Map();
     const classCounts = new Map();
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
+    const monthOf = (date) => toSgtDay(date).slice(0, 7); // <Jun Kai/> in Singapore, whatever zone this PC is on
+    const thisMonth = monthOf(new Date()); // <Jun Kai/>
 
     rows.forEach((row) => {
         const metadata = parseMetadata(row.metadata);
@@ -486,7 +486,7 @@ async function buildSchoolImpactReport() {
         if (status === 'rejected') report.stats.rejectedPledges++;
         if (status === 'approved') report.stats.approvedPledges++;
 
-        if (createdAt && createdAt.getFullYear() === currentYear && createdAt.getMonth() === currentMonth) {
+        if (createdAt && !Number.isNaN(createdAt.getTime()) && monthOf(createdAt) === thisMonth) { // <Jun Kai/>
             report.stats.pledgesThisMonth++;
         }
 
@@ -991,10 +991,12 @@ function convertToCSV(data) {
     return [headers.join(','), ...rows].join('\n');
 }
 
-// Get timestamp for filenames
+// <Jun Kai start>
+// The day for the names of the files. In UTC it is still the day before until 8 am, on 1 January even the year before
 function getTimestamp() {
-    return new Date().toISOString().replace(/[:.]/g, '-').split('T')[0];
+    return toSgtDay(new Date());
 }
+// <Jun Kai end>
 
 // ==================== 12. MODULE EXPORTS ====================
 

@@ -4218,7 +4218,7 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
         const zipBuffer = await createUploadsZip(uploadsPath);
         
         res.setHeader('Content-Type', 'application/zip');
-        res.setHeader('Content-Disposition', 'attachment; filename=uploads_backup_' + new Date().toISOString().split('T')[0] + '.zip');
+        res.setHeader('Content-Disposition', 'attachment; filename=uploads_backup_' + toSgtDay(new Date()) + '.zip'); // <Jun Kai/> the day in Singapore
         res.setHeader('Content-Length', zipBuffer.length);
         res.send(zipBuffer);
         
