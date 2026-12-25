@@ -23,6 +23,8 @@ const maintenanceGuide = (() => {
     // "every 5 minutes with today's setting"
     const everyText = (seconds) => (!num(seconds) || seconds <= 0 ? 'from time to time'
         : 'every ' + (seconds < 120 ? count(Math.round(seconds), 'second') : count(Math.round(seconds / 60), 'minute')) + " with today's setting");
+    // "2:23 pm was slow again (1,240 ms)". regular: { at, ms }
+    const regularText = (regular, t, how) => t(regular && regular.at) + ' was ' + how + (regular && num(regular.ms) ? ' (' + msText(regular.ms) + ')' : '');
     const clockOf = (view) => (time) => (num(time) && view && typeof view.clock === 'function' ? String(view.clock(time)) || NO_TIME : NO_TIME);
 
     // The words by the list a code stands in. The first lists have the names of CODES in guideRules.js. An entry is a
@@ -37,6 +39,7 @@ const maintenanceGuide = (() => {
         // failed, came late or was cut, a start of the slow answers that no kept check shows, a gap in what is recorded
         reason: {
             unreadable: 'could not be read completely, so nothing is said about it.',
+            damaged: 'cannot be told, because an entry for Audit Logs from that time is damaged.',
             'not-recorded': 'cannot be told, because what is recorded does not cover the whole time or does not show when the slow answers began.',
             'too-old': 'cannot be told, because the records of that time may already be deleted.',
             'too-early': 'cannot be told yet.',
@@ -115,18 +118,19 @@ const maintenanceGuide = (() => {
             'wait-archive': 'A visitor data archive is running or being prepared, or it was when the app last looked. Let it finish, and do not restart the server or MySQL while it runs. Then check the database again.',
             recheck: 'The app is not working on an archive any more. Check the database again to see how it answers now.',
             'check-old': (f, t) => 'This help last checked the database at ' + t(f.at) + ', and that says nothing about now. Check it again first.',
-            'check-unsure': 'The last check gave no usable answer. Check the database again first.',
-            'check-woke-up': 'At the last check the server PC had just woken up or the server had just started, and the first answers after that can be slow. Check the database again in a few minutes.',
-            'check-quick': (f, t) => 'The regular check at ' + t(f.quickAt) + ' was quick again. Check the database again first.',
+            'check-unsure': 'The last check of this help gave no usable answer. Check the database again first.',
+            'check-woke-up': 'At the last check of this help the server PC had just woken up or the server had just started, and the first answers after that can be slow. Check the database again in a few minutes.',
+            'check-quick': (f, t) => 'The regular check at ' + regularText(f.regular, t, 'under the alarm line again') + '. Check the database again first.',
+            'check-slow': (f, t) => 'The regular check at ' + regularText(f.regular, t, f.slow ? 'slow too' : 'slow again') + '. Check the database again first.',
             'check-restart': 'Check the database again to see whether the restart helped.',
-            'wait-backup': 'IT has planned work on the database. Let it end, then check the database again. Do not restart the server or MySQL before that.',
+            'wait-backup': (f, t) => 'Staff said that work on the database was planned around ' + t(f.around) + '. If it still runs, let it end. Then check the database again. Do not restart the server or MySQL before that.',
             retry: (f) => 'Try the checks without a result again: ' + (f.names || 'the archive and the servers') + '. The restart of MySQL, which is the last step, waits for them.',
             backup: (f, t) => 'Ask IT whether a backup or other work on the database was planned around ' + t(f.around) + '.',
             disk: (f) => (f.mysql === 'elsewhere' ? "The kiosk's database does not run on this PC. Ask IT what is using the disk on the PC that runs the database."
                 : 'Press Ctrl + Shift + Esc on the server PC to open Task Manager, click the Disk column and look at what uses the disk most right now. Do not end any program because of it.'),
             restart: (f) => 'This is the last step. Visitors cannot sign off while MySQL restarts, so choose a quiet moment.' +
                 (f.first ? ' First make sure that ' + f.first + ' is running, because a restart would break it off.' + (f.archive ? ' A System Admin sees an archive under Visitor Data Archive.' : '') : ''),
-            'asked-restart': 'Did you restart MySQL by hand? That was the last step of this help.',
+            'asked-restart': 'Was MySQL restarted by hand during this incident? If nobody did, press Not done.',
             'to-it': (f) => (f.slow ? 'It is still slow, and this help has nothing more to try. ' : 'This help has nothing more to try, and whether the database is still slow cannot be told. ') + WORDS.note.toIt
         },
         leftOut: {
@@ -214,7 +218,7 @@ const maintenanceGuide = (() => {
             'not-offered': 'This step is not offered right now.',
             closed: 'This incident is closed, so the database is not checked again for it.',
             'not-started': 'Start the checks first.',
-            wait: (f, t) => (num(f.retryAt) ? 'The last check of the database gave no usable answer. The next one can start at ' + t(f.retryAt) + '.' : 'Another check of the database is still running.'),
+            wait: (f, t) => (num(f.retryAt) ? 'The last check of this help gave no usable answer. The next one can start at ' + t(f.retryAt) + '.' : 'Another check of the database is still running.'),
             failed: 'The step could not be done. Nothing was saved. Try again.',
             'no-answer': 'No answer from the server. It is not certain that this step was saved.'
         },
@@ -245,7 +249,7 @@ const maintenanceGuide = (() => {
             timed: 'The answer is timed inside the admin server, so a busy server also makes it look slow.',
             lasts: (f) => 'One answer under the alarm line does not show that it will last.' +
                 (num(f.clearAfter) ? ' The incident closes by itself after ' + count(f.clearAfter, 'minute') + ' without the alarm.' : ''),
-            alarmAfter: (f, t) => 'The alarm was still seen at ' + t(f.at) + ', long after the newest check, so that check does not show how it went on.',
+            alarmAfter: (f, t) => 'The alarm was still seen at ' + t(f.at) + ', long after ' + (f.file ? 'the newest check' : 'this help last checked the database') + ', so that check does not show how it went on.',
             byHand: 'A System Admin can also look by hand: Visitor Data Archive shows the archive runs, and Audit Logs the exports.',
             restart: "Ask IT to restart the kiosk's database at a quiet time. Do not restart a MySQL service yourself.",
             waiting: (f) => 'An archive is being prepared, or one has no end saved yet.' + (f.file ? '' : ' Try again in a moment.'),
@@ -410,7 +414,7 @@ const maintenanceGuide = (() => {
         const s = { ...guide.summary, ...told }, steps = arr(s.steps), read = lastRead(steps), before = read && lastRead(steps.slice(0, steps.indexOf(read)));
         if (!read) return '';
         // "under the alarm line" is only said from a code of the rules
-        return readingHtml(read.reading, read.result, before && before.reading, [...after(s, view), num(s.alarmAfter) ? say('note', 'alarmAfter', { at: s.alarmAfter }, view) : '',
+        return readingHtml(read.reading, read.result, before && before.reading, [...after(s, view), num(s.alarmAfter) ? say('note', 'alarmAfter', { at: s.alarmAfter, file: view.file }, view) : '',
             // without regular checks no incident closes by itself
             s.band === 'under' && guide.closed !== true ? say('note', 'lasts', { clearAfter: read.reading.rounds === 'stopped' ? null : guide.clearAfter }) : ''], serversOf([...arr(s.leads), ...arr(s.notKnown)]), view);
     }
@@ -438,7 +442,7 @@ const maintenanceGuide = (() => {
         const over = guide.closed === true || s.band === 'under';
         if (!(guide.stepsLeft > 0)) return WORDS.refusal.full + (over ? '' : ' ' + WORDS.note.toIt);
         return n.next === null ? WORDS.note.none : say('next', n.next, {
-            closed: guide.closed === true, at: read ? read.reading.at : null, quickAt: n.quickAt, around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, slow: s.band === 'slow',
+            closed: guide.closed === true, at: read ? read.reading.at : null, regular: n.regular, around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, slow: s.band === 'slow',
             first: names(n.askFirst, 'first'), archive: arr(n.askFirst).includes('archive'), names: names(HOLDS.filter((key) => arr(n.again).includes(key)), 'check')
         }, view);
     }

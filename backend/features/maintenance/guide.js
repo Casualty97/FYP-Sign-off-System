@@ -18,7 +18,7 @@ const { CLOCK_JUMP_MS } = require('./incidentEvidence');
 const { createOneRead } = require('./oneRead');
 const { recordsFor, refusalOf } = require('./guideRecords');
 const { prepare } = require('./guideConnections');
-const { readingOf, compare, archiveThen, waitsSince, answerOutcome, mayAsk, askLater, unreadInRow, stateOf, nextStep, openingOf, summaryOf, RULES_VERSION, RECORDS, HOLDS } = require('./guideRules');
+const { readingOf, regularSince, compare, archiveThen, waitsSince, answerOutcome, mayAsk, askLater, unreadInRow, stateOf, nextStep, openingOf, summaryOf, RULES_VERSION, RECORDS, HOLDS } = require('./guideRules');
 
 // One press, from its start to its answer. The page waits a little longer than that (maintenanceGuide.js). Each part of a
 // press has a limit too, but together they never take more: the records get the time that the parts before them left,
@@ -90,6 +90,7 @@ function createGuide(given) {
         learned: learning.read, records: recordsFor, prepare, ...given
     };
     const held = new Map(); // incident id -> { since, saving }: the press that works on it, or whose save is still out
+    const timed = new Map(); // id of an open incident -> the last reading of its help, from the last time its steps were read
     let readingOut = false;
     let waitUntil = 0;
     let reads = 0;
@@ -180,12 +181,14 @@ function createGuide(given) {
     function guideOf(incident, events, pressing) {
         try {
             const refused = refusalOf(incident, events);
+            timed.delete(Number(incident.id));
             if (refused === 'no-opening') return { v: RULES_VERSION, refused };
             if (refused === 'unreadable') throw new Error('the events are no list');
             if (refused) return null;
             const [now, closed, conf, mysql] = [d.now(), incident.status === 'resolved', d.settings(), d.mysql()];
             const { start: opening, end: closedAt } = openingOf(incident, events);
             const state = stateOf(events, opening);
+            if (!closed) timed.set(Number(incident.id), state.newest);
             const world = { busy: d.busy(), now, maxAgeMs: d.recorder().maxAgeMs('database'), runs: d.recorder().runs() };
             // the page counts waitMs down on a clock that never jumps, because the PC of the admin can have another time
             const retryAt = readingAt(now);
@@ -207,6 +210,20 @@ function createGuide(given) {
         const guide = guideOf(incident, events);
         if (guide && !guide.closed && guide.stepsLeft) d.prepare();
         return { guide, events: Array.isArray(events) ? events.filter((e) => !guideEvent(e)) : events };
+    }
+
+    // For the entry of an incident in the list, from memory alone: { regularCheck: { since, was } }. was: how the newest regular
+    // check was since the last reading of the help, 'quick', 'slow' or null. The page loads an incident again when its entry
+    // changed, so a page that stays open gets the new next step. since is the time of that reading: a check that is quick
+    // once more after a slow reading has to show as a change too. {} for every other incident: closed, without a reading
+    // of the help, or not looked at since the start of this server
+    function inList(incident) {
+        // when it opens again, the readings of the opening before say nothing about the new one
+        if (incident.status === 'resolved') timed.delete(Number(incident.id));
+        const reading = timed.get(Number(incident.id));
+        if (!reading) return {};
+        const later = regularSince(reading, d.recorder().runs(), { now: d.now(), maxAgeMs: d.recorder().maxAgeMs('database') });
+        return { regularCheck: { since: reading.at, was: !later ? null : later.band === 'under' ? 'quick' : 'slow' } };
     }
 
     async function work(route, id, body, own) {
@@ -305,7 +322,7 @@ function createGuide(given) {
             if (!own.saving) held.delete(id);
         }
     }
-    return { press, forIncident };
+    return { press, forIncident, inList };
 }
 
 module.exports = { ...createGuide(), createGuide, REFUSALS, PRESS_MS, READ_WAIT_MS, SAVE_WAIT_MS, MAX_BYTES, MAX_STEPS, MAX_INCIDENT_STEPS, MAX_READS };

@@ -35,7 +35,8 @@ const EVIDENCE = { metric: 'database_latency', since: iso(at(14)), value: 1310, 
 const SETTINGS = { healthEverySeconds: 300, clearAfterMinutes: 10, detectors: { services: { sensitivity: 3 } } };
 const HOUR = 60 * MIN;
 const turn = () => new Promise((resolve) => setImmediate(resolve));
-const until = async (done) => { for (let i = 0; i < 5000 && !done(); i++) await turn(); assert.ok(done(), 'it never got there'); };
+// bounded by the clock and not by a count of turns: 5000 turns are over in 35 ms, and a file read on a busy PC takes longer
+const until = async (done) => { for (const end = performance.now() + 10000; performance.now() < end && !done();) await turn(); assert.ok(done(), 'it never got there'); };
 const waiting = (promise) => Promise.race([promise.then(() => false), turn().then(() => true)]);
 const denied = () => Object.assign(new Error("Access denied for user 'mei.tan'@'localhost'"), { code: 'ER_ACCESS_DENIED_ERROR' });
 // what the health check answers: its summary and detail hold the host and an error text, which must never come along
@@ -273,7 +274,7 @@ test('a regular check that is quick again after a press is named, and a question
     w.k.rounds.push(round(quickAt, 12));
     w.k.now += 2 * 60000;
     const { next, summary } = (await w.load()).guide;
-    assert.deepEqual([before.next, next.next, next.quickAt, next.answers, summary.leftOut], ['disk', 'check-quick', quickAt, [], []]);
+    assert.deepEqual([before.next, next.next, next.regular, next.answers, summary.leftOut], ['disk', 'check-quick', { at: quickAt, ms: 12 }, [], []]);
     // whether a backup was planned can be asked at any time
     assert.deepEqual([said(await w.press('answer', DISK)), (await w.load()).guide.next.next], [[200, 'yes'], 'backup']);
     assert.deepEqual([said(await w.press('answer', BACKUP)), (await w.load()).guide.next.next], [[200, 'yes'], 'check-quick']);
@@ -992,6 +993,76 @@ test('the incident route sends the guide, and leaves the saved steps out of its 
     await route.stack.at(-1).handle({ params: { id: String(w.id) }, query: {}, session: { user: { username: 'mei.tan', role: 'admin' } } }, res);
     assert.deepEqual([res.code, res.sent.success, res.sent.events.map((e) => e.type), res.sent.guide.opening, res.sent.guide.summary.steps.map((s) => s.did)], [undefined, true, ['opened', 'acknowledged'], OPENED, ['start']]);
     assert.deepEqual(res.sent.guide.summary.steps[0].reading.ms, 1240);
+});
+
+test('the entry in the incident list says how the newest regular check was since the last reading of the help, without a statement', async (t) => {
+    const w = await world(), other = await w.add({ fingerprint: 'other', subject: 'kiosk' });
+    const engine = require('../../backend/features/aiops/engine'), shared = require('../../backend/features/maintenance/guide');
+    const kept = { ...engine.store }, asked = [];
+    // the real list route over the store of this world, with the guide of this world in it
+    Object.assign(engine.store, { list: (...q) => { asked.push('list'); return w.store.list(...q); }, latestEvents: (...q) => { asked.push('latest'); return w.store.latestEvents(...q); }, events: (id) => { asked.push('events'); return w.store.events(id); } });
+    t.mock.method(shared, 'inList', (row) => w.guide.inList(row));
+    t.after(() => Object.assign(engine.store, kept));
+    const { route } = require('../../backend/features/aiops/routes').stack.find((layer) => layer.route && layer.route.path === '/incidents' && layer.route.methods.get);
+    const list = async () => {
+        const res = { status(code) { this.code = code; return this; }, json(sent) { this.sent = JSON.parse(JSON.stringify(sent)); return this; } };
+        await route.stack.at(-1).handle({ params: {}, query: { status: 'all' } }, res);
+        const rows = Object.fromEntries(res.sent.incidents.map((row) => [row.id, row]));
+        assert.equal('regularCheck' in rows[other], false, 'nothing for another incident');
+        if (!('regularCheck' in rows[w.id])) return 'no field';
+        assert.equal(rows[w.id].regularCheck.since, readAt);
+        return rows[w.id].regularCheck.was;
+    };
+    let readAt = w.k.now;
+    const later = async (ms, min = 1) => { w.k.now += min * MIN; w.k.rounds.push(round(w.k.now, ms)); return list(); };
+    await w.load();
+    assert.deepEqual([await list(), asked], ['no field', ['list', ...Array(6).fill('latest')]]);
+    await w.press('checks');
+    const calls = { ...w.calls };
+    // back and forth around the alarm line of 500 ms
+    assert.deepEqual([await list(), await later(1240), await later(12), await later(499), await later(500), await later(null), await later(12)], [null, 'slow', 'quick', 'quick', 'slow', null, 'quick']);
+    assert.deepEqual([w.calls, asked.filter((name) => name === 'events')], [calls, []], 'nothing more is asked');
+    // slow once more at a new reading of the help: a check that is quick again after it is news, although it was quick before too
+    readAt = w.k.now += MIN;
+    await w.press('recheck');
+    assert.deepEqual([(await w.load()).guide.next.next, await list(), await later(12), (await w.load()).guide.next.next], ['disk', null, 'quick', 'check-quick']);
+    // the regular checks stop
+    w.k.now += 11 * MIN;
+    const last = await list();
+    w.k.now += 1;
+    assert.deepEqual([last, await list()], ['quick', null]);
+    // the clock is set back, and forward again
+    assert.equal(await later(12), 'quick');
+    w.k.now -= HOUR;
+    assert.deepEqual([await list(), await later(12)], [null, null]);
+    w.k.now += 2 * HOUR;
+    assert.deepEqual([await list(), await later(12)], [null, 'quick']);
+    // a server that has just started has not read the steps yet, and the page that loads the incident brings them back
+    w.guide = w.make();
+    assert.equal(await list(), 'no field');
+    await w.load();
+    assert.equal(await list(), 'quick');
+    // marked as a false alarm, and closed
+    await w.store.update(w.id, { verdict: 'false-alarm' });
+    await w.load();
+    assert.equal(await list(), 'no field');
+    await w.store.update(w.id, { verdict: null });
+    await w.load();
+    assert.equal(await list(), 'quick');
+    // closed, looked at while it is closed, and open again
+    const [closed, open] = [{ status: 'resolved', resolved_at: iso(w.k.now) }, { status: 'open', resolved_at: null }];
+    await w.store.update(w.id, closed);
+    assert.equal(await list(), 'no field');
+    await w.load();
+    await w.store.update(w.id, open);
+    assert.equal(await list(), 'no field');
+    // and closed without a look at it
+    await w.load();
+    assert.equal(await list(), 'quick');
+    await w.store.update(w.id, closed);
+    await list();
+    await w.store.update(w.id, open);
+    assert.equal(await list(), 'no field');
 });
 
 // The guide as the admin server runs it: only the store and the database are stand ins here, and the clock is the real one
