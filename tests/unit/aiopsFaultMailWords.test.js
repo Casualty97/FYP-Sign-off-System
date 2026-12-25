@@ -272,7 +272,7 @@ for (const [name, options, play, subject, story] of ENDINGS) {
 }
 
 // The same histories on the Maintenance page, which the email links to: how it calls the ending, and its sentence. It
-// says "Closed after a fix" only when the email leaves out "The app cannot say that the fix ended the fault" (one rule
+// says "with an automatic fix" or "with an approved fix" only when the email leaves out "The app cannot say that the fix ended the fault" (one rule
 // for both, quietEnd in fixRuns.js), and else that nobody knows what ended the fault.
 const RAN = 'The kiosk ran the fix by itself at 9:10 am';
 const APPROVED = 'jane approved the fix at 9:10 am';
@@ -283,9 +283,9 @@ const OFF = off('9:14 am', '9:24 am');
 const CAUSE = ' The app cannot say what ended the fault.';
 const NO_FIX = ` No fix was run from this incident.${CAUSE}`;
 const PAGE = {
-    'a fix the app started whose checks passed': ['Closed after a fix, open for 14 min', RAN + GOOD + OFF],
-    'a fix an admin approved': ['Closed after a fix, open for 14 min', APPROVED + GOOD + OFF],
-    'a longer quiet time in the settings gives the fix longer': ['Closed after a fix, open for 34 min', RAN + GOOD + off('9:14 am', '9:44 am')],
+    'a fix the app started whose checks passed': ['Closed after 14 min, with an automatic fix', RAN + GOOD + OFF],
+    'a fix an admin approved': ['Closed after 14 min, with an approved fix', APPROVED + GOOD + OFF],
+    'a longer quiet time in the settings gives the fix longer': ['Closed after 34 min, with an automatic fix', RAN + GOOD + off('9:14 am', '9:44 am')],
     'a fix whose checks failed, then somebody starts it on the PC': ['Closed after 14 min', RAN + BAD + OFF + CAUSE],
     'the same, repaired by an admin an hour later: named with the note, and the fix is not called a success': ['Closed by jane after 66 min', `${RAN.replace('9:10', '9:20')}${BAD}jane marked it as fixed at 10:16 am.`],
     'a server that answers while its wall page does not load: not called fixed, because the alarm does not look at the wall': ['Closed after 14 min', APPROVED + BAD + OFF + CAUSE],
@@ -328,7 +328,7 @@ for (const [name, options, play] of ENDINGS) {
         // every other place on the page tells the same ending, and an incident that is only in the card (a link in an
         // email to an old one) reads like one of the list
         assert.deepEqual({ ...page.show(card.incident, card), week: said.week }, said);
-        const passed = title.startsWith('Closed after a fix'), by = (title.match(/^Closed by (jane|omar)/) || [])[1];
+        const passed = / with (an automatic|an approved|a) fix$/.test(title), by = (title.match(/^Closed by (jane|omar)/) || [])[1];
         assert.equal(k.said().subject === 'Fixed', passed || (!!by && sentence.includes('marked it as fixed')), 'the email says "Fixed" only where the page names what ended the fault');
         const short = title === 'False alarm' ? ['False alarm', 'a false alarm'] : passed ? ['Fix ran, checks passed', 'a fix ran and its checks passed'] : ['Closed', by ? `closed by ${by}` : 'the incident closed'];
         assert.deepEqual([said.tag, said.last, said.week], [...short, passed && options.mode === 'auto' ? '1 problem closed after an automatic fix or restart.' : '']);
@@ -345,7 +345,7 @@ for (const [name, options, play] of ENDINGS) {
 }
 
 test('an incident that came back: the page shows when it first opened, so its length says "after it came back" in every place', () => quietly(async () => {
-    for (const [fixAgain, title, how] of [[false, 'Closed by itself 14 min after it came back', 'The alarm was last on at 9:44 am.'], [true, 'Closed after a fix, 14 min after it came back', 'jane approved the fix at 9:40 am']]) {
+    for (const [fixAgain, title, how] of [[false, 'Closed by itself 14 min after it came back', 'The alarm was last on at 9:44 am.'], [true, 'Closed 14 min after it came back, with an approved fix', 'jane approved the fix at 9:40 am']]) {
         const k = kiosk();
         const id = await k.down();
         await k.approve(id); // jane's fix is good, so the incident closes at 9:24

@@ -7,6 +7,7 @@
 // visitor's screen, the thank you email and the 2D and 3D walls did with it. Every time comes from the server clock.
 
 const RF_LIMIT = 20;
+const RF_ROWS = 3;               // rows of the card before "See all"
 const RF_EMAIL_WAIT_MS = 30000;  // no email recorded this long after the save means none was sent
 const RF_WALL_WAIT_MS = 20000;   // a wall that has not asked for the leaves this long after the save is reported
 const RF_FRESH_MS = 15000;       // a wall screen opened this soon after the save still times the leaf (wallWatch.js)
@@ -23,7 +24,7 @@ const RF_STAGES = [
 const rf = {
     traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Set(), fresh: [], loaded: false, failed: false,
     stageSeen: new Map(), stagePlays: [],
-    busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
+    all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
 };
@@ -138,15 +139,9 @@ function rfTake(data) {
 
 function rfRow(t) {
     const o = rfOutcome(t), total = rfTotal(t);
-    const bars = RF_STAGES.map(([key, field]) => {
-        const ms = rfMs(t[field]);
-        return ms ? '<u data-k="' + key + '" style="flex-grow:' + ms + '"></u>' : '';
-    }).join('');
-    return '<button type="button" class="mt-row rf-row" data-kind="' + o.kind + '" data-trace="' + miEsc(t.id) + '" aria-haspopup="dialog">'
-        + '<i></i><span class="rf-main"><time>' + miEsc(miClock(t.received_at)) + '</time>' + miEsc(o.short) + '</span>'
-        + '<b>' + (total !== null ? miEsc(rfDur(total)) : '') + '</b>'
-        + (bars ? '<span class="rf-bars" aria-hidden="true">' + bars + '</span>' : '')
-        + '</button>';
+    return '<button type="button" class="rf-row" data-kind="' + o.kind + '" data-trace="' + miEsc(t.id) + '" aria-haspopup="dialog" title="Open the journey of this feedback">'
+        + '<i></i><time>' + miEsc(miClock(t.received_at)) + '</time><b>' + miEsc(o.short) + '</b>'
+        + '<span>' + (total !== null ? miEsc(rfDur(total)) : '') + '</span></button>';
 }
 
 // the new feedback as plain data for the live twin's dots (maintenanceTwinPlan.signoffs picks and times them): the
@@ -190,10 +185,12 @@ function rfPaint() {
         html = rf.failed ? '<p class="mt-soft">The recent feedback could not be loaded. It tries again by itself.</p>'
             : '<p class="mt-soft">Loading the recent feedback…</p>';
     } else if (!rf.order.length) {
-        html = '<p class="mt-soft">No feedback in the past 7 days yet. Each one shows here within about a second of being sent.</p>';
+        html = '<p class="mt-soft">No feedback in the past 7 days yet.</p>';
     } else {
-        html = rf.order.map((id) => rfRow(rf.traces.get(id))).join('');
+        html = (rf.all ? rf.order : rf.order.slice(0, RF_ROWS)).map((id) => rfRow(rf.traces.get(id))).join('');
     }
+    const all = document.getElementById('mt-sign-all');
+    if (all) all.hidden = rf.all || rf.order.length <= RF_ROWS;
     rfSet(list, html);
     rf.fresh.forEach((id) => {
         const row = list.querySelector('[data-trace="' + CSS.escape(id) + '"]');
@@ -207,12 +204,20 @@ function rfPaint() {
     rfPaintSheet();
 }
 
+// "See all": the rest of the rows, and the keyboard goes on from the list, because the button leaves
+function rfAll() {
+    const list = document.getElementById('mt-sign-list');
+    rf.all = true;
+    rfPaint();
+    if (list) { list.tabIndex = -1; list.focus({ preventScroll: true }); }
+}
+
 function rfPaintLive() {
     const live = document.getElementById('mt-sign-live');
     if (!live) return;
     const open = !!rf.stream && rf.stream.readyState === EventSource.OPEN;
     live.classList.toggle('is-on', open && !rf.failed);
-    rfSet(live, rf.failed ? 'Trying again' : open ? '<i></i>Live' : 'Checks every 5 s');
+    rfSet(live, rf.failed ? 'Trying again' : open ? '<i></i>Live' : '');
 }
 
 // the journey of one submission
@@ -513,6 +518,8 @@ function rfBind() {
         const row = event.target.closest('[data-trace]');
         if (row) rfOpen(row.dataset.trace);
     });
+    const all = document.getElementById('mt-sign-all');
+    if (all) all.addEventListener('click', rfAll);
     dialog.addEventListener('cancel', (event) => {
         event.preventDefault();
         rfClose();

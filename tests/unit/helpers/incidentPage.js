@@ -43,7 +43,7 @@ function incidentRoutes() {
 function incidentPage(now) {
     const element = () => ({ innerHTML: '', textContent: '', hidden: true, dataset: {}, style: {}, offsetWidth: 0, offsetHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
         contains: () => false, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, setAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
-    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file', 'mt-week', 'mt-feed-list', 'mt-feed-all', 'mt-map'].map((id) => [id, element()]));
+    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file', 'mt-week', 'mt-feed-list', 'mt-feed-all', 'mt-map', 'mt-sign-list', 'mt-sign-all', 'mt-sign-live'].map((id) => [id, element()]));
     const page = vm.createContext({
         console, clock: { now }, setTimeout: () => 0, clearTimeout() {}, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900 },
         sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null },
@@ -77,7 +77,7 @@ function incidentPage(now) {
             // before the story of the incident is loaded, with a row from before the fix ran, and with a story from before that
             story: run("miFixResult(row, { ...card, fix: { label: 'The fix', status: { state: 'offer' } } })"), early: words(run('miFixHtml(row, null)')), stale: words(run('miFixHtml({ ...row, fixRun: null }, card)')),
             kind, title, sentence, band, tag: words(parts['mt-f-tag'].innerHTML), panel: words(parts['mt-f-sub'].textContent + ' ' + parts['mt-f-body'].innerHTML), fix: words(fix), box: (fix.match(/^<div class="mt-do" data-s="(\w+)"/) || ['', ''])[1],
-            file: words(parts['mt-file'].innerHTML), feed: run('miFeedRows()')[0].text, tip: words(run('mtl.tipHtml')), last: run('miEndedHow(row)'),
+            file: words(parts['mt-file'].innerHTML), feed: run('(r => r.title + ". " + r.how)(miFeedRows()[0])'), feedKind: run('miFeedRows()[0].kind'), tip: words(run('mtl.tipHtml')), last: run('miEndedHow(row)'),
             dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: parts['mt-week'].textContent,
             // whether the filter Fixes of the timeline lists it
             ran: run('mtlRan(row)'),

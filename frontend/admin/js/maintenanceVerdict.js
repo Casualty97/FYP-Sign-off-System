@@ -278,6 +278,7 @@ const maintenanceVerdict = (() => {
     // opts.failed, opts.readAt and opts.now: as for verdict. opts.faults: { step: { s, text, title } }, what an open incident
     // says about a step (maintenanceIncidents.js). It never lowers the colour of a step that failed
     const CARDS = [['start', 'Start screen', 'monitor', 'Opens'], ['questions', 'Questions', 'message', 'Load'], ['save', 'Sign off', 'edit', 'Test saved'], ['db', 'Saving', 'database', 'Database answers'], ['mail', 'Email', 'mail', 'Ready to send']];
+    const NAME = Object.fromEntries(CARDS.map(([key, name]) => [key, name]));
     const CARD_TONE = { idle: 0, closed: 0, ok: 1, warn: 2, fail: 3 };
     function cards(o, opts) {
         const now = (opts && opts.now) || Date.now(), readAt = opts && opts.readAt;
@@ -336,6 +337,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, closedText, verdict, chips, cards, nodes, faultsNote, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, closedText, verdict, chips, cards, nodes, faultsNote, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>

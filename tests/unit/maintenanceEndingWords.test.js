@@ -82,7 +82,7 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
     ['whose alarm has no usable time', [QUIET], { last_seen_at: at(25) }, 'Closed by itself after 20 min', `The alarm was off, so the incident closed by itself. No fix was run from this incident.${CAUSE}`],
     ['of a fix that passed, marked as a false alarm later', [...ran(8), QUIET], { verdict: 'false-alarm', verdict_by: 'omar', verdict_at: at(25) }, 'False alarm',
         `The kiosk ran the fix by itself at 9:08 am${GOOD}${OFF} omar marked it as a false alarm at 9:25 am.`, [], ['False alarm', '', 'green', 'person', '']],
-    ['of a fix that passed more than a week ago', [...ran(8), QUIET], { now: 8 * 1440 }, 'Closed after a fix, open for 20 min',
+    ['of a fix that passed more than a week ago', [...ran(8), QUIET], { now: 8 * 1440 }, 'Closed after 20 min, with an automatic fix',
         `The kiosk ran the fix by itself on 23 Dec, 9:08 am${GOOD}The alarm was last on 23 Dec, 9:10 am. On 23 Dec, 9:20 am it was off, so the incident closed by itself.`, [], ['Fix ran, checks passed', '', 'green', 'itself', 'done']],
     // a run that found the kiosk server running started nothing, so no place tells it as a fix that ran or passed
     ['after a run by itself that found the kiosk server running', [AUTO, RUNNING, PASSED, QUIET], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am, but the kiosk server was already running, so nothing was started. ${OFF}${CAUSE}`,
@@ -96,17 +96,19 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
         `The kiosk ran the fix by itself at 9:08 am, but the kiosk server was already being started, so this fix started nothing itself. ${OFF}${CAUSE}`, [], ['Closed', '', '', 'person', '']],
     // the fix is only told as what ended the fault when the times fit, by the rule of the fault emails (quietEnd in fixRuns.js)
     ['of a fix that passed 9 minutes before the alarm was last on', [AUTO, STARTED, PASSED, QUIET], {}, 'Closed after 20 min', `The kiosk ran the fix by itself at 9:01 am${GOOD}${OFF}${CAUSE}`, [], ['Closed', '', 'green', 'person', '']],
-    ['of a fix that passed, closed 13 minutes after its alarm was last on, the longest that still counts', [...ran(5), [19, 'resolved', { auto: true }]], { closed: 19, last_seen_at: at(6) }, 'Closed after a fix, open for 19 min',
+    ['of a fix that passed, closed 13 minutes after its alarm was last on, the longest that still counts', [...ran(5), [19, 'resolved', { auto: true }]], { closed: 19, last_seen_at: at(6) }, 'Closed after 19 min, with an automatic fix',
         `The kiosk ran the fix by itself at 9:05 am${GOOD}The alarm was last on at 9:06 am. At 9:19 am it was off, so the incident closed by itself.`, [], ['Fix ran, checks passed', '1 problem closed after an automatic fix or restart.', 'green', 'itself', 'done']],
     ['of a fix that passed, closed half a minute later than that, so nothing looked at the alarm for a while', [...ran(5), [19.5, 'resolved', { auto: true }]], { closed: 19.5, last_seen_at: at(6) }, 'Closed after 20 min',
         `The kiosk ran the fix by itself at 9:05 am${GOOD}The alarm was last on at 9:06 am. At 9:19 am it was off, so the incident closed by itself.${CAUSE}`, [], ['Closed', '', 'green', 'person', '']],
-    ['of a fix that passed an hour before the closing, with slower checks in the settings', [...ran(5), [60, 'resolved', { auto: true }]], { closed: 60, now: 70, last_seen_at: at(28), conf: { healthEverySeconds: 1800, clearAfterMinutes: 30 } }, 'Closed after a fix, open for 60 min',
+    ['of a fix that passed an hour before the closing, with slower checks in the settings', [...ran(5), [60, 'resolved', { auto: true }]], { closed: 60, now: 70, last_seen_at: at(28), conf: { healthEverySeconds: 1800, clearAfterMinutes: 30 } }, 'Closed after 60 min, with an automatic fix',
         `The kiosk ran the fix by itself at 9:05 am${GOOD}The alarm was last on at 9:28 am. At 10:00 am it was off, so the incident closed by itself.`, [], ['Fix ran, checks passed', '1 problem closed after an automatic fix or restart.', 'green', 'itself', 'done']]
 ]) {
     test(`a closed incident ${name}`, async () => {
         const said = await shown(events, more);
         assert.deepEqual([said.title, said.sentence], [title, sentence]);
         assert.deepEqual([said.tag, said.week, said.dot, said.kind, said.box], short);
+        // the picture of its row in Recent activity: blue arrows only for a fix that is told as what ended it
+        assert.equal(said.feedKind, said.kind !== 'itself' ? 'person' : / with an? .*fix/.test(title) ? 'fix' : 'ok');
         // the mark on the timeline is drawn with that dot
         assert.equal((said.mark || '').includes('has-fix') && (said.mark.match(/data-fix="(\w+)"/) || [])[1], more.now > 7 * 1440 ? false : { red: 'failed', green: 'started' }[said.dot] || false, said.mark);
         for (const words of inFile) assert.ok(said.file.includes(words), said.file);

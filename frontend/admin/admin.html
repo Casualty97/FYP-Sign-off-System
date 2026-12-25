@@ -4104,14 +4104,14 @@
                         <section class="mt-card mt-path" id="mt-path" aria-label="Visitor sign off"></section>
                         <aside class="mt-side" id="mt-side">
                             <section class="mt-card mt-feed" id="mt-feed" aria-label="Recent activity"></section>
-                            <div class="mt-ahead" id="mt-ahead" hidden></div>
+                            <section class="mt-card mt-ahead" id="mt-ahead" aria-label="Forecasts" hidden></section>
                         </aside>
                     </div>
                     <section class="mt-card mt-time" id="mt-time" aria-label="Timeline of the past 7 days"></section>
                     <section class="mt-card mt-rel is-shut" id="mt-rel" aria-labelledby="mt-rel-title"></section>
                     <!-- the feedback of the past 7 days as the server timed it; a click opens its journey -->
                     <section class="mt-card mt-sign" id="mt-sign" aria-labelledby="mt-sign-title">
-                        <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span></div>
+                        <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span><button type="button" class="ui-link" id="mt-sign-all" hidden>See all</button></div>
                         <div class="rf-list" id="mt-sign-list"><p class="mt-soft">Loading the recent feedback…</p></div>
                     </section>
                     <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->

@@ -158,7 +158,7 @@ test('the line about the past 7 days counts what the server counted, and nothing
 
 test('Recent activity shows the three newest rows, and See all the rest', () => {
     const page = pageOf({ incidents: [1, 2, 3, 4, 5].map((n) => closed(n * DAY)) }), list = page.parts['mt-feed-list'], all = page.parts['mt-feed-all'];
-    const rows = () => list.innerHTML.split('class="mt-row').length - 1;
+    const rows = () => list.innerHTML.split('class="mt-row"').length + list.innerHTML.split('class="mt-row is-new"').length - 2;
     page.run('mtPaintFeed()');
     assert.deepEqual([rows(), all.hidden], [3, false]);
     page.run('miFeedAll()');
@@ -168,5 +168,61 @@ test('Recent activity shows the three newest rows, and See all the rest', () => 
     const few = pageOf({ incidents: [closed(DAY)] });
     few.run('mtPaintFeed()');
     assert.equal(few.parts['mt-feed-all'].hidden, true, 'nothing more to show');
+});
+
+test('an open incident stands on top of Recent activity, and a passed check only shows while nothing is open', () => {
+    const rows = (given) => JSON.parse(pageOf(given).run('JSON.stringify(miFeedRows().map((r) => [r.kind, r.title]))'));
+    const over = closed(5 * MIN, { closing: { reason: 'quiet' } }), fine = ['ok', 'All 5 checks passed'], done = ['ok', 'Feedback questions not loading (2 checks in a row)'];
+    assert.deepEqual(rows({ incidents: [over] }), [fine, done]);
+    assert.deepEqual(rows({ incidents: [over, slowDatabase()] }), [['bad', 'Database slow: 1,240 ms, usually 12 ms'], done], 'opened before the other one closed');
+    assert.deepEqual(rows({ incidents: [slowDatabase({ test: true })] }), [fine, ['test', 'Test: Database slow: 1,240 ms, usually 12 ms']], 'a test incident never looks like a fault');
+    // a check that failed: its own row until its incident is in the list
+    const down = (faults) => overview({ state: 'down', faults }, { questions: { state: 'down', summary: 'No answer in 5 s' } });
+    const own = incident();
+    assert.deepEqual(rows({ o: down([{ step: 'questions', severity: 'critical' }]), incidents: [over] }), [['bad', 'Check failed: Questions'], done]);
+    assert.deepEqual(rows({ o: down([{ step: 'questions', severity: 'critical', incidentId: own.id }]), incidents: [over, own] }), [['bad', own.title], done]);
+    assert.deepEqual(rows({ o: down([{ step: 'questions', severity: 'critical' }]), incidents: [slowDatabase()] }).map(([kind]) => kind), ['bad', 'bad'], 'another open incident does not hide it');
+    assert.deepEqual(rows({ o: overview({}, { mail: { state: 'warn', summary: 'Not ready' } }) }), [['look', 'Needs a look: Email']]);
+    const part = pageOf({ o: overview({}, { save: { state: 'skipped' }, db: { state: 'unknown' } }) }).run('miFeedRows()')[0];
+    assert.deepEqual([part.title, part.how], ['3 of 5 checks passed', 'The rest could not be checked.']);
+});
+
+test('a row of Recent activity says when and how it ended, or since when it is open, and opens its file', () => {
+    const page = pageOf({ incidents: [slowDatabase(), closed(20 * MIN, { closing: { reason: 'quiet' } }), closed(3 * DAY, { resolved_by: 'jane' })] }), list = page.parts['mt-feed-list'];
+    page.run('mtPaintFeed()');
+    const [open, itself, person] = list.innerHTML.split('<button').slice(1);
+    assert.equal(words('<button' + open), 'Database slow: 1,240 ms, usually 12 ms Open since 9:50 am');
+    assert.match(words('<button' + itself), /2 checks in a row\) 9:40 am, closed by itself after 13 min$/);
+    assert.match(words('<button' + person), / Sat 10:00 am, closed by jane after 13 min$/);
+    for (const row of [open, itself, person]) assert.match(row, /data-act="file" data-inc="\d+" title="Open the incident file"/);
+    const check = pageOf();
+    check.run('mtPaintFeed()');
+    assert.equal(words(check.parts['mt-feed-list'].innerHTML), 'All 5 checks passed 9:58 am');
+    assert.ok(!check.parts['mt-feed-list'].innerHTML.includes('<button'), 'a check has no file to open');
+});
+
+test('Recent feedback shows the three newest, See all the rest, and an empty week is one line', () => {
+    const page = pageOf(), list = page.parts['mt-sign-list'], all = page.parts['mt-sign-all'];
+    page.run(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceSubmissions.js'), 'utf8'));
+    const load = (n) => page.run(`rf.loaded = true; rf.order = Array.from({ length: ${n} }, (_, i) => 't' + i); rf.order.forEach((id, i) => rf.traces.set(id, { id, received_at: new Date(${NOW} - i * 60000).toISOString(), outcome: i ? 'saved' : 'error', line_ms: 1, gate_ms: 0, save_ms: 40, reply_ms: 5 })); rfPaint();`);
+    const rows = () => list.innerHTML.split('data-trace=').length - 1;
+    load(0);
+    assert.deepEqual([words(list.innerHTML), all.hidden], ['No feedback in the past 7 days yet.', true]);
+    load(5);
+    assert.deepEqual([rows(), all.hidden], [3, false]);
+    assert.match(words(list.innerHTML), /^10:00 am Not saved because the server hit an error 46 ms 9:59 am Saved 46 ms 9:58 am Saved 46 ms$/);
+    page.run('rfAll()');
+    assert.deepEqual([rows(), all.hidden, list.tabIndex], [5, true, -1]);
+    load(3);
+    assert.equal(all.hidden, true);
+});
+
+test('a list that is painted again gives the focus back to the same row', () => {
+    const page = pageOf(), asked = [];
+    page.run('miSet').call(null, { contains: () => true, querySelector: (q) => { asked.push(q); return null; }, querySelectorAll: () => [] }, 'a');
+    assert.deepEqual(asked, ['details.mt-proc[open]'], 'nothing had the focus');
+    page.run(`document.activeElement = { dataset: { act: 'file', inc: '12' } }`);
+    page.run('miSet').call(null, { contains: () => true, querySelector: (q) => { asked.push(q); return null; }, querySelectorAll: () => [] }, 'a');
+    assert.equal(asked.pop(), '[data-act="file"][data-inc="12"]');
 });
 // <Jun Kai end>

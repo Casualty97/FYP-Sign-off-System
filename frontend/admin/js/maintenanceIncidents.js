@@ -65,7 +65,8 @@ function miStamp(iso) {
 function miSet(el, html) {
     if (!el || mi.html.get(el) === html) return false;
     const active = document.activeElement;
-    const held = active && el.contains(active) && active.dataset ? active.dataset.act : null, top = held ? el.scrollTop : 0;
+    const held = active && el.contains(active) && active.dataset && active.dataset.act ? '[data-act="' + active.dataset.act + '"]' + (active.dataset.inc ? '[data-inc="' + active.dataset.inc + '"]' : '') : null;
+    const top = held ? el.scrollTop : 0;
     const opened = el.querySelector('details.mt-proc[open]') !== null;
     // the saved copies a reader opened in the incident file stay open, each by its own start time
     const copies = [...el.querySelectorAll('details.mt-srv-ep[open]')].map((d) => d.dataset.k);
@@ -74,7 +75,7 @@ function miSet(el, html) {
     if (opened) el.querySelectorAll('details.mt-proc').forEach((d) => { d.open = true; });
     if (copies.length) el.querySelectorAll('details.mt-srv-ep').forEach((d) => { if (copies.includes(d.dataset.k)) d.open = true; });
     if (held) {
-        const again = el.querySelector('[data-act="' + held + '"]');
+        const again = el.querySelector(held);
         el.scrollTop = top;
         if (again) again.focus({ preventScroll: true });
     }
@@ -330,7 +331,10 @@ function miClosed(inc) {
     }
     if (reason === 'test') return ['itself', 'Closed by itself' + after, 'A test incident closes by itself after 10 minutes.'];
     if (reason !== 'quiet') return ['person', 'Closed' + after, ran + 'The incident closed ' + at + '. Why it closed is not recorded.'];
-    if (miFixEnded(inc)) return [miRun(inc).automatic ? 'itself' : 'person', 'Closed after a fix' + (!dur ? '' : back ? ',' + after : ', open for ' + dur), ran + miQuietWords(inc)];
+    if (miFixEnded(inc)) {
+        const run = miRun(inc);
+        return [run.automatic ? 'itself' : 'person', 'Closed' + after + (after ? ', with ' : ' with ') + (run.automatic ? 'an automatic fix' : run.by ? 'an approved fix' : 'a fix'), ran + miQuietWords(inc)];
+    }
     const cannot = ' The app cannot say what ended the fault.';
     if (!found) return ['itself', 'Closed by itself' + after, miQuietWords(inc) + ' ' + miRunWords(inc) + cannot];
     // a fix was started here and it is not known that it ended the fault, so this ending never gets the green look
@@ -1139,52 +1143,63 @@ function mtPaintWeek() {
 
 // ---- "Recent activity" ----
 
+// One row per incident: what happened, and under it when and how it ended, or since when it is open. The newest check of
+// the visitor path is a row too, as long as no row of an open incident says more. The open ones come first. kind picks the
+// picture: bad (still open), look, ok, fix (an automatic fix ended it), person, test (a test incident that is open)
+const MI_FEED_ICON = { bad: 'alert', look: 'alert', ok: 'check', fix: 'refresh', person: 'check', test: 'info' };
+
+// "Tue 6:32 am, closed by itself after 13 min", "Open since 9:55 am. Start the kiosk server waits for approval"
+function miFeedWhen(r) {
+    const time = '<time>' + miEsc(miClock(r.at)) + '</time>', how = miNoStop(r.how);
+    if (r.done) return time + (how ? ', ' + miEsc(how.charAt(0).toLowerCase() + how.slice(1)) : '');
+    return (r.done === false ? 'Open since ' : '') + time + (how ? '. ' + miEsc(how) : '');
+}
+
 function miFeedRows() {
     const rows = [];
     for (const inc of incidentsList) {
         const done = miDone(inc), at = done ? inc.resolved_at : inc.opened_at, ms = miMs(at);
         if (ms === null) continue;
-        const end = miEnding(inc), seen = Number(inc.occurrences) || 0;
+        const end = miEnding(inc);
         const tail = done ? end[1] + '.'
             : inc.fix && inc.fix.state === 'offer' ? inc.fix.label + miWaits(miFix(inc)) + '.'
-                : inc.fix && inc.fix.state === 'running' ? inc.fix.label + ' is running.' : 'Still open.';
+                : inc.fix && inc.fix.state === 'running' ? inc.fix.label + ' is running.' : '';
         // the title of a restart already says how it ended, so its row says how long the server was gone instead
         const restart = miIsRestart(inc) && inc.verdict !== 'false-alarm', gap = restart ? miRestartGap(inc) : '';
         const after = restart ? (gap ? 'Gone for ' + gap + '.' : '') : tail;
         rows.push({
-            ms, at, id: inc.id, kind: !done ? 'bad' : end[0] === 'itself' ? 'ok' : 'person',
-            text: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))) + (seen > 1 ? ', seen ' + miTimes(seen) : '') + '.' + (after ? ' ' + after : '')
+            ms, at, done, id: inc.id, kind: !done ? (inc.test ? 'test' : 'bad') : end[0] !== 'itself' ? 'person' : miFixEnded(inc) ? 'fix' : 'ok',
+            title: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))), how: after
         });
     }
     const o = mt.failed ? null : mt.overview, run = o && o.lastRun;
     const steps = run && Array.isArray(run.steps) ? run.steps : [], runMs = run ? miMs(run.at) : null;
-    if (runMs !== null && steps.length) {
-        const bad = steps.find((x) => x.state === 'down') || steps.find((x) => x.state === 'warn');
-        const st = bad ? maintenanceVerdict.STEP[bad.key] : null;
-        const fault = bad && Array.isArray(o.faults) ? o.faults.find((f) => f.step === bad.key) : null;
+    const bad = steps.find((x) => x.state === 'down') || steps.find((x) => x.state === 'warn');
+    const fault = bad && Array.isArray(o.faults) ? o.faults.find((f) => f.step === bad.key) : null;
+    const told = bad ? !!fault && rows.some((r) => String(r.id) === String(fault.incidentId)) : rows.some((r) => r.kind === 'bad');
+    if (runMs !== null && steps.length && !told) {
         const ok = steps.filter((x) => x.state === 'ok').length;
-        let text;
-        if (bad) text = 'Path check: ' + (st ? st.label.toLowerCase() : 'a step') + ' ' + (bad.state === 'down' ? 'failed.' : 'needs a look.');
-        else if (mtVerdict().base === 'meant') text = 'Path check passed. ' + maintenanceVerdict.closedText(o);
-        else text = 'Path check passed: ' + (ok === steps.length ? 'all ' + ok + ' steps.' : ok + ' of ' + steps.length + ' steps, the rest not checked.');
-        rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', text });
+        const title = bad ? (bad.state === 'down' ? 'Check failed: ' : 'Needs a look: ') + (maintenanceVerdict.NAME[bad.key] || 'a step') : ok === steps.length ? 'All ' + ok + ' checks passed' : ok + ' of ' + steps.length + ' checks passed';
+        const how = bad ? '' : mtVerdict().base === 'meant' ? maintenanceVerdict.closedText(o) : ok === steps.length ? '' : 'The rest could not be checked.';
+        rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', title, how });
     }
-    return rows.sort((a, b) => b.ms - a.ms).slice(0, 9);
+    const first = (r) => (r.kind === 'bad' ? 1 : 0);
+    return rows.sort((a, b) => first(b) - first(a) || b.ms - a.ms).slice(0, 9);
 }
 
 function mtPaintFeed() {
     const list = document.getElementById('mt-feed-list');
     if (!list) return;
     const rows = miFeedRows();
-    const top = rows[0] ? rows[0].id + '|' + rows[0].at + '|' + rows[0].text : '';
+    const top = rows[0] ? [rows[0].id, rows[0].at, rows[0].title, rows[0].how].join('|') : '';
     const isNew = mi.feedTop !== null && top !== mi.feedTop;
     mi.feedTop = incidentsLoadedAt ? top : null;
     const all = document.getElementById('mt-feed-all');
     if (all) all.hidden = mi.feedAll || rows.length <= MI_FEED_ROWS;
     const html = rows.length ? (mi.feedAll ? rows : rows.slice(0, MI_FEED_ROWS)).map((r, i) => {
-        const inc = r.id ? ' data-inc="' + miEsc(r.id) + '"' : '';
-        return '<div class="mt-row' + (i === 0 && isNew ? ' is-new' : '') + '" data-kind="' + r.kind + '"' + inc + '><i></i><div><time>' + miEsc(miClock(r.at)) + '</time>' + miEsc(r.text) +
-            (r.id ? ' <button type="button" class="ui-link" data-act="file"' + inc + '>Open the file</button>' : '') + '</div></div>';
+        const tag = r.id ? 'button type="button" data-act="file" data-inc="' + miEsc(r.id) + '" title="Open the incident file"' : 'div';
+        return '<' + tag + ' class="mt-row' + (i === 0 && isNew ? ' is-new' : '') + '" data-kind="' + r.kind + '"><i>' + uiIcon(MI_FEED_ICON[r.kind], 16) + '</i><span class="mt-row-tx"><b>' + miEsc(r.title) +
+            '</b><span>' + miFeedWhen(r) + '</span></span></' + (r.id ? 'button' : 'div') + '>';
     }).join('') : '<p class="mt-soft">' + miEsc(miNoFeedRows()) + '</p>';
     miSet(list, html);
 }
@@ -1881,8 +1896,6 @@ function mtShowIncident(id) {
 function miAct(event) {
     const el = event.target.closest('[data-act]');
     if (!el) {
-        const row = event.target.closest('.mt-row[data-inc]');
-        if (row) miOpenFile(row.dataset.inc);
         return;
     }
     const id = el.dataset.inc || mi.faultId;

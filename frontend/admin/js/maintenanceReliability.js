@@ -143,14 +143,8 @@ const maintenanceReliability = (() => {
         if (!t.known) return 'The watched time of these days was not kept.';
         if (!t.watched) return 'No health check was saved on these days.';
         // the hours out of the days whose watched time is known; a day that was not kept is not counted as unwatched
-        const parts = ['Watched ' + dur(t.watched) + ' of ' + (t.known * 24) + ' h',
-            t.down > 0 ? 'down ' + dur(t.down) + ' (' + pct(t.uptime) + ' up)' : 'no down time seen'];
-        if (t.faultsKnown) {
-            let said = plural(t.faults, 'fault');
-            if (t.recoverN) said += ', ' + dur(t.recoverSum / t.recoverN) + ' to recover on average' + (t.recoverN < t.faults ? ' (' + t.recoverN + ' of ' + t.faults + ' measured)' : '');
-            parts.push(said);
-        }
-        return parts.join(' · ');
+        return (t.down > 0 ? 'Up ' + pct(t.uptime) + ' of the time watched' : 'No down time seen in the time watched') + ' in the past ' + SPAN + ' days (' + dur(t.watched) + ' of ' + (t.known * 24) + ' h).' +
+            (t.faultsKnown ? ' ' + (t.faults ? plural(t.faults, 'fault') : 'No faults') + '.' : '');
     }
 
     // the notes under the table: what the numbers leave out, said once
@@ -159,6 +153,8 @@ const maintenanceReliability = (() => {
         if (t.notKept) out.push(plural(t.notKept, 'day') + ' had no watched time kept, so ' + (t.notKept === 1 ? 'it is' : 'they are') + ' left out of the watched hours.');
         if (t.unwatched) out.push(plural(t.unwatched, 'day') + ' had no health check saved, so nothing is known about ' + (t.unwatched === 1 ? 'it' : 'them') + '.');
         if (t.older) out.push(plural(t.older, 'day') + ' worked out by older rules ' + (t.older === 1 ? 'is' : 'are') + ' shown but left out of the totals.');
+        if (t.down > 0) out.push('Down for ' + dur(t.down) + ' in all.');
+        if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' on average to recover from a fault.');
         if (t.faults && t.recoverN < t.faults) out.push('Time to recover is known for ' + t.recoverN + ' of ' + plural(t.faults, 'fault') + ': a fault that is still open, or that was written after it was over, has none.');
         if (t.faults) out.push('Time to detect is known for ' + t.detectN + ' of ' + plural(t.faults, 'fault') + (t.detectN ? ' (' + dur(t.detectSum / t.detectN) + ' on average)' : '') + ': only some kinds of fault save when the problem began, for example a service that stopped answering.');
         return out;
@@ -246,7 +242,7 @@ function mtrPaint(force) {
     const warn = [];
     if (mtr.data.recorder && mtr.data.recorder.lastError) warn.push('The last count of the reliability numbers failed, so the newest days may be missing or out of date.');
     if (mtr.error) warn.push('Could not refresh just now. These are the numbers read at ' + mtrStamp(mtr.readAt) + '.');
-    if (warn.length) E.sum.textContent = 'Not up to date · ' + E.sum.textContent;
+    if (warn.length) E.sum.textContent = 'Not up to date. ' + E.sum.textContent;
     E.body.innerHTML = warn.map((s) => '<p class="mt-rel-warn">' + escapeHtml(s) + '</p>').join('')
         + mtrTable(days.map(R.cells)) + foot.map((s) => '<p class="mt-soft">' + escapeHtml(s) + '</p>').join('');
 }
