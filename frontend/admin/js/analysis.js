@@ -514,8 +514,8 @@ function openFeedbackInsightsModal(sentiment) {
             text.textContent = item.text || '';
             row.appendChild(text);
             if (item.words && item.words.length) { // the rules say why, an AI engine does not
-                const why = document.createElement('p');
-                why.className = 'kit-insight-q';
+                const why = document.createElement('div');
+                why.className = 'kit-insight-date';
                 why.textContent = `Because of: ${item.words.join(', ')}`;
                 row.appendChild(why);
             }

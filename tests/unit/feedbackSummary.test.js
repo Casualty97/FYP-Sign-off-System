@@ -90,4 +90,15 @@ test('the page shows the sentences of the server and works out no tone of its ow
     assert.match(html, /<h4>Summary<\/h4>/);
     assert.doesNotMatch(html, /overall tone|All time<\/span>|AI insight|undefined|repeated/);
 });
+
+test('the list of responses shows the words that made the tone, and nothing for an answer without them', () => {
+    const element = () => ({ children: [], textContent: '', append(...list) { this.children.push(...list); }, appendChild(one) { this.children.push(one); }, replaceChildren(...list) { this.children = list; }, querySelector: () => element(), addEventListener() {} });
+    const body = element(), said = (one) => [one.textContent, ...one.children.flatMap(said)].filter(Boolean);
+    const page = vm.createContext({ console, document: { createElement: element, getElementById: () => null, addEventListener() {} }, addEventListener() {}, uiPill: () => '', openKitViewer: () => ({ dialog: { querySelector: element }, body }) });
+    page.window = page;
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/analysis.js'), 'utf8'), page, { filename: 'analysis.js' });
+    page.latestFeedbackInsightItems = [{ sentiment: 'negative', source: 'Answer', text: 'not good <b>', words: ['not good', 'slow'] }, { sentiment: 'negative', source: 'Answer', text: 'read by an engine' }, { sentiment: 'negative', source: 'Answer', text: 'none', words: [] }];
+    page.openFeedbackInsightsModal('negative');
+    assert.deepEqual(said(body), ['Answer', 'not good <b>', 'Because of: not good, slow', 'Answer', 'read by an engine', 'Answer', 'none']);
+});
 // <Jun Kai end>

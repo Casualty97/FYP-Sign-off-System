@@ -13,11 +13,11 @@ for (const name of ['log', 'warn', 'debug']) console[name] = () => {};
 
 const LEARN = 'What did you learn today?', VISIT = 'How was your visit?';
 const preset = (id) => contentSettings.pledgePresets.find((one) => one.id === id).text;
-let answers = [], pledges = [];
+let answers = [], pledges = [], waiting = false;
 const now = () => new Date().toISOString();
 const kiosk = create({ answer: (sql) => {
     if (/'Pledge' AS source/.test(sql)) return [...answers.map(([question, text]) => ({ text, question, source: 'Answer', created_at: now() })), ...pledges.map((text) => ({ text, question: 'Visitor pledge', source: 'Pledge', created_at: now() }))];
-    if (/SELECT id, comment, metadata, photo_path/.test(sql)) return pledges.map((comment, i) => ({ id: i + 1, comment, metadata: '{}', photo_path: 'x', created_at: now() }));
+    if (/SELECT id, comment, metadata, photo_path/.test(sql)) return pledges.map((comment, i) => ({ id: i + 1, comment, metadata: '{}', photo_path: 'x', ...(waiting && { metadata: '{"pledgeStatus":"pending"}' }), created_at: now() }));
     if (/fa\.answer_value AS text, /.test(sql)) return answers.map(([question, text]) => ({ text, question, created_at: now() }));
     return undefined;
 } });
@@ -62,6 +62,20 @@ test('the Dashboard asks for a review because of answers, never because of pledg
     answers = [[LEARN, 'Plastic is bad for turtles'], [LEARN, 'Food waste is a problem in Singapore'], [LEARN, 'it is difficult to recycle styrofoam']];
     assert.deepEqual((await alerts()).map((one) => one.id), []);
     assert.equal((await report()).sentiment.negative, 0);
+});
+
+test('a notice about waiting pledges speaks of pledges, not of a concern that nobody named', async (t) => {
+    t.after(() => { waiting = false; });
+    waiting = true;
+    pledges = [preset('env-litter'), preset('soc-help')];
+    answers = visit('It was fun');
+    let [notice] = await alerts();
+    assert.deepEqual([notice.title, notice.message], ['Pledges wait for a decision', '0 negative answers this week and 2 pledges waiting for a decision.']);
+    assert.deepEqual([notice.suggestedAction, notice.metric], ['Open the Pledgeboard page and approve or reject the pledges that wait.', '2 waiting']);
+    answers = visit('It was slow', 'The staff were rude', 'It was boring');
+    [notice] = await alerts();
+    assert.deepEqual([notice.title, notice.message, notice.metric], ['Negative feedback needs review', '3 negative answers this week and 2 pledges waiting for a decision.', '3 negative']);
+    assert.match(notice.suggestedAction, /repeated concern/);
 });
 
 test('a word counts as a whole word, and "not" is heard', async () => {
