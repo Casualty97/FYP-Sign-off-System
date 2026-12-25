@@ -10813,12 +10813,13 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-known .mt-flag > span { position: relative; padding-left: 31px; }
 .mt-known .mt-flag > span::before { content: ""; position: absolute; left: 0; top: -1px; width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle, var(--c) 0 4px, color-mix(in srgb, var(--c) 15%, transparent) 4.5px); }
 .mt-known .mt-flag b { color: inherit; }
+.mt-known .mt-flag.is-past { --c: var(--wg-graphite); }
 .mt-known .mt-adv { margin-top: 12px; }
 /* no advice yet: one line and its button */
 .mt-known .mt-adv.is-ask { padding: 10px 0 0; border: 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; }
 /* the box of the next step: a small topic, the step in a few words, how or why, the buttons, and what not to do meanwhile */
 .mt-go { padding: 14px 18px 16px; border-radius: 14px; background: color-mix(in srgb, var(--wg-blue) 7%, var(--theme-card-bg)); }
-.mt-go + .mt-go { margin-top: 10px; }
+.mt-go + .mt-go, .mt-go + .mt-walk { margin-top: 10px; }
 .mt-go-k { font-size: 13px; font-weight: 700; color: var(--wg-blue); }
 html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-go .mt-go-q { max-width: 34em; margin: 2px 0 0; font-size: 18px; font-weight: 700; line-height: 1.35; letter-spacing: -0.008em; text-wrap: balance; }
@@ -10832,6 +10833,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-go-later { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--wg-line); font-size: 13px; }
 .mt-go .mt-go-later .mt-btns { margin-top: 7px; }
 .mt-go .mt-go-later .mt-btn { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.mt-fault .mt-all { margin-top: 14px; }
 .mt-walk-all { font-size: 14px; line-height: 1.5; }
 .mt-walk-all p { margin: 6px 0 0; }
 .mt-walk-all .mt-soft { font-size: 13px; color: var(--wg-soft); }
@@ -10912,7 +10914,9 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-go .mt-do { margin: 2px 0 0; padding: 0; background: none; }
 .mt-go .mt-do > p { font-size: 14px; line-height: 1.5; }
 .mt-go .mt-do > p.mt-go-q { font-size: 18px; line-height: 1.35; }
-.mt-go .mt-do .mt-next { margin-top: 8px; padding-top: 8px; }
+.mt-go .mt-do .mt-next { margin-top: 10px; padding-top: 10px; }
+.mt-go .mt-do .mt-next + p { margin-top: 8px; }
+.mt-go .mt-next h5 { margin-bottom: 6px; font-size: 18px; line-height: 1.35; letter-spacing: -0.008em; }
 .mt-go .mt-next ol.inc-steps { gap: 5px; font-size: 14px; line-height: 1.5; }
 .mt-go:has(> .mt-do[data-s="done"]) { background: color-mix(in srgb, var(--wg-green) 10%, var(--theme-card-bg)); }
 .mt-go:has(> .mt-do[data-s="bad"]) { background: color-mix(in srgb, var(--wg-red) 8%, var(--theme-card-bg)); }

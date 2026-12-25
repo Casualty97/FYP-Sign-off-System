@@ -466,7 +466,7 @@ const miEffectHtml = (rows) => '<ul class="mt-eff" aria-label="What it means">' 
 
 function miFlagHtml(inc) {
     const again = miDone(inc) ? '' : '<button type="button" class="mt-btn" data-act="again"' + (mt.checking ? ' disabled>Checking' : '>Check again') + '</button>';
-    return '<div class="mt-flag"><span><b>Flagged:</b> ' + miT(miFlag(inc)) + '</span>' + again + '</div>';
+    return '<div class="mt-flag' + (miDone(inc) ? ' is-past' : '') + '"><span><b>Flagged:</b> ' + miT(miFlag(inc)) + '</span>' + again + '</div>';
 }
 
 // Another open incident on a part this incident's part cannot work without (the required lines of the one table,
@@ -512,11 +512,12 @@ function miAdviserHtml(inc) {
     return '<div class="mt-adv' + (advice || inc.adviceBusy ? '' : ' is-ask') + '"><div class="mt-adv-head"' + (from ? ' title="' + miEsc(from) + '"' : '') + '>' + uiIcon(fromAi ? 'brain' : 'clipboard', 14) + '<b>' + (fromAi ? 'AI adviser' : 'Advice from rules') + '</b>' + again + '</div>' + inner + '</div>';
 }
 
+// what the steps begin with can only say what visitors meet, and the panel says that above them
 function miStepsOf(data, afterFail) {
     const help = data && data.help;
     if (!help) return '';
     const fallback = help.fallback && Array.isArray(help.fallback.steps) && help.fallback.steps.length ? help.fallback.steps : null;
-    return incidentStepsList(afterFail && fallback ? fallback : help.steps);
+    return incidentStepsList((afterFail && fallback ? fallback : Array.isArray(help.steps) ? help.steps : []).filter((step) => !step || step.means !== true));
 }
 
 // under a start or checks that failed: what a person can try, and when the fix runs again by itself (fix null: it does not)
@@ -631,9 +632,9 @@ function miPanelParts() {
 // the small line over the fix block: what the block is about
 function miFixTopic(inc, fix) {
     if (miDone(inc)) return 'How it ended';
-    const check = fix && fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
-    if (fix && (fix.state === 'running' || (check && check.state === 'checking'))) return 'Being fixed';
-    return fix && fix.state === 'started' && !(check && check.state === 'not-verified') ? 'What happened' : 'Your next step';
+    if (!fix || fix.state === 'offer') return 'Your next step';
+    const check = fix.state === 'started' && !fix.test && !fix.dryRun ? fix.check : null;
+    return fix.state === 'running' || (check && check.state === 'checking') ? 'Being fixed' : 'What happened';
 }
 
 function miFaultView(fault) {

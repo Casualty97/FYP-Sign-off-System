@@ -577,9 +577,11 @@ const maintenanceGuide = (() => {
         const tryAgain = (main) => button('guide-checks', 'Try these again', main, false);
 
         // the box can take the focus, for a reader whose button is gone with the answer
-        let html = '<div class="mt-go mt-walk" tabindex="-1" role="group" aria-label="Your next step"><p class="mt-go-k">Your next step</p>';
-        const u = view.unsaved;
-        if (u && u.step && u.saved !== 'yes' && !isSaved(guide, u.step)) {
+        const u = view.unsaved, unsaved = Boolean(u && u.step && u.saved !== 'yes' && !isSaved(guide, u.step)), step = stepWords(guide, view);
+        // a closed incident with nothing left to do or to answer gets one grey line in place of the box
+        const over = closed && (full || n.next === null) && !answers.length && !unsaved;
+        let html = '<div class="' + (over ? '' : 'mt-go ') + 'mt-walk" tabindex="-1" role="group" aria-label="Your next step">' + (over ? soft(nextText(guide, view)) : p('Your next step', 'mt-go-k'));
+        if (unsaved) {
             // what it says about the archive stands beside the archive, as below
             const about = u.step.archive && arr(u.step.checks).some((c) => c.key === 'archive' && c.outcome === 'lead') ? say('archive', u.step.archive.code, u.step.archive, view) : '';
             html += '<div class="mt-walk-unsaved"><p><b>' + miEsc(say('saved', u.saved)) + '</b> ' + miEsc(say('did', u.step.did) + ' at ' + t(u.step.at) + '.') + '</p>' +
@@ -587,8 +589,8 @@ const maintenanceGuide = (() => {
         }
 
         // the next step with its buttons, one at a time
-        const question = full ? null : n.next === 'asked-restart' ? 'restart' : own(WORDS.button, n.next) ? n.next : null, step = stepWords(guide, view);
-        html += p(step.title, 'mt-go-q') + p(step.text, 'mt-go-why');
+        const question = full ? null : n.next === 'asked-restart' ? 'restart' : own(WORDS.button, n.next) ? n.next : null;
+        html += over ? '' : p(step.title, 'mt-go-q') + p(step.text, 'mt-go-why');
         // before a restart, what to make sure of stands above how it is done
         const first = n.next === 'restart' ? p(step.dont, 'mt-go-dont') : '';
         html += first;
