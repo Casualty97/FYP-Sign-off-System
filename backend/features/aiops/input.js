@@ -65,7 +65,7 @@ function assembleInput({
         driftSeries: { memory: points(memoryBuckets), disk: points(diskBuckets) },
         disk: { points: points(diskPoints), totalGb: num(totalGb), percent: num(percent), readAt: num(readAt) },
         // everySeconds: the gap between two health rounds, which tells the services detector what a missed round is
-        // before: the stored rounds from before this start of the server
+        // before: the rounds before those in runs, also from before this start of the server
         health: { runs: Array.isArray(runs) ? runs : [], before: Array.isArray(runsBefore) ? runsBefore : [], everySeconds: num(healthEverySeconds) },
         tablets: { devices: Array.isArray(devices) ? devices : [] },
         logs: {

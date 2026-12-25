@@ -124,7 +124,7 @@ test('the mail login is checked every 30 minutes, and an account that is not set
     assert.equal((await failing.recorder.runNow()).results.find((r) => r.key === 'email').status, 'down');
 });
 
-test('the rounds of the 24 hours before the start are read once, with their database answer alone', async () => {
+test('the newest rounds from before the start are read once, with their database answer alone', async () => {
     const row = (id, minutesAgo, check_key, latency_ms, status = 'ok') => ({ id, checked_at: new Date(START - minutesAgo * 60000), check_key, status, latency_ms });
     // the newest rows come first; the round 9 minutes ago has no kiosk check, so it was a follow-up
     const rows = [row(6, 9, 'database', 820), row(5, 10, 'kiosk', 4), row(4, 10, 'database', 790), row(2, 15, 'kiosk', null, 'down'), row(1, 15, 'database', 13)];
@@ -135,12 +135,20 @@ test('the rounds of the 24 hours before the start are read once, with their data
     advance(300 * 1000);
     await quietly(async () => { await recorder.runNow(); });
     const [from, to] = calls.read[1].params;
-    assert.deepEqual([+from, +to], [START - 24 * 3600 * 1000, START - 1000], 'up to the first round of this start, which is in the table as well');
+    assert.deepEqual([+from, +to], [START - 7 * 24 * 3600 * 1000, START - 1000], 'up to the first round of this start, which is in the table as well');
     assert.deepEqual(recorder.before().map((r) => [(START - r.at) / 60000, r.followUp, r.results.map((x) => [x.key, x.latencyMs])]),
         [[15, false, [['database', 13]]], [10, false, [['database', 790]]], [9, true, [['database', 820]]]]);
     advance(300 * 1000);
     await quietly(async () => { await recorder.runNow(); });
     assert.equal(calls.read.length, 2, 'not read again');
+    // a round that is older than 24 hours leaves runs() and goes on here, without the kiosk and mail checks
+    advance(25 * 3600 * 1000);
+    await quietly(async () => { await recorder.runNow(); });
+    assert.equal(recorder.runs().length, 1);
+    assert.deepEqual(recorder.before().slice(3).map((r) => [(r.at - START) / 60000, r.followUp, r.results.map((x) => [x.key, x.latencyMs])]),
+        [[0, false, [['database', 12]]], [5, false, [['database', 12]]], [10, false, [['database', 12]]]]);
+    for (let i = 0; i < 300; i++) { advance(25 * 3600 * 1000); await quietly(async () => { await recorder.runNow(); }); }
+    assert.equal(recorder.before().length, 288, 'the newest 288 rounds, so the list cannot grow');
     // a database that did not take the round is not asked for the older ones in the same round
     const lost = fakes({ dbError: 'ECONNREFUSED' });
     await quietly(async () => { await lost.recorder.runNow(); });

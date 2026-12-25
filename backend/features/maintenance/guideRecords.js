@@ -287,5 +287,5 @@ function createRecords(given) {
     return { recordsFor };
 }
 
-module.exports = { ...createRecords(), createRecords, roundsInTable, refusalOf, MOST, RECOVERY_MS };
+module.exports = { ...createRecords(), createRecords, roundsInMemory, roundsInTable, refusalOf, MOST, RECOVERY_MS };
 // <Jun Kai end>

@@ -369,7 +369,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
                 result.resolved++;
                 continue;
             }
-            if (!test && still.includes(incident.fingerprint)) {
+            if (still.includes(incident.fingerprint)) {
                 await store.update(incident.id, { last_seen_at: at });
                 continue;
             }

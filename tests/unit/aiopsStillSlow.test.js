@@ -49,6 +49,7 @@ function serverPc({ readable = () => true } = {}) {
             for (let m = 0; m < 5; m++) { await engine.tick(); world.now += MINUTE; }
         }
     };
+    world.look = () => engine.tick();
     world.incidents = async () => (await world.store.list({ status: 'all' })).filter((i) => i.fingerprint === 'services:slow:database');
     world.start();
     return world;
@@ -105,6 +106,34 @@ test('without a usual time to compare with an open incident still does not close
     const asked = pc.asked;
     await pc.rounds(2);
     assert.equal(pc.asked, asked + 1, 'read once');
+});
+
+test('a slow database is found after a weekend with the PC off, and an open incident does not close over it', async (t) => {
+    quietLog(t);
+    for (const restarted of [true, false]) {
+        const pc = serverPc();
+        await pc.rounds(12);
+        pc.now += 62 * 60 * MINUTE;
+        if (restarted) pc.start();
+        // the first answers after a wake up are often slow for a moment, which is no alarm
+        pc.ms = 900;
+        await pc.rounds(1);
+        pc.ms = 12;
+        await pc.rounds(2);
+        assert.equal((await pc.incidents()).length, 0);
+        pc.now += 62 * 60 * MINUTE;
+        if (restarted) pc.start();
+        pc.ms = 760;
+        await pc.rounds(3);
+        assert.deepEqual((await pc.incidents()).map((i) => [i.status, i.title]), [['open', 'Database slow: 760 ms, usually 12 ms']], restarted ? 'restarted' : 'asleep');
+        // asleep again: the first look comes before the first new check, so it says nothing new
+        const seen = (await pc.incidents())[0].last_seen_at;
+        pc.now += 62 * 60 * MINUTE;
+        await pc.look();
+        assert.deepEqual((await pc.incidents()).map((i) => [i.status, i.last_seen_at]), [['open', seen]]);
+        await pc.rounds(3);
+        assert.deepEqual((await pc.incidents()).map((i) => i.status), ['open']);
+    }
 });
 
 test('a database that is slow for more than a day keeps its incident', async (t) => {

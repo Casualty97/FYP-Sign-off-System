@@ -22,7 +22,8 @@ const SKIP = ['email', 'ollama'];
 // the newest stored rounds of a time window: the kiosk check marks a full round, a follow-up holds the database only
 const BEFORE_SQL = `SELECT id, checked_at, check_key, status, latency_ms FROM health_check_results
     WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? AND checked_at <= ? ORDER BY checked_at DESC LIMIT ?`;
-const BEFORE_MAX = 6000; // more rows than 24 hours of rounds a minute apart have
+const BEFORE_MS = 7 * 24 * 60 * 60 * 1000; // a weekend, or a few days, with the PC off
+const BEFORE_ROUNDS = 288; // 24 hours of rounds at the default interval
 const MISSING_TABLE = '[aiops] table health_check_results is missing: run npm run db:migrate';
 // MySQL not reachable: the health page says so already, so the recorder only mentions it with LOG_LEVEL=debug
 const CONNECTION_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'EPIPE',
@@ -34,7 +35,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     const state = {
         started: false, timer: null, every: 0, getSettings, runs: [], inFlight: null, emailDueAt: 0,
         emailRetries: 0, emailFresh: false, nextRunAt: 0, followUps: 0,
-        lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set(), firstAt: null, before: null
+        lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set(), firstAt: null, stored: null, dropped: []
     };
     const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
     const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
@@ -78,6 +79,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     function trim() {
         const nowMs = now();
         const added = state.runs[state.runs.length - 1];
+        const old = state.runs.filter((entry) => entry !== added && Date.parse(entry.at) < nowMs - KEEP_RUNS_MS);
+        if (old.length) state.dropped = [...state.dropped, ...require('../maintenance/guideRecords').roundsInMemory(old)].slice(-BEFORE_ROUNDS);
         state.runs = state.runs.filter((entry) => entry === added || (Date.parse(entry.at) >= nowMs - KEEP_RUNS_MS && Date.parse(entry.at) <= nowMs));
     }
 
@@ -105,14 +108,14 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         }
     }
 
-    // The rounds of the 24 hours before this start, with their database answer alone, from the table. The services detector
-    // takes the usual answer time from them, so a restart does not forget it. Read once. A read that failed is tried again
-    // with the next round, because right after a start the database may not answer yet
+    // The newest stored rounds from before this start, with their database answer alone. The services detector takes the
+    // usual answer time from them, so neither a restart nor a weekend with the PC off makes it forget what is usual. Read
+    // once. A read that failed is tried again with the next round, because right after a start the database may not answer yet
     async function readBefore() {
-        if (state.before) return;
+        if (state.stored) return;
         try {
-            const rows = await all(BEFORE_SQL, [new Date(state.firstAt - KEEP_RUNS_MS), new Date(state.firstAt - 1000), BEFORE_MAX]);
-            state.before = require('../maintenance/guideRecords').roundsInTable(rows);
+            const rows = await all(BEFORE_SQL, [new Date(state.firstAt - BEFORE_MS), new Date(state.firstAt - 1000), 3 * BEFORE_ROUNDS]);
+            state.stored = require('../maintenance/guideRecords').roundsInTable(rows);
         } catch (error) {
             report(error, 'read');
         }
@@ -255,7 +258,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     }
 
     const runs = () => state.runs.slice();
-    const before = () => state.before || [];
+    // the rounds before those of runs(): the stored ones and the ones that runs() no longer keeps, oldest first
+    const before = () => [...(state.stored || []), ...state.dropped].slice(-BEFORE_ROUNDS);
 
     // the newest result of one check, looking back past runs that do not hold it (email is only checked every 30 min),
     // with at: the time of the round that holds it
