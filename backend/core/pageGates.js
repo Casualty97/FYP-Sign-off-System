@@ -20,12 +20,15 @@ function gatedRoute(reqPath, frontendRoot) {
     const clean = path.posix.normalize('/' + decoded.replace(/\\/g, '/'));
     const first = clean.split('/')[1] || '';
     if (!PAGES.some((page) => page.folder.toLowerCase() === first.toLowerCase())) return null;
-    const asked = path.resolve(frontendRoot, '.' + clean);
+    // the folder is looked up the same way: opened through a short name or a link, it would never match the file
+    let root = path.resolve(frontendRoot);
+    try { root = fs.realpathSync.native(root); } catch { /* no such folder: compare the text */ }
+    const asked = path.resolve(root, '.' + clean);
     let onDisk = asked;
     try { onDisk = fs.realpathSync.native(asked); } catch { /* no such file: compare the text */ }
     const name = onDisk.toLowerCase().replace(/[. ]+$/, '');
     for (const page of PAGES) {
-        const gated = path.resolve(frontendRoot, page.folder, page.file).toLowerCase();
+        const gated = path.resolve(root, page.folder, page.file).toLowerCase();
         if (name === gated || name.startsWith(gated + ':')) return page.route;
     }
     return null;
