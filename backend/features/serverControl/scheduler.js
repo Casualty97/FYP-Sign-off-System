@@ -76,8 +76,7 @@ function tick(now = new Date()) {
     const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn });
     // lastOn is null on the first tick after a start: that is not a switch
     const switchedOn = decision.on && state.lastOn === false;
-    const paused = (!before || now - before > PAUSE_MS) && !decision.on && !decision.backSoon && (!decision.due || decision.due.edited);
-    const unseen = paused ? unseenOff(list, now, before) : null;
+    const unseen = (!before || now - before > PAUSE_MS) && !decision.on && !decision.backSoon ? unseenOff(list, now, before) : null;
     state.lastOn = decision.on;
     if (control.readModeConfig().mode !== 'auto') return;
 

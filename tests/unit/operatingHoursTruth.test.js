@@ -298,6 +298,10 @@ test('off hours that nobody saw begin are noticed later, without a cause that no
             assert.deepEqual(lines(), [NOTICED], `${restarts} ${now}`);
         }
     }
+    // a gap that ends in a few minutes is no off hours, like without a pause
+    scene(t, { list: [DAY, policy(2, 'Evening', { start_time: '18:04', end_time: '21:00' })], now: moment(28, 17, 58) });
+    tick(start(), moment(28, 18, 2));
+    assert.deepEqual(lines(), []);
     // other hours after the pause: when they were changed, and by whom, is not known
     scene(t, { list: [DAY] });
     let scheduler = start();
