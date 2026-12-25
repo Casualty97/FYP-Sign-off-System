@@ -1660,7 +1660,7 @@ body {
 
 /* <Jun Kai start> Dashboard C: one screen with tabs. Overview = five tiles, two graphs, three small cards; Visitors
    (the visitor numbers, the Journey Passport and the days) and System are their own tabs */
-#dashboard-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#dashboard-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] #dashboard-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 .db-refresh svg { margin-right: 6px; transition: transform 0.9s ease; }
 .db-refresh.is-spinning svg { transform: rotate(360deg); }
@@ -2173,7 +2173,7 @@ html[data-theme="dark"] .fr-table td.fr-empty.is-error, html[data-theme="dark"] 
 
 /* <Jun Kai start> Start Screen Text and Feedback QR Code (own pages): a settings card, the old box rules went with the old markup */
 @media (max-width: 640px) { #form-management-page { padding: 20px; } }
-#form-management-page, #Feedback-page-QR-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#form-management-page, #Feedback-page-QR-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] #form-management-page, html[data-theme="dark"] #Feedback-page-QR-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 .fm-page-status, .qr-page-status { margin: 0 0 12px; }
 .fm-page-status .ui-pill, .qr-page-status .ui-pill { white-space: normal; }
@@ -2277,7 +2277,7 @@ p.ui-note.ui-note-file, #incidents-drawer p.ui-note-warn, #hardware-drawer p.ui-
 
 /* <Jun Kai start> Tree Leaves (admin redesign, Digital Tree B): the tree's numbers on the left, the visitor list on the
    right; on a narrow screen the list comes first */
-#digital-tree-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#digital-tree-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] #digital-tree-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 .dt-layout { display: grid; grid-template-columns: minmax(min(280px, 100%), 380px) minmax(0, 1fr); grid-template-areas: "side list"; gap: 20px; align-items: start; }
 .dt-side { grid-area: side; display: grid; gap: 20px; min-width: 0; }
@@ -3004,7 +3004,7 @@ html[data-theme="dark"] .dt-vip-star { color: #fbbf24; }
 /* <Jun Kai start> Assets page (Assets A): Ryan's layout in the new look. The rules above stay for the markup they name;
    these give the page the kit's glass cards, count tiles and tags, in light and dark. Colours are variables or CSS, never
    inline, so the dark scheme can follow. */
-#asset-page { --color-dark-gray: #475569; --color-muted: #64748b; --asset-green: #166534; --asset-amber: #92400e; }
+#asset-page { --color-dark-gray: #475569; --color-muted: #5c6a80; --asset-green: #166534; --asset-amber: #92400e; }
 html[data-theme="dark"] #asset-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; --asset-green: #86efac; --asset-amber: #fcd34d; }
 #asset-page .asset-section { background: transparent; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
 #asset-page .asset-hero { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 0; margin: -6px 0 18px; background: none; border: 0; border-radius: 0; flex-wrap: wrap; }
@@ -3305,7 +3305,7 @@ html[data-theme="dark"] #asset-page .asset-status-pill.offline { background: rgb
 }
 
 /* <Jun Kai start> Questions in the new look (admin redesign, Questions B): slim rows, Add and Edit inside the list */
-#questions-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#questions-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] #questions-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 #questions-page .ui-page-header .ui-btn svg { flex-shrink: 0; }
 .qs-status { margin: 0 0 12px; }
@@ -5820,7 +5820,7 @@ input[type="color"]::-webkit-color-swatch {
 
 /* <Jun Kai start> Photo Timer (own page): the countdown card, the old box rules went with the old markup */
 @media (max-width: 640px) { #timer-countdown-page { padding: 20px; } }
-#timer-countdown-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#timer-countdown-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] #timer-countdown-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 #timer-countdown-page .ui-page-header .ui-btn svg { margin-right: 6px; }
 .pt-status { margin: 0 0 12px; }
@@ -7756,7 +7756,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 /* <Jun Kai start> */
 /* Health, Hardware and Server Schedule polish. The theme paints every paragraph #959595 (2.9:1 on white), so these
    pages use darker greys and re-assert their paragraph colours. */
-#health-page, #incidents-page, #hardware-page, #server-schedule-page, #schedule-modal, #visitor-archive-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#health-page, #maintenance-page, #incidents-page, #hardware-page, #server-schedule-page, #schedule-modal, #visitor-archive-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 /* the subtitle under a page title is left to the theme, which only paints it when it can be read on the page colour */
 #health-page .ui-card-header p, #hardware-page .ui-card-header p, #server-schedule-page .ui-card-header p, #visitor-archive-page .ui-card-header p,
 #server-schedule-page .ui-section-title, #server-schedule-page .policy-preview-note { color: var(--color-dark-gray) !important; }
@@ -8201,7 +8201,7 @@ html[data-theme="dark"] {
 }
 html[data-theme="dark"] body { background-color: var(--theme-bg-color); color: var(--theme-text-color); }
 /* the five Role 3 pages set darker greys for light mode (PR #13): their dark-mode greys */
-html[data-theme="dark"] :is(#health-page, #incidents-page, #hardware-page, #server-schedule-page, #schedule-modal, #visitor-archive-page) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
+html[data-theme="dark"] :is(#health-page, #maintenance-page, #incidents-page, #hardware-page, #server-schedule-page, #schedule-modal, #visitor-archive-page) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 /* found with real rows: faint grey text, dark text on the two strong badge colours (as in light mode), and the Disk
    key matching its line (hardwareColor gives Disk #cbd5e1 in dark mode; one class more than the generated twin) */
 html[data-theme="dark"] .text-light-gray { color: var(--color-muted) !important; }
@@ -8283,7 +8283,7 @@ html[data-theme="dark"] .health-card:is(.health-unknown, .health-off) { backgrou
 button.policy-cal-day:hover { border-color: #b8c4d3; }
 .policy-cal-day:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 2px; }
 .policy-cal-day.is-out { border-style: dashed; background: transparent; cursor: default; }
-.policy-cal-day.is-past { opacity: 0.6; }
+.policy-cal-day.is-past { opacity: 0.7; }
 .policy-cal-day.is-today { border-color: #1f6fd0; box-shadow: 0 0 0 3px rgba(31, 111, 208, 0.16); }
 .policy-cal-n { font-size: 13px; font-weight: 600; color: var(--theme-text-color); font-variant-numeric: tabular-nums; }
 .policy-cal-day.is-today .policy-cal-n { color: #1857a8; }
@@ -8380,8 +8380,8 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
     --l3-nav: color-mix(in srgb, var(--l3-nav-tint, #ffffff) var(--l3-nav-tint-share, 55%), transparent);
     --l3-edge: rgba(255, 255, 255, 0.9);
     --l3-shadow: 0 8px 30px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-    --l3-head-text: #0f172a; --l3-head-muted: #64748b;
-    --l3-nav-heading: #64748b; --l3-nav-text: #334155; --l3-nav-strong: #0f172a;
+    --l3-head-text: #0f172a; --l3-head-muted: #5c6a80;
+    --l3-nav-heading: #5c6a80; --l3-nav-text: #334155; --l3-nav-strong: #0f172a;
     --l3-nav-hover: rgba(255, 255, 255, 0.6); --l3-nav-active: rgba(255, 255, 255, 0.95); --l3-nav-active-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
     --l3-field: rgba(255, 255, 255, 0.7); --l3-field-edge: rgba(15, 23, 42, 0.12);
     --l3-btn: rgba(255, 255, 255, 0.8); --l3-btn-hover: #ffffff; --l3-btn-text: #0f172a; --l3-btn-edge: rgba(15, 23, 42, 0.12);
@@ -8447,7 +8447,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .nav-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: transparent; font: inherit; letter-spacing: inherit; color: inherit; text-align: left; cursor: pointer; transition: background-color 0.15s ease; }
 .nav-group-toggle:hover { background: var(--l3-nav-hover); }
 .nav-group-toggle:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: -2px; }
-.nav-group-count { display: none; font-style: normal; font-weight: 600; opacity: 0.8; }
+.nav-group-count { display: none; font-style: normal; font-weight: 600; }
 .nav-group.is-folded .nav-group-count { display: inline; }
 .nav-group-badge { display: none; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background-color: #d97706; font-size: 12px; font-weight: 700; line-height: 1; letter-spacing: 0; color: #ffffff; font-variant-numeric: tabular-nums; }
 .nav-group-badge.is-critical { background-color: #dc2626; }
@@ -8603,7 +8603,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .ui-who { display: flex; align-items: center; gap: 10px; min-width: 170px; }
 /* The smallest letters on the pages of Role 3. The labels that other pages use too keep their own size there. */
 :is(#dashboard-page, #maintenance-page, #health-page, #hardware-page, #server-schedule-page, #ai-settings-page, #audit-page, #users-page, #data-export-page, #visitor-archive-page, #archive-page, #feedback-report-page) { --r3-small: 12px; }
-.ui-avatar { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: hsl(var(--ui-hue, 220) 55% 42%); color: #ffffff; font-size: var(--r3-small, 11px); font-weight: 700; letter-spacing: 0.02em; }
+.ui-avatar { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: hsl(var(--ui-hue, 220) 55% 32%); color: #ffffff; font-size: var(--r3-small, 11px); font-weight: 700; letter-spacing: 0.02em; }
 .ui-who-text { display: grid; min-width: 0; }
 .ui-who-text b { display: block; font-weight: 600; color: var(--theme-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
 .fb-email { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--color-dark-gray); overflow-wrap: anywhere; }
@@ -8778,7 +8778,7 @@ html[data-theme="dark"] .ui-menu { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); 
 /* <Jun Kai start> Lost & Found page (Lost & Found A): status chips with counts, tags, and one next step per row */
 .lf-card { overflow: hidden; }
 .lf-status .ui-chip span { gap: 6px; }
-.lf-count { font-weight: 700; opacity: 0.75; }
+.lf-count { font-weight: 700; }
 .lf-table th { white-space: nowrap; }
 .lf-table th, .lf-table td { padding-left: 12px; padding-right: 12px; vertical-align: middle; }
 .lf-table td.lf-wrap { min-width: 96px; max-width: 240px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -8803,7 +8803,7 @@ html[data-theme="dark"] .ui-pager-status.is-error { color: #fca5a5; }
 
 /* <Jun Kai start> the rebuilt list pages and AI Settings use the same darker greys as Health and Hardware: their table
    headings were 4.3:1 on the heading tint (the dark mode values stay the same as the rest of the page) */
-#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 /* <Jun Kai end> */
 
@@ -8817,7 +8817,13 @@ html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lo
 /* <Jun Kai end> */
 
 /* <Jun Kai start> Users page (Users A): accounts on the left, the Sign-in card on the right */
-#users-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#users-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
+/* the pages below had no greys of their own, so their help texts stood in a grey with a contrast of 2.5 */
+:is(#feedback-report-page, #overlay-page, #data-export-page, #email-management-page, #badge-email-templates-page, #parameter-adjustment-page),
+#tree-adjustment-page :is(.treeadj-seg, .pa-step-text, .ui-help) { --color-dark-gray: #475569; --color-muted: #5c6a80; }
+html[data-theme="dark"] :is(#feedback-report-page, #overlay-page, #data-export-page, #email-management-page, #badge-email-templates-page, #parameter-adjustment-page),
+html[data-theme="dark"] #tree-adjustment-page :is(.treeadj-seg, .pa-step-text, .ui-help) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
+#tree-adjustment-page .page-header p { color: var(--wg-soft); }
 html[data-theme="dark"] #users-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 .users-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
 .users-layout > .ui-card + .ui-card { margin-top: 0; }
@@ -8876,7 +8882,7 @@ html[data-theme="dark"] .users-btn.ui-danger:hover:not(:disabled) { background: 
 .dx-card-text { font-size: 13px; line-height: 1.45; color: var(--color-dark-gray); }
 .dx-download { margin-top: auto; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
 .dx-download:disabled { background: transparent; border-color: transparent; box-shadow: none; padding-left: 0; color: var(--color-dark-gray); cursor: not-allowed; opacity: 1; }
-#data-export-page.is-locked .dx-card { opacity: 0.7; }
+#data-export-page.is-locked .dx-card { opacity: 0.85; }
 @media (max-width: 1100px) { .dx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .dx-grid { grid-template-columns: 1fr; } .dx-unlock-fields, .dx-unlock-fields .ui-input { width: 100%; } }
 html[data-theme="dark"] .dx-unlock { background: rgba(245, 158, 11, 0.1); border-color: rgba(245, 158, 11, 0.32); color: #fde68a; }
@@ -8925,7 +8931,7 @@ html[data-theme="dark"] .be-badge.is-active { background: rgba(59, 130, 246, 0.1
 
 /* <Jun Kai start> Style & Theme B: saved themes as picture cards on top, the colours of each page as rows that fold
    open, and a small page as the preview (themes.js: updateSavedThemesUI, renderSectionList, updatePreview) */
-#theme-settings-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#theme-settings-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] #theme-settings-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 #theme-settings-page .ui-btn.has-changes { box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-btn-primary-bg) 28%, transparent); }
 .theme-status { margin: -8px 0 18px; padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.45; background: #ecfdf5; color: #065f46; }
@@ -9038,7 +9044,7 @@ html[data-theme="dark"] .theme-row-dots span { box-shadow: inset 0 0 0 1px rgba(
 
 /* <Jun Kai start> Pledgeboard A (admin redesign, picked by the team): the pledges waiting for a decision as a card on
    top, then the ranking table with status chips (pledgeboard.js) */
-#pledgeboard-page { --color-dark-gray: #475569; --color-muted: #64748b; }
+#pledgeboard-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
 html[data-theme="dark"] #pledgeboard-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 .pb-status { margin: -8px 0 18px; padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.45; background: #ecfdf5; color: #065f46; }
 .pb-status[data-kind="error"] { background: #fef2f2; color: #991b1b; }
@@ -9067,7 +9073,7 @@ html[data-theme="dark"] #pledgeboard-page .pb-reject { border-color: rgba(239, 6
 .pb-decide-row .pb-avatar { width: 36px; height: 36px; font-size: 13px; }
 .pb-person { display: inline-flex; align-items: center; gap: 10px; }
 .pb-person b { font-weight: 600; color: var(--theme-text-color); overflow-wrap: anywhere; }
-.pb-chip-count { margin-left: 4px; font-weight: 700; opacity: 0.75; }
+.pb-chip-count { margin-left: 4px; font-weight: 700; }
 .pb-table td { vertical-align: middle; }
 .pb-rank { font-weight: 700; color: var(--theme-text-color); white-space: nowrap; }
 .pb-pledge { min-width: 220px; max-width: 420px; color: var(--theme-text-color); overflow-wrap: anywhere; }
@@ -9975,7 +9981,7 @@ html[data-theme="dark"] .ctl-dialog-danger .ctl-dialog-badge { background: rgba(
 :root {
     --wg-blue: #2563eb; --wg-green: #059669; --wg-orange: #ea580c; --wg-red: #dc2626; --wg-amber: #d97706;
     --wg-graphite: #475569; --wg-violet: #7c3aed;
-    --wg-ink: var(--theme-text-color); --wg-soft: var(--color-dark-gray, #64748b);
+    --wg-ink: var(--theme-text-color); --wg-soft: #5c6a80;
     --wg-line: color-mix(in srgb, var(--theme-text-color) 9%, transparent);
     --wg-well: color-mix(in srgb, var(--theme-text-color) 5%, transparent);
     --wg-hover: 0 14px 34px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.5);
@@ -9985,7 +9991,7 @@ html[data-theme="dark"] .ctl-dialog-danger .ctl-dialog-badge { background: rgba(
     --wg-panel-shadow: 0 -10px 50px rgba(15, 23, 42, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.5);
     --wg-menu-shadow: 0 18px 50px rgba(15, 23, 42, 0.26);
     --wg-toast: rgba(15, 23, 42, 0.92); --wg-toast-ink: #ffffff; --wg-toast-link: #93c5fd;
-    --wg-on-colour: #ffffff;
+    --wg-on-colour: #ffffff; --wg-on-amber: #0f172a;
     --wg-tip: rgba(15, 23, 42, 0.94); --wg-tip-ink: #ffffff; --wg-tip-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
 }
 html[data-theme="dark"] {
@@ -10374,8 +10380,8 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-header h2 { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
 .mt-header h2 .ui-info { margin-left: 9px; vertical-align: 3px; }
 .mt-head-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 10px; }
-.mt-pill { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); font-size: 14px; font-weight: 650; white-space: nowrap; transition: background 0.25s, color 0.25s; }
-.mt-pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.mt-pill { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); font-size: 14px; font-weight: 650; white-space: nowrap; transition: background 0.25s, color 0.25s; }
+.mt-pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .mt-pill[data-s="ok"], .mt-band[data-s="ok"] { --c: var(--wg-green); }
 .mt-pill[data-s="warn"], .mt-band[data-s="warn"], .mt-pill[data-s="fixing"], .mt-band[data-s="fixing"] { --c: var(--wg-amber); }
 .mt-pill[data-s="fault"], .mt-band[data-s="fault"] { --c: var(--wg-red); }
@@ -10419,6 +10425,8 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-step-ic { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: 13px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
 .mt-step-ic i { position: absolute; right: -6px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border: 2px solid var(--theme-card-bg); border-radius: 50%; background: var(--c); color: #fff; font-size: 12px; font-style: normal; font-weight: 800; line-height: 1; }
 .mt-step-ic i svg { stroke-width: 3.5; }
+/* white on amber is too weak to read, in both modes */
+.mt-step[data-s="warn"] .mt-step-ic i { color: var(--wg-on-amber); }
 .mt-step-text { flex: 1; min-width: 0; }
 .mt-step strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.35; }
 .mt-step-line { display: block; font-size: 13px; line-height: 1.4; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
@@ -10474,7 +10482,7 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-hw[data-k="gpu"] { --c: var(--mt-hw-gpu); }
 .mt-hw[data-k="disk"] { --c: var(--mt-hw-disk); }
 .mt-hw em { font-style: normal; font-size: var(--mt-hw-e); font-weight: 650; line-height: 1; color: var(--wg-soft); }
-.mt-hw b { font-size: var(--mt-hw-b); font-weight: 800; line-height: 1; color: var(--c); font-variant-numeric: tabular-nums; }
+.mt-hw b { font-size: var(--mt-hw-b); font-weight: 800; line-height: 1; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); font-variant-numeric: tabular-nums; }
 .mt-hw b small { margin-left: 0.5px; font-size: var(--mt-hw-s); font-weight: 700; }
 .mt-hw i { grid-column: 1 / -1; height: var(--mt-hw-i); overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--c) 18%, transparent); }
 .mt-hw u { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--c); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
@@ -10783,8 +10791,8 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-fault[data-tone="grey"] { --c: var(--wg-graphite); }
 @keyframes mt-sheet { from { opacity: 0; transform: translateY(-6px); } }
 .mt-fault-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding-right: 38px; }
-.mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c); }
-.mt-fault-tag i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); }
+.mt-fault-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 /* the round close button of the fault panel and of the incident file */
 .mt-x { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
 .mt-x:hover { background: color-mix(in srgb, var(--theme-text-color) 11%, transparent); }
@@ -10894,9 +10902,9 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-do > p { margin: 0; }
 .mt-do > p + p { margin-top: 3px; }
 .mt-go:has(> .mt-do[data-s="done"]) { background: color-mix(in srgb, var(--wg-green) 10%, var(--theme-card-bg)); }
-.mt-do[data-s="done"] b { color: var(--wg-green); }
+.mt-do[data-s="done"] b { color: color-mix(in srgb, var(--wg-green) 66%, var(--wg-ink)); }
 .mt-go:has(> .mt-do[data-s="bad"]) { background: color-mix(in srgb, var(--wg-red) 8%, var(--theme-card-bg)); }
-.mt-do[data-s="bad"] b { color: var(--wg-red); }
+.mt-do[data-s="bad"] b { color: color-mix(in srgb, var(--wg-red) 80%, var(--wg-ink)); }
 .mt-do > .mt-btns:first-child { align-items: center; margin-top: 0; }
 .mt-ran { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: var(--wg-soft); }
 .mt-next { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--wg-line); }
