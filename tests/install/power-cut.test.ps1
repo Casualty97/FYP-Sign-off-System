@@ -191,7 +191,7 @@ function Invoke-Repair {
     $script:Resume = $null; $script:KeptIn = $null
     try {
         Repair-Leftovers $root
-        if ($overKept -and -not (Test-Path -LiteralPath (Join-Path $root 'app'))) { [void](Install-Fresh ([pscustomobject]@{ Root = $root; Action = 'fresh'; Role = 'Laptop'; Port = 3000; MySqlPort = 3307; Mode = 'process' }) (Get-Package) $null $null) }
+        if ($overKept -and -not (Test-Path -LiteralPath (Join-Path $root 'app'))) { [void](Install-Fresh ([pscustomobject]@{ Root = $root; Action = 'fresh'; Role = 'Laptop'; Port = 3000; MySqlPort = 3307; Mode = 'process' }) (Get-Package) $null $fromOldPc) }
         return 'done'
     } catch { return "$($_.Exception.Message)" }
 }
@@ -616,6 +616,18 @@ try {
             Test-That '   data from a newer kiosk than the package: nothing is installed, and the data stays' ($end -eq 'STOP:3' -and (Test-Has 'changes this package does not know (003)') -and (Test-Own "$root\data\kept\app") -and (Read-Db) -like '*newer' -and -not (Test-Path "$root\app")) $end
             Use-Copy $kept; Write-InstallState $root 'x' $false $true; $temp = $env:TEMP; $env:TEMP = $root; [void][IO.Directory]::CreateDirectory("$root\rpk-import-1"); $end = Invoke-Repair; $env:TEMP = $temp
             Test-That '   an install that was loading the data file of an old PC is not finished without that file' ($end -eq 'STOP:3' -and (Test-Has '-ImportData') -and -not (Test-Path "$root\app") -and -not (Test-Path "$root\rpk-import-1")) $end
+            # with the data file again it is finished, with the same database login. The data of a newer kiosk is refused here too
+            $oldPc = Join-Path $work 'old-pc'
+            foreach ($d in @('uploads', 'backend-data')) { [void][IO.Directory]::CreateDirectory("$oldPc\$d") }
+            [IO.File]::WriteAllText("$oldPc\uploads\photo.jpg", 'own'); [IO.File]::WriteAllText("$oldPc\env.txt", 'OLD_PC=yes')
+            foreach ($db in @('001|1:Old|plain', '001,002,003|1:Old|newer')) {
+                [IO.File]::WriteAllText("$oldPc\database.sql", $db)
+                Use-Copy $kept; [IO.Directory]::Delete("$root\data\kept", $true); Write-InstallState $root 'same' $false $true
+                $env:TEMP = $root; $fromOldPc = [pscustomobject]@{ Content = $oldPc }; $end = Invoke-Repair; $fromOldPc = $null; $env:TEMP = $temp
+                if ($db -like '*newer') { Test-That '   the data file of a newer kiosk than the package is refused' ($end -eq 'STOP:3' -and (Test-Has 'changes this package does not know (003)') -and -not (Test-Path "$root\app")) $end; continue }
+                $settings = [IO.File]::ReadAllText("$root\app\backend\.env")
+                Test-That '   and with that file it is finished: the same login, the old settings, photos and visitors' ($end -eq 'done' -and $settings.Contains('=same') -and $settings.Contains('OLD_PC=yes') -and (Test-Path "$root\app\uploads\photo.jpg") -and (Read-Db) -eq '001,002|1:Old|changed') "$end, $(Read-Db)"
+            }
             $end = 'done'
         }
         for ($c = 1; $c -le $count; $c++) {
