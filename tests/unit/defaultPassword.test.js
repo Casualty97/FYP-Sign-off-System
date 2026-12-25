@@ -290,17 +290,20 @@ test('when MySQL comes later than the look of the start, the look is taken again
     answers = 'an error';
     const { run } = startOfTheServer(t);
     const again = [], real = global.setTimeout;
-    t.mock.method(global, 'setTimeout', (fn, ms, ...rest) => (ms === 60000 ? { unref() {}, at: again.push(fn) } : real(fn, ms, ...rest)));
+    t.mock.method(global, 'setTimeout', (fn, ms, ...rest) => (ms === 60000 ? { unref() {}, at: again.push(fn) } : real(fn, answers === 'nothing' ? 0 : ms, ...rest)));
     run();
     await until(() => again.length === 1);
     again[0]();
     await until(() => again.length === 2);
+    answers = 'nothing'; // it takes the connection and never answers
+    again[1]();
+    await until(() => again.length === 3);
     assert.deepEqual(said, []);
     answers = 'normal';
-    again[1]();
+    again[2]();
     await until(() => said.length);
     assert.match(said[0][1], /The account root_made_up still has its default password/);
-    assert.equal(again.length, 2);
+    assert.equal(again.length, 3);
 });
 
 test('nothing is printed when the account has another password', async () => {

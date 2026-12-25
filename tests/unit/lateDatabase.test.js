@@ -12,8 +12,8 @@ const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const stub = (name, exports) => { const file = require.resolve(name); require.cache[file] = { id: file, filename: file, loaded: true, exports }; };
-const db = { fault: null, asked: [], rows: [] }; // fault: the code that every question gets
-const answer = (sql, callback) => { db.asked.push(sql.replace(/\s+/g, ' ').trim()); setImmediate(() => callback.call({ changes: 0 }, db.fault ? Object.assign(new Error(db.fault), { code: db.fault }) : null, db.rows)); };
+const db = { fault: null, only: '', asked: [], rows: [] }; // fault: the code that every question gets, or only those with these words
+const answer = (sql, callback) => { db.asked.push(sql.replace(/\s+/g, ' ').trim()); setImmediate(() => callback.call({ changes: 0 }, db.fault && sql.includes(db.only) ? Object.assign(new Error(db.fault), { code: db.fault }) : null, db.rows)); };
 stub('../../backend/core/db', { all: (sql, params, back) => answer(sql, back), get: (sql, params, back) => answer(sql, (error) => back(error, { count: 3 })), run: (sql, params, back) => answer(sql, back) });
 
 const paths = require('../../backend/core/paths');
@@ -30,7 +30,7 @@ const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((res
 const realTimeout = setTimeout; // the clean ups also read real files, which takes real time on a busy PC
 const printed = [];
 test.beforeEach((t) => {
-    db.fault = null; db.asked = []; db.rows = [];
+    db.fault = null; db.only = ''; db.asked = []; db.rows = [];
     printed.length = 0;
     for (const name of ['log', 'warn', 'error', 'debug']) t.mock.method(console, name, (...parts) => { if (name !== 'debug') printed.push(parts.join(' ')); });
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-12-23T04:00:00.000Z') });
@@ -88,16 +88,20 @@ test('the clean ups of a start are done when MySQL comes 40 minutes late, not 6 
     assert.deepEqual(printed, [], 'the log is not filled meanwhile: db.js tells that MySQL is not there');
     const DELETE = 'DELETE FROM audit_logs';
     assert.equal(count(DELETE), 0);
+    // MySQL is there for the count and gone again at the delete
+    db.only = DELETE;
+    await pass(t, 2 * MIN);
+    assert.ok(count(DELETE) > 0);
+    assert.deepEqual(printed, []);
     db.fault = null; db.asked = [];
     await pass(t, 2 * MIN);
     assert.equal(count('FROM feedback f JOIN users u'), 1, 'the expired sign offs were looked at');
     assert.equal(count(DELETE), 1, 'the old audit lines were deleted');
     await pass(t, 10 * MIN);
     assert.equal(count(DELETE), 1, 'once');
-    // MySQL goes away between the count and the delete of the next normal run
-    await pass(t, 24 * HOUR - 53 * MIN);
+    await pass(t, 24 * HOUR - 55 * MIN);
     assert.equal(count(DELETE), 1);
-    db.fault = 'ER_BAD_FIELD_ERROR';
+    db.fault = 'ER_BAD_FIELD_ERROR'; db.only = '';
     await pass(t, 2 * MIN);
     assert.match(printed.join('\n'), /Error counting audit logs/, 'another fault is told, as before');
 });
