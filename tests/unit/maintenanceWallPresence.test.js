@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const wall = require('../../backend/features/maintenance/wallPresence');
+const readiness = require('../../backend/features/maintenance/readiness');
 const { detectPath } = require('../../backend/features/maintenance/detector');
 const incidents = require('../../backend/features/aiops/incidents');
 const { createRunner } = require('../../backend/features/maintenance/runner');
@@ -45,6 +46,23 @@ test('never seen, seen before the opening, and long ago are three different answ
     // open day and night: there is no opening to name
     assert.equal(wall.judge(facts({ rows: [{ kind: '2d', age_ms: 30 * HOUR }], hours: { since: NOW - DAY, opened: false } })).opened, null);
     assert.deepEqual([at(7 * DAY), at(7 * DAY + 1)], ['not-seen', 'unused']);
+});
+
+test('a day that changes between the opening and now changes nothing', () => {
+    const night = (date, hour, minute = 0) => Date.parse(`2026-12-${date}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+08:00`);
+    const policy = (id, start_time, end_time) => ({ id, schedule_name: 'P' + id, action: 'active', schedule_type: 'daily', start_time, end_time, is_active: true });
+    // one policy over midnight, and two that meet there: the opening is 8 pm of the day before
+    for (const list of [[policy(1, '20:00', '04:00')], [policy(1, '20:00', '00:00'), policy(2, '00:00', '04:00')]]) {
+        const said = (now, last) => { const hours = readiness.hoursOf(list, now); assert.equal(hours.since, night(18, 20)); return wall.judge(facts({ now, hours, rows: [{ kind: '2d', age_ms: now - last }], kiosk: { answers: true, checkedAt: iso(now - MIN) } })); };
+        assert.equal(said(night(19, 0, 5), night(18, 23, 56)).state, 'running');
+        assert.deepEqual(said(night(19, 0, 5), night(18, 23, 55)), { state: 'silent', kind: '2d', lastAt: iso(night(18, 23, 55)) });
+        assert.equal(said(night(19, 1), night(18, 20)).state, 'silent', 'it ran at the opening');
+        assert.deepEqual(said(night(19, 1), night(18, 19, 59)), { state: 'not-seen', kind: '2d', lastAt: iso(night(18, 19, 59)), opened: iso(night(18, 20)) });
+    }
+    // the sentence names the day once it is another one
+    const v = (now, last, state) => mv.verdict(withReadiness({ state: 'ok', alarms: 'on', faults: [], everySeconds: 300, lastRun: { at: iso(now - MIN), state: 'ok', steps: steps() }, openFaults: 0, wall: { state, kind: '2d', lastAt: iso(last), incidentId: null, quiet: null } }, { now }), { now }).text;
+    assert.match(v(night(19, 0, 5), night(18, 23, 50), 'silent'), /for 15 minutes\.$/);
+    assert.match(v(night(19, 1), night(18, 23, 50), 'silent'), /since Fri 11:50\Wpm\.$/i);
 });
 
 test('nothing is said about a wall that nobody needs now, or whose hours nobody has set', () => {
