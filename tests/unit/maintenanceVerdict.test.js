@@ -138,15 +138,17 @@ test('a fault marked as a false alarm stays red but opens no incident and is not
 });
 
 test('a mail fault is named by what the check saw, and only a refused sign in is called a login', () => {
-    const { mail } = require('../../backend/features/maintenance/probes');
-    for (const [summary, look, text] of [
-        ['Cannot log in to the mail server', 'Login fails', 'the mail login fails'],
-        ['Cannot reach the mail server', 'Not reached', 'the mail server cannot be reached'],
-        ['The mail server asks to try again later', 'Try later', 'the mail server asks to try again later'],
-        ["The mail server's certificate was not accepted", 'Not trusted', 'the certificate of the mail server was not accepted'],
-        ['The mail check failed', 'Not ready', 'the mail check failed'],
+    const { mail } = require('../../backend/features/maintenance/probes'), { FAULTS } = require('../../backend/features/email/mailFault');
+    const TABLE = [
+        [FAULTS.refused, 'Login fails', 'the mail login fails'],
+        [FAULTS.unreachable, 'Not reached', 'the mail server cannot be reached'],
+        [FAULTS.later, 'Try later', 'the mail server asks to try again later'],
+        [FAULTS.certificate, 'Not trusted', 'the certificate of the mail server was not accepted'],
+        [FAULTS.other, 'Not ready', 'the mail check failed'],
         ['', 'Not ready', 'the mail check failed']
-    ]) {
+    ];
+    assert.equal(TABLE.length, Object.keys(FAULTS).length + 1, 'every fault the check can name has its words');
+    for (const [summary, look, text] of TABLE) {
         // the step as the real check makes it from the answer of System Health
         const step = mail({ emailCheck: { status: 'down', summary, at: new Date(NOW).toISOString() }, maxAgeMs: 60000, now: NOW });
         assert.equal(step.state, 'warn', summary);
