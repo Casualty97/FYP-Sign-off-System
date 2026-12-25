@@ -710,6 +710,10 @@ test('the restart can be answered for good once it was offered, also when the da
     assert.deepEqual(said([started(), ASKED_ALL[0], rechecked(40, 12), answered(41, 'backup', 'no')]), [null]);
     const blocked = servers({ admin: lines(4120, (i) => (i === 15 ? { loopMaxMs: 1800 } : {})) });
     assert.deepEqual(said([started(1240, { servers: blocked }), ...ASKED_ALL, rechecked(40, 12)]), [null]);
+    // the check before the last answer came back without a reading, so nobody knew whether it was still slow
+    const unsure = [started(), ASKED_ALL[0], guideEvent(34, 'recheck'), answered(35, 'backup', 'no')];
+    assert.deepEqual([said(unsure), said(unsure, { closed: true }), said([...unsure, rechecked(36, 12)])], [['check-unsure'], [null, 'restart', 'closed'], [null]]);
+    assert.deepEqual(said([...unsure, rechecked(36, 1240), rechecked(37, 12)]), ['asked-restart', 'restart'], 'offered by the check after it');
     // an archive ran at the last answer. That is not saved, so staff are asked, and can say that it was not done
     assert.deepEqual([said([started(), ...ASKED_ALL], { busy: true })[0], said(quick)[0]], ['wait-archive', 'asked-restart']);
 });

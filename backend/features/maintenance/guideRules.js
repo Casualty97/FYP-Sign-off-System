@@ -464,7 +464,8 @@ function nextStep(state, { closed, closedAt, busy, now, maxAgeMs }) {
     const offered = !checks.restart && steps.some((step, i) => {
         if (!open && number(closedAt) !== null && step.at >= closedAt) return false;
         const then = steps.slice(0, i + 1);
-        const read = then.findLast((one) => one.reading);
+        // a check of the database that has no reading counts here too: how slow it was then is not known
+        const read = then.findLast((one) => one.reading || ['start', 'recheck'].includes(one.did));
         return follow({ steps: then, checks: checksOf(then), newest: read ? read.reading : null }, { open: true, busy: false, now: step.at, maxAgeMs }).next === 'restart';
     });
     const left = open ? [['restart', reason]] : ['disk', 'restart'].filter((key) => !checks[key] && !(key === 'restart' && offered)).map((key) => [key, 'closed']);
