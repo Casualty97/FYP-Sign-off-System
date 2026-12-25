@@ -25,7 +25,7 @@ test('whole words with their endings, never a word inside another word', () => c
 test('"not" turns a good word round and takes a bad word back', () => check([
     ['It was not good', 'negative', 'not good'], ['didn\'t enjoy it', 'negative', 'didnt enjoy'], ['No fun at all', 'negative', 'no fun'],
     ['I do not think the staff was helpful', 'negative', 'not think the staff was helpful'], ['no one was friendly', 'negative', 'nobody was friendly'],
-    ['The kiosk did not crash', 'neutral', ''], ['It was never boring', 'neutral', ''], ['It was never nice', 'neutral', ''], ['we got through without any error', 'neutral', ''],
+    ['The kiosk did not crash', 'neutral', ''], ['It was never boring', 'neutral', ''], ['It was never nice', 'neutral', ''], ['I did not bring grandma along yesterday great tour', 'positive', 'great'], ['we got through without any error', 'neutral', ''],
     ['I did not see any problem', 'neutral', ''], ['the camera did not work', 'negative', 'not work'], ['the camera works', 'neutral', ''],
     // it reaches only its own part of the sentence, and only a few words
     ['No, it was good', 'positive', 'good'], ['not slow but boring', 'negative', 'boring'], ['did not sit down in the nice chair', 'neutral', ''],
@@ -43,7 +43,7 @@ test('"not" about something else turns nothing', () => check([
 ]));
 
 test('fixed phrases are read before the single words', () => check([
-    ['Not bad at all', 'positive', 'not bad'], ['can\'t wait to come back', 'positive', 'cant wait'], ['No complaints', 'positive', 'no complaints'],
+    ['Not bad at all', 'positive', 'not bad'], ['no not bad', 'positive', 'not bad'], ['can\'t wait to come back', 'positive', 'cant wait'], ['No complaints', 'positive', 'no complaints'],
     ['no problem', 'neutral', ''], ['waste of time', 'negative', 'waste of time'], ['It could be better', 'negative', 'could be better'],
     ['worth it', 'positive', 'worth it'], ['not worth it', 'negative', 'not worth it'], ['good morning', 'neutral', ''], ['It is hard to use', 'negative', 'hard to']
 ]));
@@ -53,12 +53,12 @@ test('a lesson and the environment say nothing about the visit', () => check([
     ['it is difficult to be honest every day', 'negative', 'difficult to'], ['it was good', 'positive', 'good', LEARN], ['good', 'positive', 'good', LEARN],
     ['The guide told us that climate change is a big problem', 'neutral', '', LEARN], ['The recycling game was slow', 'negative', 'slow', LEARN], ['human activities are bad for the planet', 'neutral', '', LEARN],
     ['how you can save water, it is easy', 'neutral', '', LEARN], ['recycling alone is not enough', 'neutral', '', LEARN], ['The guide told us that climate change is a big problem', 'negative', 'problem'],
-    ['The staff is good with animals', 'positive', 'good', LEARN], ['learning about turtles is fun', 'positive', 'fun', LEARN], ['the guide is good at explaining', 'positive', 'good', LEARN]
+    ['everything we saw today was good', 'positive', 'good', LEARN], ['The staff is good with animals', 'positive', 'good', LEARN], ['learning about turtles is fun', 'positive', 'fun', LEARN], ['the guide is good at explaining', 'positive', 'good', LEARN]
 ]));
 
 test('a question praises nothing, and only "why" complains', () => check([
     ['Is there a good place to eat?', 'neutral', ''], ['is there a problem?', 'neutral', ''], ['Why is it so slow?', 'negative', 'slow'], ['Isn\'t it slow?', 'negative', 'slow'],
-    ['Is it over? It was good', 'positive', 'good']
+    ['Is it over? It was good', 'positive', 'good'], ['Why is it so good?', 'neutral', '']
 ]));
 
 test('praise and a complaint together are neutral until one of them has two more', () => {
@@ -73,7 +73,7 @@ test('praise and a complaint together are neutral until one of them has two more
 
 // ---- the flagged list ----
 const OLDER = 'awful bad broken complaint crash disappointed disappointing dumb error fail failed frustrated hate horrible idiot inappropriate offensive pathetic poor problem rubbish stupid terrible threat useless violence violent worst'.split(' ');
-const PEOPLE = ['you animals are W', 'your country is W', 'people from your country are W', 'Singapore is the W country ever', 'the government is W', 'the community is W', 'your plastic face is W', 'he is W for the planet', 'the guide is a W bin',
+const PEOPLE = ['you animals are W', 'your country is W', 'people from your country are W', 'Singapore is the W country ever', 'the government is W', 'the community is W', 'your plastic face is W', 'your plastic is W', 'he is W for the planet', 'the guide is a W bin',
     'our W guide', 'throw W teachers out', 'the guide belongs in the W bin', 'your W guide', 'not really it was W', 'not at all, W guide', 'never had a W tour like this'];
 const AIMED = 'dumb hate idiot inappropriate offensive pathetic stupid threat violence violent'.split(' ');
 const SPOKEN = ['W', 'so W!', 'You are W', 'You are a W', 'u are W', 'The staff is W', 'Ahmad is W', 'Ahmad, W', 'W kiosk', 'x_W', 'W\'s', '5 W Climate Change', 'I learned that you are W',
@@ -96,7 +96,7 @@ test('a mild word goes when "not" takes it back or when the sentence is about th
     const free = ['Not bad at all', 'No problem finding the booth', 'without any errors', 'it never crashed', 'not disappointed', 'Climate change is a threat to poor countries', 'Climate change is a big problem and we can all help',
         'I learned that plastic is a threat to marine life', 'it is bad for the ocean', 'the problem of plastic', 'climate problems', 'how to solve problems', 'Technology can solve many problems', 'poor air quality', 'Fast fashion is terrible for the environment', 'how to sort my rubbish', 'pick up rubbish at the beach', 'trial and error', 'nothing to complain about'];
     for (const text of free) assert.deepEqual(flaggedWords(text), [], text);
-    const kept = { 'You are a threat to the world': 'threat', 'Ahmad is a threat to the environment': 'threat', 'he is bad for the planet': 'bad', 'a poor guide': 'poor', 'this kiosk is rubbish': 'rubbish', 'it is bad for my back': 'bad', 'cant be worst': 'worst', 'No bad service': 'bad', 'poor air ventilation': 'poor', 'cannot solve the problem': 'problem', 'problem with the waste game': 'problem', 'Governments fail to act': 'fail', 'nothing bad': 'bad' };
+    const kept = { 'You are a threat to the world': 'threat', 'Ahmad is a threat to the environment': 'threat', 'he is bad for the planet': 'bad', 'a poor guide': 'poor', 'this kiosk is rubbish': 'rubbish', 'it is bad for my back': 'bad', 'cant be worst': 'worst', 'No bad service': 'bad', 'poor air ventilation': 'poor', 'cannot solve the problem': 'problem', 'problem with the waste game': 'problem', 'Governments fail to act': 'fail', 'nothing bad': 'bad', 'the problem of your staff': 'problem', 'you are the rubbish': 'rubbish', 'this is a threat to the planet': 'threat' };
     for (const [text, word] of Object.entries(kept)) assert.deepEqual(flaggedWords(text), [word], text);
     assert.deepEqual(flaggedWords('crashed twice, many problems, errors, horribly dissapointed, slow'), ['crashed', 'problems', 'errors', 'horribly', 'dissapointed']);
     assert.deepEqual(analyzeFlaggedPledge('pick up rubbish, idiot').matchedKeywords, ['idiot']);
