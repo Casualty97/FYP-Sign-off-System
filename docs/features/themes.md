@@ -71,8 +71,9 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31. Update 
   white. It sets `data-theme` on `<html>` and builds, once per page load, a dark twin of every colour rule in
   `admin.css` under `html[data-theme="dark"]`: light surfaces become dark (keeping a hint of their hue), dark text
   becomes light, light lines become dim, mid colours (a blue button, a red badge) stay. Every colour declaration of a
-  rule is copied, changed or not, so the cascade between rules stays as in light mode. Pages added later follow
-  without extra CSS.
+  rule is copied, changed or not, so the cascade between rules stays as in light mode. Of a line written as
+  `border: 1px solid var(--x)` a twin holds the colour only, so a later rule that removes the line or draws it dashed
+  counts in dark too. Pages added later follow without extra CSS.
 - Colours that page scripts write into `style=""` get the same treatment while dark mode is on (a MutationObserver),
   and go back to their light values when light mode returns.
 - `admin.css` holds only the dark values of the theme variables (`--theme-*`, the greys, the login card) and the button.
