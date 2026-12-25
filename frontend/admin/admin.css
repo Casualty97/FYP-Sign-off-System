@@ -8171,11 +8171,17 @@ html[data-theme="dark"] .recovery-page .ui-events li:last-child { border-bottom:
 }
 /* <Jun Kai end> */
 @media (max-width: 980px) {
-    .hw-room { grid-template-columns: 1fr; }
+    .hw-room { grid-template-columns: minmax(0, 1fr); }
     .hw-keys { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hw-key-all { grid-column: 1 / -1; }
     .hw-part-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hw-chart-big { height: 300px; }
+}
+/* a phone: two cards beside each other are too narrow for the name and its pill */
+@media (max-width: 480px) {
+    .hw-keys { grid-template-columns: minmax(0, 1fr); }
+    .hw-toolbar .hw-segment { flex-wrap: wrap; }
+    .hw-toolbar .hw-seg-btn { white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { .hw-key, .hw-plots { transition: none; } }
 /* <Jun Kai end> */

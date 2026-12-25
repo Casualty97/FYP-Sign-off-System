@@ -472,7 +472,7 @@ Tests: tests/unit/aiopsFixes.test.js (2 tries then one stop event and audit line
 
 ## What the last fault email says, 23 Dec 2026
 
-With "Email every admin about faults" on, a fault sends up to three emails: when it is found, a reminder after 30 minutes if it is still open and nobody acknowledged it, and one more once its incident has stayed closed for 10 minutes (backend/features/aiops/faultMail.js). The last email can wait longer, see "When the fault emails go out" below. The database not answering has its own emails, described below.
+With "Email every admin about faults" on, a fault sends up to three emails: when it is found, a reminder after 30 minutes if it is still open and nobody acknowledged it, and one more once its incident has stayed closed for 10 minutes (backend/features/aiops/faultMail.js). The last email can wait longer, see "When the fault emails go out" below. The database not answering has its own emails, described below. The setting is off until a System Admin switches it on. The emails do not depend on the sensitivity of a detector: a critical fault is emailed at every sensitivity. The server PC sends them itself, so a PC that is switched off, asleep or without a network cannot tell anybody; somebody notices that at the kiosk.
 
 Before this change the last email looked only at the result of the start command. A kiosk server that was started, fell over again and was repaired by an admin an hour later was still mailed as "The app fixed it by itself", and the admin's name and note were left out. Every closing with no fix ended with "It fixed itself ... nobody had to step in", which the app cannot know: a start from Operating Hours or by hand on the PC leaves nothing on the incident.
 
