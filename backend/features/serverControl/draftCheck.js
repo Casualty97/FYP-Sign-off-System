@@ -71,6 +71,7 @@ function check(change, { now = new Date(), work = {}, saved = null } = {}) {
     const after = outlook(built.list, next, now, work);
     return {
         ...after,
+        kind: change.kind,
         mode: next,
         closesNow: before.open && !after.open,
         opensNow: !before.open && after.open,

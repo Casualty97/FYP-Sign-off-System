@@ -286,7 +286,7 @@ function pageOf(who) {
         const box = { id, textContent: '', value: '', hidden: / hidden/.test(tag), checked: / checked/.test(tag), disabled: / disabled/.test(tag), style: {}, dataset: {}, classList: classes(), drawn: 0, focused: null,
             addEventListener() {}, setAttribute() {}, closest: () => ({}), focus() { page.document.activeElement = box; },
             // the parts inside are only known by their data-slot, which is what the page looks for after a redraw
-            querySelector: (rule) => { const slot = /data-slot="([^"]+)"/.exec(rule); return slot && box.markup.includes(slot[0]) ? { dataset: { slot: slot[1] }, focus(options) { box.focused = [slot[1], options]; } } : null; },
+            querySelector: () => null, slot: (name) => (box.markup.includes(`data-slot="${name}"`) ? { focus(options) { box.focused = [name, options]; } } : null),
             querySelectorAll: () => [], contains: (other) => !!other && other.inside === id, markup: '' };
         Object.defineProperty(box, 'innerHTML', { get: () => box.markup, set: (text) => { box.markup = text; box.drawn++; } });
         Object.defineProperty(box, 'children', { get: () => (box.markup ? [1] : []) });
@@ -301,7 +301,7 @@ function pageOf(who) {
     const button = element('policy-new');
     const page = vm.createContext({
         console: { log() {}, warn() {}, error() {} }, Date, URLSearchParams, setTimeout: (work) => { work(); }, clearTimeout() {}, setInterval: (work, ms) => { timers.push([ms, work]); }, clearInterval() {}, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => who },
-        document: { addEventListener() {}, activeElement: null, getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= element(id)) : null), querySelectorAll: group, querySelector: (rule) => (rule === '#schedule-modal .modal-submit-btn' ? button : group(rule)[0] || null) },
+        document: { addEventListener() {}, activeElement: null, getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= element(id)) : null), querySelectorAll: group, querySelector: (rule) => { const slot = /data-slot="([^"]+)"/.exec(rule); return slot ? Object.values(elements).map((box) => box.slot(slot[1])).find(Boolean) || null : rule === '#schedule-modal .modal-submit-btn' ? button : group(rule)[0] || null; } },
         uiConfirm: async (options) => { seen.windows.push(options); return seen.answer ? seen.answer(options) : true; }, uiAlert: async (options) => { seen.windows.push(options); return true; },
         uiPill: (tone, words) => words, uiIcon: () => '', escapeHtmlSafe: String, uiFileProblem(id, words) { page.document.getElementById(id).textContent = words || ''; },
         fetch: async (url, options = {}) => {
@@ -325,7 +325,7 @@ function pageOf(who) {
         wait: async (ms) => { timers.filter(([every]) => every <= ms).forEach(([, work]) => work()); await settle(); },
         colour: (key) => inputs['policy-color'].forEach((input) => { input.checked = input.value === key; }),
         // everything on the page that says which mode it is, what the kiosk does and which hours count
-        says: () => ({ tile: text('policy-mode'), switch: text('mode-status'), buttons: [!get('now-controls').hidden, !get('manual-controls').hidden], now: text('policy-now'), stop: text('automation-next-stop'), list: /8:00 am to (\S+ \S+)/.exec(text('policy-list'))?.[1], calendar: /08:00 to (\S+)/.exec(text('policy-calendar'))?.[1] })
+        says: () => ({ tile: text('policy-mode'), switch: text('mode-status'), buttons: [!get('now-controls').hidden, !get('manual-controls').hidden], now: text('policy-now'), stop: text('automation-next-stop'), list: /8:00 am to (\S+ \S+)/.exec(text('policy-list'))?.[1], calendar: /08:00 to (\d+:\d+)/.exec(text('policy-calendar'))?.[1] })
     };
 }
 
@@ -443,7 +443,7 @@ test('page: switch, delete, all on and a drag on an older list say who was faste
         const told = a.seen.windows.at(-1);
         assert.equal(told.title, 'Nothing was changed: the list is newer', kind);
         const who = ['switch', 'delete'].includes(kind) ? 'Bob changed "Day" at 10:00 am, after this page had read it.\n\nHours: now 8:00 am to 4:30 pm, before 8:00 am to 6:00 pm.' : 'The list was changed after this page had read it: Bob edited "Day" at 10:00 am.';
-        assert.equal(told.message, `${who}\n\nThe list shows the newer values now. Do it again if you still want it.`, kind);
+        assert.equal(told.message, `${who}\n\nIf you still want it, do it again on the newer list.`, kind);
         assert.deepEqual([saved(1).end_time, saved(1).is_active, a.says().list], ['16:30', true, '4:30 pm'], kind);
     }
 });
@@ -455,14 +455,14 @@ test('page: the three switches say what happens now, when the next change comes,
     const enable = (a) => a.page.enableAllSchedules(), disable = (a) => a.page.disableAllSchedules();
     const night = moment(28, 22), closed = { by: 'Ann', at: moment(27, 20, 20).toISOString() };
     const DAYS = '\n\nOpen hours in the next 7 days with this change:\n';
-    assert.equal(await asks(auto, { mode: 'manual', closed }), 'The kiosk was closed by Ann on Sun, 27 Dec 8:20 pm. The policies take over, and by them it opens now. It closes again Today 6:00 pm.');
+    assert.equal(await asks(auto, { mode: 'manual', closed }), 'The kiosk was closed by Ann on Sun, 27 Dec 8:20 pm. The policies take over. This opens the kiosk now. It closes again Today 6:00 pm.');
     assert.ok((await asks(auto, { mode: 'manual', now: night })).startsWith(`The policies take over. This closes the kiosk now. No Active policy covers this moment. It opens again Tomorrow 8:00 am.${DAYS}Mon, 28 Dec: 08:00 to 18:00, 20:00 to 21:00`));
     assert.equal(await asks(auto, { mode: 'manual' }), 'The policies take over. The kiosk stays open now. It closes again Today 6:00 pm.');
     assert.equal(await asks(auto, { mode: 'manual', list: [] }), 'The policies take over. The kiosk stays open now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.equal(await asks(disable, { now: night }), 'This opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.equal(await asks(disable), 'The kiosk stays open now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.equal(await asks(disable, { mode: 'manual' }), 'Manual mode is on, so nothing changes now. In automatic mode the kiosk is then open day and night, because no policy closes it.');
-    assert.equal(await asks(enable, { now: night }), 'The kiosk stays closed now. No Active policy covers this moment. It opens again Tomorrow 8:00 am.');
+    assert.equal(await asks(enable, { now: night }), 'The kiosk stays closed now. It opens again Tomorrow 8:00 am.');
     assert.equal(await asks(enable, { mode: 'manual' }), 'Manual mode is on, so nothing changes now. The policies count again in automatic mode.');
     // back to manual: only when the kiosk opens or closes by it
     assert.equal(await asks(manual), null);

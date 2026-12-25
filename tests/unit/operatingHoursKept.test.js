@@ -767,7 +767,7 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     page.showNotification = (words) => seen.toasts.push(words);
     page.checkServerStatus = () => {}; // it asks whether the kiosk server answers
     const settle = async () => { for (let i = 0; i < 60; i++) await new Promise(setImmediate); };
-    const open = async () => { page.loadServerMode(); page.loadSchedules(); await settle(); };
+    const open = async () => { page.loadSchedules(); await settle(); };
     const show = (...ids) => ids.map((id) => (elements[id].hidden ? null : elements[id].textContent || elements[id].innerHTML));
     const NOTES = ['policies-problem', 'policies-again', 'mode-problem', 'mode-again'];
 
