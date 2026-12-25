@@ -1239,7 +1239,7 @@ function pageThatPaints() {
     const pair = () => Object.assign(el(), { firstChild: el(), lastChild: el() });
     const each = () => new Proxy({}, { get: (all, key) => all[key] || (all[key] = pair()) });
     const page = { ids: each(), icon: el(), dots: [], syncs: 0, panelPaints: 0 };
-    page.el = { band: pair(), chip: each(), node: each(), line: each(), edge: each(), total: pair(), when: el() };
+    page.el = { band: pair(), node: each(), line: each(), edge: each(), when: el() };
     const ctx = vm.createContext({
         maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml,
         document: { getElementById: (id) => page.ids[id] }, incidentsPageOpen: () => true,
@@ -1248,12 +1248,12 @@ function pageThatPaints() {
         performance: { now: () => 50000 },
         MT_NODES: { database: { name: 'Database', steps: ['db', 'questions', 'save'] } }, MT_EDGE_STEPS: {},
         mtQ: () => page.icon, uiIcon: (name) => 'icon ' + name,
-        mtPaintSteps() {}, mtPlaceChips() {}, mtPaintCaption() {}, mtPaintLive() {}, mtTwinRepaint() {},
+        mtPaintSteps: (cards) => { page.cards = cards; }, mtPaintLive() {}, mtTwinRepaint() {},
         mtPaintDot: (v) => { page.dots.push(v); }, mtLocalPaint: () => { page.panelPaints += 1; }, mtLocalSync: () => { page.syncs += 1; }
     });
     vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtVerdict', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtStepCards', 'mtVerdict', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.paint = () => vm.runInContext('mtPaint()', ctx);
     page.run = (code) => vm.runInContext(code, ctx);

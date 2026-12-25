@@ -1,12 +1,12 @@
 // <Jun Kai start>
-// Maintenance & Diagnostics: the fault panel over the right column, the "What happened" list, the week record in the
-// band and the incident file. The incidents come from incidents.js and the path checks from maintenance.js.
+// Maintenance & Diagnostics: the panel of a fault, a step or a box of the map, the "Recent activity" list, the line about
+// the past week on the Timeline card and the incident file. The incidents come from incidents.js and the path checks from maintenance.js.
 
 const mi = {
-    faultId: null, part: null, policyOn: false, pop: false, auto: false,
+    faultId: null, part: null, step: null, policyOn: false, pop: false, auto: false,
     fileId: null, fileFrom: null, fileAt: 0, fileReq: 0, fileOnce: new Set(),
     seen: new Map(), shown: new Set(), files: new Map(), loading: new Set(), gone: new Set(),
-    counts: null, feedTop: null, first: true, bound: false, html: new WeakMap(),
+    feedTop: null, feedAll: false, first: true, bound: false, html: new WeakMap(),
     policy: { change: null, undone: null, at: 0, loading: false, doing: null, shownId: null }
 };
 
@@ -18,7 +18,7 @@ const MI_PC = ['disk', 'spike', 'timeOfDay', 'drift'];
 const MI_FALSE_MS = 30 * 60000;
 const MI_BACK_MS = 10 * 60000;
 const MI_HIGH = 85;
-const MI_PANEL_MIN = 320;
+const MI_FEED_ROWS = 3; // of "Recent activity" before "See all"
 const MI_DAY = 86400000;
 
 // ---- small helpers ----
@@ -647,9 +647,8 @@ function miFaultView(fault) {
     fault.classList.toggle('is-failed', failed);
     miSet(P.tag, '<i></i>' + tag);
     miText(P.title, incidentText(String(inc.title || 'Incident #' + key)));
-    const step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
-    miText(P.sub, (step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path. ' : '') +
-        (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
+    const seen = Number(inc.occurrences) || 0;
+    miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
     // the step by step help for a slow database, under the fix. It is worked out first, because it can put a newer guide into data
     const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.html(key, data) : '';
     miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + guide + '</section>');
@@ -658,9 +657,44 @@ function miFaultView(fault) {
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
 }
 
-// a box of the map with no open incident: what it is, what its check says and its last fault
+// the panel of something with no open incident: what it is, what its check says and its last fault
+function miCalmView(fault, w) {
+    const P = miPanelParts(), since = Date.now() - 7 * MI_DAY;
+    fault.dataset.tone = w.tone;
+    fault.classList.remove('is-failed');
+    miSet(P.tag, '<i></i>' + w.tag);
+    miText(P.title, w.title);
+    miText(P.sub, w.sub);
+    const again = '<button type="button" class="mt-btn" data-act="again"' + (mt.checking ? ' disabled>Checking' : '>Check again') + '</button>';
+    const last = incidentsList.filter((i) => miDone(i) && w.mine(i) && (miMs(i.resolved_at) || 0) >= since)
+        .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
+    const past = !incidentsLoadedAt ? '' : last
+        ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + (miEndUnknown(last) ? 'last failed check ' : '') + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
+        : '<p class="mt-soft">' + miEsc(miNoPastFault()) + '</p>';
+    miSet(P.body, '<section class="mt-sec"><h4>' + w.heading + '</h4><p>' + miEsc(w.about) + '</p></section><section class="mt-sec"><div class="mt-flag"><span>' + w.flag + '</span>' + again + '</div>' + past + '</section>');
+    miSet(P.foot, w.link ? '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="' + w.link[0] + '">' + w.link[1] + '</button></div>' : '');
+}
+
+// one of the five steps with no open incident
+const MI_STEP_TAG = { ok: ['green', 'Check passed'], warn: ['amber', 'Needs a look'], fail: ['red', 'Check failed'], closed: ['grey', 'Closed'], idle: ['grey', 'Not checked'] };
+function miStepView(fault) {
+    const key = mi.step, card = mtStepCards().find((c) => c.key === key), run = !mt.failed && mt.overview && mt.overview.lastRun;
+    // the check's own sentence can begin with the short words of the step: "3 questions load, 12 ms"
+    const seen = card.title, same = seen.toLowerCase().startsWith(card.text.toLowerCase());
+    const more = same ? seen.slice(card.text.length) : seen && '. ' + seen;
+    miCalmView(fault, {
+        tone: MI_STEP_TAG[card.s][0], tag: MI_STEP_TAG[card.s][1], title: card.name,
+        sub: run && miMs(run.at) !== null ? 'Last checked ' + miAt(run.at) + '.' : '',
+        heading: 'What this step checks', about: maintenanceVerdict.ABOUT[key],
+        flag: '<b>' + miEsc(card.text) + '</b>' + miEsc(miNoStop(more)) + '.',
+        mine: (i) => miStepOf(i) === key,
+        link: key === 'start' && card.s === 'closed' ? ['hours', 'Open Operating Hours'] : null
+    });
+}
+
+// a box of the map with no open incident
 function miPartView(fault) {
-    const id = mi.part, N = MT_NODES[id], P = miPanelParts();
+    const id = mi.part, N = MT_NODES[id];
     const o = mt.failed ? null : mt.overview;
     const nodes = maintenanceVerdict.nodes(o, mt.health);
     // the Database box is not called working while the database is not answering, the same as on the map
@@ -670,26 +704,18 @@ function miPartView(fault) {
     const about = N.about || (N.steps || []).map((k) => maintenanceVerdict.ABOUT[k]).filter(Boolean).join(' ');
     // expected or unknown: no check watches this box, so the panel never says it works (k from maintenanceVerdict.nodes)
     const unwatched = node.k === 'expected' || node.k === 'unknown';
-    fault.dataset.tone = node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : node.s === 'ok' ? 'green' : 'grey';
-    fault.classList.remove('is-failed');
-    miSet(P.tag, '<i></i>' + (node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not watched' : flagged ? 'Flagged' : 'Nothing flagged'));
-    miText(P.title, N.name);
-    miText(P.sub, !unwatched && o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '');
-    const again = '<button type="button" class="mt-btn" data-act="again"' + (mt.checking ? ' disabled>Checking' : '>Check again') + '</button>';
     const said = [id === 'pc' ? 'disk' : miLower(String(node.line || '')), miLower(miNoStop(node.title))].filter(Boolean).join(', ');
     const flag = unwatched
-        ? '<span><b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not watched.') + '</b> ' + miEsc(node.title) + '</span>'
+        ? '<b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not monitored.') + '</b> ' + miEsc(node.title)
         : flagged
-            ? '<span><b>Flagged:</b> ' + miEsc(said || 'its check needs a look') + '</span>'
-            : '<span><b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'Its last check passed.') : miEsc(node.line ? node.line + '.' : 'Not checked.')) + '</span>';
-    const since = Date.now() - 7 * MI_DAY;
-    const last = incidentsList.filter((i) => miDone(i) && miPartOf(i) === id && (miMs(i.resolved_at) || 0) >= since)
-        .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
-    const past = !incidentsLoadedAt ? '' : last
-        ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + (miEndUnknown(last) ? 'last failed check ' : '') + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
-        : '<p class="mt-soft">' + miEsc(miNoPastFault()) + '</p>';
-    miSet(P.body, '<section class="mt-sec"><h4>What it means</h4><p>' + miEsc(about) + '</p></section><section class="mt-sec"><div class="mt-flag">' + flag + again + '</div>' + past + '</section>');
-    miSet(P.foot, id === 'pc' ? '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hardware">Open Hardware</button></div>' : '');
+            ? '<b>Flagged:</b> ' + miEsc(said || 'its check needs a look')
+            : '<b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'Its last check passed.') : miEsc(node.line ? node.line + '.' : 'Not checked.'));
+    miCalmView(fault, {
+        tone: node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : node.s === 'ok' ? 'green' : 'grey',
+        tag: node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not monitored' : flagged ? 'Flagged' : 'Nothing flagged', title: N.name,
+        sub: !unwatched && o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '',
+        heading: 'What it means', about, flag, mine: (i) => miPartOf(i) === id, link: id === 'pc' ? ['hardware', 'Open Hardware'] : null
+    });
 }
 
 // an Operating Hours save that closed the kiosk in opening hours: what it does, and Undo or Keep for a System Admin
@@ -724,20 +750,32 @@ function miPolicyView(fault) {
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
 }
 
+// the map keeps its height while its words show under it, so the box that was clicked stays under the pointer
+function miHoldMap(on) {
+    const map = document.getElementById('mt-map');
+    if (map) map.style.minHeight = on ? map.style.minHeight || map.offsetHeight + 'px' : '';
+}
+
 function miPaintPanel() {
     const fault = miShell();
     if (!fault) return;
-    const feed = document.getElementById('mt-feed'), ahead = document.getElementById('mt-ahead'), sign = document.getElementById('mt-sign');
-    const side = fault.parentElement;
     // the policy card closes once the change is gone (another admin put it back, or Operating Hours opened the kiosk)
     if (mi.policyOn && !mi.policy.change && !mi.policy.undone) mi.policyOn = false;
-    if (!mi.faultId && !mi.part && !mi.policyOn) {
+    const step = miPanelStep();
+    document.querySelectorAll('#mt-steps .mt-step').forEach((el) => {
+        const open = String(el.dataset.step === step);
+        if (el.getAttribute('aria-expanded') !== open) el.setAttribute('aria-expanded', open);
+    });
+    miHoldMap(Boolean(mi.part));
+    if (!mi.faultId && !mi.part && !mi.step && !mi.policyOn) {
         if (!fault.hidden) fault.hidden = true;
-        side.classList.remove('has-fault');
-        [feed, ahead, sign].forEach((el) => { if (el && el.inert) el.inert = false; });
         return;
     }
-    if (mi.faultId) miFaultView(fault); else if (mi.policyOn) miPolicyView(fault); else miPartView(fault);
+    // a fault and a step open under the five steps. The words about a box of the map open under the map, so the map stays
+    // where it was clicked
+    const home = document.getElementById(mi.part ? 'mt-part-slot' : 'mt-fault-slot');
+    if (home && fault.parentElement !== home) home.append(fault);
+    if (mi.faultId) miFaultView(fault); else if (mi.policyOn) miPolicyView(fault); else if (mi.step) miStepView(fault); else miPartView(fault);
     const opened = fault.hidden || mi.pop, byItself = mi.auto;
     if (opened) {
         fault.hidden = false;
@@ -747,25 +785,24 @@ function miPaintPanel() {
     }
     mi.pop = false;
     mi.auto = false;
-    // what the panel covers must not take the keyboard, and is not shown under a panel that ends above it
-    const covers = getComputedStyle(fault).position === 'absolute';
-    [feed, ahead, sign].forEach((el) => { if (el && el.inert !== covers) el.inert = covers; });
-    side.classList.toggle('has-fault', covers);
-    miFitPanel(fault, covers);
-    // in a narrow window the panel sits under the map, so a click on a part brings it into view
-    if (opened && !covers && !byItself) fault.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    miPlaceArrow(fault, step);
+    // a panel that opened by itself does not move the page
+    if (opened && !byItself) fault.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
-// The panel never reaches below the window: its body scrolls and its foot with the links stays in view.
-function miFitPanel(fault, covers) {
-    let max = '';
-    if (covers) {
-        // where the side starts when the page is scrolled to its top
-        let top = fault.parentElement.getBoundingClientRect().top;
-        for (let el = fault.parentElement; el; el = el.parentElement) top += el.scrollTop;
-        max = Math.max(MI_PANEL_MIN, window.innerHeight - top - 12) + 'px';
-    }
-    if (fault.style.maxHeight !== max) fault.style.maxHeight = max;
+// the step the open panel is about, or null: its button shows as open and the panel's arrow points at it
+function miPanelStep() {
+    if (mi.faultId) { const inc = miIncident(mi.faultId); return inc ? miStepOf(inc) : null; }
+    return mi.policyOn ? 'start' : mi.step;
+}
+
+function miPlaceArrow(fault, key) {
+    const step = key ? document.querySelector('#mt-steps [data-step="' + key + '"]') : null;
+    const a = step && step.getBoundingClientRect(), row = step && step.parentElement.getBoundingClientRect();
+    // in a narrow window the steps take more than one line, and an arrow would point at a step of the last line
+    const near = !!step && a.bottom > row.bottom - 8;
+    fault.classList.toggle('has-arrow', near);
+    if (near) fault.style.setProperty('--mt-arrow', Math.round(a.left + a.width / 2 - fault.getBoundingClientRect().left) + 'px');
 }
 
 function miSelect(key) {
@@ -777,6 +814,7 @@ function miSelect(key) {
 function miShowFault(id) {
     const key = String(id);
     mi.part = null;
+    mi.step = null;
     mi.policyOn = false;
     mi.faultId = key;
     mi.pop = true;
@@ -797,8 +835,26 @@ function miShowPart(node) {
     if (inc) { miShowFault(inc.id); return; }
     if (node === 'kiosk' && mi.policy.change && !mi.policy.change.kept) { miShowPolicy(); return; }
     mi.faultId = null;
+    mi.step = null;
     mi.policyOn = false;
     mi.part = node;
+    mi.pop = true;
+    miSelect(null);
+    mtIncidentsRepaint();
+}
+
+// a step at the top of the page: its open incident, the policy that closed the kiosk, or what its check saw. A second
+// click closes the panel again
+function miShowStep(key) {
+    if (!Object.keys(maintenanceVerdict.STEP).includes(key)) return;
+    if (miPanelStep() === key) { miHideFault(); return; }
+    const inc = miOpen().find((i) => !i.test && miStepOf(i) === key);
+    if (inc) { miShowFault(inc.id); return; }
+    if (key === 'start' && mi.policy.change && !mi.policy.change.kept) { miShowPolicy(); return; }
+    mi.faultId = null;
+    mi.part = null;
+    mi.policyOn = false;
+    mi.step = key;
     mi.pop = true;
     miSelect(null);
     mtIncidentsRepaint();
@@ -807,6 +863,7 @@ function miShowPart(node) {
 function miShowPolicy() {
     mi.faultId = null;
     mi.part = null;
+    mi.step = null;
     mi.policyOn = true;
     mi.pop = true;
     if (mi.policy.change) mi.policy.shownId = mi.policy.change.id;
@@ -817,12 +874,15 @@ function miShowPolicy() {
 function miHideFault() {
     const from = document.activeElement, fault = document.getElementById('mt-fault');
     const inside = fault && fault.contains(from);
+    // the keyboard goes back to the step or the box the panel was about
+    const step = miPanelStep(), back = document.querySelector(step ? '#mt-steps [data-step="' + step + '"]' : mi.part ? '#mt-map [data-node="' + mi.part + '"]' : '#mt-check');
     mi.faultId = null;
     mi.part = null;
+    mi.step = null;
     mi.policyOn = false;
     miSelect(null);
     mtIncidentsRepaint();
-    if (inside) { const check = document.getElementById('mt-check'); if (check) check.focus(); }
+    if (inside && back) back.focus({ preventScroll: true });
 }
 
 // a new open incident shows itself once. A panel that was closed stays closed.
@@ -833,7 +893,7 @@ function miAutoShow() {
     open.forEach((i) => mi.shown.add(String(i.id)));
     const first = mi.first;
     mi.first = false;
-    if (mi.faultId || mi.part || mi.policyOn || mi.fileId) return;
+    if (mi.faultId || mi.part || mi.step || mi.policyOn || mi.fileId) return;
     const pick = first ? open[0] : fresh[0];
     if (!pick) return;
     const key = String(pick.id);
@@ -862,6 +922,20 @@ function mtIncidentTones(nodes, list) {
         }
         node.s = tone;
     }
+}
+
+// what the open incidents say about the five steps at the top of the page (maintenanceVerdict.cards). A test incident says
+// nothing about a visitor's sign off, so it colours no step
+function miStepFaults(health) {
+    const out = {}, db = (Array.isArray(health) ? health : []).find((c) => c && c.key === 'database');
+    for (const inc of miOpen()) {
+        const key = miStepOf(inc), bad = inc.severity === 'critical';
+        // the worst one stands first in the list
+        if (!key || inc.test || out[key]) continue;
+        const slow = inc.kind === 'slow' && db && db.status === 'warn' && Number.isFinite(db.latencyMs);
+        out[key] = { s: bad ? 'fail' : 'warn', text: slow ? 'Slow: ' + maintenanceVerdict.msText(db.latencyMs) : 'Fault open', title: incidentText(String(inc.title || '')) };
+    }
+    return out;
 }
 
 function miRecentFalse() {
@@ -1007,7 +1081,7 @@ function miPolicyAutoShow() {
     const c = mi.policy.change;
     if (!c || c.kept || mi.policy.shownId === c.id || !incidentsPageOpen()) return;
     mi.policy.shownId = c.id;
-    if (mi.faultId || mi.part || mi.policyOn || mi.fileId) return;
+    if (mi.faultId || mi.part || mi.step || mi.policyOn || mi.fileId) return;
     mi.policyOn = true;
     mi.pop = true;
     mi.auto = true;
@@ -1037,47 +1111,33 @@ async function miPolicyDo(kind, id) {
     miPolicyLoad();
 }
 
-// In a narrow window the panel sits under the map. A panel that opened by itself does not move the page,
-// so it can end below the window's edge: the band then keeps its link, which brings the panel into view.
+// A panel that opened by itself does not move the page, so in a low window it can end below the window's edge: the band
+// then keeps its link, which brings the panel into view.
 function miPanelAway() {
     const fault = document.getElementById('mt-fault');
-    if (!fault || fault.hidden || getComputedStyle(fault).position === 'absolute') return false;
+    if (!fault || fault.hidden) return false;
     const box = fault.getBoundingClientRect();
     return box.bottom > window.innerHeight + 1 || box.top < 0;
 }
 
-// "This week, by itself": the path checks that passed, and the incidents that closed after a fix that ran by itself and
-// is told as what ended the fault (miFixEnded). A restart by startAll.js that lasted counts too, because a check saw the
-// admin server running after it. The words name what is counted: a fix that passed its checks on an incident that came
-// back, that a person closed or that is still open is not in this number
-function mtPaintRecord() {
-    const rec = document.querySelector('#mt-band .mt-record');
-    if (!rec) return;
-    const week = !mt.failed && mt.overview ? mt.overview.week : null;
-    const from = week ? miMs(week.from) : null;
+// The past 7 days in one line on the Timeline card: the sign off checks that passed, and the incidents that closed after a
+// fix that ran by itself and is told as what ended the fault (miFixEnded). A restart by startAll.js that lasted counts too,
+// because a check saw the admin server running after it. The words name what is counted: a fix that passed its checks on an
+// incident that came back, that a person closed or that is still open is not in this number
+function mtPaintWeek() {
+    const line = document.getElementById('mt-week');
+    if (!line) return;
+    const week = !mt.failed && mt.overview ? mt.overview.week : null, from = week ? miMs(week.from) : null;
     const byItself = (i) => ((miFixEnded(i) && i.fixRun.automatic) || miRestartHeld(i)) && i.verdict !== 'false-alarm' && !i.test && (miMs(i.resolved_at) || 0) >= from;
-    const counts = {
-        passed: week && Number.isFinite(Number(week.passed)) ? Number(week.passed) : null,
-        fixed: from === null || !incidentsLoadedAt ? null : incidentsList.filter(byItself).length
-    };
-    rec.hidden = counts.passed === null && counts.fixed === null;
-    [['passed', 'path check passed', 'path checks passed'], ['fixed', 'incident closed after an automatic fix or restart', 'incidents closed after an automatic fix or restart']].forEach(([key, one, many]) => {
-        const stat = rec.querySelector('[data-n="' + key + '"]'), n = counts[key];
-        if (!stat) return;
-        stat.hidden = n === null;
-        if (n === null) return;
-        miText(stat.firstChild, n.toLocaleString('en-SG'));
-        miText(stat.lastChild, n === 1 ? one : many);
-        if (mi.counts && mi.counts[key] !== null && n > mi.counts[key]) {
-            stat.classList.remove('is-bump');
-            void stat.offsetWidth;
-            stat.classList.add('is-bump');
-        }
-    });
-    mi.counts = counts;
+    const fixed = from === null || !incidentsLoadedAt ? 0 : incidentsList.filter(byItself).length;
+    const passed = week ? Number(week.passed) : NaN, checks = week ? Number(week.checks) : NaN, n = (x) => x.toLocaleString('en-SG');
+    const said = checks > 0 && passed >= 0 && passed <= checks ? (passed === checks ? 'All ' + n(checks) : n(passed) + ' of ' + n(checks)) + ' sign off checks passed in the past 7 days.' : '';
+    const text = [said, fixed ? fixed + (fixed === 1 ? ' problem' : ' problems') + ' closed after an automatic fix or restart.' : ''].filter(Boolean).join(' ');
+    line.hidden = !text;
+    miText(line, text);
 }
 
-// ---- "What happened" ----
+// ---- "Recent activity" ----
 
 function miFeedRows() {
     const rows = [];
@@ -1104,7 +1164,7 @@ function miFeedRows() {
         const fault = bad && Array.isArray(o.faults) ? o.faults.find((f) => f.step === bad.key) : null;
         const ok = steps.filter((x) => x.state === 'ok').length;
         let text;
-        if (bad) text = 'Path check: ' + (st ? 'step ' + st.n + ', ' + st.label.toLowerCase() + ', ' : 'a step ') + (bad.state === 'down' ? 'failed.' : 'needs a look.');
+        if (bad) text = 'Path check: ' + (st ? st.label.toLowerCase() : 'a step') + ' ' + (bad.state === 'down' ? 'failed.' : 'needs a look.');
         else if (mtVerdict().base === 'meant') text = 'Path check passed. ' + maintenanceVerdict.closedText(o);
         else text = 'Path check passed: ' + (ok === steps.length ? 'all ' + ok + ' steps.' : ok + ' of ' + steps.length + ' steps, the rest not checked.');
         rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', text });
@@ -1119,23 +1179,22 @@ function mtPaintFeed() {
     const top = rows[0] ? rows[0].id + '|' + rows[0].at + '|' + rows[0].text : '';
     const isNew = mi.feedTop !== null && top !== mi.feedTop;
     mi.feedTop = incidentsLoadedAt ? top : null;
-    const html = rows.length ? rows.map((r, i) => {
+    const all = document.getElementById('mt-feed-all');
+    if (all) all.hidden = mi.feedAll || rows.length <= MI_FEED_ROWS;
+    const html = rows.length ? (mi.feedAll ? rows : rows.slice(0, MI_FEED_ROWS)).map((r, i) => {
         const inc = r.id ? ' data-inc="' + miEsc(r.id) + '"' : '';
         return '<div class="mt-row' + (i === 0 && isNew ? ' is-new' : '') + '" data-kind="' + r.kind + '"' + inc + '><i></i><div><time>' + miEsc(miClock(r.at)) + '</time>' + miEsc(r.text) +
             (r.id ? ' <button type="button" class="ui-link" data-act="file"' + inc + '>Open the file</button>' : '') + '</div></div>';
     }).join('') : '<p class="mt-soft">' + miEsc(miNoFeedRows()) + '</p>';
-    if (miSet(list, html)) mtFitFeed();
+    miSet(list, html);
 }
 
-// rows that do not fit the card are left out, so no row is cut in half
-function mtFitFeed() {
-    const feed = document.getElementById('mt-feed'), list = document.getElementById('mt-feed-list');
-    if (!feed || !list || feed.hidden) return;
-    const rows = Array.from(list.querySelectorAll('.mt-row'));
-    rows.forEach((row) => { row.hidden = false; });
-    // a row is left out only when the list cuts it off; the padding under the list is not part of the room for rows
-    const limit = list.getBoundingClientRect().bottom + 0.5;
-    rows.forEach((row, i) => { if (i > 0 && row.getBoundingClientRect().bottom > limit) row.hidden = true; });
+// "See all": the rest of the rows, and the keyboard goes on from the list, because the button leaves
+function miFeedAll() {
+    const list = document.getElementById('mt-feed-list');
+    mi.feedAll = true;
+    mtPaintFeed();
+    if (list) { list.tabIndex = -1; list.focus({ preventScroll: true }); }
 }
 
 // ---- the incident file ----
@@ -1702,7 +1761,7 @@ function miPaintFile() {
     const extra = miFileView(key, inc, data, entry, st);
     const note = extra.note ? '<p class="mt-soft mt-file-ep">' + miEsc(extra.note.trim()) + '</p>' : '';
     const end = miEnding(inc), fix = miFix(inc, data), run = miRun(inc), step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
-    const where = step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
+    const where = step ? 'Visitor sign off: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
     const logged = inc.detector === 'path' ? 'Logged by the path check' : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
     const approved = run && run.automatic && run.proof ? 'No approval needed: the fix ' + (run.proof === 'nothing' ? 'was due by itself' : 'ran by itself')
         : run && run.by && !run.automatic ? 'Approved by ' + run.by
@@ -1797,7 +1856,7 @@ function miPaintAll() {
     miAutoShow();
     miPaintPanel();
     mtPaintFeed();
-    mtPaintRecord();
+    mtPaintWeek();
     if (mi.fileId) {
         miPaintFile();
         const inc = miIncident(mi.fileId);
@@ -1831,6 +1890,7 @@ function miAct(event) {
     if (typeof maintenanceGuide !== 'undefined' && maintenanceGuide.press(id, el)) return;
     switch (el.dataset.act) {
         case 'hide-fault': miHideFault(); break;
+        case 'feed-all': miFeedAll(); break;
         case 'show-fault':
         case 'open-inc': if (el.dataset.inc) miShowFault(el.dataset.inc); break;
         case 'again': mtCheckNow().then(() => loadIncidents(true)); break;
@@ -1855,10 +1915,14 @@ function miAct(event) {
 function miBind() {
     if (mi.bound) return;
     const side = document.getElementById('mt-side'), band = document.getElementById('mt-band'), file = document.getElementById('mt-file');
-    const shade = document.getElementById('mt-shade'), path = document.getElementById('mt-path');
-    if (!side || !band || !file || !shade || !path) return;
+    const shade = document.getElementById('mt-shade'), path = document.getElementById('mt-path'), steps = document.getElementById('mt-steps'), fault = document.getElementById('mt-fault');
+    if (!side || !band || !file || !shade || !path || !steps || !fault) return;
     mi.bound = true;
-    [side, band, file].forEach((el) => el.addEventListener('click', miAct));
+    [side, band, file, fault].forEach((el) => el.addEventListener('click', miAct));
+    steps.addEventListener('click', (event) => {
+        const step = event.target.closest('.mt-step');
+        if (step) miShowStep(step.dataset.step);
+    });
     shade.addEventListener('click', miCloseFile);
     path.addEventListener('click', (event) => {
         const node = event.target.closest('.mt-node');
@@ -1873,12 +1937,12 @@ function miBind() {
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape' || !incidentsPageOpen() || document.querySelector('dialog[open]')) return;
         if (mi.fileId) miCloseFile();
-        else if (mi.faultId || mi.part) miHideFault();
+        else if (mi.faultId || mi.part || mi.step) miHideFault();
     });
     let fit = 0;
     window.addEventListener('resize', () => {
         cancelAnimationFrame(fit);
-        fit = requestAnimationFrame(() => { if (incidentsPageOpen()) { miPaintPanel(); mtFitFeed(); } });
+        fit = requestAnimationFrame(() => { if (incidentsPageOpen()) { miPaintPanel(); } });
     });
     window.addEventListener('hashchange', () => {
         const link = /^#incident=(\d{1,10})$/.exec(location.hash);

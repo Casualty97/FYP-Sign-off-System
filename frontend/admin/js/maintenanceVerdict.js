@@ -7,11 +7,11 @@ const maintenanceVerdict = (() => {
     // the headline after a fix, from the checks after it (opts.kiosk.head): passed, or the server answers but the wall does not load
     const KIOSK_HEAD = { back: 'The kiosk server is back up.', wall: 'The wall page does not load from the kiosk server.' };
     const STEP = {
-        start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.', cap: 'the start screen does not open', part: 'the server' },
-        db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.', cap: 'the database gives no answer', part: 'the database' },
-        questions: { n: 3, label: 'Questions', chip: 'Questions', down: 'Not loading', look: 'No questions', fault: 'The feedback questions do not load.', warn: 'The feedback form has no questions to show.', cap: 'the feedback questions do not load' },
-        save: { n: 4, label: 'Saving a sign off', chip: 'Sign off', down: 'Not saving', look: 'Needs a look', fault: 'A sign off cannot be saved.', warn: 'The save check needs a look.', cap: 'a sign off cannot be saved' },
-        mail: { n: 5, label: 'Mail', chip: 'Mail', fault: 'The mail login fails.', warn: 'The mail login fails, so emails to visitors cannot be sent.', cap: 'the mail login fails' }
+        start: { n: 1, label: 'Start screen', chip: 'Start screen', down: 'No answer', look: 'Certificate failed', fault: 'The start screen does not open.', warn: 'The start screen opens, but its certificate failed the check.' },
+        db: { n: 2, label: 'Database', chip: 'Saves', down: 'No answer', look: 'Table missing', fault: 'The database does not answer.', warn: 'The database check cannot run: a table is missing.' },
+        questions: { n: 3, label: 'Questions', chip: 'Questions', down: 'Not loading', look: 'No questions', fault: 'The feedback questions do not load.', warn: 'The feedback form has no questions to show.' },
+        save: { n: 4, label: 'Saving a sign off', chip: 'Sign off', down: 'Not saving', look: 'Needs a look', fault: 'A sign off cannot be saved.', warn: 'The save check needs a look.' },
+        mail: { n: 5, label: 'Mail', chip: 'Mail', look: 'Login fails', fault: 'The mail login fails.', warn: 'The mail login fails, so emails to visitors cannot be sent.' }
     };
     const ABOUT = {
         start: 'The kiosk asks the admin server for the start screen, the same page visitors see on the tablets.',
@@ -241,7 +241,7 @@ const maintenanceVerdict = (() => {
         // sign off) while step 2 passed only asks for a look: the fault can be in that one function, not the whole database
         const dbOwn = stepOf(o, 'db'), dbBad = out.database.s === 'fail' && pick(['questions', 'save']).find((x) => x.state === 'down');
         if (dbBad && dbOwn && dbOwn.state === 'ok') {
-            out.database = { s: 'warn', line: out.database.line, title: 'Step ' + STEP[dbBad.key].n + ' failed: ' + (dbBad.summary || 'no answer') + '. The database answered its own check (step 2), so this does not show the whole database is down.' };
+            out.database = { s: 'warn', line: out.database.line, title: STEP[dbBad.key].label + ' failed: ' + (dbBad.summary || 'no answer') + '. The database answered its own check, so this does not show the whole database is down.' };
         }
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
@@ -268,43 +268,39 @@ const maintenanceVerdict = (() => {
             }
             const needs = maintenanceDependencies.providers(id);
             const allOk = needs.length && needs.every((p) => seen[p] === 'ok');
-            out[id] = { s: 'idle', k: 'unknown', line: 'Not watched', title: WORDS[id][1] + ' No check watches it. ' + (allOk ? 'What it needs, ' + list(needs.map((p) => 'the ' + name(p))) + (needs.length > 1 ? ', are' : ', is') + ' working, but that does not show the ' + name(id) + ' works.' : 'Nothing it needs was seen down, but that does not show it works.') };
+            out[id] = { s: 'idle', k: 'unknown', line: 'Not monitored', title: WORDS[id][1] + ' No check watches it. ' + (allOk ? 'What it needs, ' + list(needs.map((p) => 'the ' + name(p))) + (needs.length > 1 ? ', are' : ', is') + ' working, but that does not show the ' + name(id) + ' works.' : 'Nothing it needs was seen down, but that does not show it works.') };
         });
         return out;
     }
 
-    // the small box beside the tablets: the time of steps 1 to 3, or the step that failed
-    function total(o, checking) {
-        if (checking) return { s: 'busy', b: 'Checking', small: 'now' };
-        if (!o || !o.lastRun) return { s: 'idle', b: 'No check', small: 'yet' };
-        const step = worstStep(o);
-        if (step && step.state === 'down') return { s: 'fail', b: 'Step ' + STEP[step.key].n, small: 'failed' };
-        if (step) return { s: 'warn', b: 'Step ' + STEP[step.key].n, small: 'needs a look' };
-        if (closedNow(o)) return { s: 'closed', b: 'Closed', small: byAdmin(o) ? 'by an admin' : 'Operating Hours' };
-        // the save check is not timed by the server either, so the total stays the time of steps 1 to 3
-        const ms = stepsOf(o).filter((x) => x.key !== 'save').reduce((sum, x) => sum + (Number.isFinite(x.ms) ? x.ms : 0), 0);
-        return { s: 'ok', b: msText(ms), small: 'steps 1 to 3' };
-    }
-
-    // the sentence under the map: what the pointed box does, what failed, or what the check does
-    function caption(o, hover, about) {
-        if (hover) {
-            const keys = hover.steps || [];
-            if (keys.length) return '<b>' + (keys.length > 1 ? 'Steps ' : 'Step ') + list(keys.map((k) => STEP[k].n)) + ' on ' + hover.name + '.</b> ' + keys.map((k) => ABOUT[k]).join(' ');
-            return '<b>' + hover.name + '.</b> ' + (about || '');
-        }
-        if (o && o.checking) return '<b>Checking the visitor path now.</b> Each step is tried in turn.';
-        const steps = stepsOf(o), failed = steps.find((x) => x.state === 'down');
-        if (failed && STEP[failed.key]) {
-            const off = steps.filter((x) => x.state === 'skipped').map((x) => STEP[x.key].n), fine = steps.filter((x) => x.state === 'ok').map((x) => STEP[x.key].n);
-            return '<b>Step ' + STEP[failed.key].n + ' failed: ' + STEP[failed.key].cap + '.</b>' +
-                (off.length ? ' Step' + (off.length > 1 ? 's ' : ' ') + list(off) + (off.length > 1 ? ' were' : ' was') + ' not checked, because ' + (off.length > 1 ? 'they need ' : 'it needs ') + (STEP[failed.key].part || 'that part') + '.' : '') +
-                (fine.length ? ' Step' + (fine.length > 1 ? 's ' : ' ') + list(fine) + (fine.length > 1 ? ' are fine.' : ' is fine.') : '');
-        }
-        // about the run itself, which can be from before the kiosk closed or opened
-        if (closedNow(o) && stepOf(o, 'start').detail && stepOf(o, 'start').detail.open === false) return '<b>Step 1 found the kiosk closed by ' + (stepOf(o, 'start').detail.byAdmin ? 'an admin' : 'Operating Hours') + ',</b> so visitors see the closed screen. The page itself still loads, so the other steps were checked too.';
-        const mins = o && o.everySeconds ? Math.round(o.everySeconds / 60) : 0;
-        return (mins ? 'Every ' + plural(mins, 'minute') + ', and when you press Check now,' : 'When you press Check now,') + ' the kiosk tries the five things a visitor needs and times steps 1 to 3. Step 4 saves a test sign off and undoes it at once, so no real feedback is kept and no email goes to a visitor.';
+    // The five steps at the top of the page, in the order a visitor meets them: a name, one short state and its colour.
+    // The times and the sentences of the check are in the panel a click opens.
+    // opts.failed, opts.readAt and opts.now: as for verdict. opts.faults: { step: { s, text, title } }, what an open incident
+    // says about a step (maintenanceIncidents.js). It never lowers the colour of a step that failed
+    const CARDS = [['start', 'Start screen', 'monitor', 'Opens'], ['questions', 'Questions', 'message', 'Load'], ['save', 'Sign off', 'edit', 'Test saved'], ['db', 'Saving', 'database', 'Database answers'], ['mail', 'Email', 'mail', 'Ready to send']];
+    const CARD_TONE = { idle: 0, closed: 0, ok: 1, warn: 2, fail: 3 };
+    function cards(o, opts) {
+        const now = (opts && opts.now) || Date.now(), readAt = opts && opts.readAt;
+        const reached = !!o && !(opts && opts.failed) && !(Number.isFinite(readAt) && Math.abs(now - readAt) > OLD_ANSWER_MS);
+        // a check from long ago says nothing about now, so its green is not kept
+        const unread = !reached ? ['Not known', 'The page has no new answer from the server.'] : !o.lastRun ? ['Not checked yet', ''] : o.state === 'unknown' ? ['Not checked lately', 'Last checked ' + when(toMs(o.lastRun.at), now) + '.'] : null;
+        return CARDS.map(([key, name, icon, fine]) => {
+            const st = stepOf(o, key), info = STEP[key], out = { key, name, icon };
+            const say = (s, text, title) => Object.assign(out, { s, text, title: title || '' });
+            if (unread) say('idle', unread[0], unread[1]);
+            else if (!st) say('idle', 'Not checked');
+            else if (st.state === 'down') say('fail', info.down || 'Failed', st.summary);
+            else if (st.state === 'warn') say('warn', info.look || 'Needs a look', st.summary);
+            else if (st.state === 'skipped') say('idle', 'Not tried', st.summary);
+            else if (st.state !== 'ok') say('idle', /not set up/i.test(st.summary) ? 'Not set up' : 'Not checked', st.summary);
+            else if (key === 'start' && closedNow(o)) say('closed', 'Closed now', closedText(o));
+            else {
+                const count = key === 'questions' && st.detail ? Number(st.detail.count) : NaN;
+                say('ok', count > 0 ? count + (count === 1 ? ' question loads' : ' questions load') : fine, st.summary + (Number.isFinite(st.ms) ? ', ' + msText(st.ms) : ''));
+            }
+            const fault = reached && opts && opts.faults ? opts.faults[key] : null;
+            return fault && CARD_TONE[fault.s] > CARD_TONE[out.s] ? Object.assign(out, fault) : out;
+        });
     }
 
     // the words under Faults when the list is empty, so one failed check never sits next to "No open faults"
@@ -340,6 +336,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, closedText, verdict, chips, nodes, total, caption, faultsNote, msText, when, fixLevel, fixProof };
+    return { STEP, ABOUT, PART, stepsFor, KIOSK_DOWN, closedText, verdict, chips, cards, nodes, faultsNote, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>

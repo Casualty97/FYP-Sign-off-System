@@ -4082,7 +4082,7 @@
                 </div>
                 <!-- <Jun Kai end> -->
 
-                <!-- <Jun Kai start> Maintenance & Diagnostics: the visitor path map and the week record (maintenance.js), the timeline and the disk prediction (maintenanceTimeline.js), the fault panel, the "What happened" list and the incident file (maintenanceIncidents.js), and the Recent feedback card with its journey sheet (maintenanceSubmissions.js) -->
+                <!-- <Jun Kai start> Maintenance & Diagnostics, from the answer to the details: the band, the five steps and the map (maintenance.js), the panel under the steps, the "Recent activity" list and the incident file (maintenanceIncidents.js), the timeline and the forecasts (maintenanceTimeline.js), and the Recent feedback card with its journey sheet (maintenanceSubmissions.js) -->
                 <div id="maintenance-page" class="page mt-page">
                     <div class="ui-page-header mt-header">
                         <div class="mt-title">
@@ -4090,31 +4090,30 @@
                             <h2>Intelligent Predictive Maintenance &amp; Autonomous Diagnostics<span class="ui-info"><button type="button" class="ui-info-btn" aria-expanded="false" aria-label="About: About this page" title="How this works"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></button><template class="ui-info-body" data-title="About this page"><div>This page shows whether visitors can use the kiosk right now, and keeps the history of every fault and fix.</div><div>Every few minutes, and whenever anyone presses Check now, the kiosk tries what a visitor does: it opens the start screen, saves and reads back a test record, and loads the questions. It also reads the mail settings. It never creates real feedback and never emails visitors.</div><div>Click a part of the map to see what is wrong with it, what the AI adviser thinks the cause is and the fix it suggests. Only a System Admin can approve a fix or change the settings. IT Admin and IT Staff can view the page and run the checks.</div><ul><li>Green means it works. Red means visitors are affected now. Amber means the part is running, but something it needs has failed, or it has a fault that is still open.</li><li>The other boxes show what System Health saw last, and the Server PC readings are live.</li><li>Incidents now live on this page, so there is no separate menu item for them. An old incident link opens this page with that incident selected.</li></ul></template></span></h2>
                         </div>
                         <div class="mt-head-actions">
-                            <span class="mt-pill" id="mt-pill" role="status"><i></i><span id="mt-pill-word">Loading</span></span>
                             <button type="button" class="mt-alerts-btn" id="mt-gear" onclick="openIncidentSettings()" aria-haspopup="dialog" aria-label="Detection settings" title="Detection settings" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
                             <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
                         </div>
                     </div>
+                    <!-- the answer first: one sentence, the five steps of a sign off and, when something is wrong, the next step under them -->
+                    <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
+                    <div class="mt-steps" id="mt-steps" role="group" aria-label="The five steps of a visitor's sign off"></div>
+                    <div id="mt-fault-slot"><div class="mt-fault" id="mt-fault" role="region" aria-labelledby="mt-f-title" hidden></div></div>
+                    <!-- shown only while the database does not answer: what can still be read without it (maintenanceLocal.js) -->
+                    <section class="mt-card mt-local" id="mt-local" aria-label="Database not reachable" tabindex="0" hidden></section>
                     <div class="mt-grid">
-                        <div class="mt-left">
-                            <div class="mt-card mt-band" id="mt-band" role="status" aria-live="polite"></div>
-                            <!-- shown only while the database does not answer: what can still be read without it (maintenanceLocal.js) -->
-                            <section class="mt-card mt-local" id="mt-local" aria-label="Database not reachable" tabindex="0" hidden></section>
-                            <section class="mt-card mt-path" id="mt-path" aria-label="The visitor path"></section>
-                            <section class="mt-card mt-time" id="mt-time" aria-label="Timeline of the past 7 days"></section>
-                            <section class="mt-card mt-rel is-shut" id="mt-rel" aria-labelledby="mt-rel-title"></section>
-                        </div>
+                        <section class="mt-card mt-path" id="mt-path" aria-label="Visitor sign off"></section>
                         <aside class="mt-side" id="mt-side">
+                            <section class="mt-card mt-feed" id="mt-feed" aria-label="Recent activity"></section>
                             <div class="mt-ahead" id="mt-ahead" hidden></div>
-                            <section class="mt-card mt-feed" id="mt-feed" aria-label="What happened"></section>
-                            <!-- the feedback of the past 7 days as the server timed it; a click opens its journey -->
-                            <section class="mt-card mt-sign" id="mt-sign" aria-labelledby="mt-sign-title">
-                                <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span></div>
-                                <div class="rf-list" id="mt-sign-list"><p class="mt-soft">Loading the recent feedback…</p></div>
-                            </section>
-                            <div class="mt-fault" id="mt-fault" role="region" aria-labelledby="mt-f-title" hidden></div>
                         </aside>
                     </div>
+                    <section class="mt-card mt-time" id="mt-time" aria-label="Timeline of the past 7 days"></section>
+                    <section class="mt-card mt-rel is-shut" id="mt-rel" aria-labelledby="mt-rel-title"></section>
+                    <!-- the feedback of the past 7 days as the server timed it; a click opens its journey -->
+                    <section class="mt-card mt-sign" id="mt-sign" aria-labelledby="mt-sign-title">
+                        <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span></div>
+                        <div class="rf-list" id="mt-sign-list"><p class="mt-soft">Loading the recent feedback…</p></div>
+                    </section>
                     <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->
                     <div class="mt-shade" id="mt-shade" hidden></div>
                     <aside class="mt-file" id="mt-file" role="dialog" aria-modal="true" aria-labelledby="mt-file-title" hidden></aside>

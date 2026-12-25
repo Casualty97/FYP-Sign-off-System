@@ -43,14 +43,11 @@ function incidentRoutes() {
 function incidentPage(now) {
     const element = () => ({ innerHTML: '', textContent: '', hidden: true, dataset: {}, style: {}, offsetWidth: 0, offsetHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
         contains: () => false, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, setAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
-    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file'].map((id) => [id, element()]));
-    // the week record of the band: a number and its words
-    const stats = { passed: { ...element(), firstChild: element(), lastChild: element() }, fixed: { ...element(), firstChild: element(), lastChild: element() } };
-    const record = { ...element(), querySelector: (selector) => stats[selector.split('"')[1]] };
+    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file', 'mt-week', 'mt-feed-list', 'mt-feed-all', 'mt-map'].map((id) => [id, element()]));
     const page = vm.createContext({
         console, clock: { now }, setTimeout: () => 0, clearTimeout() {}, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900 },
         sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null },
-        document: { activeElement: null, body: { appendChild() {} }, addEventListener() {}, createElement: element, getElementById: (id) => parts[id] || null, querySelector: (selector) => (selector.includes('mt-record') ? record : null) },
+        document: { activeElement: null, body: { appendChild() {} }, addEventListener() {}, createElement: element, getElementById: (id) => parts[id] || null, querySelector: () => null },
         maintenanceDependencies: require('../../../backend/features/maintenance/dependencies'), mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
         MT_NODES: { kiosk: { name: 'Kiosk server', about: '' }, database: { name: 'Database', about: '' } }, mt: { failed: false, overview: { week: { from: new Date(now - 7 * 86400000).toISOString(), passed: 5 }, faults: [] }, health: [] }
     });
@@ -64,7 +61,7 @@ function incidentPage(now) {
         Object.assign(page, { row, card, id: String(row.id) });
         run(`incidentsDetailStale.${stale ? 'add' : 'delete'}(id); incidentsList = [row]; incidentsLoadedAt = Date.now(); incidentsDetail.set(id, { data: card }); mi.html = new WeakMap(); mi.files.clear(); mi.faultId = mi.fileId = id;
             miFaultView(document.getElementById('mt-fault'));
-            ${card.file ? 'mi.files.set(id, { file: card.file, ep: miMs(card.file.to), epAt: Date.now(), at: Date.now(), flight: 0, failed: false, mark: miRowMark(row), cur: miFileCur(id) });' : 'miLoadFile(id);'} miPaintFile(); mtPaintRecord();
+            ${card.file ? 'mi.files.set(id, { file: card.file, ep: miMs(card.file.to), epAt: Date.now(), at: Date.now(), flight: 0, failed: false, mark: miRowMark(row), cur: miFileCur(id) });' : 'miLoadFile(id);'} miPaintFile(); mtPaintWeek();
             mtlIncTip({ dataset: { mtl: id }, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });`);
         const [kind, title, sentence] = run('miEnding(row)');
         const open = row.status !== 'resolved' && run('mtKioskDown()');
@@ -81,7 +78,7 @@ function incidentPage(now) {
             story: run("miFixResult(row, { ...card, fix: { label: 'The fix', status: { state: 'offer' } } })"), early: words(run('miFixHtml(row, null)')), stale: words(run('miFixHtml({ ...row, fixRun: null }, card)')),
             kind, title, sentence, band, tag: words(parts['mt-f-tag'].innerHTML), panel: words(parts['mt-f-sub'].textContent + ' ' + parts['mt-f-body'].innerHTML), fix: words(fix), box: (fix.match(/^<div class="mt-do" data-s="(\w+)"/) || ['', ''])[1],
             file: words(parts['mt-file'].innerHTML), feed: run('miFeedRows()')[0].text, tip: words(run('mtl.tipHtml')), last: run('miEndedHow(row)'),
-            dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: stats.fixed.firstChild.textContent + ' ' + stats.fixed.lastChild.textContent,
+            dot: { failed: 'red', started: 'green' }[run('mtlDot(row)')] || '', mark, week: parts['mt-week'].textContent,
             // whether the filter Fixes of the timeline lists it
             ran: run('mtlRan(row)'),
             // the playback on its moment after the closing
@@ -104,7 +101,8 @@ function incidentPage(now) {
             else process.env.TZ = zone;
         }
     }
-    return { show };
+    // for a test that paints a part of the page itself: the parts, a way to run code on the page and to hand values over
+    return { show, run, parts, set: (values) => Object.assign(page, values) };
 }
 
 module.exports = { incidentRoutes, incidentPage };

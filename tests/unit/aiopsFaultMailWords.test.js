@@ -331,7 +331,7 @@ for (const [name, options, play] of ENDINGS) {
         const passed = title.startsWith('Closed after a fix'), by = (title.match(/^Closed by (jane|omar)/) || [])[1];
         assert.equal(k.said().subject === 'Fixed', passed || (!!by && sentence.includes('marked it as fixed')), 'the email says "Fixed" only where the page names what ended the fault');
         const short = title === 'False alarm' ? ['False alarm', 'a false alarm'] : passed ? ['Fix ran, checks passed', 'a fix ran and its checks passed'] : ['Closed', by ? `closed by ${by}` : 'the incident closed'];
-        assert.deepEqual([said.tag, said.last, said.week], [...short, passed && options.mode === 'auto' ? '1 incident closed after an automatic fix or restart' : '0 incidents closed after an automatic fix or restart']);
+        assert.deepEqual([said.tag, said.last, said.week], [...short, passed && options.mode === 'auto' ? '1 problem closed after an automatic fix or restart.' : '']);
         // green only for an ending with no person in it: no fix was started at all, or a fix by itself is told as what ended the fault
         const itself = passed ? options.mode === 'auto' : title.startsWith('Closed by itself');
         assert.deepEqual([said.kind, said.box], [itself ? 'itself' : 'person', itself || passed ? 'done' : '']);

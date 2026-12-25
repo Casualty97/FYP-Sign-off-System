@@ -142,7 +142,7 @@ test('a kiosk server that is back keeps its fault open but no longer cuts the sc
     assert.equal(back.cut, false);
     assert.deepEqual(back.parts.tree, { s: 'ok', em: '/3dTree', sub: 'Screen open' });
     // no check watches the pledgeboard, so with nothing it needs down it says so instead of claiming it shows the pledges
-    assert.deepEqual(back.parts.pledge, { s: 'off', sub: 'Not watched' });
+    assert.deepEqual(back.parts.pledge, { s: 'off', sub: 'Not monitored' });
 });
 
 test('the stands show online tablets first in the server order, with the battery only when it is a real reading', () => {

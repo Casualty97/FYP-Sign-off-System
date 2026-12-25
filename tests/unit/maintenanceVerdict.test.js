@@ -31,6 +31,8 @@ function overview({ state = 'ok', steps = okSteps(), alarms = 'on', faults = [],
     }, { now: NOW });
 }
 const withStep = (key, change) => okSteps().map((s) => (s.key === key ? Object.assign(s, change) : s));
+// one of the five steps at the top of the page: its colour, its short words and the sentence behind it
+const card = (o, key) => { const c = mv.cards(o, { now: NOW }).find((x) => x.key === key); return [c.s, c.text, c.title]; };
 const closedSteps = (opensAt) => withStep('start', { detail: { open: false, opensAt } });
 const fault = (step) => ({ step, severity: 'critical', title: 'Fault', since: new Date(NOW - 600000).toISOString(), runs: 2 });
 
@@ -125,9 +127,9 @@ test('closed by Operating Hours is its own grey state with the opening time', ()
     // an opening time on another day gets its weekday in front
     const later = mv.nodes(overview({ steps: closedSteps(new Date(NOW + 3 * 24 * 3600000).toISOString()) }), [], NOW).kiosk;
     assert.match(later.line, /^Opens [A-Z][a-z]{2} \d/);
-    assert.deepEqual(mv.total(overview({ steps: closedSteps(null) })), { s: 'closed', b: 'Closed', small: 'Operating Hours' });
+    assert.deepEqual(card(overview({ steps: closedSteps(null) }), 'start'), ['closed', 'Closed now', 'The kiosk is closed by Operating Hours.']);
     const byHand = { ...overview(), readiness: { open: false, byAdmin: true } };
-    assert.deepEqual(mv.total(byHand), { s: 'closed', b: 'Closed', small: 'by an admin' });
+    assert.deepEqual(card(byHand, 'start'), ['closed', 'Closed now', 'The kiosk is closed by an admin.']);
 });
 
 test('not checked states explain why', () => {
@@ -211,7 +213,7 @@ test('the boxes: steps from the run, the rest from System Health, database users
     // failed questions while step 2 passed: the function failed, the database is not shown down
     const q = mv.nodes(overview({ state: 'down', steps: withStep('questions', { state: 'down', summary: 'The questions route answered 500' }) }), health);
     assert.deepEqual([q.database.s, q.database.line], ['warn', 'Not loading']);
-    assert.match(q.database.title, /^Step 3 failed: The questions route answered 500\. The database answered its own check \(step 2\)/);
+    assert.match(q.database.title, /^Questions failed: The questions route answered 500\. The database answered its own check, so/);
     assert.equal(q.admin.s, 'ok', 'step 1 passed, so the Admin server box stays as its own check says');
     assert.deepEqual([q.tree.s, q.archive.s, q.pledge.s], ['idle', 'idle', 'idle'], 'nothing that needs the database is expected down');
     // both failed: the database's own check wins and the box is red
@@ -241,7 +243,7 @@ test('the boxes no check watches are expected from what they need, else not watc
     assert.match(both.tree.title, /the kiosk server and the database it needs are down\.$/);
     // everything it needs seen working still is not proof: idle, never ok
     const fine = mv.nodes(overview(), kiosk('ok'));
-    assert.deepEqual([fine.tree.s, fine.tree.k, fine.tree.line], ['idle', 'unknown', 'Not watched']);
+    assert.deepEqual([fine.tree.s, fine.tree.k, fine.tree.line], ['idle', 'unknown', 'Not monitored']);
     assert.equal(fine.tree.title, 'It shows the leaves. No check watches it. What it needs, the kiosk server and the database, are working, but that does not show the tree wall works.');
     // a run too old to trust (state unknown) and a stale kiosk check count as not seen
     const old = mv.nodes(Object.assign(overview({ state: 'unknown', steps: dbDown }), { kioskServer: { stale: true } }), kiosk('down'));
@@ -254,17 +256,46 @@ test('the boxes no check watches are expected from what they need, else not watc
     assert.equal(mv.nodes(Object.assign(overview(), { kioskDown: { id: 7 } }), kiosk('ok')).tree.k, 'unknown');
 });
 
-test('the total and the caption', () => {
-    assert.deepEqual(mv.total(overview()), { s: 'ok', b: '200 ms', small: 'steps 1 to 3' });
-    assert.deepEqual(mv.total(overview(), true), { s: 'busy', b: 'Checking', small: 'now' });
-    assert.deepEqual(mv.total(null), { s: 'idle', b: 'No check', small: 'yet' });
-    const steps = withStep('db', { state: 'down', ms: null, summary: 'x' }).map((s) => (s.key === 'questions' || s.key === 'save' ? Object.assign(s, { state: 'skipped', ms: null }) : s));
-    assert.deepEqual(mv.total(overview({ state: 'down', steps })), { s: 'fail', b: 'Step 2', small: 'failed' });
-    assert.equal(mv.caption(overview({ state: 'down', steps })), '<b>Step 2 failed: the database gives no answer.</b> Steps 3 and 4 were not checked, because they need the database. Steps 1 and 5 are fine.');
-    assert.match(mv.caption(overview()), /^Every 5 minutes, and when you press Check now,/);
-    assert.match(mv.caption(overview(), { name: 'Database', steps: ['db', 'questions'] }), /^<b>Steps 2 and 3 on Database\.<\/b>/);
-    assert.equal(mv.caption(overview(), { name: 'Pledgeboard', steps: [] }, 'The pledge screen.'), '<b>Pledgeboard.</b> The pledge screen.');
+test('the five steps at the top: one card each, in the order a visitor meets them', () => {
+    const all = (o, more) => mv.cards(o, { now: NOW, ...more });
+    const fine = overview({ steps: withStep('questions', { detail: { count: 8 } }) });
+    assert.deepEqual(all(fine).map((c) => [c.key, c.name, c.s, c.text]), [['start', 'Start screen', 'ok', 'Opens'], ['questions', 'Questions', 'ok', '8 questions load'],
+        ['save', 'Sign off', 'ok', 'Test saved'], ['db', 'Saving', 'ok', 'Database answers'], ['mail', 'Email', 'ok', 'Ready to send']]);
+    // a failed step is red with its short words, the check's own sentence is behind it, and what needs it was not tried
+    const steps = withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }).map((s) => (s.key === 'questions' || s.key === 'save' ? Object.assign(s, { state: 'skipped', ms: null, summary: 'Not checked: needs the database' }) : s));
+    const down = overview({ state: 'down', steps });
+    assert.deepEqual(all(down).map((c) => c.s), ['ok', 'idle', 'idle', 'fail', 'ok']);
+    assert.deepEqual([card(down, 'db'), card(down, 'save')], [['fail', 'No answer', 'connect ECONNREFUSED'], ['idle', 'Not tried', 'Not checked: needs the database']]);
+    // a step that needs a look, and mail that nobody set up yet
+    assert.deepEqual(card(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: Invalid login' }) }), 'mail'), ['warn', 'Login fails', 'Not ready: Invalid login']);
+    assert.deepEqual(card(overview({ steps: withStep('mail', { state: 'unknown', ms: null, summary: 'Mail is not set up' }) }), 'mail'), ['idle', 'Not set up', 'Mail is not set up']);
+    // the number of questions comes from the check. Without one the card only says that they load
+    for (const [detail, said] of [[{ count: 1 }, '1 question loads'], [{ count: 0 }, 'Load'], [{}, 'Load'], [null, 'Load'], [{ count: 'x' }, 'Load']]) {
+        assert.equal(card(overview({ steps: withStep('questions', { detail }) }), 'questions')[1], said, JSON.stringify(detail));
+    }
     assert.equal(mv.msText(1500), '1.50 s');
+});
+
+test('a step is never green without a new answer about it', () => {
+    const grey = (cards) => cards.every((c) => c.s === 'idle') && [...new Set(cards.map((c) => c.text))].join();
+    assert.equal(grey(mv.cards(null, { now: NOW })), 'Not known');
+    assert.equal(grey(mv.cards(overview(), { now: NOW, failed: true })), 'Not known');
+    assert.equal(grey(mv.cards({ ...overview(), lastRun: null }, { now: NOW })), 'Not checked yet');
+    assert.equal(grey(mv.cards(overview({ state: 'unknown' }), { now: NOW })), 'Not checked lately');
+    assert.equal(grey(mv.cards(overview({ steps: [] }), { now: NOW })), 'Not checked');
+    // the page read its last answer more than 3 minutes ago, or its clock was set back by more than that
+    for (const ago of [180001, -180001]) assert.equal(grey(mv.cards(overview(), { now: NOW, readAt: NOW - ago })), 'Not known', String(ago));
+    assert.equal(mv.cards(overview(), { now: NOW, readAt: NOW - 180000 })[0].s, 'ok');
+});
+
+test('an open incident raises the colour of its step and never lowers it', () => {
+    const slow = { s: 'warn', text: 'Slow: 1.24 s', title: 'Database slow' }, save = (o, fault, more) => mv.cards(o, { now: NOW, faults: { db: fault }, ...more }).find((c) => c.key === 'db');
+    assert.deepEqual([save(overview(), slow).s, save(overview(), slow).text, save(overview(), slow).name], ['warn', 'Slow: 1.24 s', 'Saving']);
+    const failed = overview({ state: 'down', steps: withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' }) });
+    assert.equal(save(failed, slow).text, 'No answer', 'the failed check stays');
+    assert.equal(save(overview({ steps: withStep('db', { state: 'warn', summary: 'x' }) }), { ...slow, s: 'fail', text: 'Fault open' }).s, 'fail');
+    // an answer that is too old says nothing, an open incident in it included
+    assert.equal(save(overview(), slow, { failed: true }).s, 'idle');
 });
 
 test('the note under an empty Faults list never says "No open faults" next to a failed check', () => {

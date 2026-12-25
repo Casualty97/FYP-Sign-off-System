@@ -10334,16 +10334,16 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 }
 /* <Jun Kai end> */
 
-/* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the verdict, the map of the visitor path and the status
-   button in the admin header. The fault panel, the "What happened" list and the incident file come from
-   maintenanceIncidents.js, and the timeline and the disk prediction from maintenanceTimeline.js. Colours follow the Dashboard board (--wg-*); a box is neutral until a check says otherwise,
-   and green only when it passed. */
+/* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the band, the five steps, the map of the kiosk's parts and the
+   status button in the admin header. The panel under the steps, the "Recent activity" list and the incident file come from
+   maintenanceIncidents.js, and the timeline and the forecasts from maintenanceTimeline.js. Colours follow the Dashboard
+   board (--wg-*); a box is neutral until a check says otherwise, and green only when it passed. Nothing on the page is
+   smaller than 12px. */
 :root {
-    --mt-side-w: 336px;
-    --mt-n-h: 50px; --mt-n-ic: 28px; --mt-n-svg: 16px; --mt-tile-h: 56px; --mt-chip-h: 21px; --mt-chip-in: 10px; --mt-chip-f: 11px; --mt-chip-e: 9.5px;
-    --mt-chip-l: 3px; --mt-chip-r: 8.5px; --mt-chip-g: 4px; --mt-n-f: 13px; --mt-n-lh: 16px; --mt-l-f: 11.5px; --mt-l-lh: 14px;
-    --mt-hw-e: 10.5px; --mt-hw-b: 13px; --mt-hw-s: 9px; --mt-hw-i: 4px; --mt-tot-b: 15px; --mt-tot-s: 11px; --mt-tot-h: 50px; --mt-tot-w: 74px; --mt-lab-f: 10.5px; --mt-lab-h: 16px;
-    --mt-wa: 122px; --mt-wk: 156px; --mt-wt: 166px; --mt-wd: 134px; --mt-wo: 190px;
+    --mt-side-w: 356px;
+    --mt-n-h: 58px; --mt-n-ic: 34px; --mt-n-svg: 18px; --mt-tile-h: 72px; --mt-n-f: 14px; --mt-n-lh: 19px; --mt-l-f: 13px; --mt-l-lh: 18px;
+    --mt-hw-e: 12px; --mt-hw-b: 13px; --mt-hw-s: 12px; --mt-hw-i: 4px; --mt-lab-f: 12px; --mt-lab-h: 18px;
+    --mt-wa: 131px; --mt-wk: 168px; --mt-wt: 194px; --mt-wd: 146px; --mt-wo: 176px;
     --mt-rail: color-mix(in srgb, var(--theme-text-color) 17%, transparent);
     --mt-box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07);
     /* the fault panel and the incident file lie over the page */
@@ -10355,22 +10355,26 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
     --mt-name-w: 96px;
 }
 @media (min-width: 1400px) { :root { --mt-name-w: 100px; } }
+/* two columns in a window that is not wide: the map gets smaller boxes, so its lines keep some room */
+@media (min-width: 1341px) and (max-width: 1420px) {
+    :root { --mt-side-w: 322px; --mt-n-ic: 28px; --mt-n-svg: 16px; --mt-l-f: 12px; --mt-wa: 119px; --mt-wk: 151px; --mt-wt: 184px; --mt-wd: 138px; --mt-wo: 160px; }
+}
 html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw-disk: #cbd5e1; --mt-shade: rgba(0, 0, 0, 0.55); --mt-sheet-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); }
 
-#maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-height: calc(100vh - 78px); padding: 30px 30px 14px; animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+#maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 28px 30px 30px; animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
 .mt-card { box-sizing: border-box; border: 1px solid var(--l3-card-edge); border-radius: 20px; background: var(--l3-card); box-shadow: var(--l3-card-shadow); color: var(--wg-ink); }
-.mt-page h3 { margin: 0; font-size: 13.5px; font-weight: 650; line-height: 1.3; color: var(--wg-ink); }
+.mt-page h3 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.4; letter-spacing: -0.005em; color: var(--wg-ink); }
 .mt-page svg { flex: 0 0 auto; }
 /* the rules of this page set display, which would beat the hidden attribute */
 .mt-page [hidden], .mt-file[hidden], .mt-shade[hidden] { display: none !important; }
 
 .mt-header { align-items: center; gap: 18px; margin-bottom: 0; }
 .mt-title { min-width: 0; }
-.mt-header .mt-tagline { max-width: none; margin: 0 0 3px; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; color: var(--wg-blue); }
-.mt-header h2 { margin: 0; font-size: 23px; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
+.mt-header .mt-tagline { max-width: none; margin: 0 0 3px; font-size: 13px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; color: var(--wg-blue); }
+.mt-header h2 { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
 .mt-header h2 .ui-info { margin-left: 9px; vertical-align: 3px; }
 .mt-head-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 10px; }
-.mt-pill { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); font-size: 13px; font-weight: 650; white-space: nowrap; transition: background 0.25s, color 0.25s; }
+.mt-pill { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); font-size: 14px; font-weight: 650; white-space: nowrap; transition: background 0.25s, color 0.25s; }
 .mt-pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .mt-pill[data-s="ok"], .mt-band[data-s="ok"] { --c: var(--wg-green); }
 .mt-pill[data-s="warn"], .mt-band[data-s="warn"], .mt-pill[data-s="fixing"], .mt-band[data-s="fixing"] { --c: var(--wg-amber); }
@@ -10384,36 +10388,49 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-alerts-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 #mt-check { min-width: 104px; justify-content: center; }
 
-.mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 12px; flex: 1; min-height: 0; }
-.mt-left, .mt-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
-/* the fault panel lies over the side. The side takes the height of the map column and never makes the page taller: its
-   boxes share that height, and "What happened" shows only the rows that fit (size containment, so the side's own content
-   does not count when the height of the row is worked out) */
-.mt-side { position: relative; contain: size; }
+.mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 14px; }
+.mt-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
-/* the band grows by one line when its small sentence needs two */
-.mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 11px; min-height: 50px; padding: 5px 6px 5px 11px; transition: border-color 0.3s; }
+/* the band: the one answer of the page in a sentence, and one line about it */
+.mt-band { --c: var(--wg-graphite); display: flex; align-items: center; flex: 0 0 auto; gap: 22px; min-height: 90px; padding: 15px 22px; overflow: hidden; border-color: color-mix(in srgb, var(--c) 30%, var(--l3-card-edge)); background: linear-gradient(96deg, color-mix(in srgb, var(--c) 15%, var(--theme-card-bg)) 0%, color-mix(in srgb, var(--c) 6%, var(--theme-card-bg)) 42%, var(--l3-card) 100%); transition: border-color 0.3s; }
 .mt-band[data-s="fault"] { border-color: color-mix(in srgb, var(--wg-red) 55%, transparent); }
 .mt-band[data-s="warn"], .mt-band[data-s="fixing"] { border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
-.mt-band-ic { display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
+.mt-band-ic { display: grid; place-items: center; flex: 0 0 auto; width: 52px; height: 52px; margin: 2px 0 2px 2px; border-radius: 16px; background: var(--c); box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 15%, transparent); color: #fff; transition: background 0.25s; }
+.mt-band-ic svg { width: 27px; height: 27px; }
+html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { color: #0b1322; }
 .mt-band-text { flex: 1; min-width: 0; }
-.mt-band-text strong { display: block; overflow: hidden; font-size: 14px; font-weight: 700; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
-.mt-band-text span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; margin-top: 1px; overflow: hidden; font-size: 11.5px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-band-text .ui-link { margin-left: 6px; font-size: 11.5px; }
+.mt-band-text strong { display: block; font-size: 22px; font-weight: 700; line-height: 1.3; letter-spacing: -0.015em; text-wrap: balance; }
+.mt-band-text span { display: block; margin-top: 2px; font-size: 14px; line-height: 1.5; color: color-mix(in srgb, var(--wg-ink) 78%, transparent); font-variant-numeric: tabular-nums; text-wrap: pretty; }
+.mt-band-text .ui-link { margin-left: 6px; font-size: 14px; }
 /* a link inside a small sentence keeps the size of the sentence */
 .mt-soft .ui-link { font-size: inherit; }
 /* the record of the week at the right of the band: one number per kind of ending */
-.mt-record { display: flex; align-items: stretch; flex: 0 0 auto; gap: 0; }
-.mt-record-cap { align-self: center; width: 66px; margin-right: 8px; font-size: 9.5px; font-weight: 700; line-height: 1.25; letter-spacing: 0.06em; text-align: right; text-transform: uppercase; color: var(--wg-soft); }
-.mt-stat { display: flex; flex-direction: column; justify-content: center; padding: 0 10px; border-left: 1px solid var(--wg-line); }
-.mt-stat b { font-size: 16.5px; font-weight: 750; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.mt-stat span { font-size: 10px; line-height: 1.25; white-space: nowrap; color: var(--wg-soft); }
-.mt-stat.is-bump b { animation: mt-count 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
-@keyframes mt-count { 0% { transform: translateY(7px); opacity: 0.2; color: var(--wg-green); } 60% { color: var(--wg-green); } }
+/* the five steps of a visitor's sign off, in the order a visitor meets them. A click opens the panel under the row */
+.mt-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 22px; }
+.mt-step { --c: var(--wg-graphite); position: relative; display: flex; align-items: center; gap: 13px; box-sizing: border-box; min-width: 0; min-height: 68px; padding: 11px 13px; border: 1px solid color-mix(in srgb, var(--c) 22%, var(--theme-border-color)); border-radius: 16px; background: linear-gradient(170deg, color-mix(in srgb, var(--c) 9%, var(--theme-card-bg)) 0%, var(--theme-card-bg) 62%); color: var(--wg-ink); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s; }
+.mt-step[data-s="ok"] { --c: var(--wg-green); }
+.mt-step[data-s="warn"] { --c: var(--wg-amber); }
+.mt-step[data-s="fail"] { --c: var(--wg-red); }
+.mt-step[data-s="warn"], .mt-step[data-s="fail"] { border-color: var(--c); background: linear-gradient(170deg, color-mix(in srgb, var(--c) 18%, var(--theme-card-bg)) 0%, color-mix(in srgb, var(--c) 6%, var(--theme-card-bg)) 70%); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 14%, transparent); }
+.mt-step:hover, .mt-step[aria-expanded="true"] { border-color: color-mix(in srgb, var(--c) 70%, transparent); }
+.mt-step:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
+/* the arrow to the next step */
+.mt-step:not(:last-child)::after { content: ""; position: absolute; right: -16px; top: 50%; width: 7px; height: 7px; border-top: 2px solid color-mix(in srgb, var(--wg-ink) 34%, transparent); border-right: 2px solid color-mix(in srgb, var(--wg-ink) 34%, transparent); transform: translateY(-50%) rotate(45deg); pointer-events: none; }
+.mt-step-ic { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: 13px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
+.mt-step-ic i { position: absolute; right: -6px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border: 2px solid var(--theme-card-bg); border-radius: 50%; background: var(--c); color: #fff; font-size: 12px; font-style: normal; font-weight: 800; line-height: 1; }
+.mt-step-ic i svg { stroke-width: 3.5; }
+.mt-step-text { flex: 1; min-width: 0; }
+.mt-step strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.35; }
+.mt-step-line { display: block; font-size: 13px; line-height: 1.4; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-step[data-s="warn"] .mt-step-line, .mt-step[data-s="fail"] .mt-step-line { font-weight: 650; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); }
+/* while a check runs, and while its walk goes from step to step in the live twin */
+.mt-step.is-busy .mt-step-ic i { background: var(--wg-blue); animation: mt-blink 0.9s ease-in-out infinite alternate; }
+.mt-step.is-wait { opacity: 0.6; }
+.mt-step.is-now { border-color: color-mix(in srgb, var(--wg-violet) 60%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--wg-violet) 14%, transparent); }
 
 /* the map: the parts of the kiosk as boxes, with the steps of the visitor path on them as chips */
-.mt-path { display: flex; flex-direction: column; flex: 0 0 auto; padding: 10px 14px 9px; user-select: none; -webkit-user-select: none; }
-.mt-map { position: relative; height: clamp(290px, calc(100vh - 585px), 340px); }
+.mt-path { display: flex; flex-direction: column; min-width: 0; padding: 16px 20px 18px; user-select: none; -webkit-user-select: none; }
+.mt-map { position: relative; flex: 1 1 auto; min-height: 330px; }
 /* a phone is narrower than the four columns of parts: the map scrolls sideways in its card (maintenance.js mtLayout) */
 .mt-map.is-wide { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
 .mt-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -10422,40 +10439,12 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-frame { fill: var(--wg-well); stroke: color-mix(in srgb, var(--theme-text-color) 16%, transparent); stroke-width: 1.5; stroke-dasharray: 5 5; }
 .mt-pc-label { position: absolute; z-index: 1; left: 0; top: 0; padding: 0 7px; border-radius: 999px; background: var(--l3-card); font-size: var(--mt-lab-f); font-weight: 700; line-height: var(--mt-lab-h); letter-spacing: 0.07em; text-transform: uppercase; white-space: nowrap; color: var(--wg-soft); pointer-events: none; }
 /* one header row over both views: the title on the left and the Map | Live twin switch on the right, at the same spot in
-   both views; in the live twin the path check steps sit beside the switch */
-.mt-views { position: relative; }
-.mt-head { position: absolute; z-index: 3; left: 0; right: 0; top: -1px; display: flex; align-items: center; gap: 12px; min-width: 0; pointer-events: none; }
-.mt-head .mt-view { margin-left: auto; }
-.mt-steps { display: none; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
-.mt-views.is-twin .mt-steps { display: flex; }
-.mt-views.is-twin .mt-head .mt-view { margin-left: 0; }
-.mt-steps.no-room { visibility: hidden; position: absolute; }
-.mt-steps-cap { margin-right: 3px; font-size: 10.5px; line-height: 1.15; color: var(--wg-soft); text-align: right; white-space: nowrap; }
-.mt-steps.no-cap .mt-steps-cap { display: none; }
-.mt-steps.no-ms .mt-step em { display: none; }
-.mt-views.is-twin .mt-map-title { flex: 0 0 auto; white-space: nowrap; }
-.mt-views.is-twin .mt-steps { flex: 0 0 auto; }
-.mt-steps-row { display: flex; gap: 4px; }
-.mt-step { --c: var(--wg-soft); display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 24px; padding: 0 8px 0 4px; border-radius: 999px; border: 1px solid var(--tw-chip-edge, var(--wg-line)); background: var(--theme-card-bg); font-size: 11px; white-space: nowrap; color: var(--wg-ink); transition: border-color 0.2s, box-shadow 0.2s; }
-.mt-step > i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-size: 9.5px; font-style: normal; font-weight: 750; background: var(--wg-well); color: var(--wg-soft); transition: background 0.2s, color 0.2s; }
-.mt-step em { font-style: normal; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-step em:empty { display: none; }
-.mt-step[data-s="ok"] > i { background: var(--wg-green); color: #fff; }
-.mt-step[data-s="warn"] { border-color: var(--wg-amber); }
-.mt-step[data-s="warn"] > i { background: var(--wg-amber); color: #fff; }
-.mt-step[data-s="warn"] em { color: var(--wg-amber); font-weight: 650; }
-.mt-step[data-s="fail"] { border-color: var(--wg-red); }
-.mt-step[data-s="fail"] > i { background: var(--wg-red); color: #fff; }
-.mt-step[data-s="fail"] em { color: var(--wg-red); font-weight: 650; }
-.mt-step[data-s="blocked"] { border-style: dashed; color: var(--wg-soft); }
-.mt-step.is-wait > i { background: var(--wg-well); color: var(--wg-soft); }
-.mt-step.is-wait em { visibility: hidden; }
-.mt-step.is-now { border-color: color-mix(in srgb, var(--tw-violet, #7c3aed) 55%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tw-violet, #7c3aed) 14%, transparent); }
-.mt-step.is-now > i { background: var(--tw-violet, #7c3aed); color: #fff; }
-.mt-map-title span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+   both views */
+.mt-views { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; }
+.mt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; margin-bottom: 10px; }
+.mt-map-title span { display: block; font-size: 13px; line-height: 1.4; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-node { --c: var(--wg-graphite); --w: 140px; position: absolute; z-index: 2; left: 0; top: 0; display: grid; grid-template-columns: var(--mt-n-ic) minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; gap: 0 7px; box-sizing: border-box; width: var(--w); height: var(--mt-n-h); padding: 0 8px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); box-shadow: var(--mt-box-shadow); color: var(--wg-ink); font: inherit; text-align: left; cursor: default; transition: border-color 0.25s, box-shadow 0.25s; }
 .mt-node:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
-.mt-node.has-steps { padding-bottom: var(--mt-chip-in); }
 .mt-node[data-node="tablets"] { --w: var(--mt-wa); }
 .mt-node[data-node="admin"], .mt-node[data-node="kiosk"] { --w: var(--mt-wk); }
 .mt-node[data-node="ai"], .mt-node[data-node="database"], .mt-node[data-node="archive"] { --w: var(--mt-wd); }
@@ -10476,23 +10465,8 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 @keyframes mt-spin { to { transform: rotate(360deg); } }
 .mt-node.is-lit::after { content: ""; position: absolute; inset: -1px; border-radius: 12px; animation: mt-ring 0.75s ease-out; pointer-events: none; }
 @keyframes mt-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 60%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
-/* the step chips hang half out of the bottom of their box, two of them one under the other */
-.mt-chips { position: absolute; z-index: 1; left: 0; top: calc(100% - var(--mt-chip-in)); display: flex; flex-direction: column; align-items: center; gap: var(--mt-chip-g); white-space: nowrap; }
-.mt-sc { --c: var(--wg-graphite); display: inline-flex; align-items: center; gap: var(--mt-chip-g); box-sizing: border-box; height: var(--mt-chip-h); padding: 0 var(--mt-chip-r) 0 var(--mt-chip-l); border: 1px solid color-mix(in srgb, var(--c) 34%, var(--theme-border-color)); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font-size: var(--mt-chip-f); line-height: 1; font-variant-numeric: tabular-nums; transition: border-color 0.25s; }
-.mt-sc em { display: grid; place-items: center; width: calc(var(--mt-chip-h) - 4px); height: calc(var(--mt-chip-h) - 4px); border-radius: 50%; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); font-style: normal; font-size: var(--mt-chip-e); font-weight: 800; }
-.mt-sc > span { font-weight: 600; }
-.mt-sc b { display: inline-flex; align-items: center; font-weight: 750; color: var(--c); }
-.mt-sc[data-s="idle"] b { font-weight: 600; color: var(--wg-soft); }
-.mt-sc[data-s="ok"] { --c: var(--wg-green); }
-.mt-sc[data-s="warn"] { --c: var(--wg-amber); border-color: var(--wg-amber); }
-.mt-sc[data-s="fail"] { --c: var(--wg-red); border-color: var(--wg-red); background: color-mix(in srgb, var(--wg-red) 9%, var(--theme-card-bg)); }
-.mt-sc[data-s="blocked"] { border-style: dashed; color: var(--wg-soft); }
-.mt-sc[data-s="closed"] > span { display: none; }
-.mt-sc[data-s="closed"] b { font-weight: 650; }
-.mt-sc.is-busy { --c: var(--wg-blue); border-color: color-mix(in srgb, var(--wg-blue) 60%, transparent); }
-.mt-sc.is-busy b { opacity: 0.35; }
 /* the server PC readings, 2 by 2, in the colours of the Hardware page */
-.mt-tile { grid-template-columns: 1fr 1fr; grid-template-rows: none; gap: 4px 8px; --w: var(--mt-wt); height: var(--mt-tile-h); padding: 0 7px; cursor: pointer; }
+.mt-tile { grid-template-columns: 1fr 1fr; grid-template-rows: none; gap: 8px 12px; --w: var(--mt-wt); height: var(--mt-tile-h); padding: 0 12px; cursor: pointer; }
 .mt-tile[data-s="warn"] { border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
 .mt-tile[data-s="fail"] { border-color: var(--wg-red); }
 .mt-hw { --c: var(--mt-hw-cpu); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 3px; min-width: 0; }
@@ -10504,29 +10478,14 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-hw b small { margin-left: 0.5px; font-size: var(--mt-hw-s); font-weight: 700; }
 .mt-hw i { grid-column: 1 / -1; height: var(--mt-hw-i); overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--c) 18%, transparent); }
 .mt-hw u { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--c); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
-.mt-total { --c: var(--wg-graphite); position: absolute; z-index: 1; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; min-width: var(--mt-tot-w); height: var(--mt-tot-h); padding: 0 9px; border-radius: 13px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
-.mt-total b { font-size: var(--mt-tot-b); font-weight: 800; line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.mt-total span { font-size: var(--mt-tot-s); font-weight: 650; line-height: 1.2; white-space: nowrap; opacity: 0.85; }
-.mt-total[data-s="ok"] { --c: var(--wg-green); }
-.mt-total[data-s="warn"] { --c: var(--wg-amber); }
-.mt-total[data-s="fail"] { --c: var(--wg-red); }
-.mt-total[data-s="busy"] { --c: var(--wg-blue); }
-.mt-caption { min-height: 30px; margin: 0; font-size: 11.5px; line-height: 1.32; color: var(--wg-soft); text-wrap: pretty; }
-.mt-caption b { font-weight: 650; color: var(--wg-ink); }
-/* every text the caption can show sits in the same cell and only the current one is seen, so the caption keeps the
-   height of its longest text and the page under the map does not move when the pointer leaves a box */
-.mt-caption { display: grid; }
-.mt-caption > span { grid-area: 1 / 1; }
-.mt-caption > .mt-cap-size { visibility: hidden; }
-
-/* Map | Live twin. The live twin covers the map and its caption, which stay in place unseen, so the card keeps its
+/* Map | Live twin. The live twin covers the map, which stays in place unseen, so the card keeps its
    height. twin/maintenanceTwin.js reads the --tw- colours from the stage for the 3D scene. */
-.mt-view { display: inline-flex; flex: 0 0 auto; padding: 2px; border-radius: 10px; background: var(--wg-well); border: 1px solid var(--wg-line); pointer-events: auto; }
-.mt-view button { height: 24px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.mt-view { display: inline-flex; flex: 0 0 auto; padding: 3px; border-radius: 11px; background: var(--wg-well); border: 1px solid var(--wg-line); }
+.mt-view button { height: 28px; padding: 0 13px; border: 0; border-radius: 8px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .mt-view button[aria-pressed="true"] { background: var(--theme-card-bg); color: var(--wg-ink); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1); }
 .mt-view button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 1px; }
 .mt-view button:disabled { cursor: not-allowed; opacity: 0.5; }
-.mt-views.is-twin > .mt-map, .mt-views.is-twin > .mt-caption { visibility: hidden; }
+.mt-views.is-twin > .mt-map { visibility: hidden; }
 .mt-views {
     --tw-blue: #2563eb; --tw-violet: #7c3aed;
 }
@@ -10551,16 +10510,16 @@ html[data-theme="dark"] .mt-twin {
 #mt-twin-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: grab; }
 #mt-twin-canvas:active { cursor: grabbing; }
 .mt-twin-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.mt-twin-turn { position: absolute; top: 6px; right: 8px; z-index: 2; font-size: 10.5px; color: var(--wg-soft); pointer-events: none; }
+.mt-twin-turn { position: absolute; top: 6px; right: 8px; z-index: 2; font-size: 12px; color: var(--wg-soft); pointer-events: none; }
 .mt-twin-stage.compact .mt-twin-turn { top: auto; bottom: 6px; }
-.mt-twin-wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: 12px; color: var(--wg-soft); pointer-events: none; }
-.mt-twin .lab { --g: 11px; --c: var(--tw-green); position: absolute; left: 0; top: 0; padding: 4px 8px 5px; border-radius: 10px; background: var(--tw-chip); border: 1px solid var(--tw-chip-edge); box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); font-size: 11.5px; line-height: 1.25; white-space: nowrap; color: var(--tw-ink); }
+.mt-twin-wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: 14px; color: var(--wg-soft); pointer-events: none; }
+.mt-twin .lab { --g: 11px; --c: var(--tw-green); position: absolute; left: 0; top: 0; padding: 4px 8px 5px; border-radius: 10px; background: var(--tw-chip); border: 1px solid var(--tw-chip-edge); box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); font-size: 13px; line-height: 1.25; white-space: nowrap; color: var(--tw-ink); }
 .mt-twin .lab > b { display: flex; align-items: center; gap: 5px; font-weight: 650; }
 .mt-twin .lab > b i { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 22%, transparent); }
 .mt-twin .lab .tt { min-width: 0; max-width: 13em; overflow: hidden; text-overflow: ellipsis; }
 .mt-twin .lab > b em { flex: 0 0 auto; font-style: normal; font-weight: 500; color: var(--tw-soft); }
 .mt-twin .lab > b em:empty { display: none; }
-.mt-twin .lab .sub { display: block; max-width: 16em; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; color: var(--tw-soft); }
+.mt-twin .lab .sub { display: block; max-width: 16em; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--tw-soft); }
 .mt-twin .lab .sub:empty { display: none; }
 .mt-twin .lab[data-s="bad"] { border-color: color-mix(in srgb, var(--tw-red) 50%, transparent); }
 .mt-twin .lab[data-s="bad"] .sub { color: var(--tw-red); font-weight: 600; }
@@ -10568,17 +10527,17 @@ html[data-theme="dark"] .mt-twin {
 /* the line from each part to its label; the script places both, the lines sit under the labels */
 .mt-twin-labels .links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .mt-twin-labels .links line { stroke: color-mix(in srgb, var(--c, var(--tw-green)) 65%, var(--tw-soft)); stroke-width: 1.5px; stroke-linecap: round; }
-.mt-twin .lab .hw { display: flex; gap: 8px; margin-top: 2px; font-size: 10.5px; color: var(--tw-soft); }
+.mt-twin .lab .hw { display: flex; gap: 8px; margin-top: 2px; font-size: 12px; color: var(--tw-soft); }
 .mt-twin .lab .hw s { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .mt-twin .lab .hw s::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--k); }
 .mt-twin .lab .hw s b { font-weight: 650; color: var(--tw-ink); font-variant-numeric: tabular-nums; }
 /* a small stage: smaller labels, and only the colour says how each part is (the map shows the second lines) */
-.mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 10.5px; }
-.mt-twin-stage.compact .lab .hw { font-size: 9.5px; }
+.mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 12px; }
+.mt-twin-stage.compact .lab .hw { font-size: 12px; }
 .mt-twin-stage.compact .lab .sub { display: none; }
 .mt-twin-stage.narrow .lab .hw { display: grid; grid-template-columns: auto auto; gap: 1px 10px; }
 .mt-twin-stage.narrow .lab .tt { max-width: 10em; }
-.mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 30px; font-size: 10.5px; color: var(--wg-soft); }
+.mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 30px; font-size: 12px; color: var(--wg-soft); }
 .mt-twin-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 11px; white-space: nowrap; }
 .mt-twin-legend-cap { font-weight: 650; color: var(--wg-ink); opacity: 0.75; }
 .mt-key { --c: var(--tw-graphite); display: inline-flex; align-items: center; gap: 5px; }
@@ -10589,14 +10548,13 @@ html[data-theme="dark"] .mt-twin {
 .mt-key[data-c="cut"] i { background: repeating-linear-gradient(90deg, var(--tw-red) 0 4px, transparent 4px 7px); }
 /* Play back 24 h (maintenance.js, mtPlayStart): the strip under the twin replaces the legend while it is open, and the
    stretches with nothing saved are dashed marks just under the slider's track */
-.mt-steps.mt-steps-past { opacity: .45; transition: opacity .2s; }
 .mt-twin-legend[hidden], .mt-play[hidden] { display: none; }
-.mt-play-open, .mt-play-live { flex: 0 0 auto; height: 24px; padding: 0 10px; border: 1px solid var(--wg-line); border-radius: 8px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.mt-play-open, .mt-play-live { flex: 0 0 auto; height: 24px; padding: 0 10px; border: 1px solid var(--wg-line); border-radius: 8px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .mt-play-open { margin-left: auto; }
 .mt-play-open:hover, .mt-play-live:hover { background: var(--theme-card-bg); }
 .mt-play-open:focus-visible, .mt-play-live:focus-visible, .mt-play-range:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
 .mt-play { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; padding: 2px 0; }
-.mt-play-when { flex: 0 0 auto; min-width: 8.5em; font-size: 11px; font-weight: 650; color: var(--wg-ink); font-variant-numeric: tabular-nums; }
+.mt-play-when { flex: 0 0 auto; min-width: 8.5em; font-size: 13px; font-weight: 650; color: var(--wg-ink); font-variant-numeric: tabular-nums; }
 .mt-play-track { position: relative; flex: 1 1 180px; min-width: 140px; display: flex; align-items: center; height: 24px; }
 .mt-play-range { width: 100%; margin: 0; accent-color: var(--l3-link, #2563eb); cursor: pointer; }
 .mt-play-range:disabled { cursor: default; opacity: 0.5; }
@@ -10605,17 +10563,17 @@ html[data-theme="dark"] .mt-twin {
 /* one short blue tick above the track for each feedback received in the stretch */
 .mt-play-marks { position: absolute; left: 8px; right: 8px; top: 1px; height: 5px; pointer-events: none; }
 .mt-play-marks i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--tw-blue); opacity: .75; }
-.mt-play-say { flex: 0 1 auto; font-size: 10.5px; color: var(--wg-soft); }
+.mt-play-say { flex: 0 1 auto; font-size: 12px; color: var(--wg-soft); }
 /* the three stops of the incident open at the moment shown: before it, its worst moment and after it */
 .mt-play-inc { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .mt-play-inc[hidden] { display: none; }
-.mt-play-inc-name { flex: 0 1 auto; min-width: 0; max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 650; color: var(--wg-ink); }
-.mt-play-inc button { flex: 0 0 auto; height: 22px; padding: 0 8px; border: 1px solid var(--wg-line); border-radius: 8px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 11px; cursor: pointer; }
+.mt-play-inc-name { flex: 0 1 auto; min-width: 0; max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; color: var(--wg-ink); }
+.mt-play-inc button { flex: 0 0 auto; height: 22px; padding: 0 8px; border: 1px solid var(--wg-line); border-radius: 8px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 13px; cursor: pointer; }
 .mt-play-inc button:hover:not(:disabled) { background: var(--theme-card-bg); }
 .mt-play-inc button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
 .mt-play-inc button[aria-pressed="true"] { border-color: var(--l3-link, #2563eb); font-weight: 650; }
 .mt-play-inc button:disabled { cursor: default; color: var(--wg-soft); background: transparent; border-style: dashed; }
-.mt-play-tag { position: absolute; top: 6px; right: 8px; z-index: 3; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--tw-amber); background: var(--tw-chip); font-size: 10.5px; font-weight: 650; color: var(--tw-ink); pointer-events: none; }
+.mt-play-tag { position: absolute; top: 6px; right: 8px; z-index: 3; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--tw-amber); background: var(--tw-chip); font-size: 12px; font-weight: 650; color: var(--tw-ink); pointer-events: none; }
 .mt-twin-stage.compact .mt-play-tag { top: auto; bottom: 6px; }
 /* the chip of a new feedback dot: it takes the pointer (the other labels let it through to the 3D view) and a click
    opens that feedback's journey */
@@ -10624,42 +10582,41 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin-note { margin: 4px 0 0; font-size: 11.5px; line-height: 1.32; color: var(--wg-soft); }
 
 /* the side: the disk prediction, then what the kiosk did by itself */
-.mt-feed { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; padding: 10px 14px 4px; overflow: hidden; }
-.mt-feed-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
-.mt-feed-top .ui-link { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 0; font-size: 11.5px; white-space: nowrap; }
-.mt-feed-list { min-height: 0; overflow: auto; }
+.mt-feed { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px 8px; }
+.mt-feed-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.mt-feed-top .ui-link { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 0; font-size: 13px; white-space: nowrap; }
 /* one entry of the list: the dot shows what kind it is. An entry that belongs to an incident opens its incident file
    on a click anywhere on the row */
-.mt-row { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 0 8px; width: 100%; padding: 6px 0; border-top: 1px solid var(--wg-line); color: var(--wg-ink); font-size: 12px; line-height: 1.35; text-align: left; }
+.mt-row { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 0 8px; width: 100%; padding: 9px 0; border-top: 1px solid var(--wg-line); color: var(--wg-ink); font-size: 14px; line-height: 1.45; text-align: left; }
 .mt-row:first-child { border-top: 0; }
 .mt-row[data-inc] { cursor: pointer; }
-.mt-row > i { width: 7px; height: 7px; margin: 5px 0 0 1px; border-radius: 50%; background: var(--wg-green); }
+.mt-row > i { width: 7px; height: 7px; margin: 6px 0 0 1px; border-radius: 50%; background: var(--wg-green); }
 .mt-row[data-kind="bad"] > i { background: var(--wg-red); }
 .mt-row[data-kind="person"] > i { background: var(--wg-amber); }
 .mt-row[data-kind="fix"] > i { background: var(--wg-blue); }
 .mt-row[data-kind="look"] > i { background: var(--wg-violet); }
-.mt-row time { display: block; font-size: 10.5px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-row .ui-link { padding: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mt-row time { display: block; font-size: 12px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-row .ui-link { padding: 0; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .mt-row.is-new { animation: mt-new 0.45s cubic-bezier(0.2, 0.9, 0.3, 1); }
 @keyframes mt-new { from { opacity: 0; transform: translateY(-8px); } }
 /* the line shown while the list has no entry yet */
-.mt-feed-list > .mt-soft { margin: 4px 0 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
+.mt-feed-list > .mt-soft { margin: 4px 0 8px; font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 /* the Recent feedback card (maintenanceSubmissions.js): the feedback of the past 7 days as the server timed it, newest
    first. A row shows when it came, how it ended and the time until the answer, over a thin bar of the four steps on the
    server in their real shares. The card keeps one height, so "What happened" under it never jumps when a row comes in */
-.mt-sign { display: flex; flex-direction: column; flex: 0 0 auto; height: 190px; padding: 10px 14px 4px; overflow: hidden; }
-.rf-live { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 11px; line-height: 1.3; white-space: nowrap; color: var(--wg-soft); }
+.mt-sign { display: flex; flex-direction: column; flex: 0 0 auto; height: 286px; padding: 14px 20px 8px; overflow: hidden; }
+.rf-live { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 13px; line-height: 1.3; white-space: nowrap; color: var(--wg-soft); }
 .rf-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--wg-green); }
 .rf-live.is-on i { animation: rf-live 2s ease-in-out infinite; }
 @keyframes rf-live { 50% { opacity: 0.3; } }
 /* the list reaches 6px into the padding of the card on each side, so the colour under a row has room around the text */
 .rf-list { min-height: 0; margin: 0 -6px; overflow-y: auto; }
-.rf-list > .mt-soft { margin: 4px 6px 8px; font-size: 12px; line-height: 1.4; color: var(--wg-soft); }
+.rf-list > .mt-soft { margin: 4px 6px 8px; font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 .rf-row { grid-template-columns: 10px minmax(0, 1fr) auto; margin: 0; padding: 6px; border: 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; font-family: inherit; cursor: pointer; }
 .rf-row:hover { background: color-mix(in srgb, var(--theme-text-color) 4%, transparent); }
 .rf-row:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: -2px; border-radius: 8px; }
 .rf-main { min-width: 0; }
-.rf-row > b { align-self: end; font-size: 11.5px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rf-row > b { align-self: end; font-size: 13px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rf-bars { display: flex; grid-column: 2 / -1; gap: 1px; height: 3px; margin-top: 5px; overflow: hidden; border-radius: 2px; }
 .rf-bars u { flex: 0 0 0; min-width: 2px; background: var(--k); }
 /* one colour per step on the server, in the row bars and in the journey: the line of saves, the save gate, the save, the reply */
@@ -10670,32 +10627,33 @@ html[data-theme="dark"] .mt-twin {
 /* the box under the map that holds the detection settings drawer and the approve dialog (incidents.js) */
 #maintenance-page #incidents-page { min-height: 0; margin-top: 16px; padding: 0; scroll-margin-top: 16px; }
 
-/* the timeline under the map: the past 7 days in two lanes, Health checks (blocks of 3 hours) and Incidents. It closes
-   to a slim bar with the count of the week, and keeps one height so the map above it never moves */
-.mt-time { display: flex; flex-direction: column; flex: 0 0 168px; min-height: 0; padding: 9px 14px 8px; user-select: none; -webkit-user-select: none; transition: flex-basis 0.3s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
-.mt-time-top { display: flex; align-items: center; gap: 12px; min-height: 22px; margin-bottom: 5px; }
-.mt-time-say { display: flex; align-items: baseline; flex: 1; gap: 10px; min-width: 0; }
+/* the timeline: the past 7 days in lanes. It closes to a slim bar with the count of the week. Open and closed have a height
+   of their own, and a header that needs more lines in a narrow window makes the card higher instead of being cut off */
+.mt-time { display: flex; flex-direction: column; flex: 0 0 246px; min-height: min-content; padding: 14px 20px 12px; user-select: none; -webkit-user-select: none; transition: flex-basis 0.3s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.mt-time-top { display: flex; align-items: center; gap: 12px; min-height: 30px; margin-bottom: 8px; }
+.mt-time-say { display: flex; flex-wrap: wrap; align-items: baseline; flex: 1; gap: 0 10px; min-width: 0; }
 .mt-time-say h3 { flex: 0 0 auto; }
+.mt-week { min-width: 0; font-size: 14px; line-height: 1.45; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-time-acts { display: flex; align-items: center; flex: 0 0 auto; gap: 14px; margin-left: auto; }
-.mt-time-tog { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 22px; padding: 0 8px 0 10px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 0.15s, transform 0.1s ease-out; }
+.mt-time-tog { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 30px; padding: 0 10px 0 13px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 0.15s, transform 0.1s ease-out; }
 .mt-time-tog:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
 .mt-time-tog:active { transform: scale(0.96); }
 .mt-time-tog:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
 .mt-time-tog svg { color: var(--wg-soft); transform: rotate(180deg); transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 /* the closed bar says how many incidents the week had, and how many are still open */
-.mt-time-sum { display: none; align-items: baseline; min-width: 0; font-size: 11.5px; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-time-sum > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mt-time-sum { display: none; align-items: baseline; font-size: 13px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-time-sum b { font-weight: 650; color: var(--wg-ink); }
 .mt-time-sum em { margin-left: 6px; font-style: normal; font-weight: 650; color: var(--wg-red); }
 .mt-time .mt-lanes { transition: opacity 0.2s ease-out 0.08s; }
-.mt-time.is-shut { flex: 0 0 44px; padding-top: 10px; padding-bottom: 10px; overflow: hidden; cursor: pointer; }
-.mt-time.is-moving { overflow: hidden; }
+.mt-time.is-shut { flex: 0 0 60px; padding-top: 14px; padding-bottom: 14px; overflow: hidden; cursor: pointer; }
+.mt-time.is-moving { min-height: 0; overflow: hidden; }
+.mt-time.is-shut .mt-time-top { margin-bottom: 0; }
 .mt-time.is-shut .mt-time-sum { display: flex; }
 .mt-time.is-shut .mt-time-tog svg { transform: none; }
 .mt-time.is-shut .mt-lanes { opacity: 0; transition: opacity 0.12s ease-out; }
 .mt-time.is-instant, .mt-time.is-instant .mt-lanes, .mt-time.is-instant .mt-time-tog svg { transition: none; }
 .mt-filter { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); }
-.mt-filter button { height: 18px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.mt-filter button { height: 24px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .mt-filter button.is-on { background: var(--wg-well); color: var(--wg-ink); }
 .mt-filter button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 1px; }
 .mt-time.is-shut .mt-filter { display: none; }
@@ -10703,16 +10661,12 @@ html[data-theme="dark"] .mt-twin {
 @media (max-width: 520px) {
     .mt-time-top { flex-wrap: wrap; row-gap: 6px; }
     .mt-time-say { flex: 1 1 auto; }
-    /* the closed bar has only the switch, and a second line would be cut off by its one height: the count of the
-       week ends in "…" instead */
-    .mt-time.is-shut .mt-time-top { flex-wrap: nowrap; }
-    .mt-time.is-shut .mt-time-say { flex: 1 1 0; }
 }
-.mt-lanes { position: relative; display: grid; grid-template-columns: var(--mt-name-w) minmax(0, 1fr); grid-template-rows: 12px 16px 17px repeat(4, minmax(10px, 1fr)) 12px; gap: 3px 8px; flex: 1; min-height: 0; align-items: stretch; }
-.mt-name { display: flex; flex-direction: column; justify-content: center; min-width: 0; font-size: 10.5px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
-.mt-name b { font-size: 11px; font-weight: 650; color: var(--wg-ink); }
-.mt-name em { font-size: 9.5px; font-style: normal; color: var(--wg-soft); }
-.mt-caps { position: relative; grid-column: 2; font-size: 9.5px; font-weight: 700; line-height: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
+.mt-lanes { position: relative; display: grid; grid-template-columns: var(--mt-name-w) minmax(0, 1fr); grid-template-rows: 16px 18px 18px repeat(4, minmax(15px, 1fr)) 16px; gap: 4px 8px; flex: 1; min-height: 0; align-items: stretch; }
+.mt-name { display: flex; flex-direction: column; justify-content: center; min-width: 0; font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
+.mt-name b { font-size: 13px; font-weight: 650; color: var(--wg-ink); }
+.mt-name em { font-size: 12px; font-style: normal; color: var(--wg-soft); }
+.mt-caps { position: relative; grid-column: 2; font-size: 12px; font-weight: 700; line-height: 16px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
 .mt-caps span { position: absolute; top: 0; left: 0; white-space: nowrap; }
 .mt-track { position: relative; min-width: 0; overflow: hidden; border-radius: 5px; background: var(--wg-well); }
 /* one bar per block of 3 hours: green when every check passed, amber when one needed a look, red when one failed */
@@ -10736,14 +10690,14 @@ html[data-theme="dark"] .mt-twin {
 .mt-res-band[data-s="open"] { background: color-mix(in srgb, var(--wg-red) 26%, transparent); }
 .mt-res-band:hover, .mt-res-band:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--wg-amber); }
 .mt-res-band[data-s="open"]:hover, .mt-res-band[data-s="open"]:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wg-red); }
-.mt-res .mt-lane-note { font-size: 9.5px; }
-.mt-lane-note { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 10.5px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
-.mt-axis { position: relative; grid-column: 2; font-size: 9.5px; line-height: 12px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-res .mt-lane-note { font-size: 12px; }
+.mt-lane-note { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
+.mt-axis { position: relative; grid-column: 2; font-size: 12px; line-height: 16px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-axis span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .mt-axis span.is-today { font-weight: 700; color: var(--wg-ink); }
 /* the incident marks lie over the Incidents lane: amber when closed, red while open; the small dot shows a fix that
    ran (green) or failed (red) */
-.mt-over { position: absolute; left: calc(var(--mt-name-w) + 8px); right: 0; top: 16px; bottom: 16px; }
+.mt-over { position: absolute; left: calc(var(--mt-name-w) + 8px); right: 0; top: 20px; bottom: 20px; }
 .mt-marks { z-index: 4; pointer-events: none; }
 .mt-inc { position: absolute; left: 0; box-sizing: border-box; min-width: 11px; height: 11px; padding: 0; border: 0; border-radius: 4px; background: var(--wg-amber); cursor: pointer; pointer-events: auto; transition: box-shadow 0.15s; }
 .mt-inc::before { content: ""; position: absolute; inset: -5px -4px; }
@@ -10755,16 +10709,16 @@ html[data-theme="dark"] .mt-twin {
 .mt-tip { max-width: 300px; }
 
 /* the disk prediction at the top of the side, in the colour of the Disk tile */
-.mt-ahead { display: flex; flex-direction: column; flex: 0 0 auto; gap: 7px; min-height: 0; }
+.mt-ahead { display: flex; flex-direction: column; flex: 0 0 auto; gap: 9px; min-height: 0; }
 .mt-ahead-top { display: flex; align-items: baseline; gap: 8px; padding: 0 4px; }
-.mt-ahead-top span { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
-.mt-pred { --c: var(--mt-hw-disk); padding: 8px 12px 9px; }
+.mt-ahead-top span { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
+.mt-pred { --c: var(--mt-hw-disk); padding: 12px 16px 13px; }
 .mt-pred-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mt-pred-ic { display: grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 7px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); }
-.mt-pred-head strong { min-width: 0; font-size: 13px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
-.mt-range { margin: 2px 0 0; font-size: 11px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-pred-head strong { min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
+.mt-range { margin: 2px 0 0; font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-range b { font-weight: 650; color: var(--wg-ink); }
-.mt-why { margin: 0; font-size: 11px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-why { margin: 0; font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-ready { display: flex; gap: 3px; margin: 7px 0 5px; }
 .mt-ready i { flex: 1; height: 6px; border-radius: 3px; background: var(--wg-well); }
 .mt-ready i.is-on { background: var(--c); }
@@ -10773,8 +10727,8 @@ html[data-theme="dark"] .mt-twin {
 .mt-out-tog { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; padding: 3px 6px; border: 0; border-radius: 8px; background: none; color: var(--wg-ink); font: inherit; text-align: left; cursor: pointer; }
 .mt-out-tog:hover { background: var(--wg-well); }
 .mt-out-tog:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 0; }
-.mt-out-tog strong { flex: 0 0 auto; font-size: 13px; font-weight: 700; line-height: 1.25; }
-.mt-out-val { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 11px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-out-tog strong { flex: 0 1 auto; font-size: 14px; font-weight: 700; line-height: 1.35; }
+.mt-out-val { flex: 1 1 0; min-width: 0; line-height: 1.35; text-align: right; font-size: 13px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-out-val.is-warn { color: var(--wg-amber); font-weight: 650; }
 .mt-out-tog svg { flex: 0 0 auto; color: var(--wg-soft); transition: transform 0.2s ease-out; }
 .mt-out-tog[aria-expanded="true"] svg { transform: rotate(180deg); }
@@ -10796,51 +10750,54 @@ html[data-theme="dark"] .mt-twin {
     .mt-out-more { padding-left: 6px; }
 }
 
-/* the fault panel: it opens over the side for one part of the map, with what is affected, the likely cause and the fix */
-.mt-fault { --c: var(--wg-red); position: absolute; z-index: 6; inset: 0 0 auto; height: 100%; display: flex; flex-direction: column; box-sizing: border-box; padding: 11px 14px 9px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--c) 45%, var(--theme-border-color)); border-radius: 20px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-sheet 0.3s cubic-bezier(0.22, 1, 0.3, 1); }
-/* a panel that ends above the bottom of the side leaves nothing showing under it */
-.mt-side.has-fault > .mt-feed, .mt-side.has-fault > .mt-ahead, .mt-side.has-fault > .mt-sign { visibility: hidden; }
+/* the panel of a fault or a step: it opens under the five steps, with an arrow at its step. The words about a box of the
+   map open under the map instead (maintenanceIncidents.js miPaintPanel) */
+#mt-fault-slot:not(:has(> .mt-fault:not([hidden]))) { display: none; }
+.mt-fault { --c: var(--wg-red); --mt-edge: color-mix(in srgb, var(--c) 70%, transparent); position: relative; display: flex; flex-direction: column; box-sizing: border-box; padding: 16px 20px 14px; border: 2px solid var(--mt-edge); border-radius: 18px; background: var(--mt-sheet); box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07); color: var(--wg-ink); scroll-margin: 96px 0 20px; animation: mt-sheet 0.3s cubic-bezier(0.22, 1, 0.3, 1); }
+.mt-fault.has-arrow { margin-top: 6px; }
+.mt-fault.has-arrow::before { content: ""; position: absolute; left: var(--mt-arrow); top: -10px; width: 15px; height: 15px; border: 2px solid var(--mt-edge); border-right: 0; border-bottom: 0; background: linear-gradient(135deg, var(--mt-sheet) 50%, transparent 50%); transform: translateX(-50%) rotate(45deg); }
+.mt-path .mt-fault { margin-top: 14px; padding: 14px 0 0; border: 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; box-shadow: none; user-select: text; -webkit-user-select: text; }
 .mt-fault[data-tone="amber"] { --c: var(--wg-amber); }
 .mt-fault[data-tone="green"] { --c: var(--wg-green); }
 .mt-fault[data-tone="grey"] { --c: var(--wg-graphite); }
-@keyframes mt-sheet { from { opacity: 0; transform: translateX(14px); } }
+@keyframes mt-sheet { from { opacity: 0; transform: translateY(-6px); } }
 .mt-fault-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px; align-items: start; }
-.mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c); }
+.mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c); }
 .mt-fault-tag i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 /* the round close button of the fault panel and of the incident file */
-.mt-x { display: grid; place-items: center; grid-row: 1 / span 2; grid-column: 2; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
+.mt-x { display: grid; place-items: center; grid-row: 1 / span 2; grid-column: 2; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
 .mt-x:hover { background: color-mix(in srgb, var(--theme-text-color) 11%, transparent); }
 .mt-x:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
-.mt-fault-head strong { font-size: 14.5px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
-.mt-fault-sub { grid-column: 1 / -1; margin-top: 1px; font-size: 11px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-fault-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.mt-fault-foot { display: flex; flex-direction: column; align-items: flex-start; flex: 0 0 auto; gap: 3px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--wg-line); }
+.mt-fault-head strong { font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
+.mt-fault-sub { grid-column: 1 / -1; margin-top: 1px; font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-fault-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 30px; align-items: start; }
+.mt-fault-foot { display: flex; flex-direction: column; align-items: flex-start; flex: 0 0 auto; gap: 3px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--wg-line); }
 .mt-fault-foot:empty { display: none; }
-.mt-fault-foot > .ui-link { padding: 0; font-size: 12px; white-space: nowrap; }
+.mt-fault-foot > .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
 .mt-foot-links { display: flex; align-items: center; gap: 14px; width: 100%; }
-.mt-foot-links .ui-link { padding: 0; font-size: 12px; white-space: nowrap; }
-.mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
+.mt-foot-links .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
+.mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
 .mt-foot-links .mt-false:hover { color: var(--wg-ink); }
 /* a section of the fault panel; the incident file has the same heading with a number in front */
-.mt-sec { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--wg-line); animation: mt-new 0.4s cubic-bezier(0.2, 0.9, 0.3, 1); }
-.mt-sec h4, .mt-fsec h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 3px; font-size: 10.5px; font-weight: 700; line-height: 1.2; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
-.mt-sec h4 i, .mt-fsec h4 i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); font-style: normal; font-size: 10px; letter-spacing: 0; }
-.mt-sec p { margin: 0; font-size: 12px; line-height: 1.38; text-wrap: pretty; }
+.mt-sec { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--wg-line); animation: mt-new 0.4s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.mt-sec h4, .mt-fsec h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 5px; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
+.mt-sec h4 i, .mt-fsec h4 i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); font-style: normal; font-size: 12px; letter-spacing: 0; }
+.mt-sec p { margin: 0; font-size: 14px; line-height: 1.5; text-wrap: pretty; }
 .mt-sec p + p { margin-top: 3px; }
-.mt-sec .mt-soft { font-size: 11px; color: var(--wg-soft); }
+.mt-sec .mt-soft { font-size: 13px; color: var(--wg-soft); }
 /* what the fault means for visitors: one line each, with a mark for broken, switched off or still working */
-.mt-eff { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.35; }
+.mt-eff { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; }
 .mt-eff li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 6px; }
-.mt-eff svg { margin-top: 2px; }
+.mt-eff svg { margin-top: 4px; }
 .mt-eff .is-bad svg { color: var(--wg-red); }
 .mt-eff .is-off svg { color: var(--wg-graphite); }
 .mt-eff .is-ok svg { color: var(--wg-green); }
-.mt-flag { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 6px 6px 6px 9px; border-radius: 10px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.mt-flag { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 9px 9px 9px 13px; border-radius: 10px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 13px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .mt-flag b { font-weight: 700; color: var(--c); }
 .mt-flag .mt-btn { flex: 0 0 auto; }
 .mt-gap { margin-top: 7px !important; }
 .mt-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.mt-btn { height: 23px; padding: 0 10px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s ease-out; }
+.mt-btn { height: 32px; padding: 0 14px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s ease-out; }
 .mt-btn:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
 .mt-btn:active { transform: scale(0.96); }
 .mt-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
@@ -10853,42 +10810,42 @@ html[data-theme="dark"] .mt-twin {
 .mt-bar u { display: block; width: 100%; height: 100%; border-radius: 4px; background: var(--wg-blue); transform: scaleX(0); transform-origin: left; animation: mt-bar 30s linear forwards; }
 @keyframes mt-bar { to { transform: scaleX(1); } }
 /* the AI adviser: its likely causes, or a line that it is still looking */
-.mt-adv { margin-top: 6px; padding: 7px 9px 8px; border: 1px solid color-mix(in srgb, var(--wg-violet) 28%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--wg-violet) 6%, transparent); }
-.mt-fault .mt-adv > p { margin: 2px 0 5px; font-size: 12px; line-height: 1.38; }
-.mt-adv-head { display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-violet); }
-.mt-adv-head .ui-link { margin-left: auto; padding: 0; font-size: 11.5px; letter-spacing: 0; text-transform: none; }
-.mt-looking { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--wg-soft); }
+.mt-adv { margin-top: 10px; padding: 11px 13px 12px; border: 1px solid color-mix(in srgb, var(--wg-violet) 28%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--wg-violet) 6%, transparent); }
+.mt-fault .mt-adv > p { margin: 2px 0 5px; font-size: 13px; line-height: 1.38; }
+.mt-adv-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-violet); }
+.mt-adv-head .ui-link { margin-left: auto; padding: 0; font-size: 13px; letter-spacing: 0; text-transform: none; }
+.mt-looking { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--wg-soft); }
 .mt-looking i { width: 12px; height: 12px; border: 2px solid color-mix(in srgb, var(--wg-blue) 24%, transparent); border-top-color: var(--wg-blue); border-radius: 50%; animation: mt-spin 0.7s linear infinite; }
-.mt-cause { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 8px; align-items: start; font-size: 12px; line-height: 1.36; }
+.mt-cause { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 8px; align-items: start; font-size: 13px; line-height: 1.36; }
 .mt-cause + .mt-cause { margin-top: 6px; }
 .mt-fault .mt-cause + .mt-cause { margin-top: 4px; }
-.mt-likely { margin-top: 1px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--wg-amber) 17%, transparent); color: var(--wg-amber); font-size: 10px; font-weight: 700; line-height: 1.45; white-space: nowrap; }
+.mt-likely { margin-top: 1px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--wg-amber) 17%, transparent); color: var(--wg-amber); font-size: 12px; font-weight: 700; line-height: 1.45; white-space: nowrap; }
 .mt-likely.is-low { background: var(--wg-well); color: var(--wg-soft); }
-.mt-cause small { grid-column: 2; font-size: 11px; line-height: 1.32; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-cause small { grid-column: 2; font-size: 13px; line-height: 1.32; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-fault.is-failed .mt-cause small { display: none; }
 .mt-none { padding: 7px 9px; border: 1px dashed color-mix(in srgb, var(--theme-text-color) 24%, transparent); border-radius: 11px; }
-.mt-none b { display: block; font-size: 12.5px; font-weight: 700; line-height: 1.3; }
-.mt-none span { display: block; margin-top: 2px; font-size: 11px; line-height: 1.35; color: var(--wg-soft); }
+.mt-none b { display: block; font-size: 13px; font-weight: 700; line-height: 1.3; }
+.mt-none span { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--wg-soft); }
 /* the fix: what it would do, how it went (green when it worked, red when it failed), and what to do by hand after a failed one */
 .mt-do { margin-top: 6px; padding: 7px 9px 8px; border-radius: 12px; background: var(--wg-well); }
 .mt-do b { font-weight: 700; }
-.mt-do > p { margin: 0; font-size: 12px; line-height: 1.38; }
+.mt-do > p { margin: 0; font-size: 13px; line-height: 1.38; }
 .mt-do > p + p { margin-top: 3px; }
 .mt-do[data-s="done"] { background: color-mix(in srgb, var(--wg-green) 11%, transparent); }
 .mt-do[data-s="done"] b { color: var(--wg-green); }
 .mt-do[data-s="bad"] { background: color-mix(in srgb, var(--wg-red) 10%, transparent); }
 .mt-do[data-s="bad"] b { color: var(--wg-red); }
 .mt-do > .mt-btns:first-child { align-items: center; margin-top: 0; }
-.mt-ran { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 2px; font-size: 10.5px; font-weight: 700; color: var(--wg-soft); }
+.mt-ran { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: var(--wg-soft); }
 .mt-next { margin-top: 8px; padding: 7px 9px 8px; border-radius: 12px; background: var(--wg-well); }
-.mt-next h5 { margin: 0 0 3px; font-size: 12px; font-weight: 700; }
-.mt-next ol { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.38; }
+.mt-next h5 { margin: 0 0 3px; font-size: 13px; font-weight: 700; }
+.mt-next ol { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.38; }
 /* the steps list of an incident keeps its numbers, in the small size of the panel */
-.mt-next ol.inc-steps { gap: 3px; padding-left: 18px; font-size: 12px; line-height: 1.38; color: inherit; }
-.mt-next ol.inc-steps kbd { min-width: 18px; padding: 0 5px; font-size: 10.5px; line-height: 15px; }
+.mt-next ol.inc-steps { gap: 3px; padding-left: 18px; font-size: 13px; line-height: 1.38; color: inherit; }
+.mt-next ol.inc-steps kbd { min-width: 18px; padding: 0 5px; font-size: 12px; line-height: 15px; }
 .mt-do .mt-next { margin: 5px 0 0; padding: 5px 0 0; border-top: 1px solid var(--wg-line); border-radius: 0; background: none; }
 /* "How this fix works": the rules a fix runs under, folded under the fix */
-.mt-proc { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--wg-line); font-size: 12px; line-height: 1.38; }
+.mt-proc { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--wg-line); font-size: 13px; line-height: 1.38; }
 .mt-proc > summary { cursor: pointer; width: fit-content; font-weight: 700; color: var(--wg-soft); }
 .mt-proc > summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: 2px; border-radius: 4px; }
 .mt-proc dl { margin: 5px 0 0; }
@@ -10902,35 +10859,35 @@ html[data-theme="dark"] .mt-twin {
 .mt-file { position: fixed; z-index: 71; top: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 20px)); padding: 12px 20px 14px; overflow: hidden auto; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
 @keyframes mt-file { from { opacity: 0; transform: translateX(40px); } }
 .mt-file-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
-.mt-file-kicker { font-size: 10.5px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
+.mt-file-kicker { font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
 .mt-file-head h3 { grid-column: 1; margin: 0; font-size: 19px; font-weight: 700; line-height: 1.22; letter-spacing: -0.012em; color: var(--wg-ink); }
 .mt-file-head .mt-x { width: 28px; height: 28px; }
-.mt-file-meta { display: flex; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; gap: 6px 10px; margin-top: 5px; font-size: 12px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-file-meta { display: flex; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; gap: 6px 10px; margin-top: 5px; font-size: 13px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 /* how the incident ended: green when the kiosk fixed it by itself, amber when a person did, red while it is still open */
-.mt-end { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 13%, transparent); color: var(--wg-green); font-size: 11.5px; font-weight: 650; }
+.mt-end { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 13%, transparent); color: var(--wg-green); font-size: 13px; font-weight: 650; }
 .mt-end[data-s="person"] { background: color-mix(in srgb, var(--wg-amber) 15%, transparent); color: var(--wg-amber); }
 .mt-end[data-s="open"] { background: color-mix(in srgb, var(--wg-red) 12%, transparent); color: var(--wg-red); }
 /* a dot sits before every fact, and the left edge is cut off, so a fact that starts a line shows no dot */
-.mt-file-who { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 2px 0; margin: 4px 0 0 -14px; font-size: 11.5px; line-height: 1.35; color: var(--wg-soft); clip-path: inset(0 0 0 14px); }
+.mt-file-who { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 2px 0; margin: 4px 0 0 -14px; font-size: 13px; line-height: 1.35; color: var(--wg-soft); clip-path: inset(0 0 0 14px); }
 .mt-file-who span { position: relative; padding-left: 14px; }
 .mt-file-who span::before { content: ""; position: absolute; top: 6px; left: 5px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
 .mt-file-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
 /* the line shown while the incident is still being read, or when it cannot be found */
-.mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 12.5px; line-height: 1.36; color: var(--wg-soft); }
+.mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 13px; line-height: 1.36; color: var(--wg-soft); }
 .mt-file-body > div > .mt-file-ep { margin-bottom: 8px; }
 .mt-fsec { margin-bottom: 8px; padding-top: 8px; border-top: 1px solid var(--wg-line); }
 .mt-fsec h4 { margin-bottom: 5px; }
-.mt-fsec p { margin: 0; font-size: 12.5px; line-height: 1.36; text-wrap: pretty; }
+.mt-fsec p { margin: 0; font-size: 13px; line-height: 1.36; text-wrap: pretty; }
 .mt-fsec p + p { margin-top: 4px; }
-.mt-fsec .mt-soft { font-size: 11.5px; color: var(--wg-soft); }
+.mt-fsec .mt-soft { font-size: 13px; color: var(--wg-soft); }
 /* every row shares the list's columns, so a long time such as "25 Nov, 12:05 pm" widens the time column for all rows */
-.mt-log { display: grid; grid-template-columns: minmax(76px, max-content) minmax(0, 1fr); gap: 5px 8px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.38; }
+.mt-log { display: grid; grid-template-columns: minmax(76px, max-content) minmax(0, 1fr); gap: 5px 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.38; }
 .mt-log li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 /* a long word such as a folder path breaks instead of running out of the file */
 .mt-log li > span { min-width: 0; overflow-wrap: anywhere; }
-.mt-log time { font-size: 11.5px; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-log small { display: block; font-size: 11px; color: var(--wg-soft); }
-.mt-fsec .mt-log .ui-link { padding: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mt-log time { font-size: 13px; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-log small { display: block; font-size: 13px; color: var(--wg-soft); }
+.mt-fsec .mt-log .ui-link { padding: 0; font-size: 13px; font-weight: 600; white-space: nowrap; }
 /* the steps of the incident in order, joined by a line: a green dot for a normal step, red for a failed one, amber for a wait */
 .mt-log.is-steps { grid-template-columns: 13px minmax(76px, max-content) minmax(0, 1fr); }
 .mt-log.is-steps li { position: relative; }
@@ -10958,24 +10915,24 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* the four steps on one time line: each bar starts where the step before it ended, so a long wait stands out at once */
 .rf-fall { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) max-content; gap: 8px 12px; margin: 2px 0 9px; padding: 0; list-style: none; }
 .rf-fall li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
-.rf-fall-name { min-width: 0; font-size: 12.5px; font-weight: 650; line-height: 1.3; }
-.rf-fall-name small { display: block; font-size: 11px; font-weight: 400; line-height: 1.3; color: var(--wg-soft); }
-.rf-fall-name em { display: inline-block; margin-left: 6px; padding: 0 6px; white-space: nowrap; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 9.5px; font-style: normal; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
+.rf-fall-name { min-width: 0; font-size: 13px; font-weight: 650; line-height: 1.3; }
+.rf-fall-name small { display: block; font-size: 13px; font-weight: 400; line-height: 1.3; color: var(--wg-soft); }
+.rf-fall-name em { display: inline-block; margin-left: 6px; padding: 0 6px; white-space: nowrap; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 12px; font-style: normal; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
 .rf-fall-track { position: relative; height: 8px; border-radius: 4px; background: var(--wg-well); }
 .rf-fall-track u { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 4px; background: var(--k); }
-.rf-fall b { font-size: 12px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rf-fall b { font-size: 13px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rf-fall b.is-none { font-weight: 400; color: var(--wg-soft); }
-.rf-next em { font-size: 11.5px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
-.rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 11px; line-height: 1.4; color: var(--wg-soft); }
+.rf-next em { font-size: 13px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
+.rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 /* a step against its usual time: the line under the step, and the amber tag when it was slower than usual */
 .rf-fall-name em.rf-slow, .rf-next .rf-slow { --k: var(--wg-amber); }
-.rf-next .rf-slow { display: inline-block; white-space: nowrap; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 9.5px; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
-.rf-usual { display: block; margin-top: 1px; font-size: 11px; font-weight: 400; line-height: 1.35; color: var(--wg-soft); }
+.rf-next .rf-slow { display: inline-block; white-space: nowrap; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 12px; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
+.rf-usual { display: block; margin-top: 1px; font-size: 13px; font-weight: 400; line-height: 1.35; color: var(--wg-soft); }
 [data-usual="slow"] .rf-usual { color: var(--wg-ink, inherit); }
-.rf-usual-note { margin: 4px 0 0; font-size: 11px; line-height: 1.4; }
+.rf-usual-note { margin: 4px 0 0; font-size: 13px; line-height: 1.4; }
 /* "Replay in the twin" under the four steps: the button, with what it does beside it, or under it when the sheet is narrow */
 .rf-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; }
-.rf-replay span { flex: 1 1 180px; font-size: 11px; line-height: 1.4; color: var(--wg-soft); }
+.rf-replay span { flex: 1 1 180px; font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
 .mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }
@@ -10987,39 +10944,39 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-read[data-k="memory"] { --c: var(--mt-hw-mem); }
 .mt-read[data-k="gpu"] { --c: var(--mt-hw-gpu); }
 .mt-read[data-k="disk"] { --c: var(--mt-hw-disk); }
-.mt-read span { display: block; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.mt-read span { display: block; font-size: 13px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 .mt-read b { display: block; margin-top: 1px; font-size: 16px; font-weight: 800; line-height: 1.05; letter-spacing: -0.03em; white-space: nowrap; color: var(--c); font-variant-numeric: tabular-nums; }
-.mt-read b small { margin-left: 1px; font-size: 10.5px; font-weight: 700; letter-spacing: 0; }
+.mt-read b small { margin-left: 1px; font-size: 12px; font-weight: 700; letter-spacing: 0; }
 .mt-read u { display: block; height: 4px; margin-top: 4px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--c) 17%, transparent); }
 .mt-read u i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--c); }
 .mt-file-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--wg-line); }
-.mt-file-foot > span { margin-left: auto; font-size: 11px; color: var(--wg-soft); }
+.mt-file-foot > span { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
 /* the field used to copy the incident link where the browser gives no clipboard: it is never seen and must not scroll the page */
 .mt-copy-field { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 /* section 6 of the incident file, what came before incidents like this: it takes the full width under the two columns */
 .mt-file-wide { grid-column: 1 / -1; }
 /* the proof from visitors under "How it ended" uses the same small heading */
 .mt-fsec > h5,
-.mt-inv h5 { margin: 9px 0 3px; font-size: 11px; font-weight: 700; color: var(--wg-soft); }
+.mt-inv h5 { margin: 9px 0 3px; font-size: 13px; font-weight: 700; color: var(--wg-soft); }
 .mt-inv-lead { font-weight: 600; }
 .mt-inv-find { margin-top: 7px; padding: 7px 10px 8px; border-radius: 10px; background: var(--wg-well); }
 /* seen but not yet a pattern: an outline instead of a filled card, so it never reads like a finding */
 .mt-inv-find.mt-inv-prelim { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
-.mt-inv-here { display: inline-block; margin-right: 4px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.6; background: color-mix(in srgb, var(--wg-graphite) 16%, transparent); }
+.mt-inv-here { display: inline-block; margin-right: 4px; padding: 0 7px; border-radius: 999px; font-size: 13px; font-weight: 700; line-height: 1.6; background: color-mix(in srgb, var(--wg-graphite) 16%, transparent); }
 .mt-inv-find[data-here="yes"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
 .mt-inv-find[data-here="no"] .mt-inv-here { background: color-mix(in srgb, var(--wg-green) 20%, transparent); }
-.mt-inv-list { display: grid; gap: 3px; margin: 0; padding: 0 0 0 16px; font-size: 12.5px; line-height: 1.36; }
-.mt-inv-list small { display: block; font-size: 11px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-inv-list { display: grid; gap: 3px; margin: 0; padding: 0 0 0 16px; font-size: 13px; line-height: 1.36; }
+.mt-inv-list small { display: block; font-size: 13px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-inv-note { margin-top: 6px !important; font-style: italic; }
 /* where the sign offs spent their time: one tag per cause, amber when the timings support it */
-.mt-imp h5 { margin: 10px 0 3px; font-size: 12px; font-weight: 700; }
+.mt-imp h5 { margin: 10px 0 3px; font-size: 13px; font-weight: 700; }
 .mt-time-list { margin-top: 4px; }
 .mt-time-list li[data-v="supported"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
 .mt-time-list li[data-v="ruled-out"] .mt-inv-here { background: color-mix(in srgb, var(--wg-green) 20%, transparent); }
 .mt-time-list li[data-v="not-checked"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
 /* inside the admin and kiosk servers: amber when the readings show the cause, green when they show it did not happen */
 .mt-srv { margin-top: 10px; }
-.mt-srv h5 { margin: 0 0 3px; font-size: 12px; font-weight: 700; }
+.mt-srv h5 { margin: 0 0 3px; font-size: 13px; font-weight: 700; }
 .mt-srv-list { margin-top: 4px; }
 .mt-srv-list li[data-v="seen"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
 .mt-srv-list li[data-v="not-seen"] .mt-inv-here { background: color-mix(in srgb, var(--wg-green) 20%, transparent); }
@@ -11027,7 +10984,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-srv-list li[data-v="not-known"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
 /* the saved copies for the other times an incident opened: one line each, and a click opens a copy's own result */
 .mt-srv h5.mt-srv-more { margin-top: 10px; }
-.mt-srv .mt-srv-ep { margin: 4px 0 0; font-size: 11.5px; line-height: 1.36; color: var(--wg-soft); }
+.mt-srv .mt-srv-ep { margin: 4px 0 0; font-size: 13px; line-height: 1.36; color: var(--wg-soft); }
 .mt-srv-ep b { margin-right: 2px; color: var(--wg-ink); font-variant-numeric: tabular-nums; }
 .mt-srv-ep > summary { cursor: pointer; width: fit-content; }
 .mt-srv-ep > summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: 2px; border-radius: 4px; }
@@ -11054,50 +11011,39 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     #mt-status-word { display: none; }
     /* a phone has height to spare but little width, and the twin's twelve labels found no free place in the
        usual 320 px, so the card grows taller while the twin is shown */
-    .mt-views.is-twin > .mt-map { height: 420px; }
+    .mt-views.is-twin > .mt-map { min-height: 420px; }
 }
 
 /* a narrow window: the side goes under the map, so the boxes of the map never run into each other */
 @media (max-width: 1340px) {
     .mt-grid { grid-template-columns: minmax(0, 1fr); }
-    .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; contain: none; }
-    /* the fault panel takes the full width above the two side boxes, so it covers nothing and none of it is cut off */
-    .mt-fault { position: static; height: auto; grid-column: 1 / -1; order: -2; }
-    .mt-fault-body { overflow: visible; }
-    /* the Recent feedback card takes the full width under the two side boxes, the same order as the wide layout */
-    .mt-sign { grid-column: 1 / -1; }
+    .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+    .mt-steps { gap: 18px; }
+    .mt-step { gap: 11px; padding: 10px 11px; }
+    .mt-step:not(:last-child)::after { right: -14px; }
+    .mt-step-ic { width: 38px; height: 38px; }
 }
-@media (max-width: 1100px) {
-    .mt-record-cap { display: none; }
+/* a small tablet: the five steps take two lines, three and two */
+@media (max-width: 860px) {
+    .mt-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 18px; }
+    .mt-step:nth-child(3)::after { display: none; }
+    .mt-fault-body { grid-template-columns: minmax(0, 1fr); }
+}
+/* a phone: the steps stand under each other */
+@media (max-width: 560px) {
+    .mt-steps { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .mt-step { min-height: 0; padding: 8px 11px; }
+    .mt-step::after { display: none; }
+    .mt-band { gap: 16px; padding: 14px 16px; }
+    .mt-band-ic { width: 42px; height: 42px; border-radius: 13px; }
+    .mt-band-text strong { font-size: 18px; }
 }
 /* a narrow window: the two columns of the incident file go under each other */
 @media (max-width: 720px) {
     .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
-@media (min-height: 760px) {
-    #maintenance-page.mt-page.active, .mt-left, .mt-side { gap: 12px; }
-    .mt-band { min-height: 56px; padding: 5px 8px 5px 13px; }
-    .mt-path { padding: 13px 16px 12px; }
-    .mt-fault { padding: 14px 16px 12px; }
-    .mt-btns { margin-top: 8px; }
-    .mt-time { flex-basis: 184px; padding: 12px 16px 10px; }
-    .mt-pred { padding: 12px 14px 13px; }
-    .mt-sign { height: 236px; }
-}
-@media (min-height: 1000px) {
-    .mt-sign { height: 300px; }
-}
-/* a low window: the fault panel and the timeline pack a little tighter */
-@media (max-height: 700px) {
-    .mt-fault { padding: 10px 13px 8px; }
-    .mt-eff { gap: 2px; line-height: 1.32; }
-    .mt-sec > p { line-height: 1.34; }
-    .mt-do { padding: 6px 9px 7px; }
-    .mt-time { flex-basis: 160px; padding: 8px 14px 7px; }
-    .mt-time-top { margin-bottom: 3px; }
-}
 @media (prefers-reduced-motion: reduce) {
-    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-stat.is-bump b, .mt-sec, .mt-fault, .mt-shade, .mt-file, .rf-live.is-on i, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
+    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-sec, .mt-fault, .mt-shade, .mt-file, .rf-live.is-on i, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }
@@ -11121,30 +11067,30 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 }
 /* the "Database not reachable" panel under the band (maintenanceLocal.js), shown only while the database does not answer.
    It takes a bounded part of the window and scrolls inside, so the map under it stays in reach */
-.mt-local { flex: 0 0 auto; max-height: min(44vh, 330px); padding: 9px 14px 10px; overflow-y: auto; overflow-wrap: anywhere; border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
+.mt-local { flex: 0 0 auto; padding: 14px 20px 16px; overflow-wrap: anywhere; border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
 .mt-local:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
-.mt-local-top p { margin: 2px 0 0; font-size: 12px; line-height: 1.38; text-wrap: pretty; }
-.mt-local-top .mt-soft { font-size: 11px; color: var(--wg-soft); }
+.mt-local-top p { margin: 2px 0 0; font-size: 13px; line-height: 1.38; text-wrap: pretty; }
+.mt-local-top .mt-soft { font-size: 13px; color: var(--wg-soft); }
 .mt-local .mt-sec { animation: none; }
-.mt-local-list, .mt-local-items { display: grid; gap: 3px; margin: 2px 0 0; padding: 0 0 0 16px; font-size: 12px; line-height: 1.38; }
+.mt-local-list, .mt-local-items { display: grid; gap: 3px; margin: 2px 0 0; padding: 0 0 0 16px; font-size: 13px; line-height: 1.38; }
 .mt-local-items { padding: 0; list-style: none; }
 .mt-local-items li { padding-top: 3px; }
 .mt-local-items strong, .mt-local-items span { display: block; }
 .mt-local-items strong { font-weight: 650; }
 /* the Reliability card (maintenanceReliability.js): a closed bar with the week's totals, opening to a table of the 7 days */
-.mt-rel { display: flex; flex-direction: column; flex: 0 0 auto; padding: 9px 14px 8px; }
-.mt-rel.is-shut { padding-top: 10px; padding-bottom: 10px; cursor: pointer; }
+.mt-rel { display: flex; flex-direction: column; flex: 0 0 auto; padding: 14px 20px 12px; }
+.mt-rel.is-shut { padding-top: 14px; padding-bottom: 14px; cursor: pointer; }
 .mt-rel .mt-time-top { margin-bottom: 0; }
 .mt-rel:not(.is-shut) .mt-time-top { margin-bottom: 6px; }
-.mt-rel-sum { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+.mt-rel-sum { flex: 0 1 auto; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-rel:not(.is-shut) .mt-time-tog svg { transform: rotate(180deg); }
 .mt-rel.is-shut .mt-time-tog svg { transform: none; }
 .mt-rel-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
-.mt-rel-days { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.mt-rel-days { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .mt-rel-days th, .mt-rel-days td { padding: 4px 8px; border-bottom: 1px solid var(--theme-border-color); text-align: right; white-space: nowrap; }
 .mt-rel-days tr:last-child th, .mt-rel-days tr:last-child td { border-bottom: 0; }
-.mt-rel-days thead th { font-size: 10.5px; font-weight: 650; color: var(--wg-soft); vertical-align: bottom; }
-.mt-rel-days thead th small { display: block; font-size: 9.5px; font-weight: 600; color: var(--wg-amber); }
+.mt-rel-days thead th { font-size: 12px; font-weight: 650; color: var(--wg-soft); vertical-align: bottom; }
+.mt-rel-days thead th small { display: block; font-size: 12px; font-weight: 600; color: var(--wg-amber); }
 .mt-rel-days thead th.is-older, .mt-rel-days td.is-older { opacity: 0.7; }
 .mt-rel-days tbody th { padding-left: 0; text-align: left; font-weight: 650; color: var(--wg-ink); }
 .mt-rel-days td { color: var(--wg-ink); }
@@ -11152,9 +11098,9 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-rel-days td[data-s="bad"] { color: var(--wg-red); font-weight: 650; }
 .mt-rel-days td[data-s="warn"] { color: var(--wg-amber); }
 .mt-rel-days td[data-s="none"] { color: var(--wg-soft); }
-.mt-rel-body > .mt-soft { margin: 6px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--wg-soft); }
-.mt-rel-days td small { display: block; font-size: 10px; font-weight: 500; color: var(--wg-soft); }
-.mt-rel-warn { margin: 0 0 6px; font-size: 11.5px; line-height: 1.4; color: var(--wg-amber); }
+.mt-rel-body > .mt-soft { margin: 6px 0 0; font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
+.mt-rel-days td small { display: block; font-size: 12px; font-weight: 500; color: var(--wg-soft); }
+.mt-rel-warn { margin: 0 0 6px; font-size: 13px; line-height: 1.4; color: var(--wg-amber); }
 @media (max-width: 520px) {
     .mt-rel.is-shut .mt-time-top { flex-wrap: nowrap; }
     .mt-rel.is-shut .mt-time-say { flex: 1 1 0; }
@@ -11171,11 +11117,11 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-walk .mt-btns, .mt-walk-note { scroll-margin: 18px 0; }
 /* while a press is out the buttons stay in the tab order and only look switched off */
 .mt-walk .mt-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
-.mt-walk-list { margin: 6px 0 0; font-size: 12px; }
+.mt-walk-list { margin: 6px 0 0; font-size: 13px; }
 .mt-walk-list li[data-v="lead"] .mt-inv-here { background: color-mix(in srgb, var(--wg-amber) 22%, transparent); }
 .mt-walk-list li[data-v="unknown"] .mt-inv-here { background: transparent; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); }
 .mt-walk-read { margin-top: 7px; padding: 6px 9px 7px; border-radius: 10px; background: var(--theme-card-bg); }
 /* what the server said to a press, under the buttons, and the results of a step that was not saved for sure */
-.mt-walk-note { margin-top: 7px; padding: 5px 9px; border-radius: 8px; background: color-mix(in srgb, var(--wg-amber) 16%, transparent); font-size: 12px; line-height: 1.38; }
+.mt-walk-note { margin-top: 7px; padding: 5px 9px; border-radius: 8px; background: color-mix(in srgb, var(--wg-amber) 16%, transparent); font-size: 13px; line-height: 1.38; }
 .mt-walk-unsaved { margin-top: 7px; padding: 6px 9px 7px; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); border-radius: 10px; }
 /* <Jun Kai end> */
