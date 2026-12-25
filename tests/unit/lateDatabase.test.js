@@ -157,6 +157,17 @@ test('a kiosk page loaded before MySQL answered is covered, and loads itself aga
     assert.equal(page.reloads, 1);
 });
 
+test('a closed kiosk keeps its closed screen while MySQL does not answer, and opens with a fresh page', async (t) => {
+    const page = kioskPage();
+    page.status = { startedAt: 'a', ready: false, open: false, opensAt: '2026-12-24T01:00:00.000Z' };
+    await pass(t, 10 * MIN);
+    assert.equal(page.cover && page.cover.dataset.kind, 'closed');
+    assert.equal(page.reloads, 0);
+    page.status = { startedAt: 'a', ready: true };
+    await pass(t, 20 * 1000);
+    assert.equal(page.reloads, 1);
+});
+
 test('a kiosk page of a server that was ready all the time is neither covered nor loaded again', async (t) => {
     const page = kioskPage();
     for (const status of [{ startedAt: 'a', ready: true }, { startedAt: 'a' }]) { // the second: an older server that does not say it

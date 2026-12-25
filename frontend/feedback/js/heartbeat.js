@@ -208,7 +208,7 @@
             if (response.ok) answer = await response.json();
         } catch { /* no answer */ }
         clearTimeout(tooLong);
-        if (answer && answer.ready === false) {
+        if (answer && answer.ready === false && answer.open !== false) { // a closed kiosk stays the closed screen
             answer = null;
             restarted = true;
         }
