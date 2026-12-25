@@ -473,6 +473,11 @@ test('page: the three switches say what happens now, when the next change comes,
     assert.equal(await asks(off(2)), null);
     assert.equal(await asks(off(1), { list: [DAY], now: night }), 'This opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.match(await asks(off(1)), /^This closes the kiosk now\. No Active policy covers this moment\. It opens again Today 8:00 pm\./);
+    // a change of one policy that opens the kiosk now asks too, also when something closes it again later
+    const NOON = policy(6, 'Noon', { action: 'stop', start_time: '09:00', end_time: '12:00' });
+    assert.equal(await asks(off(6), { list: [NOON, DAY] }), 'This opens the kiosk now. It closes again Today 6:00 pm.');
+    assert.equal(await asks((a) => a.page.deleteSchedule(1), { list: [DAY], now: night }), 'This cannot be undone.\n\nThis opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night.');
+    assert.equal(await asks((a) => a.page.deleteSchedule(2)), 'This cannot be undone.');
     // the check did not answer: the question says so
     scene(t);
     const a = pageOf('Ann');
@@ -525,6 +530,46 @@ test('page: the calendar claims nothing about past days, in the month and in the
     await settle();
     const rows = a.get('policy-preview').innerHTML.split('class="policy-day').slice(1).filter((row) => row.includes('policy-track'));
     assert.deepEqual([rows.map((row) => (row.match(/policy-seg-on/g) || []).length), a.text('policy-preview-text').endsWith(SAYS)], [[0, 0, 0, 2, 2, 2, 2], true]);
+});
+
+// ---------------------------------------------------------------- G: a weekday names a day of the next 6 days only
+test('a planned opening more than 6 days away has its date on the Dashboard, on Maintenance and in the playback', () => {
+    const NOW = moment(28, 10).getTime(), DAY_MS = 86400000;
+    const { when } = vm.runInNewContext(`${admin('js/maintenanceVerdict.js')}; maintenanceVerdict`, { maintenanceDependencies: require('../../backend/features/maintenance/dependencies') });
+    const near = moment(28, 9).getTime();
+    assert.deepEqual([when(near, NOW), when(near + 6 * DAY_MS, NOW), when(near + 7 * DAY_MS, NOW), when(near + 17 * DAY_MS, NOW), when(near - 7 * DAY_MS, NOW)],
+        ['9:00 am', 'Sun 9:00 am', 'Mon, 4 Jan 9:00 am', 'Thu, 14 Jan 9:00 am', 'Mon, 21 Dec 9:00 am']);
+    // the Dashboard card with the words of Operating Hours, both real files in one page like in the browser
+    class Then extends Date { constructor(...of) { super(...(of.length ? of : [NOW])); } static now() { return NOW; } }
+    const page = vm.createContext({ console, Date: Then, setInterval() {}, setTimeout() {}, performance, escapeHtmlSafe: String, uiIcon: () => '', matchMedia: () => ({ matches: true }), localStorage: { getItem: () => null },
+        document: { addEventListener() {}, getElementById: () => null, querySelector: () => null },
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, kiosk_running: true, kiosk: { open: false, opensAt: new Date(near + page.days * DAY_MS).toISOString() } }) }) });
+    page.window = page;
+    vm.runInContext(`${admin('js/historyLines.js')}\n${admin('js/serverControl.js')}\n${admin('js/dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, page);
+    const card = async (days) => { page.days = days; await page.widgets.load(page.widgets.needsOf({ type: 'kiosk', size: 'M' }), true, true); return /opens ([^<]*)/.exec(page.widgets.html({ type: 'kiosk', size: 'M' }, { w: 400, h: 500 }, 'Kiosk'))[1]; };
+    // the playback keeps 8 days
+    const line = /const mtPlayClock = .*/.exec(admin('js/maintenance.js'))[0];
+    const clock = vm.runInNewContext(`const mtPlayNow = () => ${NOW}; ${line}; mtPlayClock`);
+    assert.deepEqual([clock(near - DAY_MS), clock(near - 7 * DAY_MS)], ['Sun 9:00 am', 'Mon, 21 Dec, 9:00 am']);
+    return card(1).then(async (tomorrow) => assert.deepEqual([tomorrow, await card(17)], ['tomorrow 9:00 am', 'Thu, 14 Jan 9:00 am']));
+});
+
+test('a kiosk server that died is still started in automatic mode, by the approved fix and by the policies', async (t) => {
+    scene(t);
+    const starts = [];
+    t.mock.method(control, 'startKiosk', (done) => { starts.push('start'); done({ success: true, message: 'started' }); });
+    t.mock.method(control, 'resolveKioskStatus', (done) => done({ running: false, status: 'stand-in' }));
+    const fixes = require('../../backend/features/aiops/fixes');
+    let fixer = null;
+    t.mock.method(fixes, 'createFixer', (options) => { fixer = options; return {}; });
+    require('../../backend/features/aiops/engine').createRunner({ store: () => ({}), advisor: () => ({}), faultMail: () => ({}) });
+    assert.equal((await send('POST', '/server/start')).status, 409, 'the button of an older page');
+    assert.deepEqual([await fixer.stillNeeded['start-kiosk'](), (await fixer.actions['start-kiosk']()).success, starts.length], [true, true, 1]);
+    const file = require.resolve('../../backend/features/serverControl/scheduler');
+    delete require.cache[file];
+    t.mock.timers.setTime(moment(28, 11).getTime()); // longer than the gap after the last start
+    require(file).tick(new Date());
+    assert.equal(starts.length, 2, 'the minute check of the policies');
 });
 
 test('no test here started a program or asked the network', () => {
