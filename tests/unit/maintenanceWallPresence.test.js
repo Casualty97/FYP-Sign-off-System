@@ -172,6 +172,7 @@ test('after a start of the server, an outage, a sleep or a clock that jumps, the
         'the database did not answer': async (w) => { w.broken = true; await w.go(2 * MIN); assert.equal(w.state(), 'unread'); w.broken = false; await w.go(MIN); },
         'the kiosk server did not answer': async (w) => { w.kiosk = false; await w.go(2 * MIN); assert.equal(w.state(), 'waiting'); w.kiosk = true; await w.go(MIN); },
         'the check could not save': async (w) => { w.saves = false; await w.go(2 * MIN); assert.equal(w.state(), 'waiting'); w.saves = true; await w.go(MIN); },
+        'whether the kiosk is open could not be read': async (w) => { w.open = null; await w.go(2 * MIN); assert.equal(w.state(), 'unread'); w.open = true; await w.go(MIN); },
         'the hours could not be read': async (w) => { w.hours = undefined; await w.go(2 * MIN); assert.equal(w.state(), 'unread'); w.hours = { since: OPENED, opened: true }; await w.go(MIN); },
         'the PC slept with its steady clock running': async (w) => { w.pass(4 * MIN); assert.equal(w.state(), 'unread'); await w.go(MIN); },
         'the PC slept with its steady clock standing still': async (w) => { w.t += HOUR; assert.equal(w.state(), 'unread'); await w.go(MIN); },
@@ -251,6 +252,7 @@ test('a kiosk server that was away between two checks is not told as a wall that
     await w.go(12 * MIN);
     assert.deepEqual([w.state(), w.watch.state().why], ['waiting', 'kiosk']);
     checked = w.t;
+    assert.equal(w.state(), 'waiting', 'the check passed just now, and no look knows of it yet');
     await w.go(4 * MIN);
     assert.equal(w.state(), 'waiting', 'the first look that knew of the check was three minutes ago');
     await w.go(MIN);
