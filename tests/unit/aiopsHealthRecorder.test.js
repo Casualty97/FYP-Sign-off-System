@@ -149,6 +149,12 @@ test('the newest rounds from before the start are read once, with their database
         [[0, false, [['database', 12]]], [5, false, [['database', 12]]], [10, false, [['database', 12]]]]);
     for (let i = 0; i < 300; i++) { advance(25 * 3600 * 1000); await quietly(async () => { await recorder.runNow(); }); }
     assert.equal(recorder.before().length, 288, 'the newest 288 rounds, so the list cannot grow');
+    // the clock of the PC is set right while a round runs: its round looks old by the new time, but it is the newest one
+    let late = 0;
+    const jump = fakes({ latency: () => { const by = late; late = 0; jump.advance(by); return 12.4; } });
+    late = 25 * 3600 * 1000;
+    await quietly(async () => { await jump.recorder.runNow(); });
+    assert.deepEqual([jump.recorder.runs().length, jump.recorder.before().length], [1, 0]);
     // a database that did not take the round is not asked for the older ones in the same round
     const lost = fakes({ dbError: 'ECONNREFUSED' });
     await quietly(async () => { await lost.recorder.runNow(); });

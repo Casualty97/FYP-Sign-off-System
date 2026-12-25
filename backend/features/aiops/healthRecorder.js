@@ -35,7 +35,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     const state = {
         started: false, timer: null, every: 0, getSettings, runs: [], inFlight: null, emailDueAt: 0,
         emailRetries: 0, emailFresh: false, nextRunAt: 0, followUps: 0,
-        lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set(), firstAt: null, stored: null, dropped: []
+        lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set(), firstAt: null, older: [], olderRead: false
     };
     const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
     const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
@@ -73,6 +73,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         };
     }
 
+    const keepOlder = (rounds) => { state.older = rounds.slice(-BEFORE_ROUNDS); };
+
     // After each new entry, which stays. Older entries that are dated later than now are from before the PC clock was set
     // back. They go, because the detector reads the runs by their time: they would stand as the newest ones and hide a
     // service that is down until the clock has reached their time again.
@@ -80,7 +82,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         const nowMs = now();
         const added = state.runs[state.runs.length - 1];
         const old = state.runs.filter((entry) => entry !== added && Date.parse(entry.at) < nowMs - KEEP_RUNS_MS);
-        if (old.length) state.dropped = [...state.dropped, ...require('../maintenance/guideRecords').roundsInMemory(old)].slice(-BEFORE_ROUNDS);
+        if (old.length) keepOlder([...state.older, ...require('../maintenance/guideRecords').roundsInMemory(old)]);
         state.runs = state.runs.filter((entry) => entry === added || (Date.parse(entry.at) >= nowMs - KEEP_RUNS_MS && Date.parse(entry.at) <= nowMs));
     }
 
@@ -112,10 +114,11 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     // usual answer time from them, so neither a restart nor a weekend with the PC off makes it forget what is usual. Read
     // once. A read that failed is tried again with the next round, because right after a start the database may not answer yet
     async function readBefore() {
-        if (state.stored) return;
+        if (state.olderRead) return;
         try {
             const rows = await all(BEFORE_SQL, [new Date(state.firstAt - BEFORE_MS), new Date(state.firstAt - 1000), 3 * BEFORE_ROUNDS]);
-            state.stored = require('../maintenance/guideRecords').roundsInTable(rows);
+            keepOlder([...require('../maintenance/guideRecords').roundsInTable(rows), ...state.older]);
+            state.olderRead = true;
         } catch (error) {
             report(error, 'read');
         }
@@ -259,7 +262,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
 
     const runs = () => state.runs.slice();
     // the rounds before those of runs(): the stored ones and the ones that runs() no longer keeps, oldest first
-    const before = () => [...(state.stored || []), ...state.dropped].slice(-BEFORE_ROUNDS);
+    const before = () => state.older.slice();
 
     // the newest result of one check, looking back past runs that do not hold it (email is only checked every 30 min),
     // with at: the time of the round that holds it

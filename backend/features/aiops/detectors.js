@@ -628,7 +628,7 @@ function detectServices({ runs, before, now, sensitivity, quiet, everySeconds })
             const since = slow.all[n - 1].t;
             out.push(anomaly('services', 'slow', 'database', 'warn',
                 `Database slow: ${Math.round(latest.v)} ms, usually ${Math.round(stats.median)} ms`,
-                `The last ${n} database checks in a row were slow, since ${sgtStamp(since, nowMs)} Singapore time: the latest took ${Math.round(latest.v)} ms and the one before it ${Math.round(before.v)} ms. Over the last 24 hours the checks usually took ${Math.round(stats.median)} ms ${spreadText(stats, 'ms')}.`,
+                `The last ${n} database checks in a row were slow, since ${sgtStamp(since, nowMs)} Singapore time: the latest took ${Math.round(latest.v)} ms and the one before it ${Math.round(before.v)} ms. Before that the checks usually took ${Math.round(stats.median)} ms ${spreadText(stats, 'ms')}.`,
                 {
                     metric: 'database_latency', value: round1(latest.v), baseline: round1(stats.median), spread: round1(stats.mad),
                     z: round1(stats.z), unit: 'ms', runs: n, since: new Date(since).toISOString(), points: thin(latency.filter((p) => p.t >= nowMs - DAY)),

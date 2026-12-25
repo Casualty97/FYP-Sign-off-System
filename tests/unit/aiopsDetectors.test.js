@@ -382,7 +382,7 @@ test('services flags a slow database only after two slow answers in a row', () =
     assert.equal(found[0].fingerprint, 'services:slow:database');
     assert.equal(found[0].severity, 'warn');
     assert.match(found[0].title, /^Database slow: 820 ms, usually 1\d ms$/);
-    assert.match(found[0].explanation, /^The last 2 database checks in a row were slow, since 14:35 Singapore time: the latest took 820 ms and the one before it 790 ms\. Over the last 24 hours the checks usually took 1\d ms /);
+    assert.match(found[0].explanation, /^The last 2 database checks in a row were slow, since 14:35 Singapore time: the latest took 820 ms and the one before it 790 ms\. Before that the checks usually took 1\d ms /);
     assert.equal(found[0].evidence.unit, 'ms');
     assert.equal(found[0].evidence.rule, 2);
     assert.equal(found[0].evidence.value, 820);
@@ -426,6 +426,10 @@ test('services: what is usual comes from the rounds before the start as well, bu
     // a weekend with the PC off does not make it forget, but slow answers of last week are no alarm of today
     assert.match(find(slow, dbRounds(quietDb(20), 62 * 60))[0].title, /usually 1\d ms$/);
     assert.deepEqual(find([run(25 * 60 + 10, [ok('database', 700)]), run(25 * 60 + 5, [ok('database', 760)]), run(25 * 60, [ok('database', 770)])], dbRounds(quietDb(20), 26 * 60)), []);
+    // slow since yesterday: the text names the day, and the chart shows the last 24 hours
+    const [long] = find([26 * 60, 60, 30, 5, 0].flatMap((ago) => [run(ago + 5, [ok('database', 760)]), run(ago, [ok('database', 760)])]), dbRounds(quietDb(20), 27 * 60));
+    assert.match(long.explanation, /were slow, since \d\d:\d\d on \d+ [A-Z][a-z]+ Singapore time/);
+    assert.ok(long.evidence.points.every((p) => p.t >= NOW - 24 * HOUR) && long.evidence.points.length > 1);
     // only the newest 288 regular rounds count, so what was usual before a change is forgotten in time
     assert.match(find(slow, [...dbRounds(Array(400).fill(900), 289 * 5 + 15), ...dbRounds(Array.from({ length: 288 }, (_, i) => 11 + (i % 3)), 15)])[0].title, /usually 12 ms$/);
     assert.deepEqual(find([run(0, [ok('database'), down('kiosk')])], [run(6, [ok('database'), down('kiosk')])]), [], 'a kiosk server that was down before the start is not the first of two');
