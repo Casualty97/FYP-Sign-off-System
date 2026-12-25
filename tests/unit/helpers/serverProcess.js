@@ -2,7 +2,7 @@
 // <Jun Kai start>
 // Starts the real backend/server.js or backend/kioskServer.js in a process of its own, up to the moment it would open its
 // port, and says what it did: which ports it asked for and which parts of the start it reached. Nothing real is touched:
-// MySQL is a stand in, no port is opened, no program is started, nothing is connected and no file is written. The process
+// MySQL is a stand in, no port is opened, no program is started, nothing is connected and what the start writes goes nowhere. The process
 // ends by itself once the start is over.
 //   const { ports, started, text } = startServer('kioskServer.js', { env: { KIOSK_PORT: '3193' }, watch: ['./core/auditSince'] });
 // watch: modules whose start() is only counted. started: { './core/auditSince': 1 }
@@ -14,8 +14,8 @@ const BACKEND = path.join(__dirname, '..', '..', '..', 'backend');
 function inside(file, watch) {
     const Module = require('module'), fs = require('fs'), os = require('os'), http = require('http'), https = require('https'), net = require('net'), child = require('child_process');
     const ports = [], started = {};
-    let told = false;
-    const tell = () => { if (!told) { told = true; fs.writeSync(1, `\nSTART ${JSON.stringify({ ports, started })}\n`); } process.exit(0); };
+    let told = false, broke = '';
+    const tell = () => { if (!told) { told = true; fs.writeSync(1, `\nSTART ${JSON.stringify({ ports, started, broke })}\n`); } process.exit(0); };
     const connection = { query: (...a) => a.pop()(null, []), release() {} };
     const pool = { on() {}, getConnection: (done) => setImmediate(done, null, connection), query: (...a) => setImmediate(a.pop(), null, []), execute: (...a) => setImmediate(a.pop(), null, []), promise: () => ({ query: async () => [[]], execute: async () => [[]] }) };
     const load = Module._load;
@@ -37,7 +37,7 @@ function inside(file, watch) {
     const listen = function (port, host, done) { ports.push({ port, host }); setImmediate(done); return this; };
     http.Server.prototype.listen = listen;
     https.Server.prototype.listen = listen;
-    process.on('uncaughtException', (e) => { console.error(`the start broke: ${e.stack}`); tell(); });
+    process.on('uncaughtException', (e) => { broke = String((e && e.stack) || e).slice(0, 600); tell(); });
     require(file);
     setTimeout(tell, 100);
 }
@@ -48,9 +48,9 @@ function startServer(name, { env = {}, watch = [] } = {}) {
     delete own.NODE_TEST_CONTEXT;
     const run = spawnSync(process.execPath, ['-e', `(${inside})(${JSON.stringify(path.resolve(BACKEND, name))}, ${JSON.stringify(watch)})`], { encoding: 'utf8', timeout: 60000, env: own, cwd: BACKEND });
     const text = `${run.stdout}${run.stderr}`, found = /^START (.*)$/m.exec(run.stdout || '');
-    const broke = (run.stderr || '').indexOf('the start broke: ');
-    if (!found || broke >= 0) throw new Error(`${name} did not get through its start: ${broke >= 0 ? run.stderr.slice(broke, broke + 600) : text.slice(-600)}`);
-    return { ...JSON.parse(found[1]), text };
+    const { broke, ...rest } = found ? JSON.parse(found[1]) : { broke: text.slice(-600) || 'it said nothing' };
+    if (broke) throw new Error(`${name} did not get through its start: ${broke}`);
+    return { ...rest, text };
 }
 module.exports = { startServer };
 // <Jun Kai end>

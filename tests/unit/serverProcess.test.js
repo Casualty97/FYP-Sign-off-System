@@ -16,7 +16,7 @@ test('a server that breaks after it asked for its port did not get through its s
         const start = (end) => { fs.writeFileSync(file, `require('http').createServer().listen(3193, '127.0.0.1', () => {}); require('fs').closeSync(require('fs').openSync(${JSON.stringify(log)}, 'a')); ${end}`); return startServer(file); };
         assert.deepEqual(start('').ports, [{ port: 3193, host: '127.0.0.1' }]);
         assert.equal(fs.existsSync(log), false, 'a file that is opened for writing is not made');
-        assert.throws(() => start("throw new Error('too late');"), /did not get through its start: [\s\S]*too late/);
+        assert.throws(() => start("console.error = () => {}; throw new Error('too late');"), /did not get through its start: [\s\S]*too late/);
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 // <Jun Kai end>
