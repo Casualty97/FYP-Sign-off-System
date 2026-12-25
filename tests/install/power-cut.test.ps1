@@ -247,6 +247,7 @@ function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
     $fault = Get-StartFault $boot
     if (-not $fault -and @(Get-ChildItem -Path (Join-Path $root 'data\backups\*-build*\database.sql')).Count -eq 0) { $fault = 'there is no whole backup' }
     if ($fault) { Add-Bad "$Where | $fault" }
+    if ($boot -eq 'blocked' -and $migration -eq 'none' -and -not $TestFail -and (Test-Path "$root\mysql\bin\mysqld.exe")) { Add-Bad "$Where | an update without database changes keeps the kiosk closed" }
     if ($boot -like 'started*') { $script:started++; $People += "Visitor$(Get-Highest (Read-Db))" }
     $print = (Get-Print) + ($People -join ',')
     if ($seen[$print] -and $seen[$print] -le $Level) { return }
