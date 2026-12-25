@@ -176,7 +176,7 @@ function filterFeedbackData() {
 
 // <Jun Kai start>
 // The Feedback page since the admin redesign (Feedback A). The rows, the pager and the side panel are drawn by
-// submissionList.js, which the Archived Feedback page uses too; this file keeps loading, filtering and sorting.
+// submissionList.js, which the Archived Feedback page uses too; this file keeps filtering and sorting.
 const feedbackView = makeSubmissionList({
     key: 'feedback', url: '/api/admin/feedback', name: 'feedbackView', pageId: 'feedback-data-page', columns: 8, perPage: feedbackItemsPerPage,
     all: () => allFeedbackData, setAll: (rows) => { allFeedbackData = rows; },

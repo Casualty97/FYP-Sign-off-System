@@ -112,7 +112,7 @@ function filterArchiveData() {
 
 // <Jun Kai start>
 // Archived Feedback since the admin redesign (list style A, like Feedback). The rows, the pager and the side panel come
-// from submissionList.js; this file keeps loading, filtering and the Delete by date panel.
+// from submissionList.js; this file keeps filtering and the Delete by date panel.
 const archiveView = makeSubmissionList({
     key: 'archive', url: '/api/admin/archive', name: 'archiveView', pageId: 'archive-page', columns: 9, perPage: archiveItemsPerPage,
     all: () => allArchiveData, setAll: (rows) => { allArchiveData = rows; },

@@ -19,6 +19,7 @@ Module._load = function (request, ...rest) { return request === 'mysql2' ? { cre
 const { list } = require('../../backend/features/admin/feedbackList');
 Module._load = load;
 
+const plain = (sql) => sql.replace(/\s+/g, ' ').trim();
 const isList = (sql) => /JOIN users u/.test(sql);
 const reply = (id, text) => ({ feedback_id: id, question_id: text === null ? null : 2, question_text: 'What did you learn?', question_type: 'text', answer_value: text, option_label: null });
 async function ask(archived) {
@@ -59,6 +60,15 @@ test('a submission that is deleted between the two questions is left out, and no
     assert.deepEqual([(await ask(true)).body.feedback, asked.length], [[], 1]);
 });
 
+test('the lists hold what is not deleted, the newest first, and the answers in the order of the questions', async () => {
+    answer = (sql) => (isList(sql) ? [{ id: 1 }] : [reply(1, 'typed')]);
+    await ask(false);
+    const [list, answers] = asked.map(({ sql }) => plain(sql));
+    assert.match(list, /CONVERT_TZ\(f\.created_at, '\+00:00', '\+08:00'\)/);
+    assert.match(list, /WHERE f\.is_active = 1 AND f\.archive_status = \? ORDER BY f\.created_at DESC, f\.id$/);
+    assert.match(answers, /LEFT JOIN question_options qo ON \(q\.question_type = 'choice' AND fa\.answer_value = qo\.id\) WHERE f\.id IN \(\?\) ORDER BY f\.id, q\.display_order, fa\.id$/);
+});
+
 test('only the Feedback page gets the notes of the admins, and each page only its own submissions', async () => {
     answer = () => [];
     for (const [archived, notes, kind] of [[false, true, 'not_archived'], [true, false, 'archived']]) {
@@ -72,7 +82,7 @@ test('only the Feedback page gets the notes of the admins, and each page only it
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
 function openPage(key) {
     const elements = {};
-    const el = (id) => (elements[id] ||= { id, value: '', textContent: '', innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} }, querySelector: () => null });
+    const el = (id) => (elements[id] ||= { id, value: '', textContent: '', innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} }, querySelector: () => null, focus() {} });
     const calls = [];
     const context = vm.createContext({
         console: { log() {}, error() {}, debug() {} }, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' },
@@ -87,7 +97,7 @@ function openPage(key) {
     const table = () => el(`${key}-table-body`).innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     const run = key === 'feedback' ? 'loadFeedbackData()' : 'loadArchiveData()', filter = key === 'feedback' ? 'filterFeedbackData()' : 'filterArchiveData()';
     return {
-        calls, table, el, load: () => vm.runInContext(run, context), info: () => el(`${key}-page-info`).textContent, note: () => el(`${key}-status`).textContent,
+        calls, table, el, load: () => vm.runInContext(run, context), info: () => el(`${key}-page-info`).textContent, note: () => el(`${key}-loading`).textContent, said: () => el(`${key}-status`).textContent, run: (code) => vm.runInContext(code, context),
         type: (word) => { el(`${key}-search-input`).value = word; vm.runInContext(filter, context); }
     };
 }
@@ -136,6 +146,26 @@ for (const key of ['feedback', 'archive']) {
         assert.equal(page.note(), '');
         page.calls[1].answer({ success: false, error: 'late' }, 500); await slow;
         assert.match(page.table(), /Grace/);
+    });
+
+    test(`${key} page: what a delete said stays while the list loads again, and the deleted submission does not come back`, async () => {
+        const page = openPage(key), two = [...some, { ...some[0], id: 2, name: 'Grace' }], photo = '1 photo could not be deleted: photos/raw/visitor_2.png';
+        let done = page.load(); page.calls[0].answer({ success: true, feedback: two }); await done;
+        done = page.load();
+        page.run(`${key}View.deleted(2, '${photo}')`);
+        const result = `Deleted the submission of Grace. ${photo}`;
+        assert.deepEqual([page.said(), page.note() !== ''], [result, true]);
+        page.calls[1].answer({ success: true, feedback: two }); await done; // read before the delete
+        assert.deepEqual([page.said(), page.note(), /Grace/.test(page.table()), page.info()], [result, '', false, 'Showing 1 to 1 of 1']);
+        done = page.load(); page.calls[2].answer({ success: false }, 500); await done;
+        assert.equal(page.said(), result, 'the name of the photo stands nowhere else');
+    });
+
+    test(`${key} page: opened emails are closed by a new load`, async () => {
+        const page = openPage(key), map = key === 'feedback' ? 'decryptedEmailMap' : 'decryptedArchiveEmailMap';
+        page.run(`${map} = { 1: 'ada@example.com' }`);
+        const done = page.load(); page.calls[0].answer({ success: true, feedback: some }); await done;
+        assert.equal(page.run(`Object.keys(${map}).length`), 0);
     });
 }
 // <Jun Kai end>

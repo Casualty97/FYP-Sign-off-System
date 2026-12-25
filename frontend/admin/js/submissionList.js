@@ -101,11 +101,15 @@ function makeSubmissionList(cfg) {
     let loads = 0; // only the newest load counts: an older answer that comes late changes nothing
     let waiting = true; // no answer yet: a search that finds nothing in the rows of the last load says Loading too
     let unread = ''; // why the last load failed
+    const gone = new Set(); // deleted while the list loads: the answer on its way can still hold them
+    // a line of its own beside the status, which may still say that a visitor's photo could not be deleted
+    const sayLoading = (text) => { const line = el(`${cfg.key}-loading`); if (line) line.textContent = text; };
     view.load = async () => {
         const mine = ++loads;
         const again = cfg.all().length > 0;
         waiting = true;
-        if (again) view.say('Loading the list again. The rows shown are from the last load.', true);
+        gone.clear();
+        if (again) sayLoading('Loading the list again. The rows shown are from the last load.');
         else view.render();
         let rows = [], why = '';
         try {
@@ -119,8 +123,8 @@ function makeSubmissionList(cfg) {
         if (mine !== loads) return;
         waiting = false;
         unread = why;
-        if (again) view.say('');
-        cfg.setAll(rows);
+        sayLoading('');
+        cfg.setAll(rows.filter((item) => !gone.has(Number(item.id))));
         cfg.resetDecrypted();
         cfg.refilter(); // draws page 1
     };
@@ -382,8 +386,9 @@ function makeSubmissionList(cfg) {
         const id = Number(feedbackId);
         const list = cfg.list();
         const index = list.findIndex((item) => Number(item.id) === id);
-        const gone = cfg.all().find((item) => Number(item.id) === id);
+        const deleted = cfg.all().find((item) => Number(item.id) === id);
         const neighbour = index >= 0 ? (list[index + 1] || list[index - 1] || null) : null;
+        gone.add(id);
         cfg.setAll(cfg.all().filter((item) => Number(item.id) !== id));
         cfg.setList(list.filter((item) => Number(item.id) !== id));
         const pages = Math.max(1, Math.ceil(cfg.list().length / cfg.perPage));
@@ -392,7 +397,7 @@ function makeSubmissionList(cfg) {
         if (panelWasOnIt && !neighbour) view.close(false);
         if (panelWasOnIt && neighbour) view.openId = Number(neighbour.id);
         view.render();
-        view.say(`Deleted the submission of ${gone && gone.name ? gone.name : 'the visitor'}.${photoNote ? ` ${photoNote}` : ''}`, Boolean(photoNote));
+        view.say(`Deleted the submission of ${deleted && deleted.name ? deleted.name : 'the visitor'}.${photoNote ? ` ${photoNote}` : ''}`, Boolean(photoNote));
         // the keyboard lands on the panel that moved on, or on the row that took the deleted row's place
         if (view.openId !== null) return el(`${cfg.key}-panel-title`)?.focus({ preventScroll: true });
         const rows = document.querySelectorAll(`#${cfg.key}-table-body tr[data-feedback-id]`);
