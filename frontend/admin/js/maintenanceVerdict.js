@@ -268,7 +268,7 @@ const maintenanceVerdict = (() => {
             }
             const needs = maintenanceDependencies.providers(id);
             const allOk = needs.length && needs.every((p) => seen[p] === 'ok');
-            out[id] = { s: 'idle', k: 'unknown', line: 'Not watched', title: WORDS[id][1] + ' No check watches it. ' + (allOk ? 'What it needs, ' + list(needs.map((p) => 'the ' + name(p))) + (needs.length > 1 ? ', are' : ', is') + ' working, but that does not show the ' + name(id) + ' works.' : 'Nothing it needs was seen down, but that does not show it works.') };
+            out[id] = { s: 'idle', k: 'unknown', line: 'Not monitored', title: WORDS[id][1] + ' No check watches it. ' + (allOk ? 'What it needs, ' + list(needs.map((p) => 'the ' + name(p))) + (needs.length > 1 ? ', are' : ', is') + ' working, but that does not show the ' + name(id) + ' works.' : 'Nothing it needs was seen down, but that does not show it works.') };
         });
         return out;
     }

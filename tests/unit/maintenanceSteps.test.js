@@ -1,0 +1,141 @@
+// Owner: Role 3, Jun Kai. <Jun Kai start>
+// The five steps of a sign off at the top of the Maintenance page: what an open incident and a database that does not work
+// say about them, the panel a click opens, the line about the past week, and the short list of what happened. It runs the
+// page's own scripts with stand-ins for the parts of the page they write to.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { incidentPage } = require('./helpers/incidentPage');
+
+const NOW = Date.parse('2026-12-22T02:00:00Z'), MIN = 60000, DAY = 24 * 60 * MIN;
+const iso = (ms) => new Date(ms).toISOString();
+const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').replace(/ ([.,])/g, '$1').trim();
+const PAGE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenance.js'), 'utf8');
+const cards = ['mtStepCards', 'mtVerdict'].map((name) => new RegExp('function ' + name + '\\(\\) \\{[\\s\\S]*?\\n\\}').exec(PAGE)[0]).join('\n');
+
+const passed = [['start', 'The start screen loads'], ['db', 'The database saves and reads'], ['questions', '3 questions load'], ['save', 'A test sign off was saved and undone'], ['mail', 'Ready to send']];
+const overview = (more = {}, change = {}) => ({ state: 'ok', alarms: 'on', faults: [], week: null, lastRun: { at: iso(NOW - 2 * MIN), state: 'ok',
+    steps: passed.map(([key, summary]) => ({ key, state: 'ok', ms: 12, summary, detail: key === 'questions' ? { count: 3 } : null, ...change[key] })) }, ...more });
+let nextId = 0;
+const incident = (more) => ({ id: ++nextId, detector: 'path', kind: 'down', subject: 'questions', severity: 'critical', status: 'open', title: 'Feedback questions not loading (2 checks in a row)', occurrences: 2,
+    opened_at: iso(NOW - 10 * MIN), last_seen_at: iso(NOW - MIN), resolved_at: null, resolved_by: null, verdict: null, evidence: {}, ...more });
+const slowDatabase = (more) => incident({ detector: 'services', kind: 'slow', subject: 'database', severity: 'warning', title: 'Database slow: 1,240 ms, usually 12 ms', ...more });
+const closed = (ago, more) => incident({ status: 'resolved', resolved_by: 'auto', opened_at: iso(NOW - ago - 13 * MIN), last_seen_at: iso(NOW - ago - 5 * MIN), resolved_at: iso(NOW - ago), ...more });
+
+// the page of a System Admin with this overview, these incidents and these health checks
+function pageOf({ o = overview(), incidents = [], health = [] } = {}) {
+    const page = incidentPage(NOW);
+    page.run(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceLocal.js'), 'utf8') + '\n' + cards);
+    page.set({ o, incidents, health });
+    page.run('mt.overview = o; mt.health = health; mt.localMode = null; incidentsList = incidents; incidentsLoadedAt = Date.now(); mi.html = new WeakMap(); mtIncidentsRepaint = () => {}; incidentsDetail.clear(); loadIncidentDetail = () => {};');
+    return page;
+}
+const step = (page, key) => page.run('mtStepCards()').find((c) => c.key === key);
+
+test('an open incident colours its step, and a test incident colours none', () => {
+    const page = pageOf({ incidents: [incident()] });
+    assert.deepEqual([step(page, 'questions').s, step(page, 'questions').text, step(page, 'save').s], ['fail', 'Fault open', 'ok']);
+    assert.equal(step(pageOf({ incidents: [incident({ test: true })] }), 'questions').s, 'ok');
+    assert.equal(step(pageOf({ incidents: [closed(5 * MIN)] }), 'questions').s, 'ok', 'a closed one says nothing about now');
+    // the check itself failed: its own words stay
+    const failed = overview({ state: 'down' }, { questions: { state: 'down', ms: null, summary: 'The questions route answered 500' } });
+    assert.equal(step(pageOf({ o: failed, incidents: [incident()] }), 'questions').text, 'Not loading');
+    // two incidents of one step: the worse one counts, in any order
+    const both = [slowDatabase(), incident({ subject: 'db', title: 'Sign offs cannot be saved' })];
+    for (const list of [both, [...both].reverse()]) assert.equal(step(pageOf({ incidents: list }), 'db').s, 'fail');
+});
+
+test('a slow database shows the time of its last health check, and no old time as if it were now', () => {
+    const slow = (health) => { const c = step(pageOf({ incidents: [slowDatabase()], health }), 'db'); return [c.s, c.text]; };
+    assert.deepEqual(slow([{ key: 'database', status: 'warn', latencyMs: 1240 }]), ['warn', 'Slow: 1.24 s']);
+    // the newest check was quick again, had no time, or there is none
+    for (const health of [[{ key: 'database', status: 'ok', latencyMs: 11 }], [{ key: 'database', status: 'warn' }], [{ key: 'server', status: 'warn', latencyMs: 900 }], [], null]) {
+        assert.deepEqual(slow(health), ['warn', 'Fault open'], JSON.stringify(health));
+    }
+});
+
+test('while the database does not work, Saving says so and the steps that need it claim nothing', () => {
+    // an answer of the outage panel, and the overview from the last check before the database stopped
+    const answer = (more) => ({ at: iso(NOW), live: { everyMs: 30000, windowMs: 30 * MIN, servers: [], path: null, kiosk: null }, unavailable: [], preserved: null,
+        database: { answers: false, reason: 'ECONNREFUSED', ms: 4, checkedAt: iso(NOW - 1000), waitMs: 1500, lastAnsweredAt: iso(NOW - 5 * MIN), lastAnsweredFrom: 'path', ...more } });
+    const steps = (local, o) => { const page = pageOf({ o }); page.set({ local }); page.run('mt.local = local; mt.localMode = maintenanceLocal.shows(local) ? "down" : null'); return Array.from(page.run('mtStepCards()'), (c) => [c.key, c.s, c.text]); };
+    const down = steps(answer());
+    const box = (() => { const page = pageOf(); page.set({ local: answer() }); return page.run("(() => { const nodes = { database: { s: 'ok', line: 'Running', title: '' } }; maintenanceLocal.tone(nodes, local, 'down'); return nodes.database; })()"); })();
+    assert.equal(box.s, 'warn', 'the Database box of the map');
+    assert.deepEqual(down, [['start', 'ok', 'Opens'], ['questions', 'idle', 'Not known now'], ['save', 'idle', 'Not known now'], ['db', 'warn', box.line], ['mail', 'ok', 'Ready to send']]);
+    // a step whose own check failed stays red
+    const failed = steps(answer(), overview({ state: 'down' }, { questions: { state: 'down', ms: null, summary: 'No answer in 5 s' } }));
+    assert.deepEqual(failed[1], ['questions', 'fail', 'Not loading']);
+    // the database answers, or nobody asked it: the last check counts
+    for (const local of [answer({ answers: true, reason: null }), null]) assert.deepEqual(steps(local).map((c) => c[1]), ['ok', 'ok', 'ok', 'ok', 'ok']);
+});
+
+test('a click on a step opens its incident, the policy that closed the kiosk, or what its check saw', () => {
+    const page = pageOf({ incidents: [slowDatabase()] }), open = () => page.run('[mi.faultId, mi.part, mi.step, mi.policyOn, miPanelStep()]');
+    const id = String(page.run('incidents[0].id'));
+    page.run("mi.part = 'kiosk'; miShowStep('mail')");
+    assert.deepEqual([...open()], [null, null, 'mail', false, 'mail']);
+    page.run("miShowStep('db')");
+    assert.deepEqual([...open()], [id, null, null, false, 'db'], 'its open incident');
+    page.run("miShowStep('db')");
+    assert.deepEqual([...open()], [null, null, null, false, null], 'a second click closes it');
+    // a change of the hours that closed the kiosk. Once an admin kept it, the step shows its check again
+    page.run("mi.policy.change = { id: 4, kept: false }; miShowStep('start')");
+    assert.deepEqual([...open()], [null, null, null, true, 'start']);
+    page.run("miShowStep('start'); mi.policy.change.kept = true; miShowStep('start')");
+    assert.deepEqual([...open()], [null, null, 'start', false, 'start']);
+    // a test incident does not stand in the way, and a step nobody knows opens nothing
+    const other = pageOf({ incidents: [slowDatabase({ test: true })] });
+    other.run("miShowStep('db')");
+    assert.equal(other.run('mi.step'), 'db');
+    other.run("miShowStep('constructor'); miShowStep('nothing')");
+    assert.equal(other.run('mi.step'), 'db');
+});
+
+test('the panel of a step says what it checks, what the check saw and the last fault of that step only', () => {
+    const say = (page, key) => { page.run(`mi.step = '${key}'; miStepView(document.getElementById('mt-fault'))`); return { tag: words(page.parts['mt-f-tag'].innerHTML), title: page.parts['mt-f-title'].textContent, sub: page.parts['mt-f-sub'].textContent, body: words(page.parts['mt-f-body'].innerHTML), foot: words(page.parts['mt-f-foot'].innerHTML), tone: page.parts['mt-fault'].dataset.tone }; };
+    const fine = say(pageOf({ incidents: [closed(DAY), closed(2 * DAY, { subject: 'save', title: 'Feedback cannot be saved' })] }), 'questions');
+    assert.deepEqual([fine.tone, fine.tag, fine.title, fine.sub, fine.foot], ['green', 'Check passed', 'Questions', 'Last checked at 9:58 am.', '']);
+    assert.match(fine.body, /^What this step checks The kiosk loads the questions of the feedback form, .* They come from the database\. 3 questions load, 12 ms\. Check again Last fault: Feedback questions not loading \(2 checks in a row\), Mon 10:00 am, the incident closed\.$/);
+    assert.doesNotMatch(fine.body, /cannot be saved/);
+    // a failed check, a step that was not tried, and an answer that did not come
+    const failed = pageOf({ o: overview({ state: 'down' }, { questions: { state: 'down', ms: null, summary: 'No answer in 5 s' }, save: { state: 'skipped', ms: null, summary: 'Not checked: needs questions' } }) });
+    assert.deepEqual([say(failed, 'questions').tone, say(failed, 'questions').tag, say(failed, 'save').tag], ['red', 'Check failed', 'Not checked']);
+    assert.match(say(failed, 'questions').body, /Not loading\. No answer in 5 s\. Check again/);
+    assert.match(say(failed, 'save').body, /Not tried\. Not checked: needs questions\. Check again/);
+    failed.run('mt.failed = true');
+    const lost = say(failed, 'questions');
+    assert.deepEqual([lost.tone, lost.tag, lost.sub], ['grey', 'Not checked', '']);
+    assert.match(lost.body, /Not known\. The page has no new answer from the server\./);
+    // closed by the Operating Hours: the way to that page
+    const shut = pageOf({ o: overview({ readiness: { open: false, byAdmin: false } }) });
+    assert.deepEqual([say(shut, 'start').tag, say(shut, 'start').foot, say(shut, 'mail').foot], ['Closed', 'Open Operating Hours', '']);
+});
+
+test('the line about the past 7 days counts what the server counted, and nothing it did not say', () => {
+    const line = (week, incidents = []) => { const page = pageOf({ o: overview({ week }), incidents }); page.run('mtPaintWeek()'); const part = page.parts['mt-week']; assert.equal(part.hidden, !part.textContent); return part.textContent; };
+    const from = iso(NOW - 7 * DAY);
+    assert.equal(line({ from, passed: 740, checks: 748 }), '740 of 748 sign off checks passed in the past 7 days.');
+    assert.equal(line({ from, passed: 2016, checks: 2016 }), 'All 2,016 sign off checks passed in the past 7 days.');
+    assert.equal(line({ from, passed: 0, checks: 3 }), '0 of 3 sign off checks passed in the past 7 days.');
+    // no check yet, no numbers, and numbers that cannot be right
+    for (const week of [null, { from }, { from, passed: 0, checks: 0 }, { from, passed: 5 }, { from, passed: 9, checks: 8 }, { from, passed: 'x', checks: 'y' }]) assert.equal(line(week), '', JSON.stringify(week));
+    // the closed incidents of a person, of a false alarm and of a test are not told as ended by the kiosk itself
+    assert.equal(line({ from, passed: 8, checks: 8 }, [closed(DAY, { resolved_by: 'jane' }), closed(DAY, { verdict: 'false-alarm' }), closed(DAY)]), 'All 8 sign off checks passed in the past 7 days.');
+});
+
+test('Recent activity shows the three newest rows, and See all the rest', () => {
+    const page = pageOf({ incidents: [1, 2, 3, 4, 5].map((n) => closed(n * DAY)) }), list = page.parts['mt-feed-list'], all = page.parts['mt-feed-all'];
+    const rows = () => list.innerHTML.split('class="mt-row').length - 1;
+    page.run('mtPaintFeed()');
+    assert.deepEqual([rows(), all.hidden], [3, false]);
+    page.run('miFeedAll()');
+    assert.deepEqual([rows() > 3, all.hidden, list.tabIndex], [true, true, -1]);
+    page.run('mtPaintFeed()');
+    assert.equal(rows() > 3, true, 'and it stays that way when the page paints again');
+    const few = pageOf({ incidents: [closed(DAY)] });
+    few.run('mtPaintFeed()');
+    assert.equal(few.parts['mt-feed-all'].hidden, true, 'nothing more to show');
+});
+// <Jun Kai end>

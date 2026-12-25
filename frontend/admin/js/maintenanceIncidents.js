@@ -679,11 +679,14 @@ function miCalmView(fault, w) {
 const MI_STEP_TAG = { ok: ['green', 'Check passed'], warn: ['amber', 'Needs a look'], fail: ['red', 'Check failed'], closed: ['grey', 'Closed'], idle: ['grey', 'Not checked'] };
 function miStepView(fault) {
     const key = mi.step, card = mtStepCards().find((c) => c.key === key), run = !mt.failed && mt.overview && mt.overview.lastRun;
+    // the check's own sentence can begin with the short words of the step: "3 questions load, 12 ms"
+    const same = card.title.toLowerCase().startsWith(card.text.toLowerCase());
+    const more = same ? card.title.slice(card.text.length) : card.title ? '. ' + card.title : '';
     miCalmView(fault, {
         tone: MI_STEP_TAG[card.s][0], tag: MI_STEP_TAG[card.s][1], title: card.name,
         sub: run && miMs(run.at) !== null ? 'Last checked ' + miAt(run.at) + '.' : '',
         heading: 'What this step checks', about: maintenanceVerdict.ABOUT[key],
-        flag: '<b>' + miEsc(card.text) + '.</b>' + (card.title ? ' ' + miEsc(miNoStop(card.title)) + '.' : ''),
+        flag: '<b>' + miEsc(card.text) + '</b>' + miEsc(miNoStop(more)) + '.',
         mine: (i) => miStepOf(i) === key,
         link: key === 'start' && card.s === 'closed' ? ['hours', 'Open Operating Hours'] : null
     });
@@ -703,13 +706,13 @@ function miPartView(fault) {
     const unwatched = node.k === 'expected' || node.k === 'unknown';
     const said = [id === 'pc' ? 'disk' : miLower(String(node.line || '')), miLower(miNoStop(node.title))].filter(Boolean).join(', ');
     const flag = unwatched
-        ? '<b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not watched.') + '</b> ' + miEsc(node.title)
+        ? '<b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not monitored.') + '</b> ' + miEsc(node.title)
         : flagged
             ? '<b>Flagged:</b> ' + miEsc(said || 'its check needs a look')
             : '<b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'Its last check passed.') : miEsc(node.line ? node.line + '.' : 'Not checked.'));
     miCalmView(fault, {
         tone: node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : node.s === 'ok' ? 'green' : 'grey',
-        tag: node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not watched' : flagged ? 'Flagged' : 'Nothing flagged', title: N.name,
+        tag: node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not monitored' : flagged ? 'Flagged' : 'Nothing flagged', title: N.name,
         sub: !unwatched && o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '',
         heading: 'What it means', about, flag, mine: (i) => miPartOf(i) === id, link: id === 'pc' ? ['hardware', 'Open Hardware'] : null
     });
@@ -747,6 +750,12 @@ function miPolicyView(fault) {
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
 }
 
+// the map keeps its height while its words show under it, so the box that was clicked stays under the pointer
+function miHoldMap(on) {
+    const map = document.getElementById('mt-map');
+    if (map) map.style.minHeight = on ? map.style.minHeight || map.offsetHeight + 'px' : '';
+}
+
 function miPaintPanel() {
     const fault = miShell();
     if (!fault) return;
@@ -757,6 +766,7 @@ function miPaintPanel() {
         const open = String(el.dataset.step === step);
         if (el.getAttribute('aria-expanded') !== open) el.setAttribute('aria-expanded', open);
     });
+    miHoldMap(Boolean(mi.part));
     if (!mi.faultId && !mi.part && !mi.step && !mi.policyOn) {
         if (!fault.hidden) fault.hidden = true;
         return;
@@ -836,7 +846,7 @@ function miShowPart(node) {
 // a step at the top of the page: its open incident, the policy that closed the kiosk, or what its check saw. A second
 // click closes the panel again
 function miShowStep(key) {
-    if (!maintenanceVerdict.STEP[key]) return;
+    if (!Object.keys(maintenanceVerdict.STEP).includes(key)) return;
     if (miPanelStep() === key) { miHideFault(); return; }
     const inc = miOpen().find((i) => !i.test && miStepOf(i) === key);
     if (inc) { miShowFault(inc.id); return; }

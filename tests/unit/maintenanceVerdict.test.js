@@ -243,7 +243,7 @@ test('the boxes no check watches are expected from what they need, else not watc
     assert.match(both.tree.title, /the kiosk server and the database it needs are down\.$/);
     // everything it needs seen working still is not proof: idle, never ok
     const fine = mv.nodes(overview(), kiosk('ok'));
-    assert.deepEqual([fine.tree.s, fine.tree.k, fine.tree.line], ['idle', 'unknown', 'Not watched']);
+    assert.deepEqual([fine.tree.s, fine.tree.k, fine.tree.line], ['idle', 'unknown', 'Not monitored']);
     assert.equal(fine.tree.title, 'It shows the leaves. No check watches it. What it needs, the kiosk server and the database, are working, but that does not show the tree wall works.');
     // a run too old to trust (state unknown) and a stale kiosk check count as not seen
     const old = mv.nodes(Object.assign(overview({ state: 'unknown', steps: dbDown }), { kioskServer: { stale: true } }), kiosk('down'));
