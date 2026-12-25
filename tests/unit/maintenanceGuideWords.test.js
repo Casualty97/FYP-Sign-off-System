@@ -93,8 +93,8 @@ function guideOf(events, row = {}, outer = {}, when = {}) {
     const state = rules.stateOf(events, opening);
     return {
         v: rules.RULES_VERSION, refused: null, opening, closed, pressing: false, stepsLeft: 40 - state.steps.length - state.unread, readingAt: null, waitMs: null, every: EVERY, clearAfter: 10,
-        mysql: 'service', restartStep: RESTART_STEP, next: rules.nextStep(state, { closed, closedAt, busy, now, maxAgeMs: MAX_AGE }),
-        summary: rules.summaryOf({ incident, events, busy, now, maxAgeMs: MAX_AGE }), ...outer
+        mysql: 'service', restartStep: RESTART_STEP, next: rules.nextStep(state, { closed, closedAt, busy, now, maxAgeMs: MAX_AGE, runs: when.runs }),
+        summary: rules.summaryOf({ incident, events, busy, now, maxAgeMs: MAX_AGE, runs: when.runs }), ...outer
     };
 }
 
@@ -255,7 +255,7 @@ test('an archive that still runs is a lead that is not proven, and the next step
 test('with nothing found the box has the state, the next step with its buttons, and the four checks in one line', () => {
     const g = guideOf([opened(), started()]);
     const [out, text] = [html(g), say(g)];
-    assert.equal(text, 'Work through it The database was slow at the last check, at 06:31: 1,240 ms, usually 11 ms. ' +
+    assert.equal(text, 'Work through it The database was slow when this help last checked it, at 06:31: 1,240 ms, usually 11 ms. ' +
         'Next step: Press Ctrl + Shift + Esc on the server PC to open Task Manager, click the Disk column and look at what uses the disk most right now. Do not end any program because of it. ' +
         'Why this step: What is busy on the disk now may be what slows the database. It shows this moment only, not the time the incident opened. ' +
         'MySQL (mysqld) Another program Nothing stands out I could not check Check the database again ' +
@@ -399,7 +399,7 @@ test('a PC that was over its line the whole time is not said to have reached it'
 
 test('when the start of the slow answers is not known exactly, the page says what is known', () => {
     const withAsked = (asked) => say(guideOf([opened(), step(31, 'start', { asked, checks: [archive([], { asked }), exported([], { asked }), servers({}, { asked }), pc(EACH_MINUTE, { asked })], reading: reading(31, 1240) })]));
-    has(withAsked(askedOf({ runs: [...HOUR.slice(0, 6), ...SLOW] })), 'The first slow check that is known was at 06:14. The last check that was not slow was at 05:29, and checks are missing in between, so the start is not known more exactly.');
+    has(withAsked(askedOf({ runs: [...HOUR.slice(0, 6), ...SLOW] })), 'The first slow check that is known was at 06:14. The last check that was not slow was at 05:29, and there is no usable check in between, so the start is not known more exactly.');
     const none = withAsked(askedOf({ runs: SLOW }));
     has(none, 'The first slow check that is known was at 06:14. The checks that are kept do not show the last check before it that was not slow, so the start is not known more exactly.', 'Could not be established Whether a visitor data archive ran at the time: cannot be told');
     hasNot(none, 'between', 'The records do not explain it');
@@ -412,39 +412,50 @@ test('when the start of the slow answers is not known exactly, the page says wha
 test('better, the same and worse come from the rules, with both figures, the alarm line of today and the usual answer', () => {
     const after = (r, before) => say(guideOf([opened(), startedWith(before || reading(31, 1240)), rechecked(r, before)]));
     // the result and the newest answer stand in the first line, and the check before it with the alarm line below the checks
-    has(after(reading(46, 14)), 'Work through it Better: The database was under the alarm line at the last check, at 06:46: 14 ms, usually 11 ms. Next step: Ask IT whether a backup',
+    has(after(reading(46, 14)), 'Work through it Better: The database was under the alarm line when this help last checked it, at 06:46: 14 ms, usually 11 ms. Next step: Ask IT whether a backup',
         "The check at 06:31: 1,240 ms. Alarm line: 500 ms with today's setting. One answer under the alarm line does not show that it will last. The incident closes by itself after 10 minutes without the alarm.");
     // only the backup is asked, and no line lists what is not asked
     hasNot(after(reading(46, 14)), 'left out', 'Not asked', 'Task Manager', 'timed inside the admin server');
-    has(after(reading(46, 480)), 'Better: The database was under the alarm line at the last check, at 06:46: 480 ms, usually 11 ms.');
-    has(after(reading(46, 900)), 'The same: The database was slow at the last check, at 06:46: 900 ms', "Next step: Press Ctrl + Shift + Esc on the server PC to open Task Manager", 'One answer each is too little to say whether it is getting quicker or slower.');
+    has(after(reading(46, 480)), 'Better: The database was under the alarm line when this help last checked it, at 06:46: 480 ms, usually 11 ms.');
+    has(after(reading(46, 900)), 'The same: The database was slow when this help last checked it, at 06:46: 900 ms', "Next step: Press Ctrl + Shift + Esc on the server PC to open Task Manager", 'One answer each is too little to say whether it is getting quicker or slower.');
     hasNot(after(reading(46, 900)), 'does not show that it will last');
     // much faster is said, and so is that it is still slow
     const [faster, slower] = [after(reading(46, 520), reading(31, 4900)), after(reading(46, 4900), reading(31, 520))];
-    has(faster, 'Still over the alarm line, but faster: The database was slow at the last check, at 06:46: 520 ms', 'The check at 06:31: 4,900 ms.', 'One answer each is too little to say that it stays that way.');
-    has(slower, 'Still over the alarm line, and slower: The database was slow at the last check, at 06:46: 4,900 ms');
+    has(faster, 'Still over the alarm line, but faster: The database was slow when this help last checked it, at 06:46: 520 ms', 'The check at 06:31: 4,900 ms.', 'One answer each is too little to say that it stays that way.');
+    has(slower, 'Still over the alarm line, and slower: The database was slow when this help last checked it, at 06:46: 4,900 ms');
     for (const text of [faster, slower]) hasNot(text, 'The same:', 'getting quicker or slower');
     has(after(reading(46, 12), reading(31, 14)), 'The same: The database was under the alarm line', 'The slow answers may already have been over at the check before.');
-    has(after(reading(46, 900), reading(31, null)), 'Better: The database was slow at the last check', 'The check at 06:31: no answer in time, or an error.');
-    has(after(reading(46, null), reading(31, null)), 'The same: The database did not answer at the last check, at 06:46.', 'The check still fails.');
+    has(after(reading(46, 900), reading(31, null)), 'Better: The database was slow when this help last checked it', 'The check at 06:31: no answer in time, or an error.');
+    has(after(reading(46, null), reading(31, null)), 'The same: The database did not answer when this help last checked it, at 06:46.', 'The check still fails.');
     const failed = guideOf([opened(), started(), rechecked(reading(46, null))]);
-    has(say(failed), 'Worse: The database did not answer at the last check, at 06:46. Next step: If this page shows the panel "Database not reachable", read it: it shows what can still be read without the database.');
+    has(say(failed), 'Worse: The database did not answer when this help last checked it, at 06:46. Next step: If this page shows the panel "Database not reachable", read it: it shows what can still be read without the database.');
     assert.deepEqual(acts(html(failed)), ['guide-recheck']);
     // the servers matter for the figure only when their check found something or could not be read
     for (const [check, told] of [[CLEAR.servers, false], [POOL, true], [servers({ kiosk: null }), true]]) assert.equal(say(guideOf([opened(), started(1240, { servers: check })])).includes('The answer is timed inside the admin server, so a busy server also makes it look slow.'), told);
     // the first check has nothing to be compared with, and the page works out no result of its own
     const first = (change) => say(guideOf([opened(), startedWith(reading(31, 1240, change))]));
-    has(first({}), 'The database was slow at the last check, at 06:31: 1,240 ms, usually 11 ms.', "Alarm line: 500 ms with today's setting.");
+    has(first({}), 'The database was slow when this help last checked it, at 06:31: 1,240 ms, usually 11 ms.', "Alarm line: 500 ms with today's setting.");
     hasNot(first({}), 'Better:', 'Worse:', 'The same:', "Can't tell", 'under the alarm line');
     has(first({ rounds: 'woke-up' }), 'The server PC has just woken up or the server has just started.');
     has(first({ rounds: 'stopped' }), 'The regular checks have not run lately, so this incident may not be up to date.');
-    has(first({ line: null }), 'The database answered at the last check, at 06:31: 1,240 ms, usually 11 ms.');
-    has(first({ line: null, usual: null, ms: null, failed: null }), 'The database gave no usable answer at the last check, at 06:31. Next step: The last check gave no usable answer. Check the database again first.', 'The alarm line cannot be worked out for this incident. The usual answer time is not recorded.');
+    has(first({ line: null }), 'The database answered when this help last checked it, at 06:31: 1,240 ms, usually 11 ms.');
+    has(first({ line: null, usual: null, ms: null, failed: null }), 'The database gave no usable answer when this help last checked it, at 06:31. Next step: The last check gave no usable answer. Check the database again first.', 'The alarm line cannot be worked out for this incident. The usual answer time is not recorded.');
+    // the database answers, and what the app asked it waits
+    has(first({ ms: null, failed: null, waited: true }), 'The database answered when this help last checked it, at 06:31, but the questions of the app had to wait, for example for a lock. Next step: The last check gave no usable answer. Check the database again first.');
     // "under the alarm line" comes from a code of the rules
-    has(first({ ms: 14 }), 'One answer under the alarm line does not show that it will last.');
+    has(first({ ms: 14 }), 'One answer under the alarm line does not show that it will last. The incident closes by itself after 10 minutes without the alarm.');
+    // without regular checks no incident closes by itself
+    has(first({ ms: 14, rounds: 'stopped' }), 'One answer under the alarm line does not show that it will last.');
+    hasNot(first({ ms: 14, rounds: 'stopped' }), 'closes by itself');
+    has(say(guideOf([opened(), startedWith(reading(31, 1240, { rounds: 'stopped' })), answered(33, 'disk', 'nothing'), answered(34, 'backup', 'no')])),
+        'Restart of MySQL: left out, because the regular checks have not run lately, so this incident may not be up to date.');
+    // a regular check that was quick again after the check of this help
+    const quick = guideOf([opened(), started()], {}, {}, { runs: [{ at: iso(at(34)), results: [{ key: 'database', status: 'ok', latencyMs: 12 }] }], now: at(35) });
+    has(say(quick), 'The database was slow when this help last checked it, at 06:31: 1,240 ms, usually 11 ms. Next step: The regular check at 06:34 was quick again. Check the database again first.');
+    assert.deepEqual(acts(html(quick)), ['guide-recheck']);
     hasNot(say({ ...guideOf([opened(), started(14)]), summary: { ...guideOf([opened(), started(14)]).summary, band: null } }), 'under the alarm line');
     const old = guideOf([opened(), started(), rechecked(reading(46, 14))], {}, { clearAfter: null }, { now: at(70) });
-    has(say(old), 'Next step: The last check is from 06:46. Check the database again first.', 'One answer under the alarm line does not show that it will last. The app keeps');
+    has(say(old), 'Next step: This help last checked the database at 06:46, and that says nothing about now. Check it again first.', 'One answer under the alarm line does not show that it will last. The app keeps');
     assert.deepEqual(acts(html(old)), ['guide-recheck']);
 });
 
@@ -459,7 +470,7 @@ test('two checks that cannot be compared give "Can\'t tell" with the reason and 
     for (const [reason, [r, before]] of Object.entries(pairs)) {
         assert.equal(rules.compare(before || b, r, JUMP).reason, reason);
         const text = told(r, before);
-        has(text, "Can't tell: " + guide.say('pair', reason, {}), 'The check at 06:31: 1,240 ms.', 'at the last check, at 06:46');
+        has(text, "Can't tell: " + guide.say('pair', reason, {}), 'The check at 06:31: 1,240 ms.', 'when this help last checked it, at 06:46');
         hasNot(text, 'Better:', 'Worse:', 'The same:');
     }
     has(told(pairs.restarted[0]), 'the readings do not show that both checks came from the same run of the admin server, so they are not compared.');
@@ -526,11 +537,15 @@ test('the steps for a person come one at a time, and the restart of MySQL comes 
         'Why this step: What is busy on the disk now may be what slows the database. It shows this moment only, not the time the incident opened.');
     assert.deepEqual(acts(html(guideOf(disk))), ['guide-answer-disk-mysql', 'guide-answer-disk-other', 'guide-answer-disk-nothing', 'guide-answer-disk-not-checked', 'guide-recheck']);
     // an answer has no check of the database, so the newest check stays the one before it
-    has(say(guideOf(disk)), 'at the last check, at 06:31: 1,240 ms');
+    has(say(guideOf(disk)), 'when this help last checked it, at 06:31: 1,240 ms');
     const far = say(guideOf(disk, {}, { mysql: 'elsewhere' }));
     has(far, "Next step: The kiosk's database does not run on this PC. Ask IT what is using the disk on the PC that runs the database.");
     hasNot(far, 'Ctrl');
-    const last = guideOf([...disk, answered(34, 'disk', 'nothing')]);
+    // work that IT planned gets its time first
+    const wait = guideOf([...disk, answered(34, 'disk', 'nothing')]);
+    has(say(wait), 'Next step: IT has planned work on the database. Let it end, then check the database again. Do not restart the server or MySQL before that.');
+    assert.deepEqual(acts(html(wait)), ['guide-recheck']);
+    const last = guideOf([...disk, answered(34, 'disk', 'nothing'), rechecked(reading(46, 1240))]);
     assert.deepEqual([last.next.next, last.next.askFirst], ['restart', ['exports', 'backup', 'archive']]);
     const out = html(last);
     has(words(out), 'Next step: This is the last step. Visitors cannot sign off while MySQL restarts, so choose a quiet moment. ' +
@@ -597,7 +612,7 @@ test('no button is offered while a press is out, no step can be saved, the datab
     const failed = (outer, view) => html(guideOf([opened(), started(null, { archive: archive(null) })], {}, outer), view);
     const wait = { readingAt: at(62), waitMs: 120000 };
     assert.deepEqual(acts(failed(wait)), ['guide-checks']);
-    has(words(failed(wait)), 'The last check of the database failed. The next one can start at 07:02.');
+    has(words(failed(wait)), 'The last check of the database gave no usable answer. The next one can start at 07:02.');
     // how long the wait still is comes from the server, and the page counts it down from when it got it
     assert.deepEqual(acts(failed(wait, { shownFor: 119999 })), ['guide-checks']);
     assert.deepEqual(acts(failed(wait, { shownFor: 120000 })), ['guide-recheck', 'guide-checks'], 'at that time the button is back');
@@ -636,7 +651,7 @@ test('a press that was refused says so under the buttons, and one that was not s
     assert.equal(note({ code: 'busy', since: at(40), saving: true }), 'The step sent at 06:40 has not been confirmed as saved yet, because the database has not answered. Nothing more can be saved for this incident until it has.');
     // only the answer "true" says that a step waits to be confirmed
     assert.equal(note({ code: 'busy', since: at(40), saving: 'yes' }), said.busy);
-    assert.equal(note({ code: 'wait', retryAt: at(62) }), 'The last check of the database failed. The next one can start at 07:02.');
+    assert.equal(note({ code: 'wait', retryAt: at(62) }), 'The last check of the database gave no usable answer. The next one can start at 07:02.');
     assert.equal(note({ code: 'no-guide', reason: 'new-code' }), 'This incident has no step by step help.');
     assert.deepEqual([note({ code: 'new-code' }), note(null)], [guide.UNKNOWN, undefined]);
     // the results of a press that was not saved for sure stay on the page with what happened to the save
@@ -661,7 +676,7 @@ test('a press that was refused says so under the buttons, and one that was not s
     hasNot(say(g, { unsaved: { saved: 'no', step: null } }), 'Not saved');
     // an answer that was not saved has no check of the database to show
     const answer = say(g, { unsaved: { saved: 'no', step: rules.stateOf([answered(33, 'backup', 'yes')], OPENED).steps[0] } });
-    has(answer, 'Try again. Answered a question at 06:33. A lead, not proven Staff said that a backup or other work on the database was planned around that time. The database was slow at the last check');
+    has(answer, 'Try again. Answered a question at 06:33. A lead, not proven Staff said that a backup or other work on the database was planned around that time. The database was slow when this help last checked it');
     assert.equal(count(answer, 'The check at'), 0);
     // the first press, not saved: its reading and its checks stand above the page as it was before the press
     const first = say(guideOf([opened()]), { unsaved: { saved: 'no', step: rules.stateOf([started()], OPENED).steps[0] } });

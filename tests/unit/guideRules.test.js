@@ -726,13 +726,58 @@ test('after a restart the database has to be checked again before anything is sa
     assert.deepEqual(said([started(), ...ASKED_ALL, rechecked(38, 1100), answered(39, 'restart', 'done')]), ['check-restart']);
 });
 
+test('a warning without a time is no usable answer, and says that the questions of the app waited', () => {
+    const got = (check) => { const { ms, failed, waited } = take(31, 0, { check }); return [ms, failed, waited]; };
+    const answers = [
+        [{ status: 'ok', latencyMs: 12 }, 12, false], [{ status: 'warn', latencyMs: 1240 }, 1240, false],
+        [{ status: 'warn', latencyMs: null }, null, null, true], [{ status: 'warn' }, null, null, true], [{ status: 'ok', latencyMs: null }, null, null],
+        [{ status: 'down', latencyMs: null }, null, true], [{ status: 'down', latencyMs: 3 }, null, true], [{ status: 'off', latencyMs: 4 }, null, null], [null, null, null]
+    ];
+    for (const [check, ms, failed, waited] of answers) assert.deepEqual(got(check), [ms, failed, waited], JSON.stringify(check));
+    const waits = guideEvent(31, 'start', { asked: ASKED, checks: pressed(), reading: take(31, 0, { check: { status: 'warn', latencyMs: null } }) });
+    assert.deepEqual(said([waits]), ['check-unsure']);
+});
+
+test('a regular check that was quick after the last reading comes before every step that needs a slow database', () => {
+    const steps = [started(), ...ASKED_ALL], quick = round(at(34), 12), runs = [quick];
+    assert.deepEqual([said(steps, { runs }), next(steps, { runs }).quickAt], [['check-quick', 'restart'], at(34)]);
+    // the question about Task Manager is about right now, so it waits as well
+    assert.deepEqual(said([started()], { runs, now: at(35) }), ['check-quick']);
+    // it says more than that the reading is old, gave no answer or failed
+    assert.deepEqual(said(steps, { runs, now: at(43) }), ['check-quick', 'restart']);
+    for (const failed of [true, null]) assert.deepEqual(said([...steps, guideEvent(33, 'recheck', { reading: reading(33, null, { failed }) })], { runs }), ['check-quick', 'restart']);
+    // only the newest round counts, when it came after the reading and gave a time under the line
+    const db = (status, latencyMs) => ({ at: iso(at(34)), results: [{ key: 'database', status, latencyMs }] });
+    assert.deepEqual(said(steps, { runs: [round(at(32), 1240), round(at(34), 499)] }), ['check-quick', 'restart']);
+    for (const other of [undefined, [], [round(at(31), 12)], [round(at(30), 12)], [quick, round(at(35), 1240)], [round(at(34), 500)], [db('warn', null)], [db('down', 3)], [{ at: iso(at(34)), results: [] }]]) {
+        const out = next(steps, { runs: other });
+        assert.deepEqual([out.next, 'quickAt' in out], ['restart', false], JSON.stringify(other));
+    }
+    // what stood before the check of the database still does, and a quick or a closed one needs no other step
+    assert.deepEqual(said([...steps, answered(36, 'restart', 'done')], { runs: [round(at(37), 12)], now: at(38) }), ['check-restart']);
+    assert.equal(next(steps, { runs, busy: true }).next, 'wait-archive');
+    assert.deepEqual([said([started(12)], { runs, now: at(35) }), said(steps, { runs, closed: true })], [['backup', 'backup'], said(steps, { closed: true })]);
+    // the summary lists nothing as left out while that check is what comes next
+    const blocked = [started(1240, { servers: servers({ admin: lines(4120, (i) => (i === 15 ? { loopMaxMs: 1800 } : {})) }) }), ...ASKED_ALL];
+    assert.deepEqual([summary(blocked).leftOut, summary(blocked, {}, { runs }).leftOut], [[{ key: 'restart', reason: 'admin-blocked' }], []]);
+});
+
+test('work that IT planned gets its time: the database is checked after it before a restart is named', () => {
+    const yes = [started(), ASKED_ALL[0], answered(35, 'backup', 'yes')];
+    assert.deepEqual([said(yes), said([...yes, rechecked(40, 1240)]), said([...yes, rechecked(40, 12)])], [['wait-backup'], ['restart', 'restart'], [null]]);
+    assert.deepEqual([said(yes, { now: at(43) }), said(yes, { closed: true })], [['check-old'], [null, 'restart', 'closed']]);
+    // a check from after the answer is there already
+    assert.deepEqual(said([started(12), answered(33, 'backup', 'yes'), rechecked(40, 1240), answered(41, 'disk', 'nothing')]), ['restart', 'restart']);
+});
+
 test('staff who could not find out about the backup can answer it later, and nothing else is asked twice', () => {
     const later = [started(), ASKED_ALL[0], answered(35, 'backup', 'not-found-out')];
     assert.deepEqual(said(later), ['restart', 'backup', 'restart']);
     assert.deepEqual([said([...later, rechecked(40, 12)]), said(later, { closed: true })], [['asked-restart', 'backup', 'restart'], ['asked-restart', 'backup', 'restart']]);
     const checks = (events) => rules.stateOf(events, OPENED).checks.backup.answer;
     assert.deepEqual([checks([...later, answered(41, 'backup', 'yes')]), checks([...later, answered(41, 'backup', 'yes'), answered(42, 'backup', 'no')])], ['yes', 'yes']);
-    assert.deepEqual(said([...later, answered(41, 'backup', 'yes')]), ['restart', 'restart']);
+    const yes = [...later, answered(41, 'backup', 'yes')];
+    assert.deepEqual([said(yes), said([...yes, rechecked(45, 1240)])], [['wait-backup', 'restart'], ['restart', 'restart']]);
     // what uses the disk is about one moment, so that question is not kept open
     assert.deepEqual(said([started(), answered(33, 'disk', 'not-checked')]), ['backup', 'backup']);
 });
@@ -833,7 +878,8 @@ test('the restart of MySQL is held back whenever something speaks against it or 
     // no reading at all, one that is no answer, one taken while the PC was waking up, one without a line, and one from while no regular check ran
     const taken = (reading) => guideEvent(31, 'start', { asked: ASKED, checks: pressed(), reading });
     assert.deepEqual([null, reading(31, null, { failed: null }), reading(31, 1240, { rounds: 'woke-up' })].map((one) => reason(taken(one))), [['check-unsure'], ['check-unsure'], ['check-woke-up']]);
-    for (const one of [reading(31, 1240, { line: null }), reading(31, 1240, { rounds: 'stopped' })]) assert.deepEqual(reason(taken(one)), ['to-it', 'restart', 'not-seen-slow']);
+    assert.deepEqual(reason(taken(reading(31, 1240, { line: null }))), ['to-it', 'restart', 'not-seen-slow']);
+    assert.deepEqual(reason(taken(reading(31, 1240, { rounds: 'stopped' }))), ['to-it', 'restart', 'rounds-stopped']);
     // a newer step that cannot be read or gave no reading: the slow one before it is not the newest any more
     const steps = [started(), ...done];
     for (const last of [rechecked(46, 14, { v: 2 }), guideEvent(46, 'recheck'), guideEvent(46, 'start')]) {
@@ -846,7 +892,7 @@ test('the restart of MySQL is held back whenever something speaks against it or 
 
 test('before a restart staff always make sure that no export, no backup and no archive is running', () => {
     // both checks were about the slow time, and are answered for good
-    const ask = (exportsCheck, backup) => { const out = next([started(1240, { exports: exportsCheck }), answered(33, 'backup', backup), answered(35, 'disk', 'mysql')]); return [out.next, ...out.askFirst]; };
+    const ask = (exportsCheck, backup) => { const out = next([started(1240, { exports: exportsCheck }), answered(33, 'backup', backup), answered(35, 'disk', 'mysql'), rechecked(40, 1240)]); return [out.next, ...out.askFirst]; };
     for (const out of [ask(exported([]), 'no'), ask(exported([row(at(15), 'DELETE_ARCHIVE_BY_DATE')]), 'yes'), ask(null, 'not-found-out')]) assert.deepEqual(out, ['restart', 'exports', 'backup', 'archive']);
     assert.deepEqual(next([started()]).askFirst, []);
 });

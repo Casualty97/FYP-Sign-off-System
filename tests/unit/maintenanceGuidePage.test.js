@@ -170,7 +170,7 @@ test('a press sends one request with the opening on the page, and its answer tak
     assert.deepEqual(p.posts().slice(1).map((call) => [call.url, JSON.parse(call.body)]), [[urlOf(w, 'answer'), { opening: OPENED, key: 'disk', answer: 'nothing' }], [urlOf(w, 'recheck'), { opening: OPENED }]]);
     assert.deepEqual((await w.steps()).map((step) => step.detail.did), ['start', 'answer', 'recheck']);
     assert.deepEqual(JSON.parse(p.run('JSON.stringify(mi.seen.get(id).guide)')), JSON.parse(JSON.stringify((await w.load()).guide)));
-    has(p.text(), 'The same: The database was slow at the last check, at 2:22 pm: 1,240 ms', 'Staff said that nothing stood out in the use of the disk when they looked.', 'Next step: Ask IT whether a backup');
+    has(p.text(), 'The same: The database was slow when this help last checked it, at 2:22 pm: 1,240 ms', 'Staff said that nothing stood out in the use of the disk when they looked.', 'Next step: Ask IT whether a backup');
     assert.equal(p.gets(), 0);
 });
 
@@ -241,7 +241,7 @@ test('no second request goes out while one is on its way, right after an answer,
     const guide = p.ctx.card.guide, offered = p.acts();
     assert.deepEqual(offered, BACKUP);
     const held = [[{ pressing: true }, PRESSING, []], [{ stepsLeft: 0 }, 'No more steps can be saved for this incident.', []],
-        [{ readingAt: w.k.now + 1000, waitMs: 1000 }, 'The last check of the database failed. The next one can start at 2:22 pm.', offered.filter((act) => act !== 'guide-recheck')]];
+        [{ readingAt: w.k.now + 1000, waitMs: 1000 }, 'The last check of the database gave no usable answer. The next one can start at 2:22 pm.', offered.filter((act) => act !== 'guide-recheck')]];
     for (const [change, sentence, left] of held) {
         p.ctx.card.guide = { ...guide, ...change };
         p.paint();
@@ -374,7 +374,7 @@ test('a press that the server refused says why, and the page shows the state tha
     w.ms = null;
     await w.press('recheck');
     await p.go('guide-recheck');
-    assert.deepEqual([count(p.text(), 'The last check of the database failed. The next one can start at 2:23 pm.'), note(), p.acts()], [1, undefined, []]);
+    assert.deepEqual([count(p.text(), 'The last check of the database gave no usable answer. The next one can start at 2:23 pm.'), note(), p.acts()], [1, undefined, []]);
     // the incident opened again after the page was loaded
     await reopen(w);
     await p.pass(60000);
@@ -493,7 +493,7 @@ test('the reader keeps the place: the pressed button holds the focus while it is
     // a number that is no date is written as a time that is not recorded
     p.ctx.card.guide = { ...p.ctx.card.guide, readingAt: 1e20, waitMs: 60000 };
     p.paint();
-    has(p.text(), 'The last check of the database failed. The next one can start at a time that is not recorded.');
+    has(p.text(), 'The last check of the database gave no usable answer. The next one can start at a time that is not recorded.');
 });
 
 test('the page loads the guide above the incident panel, has a sentence for each audit row of a press, and colours no result as a fault', () => {

@@ -14,7 +14,7 @@ const { forIncident: diagnose, coverOf } = require('./serverDiagnosis');
 const { forIncident: savedCopies, shownFor } = require('./incidentEvidence');
 const { createOneRead } = require('./oneRead');
 const connections = require('./guideConnections');
-const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, RECORDS, ROUND_MS, JOB_ACTIONS } = require('./guideRules');
+const { timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, openingOf, kindOf, RECORDS, ROUND_MS, JOB_ACTIONS } = require('./guideRules');
 
 const TABLE_WAIT_MS = connections.SETUP_MS + connections.QUESTION_MS; // a read of a table, on a connection that is new
 const FILE_WAIT_MS = 3000; // a read of the files on this PC: the server readings and the saved copies
@@ -107,7 +107,7 @@ function createRecords(given) {
         recorder: () => require('../aiops/healthRecorder'),
         archive: () => require('../archive/visitorRunner'),
         hardware: () => require('../hardware/settings'),
-        waiting: () => require('../../core/pendingAudit').counts(), // null when no server runs, then nothing waits
+        waiting: (from, to) => require('../../core/pendingAudit').between(from, to, { max: MOST, wanted: (action) => kindOf(action) !== null }),
         readings: readWindow, diagnose, saved: savedCopies, ...given
     };
     const oneRead = createOneRead({ waitMs: d.tableWaitMs });
@@ -209,13 +209,15 @@ function createRecords(given) {
                 return { cut, rows, busy: before || runner.isBusy(), starting: d.upMs() < RECOVERY_MS, now: d.now() };
             },
             async exports() {
-                // Asked before the table is read, because an entry can arrive there in between. The counts do not say what
-                // waits, so any entry from before the end of that time can be an export: a row without an action. When there is
-                // no time to ask about, the check already says why it is not known
-                const kept = d.waiting();
-                const waits = !asked.reason && kept && (!kept.readable || (kept.waiting > 0 && timeOf(kept.oldestAt) <= archiveTo));
+                // The entries that still wait on this PC are read before the table, because one can arrive there in between:
+                // then it is in both and counts once. One of that time that is damaged or could not be read may be an
+                // export: a row without an action. When there is no time to ask about, the check already says why it is
+                // not known
+                const kept = asked.reason ? null : d.waiting(exportsFrom, archiveTo);
                 const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action }));
-                return { cut, rows: waits ? [...rows, { at: null, action: null }] : rows, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
+                const late = (kept ? kept.entries : []).filter((one) => !rows.some((row) => row.action === one.action && row.at === one.at));
+                const lost = kept && (!kept.readable || kept.damaged > 0 || kept.unread > 0 || kept.more);
+                return { cut, rows: [...rows, ...late.map(({ at, action }) => ({ at, action })), ...(lost ? [{ at: null, action: null }] : [])], keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
             },
             async servers() {
                 // the events of this opening alone: a closing that was not saved would join it with the one before

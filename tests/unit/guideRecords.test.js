@@ -132,7 +132,7 @@ function kiosk(more = {}) {
         archive: () => ({ ACTIVE_STATUSES: ['running', 'deleting', 'cleaning'], isBusy: () => k.busy(), progressFor: (id) => (id === k.live ? { runId: id } : null) }),
         hardware: () => ({ readAlerts: () => ({ cpu: { warn: 85, critical: 95 }, memory: { warn: 80, critical: 95 } }), read: () => ({ intervalSeconds: k.every, retentionDays: 30 }) }),
         readings: (from, to) => { k.span = [from, to]; return reader('lines', () => readWindow(from, to, dir)); },
-        waiting: () => (k.waiting ? k.waiting(k) : null),
+        ...(k.waiting === 'own' ? {} : { waiting: (...given) => (k.waiting ? k.waiting(k, ...given) : null) }),
         diagnose: (one, now, none, events) => reader('servers', () => serverDiagnosis.forIncident(one, now, dir, events)),
         saved: (one) => reader('copies', () => (k.copies === undefined ? incidentEvidence.forIncident(one, path.join(dir, 'copies')) : k.copies))
     });
@@ -307,21 +307,28 @@ test('an export, a download or a clean up is a lead with what its audit row stan
     assert.deepEqual([await old(at(-21) + 365 * DAY), await old(at(-21) + 365 * DAY + 1)], [['clear', null], ['unknown', 'too-old']]);
 });
 
-test('an export, a clean up or a delete whose entry still waits on this PC is never taken for none', async (t) => {
+test('an export, a clean up or a delete that still waits on this PC counts like one in the table, and a lost entry is never taken for none', async (t) => {
     quiet(t);
-    const counts = (more) => ({ readable: true, waiting: 1, damaged: 0, oldestAt: iso(at(12)), stopped: null, notKept: { signedIn: 0, open: 0 }, ...more });
-    const said = async (waiting, more = {}, one = incident()) => kiosk({ waiting: () => waiting, ...more }).say('exports', one);
-    assert.deepEqual([await said(null), await said(counts({ waiting: 0, oldestAt: null }))], [['clear', null], ['clear', null]]);
-    assert.deepEqual(await said(counts()), ['unknown', 'unreadable'], 'the entry that waits can be the export');
-    assert.deepEqual(await said(counts({ readable: false, waiting: null, oldestAt: null })), ['unknown', 'unreadable'], 'the folder could not be read');
-    const noRound = async (waiting) => said(waiting, { rounds: [], table: [] });
-    assert.deepEqual(await noRound(counts({ readable: false, waiting: null, oldestAt: null })), await noRound(null), 'there was no time to ask about');
-    assert.deepEqual(await said(counts(), { audit: [{ created_at: at(12), action: 'DOWNLOAD_EXCEL' }] }), ['lead', null], 'what is in the table counts as before');
-    // an entry from after the time that is asked about says nothing about it
-    const over = incident({ status: 'resolved', resolved_at: iso(at(31)) });
-    const later = (oldestAt) => said(counts({ oldestAt: iso(oldestAt) }), { now: at(300) }, over);
-    const { archiveTo } = (await kiosk({ now: at(300) }).ask(['exports'], over)).asked;
-    assert.deepEqual([await later(archiveTo), await later(archiveTo + 1)], [['unknown', 'unreadable'], ['clear', null]]);
+    // as between() of core/pendingAudit.js gives it, with times in whole seconds as in the table
+    const kept = (entries = [], more = {}) => ({ readable: true, entries, damaged: 0, unread: 0, more: false, ...more });
+    const EXPORT = { action: 'DOWNLOAD_EXCEL', username: 'mei.tan', at: at(12) };
+    const jobs = async (waiting, more = {}) => { const c = await kiosk({ waiting: () => waiting, ...more }).one('exports'); return [c.outcome, c.reason, c.jobs.map((job) => job.at)]; };
+    assert.deepEqual([await jobs(null), await jobs(kept()), await jobs(kept([EXPORT]))], [['clear', null, []], ['clear', null, []], ['lead', null, [at(12)]]]);
+    // an entry that arrives in the table in between is in both places and counts once
+    const table = (action, time) => ({ audit: [{ created_at: time, action }] });
+    assert.deepEqual([await jobs(kept([EXPORT]), table('DOWNLOAD_EXCEL', at(12))), await jobs(kept([EXPORT]), table('DOWNLOAD_PHOTOS', at(12))), await jobs(kept([EXPORT]), table('DOWNLOAD_EXCEL', at(13)))],
+        [['lead', null, [at(12)]], ['lead', null, [at(12), at(12)]], ['lead', null, [at(12), at(13)]]]);
+    const noRound = (waiting) => jobs(waiting, { rounds: [], table: [] });
+    for (const lost of [{ readable: false }, { damaged: 1 }, { unread: 1 }, { more: true }]) {
+        const name = JSON.stringify(lost);
+        assert.deepEqual([await jobs(kept([], lost)), await jobs(kept([EXPORT], lost))], [['unknown', 'unreadable', []], ['lead', null, [at(12)]]], name);
+        assert.deepEqual(await noRound(kept([], lost)), await noRound(null), 'there was no time to ask about');
+    }
+    // the entries are asked for this time and by the actions that count here
+    const asks = [], actions = ['DOWNLOAD_EXCEL', 'DATA_EXPORT_FEEDBACK', 'RETENTION_CLEANUP_RUN', 'DATA_EXPORT_UNLOCK', 'LOGIN_SUCCESS'];
+    t.mock.method(require('../../backend/core/pendingAudit'), 'between', (from, to, { max, wanted }) => { asks.push([from, to, max, actions.filter(wanted)]); return kept([EXPORT]); });
+    const real = await kiosk({ waiting: 'own' }).ask(['exports']);
+    assert.deepEqual([asks, real.checks[0].outcome], [[[real.asked.exportsFrom, real.asked.archiveTo, MOST, actions.slice(0, 3)]], 'lead']);
     // it asks before it reads the table, so an entry that arrives in between is seen in one of the two places
     const k = kiosk({ waiting: ({ asked }) => { asked.push('waiting'); return null; } });
     await k.ask(['exports']);

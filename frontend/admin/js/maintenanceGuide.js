@@ -114,10 +114,12 @@ const maintenanceGuide = (() => {
             'database-panel': 'If this page shows the panel "Database not reachable", read it: it shows what can still be read without the database. Then check the database again.',
             'wait-archive': 'A visitor data archive is running or being prepared, or it was when the app last looked. Let it finish, and do not restart the server or MySQL while it runs. Then check the database again.',
             recheck: 'The app is not working on an archive any more. Check the database again to see how it answers now.',
-            'check-old': (f, t) => 'The last check is from ' + t(f.at) + '. Check the database again first.',
+            'check-old': (f, t) => 'This help last checked the database at ' + t(f.at) + ', and that says nothing about now. Check it again first.',
             'check-unsure': 'The last check gave no usable answer. Check the database again first.',
             'check-woke-up': 'At the last check the server PC had just woken up or the server had just started, and the first answers after that can be slow. Check the database again in a few minutes.',
+            'check-quick': (f, t) => 'The regular check at ' + t(f.quickAt) + ' was quick again. Check the database again first.',
             'check-restart': 'Check the database again to see whether the restart helped.',
+            'wait-backup': 'IT has planned work on the database. Let it end, then check the database again. Do not restart the server or MySQL before that.',
             retry: (f) => 'Try the checks without a result again: ' + (f.names || 'the archive and the servers') + '. The restart of MySQL, which is the last step, waits for them.',
             backup: (f, t) => 'Ask IT whether a backup or other work on the database was planned around ' + t(f.around) + '.',
             disk: (f) => (f.mysql === 'elsewhere' ? "The kiosk's database does not run on this PC. Ask IT what is using the disk on the PC that runs the database."
@@ -132,7 +134,8 @@ const maintenanceGuide = (() => {
             'archive-not-known': 'it is not known whether an archive is running, and a restart would break one off',
             'servers-not-checked': "the check of the kiosk's own servers has no result yet",
             'admin-blocked': 'the readings show a blocked server that may be the admin server, and the database is timed inside that server, so MySQL may not be what was slow',
-            'not-seen-slow': 'no check that counts shows the database as slow right now'
+            'not-seen-slow': 'no check that counts shows the database as slow right now',
+            'rounds-stopped': 'the regular checks have not run lately, so this incident may not be up to date'
         },
         // what the checks after the end of an archive say about that lead
         archive: {
@@ -211,7 +214,7 @@ const maintenanceGuide = (() => {
             'not-offered': 'This step is not offered right now.',
             closed: 'This incident is closed, so the database is not checked again for it.',
             'not-started': 'Start the checks first.',
-            wait: (f, t) => (num(f.retryAt) ? 'The last check of the database failed. The next one can start at ' + t(f.retryAt) + '.' : 'Another check of the database is still running.'),
+            wait: (f, t) => (num(f.retryAt) ? 'The last check of the database gave no usable answer. The next one can start at ' + t(f.retryAt) + '.' : 'Another check of the database is still running.'),
             failed: 'The step could not be done. Nothing was saved. Try again.',
             'no-answer': 'No answer from the server. It is not certain that this step was saved.'
         },
@@ -391,7 +394,7 @@ const maintenanceGuide = (() => {
         if (!a) return '';
         if (!num(a.firstSlow)) return 'When the slow answers began is not known: ' + (a.reason === 'unreadable' ? 'the saved checks could not be read completely.' : 'the checks that are kept do not show it.');
         if (num(a.lastNormal) && a.exact === true) return 'The slow answers began between ' + t(a.lastNormal) + ' and ' + t(a.firstSlow) + '.';
-        return 'The first slow check that is known was at ' + t(a.firstSlow) + '. ' + (num(a.lastNormal) ? 'The last check that was not slow was at ' + t(a.lastNormal) + ', and checks are missing in between'
+        return 'The first slow check that is known was at ' + t(a.firstSlow) + '. ' + (num(a.lastNormal) ? 'The last check that was not slow was at ' + t(a.lastNormal) + ', and there is no usable check in between'
             : a.reason === 'unreadable' ? 'Older checks could not be read' : 'The checks that are kept do not show the last check before it that was not slow') + ', so the start is not known more exactly.';
     }
     // "The records do not explain it" only when each of the four record checks was made and found nothing
@@ -408,7 +411,8 @@ const maintenanceGuide = (() => {
         if (!read) return '';
         // "under the alarm line" is only said from a code of the rules
         return readingHtml(read.reading, read.result, before && before.reading, [...after(s, view), num(s.alarmAfter) ? say('note', 'alarmAfter', { at: s.alarmAfter }, view) : '',
-            s.band === 'under' && guide.closed !== true ? say('note', 'lasts', { clearAfter: guide.clearAfter }) : ''], serversOf([...arr(s.leads), ...arr(s.notKnown)]), view);
+            // without regular checks no incident closes by itself
+            s.band === 'under' && guide.closed !== true ? say('note', 'lasts', { clearAfter: read.reading.rounds === 'stopped' ? null : guide.clearAfter }) : ''], serversOf([...arr(s.leads), ...arr(s.notKnown)]), view);
     }
     const blindText = (s) => 'The app keeps no record of these, so none of them is ruled out: ' + join(arr(s.blindSpots).map((code) => say('blindSpots', code))) + '.';
     // the steps that are not offered, those with the same reason together
@@ -421,10 +425,12 @@ const maintenanceGuide = (() => {
         const s = guide.summary, t = clockOf(view), step = lastRead(s.steps), r = step && step.reading, res = step && step.result;
         if (guide.closed === true) return ['', say('closing', s.closing, { closedAt: s.closedAt, clearAfter: guide.clearAfter }, view)];
         if (!r) return ['', slowText(guide, true, view) + ' ' + WORDS.note.cause];
-        const when = ' at the last check, at ' + t(r.at);
+        const when = ' when this help last checked it, at ' + t(r.at);
         return [res && res.result !== 'unknown' ? resultName(res) : '',
-            r.failed === true ? 'The database did not answer' + when + '.' : r.failed !== false || !num(r.ms) ? 'The database gave no usable answer' + when + '.'
-                : 'The database ' + (s.band === 'under' ? 'was under the alarm line' : s.band === 'slow' ? 'was slow' : 'answered') + when + ': ' + msText(r.ms) + (num(r.usual) ? ', usually ' + msText(r.usual) : '') + '.'];
+            r.failed === true ? 'The database did not answer' + when + '.'
+                : r.waited === true ? 'The database answered' + when + ', but the questions of the app had to wait, for example for a lock.'
+                    : r.failed !== false || !num(r.ms) ? 'The database gave no usable answer' + when + '.'
+                        : 'The database ' + (s.band === 'under' ? 'was under the alarm line' : s.band === 'slow' ? 'was slow' : 'answered') + when + ': ' + msText(r.ms) + (num(r.usual) ? ', usually ' + msText(r.usual) : '') + '.'];
     }
     // the next step in words. The panel draws them, and the line for screen readers says them after a press
     function nextText(guide, view) {
@@ -432,7 +438,7 @@ const maintenanceGuide = (() => {
         const over = guide.closed === true || s.band === 'under';
         if (!(guide.stepsLeft > 0)) return WORDS.refusal.full + (over ? '' : ' ' + WORDS.note.toIt);
         return n.next === null ? WORDS.note.none : say('next', n.next, {
-            closed: guide.closed === true, at: read ? read.reading.at : null, around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, slow: s.band === 'slow',
+            closed: guide.closed === true, at: read ? read.reading.at : null, quickAt: n.quickAt, around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, slow: s.band === 'slow',
             first: names(n.askFirst, 'first'), archive: arr(n.askFirst).includes('archive'), names: names(HOLDS.filter((key) => arr(n.again).includes(key)), 'check')
         }, view);
     }
