@@ -203,12 +203,12 @@ test('a kiosk that was closed in opening hours asks whether that was on purpose,
     assert.equal(staff.left, 'Your next step A System Admin can restore the previous settings or keep the kiosk closed.');
     assert.doesNotMatch(staff.html, /<button/);
     assert.match(card({ kept: { by: 'jane', at: iso(NOW - MIN) } }).left, /^What happened Kept by jane/);
-    assert.match(card({}, 'system_admin', 'undo').left, /^Being put back Restoring the previous settings/);
+    assert.match(card({}, 'system_admin', 'undo').left, /^Being restored Restoring the previous settings/);
     // once it was put back there is no change left to name, so the right side has no heading over nothing
     const page = pageOf();
     page.set({ undone: { at: iso(NOW - MIN), who: 'jane' } });
     page.run("mi.policy.change = null; mi.policy.undone = undone; miPolicyView(document.getElementById('mt-fault'))");
-    assert.match(sides(page).left, /^What happened Put back .* by jane/);
+    assert.match(sides(page).left, /^What happened Previous settings restored .* by jane/);
     assert.equal(sides(page).right, '');
 });
 

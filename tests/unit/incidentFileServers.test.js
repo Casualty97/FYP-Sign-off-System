@@ -376,7 +376,7 @@ test('once the readings are gone, the advice follows the saved copy the page sho
     // the advice from the empty readings alone would have said it cannot be told
     const old = words(advice({ file: { servers: gone, evidence, guidance: guidanceFor(gone, null) } }));
     assert.equal(old.includes(confirmed), false, old);
-    assert.equal(old.includes('Cannot be told'), true, old);
+    assert.equal(old.includes('Could not be checked'), true, old);
     // while the readings are still kept, the advice follows them
     assert.equal(shownAdvice(seen).includes(confirmed), true);
 });

@@ -280,6 +280,8 @@ function miNext(fix) {
     return { self: true, say: (it) => (next === null || next <= Date.now() ? it + ' runs by itself at the next check, if the kiosk server still does not answer.'
         : 'If nobody approves it, ' + it + ' runs by itself not before ' + maintenanceVerdict.when(next, next) + '.') };
 }
+// the name of a fix inside a sentence: The fix "Start the kiosk server" is running
+const miFixSays = (label) => 'the fix "' + label + '"';
 // after a start that did not go through, or checks that failed
 const miNextOr = (fix, person) => { const next = miNext(fix); return next.self ? miUpper(next.say('it')) : person; };
 
@@ -392,8 +394,8 @@ function miStopAfter(pin) {
 function miFixResult(inc, data) {
     const fix = miFix(inc, data);
     if (!fix) return inc.fixRun && inc.fixRun.earlier && miRanFix(inc.fixRun) ? 'A fix ran before it came back, and none since' : 'No fix ran' + miSinceBack(inc);
-    if (fix.state === 'offer') return fix.label + miWaits(fix);
-    if (fix.state === 'running') return fix.label + ' is running';
+    if (fix.state === 'offer') return miUpper(miFixSays(fix.label)) + miWaits(fix);
+    if (fix.state === 'running') return miUpper(miFixSays(fix.label)) + ' is running';
     if (fix.test) return 'Test: nothing was started';
     if (fix.dryRun) return 'Dry run: nothing was started';
     if (fix.found === 'nothing') return miUpper(miNone(fix)) + ', because the kiosk server was ' + miBusy(fix);
@@ -572,7 +574,7 @@ function miFixHtml(inc, data) {
             miEsc(end[2] + (passed && fix.check ? ' Checked after the fix: ' + maintenanceVerdict.fixProof(fix.check) : '')) + '</p></div>';
     }
     if (fix && fix.state === 'running') {
-        return '<div class="mt-do">' + badge() + '<p>' + name + ' is running. This takes about 30 seconds.</p><div class="mt-bar"><u></u></div></div>';
+        return '<div class="mt-do">' + badge() + '<p>' + miEsc(miUpper(miFixSays(fix.label))) + ' is running. This takes about 30 seconds.</p><div class="mt-bar"><u></u></div></div>';
     }
     if (fix && fix.state === 'failed') {
         const steps = miStepsOf(data, true);
@@ -697,7 +699,7 @@ function miFaultView(fault) {
     if (done) tag = inc.verdict === 'false-alarm' ? 'False alarm' : miFixEnded(inc) ? 'Fix ran, checks passed' : 'Closed';
     else if (inc.test || inc.detector === 'test') tag = 'Test incident';
     if (done && miIsRestart(inc) && inc.verdict !== 'false-alarm') tag = miRestartHeld(inc) ? 'Started again by itself' : 'Restart did not last';
-    if (done && miIsPutBack(inc) && inc.verdict !== 'false-alarm') tag = 'Put back';
+    if (done && miIsPutBack(inc) && inc.verdict !== 'false-alarm') tag = 'Previous version back';
     fault.dataset.tone = done ? (miIsRestart(inc) && !miRestartHeld(inc) && inc.verdict !== 'false-alarm' ? 'amber' : 'green') : look ? 'grey' : inc.severity === 'critical' ? 'red' : 'amber';
     fault.classList.toggle('is-failed', failed);
     miSet(P.tag, '<i></i>' + tag);
@@ -783,15 +785,15 @@ function miPolicyView(fault) {
     const kept = c && c.kept, undoing = mi.policy.doing === 'undo';
     fault.dataset.tone = back || kept ? 'green' : 'amber';
     fault.classList.remove('is-failed');
-    miSet(P.tag, '<i></i>' + (back ? 'Put back' : kept ? 'Closed on purpose' : 'Closed in opening hours'));
+    miSet(P.tag, '<i></i>' + (back ? 'Settings restored' : kept ? 'Closed on purpose' : 'Closed in opening hours'));
     miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
-    miText(P.sub, back ? 'Put back ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
+    miText(P.sub, back ? 'Restored ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
     const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
     const rows = back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
             : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [['ok', 'The latest sign off checks passed.']] : [])];
     let act;
-    if (back) act = '<div class="mt-do" data-s="done"><p><b>Put back ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk is open.</p></div>';
+    if (back) act = '<div class="mt-do" data-s="done"><p><b>Previous settings restored ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk is open.</p></div>';
     else if (kept) act = '<div class="mt-do" data-s="done"><p><b>Kept</b> by ' + miEsc(kept.by) + ' ' + miEsc(miAt(kept.at)) + '. The kiosk stays closed by Operating Hours.</p></div>';
     else if (undoing) act = '<div class="mt-do"><p>Restoring the previous settings. The visitor path is checked once more after that.</p></div>';
     else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can restore the previous settings or keep the kiosk closed.</p></div>';
@@ -802,7 +804,7 @@ function miPolicyView(fault) {
             '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep it closed</button></div></div>';
     }
     const flag = c ? '<div class="mt-flag"><span><b>Changed:</b> ' + miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miEsc(miAt(c.at)) + '</span></div>' : '';
-    miSet(P.body, miEffectHtml(rows) + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + (back || kept ? 'What happened' : undoing ? 'Being put back' : 'Your next step') + '</p>' + act + '</div></div>' +
+    miSet(P.body, miEffectHtml(rows) + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + (back || kept ? 'What happened' : undoing ? 'Being restored' : 'Your next step') + '</p>' + act + '</div></div>' +
         '<div class="mt-known">' + (flag ? '<h4>What was found</h4>' + flag : '') + '</div>');
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
 }
@@ -1035,12 +1037,12 @@ function miFixStage(inc) {
     const fix = miFix(inc, miData(inc.id));
     if (!fix || fix.test) return null;
     const pill = fix.automatic ? 'Fixing by itself' : 'Fixing';
-    if (fix.state === 'running') return [fix.label + ' is running' + (fix.automatic ? ' by itself' : fix.by ? ', approved by ' + fix.by : '') + ', about 30 seconds.', pill, true];
+    if (fix.state === 'running') return [miUpper(miFixSays(fix.label)) + ' is running' + (fix.automatic ? ' by itself' : fix.by ? ', approved by ' + fix.by : '') + ', about 30 seconds.', pill, true];
     // a dry run started nothing, so the fix still waits
     if (fix.state === 'started' && !fix.dryRun) return miCheckStage(fix, pill);
     if (fix.state === 'failed') return [fix.label + (fix.found === 'start' ? ': the start is recorded as failed.' : ': no clear result is recorded.') + ' ' + miNextOr(fix, 'This one needs a person.'), '', false];
     if (miDone(inc) || !inc.fix) return null;
-    return [miNext(fix).say(fix.label), '', false];
+    return [miUpper(miNext(fix).say(miFixSays(fix.label))), '', false];
 }
 
 // what the checks after a started fix found (verifyFix.js): still checking, passed, or which part is still broken. The
@@ -1097,7 +1099,7 @@ function mtBandExtra(v) {
             sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (v.sub || ''));
         } else if (mi.policy.undone && !busy) {
             text = 'The sign off checks pass again.';
-            sub = 'Put back ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
+            sub = 'Previous settings restored ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
         } else {
             // nothing is wrong now, and this is the next thing that will need somebody
             disk = typeof mtlDiskSoon === 'function' && mt.overview && !mt.overviewStale ? mtlDiskSoon(mt.overview.disk) : null;
@@ -1280,8 +1282,8 @@ function miFeedRows() {
             : look === 'fixed' ? 'The checks after the fix passed.'
             : look === 'gone' ? 'The newest check did not find it any more.'
                 : look ? 'Not checked again since ' + miClock(inc.last_seen_at) + '.'
-            : inc.fix && inc.fix.state === 'offer' ? inc.fix.label + miWaits(miFix(inc)) + '.'
-                : inc.fix && inc.fix.state === 'running' ? inc.fix.label + ' is running.' : '';
+            : inc.fix && inc.fix.state === 'offer' ? miUpper(miFixSays(inc.fix.label)) + miWaits(miFix(inc)) + '.'
+                : inc.fix && inc.fix.state === 'running' ? miUpper(miFixSays(inc.fix.label)) + ' is running.' : '';
         // the title of a restart already says how it ended, so its row says how long the server was gone instead
         const restart = miIsRestart(inc) && inc.verdict !== 'false-alarm', gap = restart ? miRestartGap(inc) : '';
         const after = restart ? (gap ? 'Gone for ' + gap + '.' : '') : tail;
@@ -1807,12 +1809,12 @@ function miFileGuidance(extra) {
     });
     // the sentences behind a cause are in the findings above, so only its name is repeated here
     const items = [].concat(
-        seen.map((c) => item('seen', away(c) ? 'Confirmed, but some readings point away' : 'Confirmed by the readings', c.title, [])),
+        seen.map((c) => item('seen', away(c) ? 'Confirmed, but some readings speak against it' : 'Confirmed by the readings', c.title, [])),
         list('possible').map((p) => item('', 'Possible, not confirmed', p.text, [])),
         // only findings that say they are firm get the firm tag
-        against.filter((a) => !told(a)).map((a) => (a.mixed ? item('not-seen-in-the-readings-kept', 'Some readings point away', a.title, [])
-            : a.limited === false ? item('not-seen', 'The readings point away', a.title, []) : item('not-seen-in-the-readings-kept', 'Not seen in the readings kept', a.title, []))),
-        unknown.map((u) => item('not-known', 'Cannot be told', u.texts.filter(Boolean).join(' '), u.check ? ['To find out: ' + u.check] : [])));
+        against.filter((a) => !told(a)).map((a) => (a.mixed ? item('not-seen-in-the-readings-kept', 'Some readings speak against it', a.title, [])
+            : a.limited === false ? item('not-seen', 'Unlikely', a.title, []) : item('not-seen-in-the-readings-kept', 'Not seen in the readings kept', a.title, []))),
+        unknown.map((u) => item('not-known', 'Could not be checked', u.texts.filter(Boolean).join(' '), u.check ? ['To find out: ' + u.check] : [])));
     if (!items.length && !steps.length) return '';
     return '<div class="mt-srv mt-guide"><h5>What the readings point to</h5>' + (items.length ? '<ul class="mt-inv-list mt-srv-list">' + items.join('') + '</ul>' : '') +
         (steps.length ? '<h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list">' + steps.map((s) => '<li>' + miEsc(s.text) + '</li>').join('') + '</ol>' : '') +

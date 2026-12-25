@@ -856,22 +856,22 @@ test('the incident file shows the advice in its four groups, each with its own t
     assert.equal(count(html, '<li><span class="mt-inv-here">Possible, not confirmed</span>'), 3);
     assert.equal(html.includes('<li><span class="mt-inv-here">Possible, not confirmed</span>The database program (MySQL) was slow or not running by itself.'), true);
     assert.equal(html.includes('<li data-v="not-seen-in-the-readings-kept"><span class="mt-inv-here">Not seen in the readings kept</span>Requests waited for a free database connection</li>'), true);
-    assert.equal(html.includes('<li data-v="not-seen"><span class="mt-inv-here">The readings point away</span>A server used a full core&#39;s worth of CPU over a reading</li>'), true);
-    assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Cannot be told</span>The readings cannot say whether a server started or restarted.' +
+    assert.equal(html.includes('<li data-v="not-seen"><span class="mt-inv-here">Unlikely</span>A server used a full core&#39;s worth of CPU over a reading</li>'), true);
+    assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Could not be checked</span>The readings cannot say whether a server started or restarted.' +
         `<small>To find out: ${LOG}</small></li>`), true);
     assert.equal(html.includes('</ul><h5 class="mt-gap">What you can do</h5><ol class="mt-inv-list"><li>A server stopped answering for a moment.'), true);
     assert.equal(count(html, '<ol'), 1);
     assert.equal(html.endsWith(`</ol><p class="mt-soft mt-inv-note">${NOTE} Confirmed is what the findings above mark as Seen: the readings show it, which is not proof that it caused the incident.</p></div>`), true, html.slice(-200));
     // confirmed first, then possible, then what the readings point away from, then what cannot be told, then the steps
-    const places = ['Confirmed by the readings', 'Possible, not confirmed', 'Not seen in the readings kept', 'The readings point away', 'Cannot be told', 'What you can do'].map((part) => html.indexOf(part));
+    const places = ['Confirmed by the readings', 'Possible, not confirmed', 'Not seen in the readings kept', 'Unlikely', 'Could not be checked', 'What you can do'].map((part) => html.indexOf(part));
     assert.deepEqual(places, [...places].sort((a, b) => a - b));
     assert.equal(places.includes(-1), false);
 });
 
 test('the incident file leaves out a group that has nothing, and only speaks of "confirmed" when something is', () => {
     const cpu = shown(guidanceFor(found('cpu')));
-    for (const tag of ['Confirmed', 'Possible, not confirmed', 'Cannot be told', 'Not seen in the readings kept', 'mark as Seen']) assert.equal(cpu.includes(tag), false, tag);
-    assert.equal(count(cpu, '<span class="mt-inv-here">The readings point away</span>'), 2);
+    for (const tag of ['Confirmed', 'Possible, not confirmed', 'Could not be checked', 'Not seen in the readings kept', 'mark as Seen']) assert.equal(cpu.includes(tag), false, tag);
+    assert.equal(count(cpu, '<span class="mt-inv-here">Unlikely</span>'), 2);
     assert.equal(count(cpu.slice(cpu.indexOf('<ol')), '<li>'), 2);
     assert.equal(cpu.endsWith(`<p class="mt-soft mt-inv-note">${NOTE}</p></div>`), true);
     // steps alone, or groups alone, still make a block
@@ -887,38 +887,38 @@ test('a cause the readings show while some of them point away is one line in the
     // the advice itself still keeps the two apart
     assert.deepEqual([keysOf(answer.seen), answer.against.filter((a) => a.mixed).map((a) => a.key)], [['blocked'], ['blocked']]);
     const mixed = shown(answer);
-    assert.equal(mixed.includes(line('seen', 'Confirmed, but some readings point away', 'A server was blocked and could not answer')), true, mixed);
+    assert.equal(mixed.includes(line('seen', 'Confirmed, but some readings speak against it', 'A server was blocked and could not answer')), true, mixed);
     assert.equal(count(mixed, 'A server was blocked and could not answer'), 1);
-    assert.equal(mixed.includes('<span class="mt-inv-here">Some readings point away</span>'), false);
+    assert.equal(mixed.includes('<span class="mt-inv-here">Some readings speak against it</span>'), false);
     assert.equal(mixed.includes('<span class="mt-inv-here">Confirmed by the readings</span>'), false);
     // a cause that is plainly seen keeps the plain tag, next to one that is mixed
     const two = shown({ seen: [{ key: 'blocked', title: 'One' }, { key: 'pool', title: 'Two' }], against: [{ key: 'pool', title: 'Two', limited: true, mixed: true }, { key: 'busy', title: 'Three', limited: false, mixed: false }] });
-    assert.equal(two.includes(line('seen', 'Confirmed by the readings', 'One') + line('seen', 'Confirmed, but some readings point away', 'Two') + line('not-seen', 'The readings point away', 'Three')), true, two);
+    assert.equal(two.includes(line('seen', 'Confirmed by the readings', 'One') + line('seen', 'Confirmed, but some readings speak against it', 'Two') + line('not-seen', 'Unlikely', 'Three')), true, two);
     // readings against the same cause that are not marked as mixed do not change what "confirmed" says
     const plainAgainst = shown({ seen: [{ key: 'pool', title: 'Two' }], against: [{ key: 'pool', title: 'Two', limited: true, mixed: false }] });
     assert.equal(plainAgainst.includes(line('seen', 'Confirmed by the readings', 'Two') + line('not-seen-in-the-readings-kept', 'Not seen in the readings kept', 'Two')), true, plainAgainst);
     // mixed readings with no confirmed cause of that key to join keep a line of their own, so they are never lost
     const alone = shown({ seen: [{ key: 'blocked', title: 'One' }], against: [{ key: 'pool', title: 'Two', limited: true, mixed: true }] });
-    assert.equal(alone.includes(line('seen', 'Confirmed by the readings', 'One') + line('not-seen-in-the-readings-kept', 'Some readings point away', 'Two')), true, alone);
+    assert.equal(alone.includes(line('seen', 'Confirmed by the readings', 'One') + line('not-seen-in-the-readings-kept', 'Some readings speak against it', 'Two')), true, alone);
     // a key that is missing, empty or not a word joins nothing
     for (const key of [undefined, null, '', 7, true]) {
         const loose = shown({ seen: [{ key, title: 'One' }], against: [{ key, title: 'Two', limited: true, mixed: true }] });
-        assert.equal(loose.includes(line('seen', 'Confirmed by the readings', 'One') + line('not-seen-in-the-readings-kept', 'Some readings point away', 'Two')), true, `${JSON.stringify(key)}: ${loose}`);
+        assert.equal(loose.includes(line('seen', 'Confirmed by the readings', 'One') + line('not-seen-in-the-readings-kept', 'Some readings speak against it', 'Two')), true, `${JSON.stringify(key)}: ${loose}`);
     }
 });
 
 test('the incident file only calls a finding firm when the advice itself says it is: anything else is "not seen in the readings kept"', () => {
     const tagOf = (item) => shown({ against: [{ key: 'pool', title: 'Requests waited', ...item }] }).match(/<li data-v="([a-z-]+)"><span class="mt-inv-here">([^<]+)<\/span>Requests waited<\/li>/).slice(1);
-    assert.deepEqual(tagOf({ limited: false }), ['not-seen', 'The readings point away']);
-    assert.deepEqual(tagOf({ limited: false, mixed: false }), ['not-seen', 'The readings point away']);
+    assert.deepEqual(tagOf({ limited: false }), ['not-seen', 'Unlikely']);
+    assert.deepEqual(tagOf({ limited: false, mixed: false }), ['not-seen', 'Unlikely']);
     // no word on it at all is not a firm finding
     assert.deepEqual(tagOf({}), ['not-seen-in-the-readings-kept', 'Not seen in the readings kept']);
     for (const limited of [true, undefined, null, 0, '', 'false', 'no', 1, {}, []]) assert.deepEqual(tagOf({ limited }), ['not-seen-in-the-readings-kept', 'Not seen in the readings kept'], JSON.stringify(limited));
-    assert.deepEqual(tagOf({ limited: false, mixed: true }), ['not-seen-in-the-readings-kept', 'Some readings point away']);
+    assert.deepEqual(tagOf({ limited: false, mixed: true }), ['not-seen-in-the-readings-kept', 'Some readings speak against it']);
 });
 
 test('the incident file gives each check once: what cannot be told and shares a check is one line, and a check that is also a step is not printed', () => {
-    const line = (text, check) => `<li data-v="not-known"><span class="mt-inv-here">Cannot be told</span>${text}${check ? `<small>To find out: ${check}</small>` : ''}</li>`;
+    const line = (text, check) => `<li data-v="not-known"><span class="mt-inv-here">Could not be checked</span>${text}${check ? `<small>To find out: ${check}</small>` : ''}</li>`;
     const html = shown({
         unknown: [{ key: 'pool', text: 'One.', check: 'Look here.' }, { key: 'restart', text: 'Two.', check: 'Look there.' }, { key: 'blocked', text: 'Three.', check: 'Look here.' }, { key: null, text: 'Four.' },
             { key: null, text: 'Five.', check: 'Look here, too.' }, { key: 'busy', text: 'Six.', check: 'Do this.' }, { key: null, text: 'Seven.' }, { key: null, text: 'Eight.', check: 'Look there.' }],
@@ -960,7 +960,7 @@ test('the incident file adds no line under an item that has none: no check, no s
     const line = (v, tag, text) => `<li data-v="${v}"><span class="mt-inv-here">${tag}</span>${text}</li>`;
     // something that cannot be told with no check, or an empty one, gets no "Check:" line
     const told = shown({ unknown: [{ key: null, text: 'One thing.' }, { key: null, text: 'Another thing.', check: '' }, { key: null, text: 'A third thing.', check: null }] });
-    assert.equal(told.includes(line('not-known', 'Cannot be told', 'One thing.') + line('not-known', 'Cannot be told', 'Another thing.') + line('not-known', 'Cannot be told', 'A third thing.')), true, told);
+    assert.equal(told.includes(line('not-known', 'Could not be checked', 'One thing.') + line('not-known', 'Could not be checked', 'Another thing.') + line('not-known', 'Could not be checked', 'A third thing.')), true, told);
     assert.equal(told.includes('Check'), false);
     assert.equal(told.includes('undefined') || told.includes('null'), false);
     // a confirmed cause whose sentences are missing, or are not a list, still shows its name
@@ -994,7 +994,7 @@ test('readings that could not be read: the readings part of the incident file sa
     const html = shown(guidanceFor(null));
     assert.equal(whole.endsWith(`${html}</section>`), true);
     assert.equal(count(html, '<li'), 2);
-    assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Cannot be told</span>This advice had no findings it could use, so it says nothing about what caused this incident. ' +
+    assert.equal(html.includes('<li data-v="not-known"><span class="mt-inv-here">Could not be checked</span>This advice had no findings it could use, so it says nothing about what caused this incident. ' +
         'That is not a sign that nothing was wrong.</li>'), true);
     assert.equal(html.includes('<ol class="mt-inv-list"><li>Open this incident file again in a few minutes. If the advice still has no findings to use, check the server log (logs folder) for an error about the readings.</li></ol>'), true);
     // the check is the step, so it is not printed a second time under the line
@@ -1029,7 +1029,7 @@ test('the advice block is only text to read: no button, link or other tag, even 
     assert.equal(html.includes('&lt;button onclick=&quot;run()&quot;&gt;Restart&lt;/button&gt; &lt;em&gt;again&lt;/em&gt;<small>To find out: &lt;input type=&quot;submit&quot;&gt;</small>'), true, html);
     // a finding that does not say it is firm is not shown as firm
     assert.equal(html.includes('<li data-v="not-seen-in-the-readings-kept"><span class="mt-inv-here">Not seen in the readings kept</span>&lt;u&gt;x&lt;/u&gt;</li>'), true);
-    assert.equal(html.includes('<span class="mt-inv-here">The readings point away</span>'), false);
+    assert.equal(html.includes('<span class="mt-inv-here">Unlikely</span>'), false);
     // the check itself can fail: a real button in the block is found
     assert.equal(/[<>]/.test(withoutItsTags(html.replace('</ol>', '</ol><button>Run</button>'))), true);
     // and every answer the server can give is shown without one

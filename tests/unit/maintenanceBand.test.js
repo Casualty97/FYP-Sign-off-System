@@ -109,7 +109,7 @@ test('the panel and the list say it too, and nothing is offered to start for a f
         return { tag: page.parts['mt-f-tag'].innerHTML.replace('<i></i>', ''), tone: page.parts['mt-fault'].dataset.tone, start: body.includes('data-act="approve"'), body, feed: feed.kind + ': ' + feed.how };
     };
     const now = said({});
-    assert.deepEqual([now.tag, now.tone, now.start, now.feed], ['Fault found', 'red', true, 'bad: Start the kiosk server waits for approval.']);
+    assert.deepEqual([now.tag, now.tone, now.start, now.feed], ['Fault found', 'red', true, 'bad: The fix "Start the kiosk server" waits for approval.']);
     const gone = said({ look: 'gone' });
     assert.deepEqual([gone.tag, gone.tone, gone.start, gone.feed], ['Not found any more', 'grey', false, 'look: The newest check did not find it any more.']);
     assert.match(gone.body, /Nothing to do now<\/p><p class="mt-go-why">The newest check did not find the fault any more\. When it stays that way, the incident closes by itself\./);
@@ -119,7 +119,7 @@ test('the panel and the list say it too, and nothing is offered to start for a f
     assert.ok(back.body.includes('did not find the fault any more.</p>') && !back.body.includes('closes'));
     // a fix that runs keeps its own words
     const runs = said({ look: 'gone', fix: { ...offer, state: 'running' } });
-    assert.match(runs.body.replace(/<[^>]*>/g, ''), /Start the kiosk server is running\./);
+    assert.match(runs.body.replace(/<[^>]*>/g, ''), /The fix &quot;Start the kiosk server&quot; is running\./);
     assert.ok(!runs.body.includes('Nothing to do now'));
     // nobody looked: the fix stays on offer
     const old = said({ look: 'old' });
@@ -392,7 +392,7 @@ test('a disk that may be full soon is told with its range, unless something is w
     // the sentence stays while a check runs
     const checking = pageOf({ o: overview({ disk: FILLING }) });
     checking.run('mt.checking = true;');
-    assert.deepEqual([bandOf(checking).s, bandOf(checking).text, bandOf(checking).sub], ['checking', said.text, 'Walking the visitor path now.']);
+    assert.deepEqual([bandOf(checking).s, bandOf(checking).text, bandOf(checking).sub], ['checking', said.text, 'Checking the five steps now.']);
     const page = pageOf({ o: overview({ disk: FILLING }) });
     page.run('mt.overviewStale = true');
     assert.equal(bandOf(page).text, 'Visitors can sign off.', 'an overview that could not be read again');

@@ -186,7 +186,7 @@ const maintenanceVerdict = (() => {
         v.kiosk = !kiosk ? '' : back ? 'back' : 'down';
         v.base = v.s;
         // a check going on never covers a fault or a warning
-        if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Walking the visitor path now.' });
+        if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Checking the five steps now.' });
         return v;
     }
 

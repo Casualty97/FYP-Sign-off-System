@@ -313,11 +313,11 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
     assert.match(bare.sub, /^Visitors can still sign off\. The wall screen/);
 
     // the page knows where the fix stands
-    const waiting = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server waits for a System Admin to approve it.', pill: '', fixing: false } });
+    const waiting = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'The fix "Start the kiosk server" waits for a System Admin to approve it.', pill: '', fixing: false } });
     assert.equal(waiting.s, 'fault');
     assert.equal(waiting.pill, 'Fault found');
-    assert.equal(waiting.sub, 'Visitors can still sign off. Start the kiosk server waits for a System Admin to approve it.');
-    const fixing = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server is running by itself, about 30 seconds.', pill: 'Fixing by itself', fixing: true } });
+    assert.equal(waiting.sub, 'Visitors can still sign off. The fix "Start the kiosk server" waits for a System Admin to approve it.');
+    const fixing = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'The fix "Start the kiosk server" is running by itself, about 30 seconds.', pill: 'Fixing by itself', fixing: true } });
     assert.equal(fixing.s, 'fixing');
     assert.equal(fixing.base, 'fixing');
     assert.equal(fixing.pill, 'Fixing by itself');

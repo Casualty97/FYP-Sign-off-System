@@ -123,9 +123,9 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
 }
 
 const NEEDS = ' This one needs a person.';
-const WAITS = ['Start the kiosk server waits for a System Admin to approve it.', ''];
+const WAITS = ['The fix "Start the kiosk server" waits for a System Admin to approve it.', ''];
 for (const [name, events, more, fix, band, inFile, dot] of [
-    ['is being started', [AUTO], { now: 2 }, 'Fix ran by itself Start the kiosk server is running. This takes about 30 seconds.', ['Start the kiosk server is running by itself, about 30 seconds.', 'Fixing by itself'], 'Start the kiosk server is running', ''],
+    ['is being started', [AUTO], { now: 2 }, 'Fix ran by itself The fix &quot;Start the kiosk server&quot; is running. This takes about 30 seconds.', ['The fix "Start the kiosk server" is running by itself, about 30 seconds.', 'Fixing by itself'], 'The fix &quot;Start the kiosk server&quot; is running', ''],
     ['is still being checked', [JANE, STARTED], { now: 3, checking: true }, 'Approved by jane Start the kiosk server started. Checking that the kiosk server answers', [/^Start the kiosk server started\. Checking that/, 'Fixing'], 'Fix ran: Start the kiosk server, approved by jane 1 What changed', ''],
     ['never answered, after an older run that failed', [JANE, [2, 'fix-done', { ok: false, message: 'Failed to start server' }], [13, ...AUTO.slice(1)]], { now: 16 }, 'Fix ran by itself Fix ran, but no clear result is recorded. Start the kiosk server ran at 9:13 am.', [`Start the kiosk server: no clear result is recorded.${NEEDS}`, ''], '(no clear result is recorded)', ''],
     ['failed to start', [JANE, [2, 'fix-done', { ok: false, message: 'Failed to start server' }]], {}, 'Approved by jane The start is recorded as failed. Start the kiosk server ran at 9:02 am. Failed to start server.', [`Start the kiosk server: the start is recorded as failed.${NEEDS}`, ''],
@@ -155,8 +155,8 @@ for (const [name, events, more, fix, band, inFile, dot] of [
         [`The kiosk server was already running, so nothing was started. The kiosk server did not answer every time.${NEEDS}`, ''], 'Nothing was started', ''],
     ['is a dry run with a lost answer', [[1, 'fix', { ...AUTO[2], dryRun: true }]], {}, 'Dry run Dry run: nothing was started.', WAITS, ['No fix was approved Dry run: nothing was started', '9:01 am Due by itself: start the kiosk server (dry run, nothing was started) 4 How it ended'], ''],
     ['is a test with a lost answer', [[1, 'fix', { ...JANE[2], test: true }]], TEST, 'Approved by jane Test: nothing was started.', [undefined, undefined], 'Approved by jane Test: nothing was started', ''],
-    ['ran, and the incident is still open long after it', [JANE, STARTED, FAILED], { now: 40 }, 'Start the kiosk server Fixes need approval, so it waits for you. The incident is still open after the run at 9:02 am.', WAITS, 'Start the kiosk server waits for approval', 'red'],
-    ['ran before the incident came back', [JANE, STARTED, PASSED, QUIET, [30, 'reopened', {}]], { now: 32 }, 'Start the kiosk server Fixes need approval, so it waits for you. Approve and start', WAITS, 'No fix was approved since it came back Start the kiosk server waits for approval', 'green']
+    ['ran, and the incident is still open long after it', [JANE, STARTED, FAILED], { now: 40 }, 'Start the kiosk server Fixes need approval, so it waits for you. The incident is still open after the run at 9:02 am.', WAITS, 'The fix &quot;Start the kiosk server&quot; waits for approval', 'red'],
+    ['ran before the incident came back', [JANE, STARTED, PASSED, QUIET, [30, 'reopened', {}]], { now: 32 }, 'Start the kiosk server Fixes need approval, so it waits for you. Approve and start', WAITS, 'No fix was approved since it came back The fix &quot;Start the kiosk server&quot; waits for approval', 'green']
 ]) {
     test(`an open incident whose fix ${name}`, async () => {
         routes.engine.fixer = { isRunning: () => false, isVerifying: () => !!more.checking };
