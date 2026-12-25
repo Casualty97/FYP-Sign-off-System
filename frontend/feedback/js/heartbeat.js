@@ -4,6 +4,8 @@
 //    - the server has not answered for 30 seconds -> an "offline" screen. When the server answers again the kiosk
 //      comes back by itself: the page is loaded again when the server was started in between (a power cut, a restart),
 //      and only uncovered when just the network was away, so a visitor's answers stay;
+//    - a server that has not reached its database since it started counts as no answer: the questions and the settings of
+//      a page that was loaded meanwhile could not be read, so that page is loaded again when the server is ready;
 //    - the policies have the kiosk closed (off hours in Automatic mode) -> a "closed" screen with the time it opens
 //      again. It comes back by itself when the kiosk opens.
 //    On the start page nobody has begun a visit, so the closed screen and a reload come at once. A visitor in the
@@ -206,6 +208,10 @@
             if (response.ok) answer = await response.json();
         } catch { /* no answer */ }
         clearTimeout(tooLong);
+        if (answer && answer.ready === false) {
+            answer = null;
+            restarted = true;
+        }
 
         if (answer && answer.online) {
             lastAnswer = Date.now();
