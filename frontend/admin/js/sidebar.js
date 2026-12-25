@@ -92,12 +92,14 @@ function navRefreshGroups() {
     }
 }
 
-// The Incidents count also shows on the Monitoring heading, so a folded group cannot hide it
+// The Incidents count also shows on the Monitoring heading and on the menu button of a narrow window, so a folded group or
+// a folded menu cannot hide it
 function navMirrorBadges() {
-    for (const group of navGroups()) {
-        const mirror = group.querySelector('.nav-group-badge');
-        if (!mirror) continue;
-        const badge = [...group.querySelectorAll('.nav-item .inc-nav-badge')].find((b) => !b.hidden && navAllowed(b.closest('.nav-item')));
+    const places = navGroups().map((group) => [group, group.querySelector('.nav-group-badge')]);
+    places.push([navSidebar(), document.getElementById('nav-menu-badge')]);
+    for (const [from, mirror] of places) {
+        if (!from || !mirror) continue;
+        const badge = [...from.querySelectorAll('.nav-item .inc-nav-badge')].find((b) => !b.hidden && navAllowed(b.closest('.nav-item')));
         if (mirror.hidden !== !badge) mirror.hidden = !badge;
         if (!badge) continue;
         if (mirror.textContent !== badge.textContent) mirror.textContent = badge.textContent;
@@ -206,6 +208,7 @@ function navFilter(query) {
     const words = navPlain(query).split(' ').filter(Boolean);
     const searching = words.length > 0;
     sidebar.classList.toggle('is-searching', searching);
+    navSayMenu();
     let found = 0;
     for (const link of navLinks()) {
         link.classList.remove('nav-miss', 'nav-hit-was', 'nav-hit-also', 'nav-cursor');
@@ -265,6 +268,48 @@ function navSearchKey(event) {
     }
 }
 
+// ---- the menu of a narrow window ----
+// Up to 1024 px wide the menu stands over the page, so there it is folded behind one button that names the open page
+// (admin.css). In a wide window that button is hidden and is-menu-open changes nothing.
+function navMenuButton() {
+    return document.getElementById('nav-menu-btn');
+}
+
+// the list shows while the menu is open or a search runs
+function navMenuShows() {
+    const sidebar = navSidebar();
+    return !!sidebar && (sidebar.classList.contains('is-menu-open') || sidebar.classList.contains('is-searching'));
+}
+
+function navSayMenu() {
+    const button = navMenuButton();
+    if (button) button.setAttribute('aria-expanded', navMenuShows() ? 'true' : 'false');
+}
+
+function navSetMenu(open) {
+    const sidebar = navSidebar();
+    if (sidebar) sidebar.classList.toggle('is-menu-open', open);
+    navSayMenu();
+}
+
+function navNameMenu() {
+    const name = document.getElementById('nav-menu-page'), sidebar = navSidebar();
+    if (!name || !sidebar) return;
+    // a page without a link in the menu goes by its own heading
+    const label = sidebar.querySelector('.nav-item.active .nav-label') || document.querySelector('.page.active h2'), text = label ? label.textContent.trim() : '';
+    if (name.textContent !== text) name.textContent = text;
+}
+
+// Folds the list and empties the search, in a narrow window only. back: the keyboard goes to the button, because the link
+// it was on is gone
+function navCloseMenu(back = true) {
+    const button = navMenuButton(), input = document.getElementById('nav-search');
+    if (!button || !button.checkVisibility()) return;
+    if (input) navClearSearch(input);
+    navSetMenu(false);
+    if (back) button.focus({ preventScroll: true });
+}
+
 function navInit() {
     const sidebar = navSidebar();
     if (!sidebar) return;
@@ -278,12 +323,27 @@ function navInit() {
     navLastActive = sidebar.querySelector('.nav-item.active'); // <Jun Kai/>
     navSyncInert(); // <Jun Kai/>
 
+    navNameMenu();
     sidebar.addEventListener('click', (event) => {
+        if (event.target.closest('#nav-menu-btn')) { if (navMenuShows()) navCloseMenu(); else navSetMenu(true); return; }
+        if (event.target.closest('.nav-item')) { navCloseMenu(); return; }
         const toggle = event.target.closest('.nav-group-toggle');
         if (!toggle || sidebar.classList.contains('is-searching')) return;
         const group = toggle.closest('.nav-group');
         navSetFolded(group, !group.classList.contains('is-folded'));
         navSaveFolds();
+    });
+
+    // the search box has its own Escape, which empties it first
+    sidebar.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented && sidebar.classList.contains('is-menu-open')) navCloseMenu();
+    });
+
+    // the window gets narrow, or somebody zooms in, while the keyboard is on a link: the menu opens around it, or the link would
+    // go away and take the keyboard with it
+    window.matchMedia('(max-width: 1024px)').addEventListener('change', (query) => {
+        const at = document.activeElement;
+        if (query.matches && at && sidebar.contains(at) && at.closest('.sidebar-section')) navSetMenu(true);
     });
 
     const input = document.getElementById('nav-search');
@@ -310,6 +370,9 @@ function navInit() {
             if (now !== navLastActive) {
                 navLastActive = now;
                 if (now) navRevealActive();
+                navNameMenu();
+                // opened from somewhere else on the page (a button, the top bar): the list does not stay over the new page
+                if (navMenuShows()) navCloseMenu(sidebar.contains(document.activeElement));
             }
             navSyncInert();
         }
