@@ -137,14 +137,21 @@ const maintenanceReliability = (() => {
         };
     }
 
-    // the one line the closed card shows
-    function line(t) {
+    // when the newest of these days ended, on the clock of this browser: "8 am today". A fault after that is in none of them
+    function upTo(days, now) {
+        const end = new Date(dayMs(days[days.length - 1].day) + DAY), at = end.getHours() % 12 || 12, half = end.getHours() < 12 ? 'am' : 'pm';
+        const min = end.getMinutes() ? ':' + String(end.getMinutes()).padStart(2, '0') : '';
+        return at + min + ' ' + half + (end.toDateString() === new Date(now).toDateString() ? ' today' : ' on ' + DOW[end.getDay()] + ' ' + end.getDate() + ' ' + MON[end.getMonth()]);
+    }
+
+    // the one line the closed card shows. end: from upTo
+    function line(t, end) {
         if (!t.days) return 'No day counted by the current rules yet.';
         if (!t.known) return 'The watched time of these days was not kept.';
         if (!t.watched) return 'No health check was saved on these days.';
         // the hours out of the days whose watched time is known; a day that was not kept is not counted as unwatched
-        return (t.down > 0 ? 'Up ' + pct(t.uptime) + ' of the time watched' : 'No down time seen in the time watched') + ' in the past ' + SPAN + ' days (' + dur(t.watched) + ' of ' + (t.known * 24) + ' h).' +
-            (t.faultsKnown ? ' ' + (t.faults ? plural(t.faults, 'fault') : 'No faults') + '.' : '');
+        return (t.down > 0 ? 'Up ' + pct(t.uptime) + ' of the time watched' : 'No down time seen in the time watched') + ' in the ' + SPAN + ' days up to ' + end + ' (' + dur(t.watched) + ' of ' + (t.known * 24) + ' h).' +
+            (t.faultsKnown ? ' ' + (t.faults ? plural(t.faults, 'new fault') : 'No new faults') + '.' : '') + (t.missing ? ' ' + plural(t.missing, 'day') + (t.missing === 1 ? ' is' : ' are') + ' not counted yet.' : '');
     }
 
     // the notes under the table: what the numbers leave out, said once. quietMinutes: how long a fault has to stay away
@@ -155,13 +162,13 @@ const maintenanceReliability = (() => {
         if (t.unwatched) out.push(plural(t.unwatched, 'day') + ' had no health check saved, so nothing is known about ' + (t.unwatched === 1 ? 'it' : 'them') + '.');
         if (t.older) out.push(plural(t.older, 'day') + ' worked out by older rules ' + (t.older === 1 ? 'is' : 'are') + ' shown but left out of the totals.');
         if (t.down > 0) out.push('Down for ' + dur(t.down) + ' in all.');
-        if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' on average until a fault counted as recovered' + (t.recoverN > 1 ? ', the longest ' + dur(t.recoverMax) : '') + '.' + (num(quietMinutes) > 0 ? ' That includes the wait at the end: an incident only closes once the fault has stayed away for ' + plural(num(quietMinutes), 'minute') + ' (as it is set now).' : ''));
+        if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' of watched time on average until a fault counted as recovered' + (t.recoverN > 1 ? ', the longest ' + dur(t.recoverMax) : '') + '.' + (num(quietMinutes) > 0 ? ' That includes the wait at the end: an incident only closes once the fault has stayed away for ' + plural(num(quietMinutes), 'minute') + ' (as it is set now).' : ''));
         if (t.faults && t.recoverN < t.faults) out.push('Time to recover is known for ' + t.recoverN + ' of ' + plural(t.faults, 'fault') + ': a fault that is still open, or that was written after it was over, has none.');
         if (t.faults) out.push('Time to detect is known for ' + t.detectN + ' of ' + plural(t.faults, 'fault') + (t.detectN ? ' (' + dur(t.detectSum / t.detectN) + ' on average)' : '') + ': only some kinds of fault save when the problem began, for example a service that stopped answering.');
         return out;
     }
 
-    return { pick, label, dur, pct, cells, summary, line, notes, SPAN };
+    return { pick, label, dur, pct, cells, summary, upTo, line, notes, SPAN };
 })();
 
 const MTR_KEY = 'mtRelOpen';
@@ -232,11 +239,11 @@ function mtrPaint(force) {
         return;
     }
     const t = R.summary(days);
-    E.sum.textContent = R.line(t);
+    E.sum.textContent = R.line(t, R.upTo(days, Date.now()));
     const here = new Date(Date.parse(days[0].day + 'T00:00:00Z'));
     const from = here.toLocaleTimeString([], { hour: 'numeric', minute: here.getMinutes() ? '2-digit' : undefined });
     const run = mtr.data.recorder && mtr.data.recorder.lastRun;
-    const foot = ['The past ' + R.SPAN + ' days as UTC days (each from ' + from + ' to ' + from + ' here). Only the time the health checks ran is watched: time the PC was off or the admin server was stopped counts as neither up nor down.']
+    const foot = ['The past ' + R.SPAN + ' days as UTC days (each from ' + from + ' to ' + from + ' here). Only the time the health checks ran is watched: time the PC was off or the admin server was stopped counts as neither up nor down. A stop that is shorter than two usual waits between the checks is not seen. A fault counts on the day it began.']
         .concat(R.notes(t, mtr.data.recorder && mtr.data.recorder.quietMinutes))
         .concat(run ? ['Counted once an hour, last at ' + mtrStamp(run.at) + '.'] : []);
     // the recorder's own message stays in the server log; the card only says that the days may be out of date
