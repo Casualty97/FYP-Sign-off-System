@@ -694,6 +694,11 @@ async function archiveStep(cookie) {
           const wrong = rows.findIndex((l, i) => i > 0 && (Date.parse(l.created_at) - Date.parse(rows[i - 1].created_at) || l.id - rows[i - 1].id) > 0);
           return rows.length >= 2 && wrong === -1 || `rows: ${rows.length}, wrong from row ${wrong} on`;
         }, { headers: { cookie } });
+        await expect('GET /api/admin/audit-logs searches the sentence of the page, oldest first, and counts what it found', `${BASE}/api/admin/audit-logs?list=1&limit=5&order=asc&search=signed%20in&action=LOGIN`, (r) => {
+          const { logs = [], total, all, days = {} } = r.body || {};
+          const sorted = logs.every((l, i) => !i || Date.parse(l.created_at) >= Date.parse(logs[i - 1].created_at));
+          return logs.length >= 1 && logs.every((l) => l.action === 'LOGIN') && sorted && total >= logs.length && all >= total && Object.keys(days).length >= 1 || `rows: ${logs.length}, total: ${total}, all: ${all}, sorted: ${sorted}`;
+        }, { headers: { cookie } });
         // <Jun Kai end>
         // anomaly detection: the settings round trip, then one test incident through acknowledge, verdict and resolve
         const AIOPS = `${BASE}/api/admin/aiops`;

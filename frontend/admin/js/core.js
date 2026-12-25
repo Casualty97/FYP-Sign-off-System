@@ -147,10 +147,7 @@
 //    let currentEmailViewingId        - Track email ID being viewed (DONE BY PRETI)
 //    let currentAuditPage             - Current audit logs pagination page (DONE BY PRETI)
 //    let auditLogsPerPage             - Items per page for audit logs (DONE BY PRETI)
-//    let currentSortField             - Current audit sort column (DONE BY PRETI)
 //    let currentSortDirection         - Audit sort direction (DONE BY PRETI)
-//    let allAuditLogs                 - Store all loaded audit logs (DONE BY PRETI)
-//    let filteredAuditLogs            - Store filtered audit logs (DONE BY PRETI)
 //    let allFeedbackData              - ALL not_archived records (DONE BY PRETI)
 //    let filteredFeedbackData         - Filtered feedback results (DONE BY PRETI)
 //    let feedbackCurrentPage          - Current feedback page (DONE BY PRETI)
@@ -181,11 +178,10 @@
 //    function formatRoleName()        - Format role names for display (DONE BY PRETI)
 //
 // 3. AUDIT LOGS MANAGEMENT (DONE BY PRETI)
-//    async function loadAuditLogs()   - Load all audit log entries (DONE BY PRETI)
+//    async function loadAuditLogs()   - Load the first page of the audit log (DONE BY PRETI)
+//    <Jun Kai/> the server filters, sorts and counts the whole log: loadAuditPage() asks it for the 50 entries of a page
 //    function populateUserFilter()    - Populate user filter dropdown (DONE BY PRETI)
 //    function filterAuditLogs()       - Filter logs by search, action, user, target, IP, date (DONE BY PRETI)
-//    function sortFilteredLogs()      - Sort filtered logs by current sort field (DONE BY PRETI)
-//    function displayAuditLogsPage()  - Display current page of filtered logs (DONE BY PRETI)
 //    function updateAuditTable()      - Update audit logs table display (DONE BY PRETI)
 //    <Jun Kai/> admin redesign: the table is now a list of events under a heading per day, each written as a
 //    sentence (AUDIT_SENTENCES, auditSentence, auditRow); the old column sort, badge colours, filter panel and counters went
@@ -194,7 +190,6 @@
 //    function nextAuditPage()         - Navigate to next audit page (DONE BY PRETI)
 //    function clearAllFilters()       - Reset all filters to default (DONE BY PRETI)
 //    function setDateRangePreset()    - Set date range (today/week/month) (DONE BY PRETI)
-//    async function downloadAuditExcel() - Download filtered logs as CSV/Excel (DONE BY PRETI)
 //
 // 4. DASHBOARD MANAGEMENT (DONE BY PRETI)
 //    let visitorTrendsChart           - Visitor trends chart instance (DONE BY PRETI)
@@ -903,10 +898,7 @@ let currentEmailViewingId = null;
 // Audit logs pagination and filtering
 let currentAuditPage = 1;
 let auditLogsPerPage = 50;
-let currentSortField = 'created_at';
 let currentSortDirection = 'desc';
-let allAuditLogs = [];
-let filteredAuditLogs = [];
 
 // Lost and found reports - changes made by nick
 let allLostFoundReports = [];

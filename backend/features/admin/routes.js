@@ -4767,37 +4767,7 @@ router.put('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => 
 // ==================== 16. AUDIT LOGS ROUTES ====================
 
 // Get audit logs
-router.get('/audit-logs', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
-    const { limit = 100, offset = 0 } = req.query;
-    
-    const query = `
-        SELECT * FROM audit_logs 
-        ORDER BY created_at DESC, id DESC 
-        LIMIT ? OFFSET ?
-    `; // <Jun Kai/> by id too: a delete can start and end in the same second
-    
-    db.all(query, [parseInt(limit), parseInt(offset)], (err, logs) => {
-        if (err) {
-            console.error('❌ Error fetching audit logs:', err);
-            return res.status(500).json({ error: 'Database error' });
-        }
-        
-        // Get total count
-        db.get('SELECT COUNT(*) as total FROM audit_logs', [], (err, countResult) => {
-            if (err) {
-                return res.json({ success: true, logs: logs, total: logs.length });
-            }
-            
-            res.json({
-                success: true,
-                logs: logs,
-                total: countResult.total,
-                limit: parseInt(limit),
-                offset: parseInt(offset)
-            });
-        });
-    });
-});
+router.get('/audit-logs', auth.requireAuth, auth.requireAdmin, require('./auditList').handler); // <Jun Kai/> system admins only
 
 // ==================== 17. HELPER FUNCTIONS ====================
 
