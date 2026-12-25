@@ -8269,6 +8269,8 @@ html[data-theme="dark"] .health-card:is(.health-unknown, .health-off) { backgrou
 .policy-tile-label { font-size: 12px; font-weight: 600; color: var(--color-dark-gray); }
 .policy-tile-value { font-size: 22px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; color: var(--theme-text-color); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .policy-tile-hint { font-size: 12px; line-height: 1.45; color: var(--color-muted); }
+.policy-now-row { flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.policy-now-row .ui-btn { padding: 6px 12px; font-size: 13px; }
 .policy-tile-stop { background: #fbf3f9; border-color: #ecc9e2; }
 .policy-tile-stop .policy-tile-value { color: #8a3079; }
 .policy-tile-start { background: #effaf6; border-color: #b9e8d9; }

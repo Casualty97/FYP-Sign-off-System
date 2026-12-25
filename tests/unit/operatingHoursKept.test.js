@@ -765,7 +765,7 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     put(POLICIES, { schedules: [policy(1, 'Lunch', { action: 'stop', schedule_type: 'specific_date', specific_date: '2026-12-01' }), policy(2, 'Day', { start_time: '00:00', end_time: '00:00' })] });
     await send('POST', '/server-schedules', NEW);
     await open();
-    assert.deepEqual([show('policies-problem', 'policies-again', 'mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].checked, elements['mode-status'].textContent], [[null, null, null], true, true, 'Automatic mode']);
+    assert.deepEqual([show('policies-problem', 'policies-again', 'mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].checked, elements['mode-status'].textContent], [[null, null, null], true, true, 'Automatic mode: on']);
     assert.match(elements['policy-list'].innerHTML, /Lunch/);
 
     put(POLICIES, '{"cut');
@@ -814,10 +814,12 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     assert.deepEqual([elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden, elements['policy-mode'].textContent], [false, true, 'Mode not known', true, 'Not known']);
     assert.deepEqual([elements['automation-next-stop-hint'].textContent, elements['automation-state'].innerHTML], ['The mode is not known', '<span class="ui-dot"></span>Not known']);
     assert.match(elements['policy-calendar'].innerHTML, /The mode is not known, so no policy runs now/);
+    assert.equal(elements['now-controls'].hidden, true, 'Start and Close are not offered while the mode is not known');
     page.saveModeAgain('manual');
     await settle();
+    assert.equal(elements['now-controls'].hidden, false, 'manual mode shows them under Right now');
     assert.equal(seen.toasts.at(-1), 'Manual mode is saved', 'nobody knows which mode it was');
-    assert.deepEqual([data(MODE).mode, show('mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden], ['manual', [null], true, false, 'Manual mode', false]);
+    assert.deepEqual([data(MODE).mode, show('mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden], ['manual', [null], true, false, 'Automatic mode: off', false]);
     // the server runs and its file breaks: the same mode is no switch, the other one is
     put(MODE, '{"cut');
     await open();

@@ -1019,14 +1019,14 @@ function updateModeUI(isAuto, known = true) { // <Jun Kai/> known: false while t
     if (!modeStatus || !modeDesc) return;
 
     // <Jun Kai start>
-    modeStatus.textContent = !known ? 'Mode not known' : isAuto ? 'Automatic mode' : 'Manual mode';
+    modeStatus.textContent = !known ? 'Mode not known' : 'Automatic mode: ' + (isAuto ? 'on' : 'off');
     modeDesc.textContent = !known ? 'The kiosk stays open and no policy runs. The note at the top of this page says what to do'
         : isAuto
         ? 'Policies decide when the kiosk runs'
-        : 'Policies are paused; use the controls to start or stop the kiosk';
+        : 'The policies are paused. Start kiosk and Close kiosk stand under Right now, at the top of this page';
     if (modeHint) {
         modeHint.textContent = isAuto
-            ? 'Switch to manual mode to use the start and stop controls.'
+            ? 'Switch it off to start, close or restart by hand.'
             : 'Manual mode: the policies stay paused until automatic mode is switched back on.';
         // <Jun Kai end>
         modeHint.classList.toggle('ui-note-warn', !isAuto);
@@ -1036,6 +1036,8 @@ function updateModeUI(isAuto, known = true) { // <Jun Kai/> known: false while t
     // the manual buttons only show in manual mode, where they work
     const manualControls = document.getElementById('manual-controls');
     if (manualControls) manualControls.hidden = isAuto || !known;
+    const nowControls = document.getElementById('now-controls'); // Start and Close, beside what the kiosk does now
+    if (nowControls) nowControls.hidden = isAuto || !known;
     // in manual mode the line under the switch already says the policies are paused
     if (modeHint) modeHint.hidden = !isAuto;
     // <Jun Kai end>
@@ -1572,7 +1574,7 @@ function renderAutomationStatus(a) {
     setAutomationText('policy-mode', a.mode === 'unknown' ? 'Not known' : isAuto ? 'Automatic' : 'Manual');
     // a dry run is said here as well, since the History drawer that also says it is closed most of the time
     setAutomationText('policy-mode-hint', !a.enabled ? 'Automation is switched off on this machine, so nothing runs the policies.' : lost ? 'The note at the top of this page says what to do.' : !isAuto ? 'Policies are paused. Switch back under Controls.' : a.dryRun ? 'Dry run: the policies are followed, but their actions are only logged.' : 'Policies are followed.');
-    setAutomationText('policy-now-hint', !planned ? (a.kiosk && a.kiosk.byAdmin && !isAuto ? 'Closed with Close kiosk: Start kiosk opens it' : off && (lost || !a.enabled) ? off : 'You start and stop it under Controls')
+    setAutomationText('policy-now-hint', !planned ? (a.kiosk && a.kiosk.byAdmin && !isAuto ? 'Closed with Close kiosk: Start kiosk opens it' : off && (lost || !a.enabled) ? off : 'You start and close it yourself')
         : a.currentWindow ? `By the policy "${a.currentWindow.schedule}"` : a.stoppedBy ? `Off hours: "${a.stoppedBy.schedule}"`
             : a.kiosk && a.kiosk.open === false ? (a.kiosk.opensAt ? 'Off hours: the kiosk page shows the closed screen' : 'Closed screen: no policy opens the kiosk again')
             : 'No policy covers this moment');
