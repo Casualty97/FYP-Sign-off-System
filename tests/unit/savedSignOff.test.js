@@ -385,13 +385,17 @@ test('a second tap whose last page cannot be made says that it is saved, never "
 test('a sign off that was found saved is forgotten after 15 minutes, and takes nothing newer with it', async (t) => {
     const { KEPT_MS } = require('../../backend/features/feedback/openSignOffs');
     const plain = setTimeout, soon = () => new Promise((resolve) => { plain(resolve, 5); });
+    const wait = async (test, tick = 0) => {
+        for (let i = 0; i < 200 && !test(); i++) { t.mock.timers.tick(tick); await soon(); }
+        assert.ok(test(), 'it came within a second');
+    };
     const found = async () => {
         const kiosk = open();
         cut(kiosk);
         await signOff(kiosk);
         t.mock.timers.enable({ apis: ['setTimeout'] });
         kiosk.look = HERE;
-        while (!kiosk.table.length) { t.mock.timers.tick(5); await soon(); }
+        await wait(() => kiosk.table.length, 5);
         return kiosk;
     };
     const old = await found();
@@ -404,7 +408,7 @@ test('a sign off that was found saved is forgotten after 15 minutes, and takes n
     const other = { answers: { 2: 'something else' } };
     cut(kiosk);
     const second = signOff(kiosk, other);
-    while (kiosk.commits < 2) await soon();
+    await wait(() => kiosk.commits === 2);
     for (let i = 0; i < 12; i++) { t.mock.timers.tick(5); await soon(); }
     assert.match((await second).body.message, GONE);
     t.mock.timers.tick(KEPT_MS);
