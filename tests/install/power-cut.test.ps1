@@ -389,6 +389,63 @@ try {
     $tries = 0
     & { function Start-Sleep { $script:tries++; if ($tries -eq 3) { $held.Dispose() } }; $script:info = Get-InstallInfo $root }
     Test-That 'a record or note that another program holds for a moment is read again, never taken for a damaged one' ([int]$info.build -eq 8 -and $tries -eq 3) "build $($info.build) after $tries tries"
+    foreach ($do in @('Move-File', 'Remove-File')) {
+        $file = "$root\data\held.json"
+        [IO.File]::WriteAllText($file, 'old'); [IO.File]::WriteAllText("$file.part", 'new')
+        $held = [IO.File]::Open($file, 'Open', 'Read', 'None')
+        $tries = 0
+        & { function Start-Sleep { $script:tries++; if ($tries -eq 3) { $held.Dispose() } }; if ($do -eq 'Move-File') { Move-File "$file.part" $file } else { Remove-File $file } }
+        $now = $(if ([IO.File]::Exists($file)) { [IO.File]::ReadAllText($file) } else { 'gone' })
+        Test-That "   and $do gets through as well" ($tries -eq 3 -and $now -eq $(if ($do -eq 'Move-File') { 'new' } else { 'gone' })) "$now after $tries tries"
+    }
+    New-Root; Close-App "$root\app"; Close-App "$root\app"; Open-App "$root\app"
+    Test-That 'an app that is closed twice still opens with its own start file' ([IO.File]::ReadAllText("$root\app\startAll.js") -ceq $startJs) (Start-AtSignIn)
+
+    New-Root; $migration = 'fails half way'; $cannotCount = $true; $NonInteractive = $true
+    $end = Invoke-Update
+    $fault = Get-Fault $(if ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')
+    Test-That 'a change that stops half way is taken back at night, although nobody can count in that database: the kiosk was closed' (-not $fault -and $loads -eq 1 -and @(Get-MissingSignOffs $root).Count -eq 0) "$end, loaded $loads time(s) $fault"
+
+    foreach ($late in @($true, $false)) {
+        New-Root; $migration = 'works'; $TestFail = 'after-start'; $signOffInCheck = $late
+        & { function Move-File($From, $To) { if ($To -like '*put-back.json') { throw 'there is not enough space on the disk' }; & $real['Move-File'] $From $To }; $script:end = Invoke-Update }
+        $boot = Start-AtSignIn
+        if ($late) { Test-That 'newer sign offs that cannot be written down stop the way back before the database is touched' ($end -eq 'STOP:1' -and $loads -eq 0 -and (Read-Db) -like '*:InCheck*' -and $boot -like 'started 8*') "$end, $(Read-Db), at sign in: $boot" }
+        else { Test-That '   without any it goes on, and says nothing about missing ones' ($end -eq 'STOP:1' -and $loads -eq 1 -and $boot -like 'started 7*' -and @(Get-MissingSignOffs $root).Count -eq 0) "$end, $(Read-Db), at sign in: $boot" }
+    }
+    foreach ($changes in @('works', 'none')) {
+        New-Root; $migration = $changes; $TestFail = 'after-start'
+        & { function Save-WholeJson($Path, $Value) { if ($Path -like '*update-unfinished*') { throw 'there is not enough space on the disk' }; & $real['Save-WholeJson'] $Path $Value }; $script:end = Invoke-Update }
+        $fault = Get-Fault $(if ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')
+        Test-That "no space for the note, database changes: $changes. The version before comes back and no backup is loaded" (-not $fault -and (Get-Build) -eq 7 -and $loads -eq 0) "$end, build $(Get-Build), started $starts time(s) $fault"
+    }
+
+    New-Root; $migration = 'works'; $TestFail = 'after-start'
+    & { function Undo-Update { throw 'off' }; $script:end = Invoke-Update }
+    $noted = "$([IO.File]::Exists((Get-UnfinishedFile $root)))"; [IO.Directory]::Delete("$root\app.old", $true)
+    $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
+    Test-That 'an older package deleted the version from before the update: the new one stays, with the database that fits it' ($noted -eq 'True' -and -not $fault -and (Get-Build) -eq 8 -and $loads -eq 0) "note: $noted, build $(Get-Build), $(Read-Db) $fault"
+
+    New-Root; [void][IO.Directory]::CreateDirectory("$root\app.old"); $end = Invoke-Update
+    Test-That 'a folder of an earlier update that could not be deleted stops the next one while the kiosk is still open' ($end -eq 'STOP:1' -and (Get-Build) -eq 7 -and (Test-Has 'nothing was changed') -and (Start-AtSignIn) -like 'started 7*') "$end, build $(Get-Build)"
+
+    foreach ($left in @($true, $false)) {
+        New-Root; $stops = 0
+        if ($left) { [void][IO.Directory]::CreateDirectory("$root\app.old"); [IO.File]::WriteAllText("$root\data\install-state.json", '{"action":"update"}') }
+        & { function Stop-KioskServers { $script:stops++; return 0 }; [void](Invoke-Repair) }
+        if ($left) { Test-That 'leftovers are cleared with the kiosk stopped, it is started afterwards, and an update that an older installer began is told' ($stops -gt 0 -and $StartAfter -and (Test-Has 'by an older installer stopped half way')) "stopped $stops times" }
+        else { Test-That '   without leftovers a running kiosk is left alone' ($stops -eq 0 -and -not $StartAfter -and $said.Count -eq 0) "stopped $stops times" }
+    }
+
+    New-Root; New-Version "$root\app.new" 8; [IO.Directory]::Move("$root\app\uploads", "$root\app.new\uploads"); [IO.File]::Move("$root\app\backend\.env", "$root\app.new\backend\.env")
+    [void][IO.Directory]::CreateDirectory("$root\app\uploads"); foreach ($p in @('photo.jpg', 'second.jpg')) { [IO.File]::WriteAllText("$root\app\uploads\$p", 'other') }
+    $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
+    $aside = @(Get-ChildItem -Path "$root\data\backups\*-set-aside\uploads\*" | ForEach-Object { "$($_.Name)=$([IO.File]::ReadAllText($_.FullName))" }) -join ' '
+    Test-That 'photos in two folders are put together: the one next to the settings file counts, the other one is kept aside' (-not $fault -and $aside -eq 'photo.jpg=other' -and [IO.File]::Exists("$root\app\uploads\second.jpg")) "aside: $aside $fault"
+
+    New-Root; [IO.File]::WriteAllText("$root\mysql\my.ini", "[mysqld]`r`nport=3308`r`n")
+    [void](Invoke-Repair)
+    Test-That 'MySQL got a new port and the PC went off: the record and the settings follow it' ([int](Get-InstallInfo $root).mysqlPort -eq 3308 -and [IO.File]::ReadAllText("$root\app\backend\.env").Contains('DB_PORT=3308')) "port $((Get-InstallInfo $root).mysqlPort)"
 
     # ---- off after every operation, and off again after every operation of the repair
     foreach ($case in @(@('works', ''), @('fails half way', ''), @('works', 'after-start'), @('none', ''), @('none', 'after-start'), @('none', '', '8.4.12'))) {
