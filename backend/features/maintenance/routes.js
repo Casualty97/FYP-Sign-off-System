@@ -251,5 +251,25 @@ router.post('/policy-change/:id/keep', auth.requireAdmin, (req, res) => {
     res.json({ success: true, kept: result.kept });
 });
 
+// The step by step help for a "Database slow" incident (guide.js). Any signed in admin may press, as for acknowledge and
+// resolve. A press reads the incident, its saved steps and the records, and saves one step on the incident. The first
+// press of an open incident and every recheck also time the database once with checkDatabase(), the check of the health
+// rounds. As in a health round, that check can start the read only lookup of the MySQL service on this PC (a PowerShell
+// command, at most every 4 minutes). The sample of stored emails that a health round can take is left out. A press
+// changes nothing on the kiosk, and it never closes or marks an incident. The audit row is written for every press that
+// was carried out, also when its step could not be saved, and never for a refusal.
+const guide = require('./guide');
+const guidePress = (route, audit) => async (req, res) => {
+    const out = await guide.press(route, req.params.id, req.body);
+    if (out.status === 200) audit(req, Number(req.params.id));
+    res.status(out.status).json(out.body);
+};
+// POST /api/admin/maintenance/guide/:id/checks  { opening }  "Start the checks", or the record checks that could not be read once more
+router.post('/guide/:id/checks', auth.requireAuth, requestLimit.manualChecks, guidePress('checks', (req, id) => logAudit('AIOPS_INCIDENT_GUIDE_CHECKS', req.session.user.username, 'incident', id, req)));
+// POST /api/admin/maintenance/guide/:id/answer  { opening, key, answer }  one answer to the step that is on offer
+router.post('/guide/:id/answer', auth.requireAuth, guidePress('answer', (req, id) => logAudit('AIOPS_INCIDENT_GUIDE_ANSWER', req.session.user.username, 'incident', id, req)));
+// POST /api/admin/maintenance/guide/:id/recheck  { opening }  "Check the database again"
+router.post('/guide/:id/recheck', auth.requireAuth, requestLimit.manualChecks, guidePress('recheck', (req, id) => logAudit('AIOPS_INCIDENT_GUIDE_RECHECK', req.session.user.username, 'incident', id, req)));
+
 module.exports = router;
 // <Jun Kai end>

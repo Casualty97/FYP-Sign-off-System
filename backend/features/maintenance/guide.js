@@ -1,0 +1,290 @@
+// Owner: Role 3, Jun Kai.
+// The three presses of the step by step help for a "Database slow" incident, and the guide object that the page draws.
+// guideRules.js says what the facts mean and guideRecords.js reads the records. This file adds what a route needs around
+// them: one press at a time for one incident, one reading of the database started at a time for all incidents, a time
+// limit for each read at the start and for the save, and the limits that keep the saved steps small.
+// A press reads records, may time the database once with the check that every health round runs (checkDatabase() in
+// health/checks.js, without its sample of stored emails), and saves one event of the type 'guide' on the incident. It
+// starts, stops and changes nothing else, and it never closes or marks an incident. Fixed rules only. Everything here is in the memory of the admin server, so a
+// restart forgets it. The unit tests are in tests/unit/guide.test.js.
+// <Jun Kai start>
+const { performance } = require('perf_hooks');
+const { isDeepStrictEqual } = require('util');
+const { timeOf } = require('../aiops/episodes');
+const { FOLLOW_UP_MS } = require('../aiops/healthRecorder');
+const learning = require('../aiops/learning');
+const { mysqlSlowStep } = require('../aiops/playbooks');
+const { CLOCK_JUMP_MS } = require('./incidentEvidence');
+const { createOneRead } = require('./oneRead');
+const { recordsFor, refusalOf } = require('./guideRecords');
+const { readingOf, compare, archiveThen, waitsSince, answerOutcome, mayAsk, stateOf, nextStep, openingOf, summaryOf, RULES_VERSION, RECORDS } = require('./guideRules');
+
+const READ_WAIT_MS = 5000; // for the incident, and then for its saved steps, at the start of a press
+const SAVE_WAIT_MS = 5000; // after this the page is told that the save is not certain
+const MAX_BYTES = 4096; // one saved step
+const MAX_STEPS = 40; // of one opening
+const MAX_INCIDENT_STEPS = 200; // of one incident, over all its openings
+const MAX_READS = 3; // questions of the first reads that may be out at once, for all incidents together
+// the start of this process, worked out once. Worked out at each press it would differ by some ms, and two readings of
+// one process would then pass for readings of two
+const STARTED = Math.round(Date.now() - process.uptime() * 1000);
+
+// a refusal changes nothing and saves nothing. The page words it by its code
+const REFUSALS = {
+    'bad-request': [400, 'The request was not understood. Reload the page and try again.'],
+    'not-found': [404, 'No incident with that id'],
+    busy: [409, 'Another check for this incident is still running. Wait until it has finished.'],
+    unreadable: [503, 'The saved steps could not be read, so nothing was done and nothing was saved. Try again.'],
+    'no-guide': [409, 'This incident has no step by step help.'],
+    'other-opening': [409, 'This incident opened again after the page was loaded. The page shows the new state now.'],
+    full: [409, 'No more steps can be saved for this incident.'],
+    'nothing-to-check': [409, 'Every record check already has its result.'],
+    answered: [409, 'This question was already answered. The saved answer is shown.'],
+    'not-offered': [409, 'This step is not offered right now.'],
+    closed: [409, 'This incident is closed, so the database is not checked again for it.'],
+    'not-started': [409, 'Start the checks first.'],
+    wait: [409, 'The database cannot be checked right now. Try again in a minute.'],
+    'nothing-new': [409, 'The records gave the same as the last time, so no new step was saved.'],
+    failed: [500, 'The step could not be done. Nothing was saved. Try again.']
+};
+const refuse = (code, more) => ({ status: REFUSALS[code][0], body: { success: false, code, error: REFUSALS[code][1], ...more } });
+
+const FIELDS = { checks: ['opening'], answer: ['answer', 'key', 'opening'], recheck: ['opening'] };
+// Exactly the fields of its route, each of its own type. A key that is no text could pass for one by its text form
+function bodyOk(route, body) {
+    if (!FIELDS[route] || !body || Object.keys(body).sort().join() !== FIELDS[route].join()) return false;
+    if (!Number.isSafeInteger(body.opening) || body.opening <= 0) return false;
+    return route !== 'answer' || (typeof body.key === 'string' && typeof body.answer === 'string' && answerOutcome(body.key, body.answer) !== null);
+}
+
+const guideEvent = (event) => Boolean(event) && event.type === 'guide';
+// how many more steps can be saved. The steps of this opening that cannot be read count too, or they could be made without end
+const stepsLeft = (state, events) => Math.max(0, Math.min(MAX_STEPS - state.steps.length - state.unread, MAX_INCIDENT_STEPS - events.filter(guideEvent).length));
+
+// The newest saved look at a record check. It is not always the one that counts: a look that failed after a lead is saved
+// but does not undo the lead
+const lookOf = (state, key) => state.steps.flatMap((step) => step.checks).filter((check) => check.key === key).pop();
+// Whether a look found what the saved one found. The time asked about and the time of the look are left out, because
+// they move with the clock
+const found = (check) => ({ ...check, from: null, to: null, readAt: null });
+const same = (check, look) => isDeepStrictEqual(found(check), found(look));
+
+// given can replace every reader, the clock, the process and the time limits (the unit tests)
+function createGuide(given) {
+    const d = {
+        readWaitMs: READ_WAIT_MS, saveWaitMs: SAVE_WAIT_MS, followUpMs: FOLLOW_UP_MS,
+        now: () => Date.now(), steady: () => performance.now(), pid: process.pid, started: STARTED,
+        // loaded on first use, so the unit tests run without a database
+        store: () => require('../aiops/engine').store,
+        // without the key sample: a reading keeps only the status and the time, and the sample can take 5 s more
+        check: () => require('../health/checks').checkDatabase({ keySample: false }),
+        busy: () => require('../archive/visitorRunner').isBusy(),
+        recorder: () => require('../aiops/healthRecorder'),
+        settings: () => require('../aiops/settings').read(),
+        mysql: () => require('../health/mysqlService').current(),
+        learned: learning.read, records: recordsFor, ...given
+    };
+    const held = new Map(); // incident id -> { since, saving }: the press that works on it, or whose save is still out
+    let readingOut = false;
+    let waitUntil = 0;
+    let reads = 0;
+    const oneRead = createOneRead({ waitMs: d.readWaitMs });
+
+    // One question of the first read, with a time limit of its own: { answer }, or null when it failed, came too late or
+    // was not asked. A question keeps the place of its incident until MySQL ends it, so a press that comes in that time
+    // gets null at once, and with MAX_READS of them out no new one is asked
+    const ask = (id, question) => oneRead(`guide ${id}`, async () => {
+        if (reads >= MAX_READS) return null;
+        reads += 1;
+        try {
+            return { answer: await question(d.store()) };
+        } finally { reads -= 1; }
+    });
+
+    // The incident and its events, { incident, events }: null when they could not be read, and incident null when there
+    // is none. One question after the other, so a database that hangs holds one of them for an incident. The alarm is
+    // for answers that take a second and more, so each question gets the 5 s that the reading and the save have
+    async function firstRead(id) {
+        const incident = await ask(id, (store) => store.get(id));
+        if (!incident) return null;
+        if (!incident.answer) return { incident: null, events: [] };
+        const events = await ask(id, (store) => store.events(id));
+        return events && { incident: incident.answer, events: events.answer };
+    }
+
+    // From when the database may be timed again after a reading that failed, or null. A clock that was set back must not
+    // make the wait longer than it is meant to be
+    const readingAt = (now) => (waitUntil > now && waitUntil - now <= d.followUpMs ? waitUntil : null);
+
+    // One reading, taken before anything else of the press is read, so the guide's own reads cannot slow it down. Only one
+    // is started at a time for all incidents, and after one that failed the next one waits followUpMs. The check gives up
+    // after 5 s, but its question can stay on a connection that the whole admin server shares. So the next reading can
+    // start after that wait while the question of the one before is still out: one more question every 65 s at most.
+    // Of the check only the status and the time go on: its detail holds the host and an error text
+    async function takeReading(facts) {
+        const time = { at: d.now(), steady: d.steady() };
+        let check = null;
+        readingOut = true;
+        try {
+            const { status, latencyMs } = await d.check();
+            check = { status, latencyMs };
+        } catch (error) {
+            console.debug(`[maintenance] guide: the database check failed: ${error.code || error.message}`);
+        } finally { readingOut = false; }
+        const reading = readingOf({ check, ...facts, runs: d.recorder().runs(), ...time, pid: d.pid, started: d.started });
+        if (reading.failed !== false) waitUntil = d.now() + d.followUpMs;
+        return reading;
+    }
+
+    // A closed incident is not timed again: what the database does now says nothing about a slowdown that is over. The
+    // newest regular round from after the alarm was last seen stands in. It has no pid, so the page calls it a regular check.
+    // It is taken once, while no reading is saved: the same round a second time has no steady time to put the two in order,
+    // and what the first press said about an archive that ended would be lost
+    function roundAfter(incident, runs, facts) {
+        const newest = runs[runs.length - 1];
+        const seen = timeOf(incident.last_seen_at);
+        const check = newest && newest.results.find((r) => r && r.key === 'database');
+        return check && seen !== null && timeOf(newest.at) > seen ? readingOf({ check, ...facts, runs, at: newest.at, started: d.started }) : null;
+    }
+
+    // 'yes', 'no', 'not-sure' or 'too-big', with the id of the event when it is known. A save that has not answered in
+    // time keeps the lock of its incident until it has: a press in between could not know whether this step is there,
+    // and would save it a second time
+    async function save(id, detail, at, own) {
+        const bytes = Buffer.byteLength(JSON.stringify(detail));
+        if (bytes > MAX_BYTES) {
+            console.error(`[maintenance] guide: a step of ${bytes} bytes (${detail.did}) was not saved, the limit is ${MAX_BYTES}`);
+            return { saved: 'too-big' };
+        }
+        const insert = Promise.resolve().then(() => d.store().addEvent(id, 'guide', detail, new Date(at))).then((eventId) => ({ saved: 'yes', eventId }), (error) => {
+            console.warn(`[maintenance] guide: a step of incident ${id} was not saved: ${error.code || error.name}`); // its message can hold values
+            return { saved: 'no' };
+        });
+        let timer;
+        const out = await Promise.race([insert, new Promise((resolve) => { timer = setTimeout(resolve, d.saveWaitMs, { saved: 'not-sure' }); })]);
+        clearTimeout(timer);
+        if (out.saved === 'not-sure') {
+            own.saving = true;
+            insert.then(() => held.delete(id));
+        }
+        return out;
+    }
+
+    // The guide object of an incident, the same for the page load and for every answer of a press: null for an incident
+    // that gets no guide, and { v, refused } when its state cannot be told. pressing: the press that asks only counts
+    // while its save is still out. Reads nothing from the database or the disk
+    function guideOf(incident, events, pressing) {
+        try {
+            const refused = refusalOf(incident, events);
+            if (refused === 'no-opening') return { v: RULES_VERSION, refused };
+            if (refused === 'unreadable') throw new Error('the events are no list');
+            if (refused) return null;
+            const [now, closed, conf, mysql] = [d.now(), incident.status === 'resolved', d.settings(), d.mysql()];
+            const opening = openingOf(incident, events).start;
+            const state = stateOf(events, opening);
+            const world = { busy: d.busy(), now, maxAgeMs: d.recorder().maxAgeMs('database') };
+            return {
+                v: RULES_VERSION, refused: null, opening, closed, pressing: pressing === undefined ? held.has(Number(incident.id)) : pressing,
+                stepsLeft: stepsLeft(state, events), readingAt: readingAt(now), every: conf.healthEverySeconds, clearAfter: conf.clearAfterMinutes,
+                mysql: mysql.kind, restartStep: mysqlSlowStep(mysql), next: nextStep(state, { closed, ...world }), summary: summaryOf({ incident, events, ...world })
+            };
+        } catch (error) {
+            console.error(`[maintenance] guide: the state of incident ${incident && incident.id} could not be worked out: ${error.code || error.message}`);
+            return { v: RULES_VERSION, refused: 'error' };
+        }
+    }
+
+    // For GET /api/admin/aiops/incidents/:id: the guide object, and the events without the saved steps, which the page
+    // gets in guide.summary.steps
+    const forIncident = (incident, events) => ({ guide: guideOf(incident, events), events: Array.isArray(events) ? events.filter((e) => !guideEvent(e)) : events });
+
+    async function work(route, id, body, own) {
+        const read = await firstRead(id);
+        // without the saved steps nothing shows which checks were already answered
+        if (!read || !Array.isArray(read.events)) return refuse('unreadable');
+        const { incident, events } = read;
+        if (!incident) return refuse('not-found');
+        const back = (code, more) => refuse(code, { ...more, guide: guideOf(incident, events, false) });
+        const reason = refusalOf(incident, events);
+        if (reason) return back('no-guide', { reason });
+        const opening = openingOf(incident, events).start;
+        if (opening !== body.opening) return back('other-opening');
+        const state = stateOf(events, opening);
+        if (!stepsLeft(state, events)) return back('full');
+        const closed = incident.status === 'resolved';
+        const maxAgeMs = d.recorder().maxAgeMs('database');
+        const next = nextStep(state, { closed, busy: d.busy(), now: d.now(), maxAgeMs });
+
+        let did = route === 'checks' ? 'start' : route;
+        if (route === 'checks' && state.steps.length) {
+            if (!next.again.length) return back('nothing-to-check');
+            did = 'retry';
+        }
+        if (route === 'recheck' && !next.recheck) return back(closed ? 'closed' : 'not-started');
+        // an answer is final, and only the step on offer can be answered
+        if (route === 'answer' && next.next !== body.key) return back(state.checks[body.key] ? 'answered' : 'not-offered');
+
+        let [asked, checks, reading, result, archive, waits, now] = [null, [], null, null, null, null, 0];
+        if (did === 'answer') [checks, now] = [[answerOutcome(body.key, body.answer)], d.now()];
+        else {
+            const conf = d.settings();
+            const everySeconds = conf.healthEverySeconds;
+            // the alarm line is the one of today's setting, with the learned steps applied
+            const facts = { evidence: incident.evidence, sensitivity: learning.apply(conf, d.learned())?.detectors?.services?.sensitivity, everySeconds, maxAgeMs };
+            if (!closed && did !== 'retry') {
+                // a step without its reading would throw away the reading to compare with, so the whole press waits
+                const retryAt = readingAt(d.now());
+                if (readingOut || retryAt !== null) return back('wait', { retryAt });
+                reading = await takeReading(facts);
+            }
+            const got = await d.records(incident, events, RECORDS.filter((key) => mayAsk(state.checks[key])));
+            ({ asked, checks } = got);
+            const { runs, unread, lines } = got.serverOnly;
+            if (closed && !state.readings.length) reading = roundAfter(incident, runs, facts);
+            now = Math.max(d.now(), reading ? reading.at : 0);
+            // the checks of this press together with the saved ones: a lead is not undone by a look that failed
+            const merged = stateOf([...events, { id: Infinity, type: 'guide', detail: { v: RULES_VERSION, opening, did, checks } }], opening);
+            const before = state.steps[state.steps.length - 1];
+            const readings = reading ? [...state.readings, reading] : state.readings;
+            // only two presses are compared: a regular round is taken while no reading is saved, so it never has one before it
+            result = state.newest && reading ? compare(state.newest, reading, CLOCK_JUMP_MS) : null;
+            // asked is the one of this press, never a saved one
+            archive = archiveThen({ asked, archive: merged.checks.archive, runs, unread: unread || state.unread > 0, readings, everySeconds, maxAgeMs, clockJumpMs: CLOCK_JUMP_MS });
+            waits = result ? waitsSince({ servers: merged.checks.servers, lines, since: before.at, clock: result.clock, now }) : null;
+        }
+
+        // as it is read back from the table
+        const detail = JSON.parse(JSON.stringify({ v: RULES_VERSION, opening, did, asked, checks, reading, result, archive, waits }));
+        // A second try that took no reading and found for each check what its newest saved look found brings nothing new.
+        // It is not saved: tries on records that stay unreadable would use up the steps of this opening
+        if (did === 'retry' && !detail.reading && detail.checks.every((check) => same(check, lookOf(state, check.key)))) return back('nothing-new');
+        const { saved, eventId } = await save(id, detail, now, own);
+        const kept = saved === 'yes' ? [...events, { id: eventId, type: 'guide', at: new Date(now).toISOString(), detail }] : events;
+        const step = { at: now, did, checks: detail.checks, reading: detail.reading, result: detail.result, archive: detail.archive, waits: detail.waits };
+        return { status: 200, body: { success: true, saved, step, guide: guideOf(incident, kept, saved === 'not-sure') } };
+    }
+
+    // One press: route is 'checks', 'answer' or 'recheck'. Gives { status, body } and never throws. The lock of the
+    // incident is taken before anything is read, and given back when the press ends without a save that is still out
+    async function press(route, idText, body) {
+        const id = /^\d{1,9}$/.test(String(idText)) ? Number(idText) : 0;
+        if (!id) return refuse('not-found');
+        if (!bodyOk(route, body)) return refuse('bad-request');
+        const holder = held.get(id);
+        if (holder) return refuse('busy', { since: holder.since, saving: holder.saving });
+        const own = { since: d.now(), saving: false };
+        held.set(id, own);
+        try {
+            return await work(route, id, body, own);
+        } catch (error) {
+            console.error(`[maintenance] guide: the ${route} press for incident ${id} failed: ${error.code || error.message}`);
+            return refuse('failed');
+        } finally {
+            if (!own.saving) held.delete(id);
+        }
+    }
+    return { press, forIncident };
+}
+
+module.exports = { ...createGuide(), createGuide, REFUSALS, READ_WAIT_MS, SAVE_WAIT_MS, MAX_BYTES, MAX_STEPS, MAX_INCIDENT_STEPS, MAX_READS };
+// <Jun Kai end>

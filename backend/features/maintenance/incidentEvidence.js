@@ -770,6 +770,6 @@ function reset() {
 module.exports = {
     sweep, forIncident, shownFor, listSaved, start, stop, fileOf, pathIn, readRecord, readEvicted, prune, writeAtomic, reset,
     DIR, FORMAT, MAX_FILES, MAX_BYTES, MAX_AGE_DAYS, MAX_RECORD_BYTES, EVICTED_MAX, UNREADABLE_WAIT_MS, SWEEP_EVERY_MS, LIST_SAVED_MAX,
-    LIST_SAVED_DEFAULT, _state: state
+    LIST_SAVED_DEFAULT, CLOCK_JUMP_MS, _state: state
 };
 // <Jun Kai end>

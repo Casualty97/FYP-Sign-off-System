@@ -143,7 +143,7 @@ function buildPrompt(incident, events = [], examples = [], history = null) {
             openedAt: incident.opened_at, lastSeenAt: incident.last_seen_at, occurrences: incident.occurrences,
             evidence: evidenceOf(incident)
         },
-        timeline: (Array.isArray(events) ? events : []).filter((e) => e && e.type !== 'advice').slice(-MAX.events)
+        timeline: (Array.isArray(events) ? events : []).filter((e) => e && e.type !== 'advice' && e.type !== 'guide').slice(-MAX.events)
             .map((e) => ({ at: e.at, type: e.type })),
         earlierIncidents: (Array.isArray(examples) ? examples : []).slice(0, MAX.examples).map((e) => ({
             title: cut(e.title, MAX.text), resolvedAt: e.resolved_at, resolvedBy: e.resolved_by === 'auto' ? 'closed automatically, cause not recorded' : 'by an admin',

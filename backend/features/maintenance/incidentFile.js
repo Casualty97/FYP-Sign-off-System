@@ -19,11 +19,11 @@ const MAX_ACTIONS = 500;
 const KEPT_DAYS = { logs: 7, actions: 365 };
 // a reading this long before the incident still counts as "at" it (the sampler takes one every few minutes)
 const READING_MS = 15 * 60 * 1000;
-// sign ins, views, downloads, unlocking or decrypting an archive to read it, refused tries and asking for a password
-// code change nothing on the kiosk. Some need no account, so the database leaves them out before it counts: a flood of
-// them must not push a real change out of the list.
+// sign ins, views, downloads, unlocking or decrypting an archive to read it, refused tries, asking for a password
+// code and a press of the help for a slow database change nothing on the kiosk. Some need no account, so the database
+// leaves them out before it counts: a flood of them must not push a real change out of the list.
 // NOISE: how the actions to leave out begin. Adding one here is enough, the query and listOf() both use this pattern
-const NOISE = ['LOGIN', 'LOGOUT', 'VIEW_', 'DOWNLOAD_', 'DATA_EXPORT_', 'PASSWORD_VERIFY', 'PASSWORD_RESET_REQUESTED', 'PASSWORD_RESET_LIMITED', 'PASSWORD_RESET_CODE_WRONG', 'VISITOR_ARCHIVE_UNLOCK', 'VISITOR_ARCHIVE_DOWNLOAD', 'VISITOR_ARCHIVE_DECRYPT'];
+const NOISE = ['LOGIN', 'LOGOUT', 'VIEW_', 'DOWNLOAD_', 'DATA_EXPORT_', 'PASSWORD_VERIFY', 'PASSWORD_RESET_REQUESTED', 'PASSWORD_RESET_LIMITED', 'PASSWORD_RESET_CODE_WRONG', 'VISITOR_ARCHIVE_UNLOCK', 'VISITOR_ARCHIVE_DOWNLOAD', 'VISITOR_ARCHIVE_DECRYPT', 'AIOPS_INCIDENT_GUIDE_'];
 const NOISE_PATTERN = `^(${NOISE.join('|')})|_(DENIED|FAILED)$`;
 const isNoise = (action) => new RegExp(NOISE_PATTERN).test(action);
 

@@ -62,7 +62,11 @@ function formatUptime(seconds) {
 }
 
 // ---------------------------------------------------------------- the checks
-async function checkDatabase() {
+// <Jun Kai start>
+// keySample false: the line about the email key is left out, with the sample of stored emails that it can take. That
+// sample can need 5 s more, and a caller that only reads the status and the time has no use for it (maintenance/guide.js)
+async function checkDatabase({ keySample = true } = {}) {
+    // <Jun Kai end>
     const base = { key: 'database', label: 'MySQL database' };
     try {
         const { value, ms } = await timed(() => withTimeout(query('get', 'SELECT VERSION() AS version, DATABASE() AS name', []), 5000, 'MySQL'));
@@ -73,7 +77,7 @@ async function checkDatabase() {
         // a missing or broken email key, a key rotation that stopped half way, and stored emails the key cannot open are
         // shown as a line on this card; the status stays the database's own, because the incident engine and the
         // reliability numbers read it as "the database answers"
-        const hint = await keyCheck.cardHint().catch(() => undefined);
+        const hint = keySample ? await keyCheck.cardHint().catch(() => undefined) : undefined;
         return { ...base, status: ms > 1000 ? 'warn' : 'ok', summary: `MySQL ${value.version} answered in ${ms} ms`, detail: { database: value.name, host: process.env.DB_HOST || 'localhost', hint }, latencyMs: ms };
         // <Jun Kai end>
     } catch (error) {
