@@ -55,6 +55,16 @@ test('the period is the one of the answers that were read, in Singapore days', (
     assert.equal(period(), 'Feedback that is not archived');
 });
 
+test('when some answers hold no opinion the sentence speaks of opinions', () => {
+    const read = (n, sentiment) => feedbackSummary([], sentiment, [], [], 0, Array(n).fill({})).text;
+    assert.match(read(40, split(1, 2, 9)), /^Most opinions are negative \(9 of 12\)\./);
+    assert.match(read(40, split(0, 0, 1)), /^Only 1 opinion, too few/);
+    assert.match(read(40, split(4, 2, 4)), /^The opinions are mixed:/);
+    assert.equal(read(40, split(0, 0, 0)), 'No opinion about the visit was found in the 40 answers.');
+    assert.equal(read(1, split(0, 0, 0)), 'No opinion about the visit was found in the one answer.');
+    assert.match(read(12, split(1, 2, 9)), /^Most responses are negative/);
+});
+
 test('the summary tells how many pledges are not in its numbers', () => {
     assert.equal(feedbackSummary([], split(0, 3, 0), [], [], 2).pledgesLeftOut, 2);
     assert.equal(summary(split(0, 3, 0)).pledgesLeftOut, 0);
@@ -87,6 +97,10 @@ test('the page shows the sentences of the server and works out no tone of its ow
     assert.match(html, /Most responses are &lt;neutral&gt; \(99 of 100\)\./);
     assert.match(html, /<strong>Period:<\/strong> 12 Nov 2026 to 25 Dec 2026, without archived feedback/);
     assert.match(html, /<strong>Pledges left out:<\/strong> 7, a pledge says nothing about the visit</);
+    assert.match(html, /<strong>Text responses analysed:<\/strong> 100</);
+    answer.insights.summary.answersRead = 240;
+    await page.analyzeFeedbackData();
+    assert.match(elements['feedback-analysis-output'].innerHTML, /<strong>Answers read:<\/strong> 240, an opinion about the visit was found in 100</);
     assert.match(html, /<h4>Summary<\/h4>/);
     assert.doesNotMatch(html, /overall tone|All time<\/span>|AI insight|undefined|repeated/);
 });

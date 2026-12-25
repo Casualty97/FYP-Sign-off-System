@@ -60,7 +60,7 @@ test('the Dashboard asks for a review because of answers, never because of pledg
     answers = visit('It was not good', 'The staff were unfriendly', 'The kiosk was unhelpful', 'It was unclear', 'I am unhappy');
     const [notice] = await alerts();
     assert.equal(notice.id, 'negative-feedback-spike');
-    assert.match(notice.message, /^5 negative answers /);
+    assert.match(notice.message, /^Negative opinions about the visit this week: 5 of 5 \(answers read: 5\)/);
     // the same words on both pages: the question counts there too
     pledges = [];
     answers = [[LEARN, 'Plastic is bad for turtles'], [LEARN, 'Food waste is a problem in Singapore'], [LEARN, 'it is difficult to recycle styrofoam']];
@@ -80,20 +80,43 @@ test('a notice about waiting pledges speaks of pledges, not of a concern that no
     assert.deepEqual((await alerts()).map((one) => [one.title, one.severity]), [['Pledges wait for a decision', 'medium']], 'five of 25 are not many');
     answers = visit('It was fun');
     let [notice] = await alerts();
-    assert.deepEqual([notice.title, notice.message], ['Pledges wait for a decision', '0 negative answers this week and 2 pledges waiting for a decision.']);
+    assert.deepEqual([notice.title, notice.message], ['Pledges wait for a decision', 'Negative opinions about the visit this week: 0 of 1 (answers read: 1). Pledges waiting for a decision: 2.']);
     assert.deepEqual([notice.suggestedAction, notice.metric], ['Open the Pledgeboard page and approve or reject the pledges that wait.', '2 waiting']);
     answers = visit('It was slow', 'The staff were rude', 'It was boring');
     [notice] = await alerts();
-    assert.deepEqual([notice.title, notice.message, notice.metric], ['Negative feedback needs review', '3 negative answers this week and 2 pledges waiting for a decision.', '3 negative']);
+    assert.deepEqual([notice.title, notice.message, notice.metric], ['Negative feedback needs review', 'Negative opinions about the visit this week: 3 of 3 (answers read: 3). Pledges waiting for a decision: 2.', '3 negative']);
     assert.match(notice.suggestedAction, /repeated concern/);
 });
 
 test('a word counts as a whole word, and "not" is heard', async () => {
     answers = visit('I got my badge and a photo', 'The staff were unfriendly', 'It was not good', 'Not bad at all', 'No problem finding the booth, great staff', 'It was good');
     assert.deepEqual(await tones(), {
-        'I got my badge and a photo': 'neutral', 'The staff were unfriendly': 'negative', 'It was not good': 'negative',
+        'The staff were unfriendly': 'negative', 'It was not good': 'negative',
         'Not bad at all': 'positive', 'No problem finding the booth, great staff': 'positive', 'It was good': 'positive'
     });
+});
+
+test('only an answer with an opinion counts, and the page says how many answers were read', async () => {
+    const TOPIC = 'Which topic interested you most?', STARS = 'How would you rate your experience?';
+    // ten visitors answer everything; the ones without a complaint write what they learned
+    const ten = (unhappy) => Array.from({ length: 10 }, (_, i) => [[STARS, '1'], [LEARN, i < unhappy ? 'the queue was too long and the screen crashed' : 'how turtles find their beach'], [TOPIC, 'Climate Change']]).flat();
+    pledges = Array(10).fill(preset('env-litter'));
+    answers = ten(2);
+    assert.deepEqual((await alerts()).map((one) => one.id), ['monitoring-normal']);
+    answers = ten(3);
+    assert.deepEqual((await alerts()).map((one) => [one.title, one.message]), [['Negative feedback needs review', 'Negative opinions about the visit this week: 3 of 3 (answers read: 20). Pledges waiting for a decision: 0.']]);
+    answers = ten(10);
+    let got = await report();
+    assert.deepEqual(got.sentiment, { positive: 0, neutral: 0, negative: 10, total: 10 });
+    assert.match(got.insights.summary.text, /^All 10 opinions are negative\./);
+    assert.equal(got.insights.summary.answersRead, 20);
+    assert.equal(got.insights.suggestedActions[0].title, 'Many negative answers');
+    // nothing written: no opinion is made up from topics, stars and pledges
+    answers = ten(0);
+    got = await report();
+    assert.deepEqual([got.sentiment.total, got.analyzedItems.length, got.insights.summary.tone], [0, 0, 'none']);
+    assert.equal(got.insights.summary.text, 'No opinion about the visit was found in the 20 answers.');
+    assert.match(got.insights.summary.period, /20\d\d, without archived feedback$/);
 });
 
 test('short answers count, so a few complaints among many "ok" are not all there is', async () => {
@@ -117,7 +140,9 @@ test('"Climate change" names no fault of the kiosk, and the pledge "Waste less f
 
 test('the same words under two questions may have two tones', async () => {
     answers = [[VISIT, 'It is difficult to use'], [LEARN, 'It is difficult to use'], [VISIT, 'The room is good for groups'], [LEARN, 'Trees are good for the planet']];
-    assert.deepEqual((await report()).analyzedItems.map((item) => item.sentiment), ['negative', 'neutral', 'positive', 'neutral']);
+    const got = await report();
+    assert.deepEqual(got.analyzedItems.map((item) => [item.question, item.sentiment]), [[VISIT, 'negative'], [VISIT, 'positive']], 'a lesson holds no opinion about the visit');
+    assert.equal(got.insights.summary.answersRead, 4);
 });
 
 test('the categories and their examples come from the words that made the tone', async () => {

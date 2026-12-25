@@ -633,7 +633,7 @@ async function analyzeFeedbackData() {
                         <div><strong class="is-negative">Negative</strong> ${negative} (${total > 0 ? ((negative / total) * 100).toFixed(1) : 0}%)</div>
                     </div>
                     <div class="fr-facts">
-                        <span><strong>Text responses analysed:</strong> ${total}</span>
+                        <span>${summary.answersRead > total ? `<strong>Answers read:</strong> ${Number(summary.answersRead)}, an opinion about the visit was found in ${total}` : `<strong>Text responses analysed:</strong> ${total}`}</span>
                         <span><strong>Period:</strong> ${escapeHtml(summary.period || '')}</span>
                         <span><strong>Pledges left out:</strong> ${Number(summary.pledgesLeftOut || 0)}, a pledge says nothing about the visit</span>
                     </div>
