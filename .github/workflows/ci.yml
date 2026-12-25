@@ -140,16 +140,13 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # <Jun Kai start> the exit code is passed on: 2 means that ESLint stopped before it had looked at the files
       - name: ESLint (errors fail, warnings are listed)
         run: |
-          npx eslint . -f json -o eslint-report.json || true
-          node -e "
-            const r=require('./eslint-report.json');
-            let errors=0,warnings=0;const byRule={};
-            for(const f of r)for(const m of f.messages){if(m.severity===2){errors++;console.log('::error file='+f.filePath+',line='+m.line+'::'+m.ruleId+': '+m.message);}else{warnings++;byRule[m.ruleId]=(byRule[m.ruleId]||0)+1;}}
-            const s='### ESLint\n'+errors+' error(s), '+warnings+' warning(s)\n\n'+Object.entries(byRule).map(([k,v])=>'- '+k+': '+v).join('\n')+'\n';
-            require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY||'/dev/null',s);
-            console.log(s);process.exit(errors?1:0);"
+          code=0
+          npx --no-install eslint . -f json -o eslint-report.json || code=$?
+          node .github/scripts/scan-report.js eslint eslint-report.json "$code"
+      # <Jun Kai end>
       - name: Contract checks
         run: node tests/contracts/run.js
 
@@ -372,13 +369,20 @@ jobs:
   # Scan 3 of 3, the running servers: both servers are started on the runner and OWASP ZAP (a web security
   # scanner) opens the pages a visitor or an attacker can reach without signing in. It only reads the answers
   # (missing security headers, weak cookies, leaked details); it sends no attacks. Listed in the run summary,
-  # full reports in the "zap-reports" download.
+  # full reports in the "zap-reports" download. ZAP_PAGES is the one list of the pages: the scan step works through it and
+  # scan-report.js expects exactly one new report for each of them.
   app-scan:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      ZAP_PAGES: |
+        admin-login=https://localhost:3000/admin
+        admin-feedback=https://localhost:3000/feedback/
+        admin-pledgeboard=https://localhost:3000/pledgeboard/
+        admin-tree=https://localhost:3000/tree/
+        kiosk-feedback=http://localhost:3003/feedback
       DB_HOST: 127.0.0.1
       DB_USER: kiosk_user
       DB_PASSWORD: kiosk123
@@ -427,15 +431,14 @@ jobs:
       - name: Scan the pages that need no sign-in
         run: |
           chmod 777 zap
-          scan() { # name, address
+          date +%s%3N > zap/started
+          while IFS='=' read -r name url; do
+            [ -n "$name" ] || continue
+            code=0
             docker run --rm --user root --network host -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
-              zap-baseline.py -t "$2" -m 1 -I -J "$1.json" -r "$1.html" || echo "::warning::ZAP ended with an error on $2"
-          }
-          scan admin-login       https://localhost:3000/admin
-          scan admin-feedback    https://localhost:3000/feedback/
-          scan admin-pledgeboard https://localhost:3000/pledgeboard/
-          scan admin-tree        https://localhost:3000/tree/
-          scan kiosk-feedback    http://localhost:3003/feedback
+              zap-baseline.py -t "$url" -m 1 -I -J "$name.json" -r "$name.html" < /dev/null || code=$?
+            echo "$code" > "zap/$name.exit"
+          done <<< "$ZAP_PAGES"
       - name: List the findings
         if: always()
         run: node .github/scripts/scan-report.js zap zap
@@ -446,6 +449,7 @@ jobs:
           path: |
             zap/*.html
             zap/*.json
+            zap/*.exit
             logs/scan-server.log
           retention-days: 14
           if-no-files-found: ignore

@@ -128,6 +128,14 @@ test('the smoke test says on each system that it got through all its steps', () 
     assert.ok(!lines.slice(end - 1, end + 3).some((line) => line.startsWith('if:')));
 });
 
+test('the page scan works through the same list of pages that its report expects', () => {
+    const lines = jobs['app-scan'].lines, start = lines.indexOf('      ZAP_PAGES: |');
+    const pages = lines.slice(start + 1).filter((line, i, rest) => rest.slice(0, i + 1).every((one) => /^ {8}\S/.test(one))).map((line) => line.trim());
+    assert.deepEqual(pages.map((page) => page.split('=')[0]), ['admin-login', 'admin-feedback', 'admin-pledgeboard', 'admin-tree', 'kiosk-feedback']);
+    assert.ok(lines.some((line) => /^ +(echo "\$ZAP_PAGES" \||done <<< "\$ZAP_PAGES"$)/.test(line)), 'the scan step does not read ZAP_PAGES');
+    assert.ok(lines.some((line) => line.trim() === 'run: node .github/scripts/scan-report.js zap zap'));
+});
+
 test('the last words of ci-summary name exactly the jobs it does not count', () => {
     const notCounted = Object.keys(jobs).filter((name) => !name.endsWith('-summary') && !jobs['ci-summary'].needs.includes(name));
     const words = fs.readFileSync(path.join(FOLDER, '..', 'scripts', 'ci-summary.js'), 'utf8').split(/\r?\n/).filter((line) => line.includes('Not part of this check')).join(' ');
