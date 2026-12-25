@@ -614,8 +614,8 @@ document.addEventListener('click', (event) => {
 // The page named in the address, when the signed in role may open it; otherwise null. A page only a System Admin
 // may open is shown in the sidebar with data-admin-only, and showPage refuses ADMIN_ONLY_PAGES.
 function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
-    // #incidents is an old address: the incidents are part of Maintenance & Diagnostics now
-    const key = location.hash === '#incidents' ? 'maintenance' : location.hash.slice(1);
+    // #incidents is an old address: the incidents are part of Maintenance & Diagnostics now. The history is a drawer
+    const key = { '#incidents': 'maintenance', '#schedule-history': 'server-schedule' }[location.hash] || location.hash.slice(1);
     if (!/^[A-Za-z0-9-]{1,60}$/.test(key) || key === 'dashboard') return null;
     const page = document.getElementById(`${key}-page`);
     if (!page || !page.classList.contains('page')) return null;
@@ -648,13 +648,13 @@ const adminWindow = () => [...document.querySelectorAll('dialog[open], .modal')]
 // opened here. showPage writes the address without this event.
 window.addEventListener('hashchange', (event) => {
     if (!sessionStorage.getItem('loggedUser')) return;
-    const signOff = /^#signoff=/.test(location.hash);
+    const signOff = /^#signoff=/.test(location.hash), incident = /^#incident=/.test(location.hash);
     if (!signOff) rfLeave();
-    if (/^#(incident=|reset=|schedule-history$)/.test(location.hash)) return;
-    const key = signOff ? 'maintenance' : ['', '#dashboard'].includes(location.hash) ? 'dashboard' : adminPageFromAddress();
+    if (/^#reset=/.test(location.hash)) return;
+    const key = signOff || incident ? 'maintenance' : ['', '#dashboard'].includes(location.hash) ? 'dashboard' : adminPageFromAddress();
     const page = key && document.getElementById(`${key}-page`), open = document.querySelector('.page.active');
     // An open window keeps its page: the text in it is not saved yet, and a window of a page that is hidden would still
-    // block the whole screen. pushState: after it is closed, Back goes to the same page as before
+    // block the whole screen. pushState: Back was pressed, and once the window is closed it leads to that page again
     const box = adminWindow();
     if (!page || (page !== open && box)) {
         if (page) history.pushState(null, '');
@@ -664,6 +664,8 @@ window.addEventListener('hashchange', (event) => {
         return;
     }
     if (signOff) { openSignOff(location.hash.slice(9), page !== open); return; }
+    if (incident) return; // maintenanceIncidents.js hears this event after this one and opens it
+    if (/^#(incidents|schedule-history)$/.test(location.hash)) { openAdminLinkTarget(); return; }
     if (page !== open) showPage(key);
     // back from a journey: the keyboard goes on from the link that opened it
     const came = [...page.querySelectorAll('a[href^="#signoff="]')].find((link) => event.oldURL.endsWith(link.hash));

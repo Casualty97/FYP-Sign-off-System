@@ -2,13 +2,14 @@
 // <Jun Kai start>
 // Maintenance and Diagnostics: a link to one sign off. The Recent feedback card (maintenanceSubmissions.js) only holds the
 // newest 20, so a link asks the server for the row (GET /api/admin/twin/signoff), however old it is while it is kept. It
-// ends with #signoff= and the feedback number, or "t", the journey number, "-" and the arrival in ms for a sign off that
-// was not saved. The link on the Feedback page, a past dot of the live twin and a pasted address all come through here.
+// ends with #signoff= and the feedback number, which also finds a row that was written again later. A sign off without one
+// goes by "t", the journey number, "-" and the arrival in ms. The link on the Feedback page, a past dot of the live twin
+// and a pasted address all come through here.
 
 const RF_ASK_MS = 12000;      // the server gives up on its database after 8 s, so after this nobody answers
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
-const rfLink = (id, arrived) => 't' + id + '-' + new Date(arrived).getTime();
+const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
 const rfAddress = (state, link) => history.replaceState(state, '', location.pathname + location.search + '#' + link);
 
 // opens a link. away: it was followed from another page of the admin, so closing the journey goes back there. A step in
@@ -45,7 +46,7 @@ async function rfAsk(key, how) {
         rf.openId = id;
         rf.openTrace = t;
         rf.seen.set(id, t.received_at);
-        if (rf.traces.has(id)) rf.traces.set(id, t);
+        if (rf.traces.has(id) && miMs(data.at) >= rf.at) rf.traces.set(id, t); // a list that was read later knows more
         rf.look = { at: miMs(data.at), walls: data.walls, display: data.display };
         rfLoadUsual(id, t);
     }
@@ -54,10 +55,13 @@ async function rfAsk(key, how) {
     if (again && !document.activeElement?.closest?.('#mt-journey')) document.querySelector('#mt-journey .mt-x')?.focus({ preventScroll: true });
 }
 
+// at its last reading this journey could still change
+const rfYoung = (t) => (rf.look || rf).at - miMs(t.received_at) < RF_YOUNG_MS;
+
 // an open journey that newer ones pushed out of the list, or that never was in it, is read by itself while it is young
 function rfFollow() {
     const t = rf.openTrace;
-    if (rf.look && t && !rf.asked && rf.at - miMs(t.received_at) < RF_YOUNG_MS) rfAsk(rfLink(t.id, t.received_at), 'quiet');
+    if (rf.look && t && !rf.asked && rfYoung(t)) rfAsk(rfLink(t), 'quiet');
 }
 
 // the sheet while there is no journey in it: still reading, not read, or not there
@@ -69,16 +73,16 @@ function rfAskSheet(a) {
 
 // the title, the line under it, and whether another try can help. A read that failed never says that something is gone
 function rfAskSays({ key, status, data }) {
-    if (status === 400) return ['This link names no sign off', 'It has to end with the number of a feedback, such as #signoff=7341. The Feedback page has the right link under the name of each visitor.'];
+    if (status === 400) return ['This link names no sign off', 'It was cut off or changed. Copy the whole link again, or open the sign off from the Feedback page, under the name of the visitor.'];
     if (status === 403) return ['You may not see this sign off', 'Your account has no right to open it. Ask a system admin.'];
-    if (!data) return ['This sign off could not be read', (status === 500 ? 'The server could not read it from the database.' : status ? 'The server answered with an error (' + status + ').' : 'The server did not answer.') + ' It may still be kept.', true];
+    if (!data) return ['This sign off could not be read', (status === 500 ? 'The server could not read it from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.') + ' It may still be kept.', true];
     const kept = 'Journeys are kept for ' + data.kept_days + ' days.';
     if (data.saved_at) {
         const age = miMs(data.at) - miMs(data.saved_at), when = 'It was saved on ' + miStamp(data.saved_at);
-        // the clean up counts from the arrival, which is a little earlier than the save
-        if (age > data.kept_days * MI_DAY - RF_YOUNG_MS) return ['The journey of this sign off is no longer kept', when + '. ' + kept];
+        // the clean up counts from the arrival, which is a little earlier than the save. Nobody can say that there was one
+        if (age > data.kept_days * MI_DAY - RF_YOUNG_MS) return ['No journey of this sign off is kept', when + '. ' + kept];
         if (age < RF_YOUNG_MS) return ['The steps of this sign off are not recorded yet', when + '. They are written down after the visitor has the answer.', true];
-        return ['The steps of this sign off were not recorded', when + ', but no journey was written down under its number.'];
+        return ['No journey of this sign off is found', when + ', but its steps were not written down, or not under its number.'];
     }
     const arrived = Number(key.split('-')[1]);
     if (arrived) return ['No journey is kept under this link', 'It names a sign off of ' + miStamp(new Date(arrived).toISOString()) + '. ' + kept];

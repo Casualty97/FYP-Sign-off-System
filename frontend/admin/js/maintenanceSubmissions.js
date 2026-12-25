@@ -11,6 +11,7 @@ const RF_ROWS = 3;               // rows of the card before "See all"
 const RF_EMAIL_WAIT_MS = 30000;  // no email recorded this long after the save means none was sent
 const RF_WALL_WAIT_MS = 20000;   // a wall that has not asked for the leaves this long after the save is reported
 const RF_FRESH_MS = 15000;       // a wall screen opened this soon after the save still times the leaf (wallWatch.js)
+const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
 const RF_SLOW_POLL_MS = 30000;   // while the live stream is open, a fetch now and then still catches a missed message
 const RF_POLL_MS = 5000;         // without the stream, or while a journey is open (the walls' last load has no message)
 // the four steps on the server, in order: key, field, name, what happened in that step
@@ -182,7 +183,7 @@ function rfDotItem(t) {
         : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '' };
     const walls = ['2d', '3d'].map((kind) => {
         const ms = rfMs(t['wall' + kind + '_ms']);
-        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms), slow: slow('wall' + kind, ms) };
+        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms) };
     }).filter(Boolean);
     return {
         id, server: t.server, receivedAt: miMs(t.received_at),
@@ -243,9 +244,9 @@ function rfPaintLive() {
 
 // the journey of one submission
 
-// arrived: only from a dot in the playback. A row that is not in the list is read from the server (maintenanceSignOff.js)
-function rfOpen(id, arrived) {
-    const t = rf.traces.get(id), how = arrived ? 'past' : 'row', link = rfLink(id, arrived || rf.seen.get(id));
+// past: the row of a dot in the playback. A row that is not in the list is read from the server (maintenanceSignOff.js)
+function rfOpen(id, past) {
+    const t = rf.traces.get(id), how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
     if (!t) { rfAsk(link, how); return; }
     rf.asked = null;
     rfShow(id, t, how, link);
@@ -382,7 +383,7 @@ function rfPaintSheet() {
     const t = rfOpenRow();
     if (!t) return;
     rf.openTrace = t;
-    if (rf.traces.has(rf.openId)) rf.look = null;
+    if (rf.look && rf.look.at <= rf.at && rf.traces.has(rf.openId)) rf.look = null;
     rfSet(inner, rfSheet(t));
 }
 
@@ -394,7 +395,8 @@ function rfSheet(t) {
         .filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
     return rfHead(title, meta + '<span class="mt-end"' + (o.s ? ' data-s="' + o.s + '"' : '') + '>' + miEsc(o.pill) + '</span>')
         + rfServer(t, total) + rfReplayButton() + rfNext(t, o)
-        + "<p class=\"rf-foot\">Every time here is measured by the server, so the time on the network to and from the visitor's screen is not included.</p>";
+        + "<p class=\"rf-foot\">Every time here is measured by the server, so the time on the network to and from the visitor's screen is not included."
+        + (rf.failed && rfYoung(t) ? ' Last read at ' + miClock(new Date((rf.look || rf).at).toISOString()) + ', newer readings could not be read.' : '') + '</p>';
 }
 
 const rfHead = (title, meta) => '<div class="mt-file-head"><span class="mt-file-kicker">Feedback journey</span>'
@@ -458,8 +460,8 @@ function rfUsualNote(steps) {
     if (!few.length) return '';
     const min = few[0].min, n = Math.max(...few.map((j) => j.n));
     const which = few.length === judged.length ? 'each step' : few.length === 1 ? 'one step' : few.length + ' steps';
-    return '<p class="mt-soft rf-usual-note">The usual time of ' + which + ' shows once ' + min + ' earlier feedback submissions'
-        + ' have been timed in the 30 days before this one. So far: ' + n + '.</p>';
+    return '<p class="mt-soft rf-usual-note">The usual time of ' + which + ' needs at least ' + min + ' earlier feedback submissions'
+        + ' from the 30 days before this one. Found: ' + n + '.</p>';
 }
 
 // the connection to the visitor's screen ended before the answer had gone out
@@ -521,8 +523,7 @@ function rfEmail(t, since) {
 function rfWall(t, kind, since) {
     const name = kind === '2d' ? '2D wall' : '3D wall';
     const ms = rfMs(t['wall' + kind + '_ms']);
-    // a wall that was off, or showed the other tree, loads the leaf when it comes on again: that can be weeks later
-    if (ms > 3600000) return ['', name, 'The ' + name + ' loaded it on ' + miStamp(new Date(miMs(t.committed_at) + ms).toISOString()) + '.'];
+    if (ms > RF_LATE_WALL_MS) return ['', name, 'The ' + name + ' loaded it on ' + miStamp(new Date(miMs(t.committed_at) + ms).toISOString()) + '.'];
     if (ms !== null) return ['', name, 'The ' + name + ' loaded it ' + rfDur(ms) + ' after the save.', rfUsual(rf.openId, t, 'wall' + kind, ms)];
     const now = rf.look || rf, screen = now.walls[kind];
     const other = now.display && now.display !== kind ? ' The walls are set to show the ' + now.display.toUpperCase() + ' tree.' : '';
