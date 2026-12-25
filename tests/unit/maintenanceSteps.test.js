@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const playbooks = require('../../backend/features/aiops/playbooks');
 const { incidentPage } = require('./helpers/incidentPage');
 
@@ -111,6 +112,32 @@ test('a click on a step opens its incident, the policy that closed the kiosk, or
     assert.equal(other.run('mi.step'), 'db');
 });
 
+test('a wall that stopped has its own words in the panel, and nobody is told that the kiosk has a problem', () => {
+    const wall = (more) => incident({ kind: 'fault', subject: 'wall', severity: 'warn', title: 'Wall screen stopped loading its leaves', evidence: { step: 'wall', state: 'silent', summary: 'No wall page has loaded its leaves since 09:48' }, ...more });
+    const row = wall(), { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
+    assert.equal(top, 'The page on the wall does not load its leaves. Visitors do not need it to sign off.');
+    assert.match(left, /^Your next step Go to the wall screen\./);
+    assert.doesNotMatch(left, /Tell visitors|may get stuck/);
+    assert.equal((/<ol class="inc-steps">([\s\S]*?)<\/ol>/.exec(html)[1].match(/<li>/g) || []).length, 3);
+    assert.match(html, /<summary>For the technical team<\/summary>/);
+    assert.match(right, /^What was found Flagged: wall screen, no wall page has loaded its leaves since 09:48 Check again/);
+    // a click on the Tree wall box shows what the box says, not that nobody watches it
+    const box = (state) => {
+        const page = pageOf({ o: overview({ wall: { state, kind: '3d', lastAt: iso(NOW - 12 * MIN), incidentId: null, quiet: null } }) });
+        page.run("MT_NODES.tree = { name: 'Tree wall', about: '' }; mi.part = 'tree'; miPartView(document.getElementById('mt-fault'))");
+        return [words(page.parts['mt-f-tag'].innerHTML), words(page.parts['mt-f-body'].innerHTML)];
+    };
+    assert.equal(box('unread')[0], 'Could not be read');
+    assert.match(box('unread')[1], /Could not be read\. It could not be read when a wall page last loaded its leaves\./);
+    assert.doesNotMatch(box('brief')[1], /Not monitored/);
+    // the tiles of the incident
+    const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/incidents.js'), 'utf8');
+    const facts = vm.runInContext(source + '\nincidentFacts;', vm.createContext({ document: { addEventListener() {} }, window: {}, console }));
+    assert.deepEqual([facts(row)[0].label, facts(row)[0].value], ['Wall screen', 'Leaves not loading']);
+    // and it belongs to that box
+    assert.equal(pageOf({ incidents: [row] }).run('miPartOf(incidents[0])'), 'tree');
+});
+
 test('the map keeps its height while the words about one of its boxes stand under it', () => {
     const page = pageOf(), map = page.parts['mt-map'];
     map.offsetHeight = 420;
@@ -160,11 +187,11 @@ test('the fault panel has what it means on top, one next step on the left and wh
     // the log file is there, folded away under the three steps
     assert.equal((/<ol class="inc-steps">([\s\S]*?)<\/ol>/.exec(html)[1].match(/<li>/g) || []).length, 3);
     assert.match(html, /<details class="mt-proc inc-team"><summary>For the technical team<\/summary><ul>(?:(?!<\/ul>)[\s\S])*app-events-server\.jsonl/);
-    assert.doesNotMatch(left, /Visitors cannot answer the feedback form/);
+    assert.doesNotMatch(left, /Visitors may not be able to answer the feedback form/);
     assert.match(right, /^What was found Flagged: questions, the questions answered 500, 2 failed checks in a row Check again/);
     assert.equal(html.split('mt-go-k').length - 1, 1);
     // the mail and the incident file have no such line above their list, so they still get that sentence
-    assert.equal(playbooks.helpFor(row, null).steps[0].text, 'Visitors cannot answer the feedback form.');
+    assert.equal(playbooks.helpFor(row, null).steps[0].text, 'Visitors may not be able to answer the feedback form.');
     const start = incident({ subject: 'start', title: 'Kiosk start screen not loading (2 checks in a row)' });
     assert.match(panelOf(start, { help: playbooks.helpFor(start, null) }).left, /^Your next step Tell visitors who wait The kiosk has a problem [^<]* Open the kiosk page on one tablet/);
     // no advice yet is one line with its button, and advice gets its box
