@@ -27,6 +27,7 @@ Owners keep their page current (CI does not check this, the reviewer does).
 - [Anomaly detection and incidents (AIOps)](aiops.md): owner Role 3, Jun Kai, 14 route(s)
 - [Maintenance and diagnostics (visitor path check)](maintenance.md): owner Role 3, Jun Kai, 3 route(s)
 - [Hardware usage graphs with forecasting](hardware.md): owner Role 3, Jun Kai, 6 route(s)
+- [When will the disk be full (the disk forecast)](disk-forecast.md): owner Role 3, Jun Kai, no route of its own
 - [Install and uninstall scripts](install.md): owner Role 3, Jun Kai, no routes (install.cmd, uninstall.cmd, scripts/install)
 - [Command line install, update and uninstall (offline package)](command-line-install.md): owner Role 3, Jun Kai, no routes (scripts/install/build-package.js, the package scripts, release.yml)
 
