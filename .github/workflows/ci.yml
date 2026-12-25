@@ -428,17 +428,24 @@ jobs:
           done
           cat logs/scan-server.log
           echo "::error::the servers did not start within 2 minutes"; exit 1
+      # Three scans at a time. Each one gets a folder of its own, because ZAP writes its plan (zap.yaml) next to the report.
+      # -m 2: the search for links may take up to 2 minutes, so a scan that shares the runner is not cut short
       - name: Scan the pages that need no sign-in
         run: |
-          chmod 777 zap
-          date +%s%3N > zap/started
-          while IFS='=' read -r name url; do
-            [ -n "$name" ] || continue
+          docker pull --quiet ghcr.io/zaproxy/zaproxy:stable
+          scan() { # name=address
+            name="${1%%=*}"; url="${1#*=}"; own="$PWD/zap-work/$name"
+            mkdir -p "$own"; chmod 777 "$own"
             code=0
-            docker run --rm --user root --network host -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
-              zap-baseline.py -t "$url" -m 1 -I -J "$name.json" -r "$name.html" < /dev/null || code=$?
+            docker run --rm --user root --network host -v "$own:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+              zap-baseline.py -t "$url" -m 2 -I -J "$name.json" -r "$name.html" > "$own/output.log" 2>&1 || code=$?
+            mv "$own/$name.json" "$own/$name.html" zap/ || true
             echo "$code" > "zap/$name.exit"
-          done <<< "$ZAP_PAGES"
+          }
+          export -f scan
+          date +%s%3N > zap/started
+          echo "$ZAP_PAGES" | grep = | xargs -P 3 -I{} bash -c 'scan "$1"' _ {}
+          for log in zap-work/*/output.log; do echo "::group::$log"; cat "$log"; echo "::endgroup::"; done
       - name: List the findings
         if: always()
         run: node .github/scripts/scan-report.js zap zap
@@ -450,6 +457,7 @@ jobs:
             zap/*.html
             zap/*.json
             zap/*.exit
+            zap-work/*/output.log
             logs/scan-server.log
           retention-days: 14
           if-no-files-found: ignore
