@@ -257,6 +257,9 @@ test('events are only left out while enough usual days remain', () => {
 test('one fall takes one jump back, and a day with hardly any growth on a fast disk is no clean up', () => {
     const out = eventsOf([1, 1, 1, 40, 1, 1, 40, 1, 1, -40, 1, 1, 1, 1]);
     assert.deepEqual([out.files.length, out.leftOut.map((s) => s.gb), out.cleanUps], [1, [40], 0], 'the other jump is still the one install');
+    // an install, and a clean up of much more on the next day: two events, not one of the difference
+    const fit = diskForecast(disk(30, (d) => 300 + 2 * d + (d >= 15 ? 40 : 0) - (d >= 16 ? 100 : 0)), 900);
+    assert.deepEqual(fit.leftOut.map((e) => Math.round(e.gb)), [40, -100], JSON.stringify(fit));
     // 3 GB less on one day of a disk that gets 30 GB a day: far from usual, but nobody freed anything worth a name
     assert.deepEqual([eventsOf([30, 30, 30, 30, -3, 30, 30, 30]).cleanUps, eventsOf([30, 30, 30, 30, -60, 30, 30, 30]).cleanUps], [0, 1]);
 });
@@ -329,6 +332,7 @@ test('the pages say that something is filling the disk, that a full disk is full
     const file = disk(30, (d) => 300 + 5 * d + (d >= 10.2 && d < 13.2 ? 90 : 0));
     assert.match(cardSays(file, 500), /About \d+ GB came on Sun 6 Dec and were gone again on Wed 9 Dec\. That is not counted\./);
     assert.match(pageSays(file, 500), /Not counted: \d+ GB that came on 6 Dec and went on 9 Dec\./);
+    assert.match(detectDisk({ points: file, totalGb: 500, sensitivity: 3, now: END }).explanation, /it will be full in about 10 days [(]rough range [^)]+[)][.] /);
     assert.match(detectDisk({ points: file, totalGb: 500, sensitivity: 3, now: END }).explanation, /Left out of this: \d+ GB that came on 6 Dec and went on 9 Dec\./);
     // three clean ups are named one by one, and from the fourth on they are part of the growth
     const cleaned = (times) => cardSays(disk(30, (d) => 300 + 6 * d - times.filter((t) => d >= t).length * 40), 520);

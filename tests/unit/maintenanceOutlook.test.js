@@ -305,6 +305,9 @@ test('without the traces table the sign offs that are left are counted, any othe
         return run(sql, params);
     };
     await assert.rejects(windows.loadRows({ run: gone, now: NOW }), /gone/);
+    // the deleted ones could not be read, and the others could: a number without them would be too low and not say so
+    const half = async (sql, params) => (/submission_traces/.test(sql) ? gone(sql, params) : run(sql, params));
+    await assert.rejects(windows.loadRows({ run: half, now: NOW }), /gone/);
     await assert.rejects(o.load({ run: gone, now: NOW }), /gone/);
 });
 
