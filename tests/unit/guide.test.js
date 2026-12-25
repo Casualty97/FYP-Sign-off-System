@@ -35,7 +35,8 @@ const EVIDENCE = { metric: 'database_latency', since: iso(at(14)), value: 1310, 
 const SETTINGS = { healthEverySeconds: 300, clearAfterMinutes: 10, detectors: { services: { sensitivity: 3 } } };
 const HOUR = 60 * MIN;
 const turn = () => new Promise((resolve) => setImmediate(resolve));
-const until = async (done) => { for (let i = 0; i < 5000 && !done(); i++) await turn(); assert.ok(done(), 'it never got there'); };
+// bounded by the clock and not by a count of turns: 5000 turns are over in 35 ms, and a file read on a busy PC takes longer
+const until = async (done) => { for (const end = performance.now() + 10000; performance.now() < end && !done();) await turn(); assert.ok(done(), 'it never got there'); };
 const waiting = (promise) => Promise.race([promise.then(() => false), turn().then(() => true)]);
 const denied = () => Object.assign(new Error("Access denied for user 'mei.tan'@'localhost'"), { code: 'ER_ACCESS_DENIED_ERROR' });
 // what the health check answers: its summary and detail hold the host and an error text, which must never come along
