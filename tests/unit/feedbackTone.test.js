@@ -5,6 +5,7 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const { contentSettings } = require('../../backend/config/defaults/parametersConfig.json');
@@ -23,6 +24,9 @@ const kiosk = create({ answer: (sql) => {
 } });
 const paths = require('../../backend/core/paths');
 paths.CACHE = path.join(kiosk.folder, 'cache'); // the answers of the stand in model are kept there and not in the real cache
+// the Dashboard also looks at the photo folders, so the test has its own and never depends on the ones of the computer
+paths.ASSETS = path.join(kiosk.folder, 'assets');
+for (const folder of [path.join(paths.UPLOADS, 'photos'), path.join(paths.UPLOADS, 'processed'), ...['DesktopOverlay', 'MobileOverlay'].map((name) => path.join(paths.ASSETS, 'overlays', name))]) fs.mkdirSync(folder, { recursive: true });
 kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
 const aiSettings = require('../../backend/features/aiSettings/store'), models = require('../../backend/features/admin/feedbackModels');
 test.after(async () => { await settle(); kiosk.remove(); });
