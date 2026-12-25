@@ -143,7 +143,7 @@ const LINK = /^(?:([1-9]\d{0,9})|t([1-9]\d{0,9})-(\d{13}))$/;
 // trace: null when no such journey is there. saved_at tells then whether the feedback itself is still there. Every part
 // has to be read, so a read that failed is an error and never "not there".
 async function signOff(asked, { run = pageQuery, now = Date.now, display = chosenTree } = {}) {
-    const link = LINK.exec(typeof asked === 'string' ? asked : '');
+    const link = LINK.exec(asked);
     if (!link) return null;
     const [, number, id, arrived] = link;
     const [traces, records, screens] = await Promise.all([

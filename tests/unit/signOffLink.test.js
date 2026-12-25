@@ -160,9 +160,10 @@ test('Back, Forward and an address open the page they name, but never change the
     // the Dashboard has a plain address, and a name that is no page leaves everything as it is
     await p.follow('#dashboard');
     assert.equal(p.on(), 'dashboard-page');
+    let steps = p.entries.length;
     await p.follow('#nonsense');
-    assert.deepEqual([p.on(), p.hash(), p.said], ['dashboard-page', '', 'This address names no page that your account can open.']);
-    const steps = p.entries.length;
+    assert.deepEqual([p.on(), p.hash(), p.said, p.entries.length - steps], ['dashboard-page', '', 'This address names no page that your account can open.', 1]);
+    steps = p.entries.length;
     await p.follow('#feedback-data');
     p.said = '';
     await p.move(-1);
@@ -338,6 +339,17 @@ test('Try again keeps the sentence and the button until the new answer is there'
     await p.asks[2].ok({ trace: row() });
     assert.match(p.sheet(), /Feedback 7341/);
     assert.deepEqual([p.document.activeElement === x, p.usual.length], [true, 1]);
+    // another link does not keep the sentence of the one before, and the keyboard stays where it is in the sheet
+    await p.follow('#signoff=5');
+    await p.asks[3].no(500);
+    await p.follow('#signoff=6');
+    assert.equal(p.sheet(), 'Feedback journey Reading this sign off…');
+    await p.asks[4].no(500);
+    press();
+    const other = { closest: () => other };
+    p.document.activeElement = other;
+    await p.asks[5].ok({ trace: row() });
+    assert.equal(p.document.activeElement, other);
 });
 
 test('an old sign off is told with the walls of its own reading, and never with "today"', async () => {
@@ -393,7 +405,11 @@ test('the newest reading of a journey wins, from the list or from its own questi
     await list(p, at(11 * MIN, 'sent'));
     assert.match(mail(p), /took the thank you email/);
     // while the list cannot be read, a journey that can still change says from when it is
-    assert.doesNotMatch(p.sheet(), /Last read/);
+    const fine = browser('#signoff=7341');
+    await fine.start();
+    await list(fine, at(0));
+    await fine.asks[0].ok(at(0));
+    assert.match(fine.sheet(), /is not included\.$/, 'everything can be read');
     await list(p, at(12 * MIN));
     p.run('rfLoad()');
     await p.lists.at(-1).no(500);
@@ -416,7 +432,8 @@ test('a journey that newer ones push out of the list is read by itself while it 
     list(NOW, young);
     p.run("rfOpen('1')");
     assert.match(p.sheet(), /on its way to the mail server/);
-    assert.equal(p.asks.length, 0);
+    list(NOW + 1000, young);
+    assert.equal(p.asks.length, 0, 'the list brings it');
     list(NOW + 5000);
     list(NOW + 60000);
     assert.equal(p.asks.length, 1, 'one question at a time');
@@ -436,6 +453,17 @@ test('a journey that newer ones push out of the list is read by itself while it 
     await old.asks[0].ok({ trace: row() });
     old.run('rfFollow()');
     assert.equal(old.asks.length, 1);
+    // a dot of the live twin whose row has left the list, and then a row of the list, told with the time of the list
+    const unsaved = { ...young, id: 2, feedback_id: null };
+    q.run(`rfClose(); rfTake(${JSON.stringify({ at: iso(NOW - 5000), traces: [young, unsaved], walls: {}, display: '3d' })}); rfTake(${JSON.stringify({ at: iso(NOW - 4000), traces: [young], walls: {}, display: '3d' })}); rfOpen('2')`);
+    assert.equal(q.asks.at(-1).url.split('=')[1], 't2-' + (NOW - 20000));
+    await q.asks.at(-1).ok({ at: iso(NOW + 10 * MIN), trace: unsaved });
+    assert.match(q.sheet(), /was not recorded/);
+    q.run("rfClose(); rfOpen('1')");
+    assert.match(q.sheet(), /on its way to the mail server/);
+    // a click while the sheet reads the same journey again by itself shows that it reads
+    q.run(`rf.traces.delete('1'); rf.asked = null; rfAsk('7341', 'quiet'); rfOpen('1', ${JSON.stringify(young)})`);
+    assert.equal(q.sheet(), 'Feedback journey Reading this sign off…');
 });
 
 test('the side panel of a visitor has the link, and keeps the keyboard on it when the list is drawn again', () => {
@@ -463,14 +491,15 @@ test('the email preview adds no step of its own to Back and Forward, and the new
     assert.deepEqual([page.frame.name, page.frame.srcdoc, page.frame.hidden, 'srcdoc' in first], ['frame copy copy', '<p>Hello</p>', false, false]);
     // two at the same time, the answers in either order, and a newest one that fails hides the older one
     answer = () => new Promise((resolve) => { waits.push(resolve); });
-    const text = (html) => ({ success: true, preview: { html } }), failed = { success: false, error: 'x' };
+    const text = (html) => ({ success: true, preview: { html } }), failed = Promise.reject(new Error('x'));
+    failed.catch(() => {});
     for (const [order, older, newest, shown] of [[[0, 1], text('old'), text('new'), 'new'], [[1, 0], text('old'), text('new'), 'new'], [[0, 1], text('old'), failed, null], [[1, 0], text('old'), failed, null], [[1, 0], failed, text('new'), 'new']]) {
         waits.length = 0;
         const both = [ctx.load(), ctx.load()];
         await settle();
         for (const i of order) { waits[i]([older, newest][i]); await settle(); }
         await Promise.all(both);
-        assert.equal(page.frame.hidden ? null : page.frame.srcdoc, shown, order.join() + ' ' + newest.success);
+        assert.equal(page.frame.hidden ? null : page.frame.srcdoc, shown, order.join() + ' ' + shown);
     }
 });
 

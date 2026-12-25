@@ -267,7 +267,7 @@ function rfShow(id, t, how, link) {
     if (t) rfLoadUsual(id, t);
     rfPaintSheet();
     if (!dialog.open) dialog.showModal();
-    if (how !== 'link') rfAddress({ signOffAway: false }, 'signoff=' + link);
+    if (how !== 'link') rfAddress(null, 'signoff=' + link);
 }
 
 // the usual time of each step, from the submissions in the 30 days before this one. Fetched once per submission: the
@@ -327,11 +327,10 @@ function rfLeave() {
     if (!dialog || !dialog.open) return;
     rf.leaving = true;
     dialog.close();
-    rfClosed();
 }
 
-// Called right after close(): the browser sends its own close event only with the next picture it draws, and by then
-// another journey can be open. That event still counts when the browser closed the sheet by itself (Escape twice)
+// The browser sends its close event only with the next picture it draws, and by then another journey can be open: that
+// one stays. rfClose() does not wait for the event, which counts after rfLeave() and when Escape was pressed twice
 function rfClosed() {
     const dialog = document.getElementById('mt-journey');
     if (!rf.openId || dialog.open) return;
@@ -341,7 +340,6 @@ function rfClosed() {
     rf.openId = null;
     rf.openTrace = null;
     rf.asked = null;
-    rf.look = null;
     const replay = rf.replay;
     rf.replay = null;
     // "Replay in the twin" closed the sheet: the page goes to the Live twin instead of back to the row
