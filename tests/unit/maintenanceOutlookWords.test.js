@@ -79,7 +79,8 @@ test('answer times: a range is only a forecast when its middle guessed closer th
 
 test('disk and sign off time ranges are a rough spread, never "most likely"', () => {
     const now = Date.UTC(2026, 11, 16, 4);
-    const base = { spanDays: 8, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };
+    const dates = { fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z' };
+    const base = { ...dates, spanDays: 8, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };
     const filling = words.mtlPred({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: 13 }, now);
     assert.match(filling, /With the day to day ups and downs seen so far: between <b>8 and 13 days<\/b>/);
     assert.match(filling, /It is not a probability, and it has not been checked against what the disk did later\./);

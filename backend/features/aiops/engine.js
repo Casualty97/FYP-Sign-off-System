@@ -189,7 +189,7 @@ function createRunner(overrides = {}) {
     const means = (column, bucketSeconds, secondsBack) => all(
         `SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / ?) * ? * 1000 AS t, AVG(${column}) AS v
          FROM hardware_samples
-         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND
+         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND AND sampled_at <= UTC_TIMESTAMP()
          GROUP BY t ORDER BY t`,
         [bucketSeconds, bucketSeconds, secondsBack]
     );
@@ -204,7 +204,7 @@ function createRunner(overrides = {}) {
             means('memory_percent', 600, DAY / 1000),
             means('disk_percent', 3600, (7 * DAY) / 1000),
             means('disk_used_gb', 3600, (30 * DAY) / 1000),
-            all('SELECT disk_percent AS percent, disk_total_gb AS totalGb FROM hardware_samples ORDER BY sampled_at DESC LIMIT 1', []),
+            all('SELECT disk_percent AS percent, disk_total_gb AS totalGb, UNIX_TIMESTAMP(sampled_at) * 1000 AS readAt FROM hardware_samples WHERE sampled_at <= UTC_TIMESTAMP() ORDER BY sampled_at DESC LIMIT 1', []),
             loadDevices()
         ]);
         reader.readNew();
@@ -220,6 +220,7 @@ function createRunner(overrides = {}) {
             rows, hourRows, memoryBuckets, diskBuckets, diskPoints,
             totalGb: latest[0] ? latest[0].totalGb : null,
             percent: latest[0] ? latest[0].percent : null,
+            readAt: latest[0] ? latest[0].readAt : null,
             runs: afterOutage(d.recorder().runs()),
             healthEverySeconds: conf && conf.healthEverySeconds,
             devices,

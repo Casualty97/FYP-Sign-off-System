@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const predict = require('./predict');
+const forecast = require('../hardware/forecast');
 
 const GB = 1024 * 1024 * 1024;
 const CACHE_MS = 10 * 60 * 1000;
@@ -24,7 +25,8 @@ const keepOf = (part) => (part && part.enabled ? { amount: part.keep.amount, uni
 // null when that could not be told; uploads: { bytes, files, capped } of the whole photo folder, or null; disk: the
 // disk forecast (predict.diskOutlook) or null. Numbers only, the page writes the words.
 // state: off (no record type is switched on), unknown (the preview could not be read), none (no record is old enough),
-// ready (the sizes below are measured)
+// ready (the sizes below are measured). fullAt and fullAfterAt are the full dates before and after, counted from the
+// newest disk reading (diskMeasuredAt); atNow counts daysNow and daysAfter from now each time the answer is given out
 function room({ settings, preview, sameDrive, uploads, disk }) {
     const s = settings || {};
     const keepFiles = s.keepFiles && Number(s.keepFiles.amount) > 0 ? { amount: s.keepFiles.amount, unit: s.keepFiles.unit } : null;
@@ -37,7 +39,9 @@ function room({ settings, preview, sameDrive, uploads, disk }) {
         uploadsBytes: uploads && Number.isFinite(uploads.bytes) ? uploads.bytes : null,
         uploadsCapped: !!(uploads && uploads.capped),
         diskState: disk && disk.state ? disk.state : null,
-        daysNow: predict.daysWithExtra(disk, 0)
+        diskMeasuredAt: (disk && disk.measuredAt) || null,
+        daysNow: predict.daysWithExtra(disk, 0),
+        fullAt: fullWith(disk, 0)
     };
     if (!base.keep.feedback && !base.keep.lostFound) return { ...base, state: 'off' };
     if (!preview || !preview.counts) return { ...base, state: 'unknown' };
@@ -61,8 +65,20 @@ function room({ settings, preview, sameDrive, uploads, disk }) {
         zipBytes,
         photosFreedBytes: photosFreed,
         freedBytes,
-        daysAfter: freedBytes === null ? null : predict.daysWithExtra(disk, freedBytes / GB)
+        daysAfter: freedBytes === null ? null : predict.daysWithExtra(disk, freedBytes / GB),
+        fullAfterAt: freedBytes === null ? null : fullWith(disk, freedBytes / GB)
     };
+}
+
+const fullWith = (disk, extraGb) => forecast.dateAfter(disk && disk.measuredAt, predict.daysWithExtra(disk, extraGb));
+
+// the kept answer at the time now: a disk forecast older than 3 days is not known (forecast.ageOf), like in windows.js
+function atNow(value, now) {
+    if (!value || !value.diskState || value.diskState === 'learning') return value;
+    const { stale, usable } = forecast.ageOf({ measuredAt: value.diskMeasuredAt }, now);
+    if (!usable) return { ...value, diskState: null, daysNow: null, daysAfter: null, fullAt: null, fullAfterAt: null };
+    const left = (date) => forecast.daysUntil(date, value.diskMeasuredAt, now);
+    return { ...value, diskStale: stale, daysNow: left(value.fullAt), daysAfter: left(value.fullAfterAt) };
 }
 
 async function nearestExisting(dir) {
@@ -158,18 +174,18 @@ function reader({
             cache = { at: -Infinity, value: null };
             return { state: 'busy', measuredAt: new Date(clock()).toISOString() };
         }
-        if (clock() - cache.at < CACHE_MS) return cache.value;
+        if (clock() - cache.at < CACHE_MS) return atNow(cache.value, clock());
         if (!running) {
             running = load()
                 .then((value) => { if (!busy()) cache = { at: clock(), value }; return value; })
                 .catch(() => { cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value }; return cache.value; })
                 .finally(() => { running = null; });
         }
-        return running;
+        return atNow(await running, clock());
     };
 }
 
 const current = reader();
 
-module.exports = { room, onProjectDrive, uploadsSize, reader, current, CACHE_MS, MAX_FILES };
+module.exports = { room, atNow, onProjectDrive, uploadsSize, reader, current, CACHE_MS, MAX_FILES };
 // <Jun Kai end>

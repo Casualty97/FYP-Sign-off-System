@@ -13,11 +13,12 @@
 //    it is never taken as quiet, nor is an hour with no known open state or one where the PC was off. An hour of a
 //    slot that the policies will close counts as 0 sign offs with no history needed. Sign offs are not visitors.
 // Hard rules for both: no automatic archive run due inside the slot or in the hour before it, and the slot ends
-// before the disk forecast's soonest full date. An input that could not be read never passes as "no conflict": it
-// is named in checks.
+// before the disk forecast's soonest full date; a forecast from readings of 3 days ago or older counts as not known
+// (forecast.ageOf). An input that could not be read never passes as "no conflict": it is named in checks.
 const policies = require('../serverControl/policies');
 const reliability = require('../aiops/reliability');
 const outlook = require('./outlook');
+const { ageOf } = require('../hardware/forecast');
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -63,14 +64,16 @@ function recommend({ now, hours, list, evidence, archiveRuns, archiveOn = true, 
     next.setMinutes(0, 0, 0); // whole hours on this machine's clock, as the policies are written
     const firstStart = next.getTime() + HOUR_MS;
     const lastStart = firstStart + AHEAD_DAYS * DAY_MS - size * HOUR_MS;
+    // the date the forecast gave, never days counted from now
+    const soonest = disk ? Date.parse(disk.earliestAt || disk.fullAt) : NaN;
+    const known = ageOf(disk, now).usable && (disk.state === 'steady' || Number.isFinite(soonest));
     const checks = {
         archive: archiveRuns === null || archiveRuns === undefined ? 'unknown' : archiveOn ? 'checked' : 'off',
-        disk: !disk ? 'unknown' : disk.state === 'learning' ? 'learning' : 'checked',
+        disk: !disk ? 'unknown' : disk.state === 'learning' ? 'learning' : known ? 'checked' : 'unknown',
         openState: evidence ? 'checked' : 'unknown',
         policies: list ? 'in-force' : 'not-set'
     };
-    let fullAt = null;
-    if (disk && Number.isFinite(disk.days)) fullAt = now + (Number.isFinite(disk.daysLow) ? disk.daysLow : disk.days) * DAY_MS;
+    const fullAt = checks.disk === 'checked' && Number.isFinite(soonest) ? soonest : null;
     const runs = (archiveRuns || []).map((r) => new Date(r).getTime()).filter(Number.isFinite);
     const archiveClash = (from, to) => runs.some((r) => r < to && r + tickMs >= from - HOUR_MS);
     const pieces = list ? policies.timeline(list, new Date(firstStart), new Date(lastStart + size * HOUR_MS)) : [];
@@ -124,6 +127,7 @@ function recommend({ now, hours, list, evidence, archiveRuns, archiveOn = true, 
         notEnough: { slots: notEnough, needDays: MIN_DAYS, fewestDays: Number.isFinite(fewest) ? fewest : null },
         blocked,
         fullAt: fullAt === null ? null : new Date(fullAt).toISOString(),
+        diskFrom: checks.disk === 'checked' && ageOf(disk, now).stale ? disk.measuredAt : null, // an old estimate is told as one
         checks
     };
 }
