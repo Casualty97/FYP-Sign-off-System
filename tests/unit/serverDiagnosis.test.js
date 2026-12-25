@@ -45,6 +45,8 @@ const verdicts = (result) => Object.fromEntries(result.causes.map((c) => [c.key,
 
 test('only incident kinds that a server\'s own state can explain use the readings', () => {
     assert.equal(groupOf(memorySpike), 'memory');
+    assert.equal(groupOf({ detector: 'path', subject: 'save' }), 'requests');
+    assert.equal(groupOf({ detector: 'path', subject: 'wall' }), null, 'the browser on the wall is not one of the servers');
     assert.equal(groupOf({ detector: 'drift', subject: 'memory' }), 'memory');
     assert.equal(groupOf({ detector: 'timeOfDay', subject: 'cpu' }), 'cpu');
     assert.equal(groupOf(slowDb), 'requests');
