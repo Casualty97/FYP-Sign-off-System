@@ -319,9 +319,11 @@ test('an export, a clean up or a delete that still waits on this PC counts like 
     assert.deepEqual([await jobs(kept([EXPORT]), table('DOWNLOAD_EXCEL', at(12))), await jobs(kept([EXPORT]), table('DOWNLOAD_PHOTOS', at(12))), await jobs(kept([EXPORT]), table('DOWNLOAD_EXCEL', at(13)))],
         [['lead', null, [at(12)]], ['lead', null, [at(12), at(12)]], ['lead', null, [at(12), at(13)]]]);
     const noRound = (waiting) => jobs(waiting, { rounds: [], table: [] });
-    for (const lost of [{ readable: false }, { damaged: 1 }, { unread: 1 }, { more: true }]) {
+    for (const lost of [{ readable: false }, { damaged: 1 }, { unread: 1 }, { more: true }, { damaged: 1, unread: 1 }]) {
+        // trying again can help for all but a damaged one
+        const reason = lost.damaged && !lost.unread ? 'damaged' : 'unreadable';
         const name = JSON.stringify(lost);
-        assert.deepEqual([await jobs(kept([], lost)), await jobs(kept([EXPORT], lost))], [['unknown', 'unreadable', []], ['lead', null, [at(12)]]], name);
+        assert.deepEqual([await jobs(kept([], lost)), await jobs(kept([EXPORT], lost))], [['unknown', reason, []], ['lead', null, [at(12)]]], name);
         assert.deepEqual(await noRound(kept([], lost)), await noRound(null), 'there was no time to ask about');
     }
     // the entries are asked for this time and by the actions that count here

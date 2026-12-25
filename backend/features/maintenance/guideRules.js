@@ -68,13 +68,16 @@ function bandOf(reading, line = reading && reading.line) {
     return ms === null || number(line) === null ? null : ms >= line ? 'slow' : 'under';
 }
 
-// The time of the newest regular check when it came after this reading and was quick, held against the same alarm line.
-// Otherwise null
-function quickSince(reading, runs) {
+// The newest regular check, { at, ms, band }, when it says how the database went on after this reading. It is held against
+// the same alarm line. null without one that gave a time, and when it was not dated clearly after the reading (ROUND_MS),
+// is dated later than now by a clock that has been set back since, or is too old to say something about now
+function regularSince(reading, runs, { now, maxAgeMs }) {
     const newest = Array.isArray(runs) ? runs[runs.length - 1] : null;
     const check = newest && newest.results.find((r) => r && r.key === 'database');
-    const at = timeOf(newest && newest.at);
-    return reading && check && check.status !== 'down' && at > reading.at && bandOf({ failed: false, ms: check.latencyMs }, reading.line) === 'under' ? at : null;
+    if (!reading || !check || check.status === 'down') return null;
+    const [at, ms, moment] = [timeOf(newest.at), number(check.latencyMs), timeOf(now)];
+    const band = bandOf({ failed: false, ms }, reading.line);
+    return band && at > reading.at + ROUND_MS && at <= moment && within(moment - at, maxAgeMs) ? { at, ms, band } : null;
 }
 
 const RANK = { under: 0, slow: 1, failed: 2 };
@@ -264,7 +267,9 @@ const JOB_ACTIONS = Object.keys(JOBS);
 // Gives jobs: [{ at, kind, order }], never who did it or the name of the action, and count. With a job from before the
 // last check that was not slow it gives lastNormal too, the time of that check. order is null for a job whose row was
 // written when it was done, because its start is not recorded. Long after the first slow check it has its order all the same.
-function exportsOutcome({ asked, rows, keptFrom }) {
+// damaged: an entry of that time that never reached the table can't be read any more. It may have been an export, and no
+// later look will show it, so this result is final
+function exportsOutcome({ asked, rows, keptFrom, damaged }) {
     const to = slowUntil(asked);
     const done = (job) => job.kind.endsWith('-done');
     const orderIn = (job) => { const order = orderOf(job.at, null, asked); return done(job) && nearStart(order) ? null : order; };
@@ -275,7 +280,7 @@ function exportsOutcome({ asked, rows, keptFrom }) {
         .map((job) => ({ ...job, order: orderIn(job) }));
     // a row that names no action may be an export
     const unreadable = !Array.isArray(rows) || rows.some((row) => !(row && row.action)) || all.some((job) => job.at === null);
-    const reason = unreadable ? 'unreadable' : noStart(asked) || (gone(keptFrom, asked.exportsFrom) ? 'too-old' : null);
+    const reason = unreadable ? 'unreadable' : noStart(asked) || (damaged ? 'damaged' : gone(keptFrom, asked.exportsFrom) ? 'too-old' : null);
     return outcomeOf('exports', jobs.some((job) => nearStart(job.order)), reason,
         { from: asked.exportsFrom, to, jobs: nearest(jobs, asked, 'at'), count: jobs.length, ...(jobs.some((job) => job.order === 'before') ? { lastNormal: asked.lastNormal } : {}) });
 }
@@ -412,20 +417,26 @@ function stateOf(events, opening) {
 }
 
 // The next step after these steps, and with 'to-it' the reason why the restart of MySQL is not offered, or null.
-// newest: the last reading, or null
-function follow({ steps, checks, newest }, { open, busy, now, maxAgeMs, quickAt = null }) {
+// newest: the last reading, or null. later: the regular check after it, from regularSince()
+function follow({ steps, checks, newest }, { open, busy, now, maxAgeMs, later = null }) {
     const say = (next, reason = null) => ({ next, reason });
     const age = newest ? number(timeOf(now) - newest.at) : null;
     const old = open && newest !== null && !(age !== null && within(age, maxAgeMs));
     const band = old ? null : bandOf(newest);
+    const quick = later !== null && later.band === 'under';
+    // quick at the reading, and slow again since: first a new check, because every other step depends on it
+    if (open && later !== null && !quick && bandOf(newest) === 'under') return say('check-slow');
     // a planned backup explains a slowdown that is over too, and what else ran does not
     if (!open || band === 'under') return say(checks.backup ? null : 'backup');
-    if (band === 'failed') return say(quickAt === null ? 'database-panel' : 'check-quick');
+    if (band === 'failed') return say(quick ? 'check-quick' : 'database-panel');
     // the newest look, not the lead that is kept: an archive that ended without a readable end is asked about once
     if (busy === true || stillRuns(looksAt(steps, 'archive').pop())) return say(busy === false ? 'recheck' : 'wait-archive');
     if (steps.findLastIndex((step) => step.checks.some((c) => c.outcome === 'done')) > steps.findLastIndex((step) => step.reading)) return say('check-restart');
     // what follows is about a database that is slow now, so the last check has to show that
-    const again = quickAt !== null ? 'check-quick' : old ? 'check-old' : !newest || newest.failed !== false ? 'check-unsure' : newest.rounds === 'woke-up' ? 'check-woke-up' : null;
+    // When the questions of the app had to wait twice in a row, a third check would most likely say the same: the help goes
+    // on with what it can ask, and ends at IT
+    const waits = newest !== null && steps.flatMap((step) => step.reading || []).slice(-2).filter((r) => r.waited === true).length === 2;
+    const again = quick ? 'check-quick' : old ? 'check-old' : waits ? null : !newest || newest.failed !== false ? 'check-unsure' : newest.rounds === 'woke-up' ? 'check-woke-up' : null;
     if (!checks.disk) return say(again || 'disk');
     if (!checks.backup) return say('backup');
     if (again) return say(again);
@@ -443,19 +454,22 @@ function follow({ steps, checks, newest }, { open, busy, now, maxAgeMs, quickAt 
     if (mayAsk(servers)) return say('to-it', 'servers-not-checked');
     if (servers.adminBlocked) return say('to-it', 'admin-blocked');
     if (band !== 'slow') return say('to-it', 'not-seen-slow');
-    return newest.rounds === 'ok' ? say('restart') : say('to-it', 'rounds-stopped');
+    if (newest.rounds === 'ok') return say('restart');
+    // the regular checks run again since the reading, and a new one can count
+    return later ? say('check-slow') : say('to-it', 'rounds-stopped');
 }
 
 // What comes next, or null without a state. closed: whether the incident is closed, and closedAt: since when. busy:
 // isBusy() at this moment, because an archive can start after the archive check was answered for good. now: this moment
 // too, so never earlier than the newest reading. maxAgeMs: while the incident is open, an older reading says nothing
 // about now. runs: the regular rounds, or nothing when a question that was open may still be answered.
-// Gives { next, again, leftOut, askFirst, answers, recheck }, and quickAt with 'check-quick':
+// Gives { next, again, leftOut, askFirst, answers, recheck }, and with 'check-quick' and 'check-slow' regular, { at, ms }:
 //   next:     'start', the question 'disk', 'backup' or 'restart', or
 //             'database-panel': the database does not answer. 'wait-archive': an archive runs. 'recheck': it has ended
 //             'check-old', 'check-unsure', 'check-woke-up': check the database again first, because the last check is too
 //             old, gave no usable answer, or came just after a wake up. 'check-restart': it was made before the restart
-//             'check-quick': a regular check after it was quick, at quickAt. 'wait-backup': IT planned work, let it end
+//             'check-quick': the regular check after it was under the alarm line. 'check-slow': it was slow again
+//             'wait-backup': staff said that work was planned, let it end
 //             'retry': the archive or the servers have no result yet, and the restart waits for it
 //             'asked-restart': the restart was offered before, so only whether it was done is asked
 //             'to-it': it is not known to be quick again, and no step is left. null: nothing more to do
@@ -472,8 +486,8 @@ function nextStep(state, { closed, closedAt, busy, now, maxAgeMs, runs }) {
     const { checks, steps } = state;
     if (!steps.length) return { next: 'start', again: [], leftOut: [], askFirst: [], answers: [], recheck: false };
     const open = closed === false;
-    const quickAt = quickSince(state.newest, runs);
-    const { next, reason } = follow(state, { open, busy, now, maxAgeMs, quickAt });
+    const later = regularSince(state.newest, runs, { now, maxAgeMs });
+    const { next, reason } = follow(state, { open, busy, now, maxAgeMs, later });
     // Each saved step is looked at once more as it was then. Whether an archive ran at that moment is not saved, so it
     // counts as none: then staff are asked about a restart that was not offered to them, and "Not done" is still right.
     // A step from after the closing offered no restart
@@ -490,7 +504,7 @@ function nextStep(state, { closed, closedAt, busy, now, maxAgeMs, runs }) {
         again: RECORDS.filter((key) => mayAsk(checks[key])), leftOut: left.filter((step) => step[1]).map(([key, why]) => ({ key, reason: why })),
         askFirst: next === 'restart' ? ['exports', 'backup', 'archive'] : [],
         answers: ['disk', 'backup', 'restart'].filter((key) => next === key || (key === 'restart' && offered) || askLater(checks[key])),
-        recheck: open, ...(next === 'check-quick' ? { quickAt } : {})
+        recheck: open, ...(['check-quick', 'check-slow'].includes(next) ? { regular: { at: later.at, ms: later.ms } } : {})
     };
 }
 
@@ -665,13 +679,13 @@ function summaryOf({ incident, events, busy, now, maxAgeMs, runs }) {
 // Every code above that needs words on the page, by the place it stands in. 'ok' (rounds, clock) needs none.
 const CODES = {
     check: CHECKS, did: DID, outcome: OUTCOMES,
-    reason: ['unreadable', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
+    reason: ['unreadable', 'damaged', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
     ended: ['running', 'known', 'record', 'not-known', 'not-saved', 'not-recorded'], order: ['before', 'unclear', 'after', 'after-end', 'ended', 'during', 'later'],
     kind: ['export-started', 'download-asked', 'download-done', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
     backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
     band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],
     pair: ['no-reading', 'restarted', 'out-of-order', 'no-line', 'woke-up', 'rounds-stopped', 'before-not-sure'],
-    next: ['start', 'database-panel', 'wait-archive', 'recheck', 'check-old', 'check-unsure', 'check-woke-up', 'check-quick', 'check-restart', 'disk', 'backup', 'wait-backup', 'retry', 'restart', 'asked-restart', 'to-it'],
+    next: ['start', 'database-panel', 'wait-archive', 'recheck', 'check-old', 'check-unsure', 'check-woke-up', 'check-quick', 'check-slow', 'check-restart', 'disk', 'backup', 'wait-backup', 'retry', 'restart', 'asked-restart', 'to-it'],
     leftOut: ['closed', 'archive-not-known', 'servers-not-checked', 'admin-blocked', 'not-seen-slow', 'rounds-stopped'],
     archive: ['still-slow', 'too-early', 'slow-again', 'against', 'fits', 'fits-reading', 'not-known', 'end-not-known', 'not-all', 'order-not-known'],
     result: ['better', 'same', 'worse', 'unknown'], pace: ['faster', 'slower'], waits: ['none-since', 'stopped', 'still', 'not-yet', 'not-known'],
@@ -679,7 +693,7 @@ const CODES = {
 };
 
 module.exports = {
-    alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
+    alarmLine, readingOf, bandOf, regularSince, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
     mayAsk, askLater, unreadInRow, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, kindOf, RULES_VERSION, ROUND_MS, CHECKS, RECORDS, HOLDS, CODES, JOB_ACTIONS
 };
 // <Jun Kai end>

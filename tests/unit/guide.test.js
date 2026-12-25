@@ -273,7 +273,7 @@ test('a regular check that is quick again after a press is named, and a question
     w.k.rounds.push(round(quickAt, 12));
     w.k.now += 2 * 60000;
     const { next, summary } = (await w.load()).guide;
-    assert.deepEqual([before.next, next.next, next.quickAt, next.answers, summary.leftOut], ['disk', 'check-quick', quickAt, [], []]);
+    assert.deepEqual([before.next, next.next, next.regular, next.answers, summary.leftOut], ['disk', 'check-quick', { at: quickAt, ms: 12 }, [], []]);
     // whether a backup was planned can be asked at any time
     assert.deepEqual([said(await w.press('answer', DISK)), (await w.load()).guide.next.next], [[200, 'yes'], 'backup']);
     assert.deepEqual([said(await w.press('answer', BACKUP)), (await w.load()).guide.next.next], [[200, 'yes'], 'check-quick']);

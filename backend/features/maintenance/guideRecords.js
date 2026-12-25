@@ -210,14 +210,14 @@ function createRecords(given) {
             },
             async exports() {
                 // The entries that still wait on this PC are read before the table, because one can arrive there in between:
-                // then it is in both and counts once. One of that time that is damaged or could not be read may be an
-                // export: a row without an action. When there is no time to ask about, the check already says why it is
+                // then it is in both and counts once. One of that time that could not be read may be an export:
+                // a row without an action. A damaged one may be an export too, but trying again does not help there. When there is no time to ask about, the check already says why it is
                 // not known
                 const kept = asked.reason ? null : d.waiting(exportsFrom, archiveTo);
                 const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action }));
                 const late = (kept ? kept.entries : []).filter((one) => !rows.some((row) => row.action === one.action && row.at === one.at));
-                const lost = kept && (!kept.readable || kept.damaged > 0 || kept.unread > 0 || kept.more);
-                return { cut, rows: [...rows, ...late.map(({ at, action }) => ({ at, action })), ...(lost ? [{ at: null, action: null }] : [])], keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
+                const lost = kept && (!kept.readable || kept.unread > 0 || kept.more);
+                return { cut, rows: [...rows, ...late.map(({ at, action }) => ({ at, action })), ...(lost ? [{ at: null, action: null }] : [])], damaged: Boolean(kept) && kept.damaged > 0, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
             },
             async servers() {
                 // the events of this opening alone: a closing that was not saved would join it with the one before

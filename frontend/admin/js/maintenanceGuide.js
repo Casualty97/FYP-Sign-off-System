@@ -23,6 +23,8 @@ const maintenanceGuide = (() => {
     // "every 5 minutes with today's setting"
     const everyText = (seconds) => (!num(seconds) || seconds <= 0 ? 'from time to time'
         : 'every ' + (seconds < 120 ? count(Math.round(seconds), 'second') : count(Math.round(seconds / 60), 'minute')) + " with today's setting");
+    // "2:23 pm was slow again (1,240 ms)". regular: { at, ms }
+    const regularText = (regular, t, how) => t(regular && regular.at) + ' was ' + how + (regular && num(regular.ms) ? ' (' + msText(regular.ms) + ')' : '');
     const clockOf = (view) => (time) => (num(time) && view && typeof view.clock === 'function' ? String(view.clock(time)) || NO_TIME : NO_TIME);
 
     // The words by the list a code stands in. The first lists have the names of CODES in guideRules.js. An entry is a
@@ -37,6 +39,7 @@ const maintenanceGuide = (() => {
         // failed, came late or was cut, a start of the slow answers that no kept check shows, a gap in what is recorded
         reason: {
             unreadable: 'could not be read completely, so nothing is said about it.',
+            damaged: 'cannot be told, because an entry for Audit Logs from that time is damaged.',
             'not-recorded': 'cannot be told, because what is recorded does not cover the whole time or does not show when the slow answers began.',
             'too-old': 'cannot be told, because the records of that time may already be deleted.',
             'too-early': 'cannot be told yet.',
@@ -117,7 +120,8 @@ const maintenanceGuide = (() => {
             'check-old': (f, t) => 'This help last checked the database at ' + t(f.at) + ', and that says nothing about now. Check it again first.',
             'check-unsure': 'The last check of this help gave no usable answer. Check the database again first.',
             'check-woke-up': 'At the last check of this help the server PC had just woken up or the server had just started, and the first answers after that can be slow. Check the database again in a few minutes.',
-            'check-quick': (f, t) => 'The regular check at ' + t(f.quickAt) + ' was quick again. Check the database again first.',
+            'check-quick': (f, t) => 'The regular check at ' + regularText(f.regular, t, 'under the alarm line again') + '. Check the database again first.',
+            'check-slow': (f, t) => 'The regular check at ' + regularText(f.regular, t, 'slow again') + '. Check the database again first.',
             'check-restart': 'Check the database again to see whether the restart helped.',
             'wait-backup': (f, t) => 'Staff said that work on the database was planned around ' + t(f.around) + '. If it still runs, let it end. Then check the database again. Do not restart the server or MySQL before that.',
             retry: (f) => 'Try the checks without a result again: ' + (f.names || 'the archive and the servers') + '. The restart of MySQL, which is the last step, waits for them.',
@@ -438,7 +442,7 @@ const maintenanceGuide = (() => {
         const over = guide.closed === true || s.band === 'under';
         if (!(guide.stepsLeft > 0)) return WORDS.refusal.full + (over ? '' : ' ' + WORDS.note.toIt);
         return n.next === null ? WORDS.note.none : say('next', n.next, {
-            closed: guide.closed === true, at: read ? read.reading.at : null, quickAt: n.quickAt, around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, slow: s.band === 'slow',
+            closed: guide.closed === true, at: read ? read.reading.at : null, regular: n.regular, around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, slow: s.band === 'slow',
             first: names(n.askFirst, 'first'), archive: arr(n.askFirst).includes('archive'), names: names(HOLDS.filter((key) => arr(n.again).includes(key)), 'check')
         }, view);
     }
