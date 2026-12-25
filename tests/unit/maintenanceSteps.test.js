@@ -49,6 +49,8 @@ test('an open incident colours its step, and a test incident colours none', () =
 test('a slow database shows the time of its last health check, and no old time as if it were now', () => {
     const slow = (health) => { const c = step(pageOf({ incidents: [slowDatabase()], health }), 'db'); return [c.s, c.text]; };
     assert.deepEqual(slow([{ key: 'database', status: 'warn', latencyMs: 1240 }]), ['warn', 'Slow: 1.24 s']);
+    // an incident about something else than slow answers
+    assert.equal(step(pageOf({ incidents: [slowDatabase({ kind: 'down' })], health: [{ key: 'database', status: 'warn', latencyMs: 1240 }] }), 'db').text, 'Fault open');
     // the newest check was quick again, had no time, or there is none
     for (const health of [[{ key: 'database', status: 'ok', latencyMs: 11 }], [{ key: 'database', status: 'warn' }], [{ key: 'server', status: 'warn', latencyMs: 900 }], [], null]) {
         assert.deepEqual(slow(health), ['warn', 'Fault open'], JSON.stringify(health));
@@ -96,6 +98,8 @@ test('a click on a step opens its incident, the policy that closed the kiosk, or
     assert.deepEqual([...open()], [null, null, null, true, 'start']);
     page.run("miShowStep('start'); mi.policy.change.kept = true; miShowStep('start')");
     assert.deepEqual([...open()], [null, null, 'start', false, 'start']);
+    page.run("mi.policy.change.kept = false; miShowStep('mail')");
+    assert.deepEqual([...open()], [null, null, 'mail', false, 'mail'], 'the change of the hours belongs to the start screen only');
     // a test incident does not stand in the way, and a step nobody knows opens nothing
     const other = pageOf({ incidents: [slowDatabase({ test: true })] });
     other.run("miShowStep('db')");
@@ -114,7 +118,7 @@ test('the map keeps its height while the words about one of its boxes stand unde
 
 test('the panel of a step says what it checks, what the check saw and the last fault of that step only', () => {
     const say = (page, key) => { page.run(`mi.step = '${key}'; miStepView(document.getElementById('mt-fault'))`); return { tag: words(page.parts['mt-f-tag'].innerHTML), title: page.parts['mt-f-title'].textContent, sub: page.parts['mt-f-sub'].textContent, body: words(page.parts['mt-f-body'].innerHTML), foot: words(page.parts['mt-f-foot'].innerHTML), tone: page.parts['mt-fault'].dataset.tone }; };
-    const fine = say(pageOf({ incidents: [closed(DAY), closed(2 * DAY, { subject: 'save', title: 'Feedback cannot be saved' })] }), 'questions');
+    const fine = say(pageOf({ incidents: [closed(DAY), closed(DAY / 2, { subject: 'save', title: 'Feedback cannot be saved' })] }), 'questions');
     assert.deepEqual([fine.tone, fine.tag, fine.title, fine.sub, fine.foot], ['green', 'Check passed', 'Questions', 'Last checked at 9:58 am.', '']);
     assert.match(fine.body, /^What this step checks The kiosk loads the questions of the feedback form, .* They come from the database\. 3 questions load, 12 ms\. Check again Last fault: Feedback questions not loading \(2 checks in a row\), Mon 10:00 am, the incident closed\.$/);
     assert.doesNotMatch(fine.body, /cannot be saved/);
@@ -129,16 +133,17 @@ test('the panel of a step says what it checks, what the check saw and the last f
     assert.match(lost.body, /Not known\. The page has no new answer from the server\./);
     // closed by the Operating Hours: the way to that page
     const shut = pageOf({ o: overview({ readiness: { open: false, byAdmin: false } }) });
-    assert.deepEqual([say(shut, 'start').tag, say(shut, 'start').foot, say(shut, 'mail').foot], ['Closed', 'Open Operating Hours', '']);
+    assert.deepEqual([say(shut, 'start').tag, say(shut, 'start').foot, say(shut, 'mail').tag, say(shut, 'mail').foot, say(pageOf(), 'start').foot], ['Closed', 'Open Operating Hours', 'Check passed', '', '']);
 });
 
 test('the line about the past 7 days counts what the server counted, and nothing it did not say', () => {
-    const line = (week, incidents = []) => { const page = pageOf({ o: overview({ week }), incidents }); page.run('mtPaintWeek()'); const part = page.parts['mt-week']; assert.equal(part.hidden, !part.textContent); return part.textContent; };
+    const line = (week, incidents = [], failed = false) => { const page = pageOf({ o: overview({ week }), incidents }); page.run('mt.failed = ' + failed + '; mtPaintWeek()'); const part = page.parts['mt-week']; assert.equal(part.hidden, !part.textContent); return part.textContent; };
     const from = iso(NOW - 7 * DAY);
     assert.equal(line({ from, passed: 740, checks: 748 }), '740 of 748 sign off checks passed in the past 7 days.');
     assert.equal(line({ from, passed: 2016, checks: 2016 }), 'All 2,016 sign off checks passed in the past 7 days.');
     assert.equal(line({ from, passed: 0, checks: 3 }), '0 of 3 sign off checks passed in the past 7 days.');
-    // no check yet, no numbers, and numbers that cannot be right
+    // no answer from the server now, no check yet, no numbers, and numbers that cannot be right
+    assert.equal(line({ from, passed: 740, checks: 748 }, [], true), '');
     for (const week of [null, { from }, { from, passed: 0, checks: 0 }, { from, passed: 5 }, { from, passed: 9, checks: 8 }, { from, passed: 'x', checks: 'y' }]) assert.equal(line(week), '', JSON.stringify(week));
     // a problem that an automatic restart ended counts, and only then: not one of a test, a false alarm, a restart that did
     // not last or a problem that ended without one

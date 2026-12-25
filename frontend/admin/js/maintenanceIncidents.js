@@ -680,7 +680,7 @@ const MI_STEP_TAG = { ok: ['green', 'Check passed'], warn: ['amber', 'Needs a lo
 function miStepView(fault) {
     const key = mi.step, card = mtStepCards().find((c) => c.key === key), run = !mt.failed && mt.overview && mt.overview.lastRun;
     // the check's own sentence can begin with the short words of the step: "3 questions load, 12 ms"
-    const seen = card.title || '', same = seen.toLowerCase().startsWith(card.text.toLowerCase());
+    const seen = card.title, same = seen.toLowerCase().startsWith(card.text.toLowerCase());
     const more = same ? seen.slice(card.text.length) : seen && '. ' + seen;
     miCalmView(fault, {
         tone: MI_STEP_TAG[card.s][0], tag: MI_STEP_TAG[card.s][1], title: card.name,
@@ -930,7 +930,8 @@ function miStepFaults(health) {
     const out = {}, db = (Array.isArray(health) ? health : []).find((c) => c && c.key === 'database');
     for (const inc of miOpen()) {
         const key = miStepOf(inc), bad = inc.severity === 'critical';
-        if (!key || inc.test || (out[key] && (out[key].s === 'fail' || !bad))) continue;
+        // the worst one stands first in the list
+        if (!key || inc.test || out[key]) continue;
         const slow = inc.kind === 'slow' && db && db.status === 'warn' && Number.isFinite(db.latencyMs);
         out[key] = { s: bad ? 'fail' : 'warn', text: slow ? 'Slow: ' + maintenanceVerdict.msText(db.latencyMs) : 'Fault open', title: incidentText(String(inc.title || '')) };
     }

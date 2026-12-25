@@ -196,7 +196,7 @@ const maintenanceLocal = (() => {
     // need the database claim nothing from a check before it stopped working
     function toneSteps(cards, local, mode) {
         const w = wordsOf(modeOf(local, mode), local);
-        if (!w || !Array.isArray(cards)) return;
+        if (!w) return;
         cards.forEach((c) => {
             if (c.s === 'fail' || c.s === 'warn') return;
             if (c.key === 'db') Object.assign(c, { s: 'warn', text: w.box, title: w.tip });
