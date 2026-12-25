@@ -19,9 +19,13 @@ const isCertificate = (code) => /^(?:CERT_|ERR_TLS_CERT_)|SELF_SIGNED_CERT|^UNAB
 function mailFault(error) {
     const { code, originalCode, responseCode } = error || {};
     if ([code, originalCode].some(isCertificate)) return 'certificate';
-    // 400 to 499 means "try again later" in the language of mail servers, also as the answer to a sign in
-    if (responseCode >= 400 && responseCode < 500) return 'later';
-    if (code === 'EAUTH' && responseCode >= 500) return 'refused';
+    // 400 to 499 means "try again later" in the language of mail servers, also as the answer to a sign in. 432 is the one
+    // that asks for another way to sign in
+    if (responseCode >= 400 && responseCode < 500 && responseCode !== 432) return 'later';
+    // 535 and 534 are about the login. The other numbers, for example 504, 530 and 538, are about how the kiosk connects
+    if (code === 'EAUTH' && [534, 535].includes(responseCode)) return 'refused';
+    // the server was reached, but not with the kind of connection that this port wants
+    if (/^ERR_SSL_/.test(String(originalCode || code || ''))) return 'other';
     return REACH.includes(code) && !responseCode ? 'unreachable' : 'other';
 }
 

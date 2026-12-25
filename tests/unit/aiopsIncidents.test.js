@@ -449,6 +449,20 @@ test('an onOpen that fails or throws is logged and never stops the check', async
     }
 });
 
+test('a mail incident takes the newest answer of the check, because its steps follow from it', async () => {
+    const { engine, store, plant, advance } = setup();
+    const mail = (summary, over = {}) => anomaly({ detector: 'services', kind: 'down', subject: 'email', title: 'Mail login failing', explanation: summary, evidence: { summary }, ...over });
+    const now = async (one) => { plant(one); await engine.tick(); advance(5 * MINUTE); return (await store.list({}))[0]; };
+    assert.equal((await now(mail('Cannot reach the mail server'))).evidence.summary, 'Cannot reach the mail server');
+    const next = await now(mail('Cannot log in to the mail server'));
+    assert.deepEqual([next.evidence.summary, next.explanation, next.occurrences], ['Cannot log in to the mail server', 'Cannot log in to the mail server', 2]);
+    assert.equal((await now(mail('x', { evidence: {} }))).evidence.summary, 'Cannot log in to the mail server', 'an answer without words changes nothing');
+    // every other incident keeps the facts of its opening
+    const db = setup();
+    for (const summary of ['first', 'second']) { db.plant(anomaly({ detector: 'services', kind: 'down', subject: 'database', evidence: { summary } })); await db.engine.tick(); db.advance(5 * MINUTE); }
+    assert.equal((await db.store.list({}))[0].evidence.summary, 'first');
+});
+
 test('the incident shows the worst state seen: a higher value or severity replaces the text, a lower one does not', async () => {
     const { engine, store, plant, advance } = setup();
     plant(anomaly());

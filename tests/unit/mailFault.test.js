@@ -43,6 +43,8 @@ test('each way a mail check fails gets its own answer from the real mail library
     assert.equal(await against('454 4.7.0 Too many login attempts, please try again later'), 'later');
     assert.equal(await against('', { greeting: '421 4.3.2 Service not available' }), 'later');
     assert.equal(await against('', { greeting: null }), 'unreachable', 'a server that never says a word');
+    assert.equal(await against('504 5.7.4 Unrecognized authentication type'), 'other');
+    assert.equal(await against('', {}, { secure: true, ignoreTLS: false }), 'other', 'the port answers, but not with a secure connection');
     const cert = makeCert({ addresses: ['127.0.0.1'] });
     assert.equal(await against('', { secure: { key: cert.key, cert: cert.cert } }, { secure: true, ignoreTLS: false }), 'certificate');
     // a port that nobody listens on: opened once to know that it is free
@@ -53,6 +55,10 @@ test('each way a mail check fails gets its own answer from the real mail library
 
 test('a failure without a clear code is never called a refused password', () => {
     for (const error of [null, undefined, {}, new Error('Gmail config missing'), { code: 'EAUTH' }, { code: 'EAUTH', responseCode: 200 }, { code: 'EPROTOCOL' }]) assert.equal(mailFault(error), 'other');
+    // numbers about the way of signing in or the connection, and a port that wants another kind of connection
+    for (const responseCode of [432, 504, 530, 538]) assert.equal(mailFault({ code: 'EAUTH', responseCode }), 'other', String(responseCode));
+    for (const responseCode of [534, 535]) assert.equal(mailFault({ code: 'EAUTH', responseCode }), 'refused', String(responseCode));
+    assert.equal(mailFault({ code: 'ESOCKET', originalCode: 'ERR_SSL_WRONG_VERSION_NUMBER' }), 'other');
     // the words of an error are never read
     assert.equal(mailFault(Object.assign(new Error('535 password refused'), { code: 'ETIMEDOUT' })), 'unreachable');
     assert.equal(mailFault({ code: 'ESOCKET', originalCode: 'CERT_HAS_EXPIRED' }), 'certificate');
@@ -69,7 +75,10 @@ test('only a refused sign in asks for a new password, and every answer of the ch
         said.add(advisor.ruleAdvice(incident(summary)).summary);
         assert.equal(/make a new \*\*App Password\*\*/.test(all), fault === 'refused', fault);
         assert.match(all, /not sent again by themselves/, fault);
-        assert.match(all, /ask IT|ask whoever/, fault);
+        assert.match(all, /ask IT/i, fault);
+        const plain = playbooks.helpFor(incident(summary), null).steps.filter((s) => !s.tell && !s.team).map((s) => s.text).join(' ');
+        assert.doesNotMatch(plain, /App Password|port 465/, `${fault}: what only the owner of the account or IT can do is folded away`);
+        assert.match(playbooks.helpFor(incident(summary), null).steps.find((s) => s.tell).text, /sign off as usual/, fault);
     }
     assert.deepEqual([seen.size, said.size], [5, 5]);
     assert.match(texts(playbooks.helpFor(incident(FAULTS.unreachable), null)), /nothing is known about the password/);

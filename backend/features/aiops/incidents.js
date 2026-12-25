@@ -241,7 +241,11 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         const worse = rank(anomaly.severity) > rank(incident.severity);
         const higher = valueOf(anomaly.evidence) !== null && (valueOf(incident.evidence) === null || valueOf(anomaly.evidence) > valueOf(incident.evidence));
         // the incident shows the worst state seen so far (a fuller disk, a longer outage); the timeline keeps the steps
-        if (worse || higher) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence });
+        // The help for a mail login follows what the check says now: a password that is refused after the network came back
+        // needs other steps than a server that cannot be reached
+        const summaryOf = (evidence) => (evidence && typeof evidence.summary === 'string' ? evidence.summary : null);
+        const otherFault = anomaly.detector === 'services' && anomaly.subject === 'email' && summaryOf(anomaly.evidence) !== null && summaryOf(anomaly.evidence) !== summaryOf(incident.evidence);
+        if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence });
         if (worse) {
             fields.severity = anomaly.severity;
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity }, at);

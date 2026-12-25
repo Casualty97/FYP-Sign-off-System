@@ -17,40 +17,43 @@ const BOOTING_MS = 3 * 60 * 1000; // so soon after the PC came on, a service tha
 const NO_ROOM_BYTES = 500 * 1024 * 1024;
 
 // Every code needs words on the page (maintenanceLocal.js).
-const CODES = ['other-pc', 'login', 'missing', 'connections', 'error', 'stopping', 'no-room', 'starting', 'start-service', 'running', 'no-answer', 'not-proven', 'other'];
-const LOGIN = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE', 'ER_ACCESS_DENIED_NO_PASSWORD_ERROR', 'ER_MUST_CHANGE_PASSWORD', 'ER_ACCOUNT_HAS_BEEN_LOCKED', 'ER_HOST_NOT_PRIVILEGED', 'ER_HOST_IS_BLOCKED'];
+const CODES = ['other-pc', 'other-mysql', 'login', 'missing', 'connections', 'error', 'stopping', 'no-room', 'starting', 'start-service', 'look-service', 'running', 'no-answer', 'not-proven', 'other'];
+const LOGIN = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE', 'ER_ACCESS_DENIED_NO_PASSWORD_ERROR', 'ER_MUST_CHANGE_PASSWORD', 'ER_ACCOUNT_HAS_BEEN_LOCKED', 'ER_HOST_NOT_PRIVILEGED'];
 const FULL = ['ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED'];
 const LATE = ['no-answer-in-time', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST', 'ECONNRESET'];
 const amount = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
 // reason: the reason of localView.ping(). mysql: mysqlService.current(). state: 'running', 'stopped', 'starting',
 // 'stopping', or null when Windows did not say. upMs: how long the PC has been on. freeBytes: room on the kiosk's drive.
-// Gives { code, service, state, upMs, freeBytes, unread }: service is the name as Windows shows it, only for one that
-// is proven. unread: what could not be read, 'service' or 'room'
+// Gives { code, service, state, upMs, freeBytes, lowRoom, unread }: service is the name as Windows shows it, only for one
+// that is proven. unread: what could not be read, 'service' or 'room'
 function stepFor({ reason, mysql, state = null, upMs = null, freeBytes = null }) {
     const kind = mysql && typeof mysql === 'object' ? mysql.kind : null, proven = kind === 'service';
     const now = proven ? state : null; // the state of a service that may belong to another program says nothing here
     const [up, free] = [amount(upMs), amount(freeBytes)];
-    const answered = typeof reason === 'string' && reason.startsWith('ER_'); // MySQL runs, so nothing has to be started
-    const refused = reason === 'ECONNREFUSED';
+    const answered = typeof reason === 'string' && reason.startsWith('ER_'); // a MySQL runs there
+    const refused = reason === 'ECONNREFUSED', lowRoom = free !== null && free < NO_ROOM_BYTES;
     const here = kind !== 'elsewhere';
     let code = 'other';
-    if (LOGIN.includes(reason)) code = 'login';
+    if (now === 'stopping' || reason === 'ER_SERVER_SHUTDOWN') code = 'stopping';
+    // the kiosk's own service is stopped and something still answers: that is another MySQL
+    else if (answered && now === 'stopped') code = 'other-mysql';
+    else if (LOGIN.includes(reason)) code = 'login';
     else if (reason === 'ER_BAD_DB_ERROR') code = 'missing';
     else if (FULL.includes(reason)) code = 'connections';
     else if (answered) code = 'error';
     else if (!here) code = 'other-pc';
-    else if (now === 'stopping') code = 'stopping';
+    // Windows says it of the kiosk's own service, and that counts. Through the network address of this PC a closed port
+    // gives no answer in time instead of a refusal, so the kind of failure is not asked for
+    else if (now === 'stopped') code = up !== null && up < BOOTING_MS ? 'starting' : 'start-service';
     // MySQL stops, or does not start, when its drive is full. Which drive that is, is not known, so the words say so
-    else if (free !== null && free < NO_ROOM_BYTES) code = 'no-room';
-    else if (now === 'starting' || (refused && now !== 'stopped' && up !== null && up < JUST_ON_MS) || (now === 'stopped' && up !== null && up < BOOTING_MS)) code = 'starting';
-    // the port has to say so too: a connection that opened shows that something still runs there
-    else if (now === 'stopped' && refused) code = 'start-service';
+    else if (lowRoom) code = 'no-room';
+    else if (now === 'starting' || (refused && up !== null && up < JUST_ON_MS)) code = 'starting';
     else if (now === 'running' && refused) code = 'running';
     else if (LATE.includes(reason)) code = 'no-answer';
-    else if (refused) code = 'not-proven';
-    const unread = answered || !here ? [] : [...(proven && !now ? ['service'] : []), ...(free === null ? ['room'] : [])];
-    return { code, service: proven ? { name: mysql.name, display: mysql.display } : null, state: now, upMs: up, freeBytes: free, unread };
+    else if (refused) code = proven ? 'look-service' : 'not-proven';
+    const unread = !here ? [] : [...(proven && !now ? ['service'] : []), ...(free === null && !answered ? ['room'] : [])];
+    return { code, service: proven ? { name: mysql.name, display: mysql.display } : null, state: now, upMs: up, freeBytes: free, lowRoom, unread };
 }
 
 // "STATE : 4 RUNNING": the word behind the number is the same in every language of Windows

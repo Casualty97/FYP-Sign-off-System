@@ -19,12 +19,15 @@ const HOUR = 60 * 60 * 1000, GB = 1024 ** 3;
 const MINE = { kind: 'service', name: 'RPXKioskMySQL', display: 'RP Xperience Centre Kiosk database' };
 const code = (more) => stepFor({ reason: 'ECONNREFUSED', mysql: MINE, state: 'stopped', upMs: 50 * HOUR, freeBytes: 80 * GB, ...more }).code;
 
-test('a start is only named when the port and Windows both say that the proven service does not run', () => {
+test('a start is only named when Windows says that the proven service is stopped', () => {
     assert.equal(code(), 'start-service');
-    // the port took the connection or gave no answer: something still runs there
-    for (const reason of ['no-answer-in-time', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST', 'ECONNRESET']) assert.equal(code({ reason }), 'no-answer', reason);
+    for (const reason of ['no-answer-in-time', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST', 'ECONNRESET']) {
+        // a closed port at the network address of this PC answers too late to be called refused
+        assert.equal(code({ reason }), 'start-service', reason);
+        for (const state of ['running', null]) assert.equal(code({ reason, state }), 'no-answer', `${reason} ${state}`);
+    }
     assert.equal(code({ state: 'running' }), 'running');
-    assert.equal(code({ state: null }), 'not-proven', 'a state that could not be read is never "stopped"');
+    assert.equal(code({ state: null }), 'look-service', 'a state that could not be read is never "stopped": staff look at it first');
     // the state of a service that may belong to another program is not used, whatever it says
     for (const mysql of [{ kind: 'found', services: [] }, { kind: 'none' }, { kind: 'unknown' }, null, undefined, 'service']) {
         const step = stepFor({ reason: 'ECONNREFUSED', mysql, state: 'stopped', upMs: 50 * HOUR, freeBytes: 80 * GB });
@@ -43,28 +46,36 @@ test('a PC that has just come on gets its time before a start is named', () => {
 });
 
 test('a database that answers with an error never has to be started', () => {
-    // each of them with a service that Windows calls stopped and a full drive: the answer of the database counts more
-    const said = (reason) => code({ reason, freeBytes: 0 });
-    for (const reason of ['ER_ACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE', 'ER_HOST_IS_BLOCKED']) assert.equal(said(reason), 'login', reason);
+    // each of them with a full drive: the answer of the database counts more
+    const said = (reason) => code({ reason, state: 'running', freeBytes: 0 });
+    for (const reason of ['ER_ACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE']) assert.equal(said(reason), 'login', reason);
+    assert.equal(said('ER_HOST_IS_BLOCKED'), 'error', 'too many broken connections, not a changed login');
     assert.equal(said('ER_BAD_DB_ERROR'), 'missing');
     for (const reason of ['ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS']) assert.equal(said(reason), 'connections', reason);
-    assert.equal(said('ER_SERVER_SHUTDOWN'), 'error');
-    assert.deepEqual(stepFor({ reason: 'ER_BAD_DB_ERROR', mysql: MINE }).unread, [], 'nothing else was needed, so nothing is missing');
+    assert.equal(said('ER_SERVER_SHUTDOWN'), 'stopping');
+    for (const reason of ['ER_ACCESS_DENIED_ERROR', 'ER_BAD_DB_ERROR', 'ER_CON_COUNT_ERROR', 'ER_UNKNOWN_ERROR']) {
+        assert.equal(code({ reason }), 'other-mysql', `${reason}: the service of the kiosk is stopped, so another MySQL said it`);
+        assert.equal(code({ reason, state: 'stopping' }), 'stopping', reason);
+    }
+    assert.deepEqual(stepFor({ reason: 'ER_BAD_DB_ERROR', mysql: MINE }).unread, ['service'], 'the room on the drive was not needed');
 });
 
 test('a full drive, a stop on purpose and another PC each come before a start', () => {
-    assert.equal(code({ freeBytes: NO_ROOM_BYTES - 1 }), 'no-room');
-    assert.equal(code({ freeBytes: NO_ROOM_BYTES }), 'start-service');
+    assert.equal(code({ state: 'running', freeBytes: NO_ROOM_BYTES - 1 }), 'no-room');
+    assert.equal(code({ state: 'running', freeBytes: NO_ROOM_BYTES }), 'running');
+    // MySQL may keep its data on another drive, so a full one does not hide the start. The panel names it next to it
+    const both = stepFor({ reason: 'ECONNREFUSED', mysql: MINE, state: 'stopped', upMs: 50 * HOUR, freeBytes: NO_ROOM_BYTES - 1 });
+    assert.deepEqual([both.code, both.lowRoom], ['start-service', true]);
+    assert.match(stepOf(local(both)).soft.join(' '), /has only 500 MB left\. A full drive can be the reason/);
     assert.equal(code({ state: 'stopping', freeBytes: 0 }), 'stopping');
     const far = stepFor({ reason: 'ECONNREFUSED', mysql: { kind: 'elsewhere', host: '10.0.0.8' }, state: 'stopped', upMs: 1, freeBytes: 0 });
     assert.deepEqual([far.code, far.unread], ['other-pc', []], 'the drive and the clock of this PC say nothing about that one');
-    assert.equal(code({ reason: 'EHOSTUNREACH' }), 'other');
-    for (const reason of [null, undefined, '', 7, {}]) assert.equal(code({ reason }), 'other');
+    for (const reason of ['EHOSTUNREACH', null, undefined, '', 7, {}]) assert.equal(code({ reason, state: 'running' }), 'other');
 });
 
 test('what could not be read is named', () => {
     const step = stepFor({ reason: 'ECONNREFUSED', mysql: MINE, state: null, upMs: 50 * HOUR, freeBytes: null });
-    assert.deepEqual([step.code, step.unread], ['not-proven', ['service', 'room']]);
+    assert.deepEqual([step.code, step.unread], ['look-service', ['service', 'room']]);
 });
 
 test('the state of a service is read from its number and its word together', () => {
@@ -90,7 +101,7 @@ test('readers that fail, hang or are slow leave a step that says so, and nothing
     const never = () => new Promise(() => {});
     const started = performance.now();
     const hung = await createDatabaseDown(readers({ state: never, free: never })).forPing(REFUSED);
-    assert.deepEqual([hung.code, hung.unread], ['not-proven', ['service', 'room']]);
+    assert.deepEqual([hung.code, hung.unread], ['look-service', ['service', 'room']]);
     assert.ok(performance.now() - started < 1500, 'both reads end with the one time limit');
 });
 
@@ -113,8 +124,11 @@ test('every code has words on the page, and only the start of a proven service t
         assert.ok(step && step.title && step.how, one);
         const text = [step.title, step.how, step.dont, ...step.soft].join(' ');
         assert.ok(!/undefined|null|NaN/.test(text), text);
-        assert.equal(/choose Start/.test(text), one === 'start-service', one);
+        assert.equal(/choose Start/.test(text), ['start-service', 'look-service'].includes(one), one);
+        assert.ok(!(/choose Start/.test(text) && /Leave the start to IT|Do not start/.test(text)), `${one}: never both orders in one box`);
         assert.match(step.tell, /Tell visitors who wait: "The kiosk cannot save sign offs right now\./);
+        // without a refusal the server can still have a connection that works, so nobody is sent away
+        for (const reason of ['ER_CON_COUNT_ERROR', 'no-answer-in-time', null]) assert.match(stepOf(local({ code: one, freeBytes: 200 * 1048576 }, { reason })).tell, /may not be saved right now/);
         assert.ok(/Could not be read: what Windows says about the MySQL service\./.test(text), one);
     }
     const start = stepOf(local(stepFor({ reason: 'ECONNREFUSED', mysql: MINE, state: 'stopped', upMs: 50 * HOUR, freeBytes: 80 * GB })));
