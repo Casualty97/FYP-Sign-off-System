@@ -712,7 +712,10 @@ function miFalseHint(inc) {
 async function miAskFalse(id, el) {
     const inc = incidentFind(id);
     if (!inc || !(await uiConfirm({ title: 'Mark this as a false alarm?', message: miFalseHint(inc) + ' Choose it only when nothing was wrong.', confirmText: 'False alarm' }))) return;
-    incidentAction(id, 'verdict', el, { verdict: 'false-alarm' });
+    // the panel can be drawn again behind the window; the keyboard waits for the button that is there now
+    const button = el && !el.isConnected ? document.querySelector('#mt-fault [data-act="false"]') : el;
+    incidentAction(id, 'verdict', button, { verdict: 'false-alarm' });
+    if (button && button.disabled) giveKeyboard(button);
 }
 
 // ---- the fault panel ----

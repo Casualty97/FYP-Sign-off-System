@@ -2396,8 +2396,8 @@
                     <div class="users-layout">
                         <div class="ui-card users-card">
                             <div class="ui-tabs" role="tablist" aria-label="Which accounts">
-                                <button type="button" role="tab" class="ui-tab" id="users-tab-active" data-tab="active" aria-selected="true" aria-controls="active-users-section" onclick="switchUserTab('active')">Active <b class="ui-tab-count" id="users-count-active">0</b></button>
-                                <button type="button" role="tab" class="ui-tab" id="users-tab-deleted" data-tab="deleted" aria-selected="false" aria-controls="deleted-users-section" tabindex="-1" onclick="switchUserTab('deleted')">Deleted <b class="ui-tab-count" id="users-count-deleted">0</b></button>
+                                <button type="button" role="tab" class="ui-tab" id="users-tab-active" data-tab="active" aria-selected="true" aria-controls="active-users-section" onclick="switchUserTab('active')">Active <b class="ui-tab-count" id="users-count-active">–</b></button>
+                                <button type="button" role="tab" class="ui-tab" id="users-tab-deleted" data-tab="deleted" aria-selected="false" aria-controls="deleted-users-section" tabindex="-1" onclick="switchUserTab('deleted')">Deleted <b class="ui-tab-count" id="users-count-deleted">–</b></button>
                             </div>
 
                             <!-- <Jun Kai/> accounts without an email cannot reset a forgotten password: filled by usersShowEmailNote() -->
@@ -2997,7 +2997,7 @@
                         </div>
                         <div class="ui-row">
                             <button class="ui-btn ui-btn-secondary" type="button" onclick="loadEmailConfig()">Reset</button>
-                            <button class="ui-btn ui-btn-primary" type="button" onclick="saveEmailConfig()">Save</button>
+                            <button class="ui-btn ui-btn-primary" type="button" onclick="saveEmailConfig()" id="email-save">Save</button>
                         </div>
                     </div>
                     <div class="ui-card health-status" id="email-health" role="status" aria-live="polite">
@@ -4075,7 +4075,7 @@
                         <label class="ai-row ai-row-master">
                             <span class="ai-row-text">
                                 <b>All AI features</b>
-                                <small>Off: none of the features below runs an AI model or sends anything to an online AI service, whatever the switches below say. Each switch keeps its own setting for when this is on again.</small>
+                                <small>When this is off, none of the features below runs an AI model or sends anything to an online AI service, whatever the switches below say. Each switch keeps its own setting for when this is on again.</small>
                             </span>
                             <span class="ai-row-state" id="ai-settings-all-state"></span>
                             <span class="ui-switch ai-row-switch"><input type="checkbox" id="ai-settings-all" aria-label="All AI features" disabled><span class="ui-switch-track"></span></span>
@@ -5325,13 +5325,13 @@
                             <div class="ui-row ui-row-between">
                                 <div class="ui-row">
                                     <label class="ui-switch">
-                                        <input type="checkbox" id="auto-mode-toggle" onchange="toggleServerMode()" checked aria-label="Automatic mode">
+                                        <input type="checkbox" id="auto-mode-toggle" onchange="toggleServerMode()" checked disabled aria-label="Automatic mode">
                                         <span class="ui-switch-track"></span>
                                     </label>
                                     <div>
-                                        <div id="mode-status" class="ui-mode-label">Automatic mode: on</div>
+                                        <div id="mode-status" class="ui-mode-label">Reading the mode</div>
                                         <!-- <Jun Kai start> -->
-                                        <div id="mode-description" class="ui-mode-desc">Policies decide when the kiosk runs</div>
+                                        <div id="mode-description" class="ui-mode-desc"></div>
                                         <!-- <Jun Kai end> -->
                                     </div>
                                 </div>
@@ -5384,7 +5384,7 @@
                                         </div>
                                     </div>
                                     <ul class="ui-events" id="automation-events" aria-live="polite">
-                                        <li class="ui-empty">Nothing recorded yet</li>
+                                        <li class="ui-empty">Loading the history</li>
                                     </ul>
                                     <div class="schedule-history-more" id="schedule-history-more" hidden>
                                         <span class="ui-fact-hint" id="schedule-history-count"></span>

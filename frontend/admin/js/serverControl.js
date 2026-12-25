@@ -94,9 +94,15 @@ function policyRepeatText(p) {
     return 'Every day';
 }
 
+// "18:00" as staff read it on every other page: "6:00 pm"
+function policyClock(time) {
+    const [h, m] = String(time).split(':');
+    return Number.isFinite(Number(h)) && m ? `${Number(h) % 12 || 12}:${m} ${Number(h) % 24 < 12 ? 'am' : 'pm'}` : String(time);
+}
+
 function policyHoursText(p) {
     if (policyIsAllDay(p)) return 'All day';
-    return `${p.start_time}–${p.end_time}${String(p.end_time) <= String(p.start_time) ? ' next day' : ''}`;
+    return `${policyClock(p.start_time)} to ${policyClock(p.end_time)}${String(p.end_time) <= String(p.start_time) ? ' next day' : ''}`;
 }
 
 // ---------------------------------------------------------------- list
@@ -330,7 +336,7 @@ function updateFormFields() {
         monthly: `every day in ${policyMonthsText(p.months) || 'the months you pick'}`,
         specific_date: `on ${policyDateText(p.specific_date) || 'the date you pick'}`
     }[p.schedule_type];
-    const hours = p.all_day ? 'all day' : `from ${p.start_time || '--:--'} to ${p.end_time || '--:--'}${p.end_time && p.start_time && p.end_time <= p.start_time ? ' the next day' : ''}`;
+    const hours = p.all_day ? 'all day' : `from ${p.start_time ? policyClock(p.start_time) : '--:--'} to ${p.end_time ? policyClock(p.end_time) : '--:--'}${p.end_time && p.start_time && p.end_time <= p.start_time ? ' the next day' : ''}`;
     let text = p.action === 'stop'
         ? `The kiosk stays off ${when}, ${hours}, unless an Active policy higher in the list covers that time.`
         : `The kiosk runs ${when}, ${hours}.`;
@@ -931,6 +937,17 @@ function bindPolicyTips(box) {
 
 // ==================== SERVER CONTROL MODE FUNCTIONS (BERNISSA) ====================
 
+// <Jun Kai start>
+// Without an answer the page does not know the mode: the switch waits, and the refresh of the page asks again
+let serverModeRead = false;
+function serverModeUnread() {
+    serverModeRead = false;
+    const toggle = document.getElementById('auto-mode-toggle');
+    if (toggle) toggle.disabled = true;
+    updateModeUI(true, false, 'The mode could not be read. The page tries again every minute.');
+}
+// <Jun Kai end>
+
 // Load current server control mode on page load
 async function loadServerMode() {
     try {
@@ -945,15 +962,18 @@ async function loadServerMode() {
                 // <Jun Kai start> a mode that is not known is chosen with the buttons under its note
                 toggle.disabled = data.mode === 'unknown';
                 updateModeUI(isAuto, !toggle.disabled);
+                serverModeRead = true;
                 // <Jun Kai end>
             }
             
             console.log(`✅ Loaded server mode: ${data.mode.toUpperCase()}`);
+        } else {
+            serverModeUnread(); // <Jun Kai/>
         }
         
     } catch (error) {
         console.error('❌ Error loading server mode:', error);
-        showNotification('Failed to load server mode', 'error');
+        serverModeUnread(); // <Jun Kai/> the card says it, so no message pops up every minute
     }
 }
 
@@ -1009,7 +1029,7 @@ async function toggleServerMode() {
 }
 
 // Update UI based on current mode
-function updateModeUI(isAuto, known = true) { // <Jun Kai/> known: false while the mode file could not be read
+function updateModeUI(isAuto, known = true, unread = '') { // <Jun Kai/> known: false while the mode file could not be read; unread: the page got no answer
     const modeStatus = document.getElementById('mode-status');
     const modeDesc = document.getElementById('mode-description');
     const modeHint = document.getElementById('mode-hint');
@@ -1020,7 +1040,7 @@ function updateModeUI(isAuto, known = true) { // <Jun Kai/> known: false while t
 
     // <Jun Kai start>
     modeStatus.textContent = !known ? 'Mode not known' : 'Automatic mode: ' + (isAuto ? 'on' : 'off');
-    modeDesc.textContent = !known ? 'The kiosk stays open and no policy runs. The note at the top of this page says what to do'
+    modeDesc.textContent = unread ? unread : !known ? 'The kiosk stays open and no policy runs. The note at the top of this page says what to do'
         : isAuto
         ? 'Policies decide when the kiosk runs'
         : 'The policies are paused. Start kiosk and Close kiosk stand under Right now, at the top of this page';
@@ -1039,7 +1059,7 @@ function updateModeUI(isAuto, known = true) { // <Jun Kai/> known: false while t
     const nowControls = document.getElementById('now-controls'); // Start and Close, beside what the kiosk does now
     if (nowControls) nowControls.hidden = isAuto || !known;
     // in manual mode the line under the switch already says the policies are paused
-    if (modeHint) modeHint.hidden = !isAuto;
+    if (modeHint) modeHint.hidden = !isAuto || !!unread;
     // <Jun Kai end>
 }
 
@@ -1085,6 +1105,7 @@ async function checkServerStatus() {
             // <Jun Kai end>
         } else {
             statusIndicator.innerHTML = uiPill('warn', 'Status unknown');
+            setAutomationText('policy-now', 'Not known'); // <Jun Kai/> an old "Kiosk open" does not stay
         }
         
     } catch (error) {
@@ -1092,6 +1113,7 @@ async function checkServerStatus() {
         const statusIndicator = document.getElementById('server-status-indicator');
         if (statusIndicator) {
             statusIndicator.innerHTML = uiPill('warn', 'Cannot check status');
+            setAutomationText('policy-now', 'Not known'); // <Jun Kai/>
         }
     }
 }
@@ -1372,8 +1394,23 @@ function closeModal(modalId) {
     const modal = document.getElementById(modalId);
     if (modal) {
         modal.style.display = 'none';
+        delete modal.dataset.touched; // <Jun Kai/>
     }
 }
+
+// <Jun Kai start> Escape closes the policy window like Cancel, and asks first when something was typed
+['input', 'change'].forEach((type) => document.addEventListener(type, (event) => {
+    const modal = event.isTrusted && event.target.closest && event.target.closest('#schedule-modal');
+    if (modal) modal.dataset.touched = 'yes';
+}));
+document.addEventListener('keydown', async (event) => {
+    const modal = document.getElementById('schedule-modal');
+    if (event.key !== 'Escape' || event.defaultPrevented || !modal || modal.style.display !== 'block' || document.querySelector('dialog[open]')) return;
+    event.preventDefault();
+    if (modal.dataset.touched && !(await uiConfirm({ title: 'Close without saving?', message: 'What you changed in this policy is not kept.', confirmText: 'Close', cancelText: 'Keep editing' }))) return;
+    closeModal('schedule-modal');
+});
+// <Jun Kai end>
 
 // Initialisation
 
@@ -1460,12 +1497,19 @@ async function loadAutomationStatus() {
         // <Jun Kai end>
         renderAutomationStatus(data.automation);
         if (data.files) renderScheduleFiles(data.files); // <Jun Kai/>
+        if (!serverModeRead) loadServerMode(); // <Jun Kai/>
     } catch (error) {
         console.error('❌ Error loading automation status:', error);
         setAutomationText('automation-summary', 'Automation status is not available right now.');
         setAutomationState('Unavailable', 'down');
         // <Jun Kai start> on the page too: the History drawer is closed most of the time
         setAutomationText('policy-mode-hint', 'Automation status is not available right now.');
+        // nothing was read yet: no line of the page may look like an answer
+        if (!lastAutomationStatus) {
+            ['automation-next-stop-hint', 'automation-next-start-hint', 'policy-now-hint'].forEach((id) => setAutomationText(id, 'Could not be read'));
+            const list = document.getElementById('automation-events');
+            if (list) list.innerHTML = '<li class="ui-empty">The history could not be read. The page tries again every minute.</li>';
+        }
         // <Jun Kai end>
     }
 }

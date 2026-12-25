@@ -679,6 +679,13 @@ async function loadHealth(refresh) {
         console.error('❌ Error loading health:', error);
         healthError = error.message;
         setHealthStatus('down', 'Checks unavailable', `Could not run the checks: ${error.message}`);
+        // <Jun Kai start> nothing was read yet: the cards stop saying Checking, and the list of tablets does not say "none"
+        if (!healthLast) {
+            document.querySelectorAll('#health-cards .is-skeleton').forEach((card) => { card.removeAttribute('aria-busy'); card.querySelector('.health-card-side').innerHTML = uiPill('muted', 'Not known'); });
+            const tablets = document.getElementById('health-tablets');
+            if (tablets) tablets.innerHTML = '<tr><td colspan="5" class="ui-empty">The tablets could not be read.</td></tr>';
+        }
+        // <Jun Kai end>
         const at = document.getElementById('health-checked-at');
         if (at && at.textContent.startsWith('Checked at')) at.textContent = at.textContent.replace('Checked at', 'Cards show the last good check at');
     } finally {
