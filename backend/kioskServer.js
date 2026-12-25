@@ -261,6 +261,7 @@ setTreeDatabase(db);
 
 // ==================== API ROUTES (KIOSK) ====================
 
+app.use('/api', require('./core/updateHold').updateHold); // <Jun Kai/> while an update still checks this version, nothing is saved
 app.use('/api/health', require('./features/health/publicRoutes')); // tablet heartbeats
 app.use('/api/feedback', require('./features/trace/submissionTrace').watchSubmissions('kiosk')); // <Jun Kai/> live twin timing
 app.use('/api/feedback', require('./core/requestAddress').watch); // <Jun Kai/> for the limit on visitor emails of one address
