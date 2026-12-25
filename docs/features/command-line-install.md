@@ -318,10 +318,13 @@ elsewhere if a build older than the last three may be needed again.
 
 CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.ps1` (the passphrase lock) and
 `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a put back
-build, which old backups an update deletes, and that every command the scripts call exists), and
-`tests/install/power-cut.test.ps1` (an update, an uninstall and an install over kept data, cut off after every single
-file operation, on made up folders with stand ins for MySQL and the servers; with `-Twice` every repair is cut off once
-more). They make their own small files, so they do not wait for the package.
+build, which old backups an update deletes, and that every command the scripts call exists). They make their own small
+files, so they do not wait for the package.
+
+CI job `power-cut` (a runner of its own, at the same time): `tests/install/power-cut.test.ps1` cuts an update, an
+uninstall and an install over kept data off after every single file operation, on made up folders with stand ins for MySQL
+and the servers. After each cut it starts the kiosk, lets a visitor sign off, and runs the installer again. With `-Twice`
+every repair is cut off once more, which takes much longer, so CI does not do it.
 
 CI job `package` (another Windows runner, at the same time): builds the package, then runs
 `tests/install/package-flow.ps1`: the one command install from a download, the MySQL service stopped and started
@@ -334,8 +337,8 @@ that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`
 for the update check (the steps, the decision and the files it keeps), and `tests/unit/installClosedApp.test.js` for the
 stop sign and the newer sign offs.
 
-CI job `put-back` (a third runner, at the same time): `tests/install/put-back.ps1` runs the real thing: the installer of an older release, which does
-not know the stop sign, updated by a package with a real database change. The change fails half way, the new version
+CI job `put-back` (another runner, at the same time): `tests/install/put-back.ps1` runs the real thing: the installer of
+an older release, which does not know the stop sign, updated by a package with a real database change. The change fails half way, the new version
 fails after it, the installer and MySQL are killed in the middle of it, a visitor signs off in between, and an older
 uninstaller runs in between. After each one every compared table, the structure and the photos must have the same
 hashes as before.
