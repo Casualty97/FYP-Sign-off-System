@@ -50,17 +50,18 @@ happened in 2 of the last 300 runs. Now they start side by side, and the unit te
 
 | Kind of change | Required check before | Now |
 | --- | --- | --- |
-| pages only | about 3 min (worked out) | 84 s |
-| servers | 3 min 29 s | 2 min 3 s |
-| the installer | 12 min 43 s | 9 min 30 s |
+| pages only | about 3 min (worked out) | 1 min 19 s |
+| servers | 3 min 29 s | 2 min 8 s |
+| the installer | 12 min 43 s | 8 min 11 s |
 
 The numbers before are the middle values of green pull request runs from 23 to 25 December 2026: 42 runs that touched the
 servers without the package, and 8 with it. None of those runs changed only pages, so that number is worked out from the times of the
-jobs such a change would have waited for. The numbers now are one trial run each, so expect some seconds more or less.
-The price is runner time: a change of the servers now uses about 4 minutes more of it (15 instead of 11), because the
+jobs such a change would have waited for. The numbers now are the middle values of eight
+trial runs of one commit: three for the pages, three for the servers and two for the installer. That is a small sample.
+The price is runner time: a change of the servers now uses about 2 and a half minutes more of it (13 instead of 11), because the
 unit tests also run on Windows. Runner time is free for a public repository.
 
-The package stays the longest job (about 9 minutes). Its test installs, updates and removes the real package step by step
+The package stays the longest job (about 8 minutes). Its test installs, updates and removes the real package step by step
 on one Windows runner, and every step needs what the one before it left, so it is not split.
 
 How a job that did not run is kept from looking green:
