@@ -182,6 +182,39 @@ jobs:
       - name: Unit tests
         id: tests
         run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # The same tests on Windows, the system of the kiosk PC. On a pull request only when it touches the servers or the tests
+  unit-windows:
+    needs: [changes]
+    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      part1: ${{ steps.tests.outputs.part1 }}
+      part2: ${{ steps.tests.outputs.part2 }}
+      part3: ${{ steps.tests.outputs.part3 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            backend
+            frontend
+            database
+            tests
+            scripts
+            .github
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        id: tests
+        run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
   # <Jun Kai end>
 
   # ------------------------------------------------------------------ boot + endpoints, Linux and Windows
@@ -546,7 +579,7 @@ jobs:
   # although it had to run turns this check red. code-scan and app-scan are not part of it: a merge does not wait for them.
   ci-summary:
     if: ${{ !cancelled() }}
-    needs: [changes, pr-rules, secret-scan, static, unit, smoke, dependency-audit, installer-checks, package]
+    needs: [changes, pr-rules, secret-scan, static, unit, unit-windows, smoke, dependency-audit, installer-checks, package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

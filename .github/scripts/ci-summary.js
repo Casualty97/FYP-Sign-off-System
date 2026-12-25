@@ -16,7 +16,9 @@ const JOBS = {
     required: {
         changes: [always],
         'pr-rules': [(run) => run.event === 'pull_request' && run.actor !== 'dependabot[bot]', 'only for a pull request of a person'],
-        'secret-scan': [always], static: [always], unit: [always], smoke: [always], 'dependency-audit': [always],
+        'secret-scan': [always], static: [always], unit: [always], smoke: [always],
+        'unit-windows': [area('backend'), 'the change does not touch the servers'],
+        'dependency-audit': [always],
         'installer-checks': [area('install'), 'the change does not touch the installer'],
         package: [area('install'), 'the change does not touch the installer'],
     },
@@ -33,20 +35,20 @@ function judge(expected, result, why) {
 }
 
 // The parts of the unit tests: each one says which files it ran and which files there are
-function unitParts(outputs) {
+function unitParts(outputs, title = 'Unit tests') {
     const problems = [], parts = [];
     for (const [key, value] of Object.entries(outputs || {})) {
         if (!/^part\d+$/.test(key)) continue;
-        try { parts.push(JSON.parse(value)); } catch (e) { problems.push(`${key} of the unit tests left no readable record`); }
+        try { parts.push(JSON.parse(value)); } catch (e) { problems.push(`${key} left no readable record`); }
     }
     const total = parts.length ? parts[0].of : 0, files = parts.flatMap((part) => part.files);
-    for (let i = 1; i <= total; i++) if (parts.filter((part) => part.part === i).length !== 1) problems.push(`part ${i} of ${total} of the unit tests left no record`);
-    if (!parts.length) problems.push('no part of the unit tests left a record');
-    if (parts.some((part) => part.of !== total || part.all !== parts[0].all)) problems.push('the parts of the unit tests did not see the same test files');
-    if (new Set(files).size !== files.length) problems.push('a unit test file ran in more than one part');
-    if (parts.length && crypto.createHash('sha256').update([...files].sort().join('\n')).digest('hex') !== parts[0].all) problems.push(`the parts ran ${files.length} unit test files and there are ${parts[0].found}`);
+    for (let i = 1; i <= total; i++) if (parts.filter((part) => part.part === i).length !== 1) problems.push(`part ${i} of ${total} left no record`);
+    if (!parts.length) problems.push('no part left a record');
+    if (parts.some((part) => part.of !== total || part.all !== parts[0].all)) problems.push('the parts did not see the same test files');
+    if (new Set(files).size !== files.length) problems.push('a test file ran in more than one part');
+    if (parts.length && crypto.createHash('sha256').update([...files].sort().join('\n')).digest('hex') !== parts[0].all) problems.push(`the parts ran ${files.length} test files and there are ${parts[0].found}`);
     const sum = (key) => parts.reduce((n, part) => n + part[key], 0);
-    return { problems, line: parts.length ? `Unit tests: ${files.length} of ${parts[0].found} test files ran in ${parts.length} part(s), ${sum('tests')} tests, ${sum('passed')} passed, ${sum('skipped')} skipped.` : '' };
+    return { problems: problems.map((problem) => `${title}: ${problem}`), line: parts.length ? `${title}: ${files.length} of ${parts[0].found} test files ran in ${parts.length} part(s), ${sum('tests')} tests, ${sum('passed')} passed, ${sum('skipped')} skipped.` : '' };
 }
 
 function review(group, needs, run) {
@@ -61,13 +63,18 @@ function review(group, needs, run) {
         if (!fine) problems.push(`${name}: ${state}`);
     }
     for (const name of Object.keys(needs)) if (!JOBS[group][name]) problems.push(`${name}: this script has no rule for the job, so nobody knows whether it had to run`);
-    let unit = null;
+    const units = [];
     if (group === 'required') {
         // the smoke test runs on Linux and, when the servers changed, on Windows too: one result stands for both
         if ((needs.smoke || {}).result === 'success') for (const system of ['Linux', ...(area('backend')(run) ? ['Windows'] : [])]) if (((needs.smoke || {}).outputs || {})[system] !== 'done') problems.push(`smoke: it did not reach its end on ${system}`);
-        if ((needs.unit || {}).result === 'success') { unit = unitParts(needs.unit.outputs); problems.push(...unit.problems); }
+        for (const [name, title] of [['unit', 'Unit tests on Linux'], ['unit-windows', 'Unit tests on Windows']]) {
+            if ((needs[name] || {}).result !== 'success') continue;
+            const { problems: missing, line } = unitParts(needs[name].outputs, title);
+            problems.push(...missing);
+            if (line) units.push(line);
+        }
     }
-    return { rows, problems, unit: unit ? unit.line : '' };
+    return { rows, problems, units };
 }
 
 // What GitHub knows about the scans at this moment. It is only shown and decides nothing
@@ -91,9 +98,9 @@ async function main() {
     const group = process.argv[2];
     if (!JOBS[group]) { console.error('usage: ci-summary.js required|scans'); process.exit(2); }
     const needs = JSON.parse(process.env.NEEDS || '{}'), run = { event: process.env.EVENT, actor: process.env.ACTOR };
-    const { rows, problems, unit } = review(group, needs, run), lines = [];
+    const { rows, problems, units } = review(group, needs, run), lines = [];
     lines.push(group === 'required' ? '### Required checks' : '### Scans that are not part of the required check', '', '| Job | State |', '| --- | --- |', ...rows.map(([name, state]) => `| ${name} | ${state} |`), '');
-    if (unit) lines.push(unit, '');
+    if (units.length) lines.push(...units.map((line) => `- ${line}`), '');
     if (problems.length) lines.push('**Not passed:**', '', ...problems.map((problem) => `- ${problem}`), '');
     else lines.push(group === 'required' ? 'Every job that can stop a merge passed, or was not needed for this change.' : 'Both scans did their work, or were not needed for this change. What they found stands in their own summaries.', '');
     if (group === 'required') {

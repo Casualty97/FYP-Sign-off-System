@@ -17,6 +17,7 @@ function goodRun(change = {}) {
     for (const name of Object.keys(JOBS.required)) needs[name] = { result: 'success', outputs: {} };
     needs.changes.outputs = { backend: 'true', install: 'false' };
     needs.unit.outputs = { part1: part(1, ['a.test.js', 'c.test.js']), part2: part(2, ['b.test.js']) };
+    needs['unit-windows'].outputs = { ...needs.unit.outputs };
     needs.smoke.outputs = { Linux: 'done', Windows: 'done' };
     needs.package.result = needs['installer-checks'].result = 'skipped';
     for (const [name, value] of Object.entries(change)) if (value === null) delete needs[name]; else needs[name] = { ...needs[name], ...value };
@@ -26,10 +27,10 @@ const PR = { event: 'pull_request', actor: 'a-person' };
 const problemsOf = (change, run = PR) => review('required', goodRun(change), run).problems;
 
 test('a run where every job that had to run passed is fine, and a skip on purpose says why', () => {
-    const { problems, rows, unit } = review('required', goodRun(), PR);
+    const { problems, rows, units } = review('required', goodRun(), PR);
     assert.deepEqual(problems, []);
     assert.equal(Object.fromEntries(rows).package, 'skipped on purpose: the change does not touch the installer');
-    assert.equal(unit, 'Unit tests: 3 of 3 test files ran in 2 part(s), 6 tests, 6 passed, 0 skipped.');
+    assert.deepEqual(units, ['Linux', 'Windows'].map((system) => `Unit tests on ${system}: 3 of 3 test files ran in 2 part(s), 6 tests, 6 passed, 0 skipped.`));
 });
 
 test('every single job that fails, is cancelled, is missing or is skipped by surprise is a problem', () => {
@@ -66,21 +67,26 @@ test('one green result for the smoke test is not enough: each system it had to r
     assert.match(problemsOf({ smoke: { outputs: { Linux: 'done' } } }).join(), /did not reach its end on Windows/);
     assert.match(problemsOf({ smoke: { outputs: { Windows: 'done' } } }).join(), /did not reach its end on Linux/);
     // a change of the pages only runs it on Linux
-    assert.deepEqual(problemsOf({ changes: { outputs: { backend: 'false', install: 'false' } }, smoke: { outputs: { Linux: 'done' } } }), []);
+    assert.deepEqual(problemsOf({ changes: { outputs: { backend: 'false', install: 'false' } }, smoke: { outputs: { Linux: 'done' } }, 'unit-windows': { result: 'skipped', outputs: {} } }), []);
 });
 
 test('the parts of the unit tests have to be the whole', () => {
     const of = (part1, part2, more = {}) => unitParts({ part1, part2, ...more }).problems.join();
     assert.equal(of(part(1, ['a.test.js', 'c.test.js']), part(2, ['b.test.js'])), '');
-    assert.match(of(part(1, ['a.test.js']), part(2, ['b.test.js'])), /ran 2 unit test files and there are 3/);
+    assert.match(of(part(1, ['a.test.js']), part(2, ['b.test.js'])), /ran 2 test files and there are 3/);
     assert.match(of(part(1, FILES), part(2, ['b.test.js'])), /more than one part/);
-    assert.match(of(part(1, ['a.test.js', 'b.test.js']), part(2, ['other.test.js'])), /ran 3 unit test files/);
+    assert.match(of(part(1, ['a.test.js', 'b.test.js']), part(2, ['other.test.js'])), /ran 3 test files/);
     assert.match(of(part(1, ['a.test.js', 'c.test.js']), ''), /part2 .* no readable record.*part 2 of 2/);
-    assert.match(unitParts({ part1: part(1, FILES) }).problems.join(), /part 2 of 2 of the unit tests left no record/);
+    assert.match(unitParts({ part1: part(1, FILES) }).problems.join(), /part 2 of 2 left no record/);
     assert.match(of(part(1, FILES), part(1, [])), /part 1 of 2.*part 2 of 2/);
     assert.match(of(part(1, ['a.test.js', 'c.test.js']), part(2, ['b.test.js'], { all: 'x' })), /did not see the same test files/);
     assert.match(unitParts({}).problems.join(), /no part/);
     assert.match(unitParts(undefined).problems.join(), /no part/);
+});
+
+test('a part that is missing on Windows is seen although every part on Linux ran', () => {
+    assert.match(problemsOf({ 'unit-windows': { outputs: { part1: part(1, ['a.test.js', 'c.test.js']) } } }).join(), /^Unit tests on Windows: part 2 of 2 left no record/);
+    assert.match(problemsOf({ unit: { outputs: {} } }).join(), /^Unit tests on Linux: no part left a record$/);
 });
 
 test('the scans have their own look, and a scan that was skipped by mistake is a problem there', () => {

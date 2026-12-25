@@ -107,14 +107,17 @@ test('nothing in ci.yml lets a failed step pass, except the first try of the MyS
 });
 
 test('the unit tests run in parts that together are the whole, and every part passes on what it ran', () => {
-    const lines = jobs.unit.lines.map((line) => line.trim());
-    const parts = JSON.parse(lines.find((line) => line.startsWith('part: ')).slice(6));
-    assert.deepEqual(parts, parts.map((_, i) => i + 1));
-    assert.ok(lines.includes('fail-fast: false'));
-    assert.deepEqual(lines.filter((line) => /^part\d+: /.test(line)), parts.map((n) => `part${n}: \${{ steps.tests.outputs.part${n} }}`));
-    assert.ok(lines.includes('id: tests'));
-    // the number of parts comes from the matrix, so it cannot be another one than the parts there are
-    assert.ok(lines.includes('run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}'));
+    for (const name of ['unit', 'unit-windows']) {
+        const lines = jobs[name].lines.map((line) => line.trim());
+        const parts = JSON.parse(lines.find((line) => line.startsWith('part: ')).slice(6));
+        assert.deepEqual(parts, parts.map((_, i) => i + 1));
+        assert.ok(lines.includes('fail-fast: false'));
+        assert.deepEqual(lines.filter((line) => /^part\d+: /.test(line)), parts.map((n) => `part${n}: \${{ steps.tests.outputs.part${n} }}`));
+        assert.ok(lines.includes('id: tests'));
+        // the number of parts comes from the matrix, so it cannot be another one than the parts there are
+        assert.ok(lines.includes('run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}'));
+    }
+    assert.ok(jobs['unit-windows'].lines.some((line) => line.trim() === 'runs-on: windows-latest'));
     assert.equal(require('../../package.json').scripts['test:unit'], 'node tests/run-unit.js');
 });
 
