@@ -229,7 +229,7 @@ test('a kiosk server that is back up never stands in front of something that nee
     assert.deepEqual([slowToo.other.text, slowToo.other.dot], ['Visitors can sign off, but a fault is open.', 'Fault open']);
     // a busy server PC does not stop a sign off: the pill tells of it, and the button belongs to the sentence
     const busy = backWith({ incidents: [cpu()] });
-    assert.deepEqual([busy.text, busy.pill, busy.tone, busy.act.inc], [BACK, 'Fault open', '', String(busy.first.id)]);
+    assert.deepEqual([busy.text, busy.pill, busy.tone, busy.act.inc], [BACK, 'Another fault open', '', String(busy.first.id)]);
     const quiet = backWith({ o: { ages: [4560, 4580] } });
     assert.deepEqual([quiet.text, quiet.act.act, quiet.pill, quiet.tone], ['No tablet is reporting.', 'tablets', 'Incident open', 'meant']);
     assert.match(quiet.sub, / The kiosk server is back up\.$/);
