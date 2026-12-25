@@ -123,10 +123,10 @@ test('newest sign offs without a save come first in every state, and nothing bes
     assert.match(row.more, /^<p class="mt-why">Since \d+ [ap]m on Wed 16 Dec no sign off has a save on record\. What follows is about the ones that were saved\.<\/p><p class="mt-why">Sign off time is steady: about 0\.4 seconds\.<\/p>/);
     assert.ok(!/no time here/.test(row.more), 'said once');
     // when nobody saw the end of some, the title says what is on record and no more
-    const seen = (unknown) => { const r = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4, unsaved: { ...unsaved, unknown } }); return [r.name, r.value, r.warn, / Nobody saw how (one|3|all) of them ended,? ?(so [^.]+)?\./.exec(r.more)?.[0].trim()]; };
+    const seen = (unknown) => { const r = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4, unsaved: { ...unsaved, unknown } }); return [r.name, r.value, r.warn, / Nobody saw how (one|3|any) of them ended,? ?(so [^.]+)?\./.exec(r.more)?.[0].trim()]; };
     assert.deepEqual(seen(1), ['No save on record', 'newest 4 sign offs', true, 'Nobody saw how one of them ended, so it may be saved after all.']);
     assert.deepEqual(seen(3)[3], 'Nobody saw how 3 of them ended, so these may be saved after all.');
-    assert.deepEqual(seen(4)[3], 'Nobody saw how all of them ended, so these may be saved after all.');
+    assert.deepEqual(seen(4)[3], 'Nobody saw how any of them ended, so these may be saved after all.');
     const early = words.mtlSignoff({ state: 'learning', n: 3, days: 1, unsaved });
     assert.deepEqual([early.name, early.warn, early.wait], ['Sign offs not saved', true, undefined]);
     assert.ok(!/not ready yet/.test(early.more));

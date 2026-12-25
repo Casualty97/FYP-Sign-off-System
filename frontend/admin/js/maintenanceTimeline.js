@@ -635,7 +635,7 @@ function mtlSignoff(s) {
     // the newest ones in a row without a save: no time of an earlier sign off says that all is well, so this comes first
     const un = s && s.unsaved && mtlNum(s.unsaved.n) ? s.unsaved : null, open = un ? un.unknown || 0 : 0;
     const row = (name, value, more, on = {}) => (un
-        ? { k: 'signoff', name: open ? 'No save on record' : 'Sign offs not saved', value: open ? `newest ${un.n} sign offs` : `the newest ${un.n}`, warn: true, more: `<p class="mt-why">Since ${mtlAtHour(un.since)} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'all' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
+        ? { k: 'signoff', name: open ? 'No save on record' : 'Sign offs not saved', value: open ? `newest ${un.n} sign offs` : `the newest ${un.n}`, warn: true, more: `<p class="mt-why">Since ${mtlAtHour(un.since)} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'any' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
         : { k: 'signoff', name, value, more: more + without, ...on });
     if (!s || !['learning', 'untested', 'steady', 'changed', 'tail', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {
