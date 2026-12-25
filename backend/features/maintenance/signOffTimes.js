@@ -18,6 +18,10 @@ const TAIL_CHANCE = 0.05;            // more sign offs over the usual 9 in 10 ti
 // A chosen size, not one worked out from data: a single wait at least this many times the usual 9 in 10 time (and at
 // least the step's floor over the usual middle time) is called very long, even when the count over is within chance.
 const LONG_WAIT_TIMES = 3;
+// The same trouble earlier in the 30 days puts its own times into the usual 9 in 10 time, and then hides under it. A middle
+// time of so many times the usual middle one is slow, whatever 9 in 10 took. Another chosen size: 3 would call a kiosk slow
+// too often on which 4 in 10 sign offs always take that long.
+const MUCH_SLOWER = 5;
 
 const all = (sql, params) => new Promise((resolve, reject) => require('../../core/db').all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 // archive runs that overlap the stretch; a run with no end counts only while its state says it is still going
@@ -45,20 +49,21 @@ function middleOf(rows, key) {
 }
 
 // one step against its usual time: 'none' (too few timed here), 'few' (the usual time is not known yet), 'slow' or
-// 'usual'. Slow is the journey sheet's rule: above the usual 9 in 10 time and at least the step's floor over the usual.
+// 'usual'. Slow is the journey sheet's rule: above the usual 9 in 10 time and at least the step's floor over the usual. For
+// a whole stretch also MUCH_SLOWER times the usual middle time.
 function judge(here, step, min = usual.MIN_TIMES) {
     if (!here || here.n < MIN_TIMED) return { state: 'none', n: here ? here.n : 0 };
     const known = step && step.n >= min && Number.isFinite(step.median) && Number.isFinite(step.p90);
     if (!known) return { state: 'few', n: here.n, usualN: step ? step.n : 0 };
-    const diff = here.median - step.median;
-    const out = { state: here.median > step.p90 && diff >= (Number.isFinite(step.floor) ? step.floor : 0) ? 'slow' : 'usual', n: here.n, ms: here.median, median: step.median, p90: step.p90 };
-    // a usual middle time can hide a slow tail: count the sign offs over the usual 9 in 10 time, and the very long ones
+    const floor = Number.isFinite(step.floor) ? step.floor : 0, long = (ms) => ms - step.median >= floor;
+    const out = { state: (here.median > step.p90 || here.median >= MUCH_SLOWER * step.median) && long(here.median) ? 'slow' : 'usual', n: here.n, ms: here.median, median: step.median, p90: step.p90 };
+    // a usual middle time can hide a slow tail: count the sign offs over the usual 9 in 10 time, and the very long ones. At
+    // least one must be the step's floor over the usual: 3 ms in a queue that takes 2 is no slow tail
     if (out.state === 'usual' && Array.isArray(here.times)) {
-        const floor = Number.isFinite(step.floor) ? step.floor : 0;
         out.over = here.times.filter((ms) => ms > step.p90).length;
-        out.tail = out.over > 0 && overChance(out.over, here.n) < TAIL_CHANCE;
+        out.tail = here.times.some((ms) => ms > step.p90 && long(ms)) && overChance(out.over, here.n) < TAIL_CHANCE;
         out.longest = here.times.length ? Math.max(...here.times) : null;
-        out.far = here.times.filter((ms) => ms >= LONG_WAIT_TIMES * step.p90 && ms - step.median >= floor).length;
+        out.far = here.times.filter((ms) => ms >= LONG_WAIT_TIMES * step.p90 && long(ms)).length;
     }
     return out;
 }

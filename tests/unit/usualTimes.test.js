@@ -44,6 +44,18 @@ test('below the minimum number of past times a step has no usual time yet', () =
     assert.equal(enough.line.p90, 18);
 });
 
+test('one day of a load test does not say what is usual, unless there is nearly nothing else', () => {
+    // newest first, as they are read: 12 days of 5 sign offs at 2 ms, and on the third one 200 more that waited 450 ms
+    const on = (day, i, ms) => saved(ms, { received_at: new Date(Date.UTC(2026, 11, 20 - day, 4, 0) - i * 1000) });
+    const rows = range(0, 11).flatMap((day) => [...(day === 2 ? range(1, 200).map((i) => on(day, i, 450)) : []), ...range(201, 205).map((i) => on(day, i, 2))]);
+    assert.deepEqual(usual.summarise(rows).line, { n: 65, median: 2, p90: 450, floor: 25 });
+    // the newest 10 of a day in Singapore: 1 am there is still the day before in UTC
+    const night = [...range(1, 10).map((i) => on(0, i, 7)), ...range(1, 10).map((i) => saved(300, { received_at: new Date(Date.UTC(2026, 11, 19, 17, 0) - i * 1000) })), ...range(1, 20).map((i) => on(1, i, 9))];
+    assert.deepEqual([usual.summarise(night).line.n, usual.summarise(night).line.p90], [20, 9]);
+    // a history of one long day: all of it, or there would be no usual time at all
+    assert.equal(usual.summarise(range(1, 60).map((i) => on(0, i, 5))).line.n, 60);
+});
+
 test('each step only counts the past submissions where that step really happened', () => {
     const rows = [
         saved(10, { email_state: 'sent', email_ms: 900, wall2d_ms: 1500, wall3d_ms: -40 }),

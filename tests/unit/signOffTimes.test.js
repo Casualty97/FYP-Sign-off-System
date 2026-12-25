@@ -289,6 +289,26 @@ test('an archive run only supports the gate cause when it deletes records, and n
     assert.match(cause(del.out, 'gate').because, /not that its delete step did/);
 });
 
+test('the same trouble earlier in the month does not hide the cause now', async () => {
+    // 2 in 10 of the usual saves took 2.8 s already, so 9 in 10 took 2900 ms or less; now every save takes 2.8 s
+    const past = { steps: { ...PAST.steps, save: step(60, 2900) } };
+    const slow = await run(DB_SLOW, { journeys: rows(8, { save_ms: 2800 }), health: [] }, { past });
+    assert.equal(cause(slow.out, 'save').verdict, 'supported');
+    assert.match(cause(slow.out, 'save').because, /took a middle time of 2800 ms, usually 60 ms \(9 in 10 took 2900 ms or less\)/);
+    // under five times the usual middle time, and still inside what 9 in 10 take
+    assert.equal(times.judge({ n: 8, median: 290 }, step(60, 2900)).state, 'usual');
+    assert.equal(times.judge({ n: 8, median: 300 }, step(60, 2900)).state, 'slow');
+    assert.equal(times.judge({ n: 8, median: 20 }, step(2, 40)).state, 'usual', '18 ms more');
+});
+
+test('a few ms more in a step that takes nothing are no slow tail', async () => {
+    const past = { steps: { ...PAST.steps, line: step(1, 2) } };
+    const out = await run(DB_SLOW, { journeys: rows(10, (i) => ({ line_ms: i < 4 ? 3 : 1 })), health: [] }, { past });
+    assert.equal(cause(out.out, 'queue').verdict, 'ruled-out', cause(out.out, 'queue').because);
+    const one = await run(DB_SLOW, { journeys: rows(10, (i) => ({ line_ms: i < 3 ? 3 : i < 4 ? 30 : 1 })), health: [] }, { past });
+    assert.equal(cause(one.out, 'queue').verdict, 'weakened');
+});
+
 test('a usual middle time with too many slow sign offs only weakens a cause', async () => {
     // 10 sign offs, the middle one usual, 4 over the usual 9 in 10 save time (90 ms)
     const tail = await run(DB_SLOW, { journeys: rows(10, (i) => ({ save_ms: i < 4 ? 400 : 40 })), health: [] });
