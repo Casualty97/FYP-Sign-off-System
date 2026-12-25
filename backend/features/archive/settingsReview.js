@@ -9,6 +9,7 @@
 //    due run at its next 15 minute tick, so the scheduled time and 15 minutes after it are both checked.
 const schedule = require('./visitorSchedule');
 const openState = require('../serverControl/openState');
+const { EVIDENCE_DAYS } = require('../maintenance/outlook');
 
 const KEEP_SHORT_DAYS = 30;
 const TICK_MINUTES = 15;        // visitorScheduler.js TICK_MS
@@ -17,7 +18,8 @@ const RUNS_DAYS = 35;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const TYPES = [
-    { key: 'feedback', label: 'Feedback', what: 'feedback', also: ' The Predicted panel on Maintenance and Diagnostics also has fewer days for its "Sign offs at this hour" line, which reads the last 30 days of feedback.' },
+    // two forecasts read the feedback of these days, so only a shorter keep period takes days away from them
+    { key: 'feedback', label: 'Feedback', what: 'feedback', alsoUnder: EVIDENCE_DAYS, also: ` The forecasts "Sign offs at this hour" and "Maintenance window" on Maintenance and Diagnostics look at the past ${EVIDENCE_DAYS - 1} days of feedback, so they then have fewer days to work with.` },
     { key: 'lostFound', label: 'Lost & found', what: 'lost and found reports' }
 ];
 
@@ -47,7 +49,7 @@ function keepWarnings(before, after) {
         if (was !== null && was <= days) continue;
         out.push({
             field: `${type.key}.keep`,
-            text: `${type.label} kept ${plural(days, 'day')}, then archived and deleted: each archive run takes ${type.what} older than ${plural(days, 'day')} out of the database (the archive file keeps them), so admin lists and charts then cover only about the last ${plural(days, 'day')}.${type.also || ''}`
+            text: `${type.label} kept ${plural(days, 'day')}, then archived and deleted: each archive run takes ${type.what} older than ${plural(days, 'day')} out of the database (the archive file keeps them), so admin lists and charts then cover only about the last ${plural(days, 'day')}.${days < type.alsoUnder ? type.also : ''}`
         });
     }
     return out;

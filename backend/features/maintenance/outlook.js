@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// The visitor side of the Predicted box on Maintenance and Diagnostics, next to the disk prediction (predict.js):
+// The visitor side of the Forecasts card on Maintenance and Diagnostics, next to the disk prediction (predict.js):
 //   signoff   how long the kiosk takes to save a sign off (submission_traces: line, gate, save and reply added up), and
 //             whether that time is rising. "Rising" is said only when a straight line through the daily medians
 //             would have guessed each past day clearly better than the plain median of the days before it (a replay

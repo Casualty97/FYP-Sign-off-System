@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the visitor side of the Predicted box (backend/features/maintenance/outlook.js): when each part is
+// Unit tests for the visitor side of the Forecasts card (backend/features/maintenance/outlook.js): when each part is
 // ready, when a rising sign off time is shown, the visitors an hour and the usual answer time range.
 // Run: npm run test:unit
 // <Jun Kai start>

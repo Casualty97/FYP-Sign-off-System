@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the words of the outlook rows in the Predicted box (frontend/admin/js/maintenanceTimeline.js):
+// Unit tests for the words of the outlook rows in the Forecasts card (frontend/admin/js/maintenanceTimeline.js):
 // the sign offs of this hour are worded as sign offs that were recorded, never as visitors a stop would turn away,
 // the answer time range is only called more than the usual range when its replay beat the hour before, and the disk
 // and sign off time ranges are called a rough spread, never "most likely".
