@@ -10605,6 +10605,14 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin-legend[hidden], .mt-play[hidden] { display: none; }
 .mt-play-open, .mt-play-live { flex: 0 0 auto; height: 24px; padding: 0 10px; border: 1px solid var(--wg-line); border-radius: 8px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .mt-play-open { margin-left: auto; }
+.mt-play-open + .mt-twin-more { margin-left: 0; }
+.mt-play-open[hidden] + .mt-twin-more { margin-left: auto; }
+/* Larger view: the twin fills a window of the kit, as wide and high as the browser allows */
+.va-dialog.mt-twin-large { width: calc(100vw - 32px); height: calc(100vh - 32px); max-height: none; }
+.mt-twin-large .va-dialog-inner { height: 100%; max-height: none; }
+.mt-twin-large .va-dialog-head { padding: 14px 20px 10px; }
+.mt-twin-large .mt-twin { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; padding: 0 20px 10px; }
+.mt-twin-large .mt-twin-more { display: none; }
 .mt-play-open:hover, .mt-play-live:hover { background: var(--theme-card-bg); }
 .mt-play-open:focus-visible, .mt-play-live:focus-visible, .mt-play-range:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
 .mt-play { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; padding: 2px 0; }
