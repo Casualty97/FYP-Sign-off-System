@@ -40,6 +40,8 @@ Every widget reads a route of the admin pages, most of them the route its own pa
 
 The Hardware widget uses the colours of the Hardware page for each part (CPU, memory, disk, GPU). The System Health widget leaves out the checks the admin removed on the System Health page, so both pages count the same checks.
 
+The Visitors widget counts two things and its words say which: the visitors who left feedback are people, and the other three numbers count sign offs, so somebody who came twice is one visitor with two sign offs. A sign off is not a proof that somebody was in the centre at that time.
+
 **What counts as feedback of a day** (backend/features/admin/signOffDays.js, tests in tests/unit/signOffDays.test.js)
 
 Feedback today, This month, Feedback trends, Leaves, Pledges and Daily leaves and pledges use one rule: a sign off counts on the day it was made, in Singapore time. It still counts after its feedback was archived, and after it was deleted, because the table deleted_record_counts keeps how many records of a day were deleted. The visitor number of the kiosk follows the same rule. Before 26 Dec 2026 these widgets left out archived feedback, so the curve of the year dropped to 0 for a month whose feedback had moved to Archived Feedback.
