@@ -348,6 +348,12 @@ try {
             Test-That '   and the run after that puts everything right' (-not $fault) "$(Read-Db) $fault"
         }
     }
+    New-Root; $migration = 'works'; $TestFail = 'after-start'
+    & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }
+    Open-App "$root\app"; Add-Person 'Late'; $was = Read-Db; $said.Clear()
+    $end = Invoke-Repair
+    Test-That 'an older package opened the kiosk in the meantime: nothing is replaced, and the text says so' ($end -eq 'STOP:3' -and (Read-Db) -ceq $was -and $asked -eq 0 -and (Test-Has 'an older package opened the kiosk again')) "$end, $(Read-Db)"
+
     New-Root; $migration = 'fails half way'; $diskFull = $false
     & { function Backup-KioskDatabase($Root, $App, $OutFile) { if ($OutFile -like '*before-put-back*') { throw 'there is not enough space on the disk' }; [IO.File]::WriteAllText($OutFile, (Read-Db)) }; $script:end = Invoke-Update }
     $fault = Get-Fault $(if ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')

@@ -273,6 +273,10 @@ function Repair-Leftovers([string]$Root) {
     if ((Test-Path -LiteralPath $noteFile) -and ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $old))) {
         $note = Read-JsonFile $noteFile
         if (-not $note -or -not $note.to) { Stop-Here "$(Get-UnfinishedUpdate $Root), so nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete that file and run install.cmd again." $ExitRefused }
+        # Next to the note the kiosk is always closed. Only an older package, which does not know the note, can have opened it
+        if ((Test-Path -LiteralPath $app) -and -not (Test-AppClosed $app)) {
+            Stop-Here "the update to build $($note.to) stopped half way, and then an older package opened the kiosk again. The database can hold sign offs that the backup does not have, so nothing was changed. A developer has to look at it: the backup is $Root\data\backups\$($note.backup). Only to go on with the database as it is, delete $noteFile and run install.cmd again." $ExitRefused
+        }
         # an older package that is started now deletes app.old and stops. The database still fits the version in app then
         if (-not (Test-Path -LiteralPath $old) -and $note.from -ne $note.to -and "$((Read-JsonFile (Join-Path $app 'version.json')).build)" -eq "$($note.to)") {
             Write-Note "build $($note.to) stays, because the version from before it is not there any more"
