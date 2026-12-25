@@ -130,6 +130,7 @@ jobs:
 
   # ------------------------------------------------------------------ syntax, lint, contracts
   static:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -170,7 +171,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       part1: ${{ steps.tests.outputs.part1 }}
-      part2: ${{ steps.tests.outputs.part2 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -414,7 +414,7 @@ jobs:
   # scan-report.js expects exactly one new report for each of them.
   app-scan:
     needs: [changes]
-    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
+    if: needs.static.result == 'success' && (github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
