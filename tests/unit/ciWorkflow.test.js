@@ -198,7 +198,7 @@ test('a step with a condition, and a command that may fail, are only the ones li
 test('the workflow starts for every kind of change, and the two lists of paths are whole', () => {
     const plain = (lines) => lines.filter((line) => !/^\s*#/.test(line)).map((line) => line.replace(/ # .*$/, ''));
     const lines = plain(linesOf('ci.yml')), at = lines.indexOf('on:');
-    assert.deepEqual(lines.slice(at + 1, at + 7), ['  pull_request:', '    branches: [main]', '    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]', '  push:', '    branches: [main]', '  workflow_dispatch:']);
+    assert.deepEqual(lines.slice(at + 1, at + 7), ['  pull_request:', '    branches: [main, \'ci/trial-base*\']', '    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]', '  push:', '    branches: [main]', '  workflow_dispatch:']);
     const changes = plain(jobs.changes.lines).map((line) => line.trim());
     for (const area of ['backend', 'install']) assert.ok(changes.includes(`${area}: \${{ steps.filter.outputs.${area} }}`), area);
     const paths = (area) => {
@@ -219,7 +219,7 @@ test('the workflow starts for every kind of change, and the two lists of paths a
 // if it fails, check that the job still does its whole work, and then write down the new fingerprint.
 const FINGERPRINTS = {
     'ci.yml': {
-        'head': 'f5c32ec5a2d0',
+        'head': 'e7f5de65d2ca',
         'changes': '2579e39a3994',
         'pr-rules': 'c0b55568ab76',
         'secret-scan': '1a1da995ec73',
