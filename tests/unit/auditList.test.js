@@ -91,7 +91,7 @@ test('a typed word is looked for in what the page shows of an entry: its columns
 
 test('a search never finds an entry by its browser, which no row shows', async () => {
     const user_agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
-    entries = Array.from({ length: 200 }, (_, i) => entry(i + 1, 'LOGIN', { user_agent, ip_address: '172.20.1.5' }));
+    entries = Array.from({ length: 200 }, (_, i) => entry(i + 1, 'LOGIN', { user_agent, ip_address: '192.0.2.5' }));
     Object.assign(entries[7], { action: 'DELETE_FEEDBACK', target_type: 'feedback', target_id: 143 });
     entries[9].ip_address = '10.0.4.7';
     for (const [word, ids] of [['143', [8]], ['#143', [8]], ['10.0', [10]], ['chrome', []], ['win', []]]) {
