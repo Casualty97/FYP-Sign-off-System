@@ -270,11 +270,17 @@ function Repair-Leftovers([string]$Root) {
     if ((Test-Path -LiteralPath $noteFile) -and ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $old))) {
         $note = Read-JsonFile $noteFile
         if (-not $note -or -not $note.to) { Stop-Here "$(Get-UnfinishedUpdate $Root), so nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete that file and run install.cmd again." $ExitRefused }
-        Write-Step "The update to build $($note.to) stopped half way (was the PC turned off?): the version and database from before it are put back"
-        if (-not (Confirm-PutBack $Root $note $false)) { Stop-Here 'the kiosk stays closed until this is decided' $ExitRefused }
-        Undo-Update $Root $note
-        # for Maintenance and Diagnostics. Not "tried", so the nightly update may try this build again: it did not fail
-        Save-UpdateNote $Root $app 'put-back' $note.from $note.to ([long]$note.startedMs) 'the update was cut off (was the PC turned off?)' $false ([bool]$note.database)
+        # an older package that is started now deletes app.old and stops. The database still fits the version in app then
+        if (-not (Test-Path -LiteralPath $old) -and $note.from -ne $note.to -and "$((Read-JsonFile (Join-Path $app 'version.json')).build)" -eq "$($note.to)") {
+            Write-Note "build $($note.to) stays, because the version from before it is not there any more"
+            Remove-File $noteFile
+        } else {
+            Write-Step "The update to build $($note.to) stopped half way (was the PC turned off?): the version and database from before it are put back"
+            if (-not (Confirm-PutBack $Root $note $false)) { Stop-Here 'the kiosk stays closed until this is decided' $ExitRefused }
+            Undo-Update $Root $note
+            # for Maintenance and Diagnostics. Not "tried", so the nightly update may try this build again: it did not fail
+            Save-UpdateNote $Root $app 'put-back' $note.from $note.to ([long]$note.startedMs) 'the update was cut off (was the PC turned off?)' $false ([bool]$note.database)
+        }
     }
 
     if (-not (Test-Path -LiteralPath $app)) {
@@ -296,7 +302,7 @@ function Repair-Leftovers([string]$Root) {
         # the record follows the version that is in place now
         $info = Get-InstallInfo $Root
         $version = Read-JsonFile (Join-Path $app 'version.json')
-        if ($left -and $info -and $version -and "$($info.build)" -ne "$($version.build)") {
+        if ($info -and $version -and "$($info.build)" -ne "$($version.build)") {
             $info.build = $version.build
             $info.commit = $version.commit
             $info.port = [int](Get-EnvValue (Read-EnvLines (Join-Path $app 'backend\.env')) 'PORT' "$($info.port)")
@@ -814,7 +820,7 @@ function Get-OldBackups([string]$Folder, [string]$OfThisUpdate) {
 function Save-Backup([string]$Root, [string]$App, $Build) {
     $backups = Join-Path $Root 'data\backups'
     $part = Join-Path $backups 'unfinished'
-    if (-not (Remove-Tree $part)) { throw "the unfinished backup $part could not be deleted" }
+    [void](Remove-Tree $part)
     New-Item -ItemType Directory -Path $part -Force | Out-Null
     $sql = Join-Path $part 'database.sql'
     Backup-KioskDatabase $Root $App $sql
