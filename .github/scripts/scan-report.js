@@ -73,6 +73,7 @@ function codeql(folder) {
         for (const run of runs) {
             const rules = new Map();
             if (!run || !run.tool || !run.tool.driver || !Array.isArray(run.results)) { problems.push(`${file} holds a scan without a list of results`); continue; }
+            if ((run.invocations || []).some((one) => one && one.executionSuccessful === false)) problems.push(`${file} says that the scan did not run to its end`);
             for (const part of [run.tool.driver, ...(run.tool.extensions || [])]) for (const rule of part.rules || []) rules.set(rule.id, rule);
             ruleCount += rules.size;
             for (const result of run.results) {

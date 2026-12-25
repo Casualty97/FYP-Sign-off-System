@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // The last word of a CI run (jobs ci-summary and scan-summary in ci.yml). GitHub hands over how each job ended. A job that
-// was skipped is only fine when the change did not need it, and that is worked out here a second time from the kind of run
-// and the changed areas. So a job that is skipped by mistake, cancelled or missing turns the check red.
+// was skipped is only fine when the change did not need it, and that is worked out here from the kind of run and the
+// areas the job "changes" found. So a job that is skipped by mistake, cancelled or missing turns the check red.
 //   node .github/scripts/ci-summary.js required   the jobs that can stop a merge (the only required check)
 //   node .github/scripts/ci-summary.js scans      the two scans that cannot stop a merge
 // Reads NEEDS (toJSON(needs)), EVENT, ACTOR and, for the state of the scans, RUN_ID, RUN_ATTEMPT and GITHUB_TOKEN.

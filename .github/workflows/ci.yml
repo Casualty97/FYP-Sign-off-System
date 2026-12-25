@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }} # <Jun Kai/> a run by hand must not cancel the run of a push
   cancel-in-progress: true
 
 permissions:
@@ -48,6 +48,7 @@ jobs:
               - 'startAll.js'
               - 'package.json'
               - 'package-lock.json'
+              - '.nvmrc' # <Jun Kai/>
               - 'tests/**'
               - 'scripts/**'
               - '.github/workflows/ci.yml'
@@ -65,6 +66,12 @@ jobs:
               - '.nvmrc'
               - 'startAll.js'
               - 'restart-app.bat'
+              - 'hibernate.bat'
+              - 'startup-monitor.bat'
+              - 'scripts/cert.js'
+              - 'backend/features/assets/requirements.txt'
+              - 'backend/features/assets/scanner.py'
+              - 'backend/features/maintenance/probes.js'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             # <Jun Kai end>
@@ -296,6 +303,7 @@ jobs:
       - name: Create the database and apply schema.sql twice
         run: node tests/ci-db-setup.js
       - name: Migrations apply cleanly and the schema snapshot is current
+        shell: bash # <Jun Kai/> stops at the first command that fails; the shell of Windows only looks at the last one
         run: |
           node database/migrate.js status
           node database/migrate.js up
@@ -476,6 +484,8 @@ jobs:
             echo "$code" > "zap/$name.exit"
           }
           export -f scan
+          # a page that does not answer would leave a report without findings, so each page is opened once first
+          for page in $ZAP_PAGES; do curl -skfL --max-time 20 -o /dev/null "${page#*=}" || { echo "::error::${page%%=*} does not answer"; exit 1; }; done
           date +%s%3N > zap/started
           echo "$ZAP_PAGES" | grep = | xargs -P 3 -I{} bash -c 'scan "$1"' _ {}
           for log in zap-work/*/output.log; do echo "::group::$log"; cat "$log"; echo "::endgroup::"; done

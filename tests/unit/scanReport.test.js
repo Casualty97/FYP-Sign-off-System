@@ -99,6 +99,9 @@ test('no, two, damaged or empty CodeQL results are not a finished scan', () => {
     isNotDone(run('codeql', { 'a.sarif': { runs: [{ tool: { driver: { name: 'CodeQL' } } }] } }), /without a list of results/);
     isNotDone(run('codeql', { 'a.sarif': { runs: [{}] } }), /without a list of results/);
     isNotDone(run('codeql', { 'a.sarif': sarif([], 0) }), /names no rule/);
+    const stopped = sarif();
+    stopped.runs[0].invocations = [{ executionSuccessful: false }];
+    isNotDone(run('codeql', { 'a.sarif': stopped }), /did not run to its end/);
 });
 
 // ---------------------------------------------------------------- the packages

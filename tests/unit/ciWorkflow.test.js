@@ -20,7 +20,7 @@ function readJobs(lines = linesOf('ci.yml')) {
     let job = null;
     for (const line of lines.slice(lines.indexOf('jobs:') + 1)) {
         if (/^\s*#/.test(line)) continue;
-        const start = /^ {2}([a-z-]+):$/.exec(line);
+        const start = /^ {2}([A-Za-z_][\w-]*):\s*(?:#.*)?$/.exec(line);
         if (start) { job = jobs[start[1]] = { lines: [], needs: [], condition: '' }; continue; }
         if (!job) continue;
         job.lines.push(line);
@@ -98,7 +98,7 @@ test('a job only asks about the result of jobs it waits for: any other answer is
     for (const [name, job] of Object.entries(jobs)) for (const other of job.needs) assert.ok(jobs[other], `${name} waits for ${other}, which is no job`);
 });
 
-test('nothing in ci.yml lets a failed step pass, except the first try of the MySQL setup, which is done again', () => {
+test('only the first try of the MySQL setup may fail without ending its job, and it is done again', () => {
     const found = Object.entries(jobs).flatMap(([name, job]) => job.lines.map((line, i) => [name, job.lines[i - 3], line]).filter(([, , line]) => /continue-on-error/.test(line)));
     assert.equal(found.length, 1);
     assert.equal(found[0][0], 'smoke');
@@ -137,6 +137,78 @@ test('the page scan works through the same list of pages that its report expects
     assert.deepEqual(pages.map((page) => page.split('=')[0]), ['admin-login', 'admin-feedback', 'admin-pledgeboard', 'admin-tree', 'kiosk-feedback']);
     assert.ok(lines.some((line) => /^ +(echo "\$ZAP_PAGES" \||done <<< "\$ZAP_PAGES"$)/.test(line)), 'the scan step does not read ZAP_PAGES');
     assert.ok(lines.some((line) => line.trim() === 'run: node .github/scripts/scan-report.js zap zap'));
+});
+
+// ---------------------------------------------------------------- each check is still the whole check
+// the steps of a job, each a list of its trimmed lines without the comments
+function stepsOf(name) {
+    const lines = jobs[name].lines, steps = [];
+    for (const line of lines.slice(lines.indexOf('    steps:') + 1)) {
+        if (/^ {6}- /.test(line)) steps.push([]);
+        if (steps.length && line.trim()) steps.at(-1).push(line.trim().replace(/^- /, '').replace(/ # .*$/, ''));
+    }
+    return steps;
+}
+
+test('the checks run with their full command, in a step without a condition that could switch them off', () => {
+    const EXIT = 'if ($LASTEXITCODE -ne 0) { exit 1 }';
+    const CHECKS = [
+        ['pr-rules', ['run: node .github/scripts/check-pr.js']],
+        ['secret-scan', ['gitleaks git --redact --no-banner --exit-code 1 --config .gitleaks.toml --log-opts="--no-merges $BASE_SHA..$HEAD_SHA" .']],
+        ['static', ['npx --no-install eslint . -f json -o eslint-report.json || code=$?', 'node .github/scripts/scan-report.js eslint eslint-report.json "$code"']],
+        ['static', ['run: node tests/contracts/run.js']],
+        ['smoke', ['node database/migrate.js status', 'node database/migrate.js up', 'node database/migrate.js check']],
+        ['smoke', ['run: node tests/smoke.js --archive']],
+        ['dependency-audit', ['node .github/scripts/scan-report.js audit npm-audit.json']],
+        ['code-scan', ['run: node .github/scripts/scan-report.js codeql codeql-results']],
+        ['installer-checks', ['.\\tests\\install\\kiosk-data.test.ps1', EXIT]],
+        ['installer-checks', ['.\\tests\\install\\installer-checks.test.ps1', EXIT]],
+        ['package', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
+        ['package', ['.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist', EXIT]],
+        ['ci-summary', ['run: node .github/scripts/ci-summary.js required']],
+        ['scan-summary', ['run: node .github/scripts/ci-summary.js scans']],
+    ];
+    for (const [name, commands] of CHECKS) {
+        const step = stepsOf(name).find((lines) => lines.includes(commands[0]));
+        assert.ok(step, `${name} does not run "${commands[0]}"`);
+        assert.deepEqual(step.slice(step.indexOf(commands[0]), step.indexOf(commands[0]) + commands.length), commands, name);
+        assert.ok(!step.some((line) => line.startsWith('if: ')), `${name}: the step of "${commands[0]}" has a condition`);
+    }
+    const zap = stepsOf('app-scan').find((lines) => lines.includes('run: node .github/scripts/scan-report.js zap zap'));
+    assert.ok(zap && zap.includes('if: always()'), 'the answer of the page scan is read after a failed scan too');
+});
+
+test('a step with a condition, and a command that may fail, are only the ones listed here', () => {
+    const list = (pattern) => Object.keys(jobs).flatMap((name) => stepsOf(name).flat().filter((line) => pattern.test(line)).map((line) => `${name}: ${line}`)).sort();
+    assert.deepEqual(list(/^if: /), [
+        'app-scan: if: always()', 'app-scan: if: always()',
+        'package: if: always()', 'package: if: failure()', 'package: if: failure()',
+        'smoke: if: always()', "smoke: if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'",
+        "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
+    ]);
+    assert.deepEqual(list(/\|\| (true|:|echo|exit 0)(\s|$)/), ['app-scan: mv "$own/$name.json" "$own/$name.html" zap/ || true', 'dependency-audit: npm audit --json > npm-audit.json || true']);
+    assert.deepEqual([...new Set(list(/^node-version/).map((line) => line.split(': ').slice(1).join(': ')))], ['node-version-file: .nvmrc']);
+    // another shell for a whole job could go on after a failed command
+    assert.ok(!linesOf('ci.yml').some((line) => /^\s*defaults:/.test(line)));
+    assert.deepEqual([...new Set(list(/^shell: /).map((line) => line.split(': ')[2]))].sort(), ['bash', 'powershell', 'pwsh']);
+});
+
+test('the workflow starts for every kind of change, and the two lists of paths are whole', () => {
+    const plain = (lines) => lines.filter((line) => !/^\s*#/.test(line)).map((line) => line.replace(/ # .*$/, ''));
+    const lines = plain(linesOf('ci.yml')), at = lines.indexOf('on:');
+    assert.deepEqual(lines.slice(at + 1, at + 7), ['  pull_request:', '    branches: [main]', '    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]', '  push:', '    branches: [main]', '  workflow_dispatch:']);
+    const changes = plain(jobs.changes.lines).map((line) => line.trim());
+    for (const area of ['backend', 'install']) assert.ok(changes.includes(`${area}: \${{ steps.filter.outputs.${area} }}`), area);
+    const paths = (area) => {
+        const rest = changes.slice(changes.lastIndexOf(`${area}:`) + 1), end = rest.findIndex((line) => !line.startsWith("- '"));
+        return rest.slice(0, end < 0 ? rest.length : end).map((line) => line.slice(3, -1));
+    };
+    const missing = (area, wanted) => assert.deepEqual(wanted.filter((one) => !paths(area).includes(one)), [], area);
+    missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/workflows/ci.yml', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js']);
+    missing('install', ['scripts/install/**', 'tests/install/**', 'database/**', 'backend/core/db.js', 'backend/core/dbHost.js', 'package.json', 'package-lock.json', '.nvmrc', 'startAll.js', 'restart-app.bat', 'hibernate.bat', 'startup-monitor.bat', 'scripts/cert.js',
+        'backend/features/assets/requirements.txt', 'backend/features/assets/scanner.py', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
+    for (const file of paths('install').filter((one) => !one.includes('*'))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
+    assert.ok(jobs.smoke.lines.some((line) => /^ {8}os: \$\{\{ .*fromJSON\(/.test(line) && line.includes('windows-latest') && line.includes('ubuntu-latest')));
 });
 
 test('the last words of ci-summary name exactly the jobs it does not count', () => {
