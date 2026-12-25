@@ -180,6 +180,7 @@ database change that was not there yet. A change that stopped half way is not in
 list alone does not decide this.
 
 After a power cut the next `install.cmd` or `update.cmd` (the nightly update included) repairs first and then goes on.
+Only a cut repair of the same build waits for a person or a newer release, because the nightly update sees nothing new.
 Two things on the disk tell it everything: is there a note, and is there an `app` folder.
 
 | The cut came | Note | `app` | A start before the repair | What the next run does |
