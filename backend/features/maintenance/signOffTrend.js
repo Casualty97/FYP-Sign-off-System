@@ -16,8 +16,7 @@
 // few of the far ones fall into the last days. Statistics only, no AI.
 // The tests are in tests/unit/signOffTrend.test.js.
 // <Jun Kai start>
-const { slopeRange } = require('./predict');
-const { tOf } = require('../hardware/diskTrend');
+const { slopeRange, tOf } = require('./predict');
 const usual = require('../trace/usualTimes');
 const { saveState } = require('../trace/saveState');
 const { enoughChecks, beatsGuess } = require('../hardware/forecast');
