@@ -177,6 +177,8 @@ function createLocalView(given = {}) {
         // the saved copies of incident readings (incidentEvidence.js): the files on disk only, never the database
         saved: () => require('./incidentEvidence').listSaved(),
         audit: () => require('../../core/pendingAudit').counts(),
+        // what to do first while the database does not answer (guideDatabaseDown.js)
+        step: (database) => require('./guideDatabaseDown').forPing(database),
         ...given
     };
     const state = { inFlight: null, answeredAt: null, last: null, lastMono: 0 };
@@ -277,6 +279,7 @@ function createLocalView(given = {}) {
         try { kiosk = d.kiosk() || null; } catch { kiosk = null; }
         try { audit = d.audit() || null; } catch { audit = null; }
         const seen = lastAnswered();
+        const step = database.answers ? null : await Promise.resolve().then(() => d.step(database)).catch(() => null);
         return {
             at: iso(d.now()),
             live: {
@@ -286,7 +289,7 @@ function createLocalView(given = {}) {
                 path,
                 kiosk
             },
-            database: { ...database, kind: kindOf(database), waitMs: d.waitMs, reuseMs: d.reuseMs, lastAnsweredAt: iso(seen.at), lastAnsweredFrom: seen.from },
+            database: { ...database, kind: kindOf(database), waitMs: d.waitMs, reuseMs: d.reuseMs, lastAnsweredAt: iso(seen.at), lastAnsweredFrom: seen.from, ...(step ? { step } : {}) },
             unavailable: UNAVAILABLE.map((item) => ({ ...item })),
             // the saved copies of incident readings as listSaved() gives them: { readable, total, shown, more, unreadable,
             // evicted, rulesNow }. readable: false means the folder could not be read, which never means that none is saved

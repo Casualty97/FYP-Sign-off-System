@@ -389,6 +389,40 @@ const maintenanceLocal = (() => {
         'Restarting the app signs every admin out, and signing in again needs the database.'
     ];
 
+    // What to do first, by the code of guideDatabaseDown.js: [title, how, what not to do]. s: the step, name: the MySQL
+    // service as Windows shows it. The title and the words hold for a person who has never opened this page before
+    const nameOf = (service) => (isObj(service) && word(service.display) ? word(service.display) + (word(service.name) && service.name !== service.display ? ' (' + word(service.name) + ')' : '') : '');
+    const DO = {
+        'start-service': (s, name) => ['Start the database', 'On the server PC press the Windows key, type Services and open it. Find ' + name + ', right click it and choose Start. This only starts the program again. It changes no data.',
+            'Start only this one. Another MySQL in the list belongs to another program.'],
+        starting: () => ['Wait 5 minutes', 'The database needs a few minutes to start, for example after the server PC was switched on. This panel shows by itself when it answers. If it does not, ask IT to look at it.', 'Do not restart the server PC meanwhile: that would make it start all over again.'],
+        stopping: () => ['Ask IT whether somebody works on the database', 'Windows is stopping the database right now. Somebody may have done that on purpose.', 'Do not start it again before you know.'],
+        running: (s, name) => ['Wait 5 minutes, then ask IT to look at the database', name + ' runs, but it takes no connection where the kiosk looks for it. It may still be starting.', 'Do not start another MySQL service.'],
+        'no-answer': (s, name) => ['Wait 2 minutes, then ask IT to look at the database', 'No clear refusal came, so the database may be running and be stuck or very busy.' + (name ? ' If IT decides to restart it, the kiosk uses ' + name + '.' : ''), 'Do not restart anything before that: work that is still running would be broken off.'],
+        'no-room': (s) => ['Ask IT to free space on the server PC', 'The drive the kiosk is on has only ' + Math.round(s.freeBytes / 1048576) + ' MB left. A database on a full drive stops, or does not start.', 'Do not delete a file you do not recognise: it may be a backup or a part of the kiosk.'],
+        login: () => ['Tell the team that looks after the kiosk', 'The database runs, but it does not accept the sign in of the kiosk. The settings of the kiosk or the account in the database were changed.', 'Do not restart the database: that does not help here.'],
+        missing: () => ['Tell the team that looks after the kiosk', 'The database program runs, but the data of the kiosk is not in it. The kiosk may be looking at the wrong MySQL.', 'Do not install or set up anything: that could hide data that is still there.'],
+        connections: () => ['Wait 2 minutes, then ask IT to look at the database', 'The database runs, but all its connections are in use.', 'Do not restart the app: signing in again needs a free connection too.'],
+        error: () => ['Tell IT the error in the line above', 'The database runs and answers with an error, so it does not have to be started.', ''],
+        'other-pc': (s) => ['Ask IT to look at the PC with the database', word(s.hint) ? word(s.hint) + '.' : 'The database of the kiosk is on another PC.', ''],
+        'not-proven': (s) => ['Ask IT to start the database', (word(s.hint) ? word(s.hint) + '.' : 'It is not known which MySQL service belongs to the kiosk.'), 'Do not start a MySQL service yourself: it may belong to another program.'],
+        other: () => ['Ask IT to look at the database', 'The connection failed in a way that does not show the reason.', '']
+    };
+    const STATE = { running: 'is running', stopped: 'is stopped', starting: 'is starting', stopping: 'is being stopped' };
+    const UNREAD = { service: 'what Windows says about the MySQL service', room: 'how much space the drive has left' };
+    // null without a step, for a code this page does not know, and while the panel is too old to say what is so now
+    function stepPart(db, old) {
+        const s = isObj(db.step) ? db.step : null, name = s ? nameOf(s.service) : '';
+        if (!s || old || !Object.prototype.hasOwnProperty.call(DO, s.code)) return null;
+        if (s.code === 'no-room' && num(s.freeBytes) === null) return null;
+        const got = DO[s.code](s, name || 'The MySQL service of the kiosk');
+        const facts = [name && Object.prototype.hasOwnProperty.call(STATE, s.state) ? 'Windows says that ' + name + ' ' + STATE[s.state] + '.' : '',
+            s.code === 'starting' && num(s.upMs) !== null ? 'The server PC has been on for ' + (span(s.upMs) || 'a short time') + '.' : '',
+            Array.isArray(s.unread) && s.unread.length ? 'Could not be read: ' + and(s.unread.map((key) => UNREAD[key]).filter(Boolean)) + '.' : ''].filter(Boolean);
+        return { key: 'step', head: 'Your next step', title: got[0], how: got[1], dont: got[2], lines: [],
+            soft: facts.concat(['When the database answers again, this panel says so by itself. That is the sign that it worked.']) };
+    }
+
     // The panel as plain text; null while there is no panel. opts.mode: the state from judge (left out: the one answer
     // decides); opts.unread: the parts of the page that could not be read (see unread); opts.passedMs: how long ago the
     // page asked for the answer, on the page's steady clock; opts.when: a time in ms as the page's clock words. Every age is
@@ -429,6 +463,7 @@ const maintenanceLocal = (() => {
             lead: (mode === 'mixed' ? ['The database comes and goes: some of its last checks answered and some did not.'] : []).concat([last], db.answers === false ? [seen] : []),
             old,
             parts: [
+                ...(mode === 'mixed' || db.answers !== false ? [] : [stepPart(db, old)].filter(Boolean)),
                 { key: 'now', head: 'What the servers show now', lines: now },
                 savedPart(isObj(local) ? local.preserved : undefined, when, at),
                 { key: 'unread', head: w.unread, list: names.length ? names : [w.none] }
@@ -441,7 +476,9 @@ const maintenanceLocal = (() => {
     function html(panel, esc) {
         if (!panel || typeof esc !== 'function') return '';
         const p = (text, cls) => '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</p>';
-        const part = (x) => '<div class="mt-sec mt-local-part"><h4>' + esc(x.head) + '</h4>' + (x.lines || []).map((t) => p(t)).join('') +
+        // the next step looks like the one of an incident (maintenanceGuide.js)
+        const step = (x) => '<div class="mt-go mt-local-do">' + p(x.head, 'mt-go-k') + p(x.title, 'mt-go-q') + p(x.how, 'mt-go-why') + (x.dont ? p(x.dont, 'mt-go-dont') : '') + x.soft.map((t) => p(t, 'mt-soft')).join('') + '</div>';
+        const part = (x) => x.key === 'step' ? step(x) : '<div class="mt-sec mt-local-part"><h4>' + esc(x.head) + '</h4>' + (x.lines || []).map((t) => p(t)).join('') +
             (x.list && x.list.length ? '<ul class="mt-local-list">' + x.list.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
             (x.items && x.items.length ? '<ul class="mt-local-items">' + x.items.map((item) => '<li><strong>' + esc(item.head) + '</strong>' + item.lines.map((t) => '<span>' + esc(t) + '</span>').join('') + '</li>').join('') + '</ul>' : '') +
             (x.soft || []).map((t) => p(t, 'mt-soft')).join('') + '</div>';
