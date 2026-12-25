@@ -98,7 +98,12 @@ router.get('/windows', auth.requireAuth, async (req, res) => {
     if (!windows.SIZES.includes(hours)) return res.status(400).json({ success: false, error: 'hours must be 1, 2 or 4' });
     const now = Date.now();
     let list = null;
-    try { list = require('../serverControl/openState').policiesInForce(); } catch { list = null; }
+    let hoursKnown = false;
+    try {
+        const openState = require('../serverControl/openState');
+        list = openState.policiesInForce();
+        hoursKnown = openState.hoursKnown();
+    } catch { list = null; }
     let archiveRuns = null;
     let archiveOn = false;
     try {
@@ -111,7 +116,7 @@ router.get('/windows', auth.requireAuth, async (req, res) => {
     } catch { archiveRuns = null; }
     const [rows, disk] = await Promise.all([windows.rows().catch(() => null), predict.current().catch(() => null)]);
     const evidence = rows ? windows.evidenceByHour({ ...rows, now: rows.at }) : null;
-    const answer = windows.recommend({ now, hours, list, evidence: rows && rows.snaps ? evidence : null, archiveRuns, archiveOn, disk, tickMs: require('../archive/settingsReview').TICK_MINUTES * 60 * 1000 });
+    const answer = windows.recommend({ now, hours, list, hoursKnown, evidence: rows && rows.snaps ? evidence : null, archiveRuns, archiveOn, disk, tickMs: require('../archive/settingsReview').TICK_MINUTES * 60 * 1000 });
     const admin = !!(req.session && req.session.user && req.session.user.role === 'system_admin');
     if (!admin) answer.quiet = answer.quiet.map((q) => ({ ...q, fill: null }));
     res.json({ success: true, windows: { ...answer, records: rows ? 'read' : 'unreadable' } });
@@ -219,7 +224,7 @@ router.post('/policy-change/:id/undo', auth.requireAdmin, (req, res) => {
     console.log(`↩️ Operating Hours change ${changeId(req)} undone by ${who}`);
     // the visitor path is checked again, so the page shows the open kiosk straight away
     if (runner.isStarted()) runner.runNow({ trigger: 'undo', by: who }).catch(() => {});
-    res.json({ success: true, change: result.change });
+    res.json({ success: true, change: result.change, note: result.note });
 });
 
 // POST /api/admin/maintenance/policy-change/:id/keep  the close was meant: nothing changes, the page stops asking

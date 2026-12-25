@@ -387,7 +387,13 @@ function renderHealthOfflineAfter(check) {
     if (!seconds || healthOfflineBusy || document.activeElement === select) return;
     const minutes = String(Math.round(seconds / 60));
     if (![...select.options].some((option) => option.value === minutes)) select.add(new Option(`${minutes} min`, minutes));
-    select.value = minutes;
+    // <Jun Kai start> while the file with the minutes cannot be used, a first line, so that the same minutes can be chosen again
+    const again = [...select.options].find((option) => !option.value);
+    if (again) again.remove();
+    const broken = Boolean(healthLast && healthLast.offlineAfterBroken);
+    if (broken) select.add(new Option(`${minutes} min, choose again`, ''), 0);
+    select.value = broken ? '' : minutes;
+    // <Jun Kai end>
     select.dataset.saved = minutes;
 }
 
@@ -395,6 +401,7 @@ async function saveHealthOfflineAfter() {
     const select = document.getElementById('health-offline-after');
     if (!select || healthOfflineBusy || !healthIsSystemAdmin()) return;
     const minutes = Number(select.value);
+    if (!minutes) return;
     healthOfflineBusy = true;
     select.disabled = true;
     try {
