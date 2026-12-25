@@ -288,12 +288,14 @@ function incidentFacts(incident) {
             break;
         case 'services': {
             const down = incident.kind === 'down' || e.status === 'down';
-            if (down) add(INCIDENT_SERVICE_LABEL[incident.subject] || incidentWords(incident.subject || 'service'), 'Down', '', 'bad');
+            // no answer came in time in at least one failed check: that was measured, it does not prove the database is down
+            const late = incidentIsNumber(e.timedOut) || incidentIsNumber(e.noAnswer);
+            if (down) add(INCIDENT_SERVICE_LABEL[incident.subject] || incidentWords(incident.subject || 'service'), late ? 'No answer' : 'Down', '', 'bad');
             else if (incidentIsNumber(e.value)) add('Answer time', incidentWithUnit(e.value, unit || 'ms'));
             if (!down && incidentIsNumber(e.baseline)) add('Usually', incidentWithUnit(e.baseline, unit || 'ms'), spread);
             // a database outage written when the database answered again (outage.js): how long, from when, until when
             if (down && e.until) {
-                if (e.endKnown !== false && incidentIsNumber(e.minutes)) add('Down for', incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');
+                if (e.endKnown !== false && incidentIsNumber(e.minutes)) add(late ? 'No answer for' : 'Down for', incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');
                 if (e.since) add('Since', incidentClock(e.since));
                 add(e.endKnown === false ? 'Last failed check' : 'Until', incidentClock(e.until));
                 if (e.endKnown === false && e.summary) add('Last answer', incidentText(e.summary));

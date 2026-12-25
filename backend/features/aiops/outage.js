@@ -1,13 +1,16 @@
 // Owner: Role 3, Jun Kai.
-// Database outages for the anomaly detection (engine.js). While MySQL does not answer, every check fails at its first
-// query and no incident can be saved, so the failed checks are counted here instead: in memory, and in
-// backend/data/aiops-outage.json so a restart during the outage keeps the time it began. At the first check that
-// reaches the database again, the engine writes one incident from it that is already over (opened when the checks
-// began to fail, resolved when the database answered again).
+// Database outages for the anomaly detection (engine.js). While MySQL does not answer, no check can end its work and
+// no incident can be saved, so the failed checks are counted here instead: in memory, and in
+// backend/data/aiops-outage.json so a restart during the outage keeps the time it began. A MySQL that refuses the
+// connection fails the check at its first query. A MySQL that hangs fails it when the read guard gives the statement up
+// (core/readGuard.js), and those checks are counted apart as timedOut. A check that failed while the database answered
+// (the guard's reason held: a locked table, no free connection) is never counted: it ends an outage that was being
+// counted. At the first check that reaches the database again, the engine writes one incident from it that is
+// already over (opened when the checks began to fail, resolved when the database answered again).
 // <Jun Kai start>
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
-const { NOT_ANSWERING, errorText } = require('../../core/dbErrors');
+const { NOT_ANSWERING, errorText, isHeld } = require('../../core/dbErrors');
 
 const FILE_NAME = 'aiops-outage.json';
 const START_GRACE_MS = 5 * 60 * 1000; // db.js waits up to 5 minutes for MySQL after a start, so a slow MySQL then is normal
@@ -15,6 +18,8 @@ const MIN_FAILURES = 2;
 const KEEP_FINISHED = 5;
 
 const unreachable = (error) => !!error && (NOT_ANSWERING.includes(error.code) || error.fatal === true);
+// the statement did not get through, so what it was to save is kept and tried again at a later check
+const notThrough = (error) => unreachable(error) || isHeld(error);
 const num = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
 
 // an outage counts when at least 2 checks failed and the database was still not answering after the start grace
@@ -25,14 +30,22 @@ function cleanOutage(raw) {
     const since = num(raw.since);
     const lastFailedAt = num(raw.lastFailedAt);
     if (since === null || lastFailedAt === null) return null;
+    const failures = Math.max(0, Math.floor(num(raw.failures) || 0));
+    const timedOut = Math.min(failures, Math.max(0, Math.floor(num(raw.timedOut) || 0)));
     return {
-        since, lastFailedAt,
-        failures: Math.max(0, Math.floor(num(raw.failures) || 0)),
+        since, lastFailedAt, failures,
         afterGrace: Math.max(0, Math.floor(num(raw.afterGrace) || 0)),
         code: typeof raw.code === 'string' ? raw.code : null,
-        message: typeof raw.message === 'string' ? raw.message.slice(0, 200) : ''
+        message: typeof raw.message === 'string' ? raw.message.slice(0, 200) : '',
+        ...(timedOut ? { timedOut, waitedMs: Math.max(0, num(raw.waitedMs) || 0) } : {})
     };
 }
+
+// the check ended on a time limit: no answer came in time, from the read guard or from the driver's own connect limit
+const ranOut = (error) => !!error && error.code === 'ETIMEDOUT';
+// The pause before nowMs. aliveMs: when the engine last ended a check or changed its interval (null after a start). The
+// later of that and the last failed check counts, so a shorter interval set during an outage does not look like a pause.
+const pauseMs = (outage, nowMs, aliveMs) => nowMs - Math.max(outage.lastFailedAt, Number.isFinite(aliveMs) ? aliveMs : -Infinity);
 
 function cleanFinished(raw) {
     const outage = cleanOutage(raw);
@@ -60,9 +73,9 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
 
     // a failed check; true when it was the database not answering. gapMs: a longer pause since the last failed check
     // means the PC was asleep or the server was off, so the earlier outage ends at its last failed check
-    function failed(error, { nowMs, awakeSince, gapMs }) {
+    function failed(error, { nowMs, awakeSince, gapMs, aliveMs = null }) {
         if (!unreachable(error)) return false;
-        if (state.current && nowMs - state.current.lastFailedAt > gapMs) {
+        if (state.current && pauseMs(state.current, nowMs, aliveMs) > gapMs) {
             finish(state.current, state.current.lastFailedAt, false);
             state.current = null;
         }
@@ -73,6 +86,11 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
         if (nowMs - awakeSince >= START_GRACE_MS) outage.afterGrace++;
         outage.code = error.code || null;
         outage.message = errorText(error).slice(0, 200);
+        // timedOut: how many of the failed checks ended on a time limit; waitedMs: the longest wait for an answer in them
+        if (ranOut(error)) {
+            outage.timedOut = (outage.timedOut || 0) + 1;
+            outage.waitedMs = Math.max(outage.waitedMs || 0, num(error.waitedMs) || 0);
+        }
         save();
         return true;
     }
@@ -80,11 +98,11 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
     const pending = () => !!state.current || state.finished.length > 0;
 
     // the outages to write now that the database answers again, oldest first; nothing is removed until written
-    function ready({ nowMs, gapMs }) {
+    function ready({ nowMs, gapMs, aliveMs = null }) {
         const list = state.finished.slice();
         const outage = state.current;
         if (counts(outage)) {
-            const endKnown = nowMs - outage.lastFailedAt <= gapMs;
+            const endKnown = pauseMs(outage, nowMs, aliveMs) <= gapMs;
             list.push({ ...outage, until: endKnown ? nowMs : outage.lastFailedAt, endKnown });
         }
         return list;
@@ -97,6 +115,17 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
         save();
     }
 
+    // A check found that the database answers but could not finish (held): the outage that was being counted ends at
+    // this check, like at one that reached the database, and one with too few failures is dropped
+    function answered({ nowMs, gapMs, aliveMs = null }) {
+        const outage = state.current;
+        if (!outage) return;
+        const endKnown = pauseMs(outage, nowMs, aliveMs) <= gapMs;
+        finish(outage, endKnown ? nowMs : outage.lastFailedAt, endKnown);
+        state.current = null;
+        save();
+    }
+
     function clear() {
         if (!pending()) return;
         state.current = null;
@@ -106,8 +135,8 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
 
     const read = () => ({ current: state.current ? { ...state.current } : null, finished: state.finished.map((item) => ({ ...item })) });
 
-    return { failed, pending, ready, written, clear, read };
+    return { failed, answered, pending, ready, written, clear, read };
 }
 
-module.exports = { createOutage, unreachable, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };
+module.exports = { createOutage, unreachable, notThrough, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };
 // <Jun Kai end>

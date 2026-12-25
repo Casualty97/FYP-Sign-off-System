@@ -63,10 +63,18 @@ function autoDue(incident, mode, nowMs, lastTriedMs, { delayMs = DELAY_MS, since
     return true;
 }
 
-// The real starts on an incident's timeline since it last opened (sinceMs): a test or a dry run started nothing.
-// runs counts the ones that ran by itself. The fixer and the incident card both count with this, so they agree.
+// A run whose 'fix' event the read guard gave up (core/readGuard.js) starts nothing, but MySQL had got the event, so
+// it can land on the timeline later. The fixer then adds a 'fix-done' with notStarted: true and these words. Such a
+// run was never started: it is no try and no start, here, in fixRuns.js, on the page and in the emails.
+const NOT_STARTED = 'Not started: the database did not save the record of the start in time';
+const calledOff = (events) => new Set((events || []).filter((e) => e && e.type === 'fix-done' && e.detail && e.detail.notStarted === true && e.detail.attempt).map((e) => e.detail.attempt));
+
+// The real starts on an incident's timeline since it last opened (sinceMs): a test or a dry run started nothing, and
+// neither did a run that was called off. runs counts the ones that ran by itself. The fixer and the incident card both
+// count with this, so they agree.
 function triesOf(events, sinceMs = 0) {
-    const starts = (events || []).filter((e) => e && e.type === 'fix' && (Date.parse(e.at) || 0) >= sinceMs && e.detail && !e.detail.test && !e.detail.dryRun);
+    const off = calledOff(events);
+    const starts = (events || []).filter((e) => e && e.type === 'fix' && (Date.parse(e.at) || 0) >= sinceMs && e.detail && !e.detail.test && !e.detail.dryRun && !off.has(e.detail.attempt));
     return { newest: starts[starts.length - 1] || null, runs: starts.filter((e) => e.detail.automatic).length };
 }
 
@@ -141,6 +149,7 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
     const running = new Map(); // incident id -> fix key while its start is being checked (up to 30 s)
     const verifying = new Set(); // incident ids whose fixed server is being checked (about 40 s)
     const tried = new Map();   // incident id -> ms of the last automatic run
+    const unsettled = new Map(); // incident id -> the runs that were called off and are not on the timeline as that yet
     let attempts = 0;          // with the start time, the attempt id that ties a run's events together
     const iso = () => now().toISOString();
     const gap = () => (typeof gapMs === 'function' ? gapMs() : gapMs);
@@ -168,8 +177,10 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         // the lock goes on before the first await, so a second call that arrives meanwhile gets "already running"
         running.set(incident.id, fixKey);
         const attempt = `${now().getTime().toString(36)}-${(++attempts).toString(36)}`;
+        let saved = false;
         try {
             await store.addEvent(incident.id, 'fix', { fix: fixKey, by, automatic, test, dryRun, attempt }, iso());
+            saved = true;
             record(automatic ? 'AIOPS_INCIDENT_FIX_AUTO' : 'AIOPS_INCIDENT_FIX', by, incident.id);
             if (test || dryRun) {
                 const message = test ? 'Test incident: nothing was run' : 'Dry run: nothing was started (KIOSK_AUTOMATION=dry-run)';
@@ -179,6 +190,11 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
             }
         } catch (error) {
             running.delete(incident.id);
+            // The 'fix' event was given up after MySQL had got it (sent), so it can still land. Nothing is started
+            // without it, and the run is kept as called off until settle() finds the event.
+            if (!saved && error && error.sent === true) {
+                unsettled.set(incident.id, [...(unsettled.get(incident.id) || []), { attempt, fix: fixKey, triedAt: automatic ? tried.get(incident.id) : null, at: iso() }]);
+            }
             throw error;
         }
         noteAttempt(now().getTime());
@@ -192,7 +208,9 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
                 started = !!(result && result.success);
                 return store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: started, message: String((result && (result.message || result.error)) || '').slice(0, 300), attempt, ...(result && result.joined ? { joined: true } : {}) }, iso());
             })
-            .catch((error) => store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300), attempt }, iso()))
+            // sent: the result itself was given up while the check still ran, and MySQL has got it, so it still lands. A
+            // second line would call a start that went through a failed one
+            .catch((error) => (error && error.sent === true ? null : store.addEvent(incident.id, 'fix-done', { fix: fixKey, ok: false, message: String(error && error.message ? error.message : error).slice(0, 300), attempt }, iso())))
             .catch((error) => console.warn(`[aiops] could not record the fix result of incident ${incident.id}: ${error.message}`))
             .finally(() => {
                 running.delete(incident.id);
@@ -241,9 +259,33 @@ function createFixer({ store, settings, actions, lastAttempt = () => 0, noteAtte
         return true;
     }
 
+    // The runs that were called off, once a check reaches the database again. One whose 'fix' event did land gets a
+    // 'fix-done' that says nothing was started, dated when it was called off, and no audit line, because there was no
+    // start. Its time is then no longer held against the next run by itself (the run before it was 10 minutes or more
+    // earlier, or it would not have been due), so the real start can come in the same sweep. A run stays here until
+    // its event is found or its incident is closed, and when the 'fix-done' cannot be written it is tried again at the
+    // next check.
+    async function settle() {
+        if (typeof store.events !== 'function') return;
+        const open = new Set((await store.listOpen()).map((incident) => incident.id));
+        for (const [id, runs] of [...unsettled]) {
+            const events = await store.events(id);
+            const has = (type, attempt) => events.some((e) => e && e.type === type && e.detail && e.detail.attempt === attempt);
+            for (const run of [...runs]) {
+                if (!has('fix', run.attempt)) continue;
+                if (!has('fix-done', run.attempt)) await store.addEvent(id, 'fix-done', { fix: run.fix, ok: false, notStarted: true, message: NOT_STARTED, attempt: run.attempt }, run.at);
+                runs.splice(runs.indexOf(run), 1);
+                // only while no later run by itself has been tried on this incident
+                if (run.triedAt !== null && tried.get(id) === run.triedAt) tried.delete(id);
+            }
+            if (!runs.length || !open.has(id)) unsettled.delete(id);
+        }
+    }
+
     // After every check: the fixes an admin made automatic in the settings. The policies' own start counts too, so the
     // two never start the kiosk within gapMs of each other.
     async function sweep() {
+        if (unsettled.size) await settle();
         const conf = settings() || {};
         if (conf.offerFixes === false || automation() === 'off' || !allowAuto()) return 0;
         const nowMs = now().getTime();
@@ -292,6 +334,11 @@ function fixStatus({ running = false, lastFix = null, lastDone = null, lastVerif
     if (ms(lastFix) < sinceMs) lastFix = null;
     if (ms(lastDone) < sinceMs) lastDone = null;
     if (ms(lastVerified) < sinceMs) lastVerified = null;
+    // a run that was called off before anything started is no run: without a newer one the fix is on offer
+    if (lastDone && lastDone.detail && lastDone.detail.notStarted === true) {
+        if (lastFix && lastFix.detail && lastFix.detail.attempt === lastDone.detail.attempt) lastFix = null;
+        lastDone = null;
+    }
     const check = () => fixCheck(lastDone, lastVerified, verifying);
     const fixDetail = (lastFix && lastFix.detail) || {};
     const who = { by: fixDetail.by || null, automatic: !!fixDetail.automatic };
@@ -342,5 +389,5 @@ function describeFix(incident, settings, fixer) {
     };
 }
 
-module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, MAX_AUTO_TRIES, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, fixCheck, describeFix, triesOf, fixLimits, fixProcedure, NO_ANSWER_MS };
+module.exports = { FIXES, MODE_LABELS, DELAY_MS, RETRY_MS, MAX_AUTO_TRIES, TEST_PREFIX, isTest, fixFor, modeOf, automationSetting, delayMinutes, modeLabel, autoDue, createFixer, fixStatus, fixCheck, describeFix, triesOf, fixLimits, fixProcedure, NO_ANSWER_MS, NOT_STARTED, calledOff };
 // <Jun Kai end>
