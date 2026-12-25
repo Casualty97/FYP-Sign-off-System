@@ -352,13 +352,10 @@ function Move-AppData([string]$FromApp, [string]$ToApp, [string]$Root) {
         if (-not (Test-Path -LiteralPath $src)) { continue }
         if (Test-Path -LiteralPath $dst) {
             if ($rel -eq $ModelCache -or $rel -eq $settings -or (Test-EmptyFolder $src)) { continue }
-            if (Test-EmptyFolder $dst) { [void](Remove-Tree $dst) }
-            else {
-                if (-not $aside) { $aside = Get-StampedFolder $Root 'set-aside' }
-                if (-not $fromCounts) { Merge-Folder $src $dst (Join-Path $aside $rel); continue }
-                Merge-Folder $dst $src (Join-Path $aside $rel)
-                if (-not (Remove-Tree $dst)) { throw "$dst could not be deleted" }
-            }
+            if (-not $aside) { $aside = Get-StampedFolder $Root 'set-aside' }
+            if (-not $fromCounts) { Merge-Folder $src $dst (Join-Path $aside $rel); continue }
+            Merge-Folder $dst $src (Join-Path $aside $rel)
+            if (-not (Remove-Tree $dst)) { throw "$dst could not be deleted" }
         }
         Move-PathItem $src $dst
     }
