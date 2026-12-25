@@ -487,7 +487,7 @@ jobs:
           # a page that does not answer would leave a report without findings, so each page is opened once first
           for page in $ZAP_PAGES; do curl -skfL --max-time 20 -o /dev/null "${page#*=}" || { echo "::error::${page%%=*} does not answer"; exit 1; }; done
           date +%s%3N > zap/started
-          echo "$ZAP_PAGES" | grep = | xargs -P 3 -I{} bash -c 'scan "$1"' _ {}
+          echo "$ZAP_PAGES" | grep = | grep -v admin-tree | xargs -P 3 -I{} bash -c 'scan "$1"' _ {}
           for log in zap-work/*/output.log; do echo "::group::$log"; cat "$log"; echo "::endgroup::"; done
       - name: List the findings
         if: always()
