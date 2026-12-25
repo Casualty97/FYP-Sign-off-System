@@ -312,7 +312,7 @@ try {
         $told = @(Get-MissingSignOffs $root)
         $copy = @(Get-ChildItem -Path "$root\data\backups\*\before-put-back.sql" | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ''
         $here = @(Get-People (Read-Db) | Where-Object { $_ -like '*:InCheck' }).Count
-        $fine = $end -eq $case.Ends -and (Get-Build) -eq $case.Build -and -not (Get-UnfinishedUpdate $root) -and -not (Test-AppClosed "$root\app") -and (-not $case.Says -or (Test-Has $case.Says))
+        $fine = $end -eq $case.Ends -and (Get-Build) -eq $case.Build -and [int](Get-InstallInfo $root).build -eq $case.Build -and -not (Get-UnfinishedUpdate $root) -and -not (Test-AppClosed "$root\app") -and (-not $case.Says -or (Test-Has $case.Says))
         if ($case.Missing) { $fine = $fine -and $here -eq 0 -and $told.Count -eq 1 -and $copy.Contains('InCheck') -and @(Get-OldBackups "$root\data\backups" '').Count -eq 0 } else { $fine = $fine -and $here -eq 1 -and $told.Count -eq 0 }
         Test-That "a sign off after the backup, $($case.Name): $(if ($case.Missing) { 'told on every run, and kept in a file' } else { 'it is in the database' })" ($fine -and (Get-StartFault (Start-AtSignIn)) -eq '') "$end, build $(Get-Build), $(Read-Db), asked $asked time(s), $($told -join ' ')"
     }
@@ -481,6 +481,9 @@ try {
     $info = Get-InstallInfo $root; $info.mysqlPort = 1; Save-InstallInfo $root $info
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Start-KioskDatabase.ps1" | Out-Null
     Test-That 'start-kiosk.cmd reaches the stop sign when the program files of MySQL are missing' ($LASTEXITCODE -eq 0 -and (Start-AtSignIn) -eq 'blocked') "exit $LASTEXITCODE"
+    [IO.File]::WriteAllText((Get-UnfinishedFile $root), '{"to":8,"database":true}')
+    $told = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Export-KioskData.ps1" -InstallDir $root -NonInteractive) -join ' '
+    Test-That '   and a database that can be half changed is not exported' ($LASTEXITCODE -eq 3 -and $told -like '*Nothing was exported*') "exit $LASTEXITCODE"
 
     New-Root; [IO.File]::WriteAllText("$root\mysql\my.ini", "[mysqld]`r`nport=3308`r`n")
     [void](Invoke-Repair)
