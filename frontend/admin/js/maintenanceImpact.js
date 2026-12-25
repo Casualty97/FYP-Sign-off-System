@@ -7,6 +7,7 @@
 const maintenanceImpact = (() => {
     const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
     const HOUR_MS = 60 * 60 * 1000;
+    const LOOK = ' To check one, search the visitor\'s name on the Feedback page.';
     const QUIET = 'A quiet time and a broken kiosk both save nothing, so this does not show how many visitors were turned away.';
 
     // ctx.short(seconds) gives "6 min"; ctx.clock(ms) gives "2:05 pm"
@@ -52,18 +53,21 @@ const maintenanceImpact = (() => {
                 : 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.';
         } else if (r.visitors !== 'ok' || !r.during) out.lead = 'The sign off records of this time could not be read.';
         else {
-            const d = r.during;
-            if (!d.received) {
+            // n: sign offs that the server knows of and could not record. They count as sent, and nobody knows their end
+            const d = r.during, n = r.notRecorded || 0, all = d.received + n;
+            if (!all) {
                 out.lead = 'No visitor sign off was recorded ' + span + '.';
                 if (r.open) out.soft.push('A sign off that is still being saved is only recorded once it ends.');
                 out.soft.push(QUIET);
             } else {
                 // a sign off that nobody could check is not counted as lost
-                if (d.unknown && !d.saved && !r.journeysCut) out.lead = (d.received === 1 ? 'The one sign off' : 'None of the ' + d.received + ' sign offs') + ' sent ' + span + (d.received === 1 ? ' is not known to be saved.' : ' is known to be saved.');
-                else out.lead = (r.journeysCut || d.unknown ? 'At least ' : '') + d.saved + ' of ' + plural(d.received, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
+                if ((d.unknown || n) && !d.saved && !r.journeysCut) out.lead = (all === 1 ? 'The one sign off' : 'None of the ' + all + ' sign offs') + ' sent ' + span + (all === 1 ? ' is not known to be saved.' : ' is known to be saved.');
+                else out.lead = (r.journeysCut || d.unknown || n ? 'At least ' : '') + d.saved + ' of ' + plural(all, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
+                if (n) out.lines.push(plural(n, 'sign off') + ' could not be recorded, so it is not known whether ' + (n === 1 ? 'it was' : 'they were') + ' saved.' + (d.unknown ? '' : LOOK));
+                if (r.databaseDown) out.lines.push('The database was down in this time, so there may have been more sign offs than these.');
                 if (d.late) out.lines.push(plural(d.late, 'sign off') + (d.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
                 if (d.answeredError) out.lines.push((d.answeredError === d.saved ? (d.saved === 1 ? 'It' : 'All the saved ones') : d.answeredError + ' of the saved ones') + ' got an error as the answer after the save, so no thank you email was sent, and the visitor may think it was not saved or may have sent it again.');
-                if (d.unknown) out.lines.push('For ' + plural(d.unknown, 'sign off') + ' it is not known whether ' + (d.unknown === 1 ? 'it was' : 'they were') + ' saved: the connection to the database broke during the save, or the end of the save was not recorded. To check one, search the visitor\'s name on the Feedback page.');
+                if (d.unknown) out.lines.push('For ' + plural(d.unknown, 'sign off') + ' it is not known whether ' + (d.unknown === 1 ? 'it was' : 'they were') + ' saved: the connection to the database broke during the save, or the end of the save was not recorded.' + LOOK);
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
                 if (d.emailsSent || d.emailsFailed || d.emailsUnknown) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + (d.emailsUnknown ? ', ' + d.emailsUnknown + ' with no result recorded' : '') + '.');

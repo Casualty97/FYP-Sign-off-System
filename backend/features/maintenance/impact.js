@@ -70,7 +70,8 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
 // where episodes.latestStart puts it, the same way the fault email and the playback find it.
 
 // The submissions received in the stretch: how many were saved (late: of those, how many ended over a minute after the
-// visitor's screen left; answeredError: of those, how many got an error as the answer), stopped by the daily limit,
+// visitor's screen left; answeredError: of those, how many got an error as the answer and nothing after it: a second try
+// that found the first one saved sends its email, feedback/openSignOffs.js), stopped by the daily limit,
 // failed (nothing was saved), unknown (nobody saw how the save ended), and what happened to their thank you emails
 // (emailsUnknown: saved, and nothing says that no email was due or how it ended. After an error answer none is sent)
 function countJourneys(rows) {
@@ -82,10 +83,10 @@ function countJourneys(rows) {
         else if (failedRow(r)) out.failed += 1;
         else out.unknown += 1;
         if (r.outcome === 'saved_late') out.late += 1;
-        if (savedRow(r) && r.outcome === 'error') out.answeredError += 1;
+        if (savedRow(r) && r.outcome === 'error' && !r.email_state) out.answeredError += 1;
         if (r.email_state === 'sent') out.emailsSent += 1;
         else if (r.email_state === 'failed') out.emailsFailed += 1;
-        else if (savedRow(r) && r.email_state !== 'none' && r.outcome !== 'error') out.emailsUnknown += 1;
+        else if (savedRow(r) && r.email_state !== 'none' && (r.outcome !== 'error' || r.email_state)) out.emailsUnknown += 1;
         if (savedRow(r)) {
             // the slowest is "at least" only when a row with a step missing is still slower than every complete one
             const total = totalOf(r);
@@ -157,8 +158,9 @@ function visitorsState(journeys, recordedFrom, from, now) {
     return 'ok';
 }
 
-// A sign off row is written to the database, so while the database is down none can be written and a failed write is
-// dropped (traceStore.js): no rows then means "not recorded", not "nobody came". The outage shows as a database
+// A sign off row is written to the database, so while the database is down none can be written. The server keeps the rows
+// in memory and writes them later (traceStore.js), but a server that was stopped meanwhile lost them: no rows then means
+// "not recorded", not "nobody came", and with rows there may have been more. The outage shows as a database
 // incident (written already resolved once the database answers again, aiops/incidents.js) or as database rounds that
 // were down. Its times: [from, to] in ms.
 const isDatabaseOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'database';
@@ -209,17 +211,17 @@ const savedAfter = (walk, end) => {
 // often a snapshot is taken (the health round). endKnown: false for a database outage whose end nobody saw (closingOf in
 // aiops/fixRuns.js): its closing time is its last failed check, so a sign off or a check after it only shows that the
 // database answered by then.
-function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true, snapEveryMs = SNAP_EVERY_MS, endKnown = true } = {}) {
+// missing(from, to): how many sign offs of a stretch this server knows of that are not in the table (traceStore.js unrecorded).
+function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true, snapEveryMs = SNAP_EVERY_MS, endKnown = true, missing = () => 0 } = {}) {
     const inWindow = (t) => t >= win.from && t <= win.to;
     const journeys = data && Array.isArray(data.journeys) ? data.journeys : null;
     const walks = data && Array.isArray(data.walks) ? data.walks : [];
     const readable = visitorsState(journeys, recordedFrom, win.from, now);
     const noRows = (test) => !journeys.some((r) => test(r.t));
+    const notRecorded = missing(win.from, win.to);
+    const databaseDown = readable === 'ok' && databaseDownIn(incident, data, win.from, win.to, true);
     let unrecordedWhy = null;
-    if (readable === 'ok') {
-        if (databaseDownIn(incident, data, win.from, win.to, true)) unrecordedWhy = 'database';
-        else if (!tracing && noRows(inWindow)) unrecordedWhy = 'off';
-    }
+    if (readable === 'ok' && noRows(inWindow) && !notRecorded) unrecordedWhy = databaseDown ? 'database' : tracing ? null : 'off';
     const visitors = unrecordedWhy ? 'unrecorded' : readable;
     const known = visitors === 'ok';
     const kioskOnly = isKioskOutage(incident);
@@ -235,6 +237,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         unrecordedWhy,
         // null unless the visitors state is 'ok'
         during: known ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
+        // sign offs on top of these that could not be recorded, and whether there may be more of them
+        notRecorded: known ? notRecorded : 0,
+        databaseDown: known && databaseDown,
         // the read keeps 2000 submissions: a busier stretch is counted up to then, so the page says "at least"
         journeysCut: Boolean(known && data.journeysCut && data.journeysCut <= win.to),
         // null when the snapshots are not kept any more or there are none (before migration 018)
@@ -249,7 +254,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const end = win.realTo;
         const later = (t) => t > end && t <= win.afterTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
-        const signOffsKnown = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
+        const signOffsKnown = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later)) && !missing(end + 1, win.afterTo);
         const proofs = signOffsKnown ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
@@ -299,6 +304,7 @@ const oldestRow = () => new Promise((resolve, reject) => {
 // the incident's events, oldest first (the same store the incident file route reads the incident from)
 const eventsOf = (id) => require('../aiops/engine').store.events(id);
 const tracingOn = () => require('../trace/traceStore').tracingOn();
+const unrecorded = (from, to) => require('../trace/traceStore').unrecorded(from, to);
 // the snapshot period from the health round setting. Never below the default: a round made shorter since then would
 // otherwise turn snapshots of that time into "not recorded"
 const snapEveryOf = () => {
@@ -308,7 +314,7 @@ const snapEveryOf = () => {
 
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, snapEvery = snapEveryOf, now = Date.now(), timing } = {}) {
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, missing = unrecorded, snapEvery = snapEveryOf, now = Date.now(), timing } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
         const told = incident.id ? await events(incident.id) : [], win = windowOf(incident, now, latestStart(told));
@@ -326,7 +332,7 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         }
         let snapEveryMs = SNAP_EVERY_MS;
         try { snapEveryMs = snapEvery(); } catch { /* the default period */ }
-        const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), snapEveryMs, endKnown: !closing || closing.endKnown !== false });
+        const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), missing, snapEveryMs, endKnown: !closing || closing.endKnown !== false });
         // where the sign offs spent their time (signOffTimes.js). It reads the usual times, so it runs only with the
         // real reader or when a test passes its own; a part that fails leaves timing null and the receipt as it is.
         const timer = timing !== undefined ? timing : load === playback.load ? require('./signOffTimes').forStretch : null;

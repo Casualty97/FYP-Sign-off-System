@@ -187,6 +187,31 @@ test('a database outage is "not recorded", never "nobody signed off", and the fi
     assert.equal(impact.receipt(inc, { ...data, incidents: [] }, impact.windowOf(inc, now), now, T0 - DAY).visitors, 'unrecorded');
 });
 
+test('rows that were written after a database outage are counted, and there may have been more', () => {
+    const inc = { detector: 'services', kind: 'down', subject: 'database', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 20 * MIN).toISOString() };
+    const now = T0 + 3 * HOUR, win = impact.windowOf(inc, now);
+    const data = { journeys: [row(T0 + 2 * MIN, 'error'), row(T0 + 3 * MIN, 'error', { feedback_id: 9 })], walks: [], snaps: [], health: [], incidents: [] };
+    const r = impact.receipt(inc, data, win, now, T0 - DAY);
+    assert.deepEqual([r.visitors, r.unrecordedWhy, r.databaseDown, r.notRecorded], ['ok', null, true, 0]);
+    assert.deepEqual([r.during.received, r.during.saved, r.during.failed], [2, 1, 1]);
+    const quiet = impact.receipt({ ...inc, subject: 'kiosk' }, data, win, now, T0 - DAY);
+    assert.deepEqual([quiet.visitors, quiet.databaseDown], ['ok', false]);
+});
+
+test('sign offs that this server could not record are counted, in the stretch they came in', () => {
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    const now = T0 + 3 * HOUR, win = impact.windowOf(inc, now);
+    const read = (times, more = {}, journeys = []) => impact.receipt({ ...inc, ...more }, { journeys, walks: [], snaps: [], health: [], incidents: [] }, win, now, T0 - DAY,
+        { missing: (from, to) => times.filter((t) => t >= from && t <= to).length });
+    const during = read([T0 + MIN, T0 + 2 * MIN, T0 - MIN]);
+    assert.deepEqual([during.visitors, during.notRecorded, during.after.signOffsKnown], ['ok', 2, true]);
+    const outage = read([T0 + MIN], { detector: 'services', kind: 'down', subject: 'database' });
+    assert.deepEqual([outage.visitors, outage.notRecorded, outage.databaseDown], ['ok', 1, true]);
+    const after = read([win.to + MIN]);
+    assert.deepEqual([after.notRecorded, after.after.signOffsKnown, after.after.failedBefore], [0, false, null], 'none is said to be saved after the end');
+    assert.equal(read([win.to]).after.signOffsKnown, true);
+});
+
 test('another incident that overlaps a database outage, or database down rounds inside it, is not counted either', () => {
     const inc = { detector: 'services', kind: 'down', subject: 'kiosk', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
     const now = T0 + 3 * HOUR;
