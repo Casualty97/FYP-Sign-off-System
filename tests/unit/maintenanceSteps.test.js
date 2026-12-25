@@ -8,6 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { incidentPage } = require('./helpers/incidentPage');
 
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
+
 const NOW = Date.parse('2026-12-22T02:00:00Z'), MIN = 60000, DAY = 24 * 60 * MIN;
 const iso = (ms) => new Date(ms).toISOString();
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').replace(/ ([.,])/g, '$1').trim();
