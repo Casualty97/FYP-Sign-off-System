@@ -49,7 +49,7 @@ function Invoke-Native($Exe, $Arguments, [switch]$Quiet) {
     Copy-Item -LiteralPath $Arguments[0] -Destination $Arguments[1] -Recurse; return 1
 }
 function Invoke-Setup($App, $SetupArgs, $StdIn) {
-    if ($SetupArgs[0] -ne 'install') { return 0 }
+    if ($SetupArgs[0] -ne 'install') { Step-Done 'data moved'; return 0 }
     if ($migration -eq 'none') { return 0 }
     Write-Db '001|Ann changed, column added' # the first half of the change: MySQL keeps it, and the list does not have it yet
     Step-Done 'half a change'
@@ -59,6 +59,8 @@ function Invoke-Setup($App, $SetupArgs, $StdIn) {
     return 0
 }
 $moveFolder = ${function:Move-Folder}
+$saveState = ${function:Save-UpdateState}
+function Save-UpdateState($Root, $Set) { & $saveState $Root $Set; Step-Done "note $($Set.database)" }
 function Move-Folder($From, $To) { & $moveFolder $From $To; Step-Done "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 
 $old1 = '001|Ann, Ben'
@@ -112,10 +114,13 @@ try {
     # ---- the PC goes off. Before: the database that has to be there after the next start of the installer
     $cuts = @(
         @{ At = 'dump'; Db = $old1; Version = 'old'; Loads = 0; Starts = $true },
+        @{ At = 'data moved'; Db = $old1; Version = 'old'; Loads = 0; Starts = $false },
+        @{ At = 'note changing'; Db = $old1; Version = 'old'; Loads = 1; Starts = $false },
         @{ At = 'half a change'; Db = $old1; Version = 'old'; Loads = 1; Starts = $false },
         @{ At = 'changes'; Db = $old1; Version = 'old'; Loads = 1; Starts = $false },
         @{ At = 'app to app.old'; Db = $old1; Version = 'old'; Loads = 1; Starts = $false },
         @{ At = 'app.new to app'; Db = '001,002|Ann changed, column added, Ben changed'; Version = 'new'; Loads = 0; Starts = $false },
+        @{ At = 'note changed'; Db = '001,002|Ann changed, column added, Ben changed'; Version = 'new'; Loads = 0; Starts = $true },
         @{ At = 'start'; Db = '001,002|Ann changed, column added, Ben changed'; Version = 'new'; Loads = 0; Starts = $true }
     )
     foreach ($c in $cuts) {
@@ -134,7 +139,7 @@ try {
     }
 
     # ---- off again during the way back
-    foreach ($at in @('app to app.new', 'app.old to app', 'load')) {
+    foreach ($at in @('note restore', 'app to app.new', 'app.old to app', 'load')) {
         New-Root; $migration = 'works'; $TestFail = 'after-start'; $cutAt = $at
         [void](Invoke-Update); $TestFail = ''
         Use-Frozen

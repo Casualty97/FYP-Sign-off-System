@@ -164,9 +164,26 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
    keeps the new version with a note, because the update did not break it.
 9. Delete `app.old`.
 
-If a step fails, the previous build comes back: the swap is undone, the data is moved back, and if the database
-changed, the backup is loaded back. A run that stopped half way (power cut) is finished first by the next
-`install.cmd`.
+If a step fails, the previous build comes back: the swap is undone, the data is moved back, and the backup is loaded
+back when the package brought any database change that was not there yet. A change that stopped half way is not in the
+list of applied changes, so the list alone does not decide this.
+
+A run that stopped half way (power cut) is finished first by the next `install.cmd` or `update.cmd`, the nightly
+update included. `data\install-state.json` says where the update was: which backup it made, the SHA-256 of
+`database.sql` in it, whether the database changes had begun, and whether the new version was already in place. What
+the next run does:
+
+- The changes had begun and the new version was not in place: the folders go back and that backup is loaded back. The
+  note is only deleted after that worked, so a second power cut is no problem, and no later backup is made from the
+  half changed database.
+- That backup is missing or is not the same file any more: the run stops with exit code 3 and leaves the database as
+  it is. The message names the file, and how to go on without it.
+- The cut came during the backup: the unfinished backup folder is deleted, because nothing had changed yet.
+- The new version was already in place: it stays, with its database.
+
+Until that run, `start-kiosk.cmd` does not start the kiosk and says why (the settings are in `app.new`, or a sign off
+saved now would be lost when the backup is loaded). `uninstall.cmd` refuses to run without `-RemoveData`, because the
+photos and keys can still be in `app.new`. `kiosk-status.cmd` shows the same sentence.
 
 Every update is written to `backend\data\update-checks.json` (the last 20, kept or put back, with the result of the
 check). A put back also leaves a record in `backend\data\update-putbacks.json`. The next check of the anomaly
@@ -243,20 +260,24 @@ build may be needed again.
 CI job `package` (Windows runner): builds the package, runs `tests/install/kiosk-data.test.ps1` (the passphrase
 lock) and `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a
 put back build, which old backups an update deletes, and that every command the scripts call exists), then
+`tests/install/power-cut.test.ps1` (an update that fails or is cut off at each step, on made up folders with stand ins
+for MySQL and the servers), `tests/install/put-back.ps1` (the real package with a real database change: one that fails
+half way, one that works in a version that then fails, and an update killed in the middle of the change; after each
+one every compared table, the structure and the photos must have the same hashes as before) and
 `tests/install/package-flow.ps1`: the one
 command install from a download, the MySQL service stopped and started again, a repair through the package's
 `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
 a refused older package, the installed `update.cmd` with another source, an export, an uninstall that keeps the
 data, a reinstall cut off half way and then finished, a full uninstall, a laptop install that loads the exported
-data, and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
+data (the same hashes as before the export), and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
 that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`, and `tests/unit/updateCheck.test.js`
 for the update check (the steps, the decision and the files it keeps).
 
 Not covered by CI (the runner is already an administrator and has the Visual C++ runtime): the real Windows prompt,
 answered by a different administrator account while a standard user installs, the questions when `install.cmd` is
 double clicked, a PC that never had Visual Studio or the Visual C++ runtime, a network that Windows calls Public,
-and a real restart of the Wall PC. These are for the test on the school VM.
+a real restart of the Wall PC, and a real power cut (whether the last writes had reached the disk). These are for the test on the school VM.
 
 ## Not here on purpose
 

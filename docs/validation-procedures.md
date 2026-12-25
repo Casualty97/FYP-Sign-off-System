@@ -1097,6 +1097,9 @@ case. In this case `app` is already the newer build and the database changes wer
    Get-ChildItem C:\RPXperienceKiosk\data\backups -Name
    ```
 
+   On a Wall PC, also write down what the kiosk's own window says after the sign in. After a cut in either of the two
+   chosen steps the kiosk must not start: "The kiosk was not started: the update to build Y stopped half way".
+
 5. Run `.\install.cmd` in the folder of the newer package again. Write down the first lines it prints and its exit
    code.
 6. Run `kiosk-status.cmd`, sign in on the admin page, and count the tables with part A of check 2.
@@ -1120,16 +1123,20 @@ update goes on:
   keeping all data", and the whole update runs again, with its check of the new version (start screen, database,
   feedback questions).
 
-To confirm on the VM, and the main reason for this part: the code that clears up after a stopped run moves folders
-and data back, but no line in it loads the database backup. A normal failed update does load it back
-(`Restore-KioskDatabase`). So after a cut during "Database changes of the new version", the database may hold some
-of the new changes while the older build is put back. Write down the `schema_migrations` count of step 6 and whether
-the run of step 5 finished the update by itself.
+The main reason for this part: after a cut during "Database changes of the new version" the database can hold some of
+the new changes while the older build is put back. The installer notes in `data\install-state.json` that the changes
+have begun and which backup belongs to them, and the run of step 5 loads that backup back before it does anything
+else. It must print "The database was being changed when that update stopped: putting it back" and then "the database
+is back as it was before the unfinished update". Only then it starts the update again and makes a new backup.
+`tests/install/put-back.ps1` does this in CI by ending the installer, its programs and MySQL. A real power cut is
+still needed here, because only that shows whether the note and the backup had really reached the disk.
 
-Keep the name of the backup folder that the first run made (the newest name in `data\backups` in step 4). The run of
-step 5 makes a new backup folder before it changes anything, and after a cut during the database changes that new
-backup is a copy of a database that may already hold some of the new changes. Only the folder from the first run
-is the copy from before the update.
+When that backup is missing or was changed, the run of step 5 stops with exit code 3 and changes nothing. Write down
+the sentence and keep the whole `data` folder. Also write down the `schema_migrations` count of step 6 and whether the
+run of step 5 finished the update by itself.
+
+Keep the name of the backup folder that the first run made (the newest name in `data\backups` in step 4). It must
+still be there after step 5, next to the new one.
 
 If nobody can power the VM off from outside, the closest thing by hand is to end the installer's own PowerShell
 process in Task Manager at the same moment. That shows what a stopped run leaves, but MySQL and Windows keep
