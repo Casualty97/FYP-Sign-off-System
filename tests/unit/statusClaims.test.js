@@ -196,7 +196,9 @@ test('the Dashboard widgets say what was checked, not that all is well', async (
     const checks = (blocks) => draw('health', (url) => (url.includes('layout') ? { options: [], hidden: [] } : { history: { from: 0, slotMs: 1800000, slots: 48, checks: blocks } }));
     const day = (end) => 'o'.repeat(48 - end.length) + end;
     assert.match(await checks({ disk: day('o'), server: day('o-') }), /2 of 2 checks passing(?!,)/);
-    assert.match(await checks({ disk: day('o'), tablets: day('u'), email: day('----') }), /1 of 1 checks passing, 2 gave no result/);
+    assert.match(await checks({ disk: day('o'), tablets: day('u'), email: day('----') }), /1 of 1 checks passing, 2 more gave no result/);
+    assert.match(await checks({ disk: day('o'), tablets: day('w'), kiosk: day('d'), email: day('----') }), /1 of 3 checks passing, 2 need a look, 1 more gave no result/);
+    assert.match(await checks({ disk: day('o'), tablets: day('w') }), /1 of 2 checks passing, 1 needs a look(?!,)/);
     assert.match(await checks({ disk: day('----') }), /No check gave a result lately\./);
     assert.match(await draw('incidents', () => ({ incidents: [] })), /0 open incidents/);
     assert.match(await draw('status', () => ({ kiosk_running: true, message: 'Database is working' })), /Both are working/);

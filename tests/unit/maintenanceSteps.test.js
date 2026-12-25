@@ -123,7 +123,7 @@ test('the panel of a step says what it checks, what the check saw and the last f
     const say = (page, key) => { page.run(`mi.step = '${key}'; miStepView(document.getElementById('mt-fault'))`); return { tag: words(page.parts['mt-f-tag'].innerHTML), title: page.parts['mt-f-title'].textContent, sub: page.parts['mt-f-sub'].textContent, body: words(page.parts['mt-f-body'].innerHTML), foot: words(page.parts['mt-f-foot'].innerHTML), tone: page.parts['mt-fault'].dataset.tone }; };
     const fine = say(pageOf({ incidents: [closed(DAY), closed(DAY / 2, { subject: 'save', title: 'Feedback cannot be saved' })] }), 'questions');
     assert.deepEqual([fine.tone, fine.tag, fine.title, fine.sub, fine.foot], ['green', 'Check passed', 'Questions', 'Last checked at 9:58 am.', '']);
-    assert.match(fine.body, /^What this step checks The kiosk loads the questions of the feedback form, .* They come from the database\. 3 questions load, 12 ms\. Check again Last fault: Feedback questions not loading \(2 checks in a row\), Mon 10:00 am, the incident closed\.$/);
+    assert.match(fine.body, /^What this step checks The kiosk loads the questions of the feedback form, .* They come from the database\. 3 questions load, 12 ms\. Check again Last fault: Feedback questions not loading \(2 checks in a row\), ended Mon 10:00 am, the incident closed\.$/);
     assert.doesNotMatch(fine.body, /cannot be saved/);
     // a failed check, a step that was not tried, and an answer that did not come
     const failed = pageOf({ o: overview({ state: 'down' }, { questions: { state: 'down', ms: null, summary: 'No answer in 5 s' }, save: { state: 'skipped', ms: null, summary: 'Not checked: needs questions' } }) });
@@ -266,13 +266,26 @@ test('a row of Recent activity says when and how it ended, or since when it is o
     page.run('mtPaintFeed()');
     const [open, itself, person] = list.innerHTML.split('<button').slice(1);
     assert.equal(words('<button' + open), 'Database slow: 1,240 ms, usually 12 ms Open since 9:50 am');
-    assert.match(words('<button' + itself), /2 checks in a row\) 9:40 am, closed by itself after 13 min$/);
-    assert.match(words('<button' + person), / Sat 10:00 am, closed by jane after 13 min$/);
+    assert.match(words('<button' + itself), /2 checks in a row\) Ended 9:40 am, closed by itself after 13 min$/);
+    assert.match(words('<button' + person), / Ended Sat 10:00 am, closed by jane after 13 min$/);
+    // a restart is one moment, and nobody saw the end of an outage that was only noticed later
+    const word = (more) => pageOf({ incidents: [closed(5 * MIN, more)] }).run('miEndedAt(incidentsList[0])');
+    assert.deepEqual([word({ kind: 'restarted', subject: 'server', detector: 'services' }), word({ closing: { reason: 'database-back', endKnown: false } }), word({ verdict: 'false-alarm' })], ['', 'Last failed check ', 'Ended ']);
     for (const row of [open, itself, person]) assert.match(row, /data-act="file" data-inc="\d+" title="Open the incident file"/);
     const check = pageOf();
     check.run('mtPaintFeed()');
     assert.equal(words(check.parts['mt-feed-list'].innerHTML), 'All 5 checks passed 9:58 am');
     assert.ok(!check.parts['mt-feed-list'].innerHTML.includes('<button'), 'a check has no file to open');
+});
+
+test('False alarm asks first, because it closes the incident', async () => {
+    const page = pageOf({ incidents: [incident({ id: 7 })] });
+    page.run('did = []; asked = []; answer = false; incidentAction = (id, what, el, body) => did.push([id, what, body.verdict]); uiConfirm = async (options) => { asked.push(options.message); return answer; };');
+    await page.run('miAskFalse(7, null)');
+    assert.match(page.run('asked[0]'), /^Marks this as a false alarm and closes it[.]/);
+    assert.equal(page.run('did.length'), 0);
+    await page.run('answer = true; miAskFalse(7, null)');
+    assert.equal(page.run('JSON.stringify(did)'), '[[7,"verdict","false-alarm"]]');
 });
 
 test('Recent feedback shows the three newest, See all the rest, and an empty week is one line', () => {

@@ -101,7 +101,7 @@ const dashboardBoard = (function () {
     // quiet: numbers from the refresh every 30 seconds
     W.onChange((name, quiet) => {
         live.forEach((st) => { if (W.needsOf(st.it).includes(name)) redraw(st, quiet); });
-        if (name === 'alerts' || name === 'incidents') header();
+        if (name === 'alerts' || name === 'incidents' || name === 'signOff') header();
         if (galleryOpen) fillSoon();
     });
 
@@ -582,6 +582,7 @@ const dashboardBoard = (function () {
         const go = box.querySelector('button');
         go.hidden = a.id === undefined;
         go.dataset.incident = a.id === undefined ? '' : a.id;
+        go.textContent = a.id === '' ? 'Open Maintenance' : 'Show the next step';
     }
     document.querySelector('#wg-answer button').addEventListener('click', (e) => openIncidentsPage(e.currentTarget.dataset.incident));
     function header() {

@@ -417,6 +417,11 @@ function miClosed(inc) {
 }
 
 // the short version for one line: "a fix ran and its checks passed", "a false alarm"
+// what the time of a closed incident is: without the word it reads as the time when the fault began
+function miEndedAt(inc) {
+    if (inc.verdict !== 'false-alarm' && (miIsRestart(inc) || miIsPutBack(inc))) return '';
+    return miEndUnknown(inc) ? 'Last failed check ' : 'Ended ';
+}
 function miEndedHow(inc) {
     if (inc.verdict === 'false-alarm') return 'a false alarm';
     // the title of a restart already says what happened
@@ -703,6 +708,13 @@ function miFalseHint(inc) {
     return base + ' A few false alarms in a row make "' + label + '" less sensitive.';
 }
 
+// it closes the incident and cannot be taken back on the page, so one slip of the finger is not enough
+async function miAskFalse(id, el) {
+    const inc = incidentFind(id);
+    if (!inc || !(await uiConfirm({ title: 'Mark this as a false alarm?', message: miFalseHint(inc) + ' Choose it only when nothing was wrong.', confirmText: 'False alarm' }))) return;
+    incidentAction(id, 'verdict', el, { verdict: 'false-alarm' });
+}
+
 // ---- the fault panel ----
 
 function miShell() {
@@ -781,7 +793,7 @@ function miCalmView(fault, w) {
     const last = incidentsList.filter((i) => miDone(i) && w.mine(i) && (miMs(i.resolved_at) || 0) >= since)
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0];
     const past = !incidentsLoadedAt ? '' : last
-        ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + (miEndUnknown(last) ? 'last failed check ' : '') + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
+        ? '<p class="mt-soft">Last fault: <button type="button" class="ui-link" data-act="open-inc" data-inc="' + miEsc(last.id) + '">' + miT(miNoStop(last.title)) + '</button>, ' + miEndedAt(last).toLowerCase() + miEsc(miClock(last.resolved_at)) + ', ' + miEsc(miEndedHow(last)) + '.</p>'
         : '<p class="mt-soft">' + miEsc(miNoPastFault()) + '</p>';
     miSet(P.body, '<div class="mt-todo"><h4>' + w.heading + '</h4><p>' + miEsc(w.about) + '</p></div><div class="mt-known"><div class="mt-flag"><span>' + w.flag + '</span>' + again + '</div>' + past + '</div>');
     miSet(P.foot, w.link ? '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="' + w.link[0] + '">' + w.link[1] + '</button></div>' : '');
@@ -1319,7 +1331,7 @@ const MI_FEED_ICON = { bad: 'alert', look: 'alert', ok: 'check', fix: 'refresh',
 // "Tue 6:32 am, closed by itself after 13 min", "Open since 9:55 am. Start the kiosk server waits for approval"
 function miFeedWhen(r) {
     const time = '<time>' + miEsc(miClock(r.at)) + '</time>', how = miNoStop(r.how);
-    if (r.done) return time + (how ? ', ' + miEsc(how.charAt(0).toLowerCase() + how.slice(1)) : '');
+    if (r.done) return r.ended + time + (how ? ', ' + miEsc(how.charAt(0).toLowerCase() + how.slice(1)) : '');
     return (r.done === false ? 'Open since ' : '') + time + (how ? '. ' + miEsc(how) : '');
 }
 
@@ -1339,7 +1351,7 @@ function miFeedRows() {
         const restart = miIsRestart(inc) && inc.verdict !== 'false-alarm', gap = restart ? miRestartGap(inc) : '';
         const after = restart ? (gap ? 'Gone for ' + gap + '.' : '') : tail;
         rows.push({
-            ms, at, done, id: inc.id, kind: !done ? (inc.test ? 'test' : look ? 'look' : 'bad') : end[0] !== 'itself' ? 'person' : miFixEnded(inc) ? 'fix' : 'ok',
+            ms, at, done, ended: done ? miEndedAt(inc) : '', id: inc.id, kind: !done ? (inc.test ? 'test' : look ? 'look' : 'bad') : end[0] !== 'itself' ? 'person' : miFixEnded(inc) ? 'fix' : 'ok',
             title: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))), how: after
         });
     }
@@ -2119,7 +2131,7 @@ function miAct(event) {
         case 'again': mtCheckNow().then(() => loadIncidents(true)); break;
         case 'ask': if (id) askIncidentAdvice(id, el); break;
         case 'approve': if (id) openIncidentApprove(id); break;
-        case 'false': if (id) incidentAction(id, 'verdict', el, { verdict: 'false-alarm' }); break;
+        case 'false': if (id) miAskFalse(id, el); break;
         case 'file': if (id) miOpenFile(id); break;
         case 'busiest': loadIncidentBusiest(el.dataset.kind); break;
         case 'hardware': showPage('hardware'); break;

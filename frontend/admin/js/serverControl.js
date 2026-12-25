@@ -1138,7 +1138,7 @@ async function restartServer() {
         return;
     }
 
-    if (!(await uiConfirm({ title: 'Restart the kiosk application now?', confirmText: 'Restart' }))) return; // <Jun Kai/> a kit window instead of the browser's box
+    if (!(await uiConfirm({ title: 'Restart the kiosk application now?', message: 'Both servers stop and start again. Until they answer again, visitors cannot sign off, the wall screen stops and this page does not load.', confirmText: 'Restart' }))) return; // <Jun Kai/> a kit window instead of the browser's box
 
     console.log('🔄 Restarting server manually...');
 
