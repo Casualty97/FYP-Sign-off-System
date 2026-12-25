@@ -120,9 +120,10 @@ test('requests that share a look all get its answer, and a look that fails gives
 
 test('a hang of two hours still holds one look and one database connection', { timeout: 20000 }, async (t) => {
     const f = routes(), pass = clock(t);
-    for (let minute = 0; minute < 120; minute++) {
+    // every answer of the status reads real files, so it asks each five minutes of the two hours and not each minute
+    for (let minute = 0; minute < 120; minute += 5) {
         const answer = f.ask('/status');
-        await pass(60000);
+        await pass(5 * 60000);
         assert.equal(await answer, null);
     }
     assert.deepEqual([f.asked, f.waiting.length], [1, 1]);
