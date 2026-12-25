@@ -496,7 +496,7 @@ function mtlHour(h) {
 const mtlOpenRows = new Set();
 
 // nothing while the outlook could not be read (null) or the server has none (undefined), so no made-up number shows.
-// One short row per forecast keeps the "What happened" list beside it in view; a click on a row shows its reasons.
+// One short row per forecast keeps the card small; a click on a row shows its reasons.
 function mtlOutlook(a) {
     const got = !!a && typeof a === 'object';
     const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);

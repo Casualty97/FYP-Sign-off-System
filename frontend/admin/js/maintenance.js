@@ -1,7 +1,7 @@
-// <Jun Kai start> The Maintenance & Diagnostics page (Role 3): the visitor path check drawn on a map of the kiosk's
-// parts, Check now, and the small status button in the admin header. The words and states come from
-// maintenanceVerdict.js; this file only draws them. The fault panel, the "What happened" list and the incident file
-// are in maintenanceIncidents.js, and the timeline and the disk prediction are in maintenanceTimeline.js. Every role can open the page and press Check now. Each source loads and fails
+// <Jun Kai start> The Maintenance & Diagnostics page (Role 3): the answer at the top, the five steps of a sign off, the
+// map of the kiosk's parts, Check now, and the small status button in the admin header. The words and states come from
+// maintenanceVerdict.js; this file only draws them. The panel under the steps, the "Recent activity" list and the incident
+// file are in maintenanceIncidents.js, and the timeline and the forecasts are in maintenanceTimeline.js. Every role can open the page and press Check now. Each source loads and fails
 // on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
     tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. A visitor starts here.' },

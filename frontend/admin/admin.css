@@ -10334,10 +10334,11 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 }
 /* <Jun Kai end> */
 
-/* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the verdict, the map of the visitor path and the status
-   button in the admin header. The fault panel, the "What happened" list and the incident file come from
-   maintenanceIncidents.js, and the timeline and the disk prediction from maintenanceTimeline.js. Colours follow the Dashboard board (--wg-*); a box is neutral until a check says otherwise,
-   and green only when it passed. */
+/* <Jun Kai start> Maintenance & Diagnostics (maintenance.js): the band, the five steps, the map of the kiosk's parts and the
+   status button in the admin header. The panel under the steps, the "Recent activity" list and the incident file come from
+   maintenanceIncidents.js, and the timeline and the forecasts from maintenanceTimeline.js. Colours follow the Dashboard
+   board (--wg-*); a box is neutral until a check says otherwise, and green only when it passed. Nothing on the page is
+   smaller than 12px. */
 :root {
     --mt-side-w: 356px;
     --mt-n-h: 58px; --mt-n-ic: 34px; --mt-n-svg: 18px; --mt-tile-h: 72px; --mt-n-f: 14px; --mt-n-lh: 19px; --mt-l-f: 13px; --mt-l-lh: 18px;

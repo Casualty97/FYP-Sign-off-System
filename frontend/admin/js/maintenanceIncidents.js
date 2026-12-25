@@ -1,6 +1,6 @@
 // <Jun Kai start>
-// Maintenance & Diagnostics: the fault panel over the right column, the "What happened" list, the week record in the
-// band and the incident file. The incidents come from incidents.js and the path checks from maintenance.js.
+// Maintenance & Diagnostics: the panel of a fault, a step or a box of the map, the "Recent activity" list, the line about
+// the past week on the Timeline card and the incident file. The incidents come from incidents.js and the path checks from maintenance.js.
 
 const mi = {
     faultId: null, part: null, step: null, policyOn: false, pop: false, auto: false,
