@@ -27,6 +27,8 @@ const stamp = (at) => new Date(at).toISOString().replace(/[:.]/g, '-');
 const CODE = '0123456789abcdef';
 const stored = (photo) => path.join(paths.UPLOADS, photo);
 const isThere = (photo) => fs.existsSync(stored(photo));
+const aside = (photo) => `${stored(photo)}.removing`; // its name while the records are asked for the last time
+const inFolders = () => ['photos', 'processed'].flatMap((name) => fs.readdirSync(stored(name)).map((file) => `${name}/${file}`)).sort();
 const NOTHING = { total: 0, deleted: 0, failed: 0, code: null, kept: 0, left: 0, stopped: null }; // what a delete answers
 
 let made = 0;
@@ -323,29 +325,94 @@ test('the delete takes the photos without a sign off and tells how many went', a
     assert.deepEqual(printed, ['Photos that belong to no sign off: 3 deleted, 0 not deleted']);
 });
 
-test('the database is asked about every single photo right before it goes', async (t) => {
+test('the database is asked about every single photo right before it goes, and once more when nobody can find the photo any more', async (t) => {
     usedPhotos(4);
     const unused = [photo(), photo(), photo()];
     const order = [];
-    db.before = (sql, params) => {
-        if (/ LIKE /.test(sql)) order.push(`${/FROM (\w+)/.exec(sql)[1]} ${unused.findIndex((name) => params.every((value) => name.endsWith(value.slice(1, -1))))}`);
+    const asks = (who) => async (sql, params) => {
+        if (/ LIKE /.test(sql)) order.push(`${who} ${/FROM (\w+)/.exec(sql)[1]} ${unused.findIndex((name) => params.every((value) => name.endsWith(value.slice(1, -1))))}`);
+        return query(sql, params);
+    };
+    const { unlink, rename } = fs.promises;
+    t.mock.method(fs.promises, 'rename', async (from, to) => { order.push(`aside ${unused.findIndex((name) => stored(name) === from && aside(name) === to)}`); return rename(from, to); });
+    t.mock.method(fs.promises, 'unlink', async (file) => { order.push(`delete ${unused.findIndex((name) => aside(name) === file)}`); return unlink(file); });
+    await unusedPhotos.remove(asks('first'), 3, () => {}, asks('last'));
+    assert.deepEqual(order, [0, 1, 2].flatMap((n) => [`first feedback ${n}`, `first lost_found_reports ${n}`, `aside ${n}`, `last feedback ${n}`, `last lost_found_reports ${n}`, `delete ${n}`]));
+});
+
+test('a photo that gets a sign off or a report between the two questions stays, under its own name', async () => {
+    for (const [table, row] of [
+        ['feedback', (name) => ({ photo_path: name, data_retention: 'longterm', created_at: new Date(NOW) })],
+        ['lost_found_reports', (name) => ({ feedback_progress: JSON.stringify({ photoId: name.split('/')[1] }) })] // a tablet that was off for days sends its report late
+    ]) {
+        db.clear();
+        const used = usedPhotos(4);
+        const [claimed, other] = [photo(), photo()];
+        let questions = 0;
+        let seen = null;
+        db.before = async (sql) => {
+            if (!/ LIKE /.test(sql) || ++questions !== 3) return null; // 1 and 2: nothing names it. 3: the first of the last questions
+            db.add(table, row(claimed));
+            seen = [isThere(claimed), fs.existsSync(aside(claimed))];
+            return null;
+        };
+        assert.deepEqual(await remove(2), { ...NOTHING, total: 2, deleted: 1, kept: 1 }, table);
+        assert.deepEqual(seen, [false, true], 'nobody finds it while the records are asked');
+        assert.deepEqual([isThere(claimed), isThere(other), fs.existsSync(aside(claimed))], [true, false, false], table);
+        assert.ok(used.every(isThere));
+        db.before = () => null;
+        assert.deepEqual(await count(), { state: 'none', count: 0 });
+        fs.rmSync(stored(claimed));
+        for (const name of used) fs.rmSync(stored(name));
+    }
+});
+
+test('a count in the middle of a delete leaves the photo that is going alone', async () => {
+    usedPhotos(4);
+    const unused = photo();
+    let questions = 0;
+    let during = null;
+    db.before = async (sql) => {
+        if (!/ LIKE /.test(sql) || ++questions !== 3) return null;
+        during = await unusedPhotos.count(async (...ask) => { const before = db.before; db.before = () => null; try { return await query(...ask); } finally { db.before = before; } });
+        during.there = fs.existsSync(aside(unused));
         return null;
     };
-    const unlink = fs.promises.unlink;
-    t.mock.method(fs.promises, 'unlink', async (file) => { order.push(`delete ${unused.findIndex((name) => stored(name) === file)}`); return unlink(file); });
-    await remove(3);
-    assert.deepEqual(order, [0, 1, 2].flatMap((n) => [`feedback ${n}`, `lost_found_reports ${n}`, `delete ${n}`]));
+    assert.equal((await remove(1)).deleted, 1);
+    assert.deepEqual(during, { state: 'none', count: 0, there: true });
+    assert.deepEqual([isThere(unused), fs.existsSync(aside(unused))], [false, false]);
+});
+
+test('a photo that a stopped server left set aside gets its own name back and counts like the others', async () => {
+    const used = usedPhotos(4);
+    const unused = photo({ folder: 'processed', code: CODE });
+    for (const name of [used[0], unused]) fs.renameSync(stored(name), aside(name));
+    // not from this code: another name, and a folder
+    fs.writeFileSync(stored('photos/notes.txt.removing'), 'mine');
+    fs.mkdirSync(stored('photos/old.removing'));
+    const found = await count();
+    assert.deepEqual([found.state, found.count], ['some', 1]);
+    assert.deepEqual([isThere(used[0]), isThere(unused)], [true, true]);
+    assert.deepEqual(inFolders().filter((name) => name.endsWith('.removing')), ['photos/notes.txt.removing', 'photos/old.removing']);
+    assert.equal((await remove(1)).deleted, 1);
+    assert.deepEqual([isThere(used[0]), isThere(unused)], [true, false]);
 });
 
 test('when the database stops answering in the middle, the rest stays', async () => {
-    usedPhotos(4);
-    const unused = [photo(), photo(), photo(), photo()];
-    let asked = 0;
-    // each photo costs two questions: the second question about the third photo fails
-    db.before = (sql) => (/ LIKE /.test(sql) && ++asked === 6 ? Object.assign(new Error('closed'), { code: 'PROTOCOL_CONNECTION_LOST' }) : null);
-    assert.deepEqual(await remove(4), { ...NOTHING, total: 4, deleted: 2, left: 2, stopped: 'PROTOCOL_CONNECTION_LOST' });
-    assert.deepEqual(unused.map(isThere), [false, false, true, true]);
-    assert.deepEqual(printed, ['Photos that belong to no sign off: 2 deleted, 2 not deleted (PROTOCOL_CONNECTION_LOST)']);
+    // each photo costs four questions: one of the two before it is set aside fails, then one of the two after it
+    for (const stopsAt of [9, 10, 11, 12]) {
+        db.clear();
+        for (const name of inFolders()) fs.rmSync(stored(name));
+        printed.length = 0;
+        usedPhotos(4);
+        const unused = [photo(), photo(), photo(), photo()];
+        let asked = 0;
+        db.before = (sql) => (/ LIKE /.test(sql) && ++asked === stopsAt ? Object.assign(new Error('closed'), { code: 'PROTOCOL_CONNECTION_LOST' }) : null);
+        assert.deepEqual(await remove(4), { ...NOTHING, total: 4, deleted: 2, left: 2, stopped: 'PROTOCOL_CONNECTION_LOST' }, `question ${stopsAt}`);
+        assert.deepEqual(unused.map(isThere), [false, false, true, true], `question ${stopsAt}`);
+        assert.equal(inFolders().length, 6, 'none is left under the other name');
+        assert.deepEqual(printed, ['Photos that belong to no sign off: 2 deleted, 2 not deleted (PROTOCOL_CONNECTION_LOST)']);
+    }
 });
 
 test('a photo that cannot be deleted is told, and the others still go', async (t) => {
@@ -353,7 +420,7 @@ test('a photo that cannot be deleted is told, and the others still go', async (t
     const unused = [photo(), photo(), photo()];
     const unlink = fs.promises.unlink;
     t.mock.method(fs.promises, 'unlink', async (file) => {
-        if (file === stored(unused[1])) throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${file}'`), { code: 'EBUSY' });
+        if (file === aside(unused[1])) throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${file}'`), { code: 'EBUSY' });
         return unlink(file);
     });
     assert.deepEqual(await remove(3), { ...NOTHING, total: 3, deleted: 2, failed: 1, code: 'EBUSY' });
@@ -363,9 +430,47 @@ test('a photo that cannot be deleted is told, and the others still go', async (t
     // the two causes stay apart when the database stops after it
     photo();
     let asked = 0;
-    db.before = (sql) => (/ LIKE /.test(sql) && ++asked === 3 ? Object.assign(new Error('closed'), { code: 'ECONNRESET' }) : null);
+    db.before = (sql) => (/ LIKE /.test(sql) && ++asked === 5 ? Object.assign(new Error('closed'), { code: 'ECONNRESET' }) : null);
     assert.deepEqual(await remove(2), { ...NOTHING, total: 2, failed: 1, code: 'EBUSY', left: 1, stopped: 'ECONNRESET' });
     assert.equal(printed[1], 'Photos that belong to no sign off: 0 deleted, 2 not deleted (EBUSY, ECONNRESET)');
+});
+
+test('a photo that another program holds: tried three times, and nothing about it changes', async (t) => {
+    usedPhotos(4);
+    const unused = photo();
+    const { rename } = fs.promises;
+    let held = 2; // how often it is refused
+    let tries = 0;
+    t.mock.method(fs.promises, 'rename', async (from, to) => {
+        tries++;
+        if (held-- > 0) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        return rename(from, to);
+    });
+    held = 3;
+    assert.deepEqual(await remove(1), { ...NOTHING, total: 1, failed: 1, code: 'EBUSY' });
+    assert.deepEqual([tries, isThere(unused)], [3, true]);
+    held = 2;
+    assert.equal((await remove(1)).deleted, 1, 'let go before the third try');
+    assert.equal(isThere(unused), false);
+});
+
+test('a photo that cannot get its own name back at once is told, and the next count gives it back', async (t) => {
+    usedPhotos(4);
+    const claimed = photo();
+    const { rename } = fs.promises;
+    let held = true;
+    t.mock.method(fs.promises, 'rename', async (from, to) => {
+        if (held && from === aside(claimed)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        return rename(from, to);
+    });
+    let questions = 0;
+    db.before = (sql) => { if (/ LIKE /.test(sql) && ++questions === 3) signOff({ photo_path: claimed }); return null; };
+    assert.deepEqual(await remove(1), { ...NOTHING, total: 1, failed: 1, code: 'EPERM' });
+    assert.deepEqual([isThere(claimed), fs.existsSync(aside(claimed))], [false, true]);
+    assert.deepEqual(await count(), { state: 'none', count: 0 }, 'still held: not counted, and nothing thrown');
+    held = false;
+    assert.deepEqual(await count(), { state: 'none', count: 0 }, 'it has a sign off');
+    assert.deepEqual([isThere(claimed), fs.existsSync(aside(claimed))], [true, false]);
 });
 
 test('a photo that is written again during the delete is kept', async () => {
@@ -441,7 +546,7 @@ test('the name of a visitor is in no answer, no line of the log and no question 
     const unused = [photo(), photo(), photo({ folder: 'processed', code: CODE })];
     const unlink = fs.promises.unlink;
     t.mock.method(fs.promises, 'unlink', async (file) => {
-        if (file === stored(unused[0])) throw new Error(`cannot delete ${file}`); // an error without a code
+        if (file === aside(unused[0])) throw new Error(`cannot delete ${file}`); // an error without a code
         return unlink(file);
     });
     seen.push(await count(), await remove(3));
