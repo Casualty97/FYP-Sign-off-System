@@ -173,7 +173,7 @@ function Undo-Update([string]$Root, $Note) {
         if (Test-Path -LiteralPath $new) { Move-AppData $new $old $Root }
         Move-App $Root $old $app
     }
-    Write-Ok "build $($Note.from) is in $app, with its data"
+    Write-Ok "build $((Read-JsonFile (Join-Path $app 'version.json')).build) is in $app, with its data"
     if ($Note.database) {
         try { Restore-FromBackup $Root $app $Note } catch { Stop-Here "$($_.Exception.Message). The backup is safe in $Root\data\backups\$($Note.backup). Run install.cmd again." $ExitFailed }
         Write-Ok "the database is back as it was before the update (from the backup in $Root\data\backups\$($Note.backup))"
