@@ -679,10 +679,10 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
             // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
-            // saved after all, this answer and this email belong to it. No visitor number: it was counted already
+            // saved after all, this answer and this email belong to it. No visitor number is given: the page then reads it
             const firstTry = openSignOffs.firstTry(userData, req);
             savedId = firstTry && firstTry.feedbackId;
-            if (firstTry) return { dailyLimitCheck: { allowed: true }, visitorNumber: null, result: firstTry };
+            if (firstTry) return { dailyLimitCheck: { allowed: true }, result: firstTry };
             // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
             try {

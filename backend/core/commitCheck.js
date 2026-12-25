@@ -15,7 +15,7 @@ const LIMITS = {
     // after that answer the server goes on looking without anybody waiting
     later: { forMs: 15 * 60 * 1000, everyMs: 2000 }
 };
-const TRY_MS = 30 * 1000;  // one question waits this long for a MySQL that takes the connection and says nothing
+const TRY_MS = 10 * 1000;  // one question waits this long for a MySQL that takes the connection and says nothing
 const MAX_LATER = 20;      // more sign offs than this at the same time are not looked for any longer
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });

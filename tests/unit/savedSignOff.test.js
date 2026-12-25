@@ -280,7 +280,9 @@ test('found saved after the visitor was told that it is not known: one row, and 
     assert.ok(kiosk.table[0].committed_at >= before && kiosk.table[0].committed_at <= told - 35, 'the time of the commit, not of the answer to the visitor');
     assert.deepEqual([kiosk.impact().saved, kiosk.impact().answeredError], [1, 1]);
     const again = await signOff(kiosk);
-    assert.deepEqual([again.status, again.body.data.visitorNumber, kiosk.commits, kiosk.mails.length, kiosk.told], [200, null, 1, 1, 1]);
+    assert.deepEqual([again.status, kiosk.commits, kiosk.mails.length, kiosk.told], [200, 1, 1, 1]);
+    // with no number the thank you page reads it from the tree. A null would be visitor 0 there, with the popup of every 50th
+    assert.equal('visitorNumber' in again.body.data, false);
     assert.deepEqual(rows(kiosk), [['error', id, 'sent']], 'no row of its own');
     const c = kiosk.impact();
     assert.deepEqual([c.received, c.saved, c.answeredError, c.emailsSent, c.emailsUnknown], [1, 1, 0, 1, 0]);
@@ -380,6 +382,7 @@ test('a second tap whose last page cannot be made says that it is saved, never "
     await until(() => kiosk.table.length);
     breakLine(t, 'Feedback submitted');
     assert.match((await signOff(kiosk)).body.message, /^Your feedback is saved, so please do not send it again/);
+    assert.equal(kiosk.commits, 1);
 });
 
 test('a sign off that was found saved is forgotten after 15 minutes, and takes nothing newer with it', async (t) => {
