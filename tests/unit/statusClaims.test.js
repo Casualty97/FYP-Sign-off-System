@@ -30,9 +30,9 @@ test('a passed path check without a tablet, and one whose email step gave no ans
 
 // the incident part of the page, with stand-ins for what it reads and draws
 function incidentsPart() {
-    const page = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml: String, incidentText: String, mt: {}, incidentsList: [], incidentsLoadedAt: 1 });
-    vm.runInContext(read('maintenanceIncidents.js'), page, { filename: 'maintenanceIncidents.js' });
-    vm.runInContext(`miAutoShow = miPolicyLoad = () => {}; miOpen = () => []; miAt = () => 'at 1:55 pm'; miRecentFalse = () => null; miEnding = () => ['', 'Closed at 1:55 pm']; miShowLink = (first, sub) => sub;`, page);
+    const page = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml: String, incidentText: String, mt: {}, incidentsList: [], incidentsError: null, incidentsLoadedAt: 1 });
+    for (const name of ['maintenanceVerdict.js', 'maintenanceIncidents.js']) vm.runInContext(read(name), page, { filename: name });
+    vm.runInContext(`miAutoShow = miPolicyLoad = () => {}; miOpen = () => []; miAt = () => 'at 1:55 pm'; miRecentFalse = () => null; miEnding = () => ['', 'Closed at 1:55 pm'];`, page);
     return page;
 }
 
@@ -40,19 +40,30 @@ test('after a fault the page says that the sign off checks pass again, not that 
     const page = incidentsPart();
     const said = (code) => { vm.runInContext(code, page); return vm.runInContext(`mtBandExtra({ s: 'ok', base: 'ok', text: 'x', sub: 'y' }).text`, page); };
     assert.equal(said('miRecentEnd = () => ({});'), 'The sign off checks pass again.');
-    assert.equal(said(`miRecentEnd = () => ({ detector: 'services', kind: 'down', subject: 'kiosk' });`), 'The kiosk server answers again.', 'the sign off checks passed all the time');
+    const ended = (reason) => said(`miRecentEnd = () => ({ detector: 'services', kind: 'down', subject: 'kiosk', closing: { reason: '${reason}' } });`);
+    assert.equal(ended('quiet'), 'The kiosk server answers again.', 'the sign off checks passed all the time');
+    // a person who closes it, or a detector that is switched off, does not show that the server works
+    for (const reason of ['person', 'false-alarm', 'detector-off', 'test']) assert.equal(ended(reason), 'x', reason);
     assert.equal(said(`miRecentEnd = () => null; mi.policy.undone = { at: '2026-12-05T05:55:00Z', who: 'systemadmin' };`), 'The sign off checks pass again.');
 });
 
-test('while no tablet reports, the band links to the Tablets list and still names an open incident', () => {
+test('while no tablet reports, the button of the band opens the Tablets list, or the incident of the tablets', () => {
     const page = incidentsPart(), went = [];
     const band = (v) => { page.v = v; return vm.runInContext('mtBandExtra(v)', page); };
+    page.incidentsDetail = new Map();
+    const act = (v) => { band(v); return vm.runInContext('mtBandAct(v, mtBandExtra(v))', page); };
     const quiet = { s: 'warn', base: 'warn', level: 'quiet', text: 'No tablet is reporting.', sub: 'y', link: 'tablets' };
-    assert.match(band(quiet).sub, /^y <button [^>]*data-act="tablets">View tablets<\/button>$/);
-    assert.equal(band({ ...quiet, link: undefined }).sub, 'y');
+    assert.equal(band(quiet).sub, 'y');
+    assert.deepEqual([act(quiet).act, act(quiet).label], ['tablets', 'View tablets']);
+    assert.equal(act({ ...quiet, link: undefined }), null);
     assert.equal(band(quiet).pill, '');
     vm.runInContext('miOpen = () => [{ id: 3 }];', page);
     assert.equal(band(quiet).pill, 'Fault open');
+    assert.deepEqual([act(quiet).act, act(quiet).inc], ['tablets', ''], 'the sentence is about the tablets, and the pill tells of the other fault');
+    vm.runInContext('miOpen = () => [{ id: 3 }, { id: 4, detector: "tablets" }, { id: 5, detector: "tablets", test: true }];', page);
+    assert.deepEqual([act(quiet).act, act(quiet).inc], ['show-fault', '4']);
+    vm.runInContext('miOpen = () => [{ id: 4, detector: "tablets", look: "old" }, { id: 5, detector: "tablets", test: true }];', page);
+    assert.equal(act(quiet).act, 'tablets', 'neither a fault that nobody looked for lately nor a test');
     page.showHealthTablets = () => went.push('tablets');
     page.press = { target: { closest: () => ({ dataset: { act: 'tablets' } }) } };
     vm.runInContext('miAct(press)', page);

@@ -221,6 +221,11 @@ test('a closed incident says how it closed, and its checks only look in the reco
         'Let the app look for a cause It looks in its own records for anything that ran at the time. It only reads records, and what it finds is saved with this incident.');
     has(words(parts(closed()).found), "What was found This incident closed at 06:56, because the alarm had been quiet for long enough (10 minutes with today's setting). That does not say why it was slow.");
     assert.deepEqual(acts(html(closed())), ['guide-checks']);
+    // nothing has to be done after the closing: the help is an offer, without a main button
+    has(say(closed()), 'Optional Let the app look for a cause');
+    hasNot(say(closed()), 'Your next step');
+    has(html(closed()), '<div class="mt-go is-extra mt-walk"', '<button type="button" class="mt-btn" data-act="guide-checks"');
+    has(html(guideOf([opened()])), '<div class="mt-go mt-walk"', '<button type="button" class="mt-btn is-main" data-act="guide-checks"');
     has(say(closed({ auto: true, reason: 'detector-off' })), 'This incident was closed at 06:56, because its check was switched off. That does not show that the database recovered.');
     has(say(closed({ by: 'an admin' })), 'A person closed this incident at 06:56. That does not say why it was slow.');
     has(say(closed({})), 'This incident closed at 06:56. How it closed is not recorded.');
@@ -231,7 +236,7 @@ test('a closed incident says how it closed, and its checks only look in the reco
     assert.deepEqual(acts(html(after)), [...buttons('backup'), 'guide-checks']);
     has(html(after), 'data-act="guide-checks">Try these again</button>');
     // the backup is still asked, with the reason that counts once it is over
-    has(say(after), 'These can be tried again: Archive.', 'Your next step Ask IT: was a backup or other work on the database planned around 06:14? The answer can explain why it was slow, and a planned backup can be moved to a time when nobody uses the kiosk.');
+    has(say(after), 'These can be tried again: Archive.', 'Optional Ask IT: was a backup or other work on the database planned around 06:14? The answer can explain why it was slow, and a planned backup can be moved to a time when nobody uses the kiosk.');
     hasNot(say(after), 'left out', 'Not asked');
     hasNot(say(after), 'does not show that it will last');
 });
@@ -244,8 +249,8 @@ test('with nothing left to do a closed incident has one grey line, and an open o
     assert.equal(full.next.next, 'start');
     assert.equal(parts(full).next, BARE + '<p class="mt-soft">This help has no step left. No more steps can be saved for this incident.</p></div>');
     // a question that can still be answered, or a step that was not saved, brings the box back
-    has(parts({ ...shut, next: { ...shut.next, answers: ['restart'] } }).next, '<div class="mt-go mt-walk"', '<p class="mt-go-q">No step to take right now</p>', 'data-act="guide-answer-restart-done"');
-    has(parts(shut, { unsaved: { saved: 'no', step: rules.stateOf([opened(), answered(33, 'backup', 'no')], OPENED).steps[0] } }).next, '<div class="mt-go mt-walk"', 'mt-walk-unsaved');
+    has(parts({ ...shut, next: { ...shut.next, answers: ['restart'] } }).next, '<div class="mt-go is-extra mt-walk"', '<p class="mt-go-q">No step to take right now</p>', 'data-act="guide-answer-restart-done"');
+    has(parts(shut, { unsaved: { saved: 'no', step: rules.stateOf([opened(), answered(33, 'backup', 'no')], OPENED).steps[0] } }).next, '<div class="mt-go is-extra mt-walk"', 'mt-walk-unsaved');
     const open = none(guideOf([opened(), startedWith(reading(31, 14))]));
     assert.equal(words(parts(open).next), 'Your next step No step to take right now One answer under the alarm line does not show that it will last. The incident closes by itself after 10 minutes without the alarm.');
 });

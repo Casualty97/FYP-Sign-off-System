@@ -580,7 +580,9 @@ const maintenanceGuide = (() => {
         const u = view.unsaved, unsaved = Boolean(u && u.step && u.saved !== 'yes' && !isSaved(guide, u.step)), step = stepWords(guide, view);
         // a closed incident with nothing left to do or to answer gets one grey line in place of the box
         const over = closed && (full || n.next === null) && !answers.length && !unsaved;
-        let html = '<div class="' + (over ? '' : 'mt-go ') + 'mt-walk" tabindex="-1" role="group" aria-label="Your next step">' + (over ? soft(nextText(guide, view)) : p('Your next step', 'mt-go-k'));
+        // after the closing nothing has to be done any more: what the help still offers is optional
+        const extra = closed && !over, topic = extra ? 'Optional' : 'Your next step';
+        let html = '<div class="' + (over ? '' : extra ? 'mt-go is-extra ' : 'mt-go ') + 'mt-walk" tabindex="-1" role="group" aria-label="' + (extra ? 'Optional, this incident is closed' : topic) + '">' + (over ? soft(nextText(guide, view)) : p(topic, 'mt-go-k'));
         if (unsaved) {
             // what it says about the archive stands beside the archive, as below
             const about = u.step.archive && arr(u.step.checks).some((c) => c.key === 'archive' && c.outcome === 'lead') ? say('archive', u.step.archive.code, u.step.archive, view) : '';
@@ -599,7 +601,7 @@ const maintenanceGuide = (() => {
         if (question) html += answerRow(question);
         // the way to the file saves nothing, so nothing holds it back
         const file = n.next === 'to-it' || (full && !closed && s.band !== 'under') ? '<button type="button" class="mt-btn is-main" data-act="file">Open the incident file</button>' : '';
-        html += row([file, n.next === 'start' ? button('guide-checks', 'Start the checks', true, true) : n.next === 'retry' ? tryAgain(true) : '', n.recheck === true ? button('guide-recheck', CHECK_AGAIN, !question && !['retry', 'to-it'].includes(n.next), true) : '']);
+        html += row([file, n.next === 'start' ? button('guide-checks', 'Start the checks', !closed, true) : n.next === 'retry' ? tryAgain(!closed) : '', n.recheck === true ? button('guide-recheck', CHECK_AGAIN, !question && !['retry', 'to-it'].includes(n.next), true) : '']);
         // Under the buttons, where the reader pressed: what the server said to the last press, then why a button is
         // missing or cannot be used while a press is out. A sentence that both would say stands once
         html += (told !== (hold || wait) ? note : '') + soft((full ? '' : hold) || wait || (!view.sending ? '' : view.sending === 'other' ? WORDS.note.other : WORDS.note.sending));

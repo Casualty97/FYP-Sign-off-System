@@ -13,7 +13,7 @@ const stub = (relative, exports) => {
 };
 const { createEngine, memoryStore } = require('../../backend/features/aiops/incidents');
 const pass = (req, res, next) => next();
-const page = { store: null, advisor: { isBusy: () => false }, fixer: null };
+const page = { store: null, advisor: { isBusy: () => false }, fixer: null, lookOf: () => 'found' };
 stub('../../backend/core/db', {});
 stub('../../backend/core/auth', { requireAuth: pass, requireAdmin: pass });
 stub('../../backend/core/audit', { logAudit() {} });

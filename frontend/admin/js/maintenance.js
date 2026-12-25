@@ -52,7 +52,7 @@ function mtBuild() {
     if (!band || !pathEl) return;
     mt.built = true;
     band.innerHTML = '<span class="mt-band-ic"></span><div class="mt-band-text"><strong id="mt-verdict"></strong><span id="mt-verdict-sub"></span></div>' +
-        '<span class="mt-pill" id="mt-pill" hidden><i></i><span id="mt-pill-word"></span></span>';
+        '<span class="mt-pill" id="mt-pill" hidden><i></i><span id="mt-pill-word"></span></span><button type="button" class="mt-btn mt-band-act" id="mt-band-act" hidden></button>';
     // the five steps of a visitor's sign off, in the order a visitor meets them. A click opens the panel of the step
     const row = document.getElementById('mt-steps');
     row.innerHTML = maintenanceVerdict.cards(null).map((c) => '<button type="button" class="mt-step" data-step="' + c.key + '"><span class="mt-step-ic">' + uiIcon(c.icon, 20) + '<i></i></span>' +
@@ -186,11 +186,30 @@ function mtTwinStep(key, state) {
     else if (E.step[key]) { E.step[key].classList.remove('is-wait'); E.step[key].classList.toggle('is-now', state === 'now'); }
 }
 function mtVerdict() {
-    if (!mt.loaded) return { s: 'off', base: 'off', pill: 'Loading', icon: 'clock', text: 'Reading the last check.', sub: '' };
+    if (!mt.loaded) return { s: 'off', base: 'off', alone: true, pill: 'Loading', icon: 'clock', text: 'Reading the last check.', sub: '' };
     // once the incidents are read, the page knows where the fix of a kiosk server that is down stands
     const kiosk = typeof mtKioskDown === 'function' ? mtKioskDown() : undefined;
     const kioskUnread = typeof miListStale === 'function' && miListStale();
-    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread, readAt: mt.stateReadAt });
+    // and what else is open
+    const open = typeof mtOpenFault === 'function' ? mtOpenFault() : undefined;
+    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread, open, mayOpen: typeof incidentsIsAdmin !== 'function' || incidentsIsAdmin(), readAt: mt.stateReadAt });
+}
+
+// The one button at the end of the band (mtBandAct). It is worked out after the panel under the band is painted and again
+// when the page was scrolled, because it goes away while the next step is on the screen. While somebody is about to press
+// it, it does not turn into another button, except when a fault stops the sign off
+function mtPaintBandAct() {
+    const btn = document.getElementById('mt-band-act'), now = mt.band;
+    if (!btn || !now) return;
+    // the database panel under the band has its own buttons
+    const act = now.down || typeof mtBandAct !== 'function' ? null : mtBandAct(now.v, now.said), urgent = now.v.s === 'fault';
+    const key = act ? [act.act, act.inc, act.step, act.label].join('|') : '';
+    if ((btn.dataset.now || '') === key || (key && !btn.hidden && !urgent && btn.matches(':hover, :focus'))) return;
+    btn.dataset.now = key;
+    btn.hidden = !act;
+    if (!act) return;
+    btn.textContent = act.label;
+    Object.assign(btn.dataset, { act: act.act, inc: act.inc, step: act.step });
 }
 
 // An answer can come after the page was left. Nothing is painted then, because the button in the admin header (mtPaintDot)
@@ -205,8 +224,8 @@ function mtPaint() {
     // while the database does not work, a path check that passed before it stopped must not read as all working
     const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
     if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
-    E.band.dataset.s = down ? down.s : v.s;
-    const icon = down ? down.icon : v.icon;
+    E.band.dataset.s = down ? down.s : said.s || v.s;
+    const icon = down ? down.icon : said.icon || v.icon;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(icon === 'check' ? 'tick' : icon, 27);
     // an open incident that the sentence does not name shows as a pill at the end of the band, in amber
     const pill = document.getElementById('mt-pill');
@@ -226,7 +245,7 @@ function mtPaint() {
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
     mtPaintSteps(mtStepCards());
-    const nodes = maintenanceVerdict.nodes(o, mt.health);
+    const nodes = maintenanceVerdict.nodes(o, mt.health, undefined, v.kiosk);
     // an open incident colours its part too
     if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
     // and a database that does not work now is not left green by a check from before
@@ -248,16 +267,18 @@ function mtPaint() {
         E.edge[k].classList.toggle('is-off', on.length > 0 && on.every((x) => x.state === 'skipped'));
     });
     const run = o && o.lastRun;
-    // one short line under the title; who started the check is in the tip
-    E.when.textContent = mt.checking ? 'Checking now' : run ? 'Last checked ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';
+    // one short line under the title, unless the band just said when it was; who started the check is in the tip
+    E.when.textContent = mt.checking ? 'Checking now' : run && !said.sub.includes('Checked ') ? 'Last checked ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';
     E.when.title = !mt.checking && run && run.trigger === 'button' ? 'Started by Check now' : '';
     if (typeof miPaintAll === 'function') miPaintAll();
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o, mt.overviewStale, mt.overviewReadAt);
     if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
-    mt.twinIn = { o, nodes, chips: maintenanceVerdict.chips(o) };
+    mt.twinIn = { o, nodes, chips: maintenanceVerdict.chips(o), kiosk: v.kiosk };
     mtTwinRepaint();
     mtLocalPaint();
+    mt.band = { v, said, down };
+    mtPaintBandAct();
     if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
     mtLocalSync();
 }
@@ -461,8 +482,8 @@ async function mtCheckNow() {
 function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
-    // a fault stays red in the header while its fix runs
-    const was = dot.dataset.s, s = v.base === 'fixing' ? 'fault' : v.base || v.s;
+    // a fault stays red in the header while its fix runs, until the server answers again
+    const was = dot.dataset.s, s = v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
     dot.hidden = false;
     dot.dataset.s = s;
     document.getElementById('mt-status-word').textContent = v.dot || v.pill;
@@ -505,7 +526,7 @@ function mtShouldLand(o, land) {
     if (land === 'load' && visit && visit.type === 'reload') return false;
     const dashboard = document.getElementById('dashboard-page');
     if (location.hash || !dashboard || !dashboard.classList.contains('active')) return false;
-    return !!(o && (o.kioskDown || (Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet))));
+    return !!(o && ((o.kioskDown && !o.kioskDown.gone) || (Array.isArray(o.faults) && o.faults.some((f) => f && !f.quiet))));
 }
 
 // Map | Live twin. The map is the first view on every visit. The 3D view loads the first time it is asked for, and a

@@ -112,13 +112,14 @@ const maintenanceTwinPlan = (() => {
 
     // o: the overview (null when it could not be read), nodes: the map's boxes after the open incidents coloured them,
     // chips: the step chips, health: the System Health checks, walls and display: from the Recent feedback card,
-    // now: the server's clock
-    function model({ o = null, nodes = {}, chips = [], health = null, walls = null, display = '', wallsLoaded = false, now = Date.now(), failed = false } = {}) {
+    // now: the server's clock, kiosk: what the verdict knows about the kiosk server ('down', 'back' or ''); without it the
+    // mark of the status counts
+    function model({ o = null, nodes = {}, chips = [], health = null, walls = null, display = '', wallsLoaded = false, now = Date.now(), failed = false, kiosk: known } = {}) {
         const checks = {};
         (Array.isArray(health) ? health : []).forEach((c) => { if (c && c.key) checks[c.key] = c; });
         const n = nodes || {};
         const closed = !!(n.kiosk && n.kiosk.s === 'closed');
-        const kiosk = kioskServer(checks.kiosk, !!(o && o.kioskDown));
+        const kiosk = kioskServer(checks.kiosk, known === undefined ? !!(o && o.kioskDown && !o.kioskDown.gone) : known === 'down');
         // The rails to the screens are cut only while the kiosk server is really not running: the check found it down,
         // or no check answered and its fault is open. The fault stays open for a while after the server is back, until
         // the readings stay normal and it closes itself, and the screens work again in that time.

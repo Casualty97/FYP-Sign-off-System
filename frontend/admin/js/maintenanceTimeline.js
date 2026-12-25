@@ -526,6 +526,30 @@ function mtlOutlook(a, soon) {
     return first.map(mtlOutRow).join('') + mtlOutRow({ k: 'rest', name, value: all || !wait ? '' : wait + ' still collecting data', more: rest.map(mtlOutRow).join('') });
 }
 
+// The disk forecast for the band, only while the middle estimate says that the disk may be full soon: { text, sub }, or null.
+// Never without its range, and never from an old estimate: the card under the map says more about both, and it turns amber
+// earlier, with the earliest day of the range
+const MTL_SOON_DAYS = 14;
+function mtlDiskSoon(disk) {
+    const num = (k) => mtlNum(disk[k]);
+    if (!disk || disk.state !== 'filling' || disk.stale === true || num('days') === null || num('daysLow') === null || num('days') > MTL_SOON_DAYS) return null;
+    const low = num('daysLow'), high = num('daysHigh');
+    return {
+        text: 'the disk may be full ' + (num('days') < 1 ? 'within a day' : 'in about ' + mtlDays(Math.round(num('days')))),
+        sub: high === null || high > 3650 ? 'Not before ' + mtlDays(low) + '. The growth is too uneven to give a latest day.' : low === high ? 'Around ' + mtlDay(Date.parse(disk.earliestAt)) + '.' : 'Between ' + low + ' and ' + mtlDays(high) + '.'
+    };
+}
+
+// from the button of the band: the disk forecast with its details open, in view and with the keyboard on it
+function mtlShowDisk() {
+    mtlOpenRows.add('disk');
+    mtPaintAhead(mtl.o);
+    const btn = document.querySelector('#mt-ahead [data-act="outlook-disk"]');
+    if (!btn) return;
+    btn.focus({ preventScroll: true });
+    btn.closest('#mt-ahead').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
 function mtlOutToggle(event) {
     const act = event.target.closest('[data-act^="win-"]');
     if (act) { mtlWinAct(act); return; }

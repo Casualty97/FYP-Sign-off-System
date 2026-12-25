@@ -177,8 +177,9 @@ const maintenanceLocal = (() => {
         const w = wordsOf(modeOf(local, mode), local);
         if (!w || !isObj(v) || !isObj(said)) return null;
         const base = v.base || v.s;
-        if (base === 'fault' || base === 'fixing') return null;
-        const lead = base === 'ok' ? 'The last visitor path check passed.' : String(said.text || '');
+        if (base === 'fault' || (base === 'fixing' && !v.back)) return null;
+        // v.open and v.back: the sentence starts with "Visitors can sign off", which nobody knows while the database does not work
+        const lead = base === 'ok' || v.open || v.back ? 'The last visitor path check passed.' + (v.back ? ' The kiosk server is back up.' : '') : String(said.text || '');
         return { s: 'warn', icon: 'alert', pill: said.pill || 'Needs a look', dot: w.title, text: w.text, lead };
     }
 

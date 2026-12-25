@@ -111,6 +111,8 @@ function detectPath({ path, health, now, sensitivity } = {}) {
     const s = level(sensitivity);
     const findings = [];
     const held = [];
+    const still = [];  // the newest run failed again, which alone is no alarm: an open incident of that step is not over
+    const unread = []; // left to another detector in this check
     for (const key of Object.keys(RULES)) {
         const rule = RULES[key];
         const list = [];
@@ -127,7 +129,10 @@ function detectPath({ path, health, now, sensitivity } = {}) {
         const last = real[real.length - 1];
         if (!last) continue;
         // the database is already an incident of the health check when it is down; one problem, one incident
-        if (key === 'db' && healthDbDown(health, last.at)) continue;
+        if (key === 'db' && healthDbDown(health, last.at)) {
+            unread.push('path:fault:db');
+            continue;
+        }
         const bad = ['down', 'other'].includes(last.state) || (rule.warn && rule.warn.states.includes(last.state));
         // not known this time, for example because an earlier step failed: keep what is open, decide on the next real run
         if (list[list.length - 1].state === 'skipped' || last.state === 'other') {
@@ -140,11 +145,11 @@ function detectPath({ path, health, now, sensitivity } = {}) {
             findings.push(finding(key, 'critical', rule.title, rule.means, down, last));
             continue;
         }
-        if (!rule.warn) continue;
-        const warn = streakOf(real, rule.warn.states);
+        const warn = rule.warn ? streakOf(real, rule.warn.states) : null;
         if (enough(warn)) findings.push(finding(key, 'warn', rule.warn.title, rule.warn.means, warn, last));
+        else if (bad) still.push(`path:fault:${key}`);
     }
-    return { findings, state: 'ok', note: null, held };
+    return { findings, state: 'ok', note: null, held, still, unread };
 }
 
 module.exports = { detectPath, STREAK, SPAN, RULES };

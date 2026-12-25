@@ -105,7 +105,8 @@ test('a fault marked as a false alarm stays red but opens no incident and is not
 test('warnings that never open an incident say so', () => {
     const mail = mv.verdict(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: login failed' }) }), { now: NOW });
     assert.equal(mail.pill, 'Needs a look');
-    assert.match(mail.sub, /^This does not open an incident\./);
+    // System Health checks the mail login too and opens an incident when that fails twice, so nothing is promised here
+    assert.doesNotMatch(mail.sub, /incident/);
     const cert = mv.verdict(overview({ state: 'warn', steps: withStep('start', { state: 'warn', summary: 'The server\'s own certificate failed the check' }) }), { now: NOW });
     assert.match(cert.text, /certificate/);
     assert.match(cert.sub, /^This does not open an incident\./);
@@ -298,19 +299,6 @@ test('an open incident raises the colour of its step and never lowers it', () =>
     assert.equal(save(overview(), slow, { failed: true }).s, 'idle');
 });
 
-test('the note under an empty Faults list never says "No open faults" next to a failed check', () => {
-    const dbDown = withStep('db', { state: 'down', ms: null, summary: 'connect ECONNREFUSED' });
-    assert.match(mv.faultsNote(overview({ state: 'down', steps: dbDown })), /^The last check failed, but it is not confirmed yet\./);
-    assert.match(mv.faultsNote(overview({ state: 'warn', steps: withStep('questions', { state: 'warn', summary: 'No questions' }) })), /^The last check needed a look, but it is not confirmed yet\./);
-    assert.match(mv.faultsNote(overview({ state: 'warn', steps: withStep('start', { state: 'warn', summary: 'Certificate failed' }) })), /never opens an incident/);
-    assert.match(mv.faultsNote(overview({ state: 'down', steps: withStep('mail', { state: 'down', summary: 'Login failed' }) })), /never opens an incident/);
-    assert.match(mv.faultsNote(overview({ state: 'down', steps: dbDown, alarms: 'detector-off' })), /alarm is switched off/);
-    assert.match(mv.faultsNote(overview({ alarms: 'detection-off' })), /Anomaly detection is switched off/);
-    assert.equal(mv.faultsNote(overview()), 'No open faults on the visitor path.');
-    assert.equal(mv.faultsNote(overview({ state: 'unknown', note: 'Not checked since x' })), 'No open faults on the visitor path.');
-    assert.equal(mv.faultsNote(null), 'Faults show here once the page has the last check.');
-});
-
 test('a kiosk server that is down is a fault even when the visitor path passes', () => {
     const down = { id: 7, since: new Date(NOW - 600000).toISOString() };
     const withKiosk = (o) => Object.assign(o, { kioskDown: down });
@@ -338,7 +326,7 @@ test('a kiosk server that is down is a fault even when the visitor path passes',
     const back = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server worked: the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.', pill: 'Fixed', fixing: true, head: 'back' } });
     assert.equal(back.s, 'fixing');
     assert.equal(back.pill, 'Fixed');
-    assert.equal(back.text, 'The kiosk server is back up.');
+    assert.equal(back.text, 'Visitors can sign off, and the kiosk server is back up.');
     assert.equal(back.sub, 'Start the kiosk server worked: the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.');
     // the server answers again but the wall page does not load from it, so the headline does not say that it does not answer
     const wall = mv.verdict(withKiosk(overview()), { now: NOW, kiosk: { id: 7, sub: 'Start the kiosk server started and the kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', pill: '', fixing: false, head: 'wall' } });

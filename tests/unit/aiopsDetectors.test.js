@@ -401,9 +401,14 @@ test('services: the newest check names what it still finds, also when that is no
     assert.deepEqual([bad.anomalies, bad.still], [[], ['services:down:kiosk', 'services:slow:database']], 'one check alone opens nothing');
     assert.deepEqual(look([run(5, [ok('database', 760), down('kiosk')]), run(0, [ok('database'), ok('kiosk')])]).still, [], 'the newest check is fine');
     assert.deepEqual(look([run(5, [ok('kiosk')]), run(0, [ok('database'), down('kiosk')])], { quiet: true }).still, [], 'the kiosk server is meant to be off in quiet hours');
-    // rounds from before the PC slept: nothing has looked since, so the incidents stay open but do not count as seen
+    // rounds from before the PC slept: nothing has looked since, so every incident stays open and none counts as seen
     const slept = look([run(35, [ok('database'), ok('kiosk')]), run(16, [ok('database', 760), down('kiosk')])]);
-    assert.deepEqual([slept.still, slept.held.filter((name) => name.startsWith('services:'))], [[], ['services:down:kiosk', 'services:slow:database']]);
+    assert.deepEqual([slept.still, slept.held.filter((name) => name.startsWith('services:'))], [[], ['services:']]);
+    assert.deepEqual([slept.states.services, slept.notes.services], ['no-data', 'The last health check ran at 14:24']);
+    // the kiosk server that was down for two rounds before the PC slept is not found again in the morning
+    const night = [run(610, [ok('database'), down('kiosk')]), run(600, [ok('database'), down('kiosk')])];
+    assert.deepEqual([look(night).anomalies, look(night).still, look(night).held], [[], [], ['services:']]);
+    assert.deepEqual(look([...night, run(0, [ok('database'), down('kiosk')])]).anomalies.map((a) => a.fingerprint), ['services:down:kiosk'], 'the first round after it says so');
     assert.deepEqual(look([run(20, [ok('database')]), run(15, [ok('database', 760)])]).still, ['services:slow:database'], '15 minutes are three rounds');
     // a follow-up only times the database, and a slow database that does not answer any more is not fast
     assert.deepEqual(look([run(1, [ok('database', 760), down('email')]), followUp(0, ok('database', 14))]).still, ['services:down:email']);
@@ -688,6 +693,16 @@ const pathRun = (minutesAgo, start) => ({
 });
 const pathOf = (runs) => ({ runs, intervalSeconds: 300, lastRunAt: runs[runs.length - 1].at });
 
+test('runAll hands on what the visitor path check still finds, and what it leaves to the health check', () => {
+    const all = Object.fromEntries(d.DETECTOR_KEYS.map((key) => [key, { enabled: true, sensitivity: 3 }]));
+    const look = (runs, health) => { const r = d.runAll({ now: NOW, intervalSeconds: 60, path: pathOf(runs), health }, { detectors: all }); return [r.still, r.unread.filter((name) => name.startsWith('path:'))]; };
+    assert.deepEqual(look([pathRun(11, 'down'), pathRun(6, 'ok'), pathRun(1, 'down')]), [['path:fault:start'], []], 'the newest check failed again');
+    assert.deepEqual(look([pathRun(6, 'down'), pathRun(1, 'ok')]), [[], []]);
+    const noDatabase = pathRun(1, 'ok');
+    Object.assign(noDatabase.steps[1], { state: 'down', summary: 'No answer' });
+    assert.deepEqual(look([pathRun(6, 'ok'), noDatabase], { runs: [run(5, [ok('database')]), run(1, [down('database')])] }), [['services:down:database', 'services:slow:database'], ['path:fault:db']]);
+});
+
 test('runAll collects anomalies and states from every detector', () => {
     const settings = { intervalSeconds: 60, detectors: Object.fromEntries(d.DETECTOR_KEYS.map((key) => [key, { enabled: true, sensitivity: 3 }])) };
     const cpu = minuteSeries(24 * 60, (ago) => (ago <= 5 ? 90 : 10));
@@ -755,6 +770,33 @@ test('runAll says which incidents nothing looked at (held) and which belong to a
     assert.deepEqual(pathOff.closed, ['path:'], 'switched off: its incidents close');
     assert.equal(pathOff.states.path, 'off');
     assert.ok(!pathOff.anomalies.some((a) => a.detector === 'path'));
+});
+
+test('runAll says which faults it could not judge (unread), so nobody takes a missing reading for a normal one', () => {
+    const all = Object.fromEntries(d.DETECTOR_KEYS.map((key) => [key, { enabled: true, sensitivity: 3 }]));
+    const day = (end) => minuteSeries(24 * 60, () => 10, end), slope = minuteSeries(40, () => 50);
+    const look = (more) => d.runAll({ now: NOW, intervalSeconds: 60, ...more }, { detectors: all });
+    const about = (seen, prefix) => seen.unread.filter((name) => name.startsWith(prefix)).sort();
+    // the CPU was read a minute ago, the memory 20 minutes ago, the GPU never, and the disk has too few averages
+    const seen = look({ samples: { cpu: day(NOW), memory: day(NOW - 20 * MINUTE), gpu: [] }, driftSeries: { memory: slope, disk: slope.slice(0, 2) } });
+    assert.deepEqual(about(seen, 'spike:'), ['spike:high:gpu', 'spike:high:memory']);
+    assert.equal(seen.states.spike, 'ok', 'one of them was judged');
+    assert.deepEqual(about(seen, 'drift:'), ['drift:rising:disk']);
+    const stopped = look({ samples: { cpu: day(NOW - 20 * MINUTE), memory: [], gpu: [] } });
+    assert.deepEqual([stopped.states.spike, stopped.notes.spike], ['no-data', 'CPU: No CPU samples in the last 5 minutes']);
+    assert.deepEqual(stopped.anomalies.filter((a) => a.detector === 'spike'), []);
+    // the hour before it holds samples, this one has none yet
+    const days = [0, 1, 2, 3, 4].flatMap((n) => minuteSeries(30, () => 10, NOW - n * 24 * 60 * MINUTE - (n ? 0 : 16 * MINUTE)));
+    const hour = look({ hourSeries: { cpu: days.sort((a, b) => a.t - b.t), memory: [], gpu: [] } });
+    assert.deepEqual([hour.states.timeOfDay, hour.notes.timeOfDay], ['no-data', 'CPU: No new CPU samples for this hour']);
+    assert.deepEqual(about(hour, 'timeOfDay:'), ['timeOfDay:unusual:cpu', 'timeOfDay:unusual:gpu', 'timeOfDay:unusual:memory']);
+    // tablets without a name, and logs without a history
+    const names = (list) => about(look({ tablets: { devices: list } }), 'tablets:');
+    assert.deepEqual([names([]), names([{ device_id: 'a1', name: '', seconds_ago: 5 }]), names([{ device_id: 'a1', name: 'Lobby', seconds_ago: 5 }])], [['tablets:'], ['tablets:'], []]);
+    const logs = (historyHours, events = []) => about(look({ logs: { events, known: [], historyHours } }), 'logs:');
+    assert.deepEqual([logs(0), logs(5), logs(30)], [['logs:'], ['logs:new:'], []]);
+    // a detector that keeps its incidents open says so with held, not here
+    assert.deepEqual(about(look({ health: { runs: [] } }), 'services:'), []);
 });
 
 test('runAll leaves the hardware readings to settle for 15 minutes after a start or a wake-up', () => {

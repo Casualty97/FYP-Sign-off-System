@@ -112,6 +112,19 @@ test('the disk alarm looks only at readings up to now, and a percent from an old
     }
 });
 
+test('the runner hands on what the newest check says about the fault of an open incident', async () => {
+    const s = setup({ newest: (now) => ({ percent: 96, totalGb: 200, readAt: now }) });
+    try {
+        await s.minutes(1);
+        const [row] = await s.store.list({ status: 'open' });
+        assert.equal(s.runner.lookOf(row), 'found');
+        s.advance(6 * MINUTE);
+        assert.equal(s.runner.lookOf(row), 'old');
+    } finally {
+        s.cleanup();
+    }
+});
+
 test('the hardware detectors wait 15 minutes after a start and again after a wake-up from hibernation', async () => {
     const s = setup();
     try {

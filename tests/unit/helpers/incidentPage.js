@@ -14,7 +14,7 @@ function incidentRoutes() {
     const at = (file) => require.resolve(`../../../backend/${file}`);
     const stub = (file, exports) => { require.cache[at(file)] = { id: at(file), filename: at(file), loaded: true, exports }; };
     const pass = (req, res, next) => next();
-    const engine = { store: null, advisor: { isBusy: () => false }, fixer: null, kioskWanted: () => true };
+    const engine = { store: null, advisor: { isBusy: () => false }, fixer: null, kioskWanted: () => true, lookOf: () => 'found' };
     stub('core/auth', { requireAuth: pass, requireAdmin: pass });
     stub('core/audit', { logAudit() {} });
     stub('core/db', {});

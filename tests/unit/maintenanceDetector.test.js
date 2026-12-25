@@ -69,6 +69,20 @@ test('two failed runs at least 60 s apart raise; two runs 10 s apart or an ok ru
     assert.ok(cut.evidence.summary.endsWith('...'));
 });
 
+test('a newest run that failed after a good one is no alarm, but the fault of an open incident is not over', () => {
+    const again = detect([run(660, { questions: 'down' }), run(360), run(60, { questions: 'down' })]);
+    assert.deepEqual([prints(again), again.still, again.held], [[], ['path:fault:questions'], []]);
+    // it passed: nothing keeps the incident open. Two in a row: that is the alarm itself
+    assert.deepEqual(detect([run(360, { questions: 'down' }), run(60)]).still, []);
+    const alarm = detect([run(360, { questions: 'down' }), run(60, { questions: 'down' })]);
+    assert.deepEqual([prints(alarm), alarm.still], [['path:fault:questions'], []]);
+    // a warning of its own counts too, and a mail login that fails never opens an incident here
+    assert.deepEqual(detect([run(360), run(60, { questions: 'warn', mail: 'warn' })]).still, ['path:fault:questions']);
+    // the database is left to the health check while that one finds it down, so nothing is said about it here
+    const left = detect([run(360), run(60, { db: 'down' })], { health: [healthRun('down')] });
+    assert.deepEqual([left.still, left.unread], [[], ['path:fault:db']]);
+});
+
 test('a skipped run in the middle neither breaks nor lengthens a streak', () => {
     const across = detect([run(120, { questions: 'down' }), run(60, { questions: 'skipped' }), run(0, { questions: 'down' })]);
     assert.deepEqual(prints(across), ['path:fault:questions']);
