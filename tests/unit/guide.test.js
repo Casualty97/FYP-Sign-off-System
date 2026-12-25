@@ -193,6 +193,14 @@ test('the restart is answered an hour later, when the database is quick again, a
     assert.deepEqual([said(await w.press('recheck')), (await w.load()).guide.next.next], [[200, 'yes'], 'asked-restart']);
     assert.deepEqual([await answer(done), await answer({ key: 'restart', answer: 'not-done' })], [[200, 'yes'], [409, 'answered']]);
     assert.deepEqual([(await w.load()).guide.next.next, (await w.steps()).map((e) => e.detail.did)], [null, ['start', 'answer', 'answer', 'recheck', 'answer']]);
+    // the last question before the restart was answered after the closing, so nobody was asked to restart MySQL
+    const other = await world();
+    await other.press('checks');
+    await other.press('answer', DISK);
+    await other.store.update(other.id, { status: 'resolved', resolved_at: iso(other.k.now + 1000), resolved_by: 'mei' });
+    await other.store.addEvent(other.id, 'resolved', { by: 'mei' }, iso(other.k.now + 1000));
+    other.k.now += 2000;
+    assert.deepEqual([said(await other.press('answer', BACKUP)), said(await other.press('answer', done)), (await other.load()).guide.next.answers], [[200, 'yes'], [409, 'not-offered'], []]);
 });
 
 test('"could not find out" about the backup makes way for a real answer, once', async () => {

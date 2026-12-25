@@ -71,7 +71,7 @@ const stepsLeft = (state, events) => Math.max(0, Math.min(MAX_STEPS - state.step
 const lookOf = (state, key) => state.steps.flatMap((step) => step.checks).filter((check) => check.key === key).pop();
 // Whether a look found what the saved one found. The time asked about and the time of the look are left out, because
 // they move with the clock
-const found = (check) => ({ ...check, from: null, to: null, readAt: null, lastNormal: null });
+const found = (check) => ({ ...check, from: null, to: null, readAt: null });
 const same = (check, look) => isDeepStrictEqual(found(check), found(look));
 
 // given can replace every reader, the clock, the process and the time limits (the unit tests)
@@ -106,8 +106,8 @@ function createGuide(given) {
         try {
             const store = d.store();
             const [incident, events] = await Promise.allSettled([store.get(id), store.events(id)]);
-            if (incident.status !== 'fulfilled' || events.status !== 'fulfilled') return null;
-            return incident.value ? { incident: incident.value, events: events.value } : { incident: null, events: [] };
+            // events that could not be read are missing here, and the press is refused for them
+            return incident.status === 'fulfilled' ? { incident: incident.value, events: events.value } : null;
         } finally { reads -= 1; }
     });
 
@@ -204,7 +204,7 @@ function createGuide(given) {
     // is asked on them before a button is pressed, and nothing here waits for them
     function forIncident(incident, events) {
         const guide = guideOf(incident, events);
-        if (guide && guide.refused === null && !guide.closed && guide.stepsLeft) d.prepare();
+        if (guide && !guide.closed && guide.stepsLeft) d.prepare();
         return { guide, events: Array.isArray(events) ? events.filter((e) => !guideEvent(e)) : events };
     }
 

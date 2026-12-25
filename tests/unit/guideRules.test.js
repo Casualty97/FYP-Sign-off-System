@@ -510,6 +510,9 @@ test('only the four rows nearest to the first slow check are kept, with how many
     // also one that began long after the others
     const now = at(120), six = archive([...[12, 13, 14, 15, 50].map((min) => run(at(min), at(min, 20))), run(at(110), null)], { now, asked: askedOf({ now }) });
     assert.deepEqual(six.runs.map((r) => r.start), [at(13), at(14), at(15), at(110)]);
+    // one that began long after the first slow check is no lead, so it never takes the place of one that can be
+    const lead = archive([...[-170, -120, -60, -30].map((min) => run(at(min), at(14, 30))), run(at(50), at(55))], { now, asked: askedOf({ now }) });
+    assert.deepEqual([lead.count, lead.runs.map((r) => r.start)], [5, [at(-170), at(-120), at(-60), at(-30)]]);
 });
 
 // the readings from inside both servers around the opening: one line every 30 s, 10 minutes before it to 3 minutes after
@@ -875,6 +878,9 @@ test('the first final answer to a check counts, and later ones change nothing', 
     assert.deepEqual([checks(events).archive.outcome, checks(events).archive.runs[0].ended], ['lead', 'running']);
     events.push(guideEvent(35, 'recheck', { checks: [archive(null, { busy: false })] }));
     assert.equal(checks(events).archive.outcome, 'lead', 'seen running before, and only this try could not be read');
+    // it began two days before, and its end was never recorded: that is final, or the archive would seem to run for ever
+    const old = [started(1240, { archive: archive([run(at(-2900), null)]) }), guideEvent(35, 'recheck', { reading: reading(35, 1240), checks: [archive([run(at(-2900), null, { live: false, status: 'interrupted' })], { starting: false })] })];
+    assert.deepEqual([checks(old.slice(0, 1)).archive.outcome, checks(old).archive.outcome, checks(old).archive.reason, rules.mayAsk(checks(old).archive)], ['lead', 'unknown', 'not-recorded', false]);
     assert.equal(checks([...events, guideEvent(36, 'recheck', { checks: [archive([])] })]).archive.outcome, 'lead', 'a missing row does not undo what was seen');
     // the server restarted during the run, so its end is not known: that is news and replaces "still running", and it stays a lead
     const restarted = [...events, guideEvent(40, 'recheck', { checks: [archive([run(at(11), at(38), { restarted: true })], { now: at(40) })] })];

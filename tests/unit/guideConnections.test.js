@@ -87,6 +87,28 @@ test('a press right after the box was opened uses the connections that are on th
     const [, ms] = await took();
     assert.ok(ms >= 90 && ms < 190, `${ms} ms`);
     assert.equal(s.made, 3);
+    // looking again takes nothing away from a question, and a question that is out counts as one of the three
+    c.prepare();
+    await Promise.all([took(), took(), took()]);
+    assert.equal(s.made, 3);
+    s.kill();
+    await until(() => s.open === 0);
+    await wait(20);
+    s.made = 0;
+    const own = took();
+    await until(() => s.made === 1);
+    await wait(210);
+    c.prepare();
+    await own;
+    await wait(250);
+    assert.equal(s.made, 3);
+    // more questions than the three that were prepared: the others open their own
+    s.kill();
+    await until(() => s.open === 0);
+    await wait(20);
+    s.made = 0;
+    c.prepare();
+    assert.deepEqual([(await Promise.all(['a', 'b', 'c', 'd', 'e'].map((x) => took('SELECT ' + x)))).map(([said]) => said), s.made], [['a', 'b', 'c', 'd', 'e'], 5]);
     // a question that is over before its connection came leaves it to the next one
     s.kill();
     await until(() => s.open === 0);
@@ -105,6 +127,37 @@ test('a press right after the box was opened uses the connections that are on th
     await wait(50);
     s.kill();
     assert.deepEqual((await Promise.all(lost)).map(([said]) => said), Array(3).fill('PROTOCOL_CONNECTION_LOST'));
+});
+
+test('what a question does with the connection that it gets, step by step', async () => {
+    // a pool that hands out what the test says, when it says it
+    const asked = [], log = [];
+    const pool = { on: (sign, fn) => { pool.made = fn; }, getConnection: (done) => asked.push(done) };
+    const give = (i, name) => {
+        const connection = { on() {}, release: () => log.push(name + ' back'), destroy: () => log.push(name + ' goodbye'), stream: { destroy: () => log.push(name + ' closed') }, query: (question, done) => { log.push(name + ' asked'); connection.answer = done; } };
+        pool.made(connection);
+        asked[i](null, connection);
+        return connection;
+    };
+    const c = createConnections({ ...LIMITS, setupMs: 60, questionMs: 60, pool: () => pool });
+    // one of the three on their way fails: the question waits for the next one, and its error reaches nobody
+    c.prepare();
+    const first = c.query('SELECT 1', []);
+    asked[0](new Error('refused'));
+    const b = give(1, 'b');
+    give(2, 'c');
+    b.answer(null, [7]);
+    assert.deepEqual([await first, log.splice(0)], [[7], ['b asked', 'c back', 'b back']]);
+    // a question that never gets an answer: its connection is told goodbye, and closed without waiting for the other side
+    const second = assert.rejects(c.query('SELECT 1', []), { code: 'GUIDE_TOO_LATE' });
+    asked[3](null, b);
+    await second;
+    assert.deepEqual(log.splice(0), ['b asked', 'b goodbye', 'b closed']);
+    // a connection that comes when its question is over is kept, and nothing is asked on it
+    const third = assert.rejects(c.query('SELECT 1', []), { code: 'GUIDE_TOO_LATE' });
+    await third;
+    give(4, 'd');
+    assert.deepEqual(log.splice(0), ['d back']);
 });
 
 test('at most five connections are open, and a question that finds none free is refused at once and never waits', async (t) => {

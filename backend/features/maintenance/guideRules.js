@@ -358,7 +358,7 @@ function checksOf(steps) {
     for (const check of steps.flatMap((step) => step.checks)) {
         const had = checks[check.key];
         const undoes = had && had.outcome === 'lead' && check.outcome !== 'lead' && check.reason !== 'not-recorded';
-        if (askLater(had) ? !askLater(check) : mayAsk(had) && !undoes) checks[check.key] = check;
+        if (askLater(had) || (mayAsk(had) && !undoes)) checks[check.key] = check;
     }
     return checks;
 }
@@ -464,7 +464,7 @@ function nextStep(state, { closed, closedAt, busy, now, maxAgeMs }) {
     const offered = !checks.restart && steps.some((step, i) => {
         if (!open && number(closedAt) !== null && step.at >= closedAt) return false;
         const then = steps.slice(0, i + 1);
-        const read = then.findLast((one) => one.reading || ['start', 'recheck'].includes(one.did));
+        const read = then.findLast((one) => one.reading);
         return follow({ steps: then, checks: checksOf(then), newest: read ? read.reading : null }, { open: true, busy: false, now: step.at, maxAgeMs }).next === 'restart';
     });
     const left = open ? [['restart', reason]] : ['disk', 'restart'].filter((key) => !checks[key] && !(key === 'restart' && offered)).map((key) => [key, 'closed']);
@@ -472,7 +472,7 @@ function nextStep(state, { closed, closedAt, busy, now, maxAgeMs }) {
         next: next === null && offered ? 'asked-restart' : next,
         again: RECORDS.filter((key) => mayAsk(checks[key])), leftOut: left.filter((step) => step[1]).map(([key, why]) => ({ key, reason: why })),
         askFirst: next === 'restart' ? ['exports', 'backup', 'archive'] : [],
-        answers: ['disk', 'backup', 'restart'].filter((key) => next === key || (key === 'restart' && offered) || askLater(key === 'backup' && checks.backup)),
+        answers: ['disk', 'backup', 'restart'].filter((key) => next === key || (key === 'restart' && offered) || askLater(checks[key])),
         recheck: open
     };
 }
