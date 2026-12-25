@@ -176,6 +176,33 @@ test('a test file that hangs is ended, red and named, also when its tests passed
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 
+test('the program itself: a skipped group is counted, a file that only skips is red in CI and named on a PC, a wrong name is red', () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-run-')), unit = path.join(folder, 'tests', 'unit');
+    try {
+        fs.mkdirSync(unit, { recursive: true });
+        fs.copyFileSync(path.join(__dirname, '..', 'run-unit.js'), path.join(folder, 'tests', 'run-unit.js'));
+        fs.copyFileSync(path.join(__dirname, 'consoleToStderr.js'), path.join(unit, 'consoleToStderr.js'));
+        const put = (name, text) => fs.writeFileSync(path.join(unit, name), `const { test, describe } = require('node:test'); ${text}`);
+        const run = (CI) => {
+            const env = { ...process.env, CI, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' };
+            delete env.NODE_TEST_CONTEXT;
+            const r = spawnSync(process.execPath, [path.join(folder, 'tests', 'run-unit.js')], { encoding: 'utf8', env, timeout: 60000 });
+            return [r.status, r.stdout.split('\n').filter((line) => /^(Unit tests|failed|not complete|only skipped)/.test(line)).join('\n')];
+        };
+        put('a.test.js', "test('fine', () => {}); describe('group', () => { test('fine too', () => {}); }); describe.skip('left out', () => { test('never', () => {}); });");
+        assert.deepEqual(run('true'), [0, 'Unit tests, part 1 of 1: 1 of 1 test files, 2 tests, 2 passed, 1 skipped.']);
+        put('b.test.js', "test('needs Python', (t) => t.skip());");
+        const [[red, why], [green, said]] = [run('true'), run('')];
+        assert.deepEqual([red, green], [1, 0]);
+        assert.match(why, /^not complete: b\.test\.js ran no test$/m);
+        assert.match(said, /^only skipped here, and CI does not allow that: b\.test\.js ran no test$/m);
+        put('c.spec.js', "test('never runs', () => {});");
+        const [wrong, name] = run('');
+        assert.equal(wrong, 1);
+        assert.match(name, /^not complete: c\.spec\.js holds tests/m);
+    } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
 test('the search for test files finds this one, and only a real part is taken', () => {
     const found = runUnit.findTests(), folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-names-'));
     try {
