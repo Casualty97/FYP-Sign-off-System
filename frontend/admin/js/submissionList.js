@@ -161,7 +161,7 @@ function makeSubmissionList(cfg) {
                 : unread ? `<span class="audit-error" role="alert">The list could not be loaded: ${escapeHtmlSafe(unread.replace(/[.]$/, ''))}.</span> <button type="button" class="ui-link" onclick="${cfg.name}.load()">Try again</button>`
                     : cfg.all().length === 0 ? cfg.emptyText
                         : `${cfg.filteredText} <button type="button" class="ui-link" onclick="${cfg.clearFilters}">Clear filters</button>`;
-            body.innerHTML = `<tr><td colspan="${cfg.columns}" class="ui-empty">${words}</td></tr>`;
+            body.innerHTML = `<tr><td colspan="${cfg.columns}" class="ui-empty"><div class="ui-empty-words">${words}</div></td></tr>`;
             view.pager(0, 0);
             cfg.updateButtons();
             view.sync();
