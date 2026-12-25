@@ -126,7 +126,7 @@ test('a missing tablet is a warning only while Operating Hours say open: half an
     assert.deepEqual([seen(29.9, YESTERDAY), seen(30, YESTERDAY)], ['passed -', 'quiet warning'], 'nobody switched one on yet');
     assert.deepEqual([seen(11.9, 2), seen(12, 2), seen(10, 0)], ['passed -', 'quiet warning', 'quiet warning'], 'it was on, and stopped');
     assert.deepEqual([seen(300, null), seen(300, 299.5)], ['passed -', 'ready -'], 'a kiosk that never had a tablet misses none');
-    assert.deepEqual([seen(1, YESTERDAY, { since: null }), seen(1, -20, { since: null })], ['quiet warning', 'quiet warning'], 'open for longer than a day');
+    assert.deepEqual([seen(1, YESTERDAY, { since: opened - 24 * H }), seen(1, -20, { since: opened - 24 * H })], ['quiet warning', 'quiet warning'], 'open for longer than a day');
     assert.deepEqual([seen(300, 200, null), seen(300, YESTERDAY, null)], ['quiet told', 'passed -'], 'no hours are set');
 });
 
@@ -137,7 +137,7 @@ test('the opening that counts is the last one of the past day, and hours that sa
     assert.equal(hoursOf(null, at(14)), null);
     assert.deepEqual([hoursOf(day, at(14)), hoursOf(day, at(8)), hoursOf(day, at(20))], [{ since: at(9) }, null, null]);
     assert.deepEqual([hoursOf(lunch, at(11)), hoursOf(lunch, at(12, 30)), hoursOf(lunch, at(13, 5))], [{ since: at(9) }, null, { since: at(13) }]);
-    assert.deepEqual(hoursOf([policy(1, '00:00', '12:00'), policy(2, '12:00', '00:00')], at(14)), { since: null }, 'open day and night');
+    assert.deepEqual(hoursOf([policy(1, '00:00', '12:00'), policy(2, '12:00', '00:00')], at(14)), { since: at(14, 0, 4) }, 'open day and night: since a day ago at least');
 });
 
 test('the strongest line needs all of it: the kiosk known to be open, no open fault and a run that is not from the future', () => {

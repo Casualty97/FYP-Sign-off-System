@@ -54,19 +54,19 @@ function tabletsOf(check, now) {
     return { state: day(lastAt) === day(now) ? 'stopped' : 'none-today', online, lastAt: new Date(lastAt).toISOString() };
 }
 
-// Since when Operating Hours say that the kiosk is open: { since }, null in it when that is longer than a day. null when no
-// hours decide it (list: openState.policiesInForce()) or when they say closed
+// Since when Operating Hours say that the kiosk is open: { since }, the last opening, or a day ago when there was none in that
+// time. null when no hours decide it (list: openState.policiesInForce()) or when they say closed
 function hoursOf(list, now) {
     if (!list) return null;
-    const last = policies.transitions(list, new Date(now - DAY_MS), new Date(now)).pop();
-    return last && !last.on ? null : { since: last ? last.at.getTime() : null };
+    const from = now - DAY_MS, last = policies.transitions(list, new Date(from), new Date(now)).pop();
+    return last && !last.on ? null : { since: last ? last.at.getTime() : from };
 }
 
 // Whether a tablet should be reporting by now. Only hours that say open can tell: without them the kiosk counts as open at
 // night too. After an opening the tablets get half an hour, and once one reported, tabletsOf waits its 10 minutes
 function expected(seen, hours, now) {
     if (!hours) return false;
-    return hours.since === null || now - hours.since >= SETTLE_MS || Date.parse(seen.lastAt) >= hours.since;
+    return now - hours.since >= SETTLE_MS || Date.parse(seen.lastAt) >= hours.since;
 }
 
 // status: runner.status(). open: openState.current(), null when it cannot be read. hours: hoursOf(). tablets: the Tablets
