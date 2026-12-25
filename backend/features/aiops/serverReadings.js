@@ -222,7 +222,8 @@ function status() {
 
 // both servers' lines from fromMs to toMs, oldest first. A missing file or a damaged line is skipped; a file that
 // exists but cannot be read gives null for that server, so the page says "could not be read", not "no readings".
-async function readWindow(fromMs, toMs, dir = DIR) {
+// The lines are looked for where this process writes its own.
+async function readWindow(fromMs, toMs, dir = state.dir) {
     const out = {};
     for (const server of SERVERS) {
         let lines = [];

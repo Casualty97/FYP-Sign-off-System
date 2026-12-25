@@ -50,7 +50,11 @@ function standInMysql(kiosk) {
     const connection = () => ({
         query(sql, params, callback) { reply(callback, ask(sql, params)); },
         beginTransaction(callback) { reply(callback); },
-        commit(callback) { kiosk.commits++; reply(callback); },
+        commit(callback) {
+            kiosk.commits++;
+            const answer = (error) => reply(callback, error);
+            if (kiosk.onCommit) kiosk.onCommit(answer); else answer();
+        },
         rollback(callback) { kiosk.rollbacks++; reply(callback); },
         release() {}
     });
@@ -73,7 +77,7 @@ function standInMysql(kiosk) {
 }
 
 // settings(config) may change the parameters the routes read; answer(sql, params) may give the rows of a statement;
-// users are the rows of the users table; mysql is a driver of its own in place of the stand in (memoryMysql.js)
+// kiosk.onCommit(answer) may answer a commit later or with an error; users are the rows of the users table; mysql is a driver of its own in place of the stand in (memoryMysql.js)
 function create({ settings, answer, users = [], mysql } = {}) {
     for (const file of Object.keys(require.cache)) {
         if (file.startsWith(BACKEND + path.sep)) delete require.cache[file];
@@ -114,6 +118,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
     const app = express();
     app.use(express.json({ limit: '50mb' }));
     app.use((req, res, next) => { req.session = req.socket.testSession; next(); });
+    app.use('/api/feedback', (req, res, next) => (kiosk.recorder ? kiosk.recorder(req, res, next) : next())); // a test may put the recorder of the live twin here
     app.use('/api/feedback', require('../../../backend/core/requestAddress').watch); // as in both servers
     app.use('/api/feedback', kiosk.feedback);
     app.use('/api/pledgeboard', kiosk.pledgeboard);
