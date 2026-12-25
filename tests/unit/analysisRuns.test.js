@@ -19,7 +19,7 @@ const { REPLACED_TEXT } = require('../../backend/features/admin/analysisRuns');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const modes = { RULE_BASED: 'rule-based', XENOVA: 'xenova', LOCALGPT: 'localgpt', QWEN: 'qwen', GEMMA: 'gemma' };
-let rows = [], dbMs = 0, modelMs = 0, asked = [], errors = [], fail = false, save = async () => {};
+let rows = [], dbMs = 0, modelMs = 0, asked = [], errors = [], fail = false, broken = '', save = async () => {};
 const stand = {
     auth: {}, require: Module.createRequire(FILE), analysis_modes: modes, aiSettings: { on: () => true }, LOCAL_AI_OFF_TEXT: 'off', forLog: String,
     db: { all: (sql, params, done) => setTimeout(done, dbMs, fail ? new Error('gone') : null, rows) },
@@ -27,7 +27,7 @@ const stand = {
     getAnalysisModelName: (mode) => mode, normalizeInsightText: (value) => String(value), isUsefulInsightText: () => true,
     feedbackAnalysisCacheStore: { normalizeAnalysisText: (value) => value, getMany: async () => new Map(), saveMany: () => save() },
     feedbackModels: require('../../backend/features/admin/feedbackModels'),
-    classifySentiment: async (value, mode) => { asked.push(mode + ' ' + value); if (mode !== 'rule-based') await sleep(modelMs); return 'neutral'; },
+    classifySentiment: async (value, mode) => { asked.push(mode + ' ' + value); if (mode + ' ' + value === broken) throw new Error('the model is gone'); if (mode !== 'rule-based') await sleep(modelMs); return 'neutral'; },
     buildInsightCategories: () => [], buildSuggestedActions: () => [], feedbackSummary: () => ({}), INSIGHT_CONCERN_CATEGORIES: [], INSIGHT_COMPLIMENT_CATEGORIES: [],
     console: { debug() {}, log() {}, error: (...said) => errors.push(said.join(' ')) }
 };
@@ -38,7 +38,7 @@ new Function('router', ...Object.keys(stand), text)(router, ...Object.values(sta
 let server;
 test.before(() => new Promise((resolve) => { server = http.createServer(app).listen(0, '127.0.0.1', resolve); }));
 test.after(() => { server.closeAllConnections(); server.close(); });
-test.beforeEach(() => { rows = Array.from({ length: 10 }, (_, i) => ({ text: 'text ' + i })); dbMs = 40; modelMs = 20; save = async () => {}; asked = []; errors = []; fail = false; });
+test.beforeEach(() => { rows = Array.from({ length: 10 }, (_, i) => ({ text: 'text ' + i })); dbMs = 40; modelMs = 20; broken = ''; save = async () => {}; asked = []; errors = []; fail = false; });
 
 // { answer, leave }: the answer is null when none came in time or the browser left
 function press(mode) {
@@ -94,12 +94,15 @@ test('a run whose page was closed stops its work', async () => {
 });
 
 test('a run that is replaced while its answers are saved, or while the database fails, gives one answer', async () => {
-    let saved;
-    const saving = new Promise((resolve) => { save = () => { save = async () => {}; resolve(); return new Promise((done) => { saved = done; }); }; });
-    const first = press('qwen'); await saving; // every text has its answer, and those are being saved now
-    const second = press('gemma'), told = await first.answer;
-    saved(); // the older run goes on from here, and has nothing left to say
-    assert.deepEqual([told.status, (await second.answer).status, errors], [409, 200, []]);
+    for (const at of ['', 'qwen text 5']) { // every text has its answer, or the model failed at the sixth
+        let saved;
+        const saving = new Promise((resolve) => { save = () => { save = async () => {}; resolve(); return new Promise((done) => { saved = done; }); }; });
+        broken = at;
+        const first = press('qwen'); await saving;
+        const second = press('gemma'), told = await first.answer;
+        saved(); // the older run goes on from here, and has nothing left to say
+        assert.deepEqual([told.status, told.body.replaced, (await second.answer).status, errors], [409, true, 200, []]);
+    }
     fail = true;
     const third = press('qwen'); await sleep(10);
     const fourth = press('gemma');
