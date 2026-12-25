@@ -496,6 +496,9 @@ test('one row that MySQL never takes does not hold up the others, and the memory
     }
     assert.equal(await last, false, 'no place left');
     assert.deepEqual([unrecorded(1000, 9999), unrecorded(1, 1)], [MAX_WAITING + 5, 1], 'the ones without a place are still counted');
+    for (let i = 0; i < 1000; i++) rowFor(at(9000))(async () => { throw new Error('away'); });
+    await settle(1100);
+    assert.equal(unrecorded(1, 9999), MAX_WAITING + 1000, 'that list has a limit too');
     void bad;
 });
 
