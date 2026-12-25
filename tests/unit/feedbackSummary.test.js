@@ -55,8 +55,9 @@ test('the period is the one of the answers that were read, in Singapore days', (
     assert.equal(period(), 'Feedback that is not archived');
 });
 
-test('pledges are counted by their source', () => {
-    assert.equal(summary(split(0, 3, 0), { items: [{ source: 'Pledge' }, { source: 'Answer' }, { source: 'Pledge' }] }).pledgeMentions, 2);
+test('the summary tells how many pledges are not in its numbers', () => {
+    assert.equal(feedbackSummary([], split(0, 3, 0), [], [], 2).pledgesLeftOut, 2);
+    assert.equal(summary(split(0, 3, 0)).pledgesLeftOut, 0);
 });
 
 test('many negative answers: from 35 in 100, and never for a handful', () => {
@@ -70,7 +71,7 @@ test('many negative answers: from 35 in 100, and never for a handful', () => {
 test('the page shows the sentences of the server and works out no tone of its own', async () => {
     const elements = {};
     const element = (id) => (elements[id] ||= { id, style: {}, dataset: {}, textContent: '', innerHTML: '', value: 'rule-based', selectedIndex: 0, options: [{ text: 'Rule-based', textContent: 'Rule-based' }], selectedOptions: [{ textContent: 'Rule-based' }], addEventListener() {}, classList: { add() {}, remove() {}, toggle() {} } });
-    const answer = { success: true, sentiment: split(1, 99, 0), analyzedItems: [], insights: { summary: { tone: 'neutral', text: 'Most responses are <neutral> (99 of 100).', period: '12 Nov 2026 to 25 Dec 2026, without archived feedback', pledgeMentions: 7 }, topConcerns: [], topCompliments: [], suggestedActions: [] } };
+    const answer = { success: true, sentiment: split(1, 99, 0), analyzedItems: [], insights: { summary: { tone: 'neutral', text: 'Most responses are <neutral> (99 of 100).', period: '12 Nov 2026 to 25 Dec 2026, without archived feedback', pledgesLeftOut: 7 }, topConcerns: [], topCompliments: [], suggestedActions: [] } };
     const page = vm.createContext({
         console: { log() {}, error() {}, warn() {} }, AbortController, setTimeout: () => 0, clearTimeout() {}, encodeURIComponent,
         sessionStorage: { getItem: () => '' }, localStorage: { getItem: () => null },
@@ -85,7 +86,7 @@ test('the page shows the sentences of the server and works out no tone of its ow
     const html = elements['feedback-analysis-output'].innerHTML;
     assert.match(html, /Most responses are &lt;neutral&gt; \(99 of 100\)\./);
     assert.match(html, /<strong>Period:<\/strong> 12 Nov 2026 to 25 Dec 2026, without archived feedback/);
-    assert.match(html, /<strong>Pledge mentions:<\/strong> 7</);
+    assert.match(html, /<strong>Pledges left out:<\/strong> 7, they are picked from a list and say nothing about the visit</);
     assert.match(html, /<h4>Summary<\/h4>/);
     assert.doesNotMatch(html, /overall tone|All time<\/span>|AI insight|undefined|repeated/);
 });

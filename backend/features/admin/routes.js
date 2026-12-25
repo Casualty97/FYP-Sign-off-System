@@ -314,6 +314,7 @@ const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings
 const { saveRoute } = require('../aiSettings/saveRoute'); // <Jun Kai/> saving the AI Settings page
 const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
 const { feedbackSummary, manyNegative } = require('../analysis/summary'); // <Jun Kai/> its summary in plain sentences
+const { judge, names } = require('../analysis/wordRules'); // <Jun Kai/> what the visitors' words say
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -501,9 +502,10 @@ router.get('/intervention-alerts', auth.requireAuth, (req, res) => {
     `;
 
     const answersQuery = `
-        SELECT fa.answer_value AS text, fa.created_at
+        SELECT fa.answer_value AS text, q.question_text AS question, fa.created_at
         FROM feedback_answers fa
         JOIN feedback f ON fa.feedback_id = f.id
+        LEFT JOIN questions q ON fa.question_id = q.id
         WHERE fa.answer_value IS NOT NULL
           AND TRIM(fa.answer_value) != ''
           AND f.is_active = 1
@@ -1718,8 +1720,12 @@ router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
           AND TRIM(fa.answer_value) != ''
           AND f.is_active = 1
           AND f.archive_status = 'not_archived'
+        UNION ALL
+        SELECT f.id, u.name, DATE_FORMAT(CONVERT_TZ(f.created_at, '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s'), u.name, 'Name', 'Visitor name'
+        FROM feedback f JOIN users u ON f.user_id = u.id
+        WHERE f.is_active = 1 AND f.archive_status = 'not_archived'
         ORDER BY date DESC
-    `;
+    `; // <Jun Kai/> the names too: a name stands on the tree and on the pledge board
 
     db.all(query, [], (err, rows) => {
         if (err) {
@@ -1744,12 +1750,15 @@ router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
             })
             .filter(Boolean);
 
-        const flaggedFeedbackIds = [...new Set(flagged.map(item => item.feedback_id))];
+        // <Jun Kai start> a word in the name hides nothing from the tree, so it is on the list but not in these numbers
+        const texts = flagged.filter(item => item.source !== 'Name');
+        const flaggedFeedbackIds = [...new Set(texts.map(item => item.feedback_id))];
+        // <Jun Kai end>
 
         return res.json({
             success: true,
             keywords: FLAGGED_FEEDBACK_KEYWORDS,
-            flaggedCount: flagged.length,
+            flaggedCount: texts.length,
             flaggedFeedbackIds,
             feedbackCount: flaggedFeedbackIds.length,
             flagged
@@ -1939,21 +1948,6 @@ function throwIfAnalysisAborted(signal) {
     }
 }
 
-const INSIGHT_POSITIVE_KEYWORDS = [
-    'good', 'great', 'excellent', 'amazing', 'awesome', 'wonderful', 'fantastic',
-    'love', 'best', 'perfect', 'beautiful', 'happy', 'enjoy', 'impressed',
-    'satisfied', 'recommend', 'superb', 'outstanding', 'brilliant', 'nice',
-    'helpful', 'clear', 'easy', 'friendly', 'interesting', 'fun', 'smooth'
-];
-
-const INSIGHT_NEGATIVE_KEYWORDS = [
-    'bad', 'terrible', 'awful', 'horrible', 'worst', 'hate', 'poor',
-    'disappointing', 'disappointed', 'useless', 'waste', 'angry', 'frustrated',
-    'annoyed', 'unhappy', 'dislike', 'rubbish', 'pathetic', 'mediocre',
-    'negative', 'concerning', 'problem', 'issue', 'difficult', 'confusing',
-    'slow', 'broken', 'error', 'unclear', 'boring', 'hard', 'cannot', "can't"
-];
-
 const INSIGHT_CONCERN_CATEGORIES = [
     {
         label: 'Usability or navigation confusion',
@@ -2000,18 +1994,12 @@ function isUsefulInsightText(text) {
     return true;
 }
 
+// <Jun Kai/> "fun" and "bad" are shorter than a useful text, but the rules know them
+const rulesCanRead = (text) => isUsefulInsightText(text) || judge(text).words.length > 0;
+
 function countKeywordHits(text, keywords) {
     const lower = text.toLowerCase();
     return keywords.reduce((count, keyword) => count + (lower.includes(keyword) ? 1 : 0), 0);
-}
-
-function classifyRuleBasedSentiment(text) {
-    const positiveScore = countKeywordHits(text, INSIGHT_POSITIVE_KEYWORDS);
-    const negativeScore = countKeywordHits(text, INSIGHT_NEGATIVE_KEYWORDS);
-
-    if (positiveScore > negativeScore) return 'positive';
-    if (negativeScore > positiveScore) return 'negative';
-    return 'neutral';
 }
 
 // Xenova Analysis Engine
@@ -2073,7 +2061,7 @@ async function classifySentiment(text, mode, signal) {
         case analysis_modes.GEMMA: return await analyzeWithGemma(text, signal);
 
         case analysis_modes.RULE_BASED:
-        default: return classifyRuleBasedSentiment(text);
+        default: return judge(text).tone; // <Jun Kai/>
     }
 }
 
@@ -2083,6 +2071,9 @@ function buildInsightCategories(items, categories, sentimentFilter) {
     return categories.map(category => {
         const matches = items.filter(item => {
             if (sentimentFilter && item.sentiment !== sentimentFilter) return false;
+            // <Jun Kai start> by the rules: only the parts of the text that made its tone. An engine's answers as before
+            if (item.about !== undefined) return names(item.about, category.keywords);
+            // <Jun Kai end>
             return countKeywordHits(item.text, category.keywords) > 0;
         });
 
@@ -2233,24 +2224,17 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
     (feedbackRows || []).forEach(row => {
         const metadata = parseAlertMetadata(row.metadata);
         const dateKey = getSgtDateKey(row.created_at);
-        const pledge = normalizeInsightText(row.comment);
-        if (isUsefulInsightText(pledge)) {
-            textItems.push({
-                text: pledge,
-                dateKey,
-                created_at: row.created_at,
-                source: 'Pledge'
-            });
-        }
+        // <Jun Kai/> a pledge is picked from a list and says nothing about the visit, so only the answers are read below
         row._alertMetadata = metadata;
         row._alertDateKey = dateKey;
     });
 
     (answerRows || []).forEach(row => {
         const text = normalizeInsightText(row.text);
-        if (isUsefulInsightText(text)) {
+        if (rulesCanRead(text)) { // <Jun Kai/>
             textItems.push({
                 text,
+                question: row.question, // <Jun Kai/>
                 dateKey: getSgtDateKey(row.created_at),
                 created_at: row.created_at,
                 source: 'Answer'
@@ -2266,32 +2250,15 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
 
     const thisWeekItems = textItems.filter(item => item.dateKey >= thisWeekStart);
     const previousWeekItems = textItems.filter(item => item.dateKey >= previousWeekStart && item.dateKey < thisWeekStart);
-    //const negativeThisWeek = thisWeekItems.filter(item => classifySentiment(item.text) === 'negative');
-    const negativeThisWeekResults = await Promise.all(
-        thisWeekItems.map(async item => {
-            const sentiment = await classifySentiment(item.text, analysis_modes.RULE_BASED);
-            return sentiment === 'negative';
-        })
-    );
-
-    const negativeThisWeek = thisWeekItems.filter((_, index) => negativeThisWeekResults[index]);
-    //const negativePreviousWeek = previousWeekItems.filter(item => classifySentiment(item.text) === 'negative');
-    const negativePreviousWeekResults = await Promise.all(
-        previousWeekItems.map(async item => {
-            const sentiment = await classifySentiment(item.text, analysis_modes.RULE_BASED);
-            return sentiment === 'negative';
-        })
-    );
-
-    const negativePreviousWeek = previousWeekItems.filter((_, index) => negativePreviousWeekResults[index]);
+    const negativeThisWeek = thisWeekItems.filter(item => judge(item.text, item.question).tone === 'negative'); // <Jun Kai/> the rule of Feedback Reports
 
     const negativeRate = thisWeekItems.length > 0 ? negativeThisWeek.length / thisWeekItems.length : 0;
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
     const focusKeywords = campaignKeywords.length > 0 ? campaignKeywords : foodWasteKeywords;
-    const focusThisWeek = thisWeekItems.filter(item => countKeywordHits(item.text, focusKeywords) > 0);
-    const focusPreviousWeek = previousWeekItems.filter(item => countKeywordHits(item.text, focusKeywords) > 0);
+    const focusThisWeek = thisWeekItems.filter(item => names(item.text, focusKeywords)); // <Jun Kai/> whole words
+    const focusPreviousWeek = previousWeekItems.filter(item => names(item.text, focusKeywords)); // <Jun Kai/>
     const pendingPledges = (feedbackRows || []).filter(row => {
         const metadata = row._alertMetadata || {};
         return normalizeInsightText(row.comment) && metadata.pledgeStatus === 'pending';
@@ -2326,12 +2293,13 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
         ));
     }
 
-    if ((negativeThisWeek.length >= 3 && negativeRate >= 0.3) || pendingPledges.length >= 2) {
+    const manyNegativeAnswers = negativeThisWeek.length >= 3 && negativeRate >= 0.3; // <Jun Kai/>
+    if (manyNegativeAnswers || pendingPledges.length >= 2) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
             negativeThisWeek.length >= 5 || pendingPledges.length >= 4 ? 'high' : 'medium',
-            'Negative feedback needs review',
-            `${negativeThisWeek.length} negative text response(s) and ${pendingPledges.length} pending pledge(s) were detected in the active feedback set.`,
+            manyNegativeAnswers ? 'Negative feedback needs review' : 'Pledges wait for a decision', // <Jun Kai/>
+            `${negativeThisWeek.length} negative answer${negativeThisWeek.length === 1 ? '' : 's'} this week and ${pendingPledges.length} pledge${pendingPledges.length === 1 ? '' : 's'} waiting for a decision.`, // <Jun Kai/>
             'Open the feedback insight summary and pledge moderation table, then resolve the repeated concern before the next kiosk session.',
             `${negativeThisWeek.length} negative`
         ));
@@ -2441,12 +2409,15 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
         try {
             throwIfAnalysisAborted(signal);
             const modelName = getAnalysisModelName(mode);
-            const rawItems = (rows || []).map(row => ({
+            // <Jun Kai start> a pledge is picked from a list and says nothing about the visit: it is only counted
+            const answers = (rows || []).filter(row => row.source !== 'Pledge'), pledgesLeftOut = (rows || []).length - answers.length;
+            // <Jun Kai end>
+            const rawItems = answers.map(row => ({
                 text: normalizeInsightText(row.text),
                 question: row.question || row.source || 'Feedback',
                 source: row.source || 'Feedback',
                 date: row.created_at
-            })).filter(item => isUsefulInsightText(item.text));
+            })).filter(item => (modelModes.includes(mode) ? isUsefulInsightText(item.text) : rulesCanRead(item.text))); // <Jun Kai/>
 
             const cacheableMode = mode !== analysis_modes.RULE_BASED;
             const uniqueItems = [];
@@ -2473,7 +2444,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             // cached), and switching the model modes off on the AI Settings page stops a running analysis
             const usesModel = modelModes.includes(mode);
             const run = await feedbackModels.analyseAll({
-                items: uniqueItems,
+                items: usesModel ? uniqueItems : [], // the rules read each answer below, together with its question
                 cached: cachedItems,
                 classify: (text) => classifySentiment(text, mode, signal),
                 signal,
@@ -2496,6 +2467,12 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             // <Jun Kai end>
 
             const items = rawItems.map(item => {
+                // <Jun Kai start>
+                if (!usesModel) {
+                    const { tone, words, about } = judge(item.text, item.question);
+                    return { ...item, sentiment: tone, words, about, cached: false };
+                }
+                // <Jun Kai end>
                 const normalizedText = feedbackAnalysisCacheStore.normalizeAnalysisText(item.text);
 
                 return {
@@ -2530,12 +2507,12 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
                 sentiment
             );
 
-            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments); // <Jun Kai/>
+            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments, pledgesLeftOut); // <Jun Kai/>
 
             return res.json({
                 success: true,
                 sentiment,
-                analyzedItems: items,
+                analyzedItems: items.map(({ about, ...item }) => item), // <Jun Kai/>
                 insights: {
                     summary,
                     topConcerns,

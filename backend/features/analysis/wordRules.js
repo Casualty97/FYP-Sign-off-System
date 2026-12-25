@@ -13,40 +13,40 @@ const WORDS = {
     good: `fun enjoy enjoys enjoyed enjoying enjoyable interesting intresting intersting excellent amazing amazin amazng awesome awsome
         wonderful fantastic superb outstanding brilliant impressed impressive informative insightful engaging entertaining cool cute
         lovely loved liked shiok inspiring inspired satisfied recommend recommended recomend exciting excited fascinating memorable
-        delighted wow yay thanks thx bagus seronok 👍 👏 😀 😃 😄 😁 😆 😊 🙂 😍 🥰 🤩 😎 🥳 🎉 💯 ❤ 💚 💙 💛`,
+        delighted wow yay thanks thx tq bagus seronok menarik 👍 👏 😀 😃 😄 😁 😆 😊 🙂 😍 🥰 🤩 😎 🥳 🎉 💯 ❤ 💚 💙 💛`,
     goodOf: `good gud great nice best perfect beautiful happy glad love loves loving clean clear clearly easy helpful helpfull useful
         usefull friendly freindly smooth smoothly pleasant comfortable`,
     bad: `boring borring bored annoying annoyed annoy confusing confussing confused complicated *disappoint *disappoints *disappointed
         *disappointing *disappointment *dissapointed *dissapointing *disapointed *disapointing *frustrated *frustrating *frustration
         *crash *crashes *crashed *crashing *useless lag lags lagged lagging laggy glitch glitches glitchy stuck unfriendly unhelpful
         unclear unhappy uncomfortable uninteresting unpleasant unresponsive rude lousy sucks sucked lame meh tiring noisy crowded
-        overcrowded smelly blur blurry upset mediocre regret dislike dislikes disliked sian jialat teruk bosan 👎 😡 😠 🤬 🤮 😒 🙁 ☹`,
+        overcrowded smelly blur blurry upset mediocre regret dislike dislikes disliked ignored shouted scolded sian jialat teruk bosan 👎 😡 😠 🤬 🤮 😒 🙁 ☹`,
     badOf: `*bad *badly *poor *poorly *problem *problems *terrible *terribly *terible *horrible *horribly *horible *awful *worst *broken
         *rubbish *error *errors *fail *fails *failed *failing *failure *failures *complaint *complaints complain complains complained
         complaining issue issues worse difficult dirty messy ugly angry sad slow slowly missing hang hangs hanged hanging hung froze
-        frozen freezing`,
+        frozen freezing jam jammed`,
     hardOf: 'hate hates hated hating threat threats violence violent offensive inappropriate',
     insult: `idiot idiots idiotic stupid stupidly stupidest dumb dumber dumbest pathetic hateful moron morons bastard bastards bitch
         bitches asshole assholes fuck fucks fucked fucker fucking shit shitty retard retarded`,
-    needs: `work works worked working load loads loading respond responds responding scan open submit print connect hear see read
-        understand like worth help helps helped care explain explained told`
+    needs: `work works worked working load loads loading respond responds responding scan open submit print connect type press click find
+        hear see read understand like worth help helps helped care explain explained told`
 };
 
 // Fixed phrases, read before single words, the longest first
 const PHRASES = {
-    good: `not bad|not too bad|not so bad|not that bad|not half bad|not too shabby|no complaint|no complaints|cant wait|cannot wait|can not wait|
+    good: `not bad|not too bad|not so bad|not that bad|isnt that bad|wasnt that bad|not half bad|not too shabby|no complaint|no complaints|cant wait|cannot wait|can not wait|
         cant complain|cannot complain|well done|good job|great job|good work|great work|nice work|thumbs up|couldnt be better|could not be better|
         cant be better|cannot be better|would recommend|definitely recommend|highly recommend|better than i|better than expected|even better|
-        much better|would come again|visit again|learned a lot|learnt a lot|learned alot|learnt alot|learned so much|learnt so much|thank you|thank u`,
+        much better|worth it|worth the|worth a|keep it up|come again|coming back|will come back|will be back|visit again|learned a lot|learnt a lot|learned alot|learnt alot|learned so much|learnt so much|thank you|thank u`,
     goodOf: 'i like|we like|really like|would love',
     bad: `waste of time|waste of money|waste my time|waste our time|wasted my time|wasted our time|wasting my time|wasting our time|
         dont waste my time|dont waste your time|dont waste your money|never again|out of order|fed up|not enough|no use|for nothing|could be better|
         can be better|should be better|could have been better|should have been better|long wait|long queue|long queues|long line|keep loading|
-        keeps loading|kept loading|cant be worse|couldnt be worse|cant get worse|cannot get worse`,
+        keeps loading|kept loading|expected better|expected more|expecting more|buang masa|cant be worse|couldnt be worse|cant get worse|cannot get worse`,
     badOf: 'hard to|difficult to|hard for|difficult for',
     insult: 'shut up|kill you|kill u|kill yourself|beat you up|beat u up|punch you|stab you',
     none: `not only|not just|no doubt|no thanks|no thank you|problem solving|solve problem|solve problems|solve the problem|solving problems|
-        solving the problem|my best|our best|best friend|eco friendly|environmentally friendly|hard work|trial and error|good morning|
+        solving the problem|my best|our best|best friend|eco friendly|environmentally friendly|hard work|hard to say|trial and error|good morning|
         good afternoon|good evening|good night|good day|good luck|good habit|good habits|cool down|slow down|hang out|hang your|clean up|
         clean energy|clean water|clean air|can kill you|could kill you`
 };
@@ -56,11 +56,11 @@ const NOT = set(`not dont doesnt didnt isnt arent wasnt werent cant cannot could
     nothing nobody tak tidak no`);
 const TAKES = set('never without zero'); // these take a word back and turn nothing: "never had a problem", "never nice" is not said
 // "isn't it awful" asks for a yes
-const ASKS = set('isnt arent wasnt werent'), ASKED = set('it this they he she');
+const ASKS = set('isnt arent wasnt werent'), ASKED = set('it this they he she you u we');
 const DEGREE = set('a the any very really so real big major single more further technical serious');
 // may stand between "not" and its word
 const FILLERS = set(`${[...DEGREE].join(' ')} an that this too quite at all as be been being is are was were am it its have has had having get
-    got feel felt find found even particularly super extremely actually exactly entirely completely always to seem seems of my our much think user`);
+    got feel felt find found even particularly super extremely actually exactly entirely completely always to seem seems of my our much think user i will`);
 const NOUNS = set('problem problems error errors complaint complaints crash crashes failure failures');
 // after these "not" is about something else: "I did not expect it to be this good"
 const STOPS = set('expect expected expecting believe know knew realise realize realised realized imagine only just doubt wonder thought');
@@ -109,9 +109,11 @@ function before(words, i, good) {
         if (word === '.' || BREAKS.has(word) || STOPS.has(word)) return null;
         if (word === 'never' && so) return null; // "never had so much fun"
         if (word === 'no') return { word, at: k, near: words.slice(k + 1, i).every((one) => DEGREE.has(one)), turns: true };
-        if (NOT.has(word)) return ASKS.has(word) && ASKED.has(words[k + 1]) ? null : { word, at: k, near: far === 0 || any, turns: true };
+        const next = words[k + 1], asks = ASKS.has(word) && (ASKED.has(next) || (next === 'that' && !good));
+        if (asks || (next === 'be' && (word === 'dont' || (word === 'not' && words[k - 1] === 'do')))) return null; // "don't be useless" is said to somebody
+        if (NOT.has(word)) return { word, at: k, near: far === 0 || any, turns: true };
         if (TAKES.has(word)) return { word, at: k, near: far === 0 };
-        if (good && far === 0 && WISHES.has(word)) return { word, at: k };
+        if (far === 0 && (good ? WISHES.has(word) : word === 'would')) return { word, at: k, wish: true };
         if (word === 'any' && far === 0 && !good) any = true;
         if (word === 'so' || word === 'such' || word === 'this') so = true;
         // "can't be more disappointed" takes nothing back
@@ -121,7 +123,7 @@ function before(words, i, good) {
 }
 
 // "No" and "nothing" can also be the whole answer in front of this one, so they take back little: "no errors"
-const takesBack = (not, word) => not !== 'nothing' && not !== 'nobody' && (NOUNS.has(word) || !/^(no|zero)$/.test(not));
+const takesBack = (not, word) => !/^no(thing|body)$/.test(not) && (NOUNS.has(word) || !/^(no|zero)$/.test(not)) && !(word === 'worst' && /^c/.test(not));
 
 // A flagged word in a sentence about the environment: "climate change is a big problem", "it is bad for the ocean", "poor countries".
 // Only the words next to it are looked at, and not the question, because the tree gets all answers of a visitor as one text
@@ -130,7 +132,9 @@ function ofTheWorld(words, i) {
     if (word === 'rubbish') return SORTING.has(words[i - 1]) || words[i + 1] === 'bin';
     if (word === 'poor' && PEOPLE.has(words[i + 1])) return true;
     if (!/^(bad|poor|problems?|threats?|worst|terrible|horrible|awful|fail)$/.test(word)) return false;
-    if (/^(problem|threat)/.test(word) && /^(environmental|global|climate|pollution|plastic|waste)$/.test(words[i - 1])) return true;
+    const world = (one) => /^(environment(al)?|global|climate|pollution|plastic|waste|ocean|planet|earth)$/.test(one);
+    if (/^(problem|threat)/.test(word) && world(words[i - 1])) return true;
+    if (/^problem/.test(word) && /^(of|with)$/.test(words[i + 1]) && words.slice(i + 2, i + 5).some(world)) return true;
     let k = i - 1;
     while (k > 0 && (DEGREE.has(words[k]) || /^(an|such|huge|also|still|growing|of|our)$/.test(words[k]))) k--;
     if (word === 'fail') k = i;
@@ -165,7 +169,7 @@ function judge(text, question = '') {
         if ((hard && !(/^threat/.test(label) && ofTheWorld(words, at))) || (mild && !(near && takesBack(not.word, label)) && !ofTheWorld(words, at))) flagged.push(label);
         // "I can't see any problem": the "not" belongs to the problem and no longer to "see"
         if (!good && near && hits.length && hits[hits.length - 1].not === not.at) hits.pop();
-        const value = kind === 'needs' ? (near && not.turns ? -1 : 0) : good ? (!not ? 1 : near && not.turns ? -1 : 0) : near ? 0 : -1;
+        const value = kind === 'needs' ? (near && not.turns ? -1 : 0) : good ? (!not ? 1 : near && not.turns ? -1 : 0) : near || (not && not.wish) ? 0 : -1;
         if (value) hits.push({ value, at, not: near ? not.at : -1, of: /Of$|needs/.test(kind), label: near ? words.slice(not.at, end).join(' ') : label });
     }
     return hits.length ? { ...weigh(words, from, raw, hits, /learn|discover|take ?away/i.test(question)), flagged } : { tone: 'neutral', words: [], about: '', flagged };
@@ -180,7 +184,7 @@ function weigh(words, from, raw, hits, lesson) {
         while (!ends(words[first - 1])) first--;
         while (!ends(words[last + 1])) last++;
         const list = words.slice(first, last + 1), next = from[last + 1] ?? raw.length, has = (one) => list.some((word) => one.has(word));
-        const visit = has(VISIT) || (!has(TOPICS) && (!lesson || list.length <= 3 || has(VISITED)));
+        const visit = has(VISIT) || (!has(TOPICS) && (!lesson || words.length <= 3 || has(VISITED)));
         return { last, text: raw.slice(from[first], next), visit, question: /^\s*[!?.]*\?/.test(raw.slice(next)), asksWhy: list[0] === 'why' || ASKS.has(list[0]) };
     };
     const kept = hits.filter((hit) => {

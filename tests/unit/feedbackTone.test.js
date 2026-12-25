@@ -1,0 +1,105 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what the pages say about the tone of the visitors' words: Feedback Reports and the Dashboard notice.
+// The real routes run with a stand in for the database, and with a stand in for the model of an AI mode.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { create, request, settle } = require('./helpers/kioskRoutes');
+const { contentSettings } = require('../../backend/config/defaults/parametersConfig.json');
+
+for (const name of ['log', 'warn', 'debug']) console[name] = () => {};
+
+const LEARN = 'What did you learn today?', VISIT = 'How was your visit?';
+const preset = (id) => contentSettings.pledgePresets.find((one) => one.id === id).text;
+let answers = [], pledges = [];
+const now = () => new Date().toISOString();
+const kiosk = create({ answer: (sql) => {
+    if (/'Pledge' AS source/.test(sql)) return [...answers.map(([question, text]) => ({ text, question, source: 'Answer', created_at: now() })), ...pledges.map((text) => ({ text, question: 'Visitor pledge', source: 'Pledge', created_at: now() }))];
+    if (/SELECT id, comment, metadata, photo_path/.test(sql)) return pledges.map((comment, i) => ({ id: i + 1, comment, metadata: '{}', photo_path: 'x', created_at: now() }));
+    if (/fa\.answer_value AS text, /.test(sql)) return answers.map(([question, text]) => ({ text, question, created_at: now() }));
+    return undefined;
+} });
+const paths = require('../../backend/core/paths');
+paths.CACHE = path.join(kiosk.folder, 'cache'); // the answers of the stand in model are kept there and not in the real cache
+kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
+const aiSettings = require('../../backend/features/aiSettings/store'), models = require('../../backend/features/admin/feedbackModels');
+test.after(async () => { await settle(); kiosk.remove(); });
+
+const get = async (url) => (await request(kiosk, 'GET', url, { session: { user: { id: 5, username: 'staff', role: 'IT_staff' } } })).body;
+const report = (mode = 'rule-based') => get(`/api/admin/feedback-insight-summary?mode=${mode}`);
+const alerts = async () => (await get('/api/admin/intervention-alerts')).alerts;
+const tones = async () => Object.fromEntries((await report()).analyzedItems.map((item) => [item.text, item.sentiment]));
+const visit = (...texts) => texts.map((text) => [VISIT, text]);
+
+test('the pledges of the kiosk say nothing about the visit', async () => {
+    pledges = contentSettings.pledgePresets.map((one) => one.text);
+    answers = [];
+    let got = await report();
+    assert.deepEqual(got.sentiment, { positive: 0, neutral: 0, negative: 0, total: 0 });
+    assert.equal(got.insights.summary.text, 'There are no written responses to analyse yet.');
+    assert.equal(got.insights.summary.pledgesLeftOut, 15);
+    assert.deepEqual(got.insights.topConcerns, []);
+    pledges = Array(6).fill(preset('soc-help'));
+    answers = visit('It was fun', 'The kiosk is slow');
+    got = await report();
+    assert.deepEqual(got.sentiment, { positive: 1, neutral: 0, negative: 1, total: 2 });
+    assert.deepEqual(got.insights.topConcerns.map((one) => [one.label, one.count]), [['Performance or technical reliability', 1]]);
+    assert.ok(got.analyzedItems.every((item) => item.source === 'Answer'));
+});
+
+test('the Dashboard asks for a review because of answers, never because of pledges', async () => {
+    pledges = [...Array(10).fill(preset('env-litter')), ...Array(10).fill(preset('soc-help')), ...Array(10).fill(preset('env-food'))];
+    answers = visit('It was fun', 'good', 'nice');
+    assert.deepEqual((await alerts()).map((one) => one.id), ['monitoring-normal']);
+    answers = visit('It was not good', 'The staff were unfriendly', 'The kiosk was unhelpful', 'It was unclear', 'I am unhappy');
+    const [notice] = await alerts();
+    assert.equal(notice.id, 'negative-feedback-spike');
+    assert.match(notice.message, /^5 negative answers /);
+    // the same words on both pages: the question counts there too
+    pledges = [];
+    answers = [[LEARN, 'Plastic is bad for turtles'], [LEARN, 'Food waste is a problem in Singapore'], [LEARN, 'it is difficult to recycle styrofoam']];
+    assert.deepEqual((await alerts()).map((one) => one.id), []);
+    assert.equal((await report()).sentiment.negative, 0);
+});
+
+test('a word counts as a whole word, and "not" is heard', async () => {
+    answers = visit('I got my badge and a photo', 'The staff were unfriendly', 'It was not good', 'Not bad at all', 'No problem finding the booth, great staff', 'It was good');
+    assert.deepEqual(await tones(), {
+        'I got my badge and a photo': 'neutral', 'The staff were unfriendly': 'negative', 'It was not good': 'negative',
+        'Not bad at all': 'positive', 'No problem finding the booth, great staff': 'positive', 'It was good': 'positive'
+    });
+});
+
+test('the same words under two questions may have two tones', async () => {
+    answers = [[VISIT, 'It is difficult to use'], [LEARN, 'It is difficult to use'], [VISIT, 'The room is good for groups'], [LEARN, 'Trees are good for the planet']];
+    assert.deepEqual((await report()).analyzedItems.map((item) => item.sentiment), ['negative', 'neutral', 'positive', 'neutral']);
+});
+
+test('the categories and their examples come from the words that made the tone', async () => {
+    answers = visit('Great staff, friendly guide, nice photo, but the quiz was boring', 'The staff was nice. The quiz was boring, slow, confusing and too long', 'learn about climate change, boring', 'The information was clear');
+    const { topConcerns, topCompliments, suggestedActions } = (await report()).insights;
+    const labels = (list) => Object.fromEntries(list.map((one) => [one.label, one.count]));
+    // "hang" is not in "change", "form" is not in "information", and praise for the staff is no concern about them
+    assert.deepEqual(labels(topConcerns), { 'Experience engagement': 2, 'Performance or technical reliability': 1, 'Usability or navigation confusion': 1 });
+    assert.deepEqual(labels(topCompliments), { 'Positive visitor experience': 1, 'Smooth kiosk interaction': 1, 'Clear and useful content': 1 });
+    assert.deepEqual(suggestedActions.map((one) => one.title).sort(), Object.keys(labels(topConcerns)).sort());
+});
+
+test('with an AI engine only the pledges are left out', async () => {
+    const asked = [], own = models.askOllama, on = aiSettings.on;
+    models.askOllama = async ({ text }) => { asked.push(text); return /hopeless/.test(text) ? 'negative' : 'neutral'; };
+    aiSettings.on = () => true;
+    try {
+        pledges = [preset('soc-help'), 'hopeless pledge'];
+        answers = visit('hopeless information', 'It was not good');
+        const got = await report('qwen');
+        assert.deepEqual(asked, ['hopeless information', 'It was not good']);
+        assert.deepEqual(got.sentiment, { positive: 0, neutral: 1, negative: 1, total: 2 });
+        assert.equal(got.insights.summary.pledgesLeftOut, 2);
+        // the engine's categories are found as before
+        assert.deepEqual(got.insights.topConcerns.map((one) => one.label), ['Content clarity', 'Usability or navigation confusion']);
+    } finally { models.askOllama = own; aiSettings.on = on; }
+});
+// <Jun Kai end>
