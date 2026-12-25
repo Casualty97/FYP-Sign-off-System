@@ -1097,8 +1097,10 @@ case. In this case `app` is already the newer build and the database changes wer
    Get-ChildItem C:\RPXperienceKiosk\data\backups -Name
    ```
 
-   On a Wall PC, also write down what the kiosk's own window says after the sign in. After a cut in either of the two
-   chosen steps the kiosk must not start: "The kiosk was not started: the update to build Y stopped half way".
+   On a Wall PC, also write down what the kiosk's own window says after the sign in. After a cut during the database
+   changes the kiosk must not start: "The kiosk was not started: the update to build Y stopped half way". After a cut in
+   "Kiosk build X to Y" that depends on the moment: the kiosk starts normally while the new build is still being
+   unpacked, and does not start once `backend\.env` has moved into `app.new`.
 
 5. Run `.\install.cmd` in the folder of the newer package again. Write down the first lines it prints and its exit
    code.
