@@ -62,7 +62,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
-const { toSgtDay } = require('./visitorSchedule'); // <Jun Kai/> the day in Singapore
+const { toSgtDay, toSgtDateTime } = require('./visitorSchedule'); // <Jun Kai/> the day and the time in Singapore
 const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { createZipArchive } = require('../../core/zip');
 
@@ -521,7 +521,7 @@ async function buildSchoolImpactReport() {
 function generateSchoolImpactCSV(report) {
     const rows = [
         ['School Impact Report'],
-        ['Generated At', report.generatedAt],
+        ['Generated At', `${toSgtDateTime(new Date(report.generatedAt))} (Singapore time)`], // <Jun Kai/> the same day as in the name of the file
         [],
         ['Summary Metric', 'Value'],
         ['Feedback Submissions', report.stats.feedbackCount],
@@ -910,7 +910,7 @@ async function exportPhotos(res, archiveFilter, exportName, username) {
             
             // Create readme content
             const readme = `Data Export: ${exportName}
-Exported at: ${new Date().toISOString()}
+Exported at: ${toSgtDateTime(new Date())} (Singapore time)
 Exported by: ${username} (role: system_admin)
 
 Source directories:

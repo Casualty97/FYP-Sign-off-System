@@ -19,7 +19,7 @@ const part = (source, name) => {
 };
 const feedback = read('feedback.js'), deletion = read('archiveDeletion.js');
 const SOURCE = [
-    'const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;',
+    /^const SGT_OFFSET_MS = .*$/m.exec(feedback)[0],
     ...['getSGTDateComponents', 'formatDateToSGTString', 'monthsAgoSGT'].map((name) => part(feedback, name)),
     part(deletion, 'setQuickDeleteDate'), part(deletion, 'showDeletionConfirmationModal'),
     part(read('lostFound.js'), 'setDateRangePreset'), part(read('analysis.js'), 'filterItemsByRange')
@@ -44,6 +44,23 @@ function pageAt(moment) {
     vm.runInContext(SOURCE, page);
     return { page, parts, asked, now };
 }
+// The same test on a PC in each of these zones. A value with a slash in the environment is not passed on by every shell, so
+// the zone is set here, and it is checked that it is on
+const HOUR_AT_UTC_MIDNIGHT = { UTC: 0, 'Asia/Singapore': 8, 'America/Los_Angeles': 16, 'Pacific/Kiritimati': 14 };
+function inEveryZone(name, check) {
+    for (const [zone, hour] of Object.entries(HOUR_AT_UTC_MIDNIGHT)) {
+        test(`${name} (PC in ${zone})`, () => {
+            const before = process.env.TZ;
+            process.env.TZ = zone;
+            try {
+                assert.equal(new Date('2026-12-31T00:00:00Z').getHours(), hour, 'the zone of this check is on');
+                check();
+            } finally {
+                if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+            }
+        });
+    }
+}
 const quick = (moment) => ['3months', '6months', '1year', '2years', '3years'].map((pick) => {
     const { page, parts, asked } = pageAt(moment);
     page.setQuickDeleteDate(pick);
@@ -51,7 +68,7 @@ const quick = (moment) => ['3months', '6months', '1year', '2years', '3years'].ma
     return parts['bulk-delete-date'].value;
 });
 
-test('delete by date: "3 months ago" never goes past the month it names, or a day more would be deleted for good', () => {
+inEveryZone('delete by date: "3 months ago" never goes past the month it names, or a day more would be deleted for good', () => {
     assert.deepEqual(quick('2026-12-31T23:59:59+08:00'), ['2026-09-30', '2026-06-30', '2025-12-31', '2024-12-31', '2023-12-31']);
     assert.deepEqual(quick('2027-01-01T00:00:00+08:00'), ['2026-10-01', '2026-07-01', '2026-01-01', '2025-01-01', '2024-01-01']);
     assert.deepEqual(quick('2027-05-31T12:00:00+08:00'), ['2027-02-28', '2026-11-30', '2026-05-31', '2025-05-31', '2024-05-31']);
@@ -59,19 +76,20 @@ test('delete by date: "3 months ago" never goes past the month it names, or a da
     assert.deepEqual(quick('2028-05-31T12:00:00+08:00').slice(0, 1), ['2028-02-29']);
 });
 
-test('delete by date: the day is the one in Singapore, also from midnight to 8 am', () => {
+inEveryZone('delete by date: the day is the one in Singapore, also from midnight to 8 am', () => {
     assert.equal(quick('2027-01-01T07:59:59+08:00')[2], '2026-01-01');
     assert.equal(quick('2027-03-31T05:00:00+08:00')[1], '2026-09-30');
+    assert.equal(quick('2027-02-28T16:00:00+08:00')[0], '2026-11-28', 'from the day itself, not from the end of the month');
 });
 
-test('delete by date: an unknown pick changes nothing', () => {
+inEveryZone('delete by date: an unknown pick changes nothing', () => {
     const { page, parts, asked } = pageAt('2027-01-01T12:00:00+08:00');
     page.setQuickDeleteDate('');
     page.setQuickDeleteDate('4months');
     assert.deepEqual([parts['bulk-delete-date'].value, asked], ['', []]);
 });
 
-test('delete by date: the last window names the day with its month as a word, and says what the server counts', () => {
+inEveryZone('delete by date: the last window names the day with its month as a word, and says what the server counts', () => {
     const { page } = pageAt('2027-01-01T12:00:00+08:00');
     let dialog = null;
     const make = page.document.createElement;
@@ -81,18 +99,9 @@ test('delete by date: the last window names the day with its month as a word, an
     assert.match(dialog.innerHTML, /<strong>12<\/strong> archived feedback entries, everything signed off before 1 October 2026<\/li>/);
     page.showDeletionConfirmationModal(1, 'selected');
     assert.equal(dialog.querySelector('h3').textContent, 'Delete 1 selected record?');
-    const zone = process.env.TZ;
-    process.env.TZ = 'America/Los_Angeles'; // west of UTC, the start of a day in UTC is still the day before
-    try {
-        assert.equal(new Date('2026-10-01').getDate(), 30, 'the zone of this check is on');
-        page.showDeletionConfirmationModal(12, 'date', '2026-10-01');
-        assert.equal(dialog.querySelector('h3').textContent, 'Delete 12 archived records from before 1 October 2026?');
-    } finally {
-        if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
-    }
 });
 
-test('Audit Logs: Past month begins on the same day of the month before, or on its last day', () => {
+inEveryZone('Audit Logs: Past month begins on the same day of the month before, or on its last day', () => {
     const from = (moment) => {
         const { page, parts } = pageAt(moment);
         page.setDateRangePreset('month');
@@ -106,7 +115,7 @@ test('Audit Logs: Past month begins on the same day of the month before, or on i
     assert.equal(parts['filter-date-from'].value, '2026-12-25');
 });
 
-test('sentiment chart: the past month and the past year begin at the same time of the right day', () => {
+inEveryZone('sentiment chart: the past month and the past year begin at the same time of the right day', () => {
     const first = (moment, range) => {
         const { page, now } = pageAt(moment);
         const hours = Array.from({ length: 24 * 400 }, (_, i) => ({ date: new Date(now - i * 3600000).toISOString() }));

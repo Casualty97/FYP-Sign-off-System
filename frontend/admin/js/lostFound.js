@@ -464,7 +464,7 @@ function setDateRangePreset(preset) {
 
     // Singapore calendar days, same helpers as the feedback presets
     const sgt = getSGTDateComponents();
-    const today = new Date(Date.UTC(sgt.year, sgt.month, sgt.day));
+    const today = new Date(Date.UTC(sgt.year, sgt.month, sgt.day)); // <Jun Kai/>
     const startDate = preset === 'month' ? monthsAgoSGT(1) : new Date(today);
     if (preset === 'week') startDate.setUTCDate(startDate.getUTCDate() - 7);
 
