@@ -57,6 +57,8 @@ test('over http the start screen and the questions pass, and the detail carries 
         const old = await probes.startScreen({ request, openState: OPEN, kioskCheck: { status: 'ok', summary: 'Kiosk server answered', at: oldAt }, maxAgeMs: 11 * 60 * 1000 });
         assert.equal(old.state, 'ok');
         assert.deepEqual(old.detail.kiosk, { state: 'unknown', summary: 'Not checked recently', at: oldAt });
+        const byAdmin = await probes.startScreen({ request, openState: () => ({ open: false, opensAt: null, byAdmin: true }) });
+        assert.deepEqual([byAdmin.detail.open, byAdmin.detail.byAdmin], [false, true]);
         const questions = await probes.questions({ request });
         assert.equal(questions.state, 'ok');
         assert.equal(questions.summary, '2 questions load');
