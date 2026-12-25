@@ -625,7 +625,7 @@ const dashboardWidgets = (function () {
                 const lead = value(open.length) + '<div class="wg-note">' + (open.length === 1 ? 'open incident' : 'open incidents') + '</div>';
                 if (it.size === 'S') return lead;
                 const closed = got('incidentsClosed').status === 'ok' ? (got('incidentsClosed').value || []).filter(Boolean)[0] : null;
-                const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'acknowledged by ' + i.acknowledged_by : 'opened ' + ago(i.opened_at)), '', '', incidentTag(i)));
+                const rows = open.map((i) => item(INCIDENT_DOT[i.severity] || 'soft', plainText(i.title) || 'Incident', (INCIDENT_WORD[i.severity] || 'Info') + ' · ' + (i.acknowledged_by ? 'handled by ' + i.acknowledged_by : ago(i.opened_at)), '', '', incidentTag(i)));
                 const ended = closed && closed.closing && closed.closing.endKnown === false ? 'last failed check' : 'closed';
                 if (closed) rows.push(item('soft', plainText(closed.title) || 'Incident', (closed.verdict === 'false-alarm' ? 'False alarm, ' + ended : ended[0].toUpperCase() + ended.slice(1)) + ' ' + ago(closed.resolved_at), '', '', incidentTag(closed)));
                 const list = rows.length ? '<div class="wg-list">' + rows.slice(0, rowsThatFit(box, 49, -2)).join('') + '</div>' : say('No incidents yet.');

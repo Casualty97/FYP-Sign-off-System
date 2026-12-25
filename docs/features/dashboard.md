@@ -16,7 +16,7 @@
 
 The Dashboard is one board of widgets. Each admin arranges their own board and it is saved for their account, so it is the same on any PC they sign in from. An admin who has not changed anything sees the standard board of their role (see below).
 
-- Sizes: Small (1 by 1), Medium (2 by 1), Large (2 by 2) and Extra large (4 by 2) on a board of 6 columns (4 and then 2 columns on narrower screens). Each widget type allows only the sizes that suit it.
+- Sizes: Small (1 by 1), Medium (2 by 1), Large (2 by 2) and Extra large (4 by 2) on a board of 6 columns (8 on a very wide screen, 4 and then 2 columns on narrower screens). Each widget type allows only the sizes that suit it.
 - Edit widgets (or a long press, or picking a widget up with the mouse) starts edit mode: drag a widget to move it and the others make room, pull its corner or right click it to change its size, use the minus badge to remove it (with Undo), Add widgets opens the gallery, Reset brings the standard board of the role back. Escape or Done ends edit mode.
 - Outside edit mode a click or a tap on a widget opens its page. A tap opens the page on the click that follows the touch, so that click cannot land on a button of the page that just opened.
 - Under the page title stands the answer first, on every board: the worst open incident or alert with how many more there are, and "Show the next step" for an incident. It says "No open incident and no alert" only when both lists were read. It cannot be removed, so an alert cannot be hidden by removing the Needs you widget (`answer` in dashboardWidgets.js, `drawAnswer` in dashboardBoard.js).

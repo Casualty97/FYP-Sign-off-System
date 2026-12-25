@@ -8351,6 +8351,7 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
 #email-management-page .health-status { margin-bottom: 20px; }
 .email-health-side { display: grid; justify-items: end; gap: 8px; }
 .email-grid { align-items: start; }
+@media (max-width: 480px) { .email-grid { grid-template-columns: minmax(0, 1fr); } }
 .email-column { display: grid; gap: 20px; min-width: 0; }
 .email-column > .ui-card + .ui-card { margin-top: 0; }
 .email-preview-card { min-width: 0; }
@@ -10090,7 +10091,7 @@ html[data-theme="dark"] {
 .wg.is-flying { z-index: 80; }
 .wg-top { display: flex; align-items: center; gap: 7px; min-width: 0; height: 26px; margin-bottom: 8px; }
 .wg-glyph { display: grid; place-items: center; flex: 0 0 auto; width: 26px; height: 26px; border-radius: 8px; background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); }
-.wg-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; font-weight: 650; color: var(--wg-soft); }
+.wg-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; line-height: 1.06; font-size: 12.5px; font-weight: 650; color: var(--wg-soft); }
 .wg-top-end { display: flex; align-items: center; margin-left: auto; flex: 0 0 auto; }
 .wg-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; animation: wg-in 0.28s ease-out; }
 @keyframes wg-in { from { opacity: 0; } to { opacity: 1; } }
