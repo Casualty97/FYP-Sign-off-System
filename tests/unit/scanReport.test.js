@@ -59,14 +59,15 @@ test('none, one or four of the five reports are not a finished scan, and the pag
 test('an empty, damaged, double, old or foreign report does not count', () => {
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': '' })), /admin-tree: no usable report: it is damaged/);
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': JSON.stringify(zapReport('admin-tree')).slice(0, 200) })), /admin-tree: no usable report: it is damaged/);
-    for (const empty of ['null', '[]', '{}', '""']) isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': empty })), /- admin-tree: /);
+    for (const empty of ['', 'null', '[]', '{}', '""']) isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': empty })), /- admin-tree: /);
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': zapReport('admin-feedback') })), /admin-tree: its report is a copy of the one of admin-feedback/);
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': zapReport('admin-tree', { created: '2026-12-25T10:47:59Z' }) })), /admin-tree: its report was not made in this run/);
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': zapReport('admin-tree', { created: null }) })), /admin-tree: its report was not made in this run \(made at an unknown time/);
     isNotDone(zap(zapFiles(undefined, { started: null })), /the time the scans started was not written down/);
     // a report of the wrong server, and one of a server that never answered
     isNotDone(zap(zapFiles(undefined, { 'kiosk-feedback.json': { ...zapReport('admin-tree'), made: 'x' } })), /kiosk-feedback: its report does not show that http:\/\/localhost:3003 was opened/);
-    isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': { ...zapReport('admin-tree'), site: [] } })), /admin-tree: its report does not show/);
+    for (const site of [[], undefined]) isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': { ...zapReport('admin-tree'), site } })), /admin-tree: its report does not show/);
+    isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': zapReport('admin-tree', { opened: '0' }) })), /admin-tree: its report does not show/);
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': zapReport('admin-tree', { opened: '0' }) })), /admin-tree: its report does not show/);
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': { ...zapReport('admin-tree'), insights: [] } })), /admin-tree: its report does not show/);
 });
