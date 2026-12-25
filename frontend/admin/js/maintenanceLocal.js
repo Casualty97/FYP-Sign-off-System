@@ -392,16 +392,18 @@ const maintenanceLocal = (() => {
     // What to do first, by the code of guideDatabaseDown.js: [title, how, what not to do]. s: the step, name: the MySQL
     // service as Windows shows it. The title and the words hold for a person who has never opened this page before
     const nameOf = (service) => (isObj(service) && word(service.display) ? word(service.display) + (word(service.name) && service.name !== service.display ? ' (' + word(service.name) + ')' : '') : '');
+    // a service that is stopped does not show whether somebody did that on purpose
+    const FIRST = 'If somebody from IT is working on this PC, ask them first. ';
     const ONLY_THIS = 'Start only this one. Another MySQL in the list belongs to another program. If Windows does not let you start it, call IT.';
     const DO = {
-        'start-service': (s, name) => ['Start the database', 'On the server PC press the Windows key, type Services and open it. Find ' + name + ', right click it and choose Start. This only starts the program again. It changes no data.',
+        'start-service': (s, name) => ['Start the database', FIRST + 'On the server PC press the Windows key, type Services and open it. Find ' + name + ', right click it and choose Start. This only starts the program again. It changes no data.',
             ONLY_THIS],
-        'look-service': (s, name) => ['Look whether the database runs', 'On the server PC press the Windows key, type Services and open it. Find ' + name + '. If its status is not Running, right click it and choose Start. If it is Running, ask IT to look at it.', ONLY_THIS],
-        'other-mysql': (s, name) => ['Ask IT to look at MySQL on the server PC', 'The database of the kiosk, ' + name + ', is stopped, and another MySQL answers in its place.', 'Do not start or stop a MySQL service yourself: the two can be in each other\'s way.'],
+        'look-service': (s, name) => ['Look whether the database runs', FIRST + 'On the server PC press the Windows key, type Services and open it. Find ' + name + '. If its status is not Running, right click it and choose Start. If it is Running, ask IT to look at it.', ONLY_THIS],
+        'other-mysql': (s, name) => ['Ask IT to look at MySQL on the server PC', 'The database of the kiosk, ' + name + ', is stopped, and another program answers in its place.', 'Do not start or stop a MySQL service yourself: the two can be in each other\'s way.'],
         starting: () => ['Wait 5 minutes', 'The database needs a few minutes to start, for example after the server PC was switched on. This panel shows by itself when it answers. If it does not, ask IT to look at it.', 'Do not restart the server PC meanwhile: that would make it start all over again.'],
         stopping: () => ['Ask IT whether somebody works on the database', 'The database is being stopped right now. Somebody may have done that on purpose.', 'Do not start it again before you know.'],
         running: (s, name) => ['Wait 5 minutes, then ask IT to look at the database', name + ' runs, but it takes no connection where the kiosk looks for it. It may still be starting.', 'Do not start another MySQL service.'],
-        'no-answer': (s, name) => ['Wait 2 minutes, then ask IT to look at the database', 'The database gave no answer in time. It may be running and be stuck or very busy.' + (name ? ' Tell IT that the kiosk uses ' + name + '.' : ''), 'Do not restart the database or the server PC yourself: what is being saved right now would be lost.'],
+        'no-answer': (s, name) => ['Wait 2 minutes, then ask IT to look at the database', 'The database gave no answer in time. It may be running and be stuck or very busy.' + (s.service ? ' Tell IT that the kiosk uses ' + name + '.' : ''), 'Do not restart the database or the server PC yourself: what is being saved right now would be lost.'],
         'no-room': (s) => ['Ask IT to free space on the server PC', 'The drive the kiosk is on has only ' + Math.round(s.freeBytes / 1048576) + ' MB left. A database on a full drive stops, or does not start. MySQL may keep its data on another drive, so tell IT too that the database does not answer.', 'Do not delete a file you do not recognise: it may be a backup or a part of the kiosk.'],
         login: () => ['Tell the team that looks after the kiosk', 'The database runs, but it does not accept the sign in of the kiosk. The settings of the kiosk or the account in the database may have been changed.', 'Do not restart the database: that does not help here.'],
         missing: () => ['Tell the team that looks after the kiosk', 'The database program runs, but the data of the kiosk is not in it. The kiosk may be looking at the wrong MySQL.', 'Do not install or set up anything: that could hide data that is still there.'],
@@ -423,12 +425,12 @@ const maintenanceLocal = (() => {
         if (!s || old || !Object.prototype.hasOwnProperty.call(DO, s.code)) return null;
         if (s.code === 'no-room' && num(s.freeBytes) === null) return null;
         const got = DO[s.code](s, name || 'The MySQL service of the kiosk');
-        const facts = [name && Object.prototype.hasOwnProperty.call(STATE, s.state) ? 'Windows says that ' + name + ' ' + STATE[s.state] + '.' : '',
+        const facts = [name && !(s.code === 'stopping' && s.state === 'running') && Object.prototype.hasOwnProperty.call(STATE, s.state) ? 'Windows says that ' + name + ' ' + STATE[s.state] + '.' : '',
             s.code === 'starting' && num(s.upMs) !== null ? 'The server PC has been on for ' + (span(s.upMs) || 'a short time') + '.' : '',
             s.lowRoom === true && s.code !== 'no-room' && num(s.freeBytes) !== null ? 'The drive the kiosk is on has only ' + Math.round(s.freeBytes / 1048576) + ' MB left. A full drive can be the reason that a database stops, so tell IT.' : '',
             Array.isArray(s.unread) && s.unread.length ? 'Could not be read: ' + and(s.unread.map((key) => UNREAD[key]).filter(Boolean)) + '.' : ''].filter(Boolean);
         return { key: 'step', head: 'Your next step', title: got[0], how: got[1], dont: got[2], tell: tellOf(db), lines: [],
-            soft: facts.concat(['When the database answers again, this panel says so by itself. That is the sign that it worked.']) };
+            soft: facts.concat(['When the database answers again, this panel says so by itself. Then open the kiosk page again on each tablet that shows no questions.']) };
     }
 
     // The panel as plain text; null while there is no panel. opts.mode: the state from judge (left out: the one answer

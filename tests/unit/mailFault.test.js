@@ -64,6 +64,20 @@ test('a failure without a clear code is never called a refused password', () => 
     assert.equal(mailFault({ code: 'ESOCKET', originalCode: 'CERT_HAS_EXPIRED' }), 'certificate');
 });
 
+test('a mail server that stays silent is a fault, not an account that is not set up', async (t) => {
+    // checks.js loads db.js, which connects at once; a stand-in keeps this test away from every database
+    const dbPath = require.resolve('../../backend/core/db');
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {} };
+    const service = require('../../backend/features/email/service'), checks = require('../../backend/features/health/checks');
+    t.mock.method(service, 'checkEmailService', () => new Promise(() => {}));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const asked = checks.checkEmail(true);
+    await Promise.resolve();
+    t.mock.timers.tick(15000);
+    const result = await asked;
+    assert.deepEqual([result.status, result.summary, Boolean(result.detail.sender)], ['down', FAULTS.unreachable, true]);
+});
+
 const incident = (summary) => ({ detector: 'services', kind: 'down', subject: 'email', severity: 'warn', evidence: { summary } });
 const texts = (help) => help.steps.map((s) => s.text).join('\n');
 
@@ -82,6 +96,15 @@ test('only a refused sign in asks for a new password, and every answer of the ch
     }
     assert.deepEqual([seen.size, said.size], [5, 5]);
     assert.match(texts(playbooks.helpFor(incident(FAULTS.unreachable), null)), /nothing is known about the password/);
+    // a sign in that was refused earlier in the incident: no list calls the password fine then, and shown advice follows the check
+    for (const fault of ['unreachable', 'later', 'other']) {
+        const after = incident(FAULTS[fault]); after.evidence.refused = true;
+        assert.match(texts(playbooks.helpFor(after, null)), /the password may be wrong too/, fault);
+        assert.doesNotMatch(texts(playbooks.helpFor(after, null)), /Leave the password|Do not make a new|Do not change/, fault);
+        assert.doesNotMatch(texts(playbooks.helpFor(incident(FAULTS[fault]), null)), /may be wrong too/, fault);
+        const saved = { source: 'rules', ...advisor.ruleAdvice(incident(FAULTS.refused)) };
+        assert.equal(advisor.shownAdvice(saved, after).summary, advisor.ruleAdvice(after).summary, fault);
+    }
     // incidents saved before the check told the failures apart
     assert.match(texts(playbooks.helpFor(incident(undefined), null)), /Check again/);
 });

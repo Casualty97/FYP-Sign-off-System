@@ -106,14 +106,15 @@ function diskRiseSteps(incident) {
 // first, and the last one is always who to call. What only a technician can use, such as the log file, is marked (team)
 // and the page folds it away. A restart is never a step here: the check does not show which program is at fault
 const AGAIN = 'Press **Check again** on this incident.';
-const CALL_IT = 'call IT support now and read them the title of this incident and the text after **Flagged**. The part **For the technical team** is for them.';
+const CALL_IT = 'call IT support now and read them the title of this incident and the text after **Flagged**.';
 // the card itself says which service to start, and only for one that is proven to be the kiosk's own (mysqlService.js)
-const DB_CARD = 'open **System Health** in the sidebar, press **Check now** and look at the card **MySQL database**. If it shows a problem, do what the card says, and nothing else to MySQL';
+const DB_CARD = 'open **System Health** in the sidebar, press **Check now** and look at the card **MySQL database**. If it shows a problem, do only what the card says';
 // A tablet keeps the answers when a save fails, until nobody has touched it for 10 minutes or the main server was
 // restarted. A save that hangs shows no error: the button stays on "Submitting" (frontend/feedback)
 const TELL_SAVE = 'If the last button shows an error, wait a minute and press it again. If that fails too, or it stays on **Submitting** for a minute, please try again before you leave the centre.';
 const TELL_LATER = 'The kiosk has a problem and somebody is looking at it. Please try again before you leave the centre.';
-const TELL_SKIP = 'Press **Skip Feedback** on the page without questions: the pledge comes next.';
+// a query for the questions that fails gives an empty list too, and then the save can fail as well (feedback/routes.js)
+const TELL_SKIP = 'Press **Skip Feedback** on the page without questions: the pledge comes next. If the last button then shows an error, please try again before you leave the centre.';
 const NEW_RESULT = 'The visitor path steps on this page show the new result. The text after **Flagged** is the failure that was saved with this incident, so it can be older.';
 const OPEN_LOG = 'Open the **logs** folder in the project folder and open **app-events-server.jsonl** with Notepad.';
 // probes.js writes nothing there. The route of the questions and the real save (feedback/routes.js) do when a query fails
@@ -122,6 +123,8 @@ const SAVE_LOG = `${OPEN_LOG} The test uses the real save of the feedback form, 
 const QUESTIONS_LOG = `${OPEN_LOG} Each time the database refuses to give the questions, the server writes a line with **Error fetching questions**.`;
 const CLOSES = 'This incident closes by itself some minutes after the step works again.';
 const DISK_CARD = 'If the card **Disk space** shows little space left, the database may not be able to save. Do not delete a file you do not recognise.';
+// a tablet that waits for a save that hangs has no time limit of its own
+const STUCK = 'Open the kiosk page again on a tablet that stays on **Submitting**.';
 // a tablet asks for the questions only when the page opens (frontend/feedback)
 const RELOAD = 'When it passes, open the kiosk page again on each tablet where the questions are missing, once nobody is using it.';
 const PATH_STEPS = {
@@ -136,7 +139,7 @@ const PATH_STEPS = {
     }),
     db: () => ({
         means: RULES.db.means, tell: TELL_SAVE,
-        steps: [`${AGAIN} One short fault can be over already.`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
+        steps: [`${AGAIN} ${STUCK}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: [DISK_CARD, PATH_LOG, NEW_RESULT, CLOSES]
     }),
     'db:warn': () => ({
@@ -148,7 +151,7 @@ const PATH_STEPS = {
         team: ['Run **npm run db:migrate** in the project folder: it adds the tables that are missing.', `Then press **Check again** on this incident. If it still says that the table is missing, tell the team straight away: other tables may be missing too. ${NEW_RESULT}`]
     }),
     questions: () => ({
-        means: RULES.questions.means, tell: `${TELL_SKIP} If the last button then shows an error, please try again before you leave the centre.`,
+        means: RULES.questions.means, tell: TELL_SKIP,
         steps: [`${AGAIN} ${RELOAD}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: [QUESTIONS_LOG, NEW_RESULT, CLOSES]
     }),
@@ -163,7 +166,7 @@ const PATH_STEPS = {
     }),
     save: () => ({
         means: RULES.save.means, tell: TELL_SAVE,
-        steps: [`${AGAIN} It saves a test sign off and takes it out again.`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
+        steps: [`${AGAIN} ${STUCK}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: ['**Feedback** in the sidebar shows when the last sign off of a visitor was saved: look at the newest **Date**.', 'A tablet that says that the email was already used today can mean that the first try was saved after all: look for it in **Feedback**.', DISK_CARD, SAVE_LOG, NEW_RESULT, CLOSES]
     }),
     other: () => ({
@@ -193,14 +196,14 @@ function marked({ means, tell, steps, team }) {
 
 // The database does not answer. Only a service proven to be the kiosk's own is named as the one to start: starting
 // another MySQL could take the kiosk's port or disturb somebody else's program
-const MYSQL_CLOSES = 'Wait a minute: this incident closes once the database answers.';
+const MYSQL_CLOSES = 'Press **Check now** in **System Health**: the card **MySQL database** shows at once whether it answers. This incident closes by itself some minutes later.';
 const MYSQL_EVENTS = 'If it will not start, open **Event Viewer**, **Windows Logs**, **Application**, look for MySQL errors and tell the team.';
 const OPEN_SERVICES = `Press the ${key('Windows')} key, type **Services** and open it.`;
 function mysqlDownSteps(mysql) {
     if (mysql.kind !== 'service') return [`${mysqlService.hint(mysql)}.`, MYSQL_CLOSES];
     return [OPEN_SERVICES, `Find ${mysqlService.nameOf(mysql, '**')} in the list: it runs the kiosk's database.`,
         'If its status is not **Running**, right-click it and choose **Start**.', MYSQL_CLOSES,
-        'If it is **Running** and this incident stays open, ask IT to restart it.', MYSQL_EVENTS];
+        'If it is **Running** and the card still shows a problem, ask IT to restart it.', MYSQL_EVENTS];
 }
 
 // the last step for a slow database: a restart by hand at a quiet time, and only of a service proven to be the kiosk's
@@ -218,6 +221,8 @@ const KIOSK_LOG = [
 
 const WAIT_IS_FINE = ['spike', 'timeOfDay', 'drift', 'test'];
 
+// the zip is about as large as the photos in it, and it stays in a folder of the project until another one is set
+const ARCHIVE_ROOM = 'Archive old visitor records on the **Visitor Data Archive** page (System Admin only), but only when its folder is on another drive: else it frees nothing, because the zip is about as large as the photos. The records leave the database, so ask the team first.';
 // the disk readings are of the drive the project is on (hardware/collect.js)
 const LOOK_AT_DRIVE = 'Open **This PC** and look at how much space is free on the drive the kiosk is on.';
 
@@ -225,24 +230,26 @@ const LOOK_AT_DRIVE = 'Open **This PC** and look at how much space is free on th
 // the check told them apart says "Cannot log in" for all of them, so its steps begin with a new check
 const MAIL_PAGE = 'Open **Mail Account** in the sidebar (System Admin only) and press **Check again**';
 const MAIL_TELL = 'You can sign off as usual, but the email may not arrive.';
-const MAIL_CLOSES = 'This incident closes after the next check that works. Emails that were not sent meanwhile are not sent again by themselves, so visitors who ask for theirs need a person to send it.';
+const MAIL_CLOSES = '**Mail Account** (System Admin only) shows at once whether it works again. This incident closes by itself later, up to 40 minutes after that. Emails that were not sent meanwhile are not sent again by themselves.';
 function mailSteps(incident) {
-    const said = String(evidenceOf(incident).summary || '');
+    // refused: a sign in was refused earlier in this incident (incidents.js), so the password is never called fine
+    const said = String(evidenceOf(incident).summary || ''), refused = evidenceOf(incident).refused === true;
+    const EARLIER = 'The login was refused earlier in this incident, so the password may be wrong too.';
     if (/reach/i.test(said)) return { steps: [
         'Open any website on the server PC. If none opens, the PC has no internet: check its network cable or Wi-Fi.',
-        'Leave the password as it is: the mail server was not reached, so nothing is known about the password.',
+        refused ? EARLIER : 'Leave the password as it is: the mail server was not reached, so nothing is known about the password.',
         `When websites open, ${MAIL_PAGE.replace('Open', () => 'open')}. If the mail server still cannot be reached, ask IT. What they need is under **For the technical team**.`
     ], team: ['Does the network let the server PC reach the mail server? Gmail uses port 465, Outlook port 587.'] };
     if (/later/i.test(said)) return { steps: ['Wait an hour. The mail server answers and asks to try later, for example after many sign ins or emails in a short time.',
-        `Do not make a new password for this. After the wait: ${MAIL_PAGE.replace('Open', () => 'open')} once.`, 'If it says the same the next day, ask IT.'] };
+        `${refused ? EARLIER : 'Do not make a new password for this.'} After the wait: ${MAIL_PAGE.replace('Open', () => 'open')} once.`, 'If it says the same the next day, ask IT.'] };
     if (/certificate/i.test(said)) return { steps: ['Compare the date and the time of the server PC with your phone. With a wrong date the mail server cannot be trusted.',
-        'If they are wrong, ask IT to set the clock. If they are right, ask IT to look at the certificate of the mail server.', `After that: ${MAIL_PAGE.replace('Open', () => 'open')}.`] };
-    if (/log in/i.test(said)) return { steps: [`${MAIL_PAGE}. If it now says that the mail server cannot be reached, the password is not the problem: ask IT to look at the internet of this PC.`,
+        'If they are wrong, ask IT to set the clock. If they are right, ask IT: something in the network may stand between this PC and the mail server.', `After that: ${MAIL_PAGE.replace('Open', () => 'open')}.`] };
+    if (/log in/i.test(said)) return { steps: [`${MAIL_PAGE}. If it now says that the mail server cannot be reached, ask IT to look at the internet of this PC first.`,
         'If it still says that it cannot log in, call the person who looks after the email account of the kiosk. Only that person should make a new password.',
         'If you do not know who that is, ask IT.'],
         team: ['For a Gmail account, make a new **App Password** in the Google Account of the kiosk: **Security**, **2-Step Verification**, **App passwords**.',
             'Paste it into the password box on **Mail Account** and press **Save**. It is only saved when the mail server accepts it.'] };
-    return { steps: [`${MAIL_PAGE}.`, 'If it still fails, open **System Health** in the sidebar. The card **Email (SMTP)** shows the error.', 'Ask IT and read them that error. The password may be fine, so do not change it.'] };
+    return { steps: [`${MAIL_PAGE}.`, 'If it still fails, open **System Health** in the sidebar. The card **Email (SMTP)** shows the error.', `Ask IT and read them that error. ${refused ? EARLIER : 'Do not change the password before that.'}`] };
 }
 
 // each takes the incident and { localAi }: whether the Local AI models switch is on
@@ -265,7 +272,7 @@ const STEPS = {
         return [
             step('Open **Operating Hours** in the sidebar (System Admin only).'),
             step('In **Manual** mode, press **Start kiosk**. In **Automatic** mode it starts by itself within 5 minutes while a policy keeps the kiosk on.'),
-            step('Wait half a minute: this incident closes once the kiosk answers again.')
+            step('Press **Check now** in **System Health** after a minute: the card of the kiosk server shows whether it answers again. This incident closes by itself some 10 to 15 minutes later.')
         ];
     },
     'check-mysql': (incident, { mysql = mysqlService.current() } = {}) => (incident.kind === 'slow'
@@ -285,14 +292,14 @@ const STEPS = {
         step(LOOK_AT_DRIVE),
         step('Empty the Recycle Bin: right-click it on the desktop and choose **Empty Recycle Bin**.'),
         step(`Run Disk Cleanup: press the ${key('Windows')} key, type **Disk Cleanup**, choose the drive the kiosk is on, tick **Temporary files** and **Recycle Bin**, then **OK**.`),
-        step('Archive old visitor records on the **Visitor Data Archive** page (System Admin only). The zip stays on this PC, so this frees less than the photos took.'),
+        step(ARCHIVE_ROOM),
         step('Check the **Downloads** folder for large files nobody needs.'),
         ...(incident.detector === 'drift' ? [step(riseStays('disk'))] : [])
     ]),
     'run-archive-now': (incident) => [
-        step('Open **Visitor Data Archive** in the sidebar (System Admin only).'),
+        step(ARCHIVE_ROOM),
+        step('If the team agrees, open **Visitor Data Archive** in the sidebar (System Admin only) and set the archive folder to another drive.'),
         step('Press **Archive now** and choose which records to take.'),
-        step('Copy the finished zip to a safe place (a USB drive or the shared drive). The zip on this PC takes space too, so an archive frees less than the photos took.'),
         step(incident.detector === 'drift' ? riseStays('disk') : 'Check **This PC** again in a day: this incident closes once the disk stops filling this fast.')
     ],
     'check-mail-login': (incident) => { const { steps, team = [] } = mailSteps(incident); return marked({ tell: MAIL_TELL, steps: steps.concat(MAIL_CLOSES), team }); },
@@ -311,7 +318,7 @@ const STEPS = {
             step(`Go to the tablet **${name}** and check the screen is on and it is charging.`),
             step('Check it is on the same Wi-Fi as the server PC (**Settings**, **Wi-Fi**).'),
             step('Reopen the kiosk page: scan the QR code on the **Feedback QR Code** page (System Admin only), or pull down to refresh.'),
-            step('Within a minute it reports again and this incident closes by itself.')
+            step('The card **Tablets** in **System Health** shows when it reports again. This incident closes by itself some 10 to 15 minutes later.')
         ];
     },
     'review-server-log': (incident) => {
@@ -322,7 +329,7 @@ const STEPS = {
         return [
             step('Open the **logs** folder in the project folder.'),
             step(`${open} with Notepad and press ${key('Ctrl')} + ${key('End')} to jump to the newest lines.`),
-            step('Find the lines with the error shown under **What happened** and note which part failed.'),
+            step('Find the newest lines with the level **error** and note which part failed.'),
             step(`If the errors keep coming, ${RESTART_APP}, and send the lines to the team.`)
         ];
     },

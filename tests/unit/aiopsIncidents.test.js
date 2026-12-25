@@ -453,10 +453,14 @@ test('a mail incident takes the newest answer of the check, because its steps fo
     const { engine, store, plant, advance } = setup();
     const mail = (summary, over = {}) => anomaly({ detector: 'services', kind: 'down', subject: 'email', title: 'Mail login failing', explanation: summary, evidence: { summary }, ...over });
     const now = async (one) => { plant(one); await engine.tick(); advance(5 * MINUTE); return (await store.list({}))[0]; };
-    assert.equal((await now(mail('Cannot reach the mail server'))).evidence.summary, 'Cannot reach the mail server');
+    assert.deepEqual((await now(mail('Cannot reach the mail server'))).evidence, { summary: 'Cannot reach the mail server' });
     const next = await now(mail('Cannot log in to the mail server'));
     assert.deepEqual([next.evidence.summary, next.explanation, next.occurrences], ['Cannot log in to the mail server', 'Cannot log in to the mail server', 2]);
     assert.equal((await now(mail('x', { evidence: {} }))).evidence.summary, 'Cannot log in to the mail server', 'an answer without words changes nothing');
+    // a refused sign in stays known when a later answer is about the network, whatever comes after that
+    const net = await now(mail('Cannot reach the mail server'));
+    assert.deepEqual(net.evidence, { summary: 'Cannot reach the mail server', refused: true });
+    assert.equal((await now(mail('The mail server asks to try again later'))).evidence.refused, true);
     // every other incident keeps the facts of its opening
     const db = setup();
     for (const summary of ['first', 'second']) { db.plant(anomaly({ detector: 'services', kind: 'down', subject: 'database', evidence: { summary } })); await db.engine.tick(); db.advance(5 * MINUTE); }

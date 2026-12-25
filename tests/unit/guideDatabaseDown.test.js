@@ -22,8 +22,9 @@ const code = (more) => stepFor({ reason: 'ECONNREFUSED', mysql: MINE, state: 'st
 test('a start is only named when Windows says that the proven service is stopped', () => {
     assert.equal(code(), 'start-service');
     for (const reason of ['no-answer-in-time', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST', 'ECONNRESET']) {
-        // a closed port at the network address of this PC answers too late to be called refused
-        assert.equal(code({ reason }), 'start-service', reason);
+        // a closed port at the network address of this PC answers too late to be called refused. A connection that opened
+        // and was cut shows that another program listens there
+        assert.equal(code({ reason }), ['no-answer-in-time', 'ETIMEDOUT'].includes(reason) ? 'start-service' : 'other-mysql', reason);
         for (const state of ['running', null]) assert.equal(code({ reason, state }), 'no-answer', `${reason} ${state}`);
     }
     assert.equal(code({ state: 'running' }), 'running');
@@ -134,6 +135,15 @@ test('every code has words on the page, and only the start of a proven service t
     const start = stepOf(local(stepFor({ reason: 'ECONNREFUSED', mysql: MINE, state: 'stopped', upMs: 50 * HOUR, freeBytes: 80 * GB })));
     assert.match(start.how, /Find RP Xperience Centre Kiosk database \(RPXKioskMySQL\), right click it and choose Start\./);
     assert.deepEqual([...start.soft].slice(0, 1), ['Windows says that RP Xperience Centre Kiosk database (RPXKioskMySQL) is stopped.']);
+});
+
+test('the panel names no service it does not know, says one thing about a stop, and asks for a stop on purpose first', () => {
+    const text = (given) => { const s = stepOf(local(stepFor({ mysql: MINE, state: 'stopped', upMs: 50 * HOUR, freeBytes: 80 * GB, ...given }), { reason: given.reason })); return [s.title, s.how, s.dont, ...s.soft].join(' '); };
+    assert.doesNotMatch(text({ reason: 'ETIMEDOUT', mysql: { kind: 'none' } }), /Tell IT that the kiosk uses/);
+    assert.match(text({ reason: 'ETIMEDOUT', state: 'running' }), /Tell IT that the kiosk uses RP Xperience/);
+    assert.doesNotMatch(text({ reason: 'ER_SERVER_SHUTDOWN', state: 'running' }), /is running/);
+    assert.match(text({ reason: 'ER_SERVER_SHUTDOWN', state: 'stopping' }), /is being stopped\./);
+    for (const state of ['stopped', null]) assert.match(text({ reason: 'ECONNREFUSED', state }), /If somebody from IT is working on this PC, ask them first\..* open the kiosk page again on each tablet/);
 });
 
 test('no step stands on the page when the answer is old, unknown, or the database comes and goes', () => {

@@ -137,7 +137,7 @@ test('the visitor path help never restarts, archives or promises a fix, and a st
         assert.doesNotMatch(all, IDLE, name);
     }
     // nothing in a path check shows which service runs the kiosk's database, so only the card of System Health may name one
-    assert.match(texts(playbooks.helpFor(PATH_CASES['db down'], null)), /do what the card says, and nothing else to MySQL/);
+    assert.match(texts(playbooks.helpFor(PATH_CASES['db down'], null)), /do only what the card says/);
     // the evidence of an incident may still be the saved text
     const saved = { ...PATH_CASES['questions warn'], evidence: JSON.stringify(PATH_CASES['questions warn'].evidence) };
     assert.deepEqual(playbooks.helpFor(saved, null), playbooks.helpFor(PATH_CASES['questions warn'], null));

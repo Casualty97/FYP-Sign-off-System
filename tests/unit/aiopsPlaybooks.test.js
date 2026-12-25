@@ -103,7 +103,7 @@ test('the steps send nobody to the wrong server, the wrong log file or a cause t
         for (const action of playbooks.allowedFor(one)) {
             const all = texts(playbooks.helpFor(one, { action }).steps);
             assert.doesNotMatch(all, /most space/);
-            if (/Archive/.test(all)) assert.match(all, /frees less than the photos took/);
+            if (/Archive/.test(all)) assert.match(all, /only when its folder is on another drive[^]*ask the team first/);
         }
     }
     // a start can fail although the server answers: then only its data does not load

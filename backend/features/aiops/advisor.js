@@ -227,7 +227,8 @@ const FROM_HISTORY = ': seen more often before incidents like this ('; // a caus
 // at first), so the rules' advice for one is worked out from its evidence of now, and only what its history found stays
 function shownAdvice(detail, incident = null) {
     if (!detail || detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
-    if (incident && incident.detector === 'drift') {
+    // the answer of the mail check can change while its incident is open too
+    if (incident && (incident.detector === 'drift' || (incident.detector === 'services' && incident.subject === 'email'))) {
         const advice = ruleAdvice(incident);
         const found = detail.causes.filter((c) => c && String(c.cause).includes(FROM_HISTORY));
         return { ...detail, ...advice, causes: [...found, ...advice.causes].slice(0, MAX.causes), actionText: ACTIONS[advice.action] };

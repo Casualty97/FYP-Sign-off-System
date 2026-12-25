@@ -20,7 +20,8 @@ const NO_ROOM_BYTES = 500 * 1024 * 1024;
 const CODES = ['other-pc', 'other-mysql', 'login', 'missing', 'connections', 'error', 'stopping', 'no-room', 'starting', 'start-service', 'look-service', 'running', 'no-answer', 'not-proven', 'other'];
 const LOGIN = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE', 'ER_ACCESS_DENIED_NO_PASSWORD_ERROR', 'ER_MUST_CHANGE_PASSWORD', 'ER_ACCOUNT_HAS_BEEN_LOCKED', 'ER_HOST_NOT_PRIVILEGED'];
 const FULL = ['ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED'];
-const LATE = ['no-answer-in-time', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST', 'ECONNRESET'];
+const CUT = ['PROTOCOL_CONNECTION_LOST', 'ECONNRESET']; // a connection opened and ended again
+const LATE = ['no-answer-in-time', 'ETIMEDOUT', ...CUT];
 const amount = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
 // reason: the reason of localView.ping(). mysql: mysqlService.current(). state: 'running', 'stopped', 'starting',
@@ -36,8 +37,8 @@ function stepFor({ reason, mysql, state = null, upMs = null, freeBytes = null })
     const here = kind !== 'elsewhere';
     let code = 'other';
     if (now === 'stopping' || reason === 'ER_SERVER_SHUTDOWN') code = 'stopping';
-    // the kiosk's own service is stopped and something still answers: that is another MySQL
-    else if (answered && now === 'stopped') code = 'other-mysql';
+    // the kiosk's own service is stopped and something still takes the connection: that is another program
+    else if ((answered || CUT.includes(reason)) && now === 'stopped') code = 'other-mysql';
     else if (LOGIN.includes(reason)) code = 'login';
     else if (reason === 'ER_BAD_DB_ERROR') code = 'missing';
     else if (FULL.includes(reason)) code = 'connections';

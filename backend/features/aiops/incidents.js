@@ -7,6 +7,7 @@
 //   title, explanation, evidence (object), opened_at, last_seen_at, acknowledged_at, acknowledged_by, resolved_at,
 //   resolved_by ('auto' when it cleared by itself), resolve_note, verdict, verdict_by, verdict_at, occurrences }; dates are ISO strings.
 const { TEST_PREFIX, isTest } = require('./fixes');
+const { FAULTS } = require('../email/mailFault');
 const { testIncident, testKinds, TEST_KIND_DEFAULT } = require('./testIncidents');
 
 const SEVERITIES = ['info', 'warn', 'critical'];
@@ -245,7 +246,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // needs other steps than a server that cannot be reached
         const summaryOf = (evidence) => (evidence && typeof evidence.summary === 'string' ? evidence.summary : null);
         const otherFault = anomaly.detector === 'services' && anomaly.subject === 'email' && summaryOf(anomaly.evidence) !== null && summaryOf(anomaly.evidence) !== summaryOf(incident.evidence);
-        if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence });
+        // once a sign in was refused, a later answer about the network does not make the password right again
+        const refused = otherFault && ((incident.evidence && incident.evidence.refused === true) || summaryOf(incident.evidence) === FAULTS.refused);
+        if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: refused ? { ...anomaly.evidence, refused: true } : anomaly.evidence });
         if (worse) {
             fields.severity = anomaly.severity;
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity }, at);
