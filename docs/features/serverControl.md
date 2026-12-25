@@ -104,7 +104,7 @@ The only manual way to stop the kiosk was "Stop and hibernate", which put the wh
 - When a change of a policy or of the mode opens or closes the kiosk, the History gets the line "Kiosk page opened" or "Kiosk page closed" with the reason (`noteChange` in openState.js).
 - Off hours that began while nothing was checked (the PC slept, or the server was not running) get their History line at the first check afterwards: "off hours noticed now", with the time they began by the policies of now, or with the last check before the pause when these policies do not explain it. Before, the line blamed a policy change, and after a restart there was no line. When the last enabled policy goes, the kiosk is open day and night, so no line and no message says off hours any more.
 - Start kiosk, Close kiosk and Hibernate server PC work in manual mode only, also for a page that still shows manual mode after somebody else switched to automatic (409). The policies, the approved fix "Start the kiosk server" and the start after a power cut call `startKiosk` in control.js themselves, so they still start a kiosk server that died in automatic mode.
-- The calendar shows the policies of now, so it leaves past days empty and says that History has what happened on them. A planned time more than 6 days away has its date ("Mon, 4 Jan 9:00 am"), here, on the Dashboard and on Maintenance.
+- The calendar shows the policies of now, so it leaves past days empty and says "from today on"; what happened on them is in the History. A planned time more than 6 days away has its date ("Mon, 4 Jan 9:00 am"), here, on the Dashboard and on Maintenance.
 
 **The kiosk page comes back by itself (19 Nov 2026)**
 

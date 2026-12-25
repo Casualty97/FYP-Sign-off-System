@@ -503,6 +503,7 @@ const policyWarning = (check) => (check && !check.closesNow && !check.opensNow &
 
 // a kit window, with the focus back in its row when the list was drawn again behind it
 async function policyAsk(options, ask = uiConfirm) {
+    if (document.querySelector('dialog.ui-dialog[open]')) return false; // pressed twice while the check was on its way: one window
     const { slot } = (document.activeElement && document.activeElement.dataset) || {};
     const yes = await ask(options);
     if (document.activeElement === document.body) policyFocus(slot);
@@ -556,7 +557,7 @@ async function enableAllSchedules() {
     // <Jun Kai start> a kit window instead of the browser's box, with what it does to the kiosk now
     const seen = policyListKey;
     const check = await policyCheck({ kind: 'enable-all' });
-    if (!(await uiConfirm({ title: 'Enable every policy?', message: policyEffect(check), confirmText: 'Enable all', danger: Boolean(check && check.closesNow) }))) return;
+    if (!(await policyAsk({ title: 'Enable every policy?', message: policyEffect(check), confirmText: 'Enable all', danger: Boolean(check && check.closesNow) }))) return;
     // <Jun Kai end>
     policyRequest('/api/admin/server-schedules/enable-all', { method: 'POST', body: JSON.stringify({ seen }) }, 'Could not enable the policies')
         .then((data) => {
@@ -569,7 +570,7 @@ async function enableAllSchedules() {
 async function disableAllSchedules() {
     // <Jun Kai start> a kit window instead of the browser's box, with what it does to the kiosk now
     const seen = policyListKey;
-    if (!(await uiConfirm({ title: 'Disable every policy?', message: policyEffect(await policyCheck({ kind: 'disable-all' })), confirmText: 'Disable all', danger: true }))) return;
+    if (!(await policyAsk({ title: 'Disable every policy?', message: policyEffect(await policyCheck({ kind: 'disable-all' })), confirmText: 'Disable all', danger: true }))) return;
     // <Jun Kai end>
     policyRequest('/api/admin/server-schedules/disable-all', { method: 'POST', body: JSON.stringify({ seen }) }, 'Could not disable the policies')
         .then((data) => {
@@ -584,7 +585,7 @@ async function resetPolicyOrder() {
     const seen = policyListKey;
     const warning = policyWarning(await policyCheck({ kind: 'default-order' }));
     const about = 'Single dates go first, then days of the week, months and every day, with Stop above Active. Orders you dragged by hand are lost.';
-    if (!(await uiConfirm({ title: 'Put every policy back in the default order?', message: warning ? `${about}\n\n${warning}` : about, confirmText: 'Use the default order', danger: !!warning }))) return;
+    if (!(await policyAsk({ title: 'Put every policy back in the default order?', message: warning ? `${about}\n\n${warning}` : about, confirmText: 'Use the default order', danger: !!warning }))) return;
     // <Jun Kai end>
     policyRequest('/api/admin/server-schedules/reorder', { method: 'POST', body: JSON.stringify({ order: 'default', seen }) }, 'Could not reset the order')
         .then(() => {
@@ -799,8 +800,7 @@ function renderPolicyViewButtons() {
     }
     const text = document.getElementById('policy-preview-text');
     const past = (month ? policyYmd(policyMonthStart()) : policyPreviewStart || policyYmd(new Date())) < policyYmd(new Date()); // <Jun Kai/>
-    if (text) text.textContent = (month ? 'The policy that decides each day. Click a day to see its hours.' : 'What the policies add up to. Point at a bar to see which policy decides it.')
-        + (past ? ' The calendar shows the policies of now, from today on. What happened on past days is in History.' : ''); // <Jun Kai/>
+    if (text) text.textContent = `${past ? 'The policies of now, from today on.' : month ? 'The policy that decides each day.' : 'What the policies add up to.'} ${month ? 'Click a day to see its hours.' : 'Point at a bar to see which policy decides it.'}`; // <Jun Kai/>
 }
 
 function loadPolicyPreview() {
@@ -1050,7 +1050,7 @@ async function toggleServerMode() {
         const closed = check && check.closedByAdmin, at = closed && formatPlannedTime(closed.at);
         const message = [closed ? `The kiosk was closed by ${closed.by} ${at.startsWith('Today') ? at.toLowerCase() : `on ${at}`}${isAuto ? '' : ', and nobody has pressed Start kiosk since'}.` : '',
             isAuto && !(check && check.why === 'automation-off') ? 'The policies take over.' : '', policyEffect(check)].filter(Boolean).join(' ');
-        if (!(await uiConfirm({ title: `Switch to ${isAuto ? 'automatic' : 'manual'} mode?`, message, confirmText: `Switch to ${isAuto ? 'automatic' : 'manual'}` }))) { // <Jun Kai/> a kit window instead of the browser's box
+        if (!(await policyAsk({ title: `Switch to ${isAuto ? 'automatic' : 'manual'} mode?`, message, confirmText: `Switch to ${isAuto ? 'automatic' : 'manual'}` }))) { // <Jun Kai/> a kit window instead of the browser's box
             toggle.checked = !isAuto;
             loadAutomationStatus();
             return;

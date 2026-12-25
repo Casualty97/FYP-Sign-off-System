@@ -396,8 +396,8 @@ function pageOf(who) {
     const button = element('policy-new');
     const page = vm.createContext({
         console: { log() {}, warn() {}, error() {} }, Date, URLSearchParams, setTimeout: (work) => { work(); }, clearTimeout() {}, setInterval: (work, ms) => { timers.push([ms, work]); }, clearInterval() {}, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => who },
-        document: { addEventListener() {}, activeElement: null, getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= element(id)) : null), querySelectorAll: group, querySelector: (rule) => { const slot = /data-slot="([^"]+)"/.exec(rule); return slot ? Object.values(elements).map((box) => box.slot(slot[1])).find(Boolean) || null : rule === '#schedule-modal .modal-submit-btn' ? button : group(rule)[0] || null; } },
-        uiConfirm: async (options) => { seen.windows.push(options); return seen.answer ? seen.answer(options) : true; }, uiAlert: async (options) => { seen.windows.push(options); return true; },
+        document: { addEventListener() {}, activeElement: null, getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= element(id)) : null), querySelectorAll: group, querySelector: (rule) => { if (rule.startsWith('dialog')) return seen.shown || null; const slot = /data-slot="([^"]+)"/.exec(rule); return slot ? Object.values(elements).map((box) => box.slot(slot[1])).find(Boolean) || null : rule === '#schedule-modal .modal-submit-btn' ? button : group(rule)[0] || null; } },
+        uiConfirm: async (options) => { seen.windows.push(options); seen.shown = true; const yes = await (seen.answer ? seen.answer(options) : true); seen.shown = false; return yes; }, uiAlert: async (options) => { seen.windows.push(options); return true; },
         uiPill: (tone, words) => words, uiIcon: () => '', escapeHtmlSafe: String, uiFileProblem(id, words) { page.document.getElementById(id).textContent = words || ''; },
         fetch: async (url, options = {}) => {
             const [route, search] = url.replace('/api/admin', '').split('?');
@@ -684,6 +684,14 @@ test('page: a switch that was refused or not confirmed goes back to what the ser
     await b.page.toggleScheduleStatus(1, false);
     await settle();
     assert.deepEqual([b.get('policy-list').drawn, saved(1).is_active, b.seen.toasts.at(-1)], [drawn + 2, true, ['no network', 'error']]);
+    // pressed twice while the check is on its way: one window, and the second press does nothing
+    for (const act of ['deleteSchedule', 'enableAllSchedules', 'disableAllSchedules', 'resetPolicyOrder']) {
+        const { length } = b.seen.windows;
+        b.seen.answer = async () => { await b.page[act](1); return false; };
+        await b.page[act](1);
+        assert.equal(b.seen.windows.length, length + 1, act);
+    }
+    b.seen.answer = null;
     // two drags, one right after the other: the second one is made on the list that the first one gave
     b.seen.gone = '/server/automation';
     b.page.restorePolicyOrder = () => {};
@@ -699,23 +707,23 @@ test('page: the calendar claims nothing about past days, in the month and in the
     const a = pageOf('Ann');
     await a.open();
     const days = () => a.get('policy-calendar').innerHTML.split('<button').slice(1).map((day) => [/is-past/.test(day), plain(`<${day}`), /aria-label="([^"]*)"/.exec(day)[1]]);
-    const SAYS = 'The calendar shows the policies of now, from today on. What happened on past days is in History.';
+    const SAYS = 'The policies of now, from today on. ';
     assert.equal(days().length, 31);
     for (const [i, [past, words, label]] of days().entries()) {
         assert.deepEqual([past, words], i < 27 ? [true, String(i + 1)] : [false, `${i + 1} Day Late 08:00 to 18:00, 20:00 to 21:00`], `day ${i + 1}`);
         if (i < 27) assert.match(label, /^\S+, \d+ December: a past day\. Open this week\.$/);
     }
-    assert.ok(a.text('policy-preview-text').endsWith(SAYS));
+    assert.ok(a.text('policy-preview-text').startsWith(SAYS));
     a.page.shiftPolicyView(1);
     await settle();
-    assert.ok(!a.text('policy-preview-text').includes('past days'), 'no past day in January');
+    assert.equal(a.text('policy-preview-text'), 'The policy that decides each day. Click a day to see its hours.', 'no past day in January');
     a.page.shiftPolicyView(-2);
     await settle();
-    assert.deepEqual([days().filter(([past, words]) => past && /^\d+$/.test(words)).length, a.get('policy-legend').hidden, a.text('policy-preview-text').endsWith(SAYS)], [30, true, true]);
+    assert.deepEqual([days().filter(([past, words]) => past && /^\d+$/.test(words)).length, a.get('policy-legend').hidden, a.text('policy-preview-text').startsWith(SAYS)], [30, true, true]);
     a.page.openPolicyWeek('2026-12-25');
     await settle();
     const rows = a.get('policy-preview').innerHTML.split('class="policy-day').slice(1).filter((row) => row.includes('policy-track'));
-    assert.deepEqual([rows.map((row) => (row.match(/policy-seg-on/g) || []).length), a.text('policy-preview-text').endsWith(SAYS)], [[0, 0, 0, 2, 2, 2, 2], true]);
+    assert.deepEqual([rows.map((row) => (row.match(/policy-seg-on/g) || []).length), a.text('policy-preview-text').startsWith(SAYS)], [[0, 0, 0, 2, 2, 2, 2], true]);
     // a page that stays open over midnight marks the new day, also when no policy covers these days
     put(POLICIES, { schedules: [policy(9, 'Far', { schedule_type: 'specific_date', specific_date: '2027-03-01' })] });
     a.page.openPolicyWeek('2026-12-27');
