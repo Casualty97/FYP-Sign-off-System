@@ -29,6 +29,20 @@ test('a pull request whose files cannot be listed is not called fine', () => {
     assert.match(refused.text, /could not list the files of the pull request \(HTTP 403\), so the rules for files and size were not checked/);
 });
 
+test('without the number of the pull request or the access to GitHub the check is not called fine', () => {
+    for (const env of [{ PR_NUMBER: '' }, { GITHUB_TOKEN: '' }]) assert.match(check([[file('docs/a.md')]], env).text, /1 problem\(s\)/);
+});
+
+test('the files after the first hundred and renamed files are looked at, and every forbidden path has an example here', () => {
+    const hundred = Array.from({ length: 100 }, (_, i) => file(`docs/${i}.md`));
+    assert.match(check([hundred, [file('backend/.env')]]).text, /101 files[\s\S]*1 problem/);
+    assert.equal(check([[{ ...file('backend/.env'), status: 'renamed' }]]).code, 1);
+    assert.equal(check([[{ ...file('backend/.env'), status: 'removed' }]]).code, 0);
+    const examples = ['uploads/a.jpg', 'a.log', 'logs/a.txt', 'backend/.env', 'backend/.env.local', 'backend/certs/a.pem', 'backend/cache/a.json', 'backend/data/a.json', 'a/node_modules/b.js'];
+    assert.equal(examples.length, require('../../.github/scripts/never-commit').length);
+    for (const name of examples) assert.match(check([[file(name)]]).text, /must not be committed/, name);
+});
+
 test('one short fault of GitHub gets a second try, and the rules then see the files', () => {
     const fine = check([502, [file('docs/a.md')]]);
     assert.equal(fine.code, 0, fine.text);

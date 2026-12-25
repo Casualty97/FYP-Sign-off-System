@@ -112,6 +112,7 @@ const audit = (text) => run('audit', { 'npm-audit.json': text }, { target: 'npm-
 test('the package scan fails on a high finding and on every answer that does not prove that it looked', () => {
     isDone(audit(auditAnswer()), /292 packages checked, 0 package\(s\)[\s\S]*completed, nothing found/);
     isDone(audit(auditAnswer({ low: 1, total: 1 }, 292, { x: { name: 'x', severity: 'low', via: ['y'], isDirect: false } })), /completed with findings/);
+    assert.equal(audit(auditAnswer({ critical: 1, total: 1 }, 292, { x: { name: 'x', severity: 'critical', via: [], isDirect: true } })).code, 1);
     const high = audit(auditAnswer({ high: 1, total: 1 }, 292, { x: { name: 'x', severity: 'high', via: [], isDirect: true } }));
     assert.equal(high.code, 1);
     assert.match(high.words, /::error::x: high severity[\s\S]*State: completed with findings/);

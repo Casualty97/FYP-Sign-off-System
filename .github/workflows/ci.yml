@@ -219,6 +219,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # the first start of Python on a new runner is slow, and the test of the asset scanner gives it 5 seconds
+      - run: python --version
       - name: Unit tests
         id: tests
         run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
@@ -526,7 +528,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
   # Builds the offline zip, then does on a Windows runner what a PC at the centre would: the one command install
-  # from a download (Wall PC, MySQL service, firewall rule), a repair, an update, two failed updates that must put
+  # from a download (Wall PC, MySQL service, firewall rule), a repair, an update, three failed updates that must put
   # everything back, a refused older package, an export, an uninstall that keeps the data, a reinstall that finds
   # it, a full uninstall, a laptop install that loads the exported data, and a failed fresh install. After every
   # uninstall it checks that no folder, service, firewall rule, shortcut, scheduled task or program is left.
@@ -605,6 +607,10 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/ci-summary.js required
+      # a second look without the script, because a pull request can also change the script
+      - name: No job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
 
   # The same look at the two scans, once both have ended. Not required for a merge, but a scan that was skipped by mistake
   # makes the run red here, and a release is only made from a green run of main.

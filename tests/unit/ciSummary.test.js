@@ -12,14 +12,15 @@ const { JOBS, review, unitParts, describeScans } = require('../../.github/script
 const runUnit = require('../run-unit');
 
 const FILES = ['a.test.js', 'b.test.js', 'c.test.js'];
-const part = (index, files, more = {}) => JSON.stringify({ part: index, of: 2, found: 3, all: runUnit.digest(FILES), files, tests: files.length * 2, passed: files.length * 2, skipped: 0, ...more });
+const part = (index, files, more = {}) => JSON.stringify({ part: index, of: 2, found: 3, all: runUnit.digest(FILES), files, tests: files.length * 2, passed: files.length * 2, skipped: 0, system: 'linux', ...more });
+const WINDOWS = { system: 'win32' };
 // a pull request of a person that changed the servers and not the installer, with every job as it should be
 function goodRun(change = {}) {
     const needs = {};
     for (const name of Object.keys(JOBS.required)) needs[name] = { result: 'success', outputs: {} };
     needs.changes.outputs = { backend: 'true', install: 'false' };
     needs.unit.outputs = { part1: part(1, ['a.test.js', 'c.test.js']), part2: part(2, ['b.test.js']) };
-    needs['unit-windows'].outputs = { ...needs.unit.outputs };
+    needs['unit-windows'].outputs = { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) };
     needs.smoke.outputs = { Linux: 'done', Windows: 'done' };
     needs.package.result = needs['installer-checks'].result = 'skipped';
     for (const [name, value] of Object.entries(change)) if (value === null) delete needs[name]; else needs[name] = { ...needs[name], ...value };
@@ -87,7 +88,11 @@ test('the parts of the unit tests have to be the whole', () => {
 });
 
 test('a part that is missing on Windows is seen although every part on Linux ran', () => {
-    assert.match(problemsOf({ 'unit-windows': { outputs: { part1: part(1, ['a.test.js', 'c.test.js']) } } }).join(), /^Unit tests on Windows: part 2 of 2 left no record/);
+    assert.match(problemsOf({ 'unit-windows': { outputs: { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS) } } }).join(), /^Unit tests on Windows: part 2 of 2 left no record/);
+    // the records of Linux do not stand for Windows, and both have to know the same files
+    assert.deepEqual(problemsOf({ 'unit-windows': { outputs: goodRun().unit.outputs } }), ['Unit tests on Windows: a part did not run on win32']);
+    const other = ['a.test.js', 'b.test.js'], own = { ...WINDOWS, found: 2, all: runUnit.digest(other) };
+    assert.deepEqual(problemsOf({ 'unit-windows': { outputs: { part1: part(1, ['a.test.js'], own), part2: part(2, ['b.test.js'], own) } } }), ['Linux and Windows did not see the same test files']);
     assert.match(problemsOf({ unit: { outputs: {} } }).join(), /^Unit tests on Linux: no part left a record$/);
 });
 
@@ -139,7 +144,11 @@ test('a run of the unit tests is only whole when every file ran and every file r
     // one part cannot know whether the others ran the rest: it passes on its names for that
     const one = runUnit.check(FILES, [line('b.test.js')], { index: 2, total: 2 });
     assert.deepEqual([one.problems, one.result.files, one.result.found], [[], ['b.test.js'], 3]);
-    assert.equal(unitParts({ part1: JSON.stringify(runUnit.check(FILES, [line('a.test.js'), line('c.test.js')], { index: 1, total: 2 }).result), part2: JSON.stringify(one.result) }).problems.length, 0);
+    assert.equal(unitParts({ part1: JSON.stringify(runUnit.check(FILES, [line('a.test.js'), line('c.test.js')], { index: 1, total: 2 }).result), part2: JSON.stringify(one.result) }, 'x', process.platform).problems.length, 0);
+    // on a PC a file that skipped all its tests is only said, a file without a test never is fine
+    const onPc = (last) => { const { problems, notes } = runUnit.check(FILES, [line('a.test.js'), line('b.test.js'), last], whole, false); return [problems.length, notes.length]; };
+    assert.deepEqual([onPc(skips(2, 0)), onPc(line('c.test.js', 0))], [[0, 1], [1, 0]]);
+    assert.equal(runUnit.check(FILES, [...FILES.map((file) => line(file)), { skippedGroup: 'x' }], whole).result.skipped, 1);
 });
 
 test('a part takes one test file for each core, and every run ends a file that hangs long before the job ends', () => {
@@ -168,7 +177,13 @@ test('a test file that hangs is ended, red and named, also when its tests passed
 });
 
 test('the search for test files finds this one, and only a real part is taken', () => {
-    const found = runUnit.findTests();
+    const found = runUnit.findTests(), folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-names-'));
+    try {
+        for (const name of ['a.test.js', 'b.test.mjs', 'c.spec.js']) fs.writeFileSync(path.join(folder, name), "require('node:test');");
+        fs.writeFileSync(path.join(folder, 'helper.js'), 'x');
+        assert.deepEqual(runUnit.misnamed(folder).map((name) => path.basename(name)), ['b.test.mjs', 'c.spec.js']);
+    } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+    assert.deepEqual(runUnit.misnamed(), []);
     assert.ok(found.includes(path.basename(__filename)) && found.length > 200, `${found.length} files`);
     assert.deepEqual(runUnit.readPart([]), { index: 1, total: 1 });
     assert.deepEqual(runUnit.readPart(['--part', '2/3']), { index: 2, total: 3 });

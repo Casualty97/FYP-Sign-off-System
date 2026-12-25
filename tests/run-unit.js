@@ -24,6 +24,14 @@ function findTests(dir = path.join(ROOT, 'tests', 'unit')) {
         return entry.isDirectory() ? findTests(full) : entry.name.endsWith('.test.js') ? [relative(full)] : [];
     }).sort();
 }
+// a file with tests under another name would never run, and nobody would miss it
+function misnamed(dir = path.join(ROOT, 'tests', 'unit')) {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) return misnamed(full);
+        return /\.[cm]?[jt]s$/.test(entry.name) && !entry.name.endsWith('.test.js') && /(require\(|from )['"]node:test['"]/.test(fs.readFileSync(full, 'utf8')) ? [relative(full)] : [];
+    });
+}
 const digest = (files) => crypto.createHash('sha256').update([...files].sort().join('\n')).digest('hex');
 
 // The runner also loads this file as a reporter: one line per finished test file, one per failed test
@@ -32,22 +40,25 @@ async function* reporter(source) {
         if (type === 'test:summary' && data.file) yield `${JSON.stringify({ file: relative(data.file), counts: data.counts, ms: Math.round(data.duration_ms) })}\n`;
         // a file without a test passes under its own name and gets no summary
         if (type === 'test:pass' && data.nesting === 0 && path.resolve(ROOT, data.name) === path.resolve(data.file || '')) yield `${JSON.stringify({ empty: relative(data.file) })}\n`;
+        // Node counts the tests of a skipped group nowhere, so the group itself is counted
+        if (type === 'test:pass' && data.skip !== undefined && data.details?.type === 'suite') yield `${JSON.stringify({ skippedGroup: data.name })}\n`;
         if (type === 'test:fail') yield `${JSON.stringify({ failed: data.name, in: data.file ? relative(data.file) : '', late: data.details?.error?.failureType === 'testTimeoutFailure' })}\n`;
     }
 }
 
-// What the lines of the reporter prove. part: { index, total }
-function check(found, lines, part) {
-    const files = lines.filter((line) => line.file), problems = [];
+// What the lines of the reporter prove. part: { index, total }. strict: a file that skipped all its tests is a problem. In
+// CI it is, and on a PC, where a program such as Python can be missing, it is only said
+function check(found, lines, part, strict = true) {
+    const files = lines.filter((line) => line.file), problems = [], notes = [];
     const names = files.map((line) => line.file), sum = (key) => files.reduce((n, line) => n + line.counts[key], 0);
     if (!found.length) problems.push('no test file was found');
     if (new Set(names).size !== names.length) problems.push('a test file ran twice');
-    for (const { file, counts } of files) if (counts.tests <= counts.skipped + counts.todo) problems.push(`${file} ran no test`);
+    for (const { file, counts } of files) if (counts.tests <= counts.skipped + counts.todo) (strict || !counts.skipped ? problems : notes).push(`${file} ran no test`);
     for (const { empty } of lines) if (empty) problems.push(`${empty} ran no test`);
     for (const name of names) if (!found.includes(name)) problems.push(`${name} ran and is no known test file`);
     if (part.total === 1) for (const name of found) if (!names.includes(name)) problems.push(`${name} did not run`);
     if (part.total > 1 && !names.length) problems.push('this part ran no test file');
-    return { problems, result: { part: part.index, of: part.total, found: found.length, all: digest(found), files: names, tests: sum('tests'), passed: sum('passed'), skipped: sum('skipped') + sum('todo') } };
+    return { problems, notes, result: { system: process.platform, part: part.index, of: part.total, found: found.length, all: digest(found), files: names, tests: sum('tests'), passed: sum('passed'), skipped: sum('skipped') + sum('todo') + lines.filter((line) => 'skippedGroup' in line).length } };
 }
 
 function readPart(args) {
@@ -74,18 +85,20 @@ function main() {
         try { lines = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch (e) { broken = e.message; }
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 
-    const { problems, result } = check(found, lines, part);
+    const { problems, notes, result } = check(found, lines, part, Boolean(process.env.CI));
+    for (const name of misnamed()) problems.push(`${name} holds tests and its name does not end in .test.js, so they never run`);
     if (broken) problems.unshift(`the report of the test run could not be read: ${broken}`);
     const failed = lines.filter((line) => 'failed' in line);
     const say = (text) => { console.log(text); if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n\n`); };
     say(`Unit tests, part ${part.index} of ${part.total}: ${result.files.length} of ${found.length} test files, ${result.tests} tests, ${result.passed} passed, ${result.skipped} skipped.`);
     for (const line of failed) say(`failed: ${line.in}: ${line.failed}${line.late ? ' (it did not end in time)' : ''}`);
+    for (const note of notes) say(`only skipped here, and CI does not allow that: ${note}`);
     for (const problem of problems) say(`not complete: ${problem}`);
     if (run.status === 0 && !problems.length && process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `part${part.index}=${JSON.stringify(result)}\n`);
     process.exit(run.status || (run.status === null || problems.length ? 1 : 0));
 }
 
 module.exports = reporter;
-Object.assign(module.exports, { check, digest, findTests, nodeArgs, readPart });
+Object.assign(module.exports, { check, digest, findTests, misnamed, nodeArgs, readPart });
 if (require.main === module) main();
 // <Jun Kai end>

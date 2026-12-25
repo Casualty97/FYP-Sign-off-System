@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { JOBS } = require('../../.github/scripts/ci-summary');
 
 const FOLDER = path.join(__dirname, '..', '..', '.github', 'workflows');
@@ -127,7 +128,7 @@ test('the smoke test says on each system that it got through all its steps', () 
     const end = lines.indexOf('id: end');
     assert.ok(end > 0 && lines[end + 2] === 'run: echo "$RUNNER_OS=done" >> "$GITHUB_OUTPUT"');
     // only the upload of the log comes after it, and it has no condition of its own
-    assert.deepEqual(lines.slice(end).filter((line) => line.startsWith('- ')), ['- uses: actions/upload-artifact@v7']);
+    assert.deepEqual(lines.slice(end).filter((line) => line.startsWith('- ')).map((line) => line.replace(/@.*/, '')), ['- uses: actions/upload-artifact']);
     assert.ok(!lines.slice(end - 1, end + 3).some((line) => line.startsWith('if:')));
 });
 
@@ -182,6 +183,7 @@ test('a step with a condition, and a command that may fail, are only the ones li
     const list = (pattern) => Object.keys(jobs).flatMap((name) => stepsOf(name).flat().filter((line) => pattern.test(line)).map((line) => `${name}: ${line}`)).sort();
     assert.deepEqual(list(/^if: /), [
         'app-scan: if: always()', 'app-scan: if: always()',
+        "ci-summary: if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')",
         'package: if: always()', 'package: if: failure()', 'package: if: failure()',
         'smoke: if: always()', "smoke: if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'",
         "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
@@ -209,6 +211,54 @@ test('the workflow starts for every kind of change, and the two lists of paths a
         'backend/features/assets/requirements.txt', 'backend/features/assets/scanner.py', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
     for (const file of paths('install').filter((one) => !one.includes('*'))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
     assert.ok(jobs.smoke.lines.some((line) => /^ {8}os: \$\{\{ .*fromJSON\(/.test(line) && line.includes('windows-latest') && line.includes('ubuntu-latest')));
+});
+
+// Every job, and the head of each file, with a fingerprint of all its lines except comments and the versions of the actions.
+// The tests above know the known traps. This one makes sure that no other edit goes through without anybody looking:
+// if it fails, check that the job still does its whole work, and then write down the new fingerprint.
+const FINGERPRINTS = {
+    'ci.yml': {
+        'head': 'f5c32ec5a2d0',
+        'changes': '2579e39a3994',
+        'pr-rules': 'c0b55568ab76',
+        'secret-scan': '1a1da995ec73',
+        'static': 'cc4099492bb0',
+        'unit': '58a1401bd08f',
+        'unit-windows': '26478c224c35',
+        'smoke': '0fe0bc2ca4b8',
+        'dependency-audit': 'a85d6434052f',
+        'code-scan': '2c756f0f8aaa',
+        'app-scan': 'de30434f31e3',
+        'installer-checks': '07d78bb4ce20',
+        'package': '36e557376e37',
+        'ci-summary': '06cfd03816d8',
+        'scan-summary': 'b08f647e51e7',
+    },
+    'release.yml': {
+        'head': '5bbaa6d95c16',
+        'build': 'c8252d754549',
+    },
+    'maintenance.yml': {
+        'head': 'cd1211cea2ef',
+        'audit-and-links': 'd06901bb82e4',
+    },
+};
+test('no job of the CI, the release and the weekly run changes without a new fingerprint here', () => {
+    const now = {};
+    for (const name of Object.keys(FINGERPRINTS)) {
+        let part = 'head';
+        const parts = { head: [] };
+        for (const line of linesOf(name)) {
+            if (/^\s*(#|$)/.test(line)) continue;
+            const start = 'jobs' in parts && /^ {2}([\w-]+):/.exec(line);
+            if (line === 'jobs:') parts.jobs = [];
+            if (start) parts[part = start[1]] = [];
+            parts[part].push(line.replace(/^(\s*(?:- )?uses: \S+?)@v[\d.]+(?=\s|$)/, '$1'));
+        }
+        delete parts.jobs;
+        now[name] = Object.fromEntries(Object.entries(parts).map(([key, lines]) => [key, crypto.createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 12)]));
+    }
+    assert.deepEqual(now, FINGERPRINTS);
 });
 
 test('the last words of ci-summary name exactly the jobs it does not count', () => {

@@ -50,7 +50,7 @@ if (env.HEAD_REF && !/^(feat|fix|docs|chore|refactor|test|ci|build)\/[a-z0-9._-]
       files.push(...batch);
       if (batch.length < 100) break;
     }
-  }
+  } else problems.push('the number of the pull request or the access to GitHub is missing, so the rules for files and size were not checked'); // <Jun Kai/>
   for (const f of files) {
     if (f.status === 'removed') continue;
     for (const [re, what] of FORBIDDEN) if (re.test(f.filename)) problems.push(`${f.filename}: ${what} must not be committed`);
