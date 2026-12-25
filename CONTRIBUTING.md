@@ -35,7 +35,7 @@ starts at once                         starts when "changes" is done (about 15 s
   static (ESLint, contracts)             installer-checks    only when the installer is touched
   unit (2 parts, Linux)                  package             only when the installer is touched
   dependency-audit                       put-back            only when the installer is touched
-  code-scan (CodeQL, 2 languages)        power-cut           only when the installer is touched
+  code-scan (CodeQL, 2 languages)        power-cut (3 parts) only when the installer is touched
                                          app-scan            only when the servers are touched
         |                                      |
         +---> ci-summary: the only check a merge needs (all jobs above but the two scans)

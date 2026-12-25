@@ -6,8 +6,11 @@
 # The folders are made up ones in the temp folder. MySQL, the setup program and the servers are stand ins (the "database"
 # is one text file), so nothing is installed or started. put-back.ps1 does the same with the real package on a runner.
 #   powershell -File tests\install\power-cut.test.ps1 [-Twice]      -Twice: a second cut in every repair, takes much longer
+#   ... -Part 1/3      every third cut, the way CI runs them on three runners at the same time. The cases without a cut run in every part
 # <Jun Kai start>
-param([switch]$Twice)
+param([switch]$Twice, [ValidatePattern('^[1-9]/[1-9]$')][string]$Part = '1/1')
+$partNo, $partCount = @($Part -split '/' | ForEach-Object { [int]$_ })
+if ($partNo -gt $partCount) { throw "there is no part $Part" }
 $src = (Resolve-Path (Join-Path $PSScriptRoot '..\..\scripts\install\package')).Path
 $work = Join-Path $env:TEMP ('rpk-cut-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $fails = 0
@@ -241,6 +244,15 @@ function Test-Uninstall([string]$Where, [string]$State, [string[]]$People) {
     }
     [void][IO.Directory]::CreateDirectory($root)
 }
+# Every cut has a name, and each one belongs to one part. .github/scripts/ci-summary.js proves that the parts together did all
+$cuts = New-Object 'Collections.Generic.List[string]'; $mine = New-Object 'Collections.Generic.List[string]'
+function Test-Mine([string]$Name) {
+    $cuts.Add($Name)
+    if (($cuts.Count - 1) % $partCount -ne $partNo - 1) { return $false }
+    $mine.Add($Name)
+    return $true
+}
+
 # one state after a cut: sign in, uninstalls, and the next run, with -Twice itself cut after every operation
 function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
     $boot = Start-AtSignIn
@@ -546,6 +558,7 @@ try {
         New-Root; $migration = $case[0]; $TestFail = $case[1]; if ($case[2]) { $mysqlInPackage = $case[2] }; $cut = 0; [void](Invoke-Update); $count = $n
         $before = $states
         for ($c = 1; $c -le $count; $c++) {
+            if (-not (Test-Mine "$($case -join '/') $c")) { continue }
             New-Root; $TestFail = $case[1]; if ($case[2]) { $mysqlInPackage = $case[2] }; $cut = $c
             [void](Invoke-Update)
             if (-not [IO.Directory]::Exists($frozen)) { Add-Bad "no cut at $c of $count"; continue }
@@ -562,6 +575,7 @@ try {
     $InstallDir = $root; $RemoveData = $false; $NonInteractive = $true
     $cut = 0; [void](Invoke-Uninstall 6>$null); $count = $n; $before = $states
     for ($c = 1; $c -le $count; $c++) {
+        if (-not (Test-Mine "uninstall $c")) { continue }
         New-Root; $overKept = $true; $NonInteractive = $true; $InstallDir = $root; $cut = $c
         try { [void](Invoke-Uninstall 6>$null) } catch { }
         $first = $at
@@ -573,6 +587,7 @@ try {
     New-Root; $InstallDir = $root; $RemoveData = $true; $ConfirmDelete = 'DELETE'; $NonInteractive = $true
     $cut = 0; [void](Invoke-Uninstall 6>$null); $count = $n; $wrong = @()
     for ($c = 1; $c -lt $count; $c++) {
+        if (-not (Test-Mine "uninstall of everything $c")) { continue }
         New-Root; $InstallDir = $root; $NonInteractive = $true; $cut = $c
         try { [void](Invoke-Uninstall 6>$null) } catch { }
         $first = $at; Use-Copy $frozen; $code = Invoke-Uninstall 6>$null
@@ -604,6 +619,7 @@ try {
             $end = 'done'
         }
         for ($c = 1; $c -le $count; $c++) {
+            if (-not (Test-Mine "install over kept data $note $c")) { continue }
             Use-Copy $kept; $n = 0; $cut = $c
             [void](Invoke-Repair)
             $first = $at
@@ -612,12 +628,18 @@ try {
         }
         Write-Host "     new install over kept data$(if ($note) { ' with a note' }): $count operations, $($states - $before) different states"
     }
-    Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states -gt 60) "$states states, $bad bad, $lost visitors lost, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
+    Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states -gt 60) "part ${Part}: $($mine.Count) of $($cuts.Count) cuts, $states states, $bad bad, $lost visitors lost, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
 } catch {
     Write-Host "FAIL the test itself stopped: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"
     $fails++
 } finally {
     [IO.Directory]::Delete($work, $true)
+}
+if ($fails -eq 0 -and $env:GITHUB_OUTPUT) {
+    $all = $cuts.ToArray(); [Array]::Sort($all, [StringComparer]::Ordinal)
+    $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($all -join "`n"))).Replace('-', '').ToLower()
+    $record = @{ system = 'win32'; part = $partNo; of = $partCount; found = $all.Count; all = $hash; files = $mine; tests = $states; passed = $states; skipped = 0 } | ConvertTo-Json -Compress
+    [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "part$partNo=$record`n")
 }
 Write-Host "$fails failure(s)"
 exit $fails

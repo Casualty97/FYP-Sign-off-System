@@ -584,19 +584,28 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. Its two
-  # first runs took 6 and 11 minutes, so it does not wait behind the checks above.
+  # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. In one
+  # piece it took 6 and 11 minutes, so three runners share the cuts, and ci-summary proves that they did all of them.
   power-cut:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    outputs:
+      part1: ${{ steps.cuts.outputs.part1 }}
+      part2: ${{ steps.cuts.outputs.part2 }}
+      part3: ${{ steps.cuts.outputs.part3 }}
     steps:
       - uses: actions/checkout@v7
       - name: Every state a power cut can leave (no install)
+        id: cuts
         shell: powershell
         run: |
-          .\tests\install\power-cut.test.ps1
+          .\tests\install\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
   # Updates whose database change fails or is killed, and the backup that is loaded back (tests/install/put-back.ps1). It
