@@ -37,12 +37,12 @@ function look(app) {
     const note = path.join(data, NOTE);
     if (there(note) !== 'gone') {
         const update = readJson(note);
-        const named = update && update.to ? ` to build ${update.to}` : '';
-        const newer = update && update.to ? ` (build ${update.to} or newer)` : '';
-        return { state: 'blocked', text: `The kiosk was not started: the update${named} stopped half way (was the PC turned off?), and the version and database from before it have to be put back first. Nothing is lost, and no visitor can sign off until then. ${how}${newer}: it repairs this first.` };
+        const build = update && update.to;
+        const next = build ? ` of build ${build} or newer: it repairs this first.` : ': it says what to do, because the note of that update cannot be read.';
+        return { state: 'blocked', text: `The kiosk was not started: the update${build ? ` to build ${build}` : ''} stopped half way (was the PC turned off?), and the version and database from before it have to be put back first. No visitor can sign off until then. ${how}${next}` };
     }
     for (const needed of [path.join(app, 'backend', '.env'), path.join(app, '..', 'mysql', 'bin', 'mysqld.exe')]) {
-        if (there(needed) === 'gone') return { state: 'blocked', text: `The kiosk was not started: an update or uninstall stopped half way and ${needed} is missing. Nothing is lost. ${how}: it repairs this first.` };
+        if (there(needed) === 'gone') return { state: 'blocked', text: `The kiosk was not started: an update or uninstall stopped half way and ${needed} is missing. ${how}: it repairs this first.` };
     }
     return { state: 'ready' };
 }

@@ -105,7 +105,7 @@ function Invoke-Uninstall {
     # the database can be half changed, and nobody would know that from the kept data
     $unfinished = Get-UnfinishedUpdate $root
     if ($unfinished -and -not $RemoveData) {
-        Write-Bad "$unfinished. Nothing was removed: run install.cmd first (it repairs this), then uninstall."
+        Write-Bad "$unfinished. Nothing was removed: uninstall after that."
         return $ExitRefused
     }
 

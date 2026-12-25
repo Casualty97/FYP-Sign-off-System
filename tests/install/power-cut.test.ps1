@@ -353,6 +353,11 @@ try {
     Test-That 'a full disk does not stop the way back when nobody signed off since the backup' (-not $fault -and (Test-Has 'could not be saved')) "$end, $(Read-Db) $fault"
 
     # ---- other things that go wrong without a power cut
+    New-Root; $migration = 'works'; $TestFail = 'after-start'; $loadFails = $true
+    $end = Invoke-Update; $db = Read-Db; $boot = Start-AtSignIn; $loadFails = $false
+    $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
+    Test-That 'the backup is not loaded to its end: the kiosk stays closed on the empty database, and the next run loads it again' ($end -eq 'STOP:1' -and $db -eq 'EMPTY' -and $boot -eq 'blocked' -and -not $fault -and (Get-Build) -eq 7) "$end, database $db, at sign in: $boot, then $(Read-Db) $fault"
+
     New-Root; $migration = 'works'; $TestFail = 'after-start'
     & { function Save-WholeJson($Path, $Value) { if ($Path -like '*update-unfinished*' -and $starts) { throw 'there is not enough space on the disk' }; & $real['Save-WholeJson'] $Path $Value }; $script:end = Invoke-Update }
     Test-That 'a note that cannot be written stops the way back before the database is touched: the new version stays and runs' ($end -eq 'STOP:1' -and $loads -eq 0 -and (Get-Build) -eq 8 -and (Read-Db) -like '001,002|*|changed' -and $StartAfter -and (Start-AtSignIn) -like 'started 8*') "$end, build $(Get-Build), $(Read-Db)"

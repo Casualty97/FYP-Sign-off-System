@@ -66,8 +66,8 @@ test('an update that has to be taken back: nothing starts, and the reason, the b
     assert.equal(run.said.length, 1);
     assert.deepEqual(run.boxes, [run.said[0]], 'the box shows the same text and stays until somebody clicks');
     assert.match(run.said[0], /update to build 8 stopped half way/);
-    assert.match(run.said[0], /no visitor can sign off until then/);
-    assert.ok(run.said[0].includes(path.join(app, 'update.cmd')) && run.said[0].includes('build 8 or newer'), run.said[0]);
+    assert.match(run.said[0], /No visitor can sign off until then/);
+    assert.ok(run.said[0].includes(path.join(app, 'update.cmd')) && run.said[0].includes('of build 8 or newer'), run.said[0]);
     assert.equal(fs.readFileSync(path.join(app, 'startAll.js'), 'utf8'), 'the stop sign');
 });
 

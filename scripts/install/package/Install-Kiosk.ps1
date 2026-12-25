@@ -1053,7 +1053,7 @@ function Invoke-Install {
     Write-Info "Install folder: $root"
 
     if (-not $Check -and -not $DryRun -and (Test-Path -LiteralPath $root)) { Enter-UpdateLock $root; $script:RepairedRoot = $root; Repair-Leftovers $root }
-    elseif (Get-UnfinishedUpdate $root) { Write-Note "$(Get-UnfinishedUpdate $root). The next run without -Check and -DryRun repairs this first" }
+    elseif (Get-UnfinishedUpdate $root) { Write-Note "$(Get-UnfinishedUpdate $root), without -Check and -DryRun" }
     foreach ($line in @(Get-MissingSignOffs $root)) { Write-Note $line }
     $info = Get-InstallInfo $root
     if ($info -and -not (Test-Path -LiteralPath (Join-Path $root 'app'))) {
