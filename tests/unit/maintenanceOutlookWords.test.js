@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the words of the outlook rows in the Predicted box (frontend/admin/js/maintenanceTimeline.js):
+// Unit tests for the words of the outlook rows in the Forecasts card (frontend/admin/js/maintenanceTimeline.js):
 // the sign offs of this hour are worded as sign offs that were recorded, never as visitors a stop would turn away,
 // the answer time range is only called more than the usual range when its replay beat the hour before, and the disk
 // and sign off time ranges are called a rough spread, never "most likely".
@@ -14,7 +14,7 @@ const vm = require('node:vm');
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTimeline.js'), 'utf8');
 // the page loads incidents.js before this file, and the timeline reads its INCIDENTS_LIST_LIMIT
 const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, sessionStorage: { getItem: () => box.role }, role: 'system_admin' };
-const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService, mtlDisk, mtlOutlook, mtlSignoff, mtlRoomState, mtlWin, mtlOpenRows });`, box, { filename: 'maintenanceTimeline.js' });
+const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService, mtlDisk, mtlOutlook, mtlSignoff, mtlRoomState, mtlWin, mtlWinLoad, mtlOpenRows });`, box, { filename: 'maintenanceTimeline.js' });
 const text = (row) => `${row.name} ${row.value} ${row.more}`;
 
 test('sign offs at this hour: counts recorded sign offs and never says what a stop would cost', () => {
@@ -142,36 +142,89 @@ test('the disk card shows its figure and bar only when both are known, and its d
     assert.match(words.mtlDisk({ ...FILLING, state: 'steady', netGb: 0, spanDays: null }), /Used space stayed the same\./);
 });
 
-test('forecasts that are still collecting data share one row, and one that needs attention stands in view', () => {
-    const wait = { signoff: { state: 'learning', need: 30, needDays: 5, spanDays: 30, n: 3, days: 1 }, visitors: { state: 'learning', needDays: 5, need: 30, days: 2, n: 7, spanDays: 8 }, service: { state: 'learning', checks: {} } };
+// the answers of the server for the maintenance window, read by the loader of the page itself
+const FEW_DAYS = { checks: { openState: 'checked' } };
+const CLOSED = { ...FEW_DAYS, closed: { start: '2026-12-26T10:00:00Z', end: '2026-12-26T12:00:00Z' } };
+const QUIET = { ...FEW_DAYS, quiet: [{ start: '2026-12-26T01:00:00Z', end: '2026-12-26T03:00:00Z', score: 1, hours: [{ closed: false }, { closed: false }] }] };
+const answered = async (windows) => { box.incidentsFetch = async (url) => { if (!windows) throw new Error('no answer'); return { windows: { ...windows, hours: Number(/hours=(\d)/.exec(url)[1]) } }; }; await words.mtlWinLoad(true); };
+const START = { ...words.mtlWin };
+const unread = () => { Object.assign(words.mtlWin, START); words.mtlOpenRows.clear(); };
+const LEARNING = { signoff: { state: 'learning', need: 30, needDays: 5, spanDays: 30, n: 3, days: 1 }, visitors: { state: 'learning', needDays: 5, need: 30, days: 2, n: 7, spanDays: 8 }, service: { state: 'learning', checks: {} } };
+
+test('forecasts that are still collecting data share one row, and one that needs attention stands in view', async () => {
+    const wait = LEARNING;
+    unread();
     const steady = { state: 'steady', n: 40, median: 812, low: 700, high: 900 };
     const rising = { state: 'rising', n: 40, msPerDay: 30, lowPerDay: 10, highPerDay: 50, aheadDays: 14, inAhead: 900, tried: 5, lineMiss: 20, flatMiss: 40 };
     // the rows in view: [name, value]. The ones behind the shared row are inside its own part
     const view = (outlook, soon = false) => words.mtlOutlook(outlook, soon).split('<div class="mt-out-row"').slice(1).map((r) => [/<strong>(.*?)<\/strong>/.exec(r)[1], /mt-out-val[^>]*>(.*?)<\/span>/.exec(r)[1], /data-k="(.*?)"/.exec(r)[1]]);
     const upTo = (rows) => { const at = rows.findIndex((r) => r[2] === 'rest'); return [rows.slice(0, at + 1).map((r) => r.slice(0, 2)), rows.slice(at + 1).map((r) => r[2])]; };
     box.role = 'admin';
-    // the maintenance window says when the server PC can be worked on, so it stands in view, also while it is being read
-    assert.deepEqual(upTo(view(wait)), [[['Maintenance window', 'checking'], ['3 forecasts are still collecting data', '']], ['signoff', 'visitors', 'service']]);
-    assert.deepEqual(upTo(view({ ...wait, signoff: steady })), [[['Sign off time is steady', 'about 0.8 seconds'], ['Maintenance window', 'checking'], ['2 forecasts are still collecting data', '']], ['visitors', 'service']]);
+    // the maintenance window has nothing to say before its first answer, so it stands behind the others and is not counted
+    assert.deepEqual(upTo(view(wait)), [[['4 more forecasts', '3 still collecting data']], ['signoff', 'visitors', 'service', 'window']]);
+    assert.deepEqual(upTo(view({ ...wait, signoff: steady })), [[['Sign off time is steady', 'about 0.8 seconds'], ['3 more forecasts', '2 still collecting data']], ['visitors', 'service', 'window']]);
     assert.deepEqual(upTo(view({ ...wait, signoff: rising }))[0][0], ['Sign off gets slower', 'by 30 ms a day']);
     assert.match(words.mtlOutlook({ ...wait, signoff: rising }), /mt-out-val is-warn">by 30 ms a day/);
-    words.mtlWin.data = { hours: words.mtlWin.hours, windows: [], checks: { openState: 'checked' } };
+    await answered(FEW_DAYS);
     assert.deepEqual(upTo(view(wait))[0], [['4 forecasts are still collecting data', '']]);
     const names = (soon = false) => upTo(view(wait, soon))[0].map((r) => r[0]);
-    words.mtlWin.data = { hours: words.mtlWin.hours, checks: { openState: 'checked' }, closed: { start: '2026-12-26T10:00:00Z', end: '2026-12-26T12:00:00Z' } };
+    await answered(CLOSED);
     assert.deepEqual(names(), ['Maintenance window', '3 forecasts are still collecting data'], 'a time the kiosk is closed anyway');
-    words.mtlWin.data = { hours: words.mtlWin.hours, checks: { openState: 'checked' }, quiet: [{ start: '2026-12-26T01:00:00Z', end: '2026-12-26T03:00:00Z', score: 1, hours: [{ closed: false }, { closed: false }] }] };
+    await answered(QUIET);
     assert.deepEqual(names(), ['Maintenance window', '3 forecasts are still collecting data'], 'a quiet time is ranked, so this one does not wait');
-    words.mtlWin.data = null;
+    await answered({ ...FEW_DAYS, blocked: { disk: 2 }, fullAt: '2026-12-28T00:00:00Z' });
+    assert.deepEqual(names(), ['Maintenance window', '3 forecasts are still collecting data'], 'no time is left before the disk may be full');
+    await answered({ checks: { openState: 'unknown' } });
+    assert.deepEqual(names(), ['Maintenance window', '3 forecasts are still collecting data'], 'the past opening hours could not be read, which more days do not solve');
+    unread();
     // no outlook at all: no made-up row of it, and a single row that is left needs no shared one
     assert.deepEqual(view(null), [['Maintenance window', 'checking', 'window']]);
     box.role = 'system_admin';
-    assert.deepEqual(upTo(view(wait, true))[0], [['Maintenance window', 'checking'], ['Archive and disk space', 'checking'], ['3 forecasts are still collecting data', '']], 'what an archive frees stands in view while the disk fills up');
+    assert.deepEqual(upTo(view(wait, true))[0], [['Archive and disk space', 'checking'], ['4 more forecasts', '3 still collecting data']], 'what an archive frees stands in view while the disk fills up');
     assert.deepEqual(upTo(view(wait, false))[1].includes('room'), true);
     // an archive that would take more room than it gives back is a warning, so it stands in view on every day
     words.mtlRoomState.data = { state: 'ready', deleteAfter: true, photosFreedBytes: 0, zipBytes: 3e8, sameDrive: true, freedBytes: -3e8, counts: { feedback: 2 }, keep: {} };
     const room = names();
     words.mtlRoomState.data = null;
-    assert.deepEqual(room, ['Maintenance window', 'Archive and disk space', '3 forecasts are still collecting data']);
+    assert.deepEqual(room, ['Archive and disk space', '4 more forecasts']);
+});
+
+test('an open maintenance window keeps its place, also while another length is read', async () => {
+    unread();
+    box.role = 'admin';
+    // [where the row stands, its value, the name of the shared row, how many of those still collect data]
+    const now = () => {
+        const html = words.mtlOutlook(LEARNING, false), at = html.indexOf('data-k="window"'), rest = html.indexOf('data-k="rest"');
+        const said = (from) => [/<strong>(.*?)<\/strong>/.exec(html.slice(from))[1], /mt-out-val[^>]*>(.*?)<\/span>/.exec(html.slice(from))[1]];
+        return [at < rest ? 'in view' : 'behind', said(at)[1].replace(/ .*/, ''), ...said(rest)];
+    };
+    const THREE = ['3 forecasts are still collecting data', ''], FOUR = ['4 forecasts are still collecting data', ''], MIXED = ['4 more forecasts', '3 still collecting data'];
+    assert.deepEqual(now(), ['behind', 'checking', ...MIXED], 'before the first answer');
+    await answered(null);
+    assert.deepEqual(now(), ['behind', 'could', ...MIXED], 'the first read failed');
+    await answered(QUIET);
+    assert.deepEqual(now(), ['in view', 'quiet', ...THREE], 'the first answer names a time');
+    // somebody opens the row and picks 4 hours: it must not go away while the page reads, nor with the answer
+    words.mtlOpenRows.add('window');
+    words.mtlWin.hours = 4;
+    assert.deepEqual(now(), ['in view', 'checking', ...THREE]);
+    await answered(null);
+    assert.deepEqual(now(), ['in view', 'could', ...THREE], 'the read for 4 hours failed');
+    await answered(FEW_DAYS);
+    assert.deepEqual(now(), ['in view', 'none', ...THREE], 'too few days for 4 hours');
+    words.mtlOpenRows.delete('window');
+    assert.deepEqual(now()[0], 'in view', 'the click that closes it does not move it either');
+    await answered(FEW_DAYS);
+    assert.deepEqual(now(), ['behind', 'none', ...FOUR], 'closed, so the next answer puts it behind the others');
+    // the same from behind the others: the count does not change while the page reads
+    words.mtlOpenRows.add('rest').add('window');
+    words.mtlWin.hours = 1;
+    assert.deepEqual(now(), ['behind', 'checking', ...FOUR]);
+    await answered(CLOSED);
+    assert.deepEqual(now(), ['behind', 'closed', ...MIXED], 'open, so it stays where it is');
+    words.mtlOpenRows.delete('window');
+    await answered(CLOSED);
+    assert.deepEqual(now(), ['in view', 'closed', ...THREE]);
+    unread();
 });
 // <Jun Kai end>

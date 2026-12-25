@@ -298,5 +298,9 @@ test('a list that is painted again gives the focus back to the same row', () => 
     page.run(`document.activeElement = { dataset: { act: 'file', inc: '12' } }`);
     page.run('miSet').call(null, { contains: () => true, querySelector: (q) => { asked.push(q); return null; }, querySelectorAll: () => [] }, 'a');
     assert.equal(asked.pop(), '[data-act="file"][data-inc="12"]');
+    // the three lengths of the maintenance window share one action, so the length says which button it was
+    page.run(`document.activeElement = { dataset: { act: 'win-h', h: '4' } }`);
+    page.run('miSet').call(null, { contains: () => true, querySelector: (q) => { asked.push(q); return null; }, querySelectorAll: () => [] }, 'a');
+    assert.equal(asked.pop(), '[data-act="win-h"][data-h="4"]');
 });
 // <Jun Kai end>

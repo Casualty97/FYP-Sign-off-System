@@ -520,7 +520,7 @@ const mtlOutRow = (r) => {
 function mtlOutlook(a, soon) {
     const got = !!a && typeof a === 'object';
     const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);
-    const first = rows.filter((r) => r.warn || (['signoff', 'window'].includes(r.k) && !r.wait) || (r.k === 'room' && soon));
+    const first = rows.filter((r) => r.warn || r.front || (r.k === 'signoff' && !r.wait) || (r.k === 'room' && soon));
     const rest = rows.filter((r) => !first.includes(r)), wait = rest.filter((r) => r.wait).length;
     if (rest.length < 2) return [...first, ...rest].map(mtlOutRow).join('');
     const all = wait === rest.length, name = rest.length + (all ? ' forecasts are still collecting data' : ' more forecasts');
@@ -650,8 +650,12 @@ function mtlService(s) {
 // The maintenance window (GET /api/admin/maintenance/windows, windows.js): a time the Operating Hours already keep the
 // kiosk closed, and the open time with the fewest recorded sign offs. It only recommends. The fill button opens the
 // normal New policy form on Operating Hours with a dated Stop policy, and nothing changes until the admin saves it.
-const mtlWin = { hours: 2, data: null, at: 0, busy: false, failed: false };
+// front: the row stands in view and not behind the others. It is decided when an answer comes, see mtlWinLoad
+const mtlWin = { hours: 2, data: null, at: 0, busy: false, failed: false, front: false };
 const MTL_WIN_MS = 5 * 60 * 1000;
+const mtlWinByDisk = (w) => !!(w.blocked && w.blocked.disk > 0 && w.fullAt); // the disk may be full before the 7 days are over
+// no time to name yet, because too few past days are recorded
+const mtlWinWaits = (w) => !w.closed && !(Array.isArray(w.quiet) && w.quiet.length) && !mtlWinByDisk(w) && (w.checks || {}).openState === 'checked';
 
 async function mtlWinLoad(force) {
     if (mtlWin.busy || (!force && Date.now() - mtlWin.at < MTL_WIN_MS)) return;
@@ -662,6 +666,8 @@ async function mtlWinLoad(force) {
         const data = await incidentsFetch('/api/admin/maintenance/windows?hours=' + hours);
         mtlWin.data = data.windows || null;
         mtlWin.failed = false;
+        // in view once it has something to say. An open row keeps its place, so it never moves while somebody picks a length
+        if (!mtlOpenRows.has('window')) mtlWin.front = !!mtlWin.data && !mtlWinWaits(mtlWin.data);
     } catch (err) {
         if (err.status === 401) return;
         mtlWin.failed = true;
@@ -679,10 +685,11 @@ function mtlClock(ms) {
 }
 
 function mtlWindow() {
-    const row = (value, more, wait = false) => ({ k: 'window', wait, name: 'Maintenance window', value, more });
+    const w = mtlWin.data;
+    // while another length is read, the answer before it still says whether enough days are recorded
+    const row = (value, more) => ({ k: 'window', front: mtlWin.front, wait: !!w && mtlWinWaits(w), name: 'Maintenance window', value, more });
     const pick = '<div class="mt-view mt-win-h" role="group" aria-label="Length of the window">' +
         [1, 2, 4].map((h) => `<button type="button" data-act="win-h" data-h="${h}" aria-pressed="${mtlWin.hours === h}">${h} ${h === 1 ? 'hour' : 'hours'}</button>`).join('') + '</div>';
-    const w = mtlWin.data;
     if (!w || mtlNum(w.hours) !== mtlWin.hours) {
         return mtlWin.failed ? row('could not be read', pick + '<p class="mt-why">The recommendation could not be read just now. The page asks again in a moment.</p>')
             : row('checking', pick + '<p class="mt-why">Checking the next 7 days.</p>');
@@ -690,7 +697,7 @@ function mtlWindow() {
     const at = (iso) => Date.parse(iso);
     const span = (s) => `${mtlDay(at(s.start))}, ${mtlClock(at(s.start))} to ${mtlClock(at(s.end))}`;
     const ck = w.checks || {};
-    const byDisk = !!(w.blocked && w.blocked.disk > 0 && w.fullAt); // the disk may be full before the 7 days are over
+    const byDisk = mtlWinByDisk(w);
     const parts = [pick];
     const c = w.closed;
     if (c) {
@@ -730,7 +737,7 @@ function mtlWindow() {
     ];
     parts.push(`<p class="mt-why">Also checked: ${said.join('; ')}. Sign offs are not a count of visitors. This only recommends: nothing is scheduled.</p>`);
     const value = c ? `closed ${mtlDay(at(c.start))}, ${mtlClock(at(c.start))}` : quiet.length ? `quiet ${mtlDay(at(quiet[0].start))}, ${mtlClock(at(quiet[0].start))}` : 'none ranked yet';
-    return row(value, parts.join(''), !c && !quiet.length && !byDisk && ck.openState === 'checked');
+    return row(value, parts.join(''));
 }
 
 function mtlWinAct(el) {

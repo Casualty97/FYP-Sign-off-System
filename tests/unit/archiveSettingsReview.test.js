@@ -50,12 +50,21 @@ test('a keep period under 30 days with delete on is warned about, per record typ
     assert.equal(warnings[0].field, 'feedback.keep');
     assert.match(warnings[0].text, /^Feedback kept 14 days, then archived and deleted/);
     assert.match(warnings[0].text, /the archive file keeps them/);
-    assert.match(warnings[0].text, /Predicted panel .* reads the last 30 days of feedback\.$/);
+    assert.match(warnings[0].text, /only about the last 14 days\.$/, 'the forecasts look at 8 past days, so they lose nothing');
 
     const lost = ask(settings(), settings((s) => { s.lostFound.keep = { amount: 4, unit: 'weeks' }; }));
     assert.deepEqual(lost.map((w) => w.field), ['lostFound.keep']);
     assert.match(lost[0].text, /^Lost & found kept 28 days/);
-    assert.doesNotMatch(lost[0].text, /Predicted/, 'the panel reads feedback only');
+    assert.doesNotMatch(lost[0].text, /forecast/);
+});
+
+test('a keep period shorter than the days the forecasts read says which forecasts lose days', () => {
+    const text = (key, amount) => ask(settings(), settings((s) => { s[key].keep = { amount, unit: 'days' }; }))[0].text;
+    const FORECASTS = /only about the last \d days\. The forecasts "Sign offs at this hour" and "Maintenance window" on Maintenance and Diagnostics look at the past 8 days of feedback, so they then have fewer days to work with\.$/;
+    assert.match(text('feedback', 7), FORECASTS);
+    assert.match(text('feedback', 8), FORECASTS, 'one more day is read, so that the oldest of the 8 is a full one');
+    assert.doesNotMatch(text('feedback', 9), /forecast/);
+    assert.doesNotMatch(text('lostFound', 7), /forecast/, 'they read feedback only');
 });
 
 test('no keep warning at 30 days and more, for export only, or for a type that is not archived', () => {
