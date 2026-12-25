@@ -929,14 +929,20 @@ function renderHardwareCards(overview) {
 
 // <Jun Kai start>
 // Why a part has no forecast line after the replay check (forecast.replay from the server, 17 Dec 2026): it was
-// checked and lost to a simple guess, or there are not enough past stretches to check it yet. No reason ends in a full stop.
+// checked and lost to a simple guess, there are not enough past stretches to check it yet, or there never will be with
+// the present settings (replay.room: samples are deleted before enough stretches fit). No reason ends in a full stop.
 function hardwareReplayReason(replay, hours) {
     if (replay.daily) return 'This far ahead the forecast cannot be checked against past samples';
     if (replay.verdict === 'loses') {
         const guess = replay.errors && replay.errors.sameTime < replay.errors.last ? 'the same time on earlier days' : 'the last reading held flat';
         return `Replayed on this PC's past samples, the forecast was not clearly closer than ${guess}`;
     }
-    return `It is checked once there are ${replay.needed} past stretches of ${hardwareHorizonWords(hours)} to replay it on (${replay.starts} so far)`;
+    const room = replay.room;
+    if (room) {
+        return `It cannot be checked with these settings: that takes ${replay.needed} past stretches of ${hardwareHorizonWords(hours)}, and samples kept for ${hardwareDaysWords(room.keptDays)} hold at most ${room.most}. ` +
+            `Keep samples for ${hardwareDaysWords(room.keepDays)} or longer${room.maxHours >= 1 ? `, or look at most ${hardwareHorizonWords(room.maxHours)} ahead` : ''}`;
+    }
+    return `It is checked once there are ${replay.needed} past stretches of ${hardwareHorizonWords(hours)} in which the PC was mostly on (${replay.starts} so far)`;
 }
 
 // The fact shown in place of a withheld forecast: what past days showed at the time the forecast would end (a daily

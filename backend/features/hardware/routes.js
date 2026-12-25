@@ -76,9 +76,10 @@ async function replayChecks(current, horizonHours) {
     const buckets = await bucketedRows(current.retentionDays * 86400, FORECAST_BUCKET_SECONDS);
     const steps = Math.round((horizonHours * 3600) / FORECAST_BUCKET_SECONDS);
     const windowMs = Math.max(24, 2 * horizonHours) * 3600000;
+    const room = forecast.replayRoom({ horizonHours, retentionDays: current.retentionDays, bucketMs }); // set when it can never be checked
     const value = {};
     for (const part of REPLAY_PARTS) {
-        value[part] = { ...forecast.replayCheck(buckets, part, steps, { bucketMs, windowMs }), usual: forecast.pastRange(buckets, part, Date.now() + horizonHours * 3600000) };
+        value[part] = { ...forecast.replayCheck(buckets, part, steps, { bucketMs, windowMs }), room, usual: forecast.pastRange(buckets, part, Date.now() + horizonHours * 3600000) };
     }
     replayCache = { key, at: Date.now(), value };
     return value;

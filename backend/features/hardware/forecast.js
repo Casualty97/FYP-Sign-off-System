@@ -6,6 +6,7 @@
 // <Jun Kai start>
 const diskTrend = require('./diskTrend');
 
+const MIN_HISTORY = 6; // values before a forecast is made (an hour of 10 minute averages, or 6 days)
 const ALPHAS = [0.2, 0.35, 0.5, 0.65, 0.8];
 const BETAS = [0.02, 0.05, 0.1, 0.2, 0.3];
 // An undamped trend runs on for the whole horizon, so two hours of the PC settling after a wake-up became
@@ -65,7 +66,7 @@ function holtForecast(values, steps, { min = 0, max = 100, phi } = {}) {
     let start = values.length;
     while (start > 0 && Number.isFinite(values[start - 1])) start--;
     const clean = values.slice(start);
-    if (clean.length < 6 || steps < 1) return null;
+    if (clean.length < MIN_HISTORY || steps < 1) return null;
     const damping = phi === undefined ? dampingFor(clean.length) : phi;
     const fit = fitHolt(clean, damping);
     const trend = fit.trend * Math.min(1, clean.length / TRUST_STEPS);
@@ -234,6 +235,17 @@ const BEAT_MARGIN = 0.1;
 const enoughChecks = (n, needed = CHECK_MIN_STARTS) => n >= needed;
 const beatsGuess = (miss, guessMiss) => Number.isFinite(miss) && Number.isFinite(guessMiss) && miss < guessMiss * (1 - BEAT_MARGIN);
 
+// The stretches lie side by side, so how many fit is decided by how long samples are kept: 30 days hold at most 29
+// stretches of 24 hours, however long one waits. Null when enough fit. Otherwise { keptDays, most, keepDays (the
+// shortest keep period that would do), maxHours (the furthest whole hours ahead that could be checked now, or 0) }
+function replayRoom({ horizonHours, retentionDays, bucketMs, needed = CHECK_MIN_STARTS }) {
+    const kept = (retentionDays * DAY_MS) / bucketMs - MIN_HISTORY; // the oldest stretch needs an hour of samples before it
+    const steps = Math.round((horizonHours * 3600000) / bucketMs);
+    const most = Math.max(0, Math.floor(kept / steps));
+    if (enoughChecks(most, needed)) return null;
+    return { keptDays: retentionDays, most, keepDays: Math.ceil(((needed * steps + MIN_HISTORY) * bucketMs) / DAY_MS), maxHours: Math.max(0, Math.floor((kept / needed) * (bucketMs / 3600000))) };
+}
+
 // buckets: [{ t (ms), [key]: number|null }] oldest first, bucketMs apart with gaps where the PC slept.
 // steps: the horizon in buckets; windowMs: how much history the live forecast reads (the same here).
 // Returns { verdict: 'beats' | 'loses' | 'unchecked', starts, needed, errors: { forecast, last, sameTime }, band }
@@ -321,6 +333,6 @@ function round1(n) { return Math.round(n * 10) / 10; }
 
 module.exports = {
     holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, dateAfter, daysUntil, ageOf, STALE_MS, UNUSABLE_MS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages,
-    unbrokenRun, replayCheck, keepIfChecked, pastRange, pastDailyRange, enoughChecks, beatsGuess, BEAT_MARGIN, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
+    unbrokenRun, replayCheck, replayRoom, keepIfChecked, pastRange, pastDailyRange, enoughChecks, beatsGuess, BEAT_MARGIN, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
 };
 // <Jun Kai end>
