@@ -146,6 +146,44 @@ function Write-JsonFile([string]$Path, $Value) {
     Write-TextFile $Path ($Value | ConvertTo-Json -Depth 8)
 }
 
+# What a running update has done so far (data\install-state.json), for the next run after a power cut. "database" says
+# where the database stands: same, changing (its changes have begun), changed (all done and the new version is in place)
+# or restore (the backup must be loaded back). The file is written beside the old one, pushed to the disk and swapped in,
+# so a power cut leaves the old note or the new one, never half of one.
+function Get-InstallStateFile([string]$Root) { return (Join-Path $Root 'data\install-state.json') }
+function Save-ToDisk([string]$Path) {
+    $s = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'Read')
+    try { $s.Flush($true) } finally { $s.Dispose() }
+}
+function Save-UpdateState([string]$Root, [hashtable]$Set) {
+    $file = Get-InstallStateFile $Root
+    $state = Read-JsonFile $file
+    if (-not $state) { $state = [pscustomobject]@{} }
+    foreach ($key in $Set.Keys) { $state | Add-Member -NotePropertyName $key -NotePropertyValue $Set[$key] -Force }
+    Write-JsonFile "$file.part" $state
+    Save-ToDisk "$file.part"
+    # antivirus can hold the file for a moment
+    for ($try = 1; $true; $try++) {
+        try {
+            if (Test-Path -LiteralPath $file) { [IO.File]::Replace("$file.part", $file, [NullString]::Value) }
+            else { [IO.File]::Move("$file.part", $file) }
+            return
+        } catch { if ($try -ge 5) { throw "the note of the update could not be written ($file): $($_.Exception.Message)" } }
+        Start-Sleep -Milliseconds 500
+    }
+}
+# Why the kiosk must not start or be uninstalled yet, or $null. During an update the settings, keys and photos are in
+# app.new, and a sign off saved now would be lost when the backup is loaded back.
+function Get-UnfinishedUpdate([string]$Root) {
+    $file = Get-InstallStateFile $Root
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    $state = Read-JsonFile $file
+    if (-not $state) { return "an install or update did not finish, and its note $file cannot be read" }
+    if (@('changing', 'restore') -contains "$($state.database)") { return "the update to build $($state.to) stopped half way (was the PC turned off?), and the database still has to be put back from data\backups\$($state.backup)" }
+    if ("$($state.action)" -eq 'update' -and -not (Test-Path -LiteralPath (Join-Path $Root 'app\backend\.env'))) { return "the update to build $($state.to) stopped half way (was the PC turned off?), and the settings are still in the unfinished new version" }
+    return $null
+}
+
 # KEY=value lines of a .env file, the raw text after the = (quotes and all)
 function Read-EnvLines([string]$Path) {
     $values = @{}

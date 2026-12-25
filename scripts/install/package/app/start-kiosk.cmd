@@ -10,7 +10,7 @@ rem restart-app.bat and the other helpers the servers start run "node" too: this
 set "PATH=%~dp0runtime\node;%PATH%"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install\package\Start-KioskDatabase.ps1"
 if errorlevel 1 (
-  echo The kiosk's database did not start. kiosk-status.cmd shows what is wrong.
+  echo The kiosk was not started. The lines above say why, and kiosk-status.cmd shows more.
   pause
   exit /b 1
 )

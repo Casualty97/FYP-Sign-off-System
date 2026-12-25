@@ -12,6 +12,8 @@ if (-not $info) { Write-Bad "no install record in $root\data"; exit 1 }
 $version = Read-JsonFile (Join-Path $app 'version.json')
 Write-Ok "build $($info.build) in $root ($($info.role)), installed $($info.installedAt), updated $($info.updatedAt)"
 if ($version) { Write-Info "Node.js $($version.node), MySQL $($info.mysqlVersion), commit $($version.commit)" }
+$unfinished = Get-UnfinishedUpdate $root
+if ($unfinished) { Write-Bad "$unfinished. Run update.cmd or install.cmd: it repairs this first" }
 if ($info.mode -eq 'service') {
     $state = Get-ServiceState
     if ($state -eq 'Running') { Write-Ok "MySQL service $ServiceName is running (port $($info.mysqlPort))" }

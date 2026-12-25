@@ -102,6 +102,13 @@ function Invoke-Uninstall {
         return $ExitOk
     }
 
+    # the visitor photos, settings and keys can still be in app.new, which is deleted below
+    $unfinished = Get-UnfinishedUpdate $root
+    if ($unfinished -and -not $RemoveData) {
+        Write-Bad "$unfinished. Nothing was removed, because the visitor data could not be kept: run install.cmd first (it repairs this), then uninstall."
+        return $ExitRefused
+    }
+
     Write-Step "What is removed from $root"
     foreach ($it in @($info.items)) { Write-Info "- $($it.text)" }
     if ($RemoveData) {
