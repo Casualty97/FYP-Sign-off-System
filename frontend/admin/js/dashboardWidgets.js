@@ -557,11 +557,13 @@ const dashboardWidgets = (function () {
                     return say('Forecast not ready: needs ' + more + ' more ' + (more === 1 ? 'day' : 'days') + ' of disk readings (' + have + ' of ' + need + ' recorded).');
                 }
                 const days = disk.daysUntilFull === null || disk.daysUntilFull === undefined ? null : Math.max(0, Math.round(Number(disk.daysUntilFull)));
-                const head = days === null ? word('Not growing') : days > 3650 ? word('10+ years') : value(days, days === 1 ? 'day' : 'days');
+                // an estimate from readings more than a day old says from when it is (disk.stale, forecast.ageOf on the server)
+                const old = disk.stale ? 'last estimate from ' + shortDate(disk.measuredAt) : '';
+                const head = days === null ? word('Not growing') : disk.passed ? word('Date passed') : days > 3650 ? word('10+ years') : value(days, days === 1 ? 'day' : 'days');
                 const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
                 const read = (series.points || []).filter((p) => typeof p.disk === 'number'), used = read.map((p) => p.disk);
                 const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
-                return stat(it.size, head, days === null ? 'the disk is not filling up' : 'until the disk is full', used.length >= 2 ? line(used, 100, false, tips) : '', esc(free));
+                return stat(it.size, head, (days === null ? 'the disk is not filling up' : disk.passed ? 'the estimated full date is over' : 'until the disk is full') + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one

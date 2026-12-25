@@ -2,7 +2,8 @@
 // The settings files the admin page saves in backend/data and both servers read. A file that is cut off or damaged (the
 // PC lost power, the disk was full, a slip in a text editor) never turns into the built in settings without a word:
 //  - reading it gives null, so the feature uses its built in settings, and the log says so once. The files marked with
-//    keeps have lastGood(): a server that read them before goes on with the settings it read last
+//    keeps have lastGood(): a server that read them before goes on with the settings it read last. The operating hours have
+//    no built in ones: they are not known then, and the kiosk stays open (serverControl/control.js)
 //  - before anything is saved over it, it is copied next to it as <name>.damaged-<date>-<time>.json
 //  - System Health says so (problems()) until it is saved again, and for 7 days after a copy was made
 // A file that cannot be opened (another program holds it) is not damaged: nothing is saved until it opens again. A page
@@ -26,7 +27,11 @@ const isNumber = (value) => (typeof value === 'number' || (typeof value === 'str
 // same when this server never had a good file); check: what to look at after a new save; repair: what staff can do;
 // keeps: this server goes on with the settings it read last; waits: what else waits for a good file, and waitsFor: the one value
 // it waits for, when a wrong value somewhere else does not stop it; page: where staff see and save every setting of it, for a
-// file that other pages save as well
+// file that other pages save as well; lost: what to do besides that when this server never had a good file; things and after: other words than "settings" and "it uses the built in ones" for what
+// is read last and for what comes after a restart; partly: other words for why a change of only a part of the file is refused;
+// elsewhere: another path for the file, when one is set; noGood: no copy of a good file is made, because a change
+// is made from the file itself and never from what a page showed before; log: true for a list the server writes itself, which is no settings file: it is
+// not on System Health
 const FILES = {
     'parametersConfig.json': {
         what: 'kiosk settings file', valid: isSettings,
@@ -53,6 +58,40 @@ const FILES = {
         what: 'sign in settings file', valid: isSettings,
         now: 'The built in time before an admin is signed out is in use',
         check: 'Check the time on User Management.',
+        keeps: true
+    },
+    'kiosk-schedules.json': {
+        what: 'policy file', valid: (data) => isSettings(data) && Array.isArray(data.schedules) && data.schedules.every(isSettings), elsewhere: () => process.env.SCHEDULE_CONFIG_PATH,
+        now: 'The policies are not known, so in automatic mode the kiosk stays open', things: 'policies', after: 'they are not known and in automatic mode the kiosk stays open',
+        check: 'Check the policies on Operating Hours.', repair: 'Save the policies again on Operating Hours to make a new file.',
+        lost: 'If that page has no button for it, ask the person who looks after the kiosk to put the file back.',
+        partly: 'A change now would save a list without the policies in it. Save the policies again on Operating Hours first.',
+        keeps: true, noGood: true
+    },
+    'server-control-mode.json': {
+        what: 'mode file', valid: (data) => isSettings(data) && ['auto', 'manual'].includes(data.mode) && (!data.kioskClosed || isSettings(data.kioskClosed)),
+        now: 'The mode is not known, so the kiosk stays open and no policy runs', things: 'mode', after: 'the mode is not known and the kiosk stays open',
+        check: 'Check the mode on Operating Hours.', repair: 'Save the mode again on Operating Hours to make a new file.',
+        lost: 'If the kiosk was closed by hand, it may be open again now. After the mode is saved as manual, press Close kiosk once more.',
+        partly: 'The mode is not known. Choose it again on Operating Hours first.',
+        keeps: true, noGood: true
+    },
+    'server-automation.json': {
+        what: 'History file', valid: (data) => isSettings(data) && Array.isArray(data.events) && data.events.every(isSettings),
+        now: 'A new History starts', things: 'lines', after: 'a new History starts',
+        keeps: true, noGood: true, log: true
+    },
+    'hardware-settings.json': {
+        what: 'hardware settings file', valid: isSettings,
+        now: 'The built in hardware settings are in use',
+        waits: 'No hardware samples are deleted meanwhile.',
+        check: 'Check the settings on the Hardware page: some may be back to the built in ones.', page: 'Settings on the Hardware page',
+        keeps: true
+    },
+    'health-settings.json': {
+        what: 'System Health settings file', valid: isSettings,
+        now: 'The built in time before a quiet tablet counts as offline is in use',
+        check: 'Check "Offline after" beside the tablets on System Health.', repair: 'Choose the time again under "Offline after" beside the tablets on System Health to make a new file.',
         keeps: true
     },
     'emailConfig.json': {
@@ -167,7 +206,7 @@ function nowText(entry, state) {
         if (entry.wrong.filled.length) return `The built in ${one ? 'value is used for it' : 'values are used for them, or the ones read last'}.`;
         return `The kiosk goes on with the ${one ? 'value' : 'values'} it read last. After a restart it uses the built in ${one ? 'one' : 'ones'}.`;
     }
-    if (entry.kept) return `The kiosk goes on with the settings it read last${state === 'unreadable' ? ' until it opens again' : '. After a restart it uses the built in ones'}.`;
+    if (entry.kept) return `The kiosk goes on with the ${entry.things || 'settings'} it read last${state === 'unreadable' ? ' until it opens again' : `. After a restart ${entry.after || 'it uses the built in ones'}`}.`;
     return `${entry.cold && !entry.seen ? entry.cold : entry.now}${state === 'unreadable' ? ' until it opens again' : entry.until ? ` until ${entry.until}` : ''}.`;
 }
 
@@ -274,14 +313,16 @@ function save(entry, data) {
         entry.last = found.state;
         refuse(entry, { message: 'it can be read again only now' }, `${file} can be read again only now, so nothing was saved over it. Load the page again and check the settings, then save.`);
     }
-    const wrong = entry.wrongIn ? entry.wrongIn(data) : []; // the next read would not take them either
+    // the next read would not take these either
+    if (!entry.valid(data)) refuse(entry, { message: 'what was to be saved cannot be used' }, `${file} could not be saved, because the new ${entry.things || 'settings'} cannot be used.`);
+    const wrong = entry.wrongIn ? entry.wrongIn(data) : [];
     if (wrong.length) refuse(entry, { message: 'a value to save cannot be used' }, `${file} could not be saved, because ${listOf(wrong)} would have no usable value.`);
     if (readOnly(entry.file)) refuse(entry, { message: 'it is read only' }, `${file} could not be saved, because it is set to read only.`);
     const kind = found.state === 'ok' ? 'good' : 'damaged';
     let copy = null;
     // the old file is there as it was, so System Health must not tell of a copy from before a save that never happened
     const dropCopy = () => { if (copy) try { fs.unlinkSync(path.join(path.dirname(entry.file), copy)); } catch { /* the next save tidies up */ } };
-    if (['damaged', 'wrong'].includes(found.state) || (found.state === 'ok' && entry.guessed)) {
+    if (['damaged', 'wrong'].includes(found.state) || (found.state === 'ok' && entry.guessed && !entry.noGood)) {
         try {
             copy = keepCopy(entry, found.bytes, kind);
         } catch (error) { refuse(entry, error, `${file} could not be saved, because the old file could not be copied first: ${reason(error)}.`); }
@@ -318,7 +359,8 @@ function trouble(entry, state) {
         : state === 'wrong' ? `Save ${these} again to put that right. A copy of the file from before is kept then.`
         : entry.repair || (state === 'gone' ? `Save ${these} again to make a new file.`
             : `The damaged file is still there, and a copy of it is kept when ${these} are saved again.`);
-    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${nowText(entry, state)}${waitsText(entry, state)} ${next}`;
+    const lost = entry.lost && !entry.kept && state !== 'unreadable' ? ` ${entry.lost}` : '';
+    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${nowText(entry, state)}${waitsText(entry, state)} ${next}${lost}`;
 }
 
 // Asked before a save of only some of the settings: it writes all the others again as well. While some of those are built in
@@ -326,8 +368,15 @@ function trouble(entry, state) {
 function partProblem(entry) {
     const { state } = look(entry);
     if (!howText(entry, state) || (entry.kept && !entry.filled.length)) return null;
-    const next = state === 'unreadable' ? 'Try again in a minute.' : `Open ${entry.page}, check every setting and save there first.`;
-    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. Saving only this change would also save built in values that nobody chose. ${next}`;
+    const why = 'Saving only this change would also save built in values that nobody chose.';
+    const next = state === 'unreadable' ? `${entry.partly ? '' : `${why} `}Try again in a minute.` : entry.partly || `${why} Open ${entry.page}, check every setting and save there first.`;
+    return `The ${entry.what} (${entry.name}) ${howText(entry, state)}. ${next}`;
+}
+
+// The same as an error for the page
+function needAll(entry) {
+    const problem = partProblem(entry);
+    if (problem) throw Object.assign(new Error(problem), { forStaff: problem, status: 409 });
 }
 
 // The newest copy, while an admin may still have to put settings back, or null
@@ -350,9 +399,9 @@ function lately(entry, now) {
 function open(name, wrongIn = null, builtIn = {}) {
     let file = opened.get(name);
     if (!file) {
-        const entry = { ...FILES[name], name, file: paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
+        const entry = { ...FILES[name], name, file: (FILES[name].elsewhere && FILES[name].elsewhere()) || paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
         dropLeftovers(entry.file);
-        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry),
+        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry), needAll: () => needAll(entry),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable', builtIn: Boolean(HOW[entry.last]) && !entry.kept }) };
         opened.set(name, file);
     }
@@ -366,7 +415,7 @@ function open(name, wrongIn = null, builtIn = {}) {
 
 // Every settings file staff should look at: [{ name, text }], for System Health
 function problems(now = new Date()) {
-    return Object.keys(FILES).map((name) => {
+    return Object.keys(FILES).filter((name) => !FILES[name].log).map((name) => {
         const { entry } = open(name);
         return { name, text: trouble(entry, look(entry).state) || lately(entry, now) };
     }).filter((problem) => problem.text);

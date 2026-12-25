@@ -32,6 +32,7 @@ let longCache = { key: null, at: 0, value: null };
 const NUMBER_KEYS = ['cpu', 'memory', 'disk', 'gpu', 'diskUsedGb', 'diskTotalGb', 'memoryUsedMb', 'gpuMemoryUsedMb'];
 
 function fail(res, error, what) {
+    if (error.forStaff) return res.status(error.status || 500).json({ success: false, error: error.forStaff }); // a save that was refused
     if (error.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ success: false, error: 'A hardware table is missing: run npm run db:migrate' });
     console.error(`❌ Hardware ${what} failed:`, error);
     return res.status(500).json({ success: false, error: `Hardware ${what} failed: ${error.message}` });
@@ -93,8 +94,8 @@ async function stepForecast(current) {
     const history = forecast.unbrokenRun(buckets, FORECAST_BUCKET_SECONDS * 1000); // <Jun Kai/> shared with the replay check
     const lastT = history.length ? history[history.length - 1].t : null;
     const stamp = (series) => series && { ...series, points: series.points.map((p, i) => ({ t: lastT + (i + 1) * FORECAST_BUCKET_SECONDS * 1000, ...p })) };
-    const diskPoints = (await hourlyDisk()).points;
-    const diskTotal = diskPoints.length ? history.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
+    // the disk size too, because the short run above is empty when the samples stopped before its window
+    const { points: diskPoints, totalGb: diskTotal } = await hourlyDisk();
     // <Jun Kai start>
     const replay = await replayChecks(current, horizonHours);
     const part = (key) => forecast.keepIfChecked(stamp(forecast.holtForecast(history.map((p) => p[key]), steps)), replay[key]);
@@ -113,14 +114,18 @@ async function stepForecast(current) {
     // <Jun Kai end>
 }
 
-// the disk full date only once the readings span DISK_READY_DAYS; until then diskWait says how far along they are
-function diskPart(points, totalGb) {
+// the disk full date only once the readings span DISK_READY_DAYS; until then diskWait says how far along they are. The
+// date is counted from the newest reading (diskNow counts the days from now to it)
+function diskPart(points, totalGb, measuredT = points.length ? points[points.length - 1].t : null) {
     const fit = forecast.diskForecast(points, totalGb);
+    const measuredAt = measuredT === null ? null : new Date(measuredT).toISOString();
     return {
-        disk: forecast.diskReady(fit) ? fit : null,
+        disk: forecast.diskReady(fit) ? { ...fit, measuredAt, fullAt: forecast.dateAfter(measuredAt, fit.daysUntilFull) } : null,
         diskWait: { readyDays: forecast.DISK_READY_DAYS, recordedDays: fit ? fit.spanDays : 0 }
     };
 }
+
+const diskNow = (disk, now) => disk && { ...disk, ...forecast.ageOf(disk, now), daysUntilFull: forecast.daysUntil(disk.fullAt, disk.measuredAt, now) };
 
 // More than 2 days ahead: one average per day that has at least an hour of samples (closed days are left out)
 async function dailyForecast(current) {
@@ -130,9 +135,14 @@ async function dailyForecast(current) {
     // the daily summaries are kept for good, so the window is not cut to the keep period of the samples
     const windowDays = Math.max(30, 2 * days);
     const enough = Math.ceil(3600 / current.intervalSeconds);
-    const daily = (await longRows(windowDays * 86400, 86400)).filter((p) => p.n >= enough);
-    const diskPoints = daily.filter((p) => p.diskUsedGb !== null).map((p) => ({ t: p.t, v: p.diskUsedGb }));
-    const diskTotal = diskPoints.length ? daily.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
+    const everyDay = (await longRows(windowDays * 86400, 86400)).filter((p) => p.t <= Date.now()); // no day to come (diskPoints.js)
+    const daily = everyDay.filter((p) => p.n >= enough);
+    // used space needs no hour to average out, so the newest day counts from its first sample: it holds the newest reading
+    const diskPoints = everyDay.filter((p, i) => p.diskUsedGb !== null && (p.n >= enough || i === everyDay.length - 1)).map((p) => ({ t: p.t, v: p.diskUsedGb }));
+    const diskTotal = diskPoints.length ? everyDay.concat().reverse().find((p) => p.diskTotalGb)?.diskTotalGb : null;
+    // a daily average carries the start of its day, so the time of the newest reading comes from the hourly ones
+    const lastDay = diskPoints.length ? diskPoints[diskPoints.length - 1].t : null;
+    const lastHour = lastDay === null ? null : (await hourlyDisk()).points.pop();
     // <Jun Kai start> CPU, memory and GPU this far ahead cannot be replayed against enough past stretches (48 of them
     // would need months of history), so they get no forecast line, only the spread of the daily averages (17 Dec 2026)
     const replay = {};
@@ -147,7 +157,7 @@ async function dailyForecast(current) {
         memory: null,
         gpu: null,
         replay,
-        ...diskPart(diskPoints, diskTotal)
+        ...diskPart(diskPoints, diskTotal, lastHour ? lastHour.t : lastDay)
     };
     // <Jun Kai end>
     longCache = { key, at: Date.now(), value };
@@ -194,7 +204,7 @@ function readHorizon(value, saved) {
 
 async function buildForecast(current) {
     const body = forecast.usesDailyAverages(current.forecastHours) ? await dailyForecast(current) : await stepForecast(current);
-    return { ...body, horizonHours: current.forecastHours, check: describeCheck(current, await sampleHistory()) };
+    return { ...body, disk: diskNow(body.disk, Date.now()), horizonHours: current.forecastHours, check: describeCheck(current, await sampleHistory()) };
 }
 
 router.get('/overview', auth.requireAuth, async (req, res) => {
@@ -217,7 +227,7 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
         const counts = await all('SELECT COUNT(*) AS total, SUM(sampled_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY) AS day, UNIX_TIMESTAMP(MIN(sampled_at)) * 1000 AS oldest FROM hardware_samples', []);
         const oldest = counts[0].oldest === null || counts[0].oldest === undefined ? null : new Date(Number(counts[0].oldest)).toISOString();
         const days = await dailyStore.summary();
-        res.json({ success: true, overview: { latest, sampler: { ...status, lastSample: undefined }, machine: { cpu: cpuInfo() }, settings: settings.read(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS, stored: { total: Number(counts[0].total), last24h: Number(counts[0].day || 0), oldestAt: oldest, daily: days }, serverTime: new Date().toISOString() } });
+        res.json({ success: true, overview: { latest, sampler: { ...status, lastSample: undefined }, machine: { cpu: cpuInfo() }, settings: settings.read(), ...settings.note(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS, stored: { total: Number(counts[0].total), last24h: Number(counts[0].day || 0), oldestAt: oldest, daily: days }, serverTime: new Date().toISOString() } });
     } catch (error) { fail(res, error, 'overview'); }
 });
 
@@ -246,16 +256,19 @@ router.get('/series', auth.requireAuth, async (req, res) => {
 });
 
 router.get('/settings', auth.requireAuth, (req, res) => {
-    res.json({ success: true, settings: settings.read(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS });
+    res.json({ success: true, settings: settings.read(), ...settings.note(), limits: settings.LIMITS, alerts: settings.readAlerts(), alertLimits: settings.ALERT_LIMITS, alertDefaults: settings.ALERT_DEFAULTS });
 });
 
+// { intervalSeconds, retentionDays, forecastHours }, and with alerts (as below) the whole file, which also repairs a broken one
 router.put('/settings', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     const result = settings.validate(req.body);
     if (result.error) return res.status(400).json({ success: false, error: result.error });
+    const lines = req.body.alerts === undefined ? { alerts: null } : settings.validateAlerts(req.body.alerts);
+    if (lines.error) return res.status(400).json({ success: false, error: lines.error, field: lines.field });
     try {
-        settings.write(result.settings);
+        settings.write(result.settings, lines.alerts);
         sampler.applySettings(result.settings);
-        res.json({ success: true, settings: result.settings });
+        res.json({ success: true, settings: result.settings, alerts: settings.readAlerts(), whole: !!lines.alerts });
     } catch (error) { fail(res, error, 'settings save'); }
 });
 

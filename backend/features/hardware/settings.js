@@ -2,10 +2,10 @@
 // Settings of the Hardware page: how often to sample, how long to keep samples, how far to forecast
 // (1 hour up to 1 year; routes.js tells the page when a forecast reaches further than the samples go back), and the
 // alert lines of each part (amber and red), which System Health's Server PC and Disk cards use too.
-// Kept in backend/data/hardware-settings.json (seeded from backend/config/defaults).
+// Kept in backend/data/hardware-settings.json (seeded from backend/config/defaults). While that file cannot be used, a
+// running server goes on with the settings it read last (backend/core/settingsFile.js).
 // <Jun Kai start>
-const paths = require('../../core/paths');
-const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
+const settingsFiles = require('../../core/settingsFile');
 
 const FILE_NAME = 'hardware-settings.json';
 const DEFAULTS = { intervalSeconds: 60, retentionDays: 30, forecastHours: 24 };
@@ -15,6 +15,23 @@ const PARTS = ['cpu', 'memory', 'gpu', 'disk'];
 const ALERT_DEFAULTS = Object.fromEntries(PARTS.map((part) => [part, { warn: 85, critical: 95 }]));
 const ALERT_LIMITS = { warn: [30, 99], critical: [31, 100] };
 
+// the percent pair of one part when it can be used, or null
+function lineOf(line) {
+    const warn = Number(line && line.warn);
+    const critical = Number(line && line.critical);
+    return Number.isInteger(warn) && Number.isInteger(critical) && warn >= ALERT_LIMITS.warn[0] && critical <= ALERT_LIMITS.critical[1] && warn < critical ? { warn, critical } : null;
+}
+
+// Every kiosk has the three numbers since the first version. Fewer than 1 day would delete every sample. The alert lines came
+// later, so a file without them, or without one part, is fine
+function wrongIn(data) {
+    const wrong = Object.keys(DEFAULTS).filter((key) => !settingsFiles.isNumber(data[key]) || (key === 'retentionDays' && data[key] < 1));
+    if (data.alerts === undefined) return wrong;
+    if (!data.alerts || typeof data.alerts !== 'object' || Array.isArray(data.alerts)) return [...wrong, 'alerts'];
+    return [...wrong, ...PARTS.filter((part) => data.alerts[part] !== undefined && !lineOf(data.alerts[part])).map((part) => `alerts.${part}`)];
+}
+const file = settingsFiles.open(FILE_NAME, wrongIn, { ...DEFAULTS, alerts: ALERT_DEFAULTS });
+
 function clamp(key, value) {
     const [min, max] = LIMITS[key];
     const n = Number(value);
@@ -23,9 +40,9 @@ function clamp(key, value) {
 }
 
 function read() {
-    const stored = readJson(paths.dataFile(FILE_NAME), {});
+    const saved = stored();
     const settings = {};
-    for (const key of Object.keys(DEFAULTS)) settings[key] = clamp(key, stored[key] ?? DEFAULTS[key]);
+    for (const key of Object.keys(DEFAULTS)) settings[key] = clamp(key, saved[key] ?? DEFAULTS[key]);
     return settings;
 }
 
@@ -45,13 +62,13 @@ function validate(body) {
 }
 
 // the file as it is, so a save of the sampling keeps the alert lines and the other way round
-const stored = () => {
-    const data = readJson(paths.dataFile(FILE_NAME), {});
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-};
+const stored = () => file.lastGood() || {};
 
-function write(settings) {
-    writeJsonAtomic(paths.dataFile(FILE_NAME), { ...stored(), ...settings });
+// alerts: saved together with the sampling, which is the whole file. A save of one half throws while the other half is
+// not known (error.forStaff)
+function write(settings, alerts = null) {
+    if (!alerts) file.needAll();
+    file.save({ ...stored(), ...settings, ...(alerts ? { alerts } : {}) });
     return settings;
 }
 
@@ -59,13 +76,7 @@ function write(settings) {
 function readAlerts(data = stored()) {
     const saved = data && data.alerts;
     const alerts = {};
-    for (const part of PARTS) {
-        const line = saved && typeof saved === 'object' ? saved[part] : null;
-        const warn = Number(line && line.warn);
-        const critical = Number(line && line.critical);
-        const ok = Number.isInteger(warn) && Number.isInteger(critical) && warn >= ALERT_LIMITS.warn[0] && critical <= ALERT_LIMITS.critical[1] && warn < critical;
-        alerts[part] = ok ? { warn, critical } : { ...ALERT_DEFAULTS[part] };
-    }
+    for (const part of PARTS) alerts[part] = lineOf(saved && typeof saved === 'object' ? saved[part] : null) || { ...ALERT_DEFAULTS[part] };
     return alerts;
 }
 
@@ -88,7 +99,8 @@ function validateAlerts(body, previous = readAlerts()) {
 }
 
 function writeAlerts(alerts) {
-    writeJsonAtomic(paths.dataFile(FILE_NAME), { ...stored(), alerts });
+    file.needAll();
+    file.save({ ...stored(), alerts });
     return alerts;
 }
 
@@ -102,5 +114,5 @@ function alertTone(percent, line = ALERT_DEFAULTS.cpu) {
 const TONE_RANK = { unknown: 0, ok: 1, warn: 2, down: 3 };
 const worstTone = (...tones) => tones.reduce((worst, tone) => (TONE_RANK[tone] > TONE_RANK[worst] ? tone : worst), 'ok');
 
-module.exports = { read, write, validate, readAlerts, validateAlerts, writeAlerts, alertTone, worstTone, FILE_NAME, DEFAULTS, LIMITS, PARTS, ALERT_DEFAULTS, ALERT_LIMITS };
+module.exports = { note: file.note, read, write, validate, readAlerts, validateAlerts, writeAlerts, alertTone, worstTone, FILE_NAME, DEFAULTS, LIMITS, PARTS, ALERT_DEFAULTS, ALERT_LIMITS };
 // <Jun Kai end>

@@ -59,7 +59,8 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   it offline (`tabletOfflineMinutes`, 3 minutes by default, 2 to 30; the tablets report once a minute). A System Admin
   changes it (`PUT /api/admin/health/settings`, Audit Logs `HEALTH_SETTINGS_UPDATE`); for others it is greyed. Stored in
   `backend/data/health-settings.json` (backend/features/health/settings.js). The Tablets card's line follows it
-  ("Online means a report in the last N minutes"). Incidents keep their own minutes (Incidents, Settings, Named tablets
+  ("Online means a report in the last N minutes"). While that file cannot be read, a running server goes on with the
+  minutes it read last, the note at the top of the page says so, and the same minutes can be chosen again to make a new file. Incidents keep their own minutes (Incidents, Settings, Named tablets
   offline), so the list and an incident can disagree.
 - The Server PC and Disk cards follow the alert lines set on the Hardware page (see hardware.md, Alert lines per part).
 
