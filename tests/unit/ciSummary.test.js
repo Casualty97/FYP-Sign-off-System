@@ -183,10 +183,10 @@ test('the program itself: a skipped group is counted, a file that only skips is 
         fs.copyFileSync(path.join(__dirname, '..', 'run-unit.js'), path.join(folder, 'tests', 'run-unit.js'));
         fs.copyFileSync(path.join(__dirname, 'consoleToStderr.js'), path.join(unit, 'consoleToStderr.js'));
         const put = (name, text) => fs.writeFileSync(path.join(unit, name), `const { test, describe } = require('node:test'); ${text}`);
-        const run = (CI) => {
+        const run = (CI, ...args) => {
             const env = { ...process.env, CI, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' };
             delete env.NODE_TEST_CONTEXT;
-            const r = spawnSync(process.execPath, [path.join(folder, 'tests', 'run-unit.js')], { encoding: 'utf8', env, timeout: 60000 });
+            const r = spawnSync(process.execPath, [path.join(folder, 'tests', 'run-unit.js'), ...args], { encoding: 'utf8', env, timeout: 60000 });
             return [r.status, r.stdout.split('\n').filter((line) => /^(Unit tests|failed|not complete|only skipped)/.test(line)).join('\n')];
         };
         put('a.test.js', "test('fine', () => {}); describe('group', () => { test('fine too', () => {}); }); describe.skip('left out', () => { test('never', () => {}); });");
@@ -209,6 +209,14 @@ test('the program itself: a skipped group is counted, a file that only skips is 
         const [wrong, name] = run('');
         assert.equal(wrong, 1);
         assert.match(name, /^not complete: c\.spec\.js holds tests/m);
+        // a part that does not end is stopped by the script. The file ends by itself later, so nothing stays behind
+        const program = path.join(folder, 'tests', 'run-unit.js'), text = fs.readFileSync(program, 'utf8'), short = text.replace('PART_LIMIT_MS = 8 * 60000', 'PART_LIMIT_MS = 3000');
+        assert.notEqual(short, text);
+        fs.writeFileSync(program, short);
+        for (const file of ['a.test.js', 'b.test.js']) put(file, "test('takes too long', () => new Promise((done) => setTimeout(done, 12000)));");
+        const [stopped, reason] = run('true', '--part', '1/2');
+        assert.equal(stopped, 1);
+        assert.match(reason, /^not complete: the run did not end by itself \(ETIMEDOUT\)$/m);
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 
