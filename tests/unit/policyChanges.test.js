@@ -133,7 +133,7 @@ test('the summary names what the save did', () => {
     assert.equal(changes.summary(STOP, [...STOP].reverse()), 'changed the order');
 });
 
-test('the page says "Put back" for 10 minutes after an Undo, and not after a normal save', () => {
+test('the page says "Previous settings restored" for 10 minutes after an Undo, and not after a normal save', () => {
     fresh(OPEN);
     const entry = save(OPEN, STOP);
     assert.equal(changes.lastUndo({ now: NOW, file: FILE }), null);

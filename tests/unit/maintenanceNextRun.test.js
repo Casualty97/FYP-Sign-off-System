@@ -88,19 +88,19 @@ test('the band and the panel say the same about the next run by itself, and it i
             }
             // the short words of the list and of the head of the file never say that it only waits for approval then
             for (const text of [said.feed, said.file]) assert.ok(due === null || !text.includes('waits for approval'), text);
-            if (row.fix && row.fix.state === 'offer') assert.ok(said.feed.endsWith(due === null ? `${LABEL} waits for approval.` : `${LABEL} is set to run by itself.`), said.feed);
+            if (row.fix && row.fix.state === 'offer') assert.ok(said.feed.endsWith(due === null ? `The fix "${LABEL}" waits for approval.` : `The fix "${LABEL}" is set to run by itself.`), said.feed);
         }
     assert.equal(states, 3 * 3 * 5 * 2 * 9);
     for (const words of [
-        `${LABEL} waits for a System Admin to approve it.`,
-        `${LABEL} runs by itself at the next check, if the kiosk server still does not answer.`,
-        `If nobody approves it, ${LABEL} runs by itself not before ${clock(25)}.`,
-        `${LABEL} ran by itself 2 times and the incident is still open, so it waits for a System Admin now.`,
-        `${LABEL} does not run by itself now, because the incident was acknowledged. A System Admin can approve it.`,
-        `${LABEL} does not run by itself while anomaly detection is switched off. A System Admin can approve it.`,
-        `${LABEL} does not run by itself while Operating Hours keep the kiosk closed or cannot be read. A System Admin can approve it.`,
-        `${LABEL}: the start is recorded as failed. This one needs a person.`,
-        `${LABEL}: the start is recorded as failed. If nobody approves it, it runs by itself not before ${clock(22)}.`,
+        `The fix "${LABEL}" waits for a System Admin to approve it.`,
+        `The fix "${LABEL}" runs by itself at the next check, if the kiosk server still does not answer.`,
+        `If nobody approves it, the fix "${LABEL}" runs by itself not before ${clock(25)}.`,
+        `The fix "${LABEL}" ran by itself 2 times and the incident is still open, so it waits for a System Admin now.`,
+        `The fix "${LABEL}" does not run by itself now, because the incident was acknowledged. A System Admin can approve it.`,
+        `The fix "${LABEL}" does not run by itself while anomaly detection is switched off. A System Admin can approve it.`,
+        `The fix "${LABEL}" does not run by itself while Operating Hours keep the kiosk closed or cannot be read. A System Admin can approve it.`,
+        `The fix "${LABEL}": the start is recorded as failed. This one needs a person.`,
+        `The fix "${LABEL}": the start is recorded as failed. If nobody approves it, it runs by itself not before ${clock(22)}.`,
         'Found at 9:00 am. This one needs a person.'
     ]) assert.ok(seen.has(words), `${words}\nnot in:\n${[...seen].join('\n')}`);
 });
@@ -111,12 +111,12 @@ test('a story from before the last runs gives way to the newer row, and what cou
     assert.match(old.said.band[0], /runs by itself at the next check/);
     // the panel was closed, so nothing read the story again while the two runs went by
     const late = used.page.show(used.row, { ...old.card, incident: used.card.incident }, true);
-    assert.equal(late.band[0], `${LABEL} ran by itself 2 times and the incident is still open, so it waits for a System Admin now.`);
+    assert.equal(late.band[0], `The fix "${LABEL}" ran by itself 2 times and the incident is still open, so it waits for a System Admin now.`);
     assert.ok(late.fix.includes('It ran by itself 2 times and the incident is still open') && late.fix.includes('How this fix works'), late.fix);
     const lost = await play({ ...auto, unread: true }), band = lost.page.show(lost.row, { ...lost.card, fix: null }, true).band[0];
     assert.equal(lost.row.fix.limits, null, 'the rest of the list still comes');
-    assert.ok(lost.said.feed.endsWith(`${LABEL} is ready.`), lost.said.feed);
-    assert.equal(band, `Whether ${LABEL} still runs by itself could not be read. A System Admin can approve it.`);
+    assert.ok(lost.said.feed.endsWith(`The fix "${LABEL}" is ready.`), lost.said.feed);
+    assert.equal(band, `Whether the fix "${LABEL}" still runs by itself could not be read. A System Admin can approve it.`);
 });
 
 test('at the very minute a run by itself is due, it is told as the next check', async () => {
@@ -130,7 +130,7 @@ test('what the older story knows about a run stays while the row tells the same 
     assert.match(said.fix, /Failed to start server\. What to try next Open the logs folder .* It runs by itself at the next check, if the kiosk server still does not answer\./);
     assert.equal(page.show(row, card, true).fix, said.fix);
     const later = page.show({ ...row, fix: { ...row.fix, at: at(17) }, fixRun: { ...row.fixRun, at: at(17) } }, card, true).fix;
-    assert.ok(later.startsWith('Fix ran by itself The start is recorded as failed. Start the kiosk server ran at 9:17 am. What to try next'), later);
+    assert.ok(later.startsWith('Fix ran by itself The start is recorded as failed. The fix &quot;Start the kiosk server&quot; ran at 9:17 am. What to try next'), later);
     const omar = { ...row.fixRun, at: at(17), by: 'omar', automatic: false };
     assert.match(page.show({ ...row, fix: { ...row.fix, at: at(17) }, fixRun: omar }, card, true).fix, /^Approved by omar The start is recorded as failed\./);
 });

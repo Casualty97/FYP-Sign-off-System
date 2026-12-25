@@ -414,7 +414,7 @@ test('the page and the email about a run that was called off: no fix ran, both t
     assert.equal(open.row.fixRun, null);
     assert.deepEqual([open.card.fix.status, open.card.fix.limits.used, open.card.fix.limits.left], [{ state: 'offer' }, 0, 2]);
     assert.ok(open.fix.startsWith('Start the kiosk server It runs by itself at the next check, if the kiosk server still does not answer. At most 2 runs by itself on this incident: 2 left.'), open.fix);
-    assert.ok(open.file.includes(`No fix was approved Start the kiosk server is set to run by itself`), open.file);
+    assert.ok(open.file.includes(`No fix was approved The fix &quot;Start the kiosk server&quot; is set to run by itself`), open.file);
     assert.ok(open.file.includes(`3 What the kiosk did ${STEPS} 4 How it ended`), open.file);
     assert.deepEqual([open.ran, open.dot], [false, ''], 'the timeline does not list it under Fixes');
     for (const place of ['fix', 'file', 'tip', 'panel', 'feed']) assert.equal(/fix ran|ran by itself|recorded as failed|No answer was recorded/i.test(open[place]), false, `${place}: ${open[place]}`);
@@ -436,7 +436,7 @@ test('the page and the email after a real run that failed and a run that was cal
     assert.deepEqual([both.card.fix.status, both.card.fix.limits], [real.card.fix.status, real.card.fix.limits]);
     assert.deepEqual([both.card.fix.status.state, both.card.fix.status.message, both.card.fix.limits.used, both.card.fix.limits.left], ['failed', 'did not come up', 1, 1]);
     assert.deepEqual([both.fix, both.tip, both.dot, both.ran, both.feed], [real.fix, real.tip, real.dot, real.ran, real.feed]);
-    assert.ok(both.fix.startsWith('Fix ran by itself The start is recorded as failed. Start the kiosk server ran at 9:02 am. did not come up.'), both.fix);
+    assert.ok(both.fix.startsWith('Fix ran by itself The start is recorded as failed. The fix &quot;Start the kiosk server&quot; ran at 9:02 am. did not come up.'), both.fix);
     assert.ok(both.file.includes(`9:01 am Ran by itself: start the kiosk server 9:02 am The start is recorded as failed: did not come up ${STEPS} 4 How it ended`), both.file);
 
     const closed = await shown([...REAL, ...CALLED_OFF, ...QUIET], { closed: 20 });

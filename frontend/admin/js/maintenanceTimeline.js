@@ -710,7 +710,7 @@ function mtlWindow() {
         const next = quiet.length > 1 ? ` Next quietest, with the usual sign offs: ${quiet.slice(1).map((s) => `${span(s)} (${usual(s)})`).join(', ')}.` : '';
         parts.push(`<p class="mt-why"><b>Quietest time to close: ${span(first)}.</b> ${which}. In ${open === 1 ? 'that hour' : 'those hours'} ${recorded(usual(first))}, going by past days the kiosk was open and watched by the health checks.${next}</p>`);
         if (first.fill) {
-            parts.push('<p class="mt-why mt-win-fill"><button type="button" class="ui-btn ui-btn-secondary" data-act="win-fill">Fill a Stop policy</button> ' +
+            parts.push('<p class="mt-why mt-win-fill"><button type="button" class="ui-btn ui-btn-secondary" data-act="win-fill">Plan a closed time</button> ' +
                 'Opens a new Stop policy on Operating Hours for this time. Nothing changes until you save it there.</p>');
         }
     } else if (ck.openState !== 'checked') {
