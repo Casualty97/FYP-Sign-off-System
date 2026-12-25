@@ -1048,7 +1048,19 @@ test('the entry in the incident list says how the newest regular check was since
     await w.store.update(w.id, { verdict: null });
     await w.load();
     assert.equal(await list(), 'quick');
-    await w.store.update(w.id, { status: 'resolved', resolved_at: iso(w.k.now) });
+    // closed, looked at while it is closed, and open again
+    const [closed, open] = [{ status: 'resolved', resolved_at: iso(w.k.now) }, { status: 'open', resolved_at: null }];
+    await w.store.update(w.id, closed);
+    assert.equal(await list(), 'no field');
+    await w.load();
+    await w.store.update(w.id, open);
+    assert.equal(await list(), 'no field');
+    // and closed without a look at it
+    await w.load();
+    assert.equal(await list(), 'quick');
+    await w.store.update(w.id, closed);
+    await list();
+    await w.store.update(w.id, open);
     assert.equal(await list(), 'no field');
 });
 

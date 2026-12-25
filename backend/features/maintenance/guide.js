@@ -188,7 +188,7 @@ function createGuide(given) {
             const [now, closed, conf, mysql] = [d.now(), incident.status === 'resolved', d.settings(), d.mysql()];
             const { start: opening, end: closedAt } = openingOf(incident, events);
             const state = stateOf(events, opening);
-            if (!closed && state.newest) timed.set(Number(incident.id), state.newest);
+            if (!closed) timed.set(Number(incident.id), state.newest);
             const world = { busy: d.busy(), now, maxAgeMs: d.recorder().maxAgeMs('database'), runs: d.recorder().runs() };
             // the page counts waitMs down on a clock that never jumps, because the PC of the admin can have another time
             const retryAt = readingAt(now);
@@ -218,7 +218,9 @@ function createGuide(given) {
     // once more after a slow reading has to show as a change too. {} for every other incident: closed, without a reading
     // of the help, or not looked at since the start of this server
     function inList(incident) {
-        const reading = incident.status === 'resolved' ? null : timed.get(Number(incident.id));
+        // when it opens again, the readings of the opening before say nothing about the new one
+        if (incident.status === 'resolved') timed.delete(Number(incident.id));
+        const reading = timed.get(Number(incident.id));
         if (!reading) return {};
         const later = regularSince(reading, d.recorder().runs(), { now: d.now(), maxAgeMs: d.recorder().maxAgeMs('database') });
         return { regularCheck: { since: reading.at, was: !later ? null : later.band === 'under' ? 'quick' : 'slow' } };
