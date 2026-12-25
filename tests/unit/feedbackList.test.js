@@ -129,6 +129,9 @@ for (const key of ['feedback', 'archive']) {
         const slow = page.load(), fast = page.load();
         assert.match(page.note(), /from the last load/);
         assert.match(page.table(), /Ada/);
+        page.type('nobody');
+        assert.deepEqual([page.table(), page.info()], ['Loading the list', 'Loading'], 'nothing in the last load matches: the new one may');
+        page.type('');
         page.calls[2].answer({ success: true, feedback: [{ ...some[0], name: 'Grace' }] }); await fast;
         assert.equal(page.note(), '');
         page.calls[1].answer({ success: false, error: 'late' }, 500); await slow;

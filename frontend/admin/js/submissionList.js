@@ -99,12 +99,14 @@ function makeSubmissionList(cfg) {
     // whatever is typed in the search or picked in a filter: an empty table would read as "there is none", and the rows
     // of an older load as the list of now.
     let loads = 0; // only the newest load counts: an older answer that comes late changes nothing
-    let unread = 'loading'; // 'loading', the reason after a failed load, or '' when the list is there
+    let waiting = true; // no answer yet: a search that finds nothing in the rows of the last load says Loading too
+    let unread = ''; // why the last load failed
     view.load = async () => {
         const mine = ++loads;
         const again = cfg.all().length > 0;
+        waiting = true;
         if (again) view.say('Loading the list again. The rows shown are from the last load.', true);
-        else { unread = 'loading'; view.render(); }
+        else view.render();
         let rows = [], why = '';
         try {
             const response = await fetch(cfg.url, { headers: { 'x-username': sessionStorage.getItem('loggedUser') } });
@@ -115,6 +117,7 @@ function makeSubmissionList(cfg) {
             why = 'the server does not answer';
         }
         if (mine !== loads) return;
+        waiting = false;
         unread = why;
         if (again) view.say('');
         cfg.setAll(rows);
@@ -132,7 +135,7 @@ function makeSubmissionList(cfg) {
             const first = (cfg.page() - 1) * cfg.perPage + 1;
             const last = Math.min(totalItems, cfg.page() * cfg.perPage);
             const filtered = totalItems !== cfg.all().length ? ` (${cfg.all().length} in total)` : '';
-            pageInfo.textContent = totalItems > 0 ? `Showing ${first} to ${last} of ${totalItems}${filtered}` : unread === 'loading' ? 'Loading' : unread ? 'Not loaded' : 'Nothing to show';
+            pageInfo.textContent = totalItems > 0 ? `Showing ${first} to ${last} of ${totalItems}${filtered}` : waiting ? 'Loading' : unread ? 'Not loaded' : 'Nothing to show';
         }
     };
 
@@ -154,7 +157,7 @@ function makeSubmissionList(cfg) {
         cfg.setEncryptedIds(pageData.filter(submissionHasEmail).map((item) => item.id));
 
         if (list.length === 0) {
-            const words = unread === 'loading' ? 'Loading the list'
+            const words = waiting ? 'Loading the list'
                 : unread ? `<span class="audit-error" role="alert">The list could not be loaded: ${escapeHtmlSafe(unread.replace(/[.]$/, ''))}.</span> <button type="button" class="ui-link" onclick="${cfg.name}.load()">Try again</button>`
                     : cfg.all().length === 0 ? cfg.emptyText
                         : `${cfg.filteredText} <button type="button" class="ui-link" onclick="${cfg.clearFilters}">Clear filters</button>`;
