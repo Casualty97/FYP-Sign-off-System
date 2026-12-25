@@ -272,7 +272,7 @@ function Repair-Leftovers([string]$Root) {
     $noteFile = Get-UnfinishedFile $Root
     if ((Test-Path -LiteralPath $noteFile) -and ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $old))) {
         $note = Read-JsonFile $noteFile
-        if (-not $note -or -not $note.to) { Stop-Here "$(Get-UnfinishedUpdate $Root), so nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete that file and run install.cmd again." $ExitRefused }
+        if (-not $note) { Stop-Here "$(Get-UnfinishedUpdate $Root), so nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete that file and run install.cmd again." $ExitRefused }
         # Next to the note the kiosk is always closed. Only an older package, which does not know the note, can have opened it
         if ((Test-Path -LiteralPath $app) -and -not (Test-AppClosed $app)) {
             Stop-Here "the update to build $($note.to) stopped half way, and then an older package opened the kiosk again. The database can hold sign offs that the backup does not have, so nothing was changed. A developer has to look at it: the backup is $Root\data\backups\$($note.backup). Only to go on with the database as it is, delete $noteFile and run install.cmd again." $ExitRefused
@@ -704,7 +704,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
         $noteFile = Get-UnfinishedFile $root
         if (Test-Path -LiteralPath $noteFile) {
             $note = Read-JsonFile $noteFile
-            if (-not $note -or -not $note.to) { Stop-Here "$(Get-UnfinishedUpdate $root)" $ExitRefused }
+            if (-not $note) { Stop-Here "$(Get-UnfinishedUpdate $root)" $ExitRefused }
             Write-Step "The update to build $($note.to) stopped half way before the kiosk was removed: its backup is loaded first"
             if (-not (Confirm-PutBack $root $note $false)) { Stop-Here 'the kiosk was not installed: this has to be decided first' $ExitRefused }
             if ($note.database) { Restore-FromBackup $root $new $note; Write-Ok "the database is back as it was before that update" }

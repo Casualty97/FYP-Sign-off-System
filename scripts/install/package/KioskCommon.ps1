@@ -224,7 +224,7 @@ function Get-UnfinishedUpdate([string]$Root) {
     $file = Get-UnfinishedFile $Root
     if (-not (Test-Path -LiteralPath $file)) { return $null }
     $note = Read-JsonFile $file
-    if (-not $note -or -not $note.to) { return "an update did not finish, and its note $file cannot be read" }
+    if (-not $note) { return "an update did not finish, and its note $file cannot be read" }
     return "the update to build $($note.to) stopped half way (was the PC turned off?), and the version and database from before it still have to be put back: run update.cmd, or install.cmd of a package of build $($note.to) or newer"
 }
 
