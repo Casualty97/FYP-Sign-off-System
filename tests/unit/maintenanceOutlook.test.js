@@ -28,11 +28,19 @@ test('sign off time: not ready below 20 sign offs or 3 days', () => {
     assert.deepEqual([none.state, none.n, none.need, none.days], ['learning', 0, 20, 0]);
     assert.equal(o.signoffOutlook(days(2, 15, () => 100)).state, 'learning', '30 sign offs on 2 days are not enough');
     assert.equal(o.signoffOutlook(days(3, 6, () => 100)).state, 'learning', '18 sign offs on 3 days are not enough');
-    assert.equal(o.signoffOutlook(days(3, 7, () => 100)).state, 'steady');
+    assert.equal(o.signoffOutlook(days(3, 7, () => 100)).state, 'untested');
+});
+
+test('sign off time: before a rise can be looked for it is not called steady', () => {
+    // three days on which the time doubles each day: the usual time is known, a rise was never tested
+    const early = o.signoffOutlook(days(3, 7, (d) => 200 * 2 ** d));
+    assert.deepEqual([early.state, early.median, early.trendDays, early.needTrendDays, early.dayMin], ['untested', 400, 3, 10, 3]);
+    assert.equal(o.signoffOutlook(days(9, 5, () => 100)).state, 'untested', 'one day short');
+    assert.equal(o.signoffOutlook(days(10, 5, () => 100)).state, 'steady');
 });
 
 test('sign off time: a flat history is steady, with its median and 9 in 10 time', () => {
-    const out = o.signoffOutlook(days(8, 5, () => 100));
+    const out = o.signoffOutlook(days(10, 5, () => 100));
     assert.equal(out.state, 'steady');
     assert.equal(out.median, 100);
     assert.equal(out.p90, 108);
@@ -51,7 +59,7 @@ test('sign off time: a steady rise is shown, with a range that holds the true ri
 test('sign off time: a clean rise over too few replayed days is not called a rise yet', () => {
     // 9 days: 3 to fit the line and only 6 replayed, one short of the 7 needed
     const out = o.signoffOutlook(days(9, 5, (d) => 100 + 20 * d));
-    assert.equal(out.state, 'steady');
+    assert.equal(out.state, 'untested');
     assert.equal(o.TREND_MIN_REPLAYED, 7);
 });
 
@@ -62,7 +70,7 @@ test('sign off time: one slow day at the end is not called a rise', () => {
 });
 
 test('sign off time: a rise that swings up and down too much is not called a rise', () => {
-    const out = o.signoffOutlook(days(8, 5, (d) => 100 + 3 * d + (d % 2 ? 150 : -150)));
+    const out = o.signoffOutlook(days(12, 5, (d) => 300 + 3 * d + (d % 2 ? 150 : -150)));
     assert.equal(out.state, 'steady');
 });
 
@@ -72,7 +80,7 @@ test('sign off time: days with under 3 sign offs do not count toward the trend',
     const flat = days(3, 5, () => 100);
     const thin = days(8, 2, (d) => 150 + 60 * d).map((r) => ({ ...r, received_at: new Date(r.received_at.getTime() + 3 * DAY) }));
     const out = o.signoffOutlook([...flat, ...thin]);
-    assert.deepEqual([out.state, out.n, out.days], ['steady', 31, 11]);
+    assert.deepEqual([out.state, out.n, out.days, out.trendDays], ['untested', 31, 11, 3]);
 });
 
 // sign offs at the given Singapore hours on each of count days, from 1 Dec 2026

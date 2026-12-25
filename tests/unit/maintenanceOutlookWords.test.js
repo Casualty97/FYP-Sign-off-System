@@ -77,6 +77,16 @@ test('answer times: a range is only a forecast when its middle guessed closer th
     assert.match(none.more, /Database: the range held for 140 of 160 hours, but no hour could be compared with the hour before yet\./);
 });
 
+test('a sign off time is only called steady after a rise was looked for', () => {
+    const early = words.mtlSignoff({ state: 'untested', n: 21, median: 400, p90: 800, trendDays: 3, needTrendDays: 10, dayMin: 3 });
+    assert.deepEqual([early.name, early.value, !!early.wait, !!early.warn], ['Sign off time', 'about 0.4 seconds', false, false]);
+    assert.match(early.more, /half of 21 recent sign offs took under 400 ms, 9 in 10 under 800 ms\. Too few days to see a trend \(3 of 10\)\. A day counts with at least 3 sign offs\./);
+    assert.ok(!/no rise|steady/.test(early.name + early.more));
+    const steady = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800 });
+    assert.equal(steady.name, 'Sign off time is steady');
+    assert.match(steady.more, /9 in 10 under 800 ms, and no rise is clear\./);
+});
+
 test('disk and sign off time ranges are a rough spread, never "most likely"', () => {
     const dates = { fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z' };
     const base = { ...dates, spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };

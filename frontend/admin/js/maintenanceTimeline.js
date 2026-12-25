@@ -615,7 +615,7 @@ function mtlVisitors(v, painted = Date.now()) {
 
 function mtlSignoff(s) {
     const row = (name, value, more, on = {}) => ({ k: 'signoff', name, value, more, ...on });
-    if (!s || !['learning', 'steady', 'rising'].includes(s.state)) return null;
+    if (!s || !['learning', 'untested', 'steady', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {
         const n = mtlNum(s.n) || 0, need = mtlNum(s.need) || 20, days = mtlNum(s.days) || 0, needDays = mtlNum(s.needDays) || 3;
         const more = Math.max(0, need - n), moreDays = Math.max(0, needDays - days);
@@ -625,8 +625,14 @@ function mtlSignoff(s) {
         return row('Sign off time', 'not ready yet', `<p class="mt-why">The forecast needs ${ask}. ${have}</p>`, { wait: true });
     }
     const n = mtlNum(s.n) || 0;
+    const took = `half of ${n} recent sign offs took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}`;
+    // the usual time is known, but nobody looked for a rise yet, so it is not called steady
+    if (s.state === 'untested') {
+        const have = mtlNum(s.trendDays) || 0, need = mtlNum(s.needTrendDays) || 10;
+        return row('Sign off time', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}. Too few days to see a trend (${have} of ${need}). A day counts with at least ${mtlNum(s.dayMin) || 3} sign offs.</p>`);
+    }
     if (s.state === 'steady') {
-        return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: half of ${n} recent sign offs took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}, and no rise is clear.</p>`);
+        return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}, and no rise is clear.</p>`);
     }
     const per = mtlNum(s.msPerDay) || 0, low = mtlNum(s.lowPerDay) || 0, high = mtlNum(s.highPerDay) || 0;
     return row('Sign off gets slower', `by ${mtlMs(per)} a day`, `<p class="mt-why">With the day to day ups and downs seen so far: ${mtlMs(low)} to ${mtlMs(high)} a day (a rough spread, not a probability). In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +

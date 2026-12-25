@@ -3,7 +3,8 @@
 //   signoff   how long the kiosk takes to save a sign off (submission_traces: line, gate, save and reply added up), and
 //             whether that time is rising. "Rising" is said only when a straight line through the daily medians
 //             would have guessed each past day clearly better than the plain median of the days before it (a replay
-//             over at least 7 days), and its slowest likely growth is still above zero.
+//             over at least 7 days), and its slowest likely growth is still above zero. Before there are enough
+//             days for that replay the state is 'untested': the usual time is known, a rise was not looked for yet.
 //   visitors  how many sign offs were usually recorded at this hour (feedback.created_at) over the past 8 days. It
 //             counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
 //             number of visitors a stop would turn away. A day's hour counts only when the snapshots saved with the
@@ -80,7 +81,8 @@ function signoffMs(row) {
     return parts.every((v) => Number.isFinite(v) && v >= 0) ? Math.round(parts.reduce((s, v) => s + v, 0)) : null;
 }
 
-// rows: saved submissions of the past 30 days -> learning, steady or rising, with the numbers behind it
+// rows: saved submissions of the past 30 days -> learning, untested (a usual time, but too few days to look for a rise),
+// steady (looked for, none is clear) or rising, with the numbers behind it
 function signoffOutlook(rows) {
     const list = (Array.isArray(rows) ? rows : [])
         .map((r) => ({ t: msOf(r.received_at), ms: signoffMs(r) }))
@@ -95,17 +97,20 @@ function signoffOutlook(rows) {
     if (list.length < MIN_SIGNOFFS || byDay.size < MIN_SIGNOFF_DAYS) return { ...base, state: 'learning' };
     const all = asc(list.map((p) => p.ms));
     const out = { ...base, state: 'steady', median: pct(all, 0.5), p90: pct(all, 0.9) };
-    const trend = signoffTrend(byDay);
+    const days = trendDaysOf(byDay);
+    if (days.length < TREND_DAYS) return { ...out, state: 'untested', trendDays: days.length, needTrendDays: TREND_DAYS, dayMin: DAY_MIN };
+    const trend = signoffTrend(days);
     return trend ? { ...out, ...trend, state: 'rising' } : out;
 }
 
-// The rise of the daily median, or null when there is none to show. The days with at least DAY_MIN sign offs are
+// the days that can count in the trend: [day number, times], oldest first
+const trendDaysOf = (byDay) => Array.from(byDay.entries()).filter(([, times]) => times.length >= DAY_MIN).sort((a, b) => a[0] - b[0]);
+
+// The rise of the daily median, or null when none is clear. days: from trendDaysOf, at least TREND_DAYS. They are
 // replayed: each from the fourth on is guessed from the days before it, once by the median of all their sign offs
 // and once by a straight line through their daily medians. At least 7 days must be replayed, the line must miss at
 // least 10 % less (forecast.beatsGuess), and the slowest likely growth (the line's 80% range) must still be above zero.
-function signoffTrend(byDay) {
-    const days = Array.from(byDay.entries()).filter(([, times]) => times.length >= DAY_MIN).sort((a, b) => a[0] - b[0]);
-    if (days.length < TREND_DAYS) return null;
+function signoffTrend(days) {
     const points = days.map(([day, times]) => ({ t: day * DAY_MS, v: median(times) }));
     let flatMiss = 0;
     let lineMiss = 0;
