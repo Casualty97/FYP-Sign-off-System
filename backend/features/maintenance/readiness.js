@@ -55,11 +55,11 @@ function tabletsOf(check, now) {
 }
 
 // Since when Operating Hours say that the kiosk is open: { since }, the last opening, or a day ago when there was none in that
-// time. null when no hours decide it (list: openState.policiesInForce()) or when they say closed
+// time (opened: false then). null when no hours decide it (list: openState.policiesInForce()) or when they say closed
 function hoursOf(list, now) {
     if (!list) return null;
     const from = now - DAY_MS, last = policies.transitions(list, new Date(from), new Date(now)).pop();
-    return last && !last.on ? null : { since: last ? last.at.getTime() : from };
+    return last && !last.on ? null : { since: last ? last.at.getTime() : from, opened: !!last };
 }
 
 // Whether a tablet should be reporting by now. Only hours that say open can tell: without them the kiosk counts as open at

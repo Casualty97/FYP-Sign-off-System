@@ -25,22 +25,47 @@ const RULES = {
     questions: {
         title: 'Feedback questions not loading',
         what: 'The feedback questions',
-        means: 'Visitors cannot answer the feedback form.',
+        means: 'Visitors may not be able to answer the feedback form.',
         warn: { states: ['warn', 'down'], only: NO_QUESTIONS, title: 'Feedback questions not showing', means: 'The form opens but has no questions to answer.' }
     },
     db: {
-        title: 'Feedback cannot be saved',
+        title: 'Feedback may not be saved',
         what: 'The database test (save a row and read it back)',
         means: 'Feedback a visitor sends may not be saved.',
         warn: { states: ['warn'], only: MISSING_TABLE, title: 'Database table missing: run npm run db:migrate', means: 'The check table is missing, so the database part of the check cannot run. Run npm run db:migrate in the project folder.' }
     },
     // a warning here (the settings turn the test sign off down, or it was not undone) shows on the page only
     save: {
-        title: 'Sign offs cannot be saved',
+        title: 'Sign offs may not be saved',
         what: 'The save check (a test sign off saved through the real save code, then undone)',
         means: 'A visitor who signs off may get an error.'
     }
 };
+
+// The page on the wall (wallPresence.js) is no step of the check: visitors sign off on the tablets without it. A warning
+// at every sensitivity, because the limit comes from how often the page asks, not from a choice. No minutes in the title:
+// they would be old as soon as they are saved
+const WALL = 'path:fault:wall';
+function wallFinding(wall) {
+    const at = toMs(wall.lastAt), tree = wall.kind === '3d' ? '3D tree' : '2D tree';
+    return {
+        step: 'wall',
+        severity: 'warn',
+        title: 'Wall screen stopped loading its leaves',
+        explanation: `The ${tree} page on the wall last loaded its leaves at ${sgtTime(at)} (Singapore time). While it runs it does so at least every 2 minutes, and the kiosk server worked after that. So the page stopped, or it did not get its leaves. It can be closed or frozen, show an earlier year, or be open at the address of the admin server, which does not record it. A sign off does not need it.`,
+        evidence: { step: 'wall', state: 'silent', kind: wall.kind, since: new Date(at).toISOString(), summary: `No wall page has loaded its leaves since ${sgtTime(at)}` }
+    };
+}
+// what an open incident of the wall does: a page that has run for 10 minutes closes it, silent and not seen since the opening
+// keep it, and while the kiosk is closed, the answer is not known or the page only just started nothing is decided. A wall
+// that is not watched any more (nobody uses it, no hours, no tree, switched off) lets it close too
+function addWall(wall, { findings, held, still, unread }) {
+    const state = wall && wall.state;
+    if (state === 'silent') findings.push(wallFinding(wall));
+    else if (state === 'not-seen') still.push(WALL);
+    else if (['off', 'unused', 'no-tree', 'no-hours'].includes(state)) unread.push(WALL);
+    else if (state !== 'running' || wall.young) held.push(WALL);
+}
 
 const pad = (n) => String(n).padStart(2, '0');
 const level = (s) => Math.min(5, Math.max(1, Math.round(Number(s) || 3)));
@@ -96,7 +121,7 @@ function finding(key, severity, title, means, streak, last) {
     };
 }
 
-// path: { runs (last 24 h, oldest first), intervalSeconds, lastRunAt }; health: the health recorder's runs
+// path: { runs (last 24 h, oldest first), intervalSeconds, lastRunAt, wall (wallPresence.js, only from the server) }; health: the health recorder's runs
 function detectPath({ path, health, now, sensitivity } = {}) {
     const runs = path && Array.isArray(path.runs) ? path.runs : [];
     if (!runs.length) return { findings: [], state: 'no-data', note: 'No visitor path check runs yet', held: ['path:'] };
@@ -149,6 +174,7 @@ function detectPath({ path, health, now, sensitivity } = {}) {
         if (enough(warn)) findings.push(finding(key, 'warn', rule.warn.title, rule.warn.means, warn, last));
         else if (bad) still.push(`path:fault:${key}`);
     }
+    if (path.wall !== undefined) addWall(path.wall, { findings, held, still, unread });
     return { findings, state: 'ok', note: null, held, still, unread };
 }
 

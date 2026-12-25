@@ -149,7 +149,7 @@ test('pathInput hands the anomaly detection only what the fault rules need, and 
     assert.equal(input.runs[0].steps.find((s) => s.key === 'questions').state, 'skipped');
     assert.equal(input.runs[0].steps.find((s) => s.key === 'save').state, 'skipped', 'no test sign off is saved while the database is down');
     // no health runs here: the page still shows the database fault while the health check reports it down
-    assert.deepEqual(runner.status().faults, [{ step: 'db', severity: 'critical', title: 'Feedback cannot be saved (2 checks in a row)', since: input.runs[0].at, runs: 2 }]);
+    assert.deepEqual(runner.status().faults, [{ step: 'db', severity: 'critical', title: 'Feedback may not be saved (2 checks in a row)', since: input.runs[0].at, runs: 2 }]);
     assert.equal(runner.status().alarms, 'on');
 });
 

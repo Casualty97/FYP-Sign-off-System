@@ -49,7 +49,9 @@ test('every mix of steps, tablets and opening state gives the level it proves, a
         const level = steps === 'down' ? 'fault' : steps === 'warn' ? 'attention' : !open ? 'closed' : NONE.includes(steps) ? 'incomplete' : gone ? 'quiet' : LEVELS[name];
         assert.equal(o.readiness.level, level, at);
         const all = [v.text, v.sub, v.dot, v.pill].join(' ');
-        assert.equal(/can sign off/i.test(all), level === 'ready', at);
+        // a mail login that fails does not stop a sign off, so the same proof still counts there
+        assert.equal(/Visitors can sign off/.test(all), level === 'ready' || (steps === 'warn' && name === 'online' && open), at);
+        assert.equal(/^Visitors (can|may)|^The sign off checks passed|^It is not known if visitors can sign off|^The kiosk is closed/.test(v.text), true, `${v.text}: ${at}`);
         assert.equal(v.s === 'ok', ['ready', 'passed'].includes(level), at);
         assert.equal(v.s === 'warn', level === 'attention' || (['quiet', 'incomplete'].includes(level) && gone && !!hours), at);
         assert.equal(v.s === 'meant', level === 'closed', at);
@@ -71,12 +73,13 @@ test('the lines staff read, word for word', () => {
     assert.doesNotMatch(said({}, 'gap11')[1] + mv.verdict(answer(statusOf(), { tablets: TABLETS.gap11 }), { now: NOW }).sub, /Checked/, 'the band has room for the link');
     // the check called no tablet online (3 minutes), and a gap this short is no warning
     assert.deepEqual(said({}, 'gap9'), ['The sign off checks passed.', `A tablet last reported at ${clock(NOW - 540000)}.`, 'Checks passed']);
-    assert.deepEqual(said({}, 'gap11'), ['No tablet is reporting.', `The last one reported at ${last}. The checks on the server passed.`, 'No tablet is reporting']);
-    assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Email is not set up, the rest passed.`);
+    assert.deepEqual(said({}, 'gap11'), ['The sign off checks passed, but no tablet is reporting.', `The last one reported at ${last}.`, 'No tablet is reporting']);
+    assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Email is not set up.`);
+    assert.deepEqual(said(PATHS.mailUnknown, 'gap11', HOURS.open), [`Visitors may not be able to sign off: no tablet is reporting.`, `The last one reported at ${last}. Email is not set up, the rest passed.`, 'No tablet is reporting']);
     assert.equal(said({ ...PATHS.dbUnknown, ...PATHS.mailOld }, 'online')[1], 'The database and email could not be checked. 2 tablets are online.');
     for (const name of ['today0', 'never']) assert.deepEqual(said({}, name), ['The sign off checks passed.', 'No tablet has reported today.', 'Checks passed']);
     // with Operating Hours that say open, a day without a report is a warning too
-    assert.deepEqual(said({}, 'today0', HOURS.open), ['No tablet is reporting.', 'None has reported today. The checks on the server passed.', 'No tablet is reporting']);
+    assert.deepEqual(said({}, 'today0', HOURS.open), ['Visitors may not be able to sign off: no tablet is reporting.', 'None has reported today. The checks on the server passed.', 'No tablet is reporting']);
     const tone = (name, hours) => { const v = mv.verdict(answer(statusOf(), { tablets: TABLETS[name], hours }), { now: NOW }); return [v.s, v.pill, v.icon]; };
     assert.deepEqual([tone('gap11', HOURS.open), tone('today0', HOURS.open), tone('gap11', null)], [['warn', 'Needs a look', 'alert'], ['warn', 'Needs a look', 'alert'], ['off', 'No tablet', 'clock']]);
     assert.deepEqual(said({}, 'unknown'), ['The sign off checks passed.', 'Checked 2 min ago, next check in 3 minutes.', 'Checks passed']);
@@ -86,7 +89,7 @@ test('the lines staff read, word for word', () => {
         assert.ok(sub.length + (link ? ' View tablets'.length : 0) <= 96, `${sub.length}: ${sub}`);
         assert.equal(sub.includes('Fault alarms are off.'), alarms !== 'on');
     }
-    assert.deepEqual(said({ ...PATHS.dbUnknown, ...PATHS.saveSkipped, ...PATHS.mailUnknown }, 'gap11'), ['Some checks gave no answer.', 'The database and saving a sign off could not be checked. No tablet is reporting. Email is not set up.', 'Some checks gave no answer']);
+    assert.deepEqual(said({ ...PATHS.dbUnknown, ...PATHS.saveSkipped, ...PATHS.mailUnknown }, 'gap11'), ['It is not known if visitors can sign off: some checks gave no answer.', 'The database and saving a sign off could not be checked. No tablet is reporting. Email is not set up.', 'Some checks gave no answer']);
     assert.equal(mv.verdict(answer(statusOf(), { tablets: tabletsCheck([5]) }), { now: NOW }).sub.startsWith('1 tablet is online.'), true);
 });
 
@@ -137,9 +140,9 @@ test('the opening that counts is the last one of the past day, and hours that sa
     const policy = (id, start_time, end_time, more) => ({ id, schedule_name: `P${id}`, action: 'active', schedule_type: 'daily', start_time, end_time, is_active: true, ...more });
     const day = [policy(1, '09:00', '18:00')], lunch = [policy(1, '09:00', '12:00'), policy(2, '13:00', '18:00')];
     assert.equal(hoursOf(null, at(14)), null);
-    assert.deepEqual([hoursOf(day, at(14)), hoursOf(day, at(8)), hoursOf(day, at(20))], [{ since: at(9) }, null, null]);
-    assert.deepEqual([hoursOf(lunch, at(11)), hoursOf(lunch, at(12, 30)), hoursOf(lunch, at(13, 5))], [{ since: at(9) }, null, { since: at(13) }]);
-    assert.deepEqual(hoursOf([policy(1, '00:00', '12:00'), policy(2, '12:00', '00:00')], at(14)), { since: at(14, 0, 4) }, 'open day and night: since a day ago at least');
+    assert.deepEqual([hoursOf(day, at(14)), hoursOf(day, at(8)), hoursOf(day, at(20))], [{ since: at(9), opened: true }, null, null]);
+    assert.deepEqual([hoursOf(lunch, at(11)), hoursOf(lunch, at(12, 30)), hoursOf(lunch, at(13, 5))], [{ since: at(9), opened: true }, null, { since: at(13), opened: true }]);
+    assert.deepEqual(hoursOf([policy(1, '00:00', '12:00'), policy(2, '12:00', '00:00')], at(14)), { since: at(14, 0, 4), opened: false }, 'open day and night: since a day ago at least');
 });
 
 test('the strongest line needs all of it: the kiosk known to be open, no open fault and a run that is not from the future', () => {
@@ -150,7 +153,7 @@ test('the strongest line needs all of it: the kiosk known to be open, no open fa
     assert.equal(level(statusOf({}, { faults: [{ step: 'start', quiet: true }] })), 'ready');
     assert.equal(level(statusOf({}, { at: NOW + MIN })), 'ready');
     const back = answer(statusOf({}, { at: NOW + H }));
-    assert.deepEqual([back.readiness.level, mv.verdict(back, { now: NOW }).s, mv.verdict(back, { now: NOW }).text], ['unchecked', 'off', 'It is not known how old the last check is.']);
+    assert.deepEqual([back.readiness.level, mv.verdict(back, { now: NOW }).s, mv.verdict(back, { now: NOW }).text], ['unchecked', 'off', 'It is not known if visitors can sign off: the clock of the server PC was set back.']);
     // a step that is missing from the run, and a run without steps
     const short = statusOf();
     short.lastRun.steps = short.lastRun.steps.filter((s) => s.key !== 'save');
@@ -189,9 +192,9 @@ test('the opening state is the one of now, not the one of the last run', () => {
 test('the page claims nothing from codes of another run, from no codes and from an answer that is too old', () => {
     const o = answer(statusOf()), v = (change, opts) => mv.verdict({ ...o, ...change }, { now: NOW, ...opts });
     assert.equal(v({}).s, 'ok');
-    for (const change of [{ readiness: undefined }, { readiness: { ...o.readiness, runAt: iso(NOW - H) } }]) assert.deepEqual([v(change).s, v(change).text], ['off', 'The result of the last check is not known.']);
+    for (const change of [{ readiness: undefined }, { readiness: { ...o.readiness, runAt: iso(NOW - H) } }]) assert.deepEqual([v(change).s, v(change).text], ['off', 'It is not known if visitors can sign off: the last check gave no clear result.']);
     assert.equal(v({}, { readAt: NOW - 3 * MIN }).s, 'ok');
-    for (const readAt of [NOW - 3 * MIN - 1, NOW + 3 * MIN + 1]) assert.deepEqual([v({}, { readAt }).s, v({}, { readAt }).text], ['off', `The last answer of the server is from ${clock(readAt)}.`]);
+    for (const readAt of [NOW - 3 * MIN - 1, NOW + 3 * MIN + 1]) assert.deepEqual([v({}, { readAt }).s, v({}, { readAt }).text], ['off', `It is not known if visitors can sign off now: the last answer of the server is from ${clock(readAt)}.`]);
     // an old answer cannot say that an incident is still open either
     assert.equal(v({ kioskDown: { id: 7 } }, { readAt: NOW - H }).s, 'off');
 });
@@ -199,8 +202,10 @@ test('the page claims nothing from codes of another run, from no codes and from 
 test('a kiosk server that does not answer is still named while no tablet reports, and then no visitor is promised a sign off', () => {
     const o = { ...answer(statusOf(), { tablets: TABLETS.gap11 }), kioskServer: { answers: false, open: true, checkedAt: iso(NOW - 4 * MIN), stale: false } };
     const v = mv.verdict(o, { now: NOW });
-    assert.deepEqual([v.text, v.sub], ['The kiosk server is not answering.', 'The sign off checks still pass. No incident is open for it. Checked 4 min ago.']);
-    assert.match(mv.verdict({ ...o, kioskDown: { id: 7 } }, { now: NOW }).sub, /^The sign off checks still pass\. The wall screen/);
+    assert.deepEqual([v.text, v.sub], ['The sign off checks passed, but the kiosk server is not answering.', 'No tablet is reporting. No incident is open for it. Checked 4 min ago.']);
+    const down = mv.verdict({ ...o, kioskDown: { id: 7 } }, { now: NOW });
+    assert.equal(down.text, 'The sign off checks passed, but the kiosk server does not answer.');
+    assert.match(down.sub, /^No tablet is reporting\. The wall screen/);
 });
 
 test('the status, the overview and Check now each read the tablets for their own answer, and wait no longer than 1.5 s for them', async () => {
