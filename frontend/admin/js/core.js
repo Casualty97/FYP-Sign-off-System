@@ -471,7 +471,6 @@
 //     function toggleScheduleStatus() - Toggle schedule active status 
 //     function enableAllSchedules()   - Enable all schedules 
 //     function disableAllSchedules()  - Disable all schedules 
-//     async function loadServerMode() - Load server control mode 
 //     async function toggleServerMode() - Toggle server control mode 
 //     function updateModeUI()         - Update mode UI display 
 //     async function checkServerStatus() - Check server status 

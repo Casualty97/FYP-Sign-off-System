@@ -1730,9 +1730,9 @@ says what the code already has, what is still missing, and why it matters for th
   `backend/features/serverControl/policies.js` returns when Windows should wake the PC, a few minutes before each
   switch to on hours, and `status` in the same file gives the current state and the next switches.
   `onSchedulesChanged` in `backend/features/serverControl/control.js` can tell other code that the policies were
-  saved. `hibernateNow` in the same file hibernates the PC with `hibernate.bat`, and it only runs when an admin
+  saved; the closed screen uses it (`openState.js`). `hibernateNow` in the same file hibernates the PC with `hibernate.bat`, and it only runs when an admin
   presses the button that stops the kiosk and hibernates the PC.
-- What is missing on the main branch. Nothing calls `wakeTimes` and nothing listens to `onSchedulesChanged`. The
+- What is missing on the main branch. Nothing calls `wakeTimes`, and nothing tells Windows about a change of the policies. The
   Operating Hours policies do not hibernate the PC when off hours begin, and no code sets a Windows wake timer for
   the next on hours. The installer leaves the power settings alone on purpose (see "Hibernate and wake timers" in
   [the installer document](features/command-line-install.md)).
