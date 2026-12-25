@@ -83,6 +83,7 @@ test('the parts of the unit tests have to be the whole', () => {
     assert.match(unitParts({ part1: part(1, FILES) }).problems.join(), /part 2 of 2 left no record/);
     assert.match(of(part(1, FILES), part(1, [])), /part 1 of 2.*part 2 of 2/);
     assert.match(of(part(1, ['a.test.js', 'c.test.js']), part(2, ['b.test.js'], { all: 'x' })), /did not see the same test files/);
+    assert.match(of(part(1, ['a.test.js', 'c.test.js']), part(2, ['b.test.js'], { of: 3 })), /did not see the same test files/);
     assert.match(unitParts({}).problems.join(), /no part/);
     assert.match(unitParts(undefined).problems.join(), /no part/);
 });
@@ -182,15 +183,24 @@ test('the program itself: a skipped group is counted, a file that only skips is 
         fs.mkdirSync(unit, { recursive: true });
         fs.copyFileSync(path.join(__dirname, '..', 'run-unit.js'), path.join(folder, 'tests', 'run-unit.js'));
         fs.copyFileSync(path.join(__dirname, 'consoleToStderr.js'), path.join(unit, 'consoleToStderr.js'));
+        const record = path.join(folder, 'record'), left = () => { const text = fs.readFileSync(record, 'utf8'); fs.writeFileSync(record, ''); return text; };
+        fs.writeFileSync(record, '');
+        fs.mkdirSync(path.join(unit, 'more'));
         const put = (name, text) => fs.writeFileSync(path.join(unit, name), `const { test, describe } = require('node:test'); ${text}`);
         const run = (CI, ...args) => {
-            const env = { ...process.env, CI, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' };
+            const env = { ...process.env, CI, GITHUB_OUTPUT: record, GITHUB_STEP_SUMMARY: '' };
             delete env.NODE_TEST_CONTEXT;
             const r = spawnSync(process.execPath, [path.join(folder, 'tests', 'run-unit.js'), ...args], { encoding: 'utf8', env, timeout: 60000 });
             return [r.status, r.stdout.split('\n').filter((line) => /^(Unit tests|failed|not complete|only skipped)/.test(line)).join('\n')];
         };
         put('a.test.js', "test('fine', () => {}); describe('group', () => { test('fine too', () => {}); }); describe.skip('left out', () => { test('never', () => {}); });");
         assert.deepEqual(run('true'), [0, 'Unit tests, part 1 of 1: 1 of 1 test files, 2 tests, 2 passed, 1 skipped.']);
+        assert.match(left(), /^part1=\{.*"files":\["a\.test\.js"\]/);
+        // a file in a folder is found and run too, and a red run leaves no record
+        put(path.join('more', 'd.test.js'), "test('wrong', () => { throw new Error('no'); });");
+        assert.deepEqual(run('true'), [1, 'Unit tests, part 1 of 1: 2 of 2 test files, 3 tests, 2 passed, 1 skipped.\nfailed: more/d.test.js: wrong']);
+        assert.equal(left(), '');
+        put(path.join('more', 'd.test.js'), "test('right', () => {});");
         // Node ends with 0 for a group that breaks while its tests are listed
         put('b.test.js', "test('fine', () => {}); describe('group', () => { throw new Error('no such module'); });");
         const [broken, group] = run('');

@@ -41,15 +41,18 @@ async function check(addresses, ask = (url) => fetch(url, { method: 'HEAD', sign
     return lines;
 }
 
-async function main() {
-    const addresses = addressesIn(pageFiles(path.join(__dirname, '..', '..', 'frontend')).map((file) => fs.readFileSync(file, 'utf8')));
-    if (!addresses.length) { console.log('::error::no address was found in the pages, so nothing was checked'); process.exitCode = 1; return; }
-    const lines = await check(addresses), bad = lines.filter((line) => !line.ok);
+// Prints the answers and gives the exit code
+async function report(addresses, ask) {
+    if (!addresses.length) { console.log('::error::no address was found in the pages, so nothing was checked'); return 1; }
+    const lines = await check(addresses, ask), bad = lines.filter((line) => !line.ok);
     for (const line of lines) console.log(line.ok ? line.text : `::error::${line.text}`);
     console.log(`${addresses.length} addresses checked, ${bad.length} not reachable`);
-    process.exitCode = bad.length ? 1 : 0;
+    return bad.length ? 1 : 0;
+}
+async function main() {
+    process.exitCode = await report(addressesIn(pageFiles(path.join(__dirname, '..', '..', 'frontend')).map((file) => fs.readFileSync(file, 'utf8'))));
 }
 
-module.exports = { addressesIn, pageFiles, fileOf, check };
+module.exports = { addressesIn, pageFiles, fileOf, check, report };
 if (require.main === module) main();
 // <Jun Kai end>

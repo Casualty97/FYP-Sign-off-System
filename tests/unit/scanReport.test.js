@@ -56,6 +56,13 @@ test('none, one or four of the five reports are not a finished scan, and the pag
     for (const left of names) isNotDone(zap(zapFiles(names.filter((name) => name !== left))), new RegExp(`4 scanned to the end[\\s\\S]*- ${left}: no usable report`));
 });
 
+test('a report about another address, or without its list of findings, does not count', () => {
+    const other = 'https://localhost:9999', bad = (change) => { const report = zapReport('admin-tree'); change(report); isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': report })), /admin-tree: its report does not show that https:\/\/localhost:3000 was opened/); };
+    bad((report) => { report.site[0]['@name'] = other; });
+    bad((report) => { report.insights[1].site = other; });
+    bad((report) => { delete report.site[0].alerts; });
+});
+
 test('an empty, damaged, double, old or foreign report does not count', () => {
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': '' })), /admin-tree: no usable report: it is damaged/);
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.json': JSON.stringify(zapReport('admin-tree')).slice(0, 200) })), /admin-tree: no usable report: it is damaged/);
@@ -126,6 +133,11 @@ test('the package scan fails on a high finding and on every answer that does not
 
 // ---------------------------------------------------------------- ESLint
 const lint = (value, code) => run('eslint', value === null ? {} : { 'r.json': value }, { target: 'r.json', more: code === null ? [] : [code] });
+
+test('an ESLint error is red whatever the exit code says, and so is the exit code of an error', () => {
+    const file = (severity) => [{ filePath: 'a.js', messages: [{ severity, ruleId: 'x', line: 1, message: 'y' }] }];
+    assert.deepEqual([lint(file(2), '0').code, lint(file(1), '1').code, lint(file(1), '0').code], [1, 1, 0]);
+});
 const oneFile = (...messages) => ({ filePath: '/x/a.js', messages });
 
 test('ESLint fails on an error, lists warnings, and fails when it stopped early or looked at nothing', () => {

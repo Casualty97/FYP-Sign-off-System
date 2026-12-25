@@ -5,8 +5,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { addressesIn, pageFiles, fileOf, check } = require('../../.github/scripts/cdn-check');
+const { addressesIn, pageFiles, fileOf, check, report } = require('../../.github/scripts/cdn-check');
 
 const ROOT = path.join(__dirname, '..', '..');
 const workflow = (name) => fs.readFileSync(path.join(ROOT, '.github', 'workflows', name), 'utf8').split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).map((line) => line.trim());
@@ -34,6 +35,20 @@ test('a missing file fails, and one short fault of the network does not', async 
     assert.deepEqual(asked, ['fine', 'gone', 'shaky', 'shaky', 'down', 'down']);
     const [folder] = await check(['https://unpkg.com/new/'], ask);
     assert.deepEqual([folder.ok, asked.length], [false, 6], 'a folder without a known file is not asked for and not fine');
+});
+
+test('one missing file or no address at all is red, and the pages and their scripts are both read', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const ask = async (url) => ({ ok: url !== 'gone', status: 404 });
+    assert.deepEqual([await report(['fine'], ask), await report(['fine', 'gone'], ask), await report([], ask)], [0, 1, 1]);
+    const hosts = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'unpkg.com', 'ajax.googleapis.com', 'storage.googleapis.com'].map((host) => `https://${host}/a.js`);
+    assert.deepEqual(addressesIn(hosts), [...hosts].sort());
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-pages-'));
+    try {
+        fs.mkdirSync(path.join(folder, 'js'));
+        for (const name of ['a.html', 'b.css', path.join('js', 'c.js')]) fs.writeFileSync(path.join(folder, name), '');
+        assert.deepEqual(pageFiles(folder).map((file) => path.basename(file)).sort(), ['a.html', 'c.js']);
+    } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 
 test('the weekly run is red when one of its two checks failed', () => {
