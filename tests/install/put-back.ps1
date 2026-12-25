@@ -232,10 +232,13 @@ try {
     Test-HalfChanged
     Test-That 'a second visitor is written into the half changed database' (Invoke-Check @('visitor', 'add', $app)) 'not written'
     $changed = Get-Contents $app
+    # as after a power cut: the first login after a start of MySQL is the one of the installer, and it needs more than later ones
+    Stop-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process'
     $code = Invoke-Ps (Join-Path $good 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive', '-OnlyNewer')
     Test-That 'a run without a person stops (exit 3) and says how many sign offs there are' ($code -eq 3 -and (Test-Said '1 sign off, 1 lost and found report(s) saved after the backup was made')) "exit $code"
     [void](Start-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process')
     Test-That 'and it left that database as it was' ($changed -and (Get-Contents $app) -ceq $changed) 'the lines marked = differ'
+    Stop-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process'
     $said = @('' | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $good 'installer\Install-Kiosk.ps1') -InstallDir $Root 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
     $said | ForEach-Object { Write-Host "     | $_" }
