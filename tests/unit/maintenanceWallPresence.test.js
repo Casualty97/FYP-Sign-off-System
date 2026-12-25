@@ -15,7 +15,7 @@ const { detectPath } = require('../../backend/features/maintenance/detector');
 const incidents = require('../../backend/features/aiops/incidents');
 const { createRunner } = require('../../backend/features/maintenance/runner');
 globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
-const { withReadiness, tabletsCheck } = require('./helpers/readiness');
+const { withReadiness } = require('./helpers/readiness');
 const mv = vm.runInThisContext(`(() => { ${fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceVerdict.js'), 'utf8')}\nreturn maintenanceVerdict; })()`, { filename: 'maintenanceVerdict.js' });
 
 const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -197,7 +197,7 @@ test('an open incident of the wall ends only when a page was seen again', () => 
     for (const state of ['no-hours', 'no-tree', 'unused', 'off']) assert.equal(says(state), 'unread', state);
     assert.equal(says(null), 'held', 'the look itself failed');
     // the kiosk server and the page of the other tests know nothing about a wall
-    const { wall: _, ...plain } = { runs: [okRun(6 * MIN), okRun(MIN)], intervalSeconds: 300, lastRunAt: iso(NOW - MIN) };
+    const plain = { runs: [okRun(6 * MIN), okRun(MIN)], intervalSeconds: 300, lastRunAt: iso(NOW - MIN) };
     assert.deepEqual(detectPath({ path: plain, health: null, now: NOW }).held, []);
 });
 
@@ -278,7 +278,8 @@ test('the Tree wall box says what a wall page showed, and not that the screen is
     assert.equal(box({ state: 'silent', quiet: { id: 3 } }).s, 'warn');
     // nothing recorded, or a moment of the playback without the field: as before
     assert.equal(box({ state: 'off' }).line, 'Not monitored');
-    const { wall: _, ...before } = page({});
+    const before = page({});
+    delete before.wall;
     assert.equal(mv.nodes(before, [], NOW).tree.line, 'Not monitored');
     // a kiosk server that was seen down explains the wall
     assert.equal(box({ state: 'running' }, {}, [{ key: 'kiosk', status: 'down' }]).k, 'expected');
