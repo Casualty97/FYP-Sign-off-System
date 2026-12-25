@@ -1,7 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// The three presses of the step by step help for an incident, and the guide object that the page draws. Most of this file
-// is the help for "Database slow". The other kinds are in guideKinds.js: they share the presses, the locks, the limits and
-// the saved steps, and workKind() and kindGuide() below are all that they need of their own here.
+// The three presses of the step by step help for a "Database slow" incident, and the guide object that the page draws.
 // guideRules.js says what the facts mean and guideRecords.js reads the records. This file adds what a route needs around
 // them: one press at a time for one incident, one reading of the database started at a time for all incidents, one time
 // limit for a whole press, and the limits that keep the saved steps small.
@@ -20,7 +18,6 @@ const { CLOCK_JUMP_MS } = require('./incidentEvidence');
 const { createOneRead } = require('./oneRead');
 const { recordsFor, refusalOf } = require('./guideRecords');
 const { prepare } = require('./guideConnections');
-const kinds = require('./guideKinds');
 const { readingOf, regularSince, compare, archiveThen, waitsSince, answerOutcome, mayAsk, askLater, unreadInRow, stateOf, nextStep, openingOf, summaryOf, RULES_VERSION, RECORDS, HOLDS } = require('./guideRules');
 
 // One press, from its start to its answer. The page waits a little longer than that (maintenanceGuide.js). Each part of a
@@ -55,17 +52,14 @@ const REFUSALS = {
     'nothing-new': [409, 'The records gave the same as the last time, so no new step was saved.'],
     failed: [500, 'The step could not be done. Nothing was saved. Try again.']
 };
-const refuse = (code, more) => {
-    const [status, error] = REFUSALS[code] || kinds.REFUSALS[code];
-    return { status, body: { success: false, code, error, ...more } };
-};
+const refuse = (code, more) => ({ status: REFUSALS[code][0], body: { success: false, code, error: REFUSALS[code][1], ...more } });
 
 const FIELDS = { checks: ['opening'], answer: ['answer', 'key', 'opening'], recheck: ['opening'] };
 // Exactly the fields of its route, each of its own type. A key that is no text could pass for one by its text form
 function bodyOk(route, body) {
     if (!FIELDS[route] || !body || Object.keys(body).sort().join() !== FIELDS[route].join()) return false;
     if (!Number.isSafeInteger(body.opening) || body.opening <= 0) return false;
-    return route !== 'answer' || (typeof body.key === 'string' && typeof body.answer === 'string' && (answerOutcome(body.key, body.answer) !== null || kinds.known(body.key, body.answer)));
+    return route !== 'answer' || (typeof body.key === 'string' && typeof body.answer === 'string' && answerOutcome(body.key, body.answer) !== null);
 }
 
 const guideEvent = (event) => Boolean(event) && event.type === 'guide';
@@ -93,11 +87,11 @@ function createGuide(given) {
         recorder: () => require('../aiops/healthRecorder'),
         settings: () => require('../aiops/settings').read(),
         mysql: () => require('../health/mysqlService').current(),
-        learned: learning.read, records: recordsFor, prepare, kindFor: kinds.kindFor, ...given
+        learned: learning.read, records: recordsFor, prepare, ...given
     };
     const held = new Map(); // incident id -> { since, saving }: the press that works on it, or whose save is still out
     const timed = new Map(); // id of an open incident -> the last reading of its help, from the last time its steps were read
-    let readingOut = false; // a check of the database or of another kind is out: never two at the same time
+    let readingOut = false;
     let waitUntil = 0;
     let reads = 0;
     const oneRead = createOneRead({ waitMs: d.readWaitMs });
@@ -186,8 +180,6 @@ function createGuide(given) {
     // while its save is still out. Reads nothing from the database or the disk
     function guideOf(incident, events, pressing) {
         try {
-            const kind = d.kindFor(incident);
-            if (kind) return kindGuide(kind, incident, events, pressing);
             const refused = refusalOf(incident, events);
             timed.delete(Number(incident.id));
             if (refused === 'no-opening') return { v: RULES_VERSION, refused };
@@ -211,34 +203,12 @@ function createGuide(given) {
         }
     }
 
-    // The same for the kinds of guideKinds.js. A closed incident on which nobody used the help has none
-    function kindGuide(kind, incident, events, pressing) {
-        if (!Array.isArray(events)) throw new Error('the events are no list');
-        const { start: opening } = openingOf(incident, events);
-        const closed = incident.status === 'resolved';
-        if (opening === null) return closed ? null : { v: RULES_VERSION, kind: kind.key, refused: 'no-opening' };
-        const state = kinds.stateOf(kind, events, opening);
-        if (!state.steps.length && !state.unread && (closed || !kind.offered({ incident, events }))) return null;
-        const now = d.now(), conf = d.settings(), retryAt = closed ? null : kindReadyAt(kind, state, now);
-        return {
-            v: RULES_VERSION, kind: kind.key, refused: null, opening, closed, pressing: pressing === undefined ? held.has(Number(incident.id)) : pressing,
-            stepsLeft: stepsLeft(state, events), readingAt: retryAt, waitMs: retryAt && retryAt - now, every: conf.healthEverySeconds, clearAfter: conf.clearAfterMinutes,
-            unread: state.unread, others: Object.keys(state.others).length, steps: state.steps.map(({ at, did, facts, answer }) => ({ at, did, end: facts && kind.endOf(facts), answer })),
-            ...kinds.judge(kind, state, { closed, now })
-        };
-    }
-    // From when the checks of a kind may run again, or null. A clock that was set back must not make the wait longer
-    function kindReadyAt(kind, state, now) {
-        const last = state.looks[state.looks.length - 1], wait = last ? kind.waitAfter(last) : 0;
-        return last && last.at <= now && last.at + wait > now ? last.at + wait : null;
-    }
-
     // For GET /api/admin/aiops/incidents/:id: the guide object, and the events without the saved steps, which the page
     // gets in guide.summary.steps. Somebody looks at the box now, so the connections of a press are opened. No question
     // is asked on them before a button is pressed, and nothing here waits for them
     function forIncident(incident, events) {
         const guide = guideOf(incident, events);
-        if (guide && !guide.kind && !guide.closed && guide.stepsLeft) d.prepare();
+        if (guide && !guide.closed && guide.stepsLeft) d.prepare();
         return { guide, events: Array.isArray(events) ? events.filter((e) => !guideEvent(e)) : events };
     }
 
@@ -263,8 +233,6 @@ function createGuide(given) {
         const { incident, events } = read;
         if (!incident) return refuse('not-found');
         const back = (code, more) => refuse(code, { ...more, guide: guideOf(incident, events, false) });
-        const kind = d.kindFor(incident);
-        if (kind) return workKind(kind, { route, id, body, own, incident, events, back });
         const reason = refusalOf(incident, events);
         if (reason) return back('no-guide', { reason });
         const { start: opening, end: closedAt } = openingOf(incident, events);
@@ -333,45 +301,6 @@ function createGuide(given) {
         const kept = saved === 'yes' ? [...events, { id: eventId, type: 'guide', at: new Date(now).toISOString(), detail }] : events;
         const step = { at: now, did, checks: detail.checks, reading: detail.reading, result: detail.result, archive: detail.archive, waits: detail.waits };
         return { status: 200, body: { success: true, saved, step, guide: guideOf(incident, kept, saved === 'not-sure') } };
-    }
-
-    // One press on an incident of guideKinds.js: a look with its read only checks, or one answer. Every look is saved, also
-    // one that found the same: that it was tried again and did not help decides the next step
-    async function workKind(kind, { route, id, body, own, incident, events, back }) {
-        const { start: opening } = openingOf(incident, events);
-        if (opening === null) return back('no-guide', { reason: 'no-opening' });
-        if (opening !== body.opening) return back('other-opening');
-        const state = kinds.stateOf(kind, events, opening);
-        if (incident.status === 'resolved') return back('over');
-        if (!state.steps.length && !kind.offered({ incident, events })) return back('no-guide', { reason: 'not-offered' });
-        if (!stepsLeft(state, events)) return back('full');
-        const did = route === 'answer' ? route : state.looks.length ? 'recheck' : 'start';
-        let [facts, answer] = [null, null];
-        if (route === 'answer') {
-            // only the question that is open now, and "could not check" makes way for a real answer
-            const { question } = kinds.judge(kind, state, { closed: false, now: d.now() });
-            if (!kinds.isAnswer(kind, body.key, body.answer) || !question || question.key !== body.key) return back('not-offered');
-            if (question.had === body.answer) return back('answered');
-            answer = { key: body.key, answer: body.answer };
-        } else {
-            if (route === 'recheck' && did === 'start') return back('not-started');
-            if (route === 'checks' && did === 'recheck') return back('nothing-to-check');
-            const retryAt = kindReadyAt(kind, state, d.now());
-            if (readingOut || retryAt !== null) return back('soon', { retryAt });
-            readingOut = true;
-            const endsAt = own.endsAt - d.saveWaitMs;
-            const looked = Promise.resolve().then(() => kind.look({ incident, events, opening, endsAt })).finally(() => { readingOut = false; });
-            facts = await within(endsAt - d.steady() + 200, looked.catch((error) => {
-                console.debug(`[maintenance] guide: the checks for ${kind.key} failed: ${error.code || error.name}`);
-                return null;
-            }), null);
-            if (!facts) return back('failed');
-        }
-        const now = d.now();
-        const detail = JSON.parse(JSON.stringify(kinds.detailOf(kind, opening, did, { facts, answer })));
-        const { saved, eventId } = await save(id, detail, now, own);
-        const kept = saved === 'yes' ? [...events, { id: eventId, type: 'guide', at: new Date(now).toISOString(), detail }] : events;
-        return { status: 200, body: { success: true, saved, step: { at: now, did, end: facts && kind.endOf(facts), answer }, guide: guideOf(incident, kept, saved === 'not-sure') } };
     }
 
     // One press: route is 'checks', 'answer' or 'recheck'. Gives { status, body } and never throws. The lock of the
