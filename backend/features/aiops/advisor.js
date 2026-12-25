@@ -315,7 +315,7 @@ function ruleAdvice(incident) {
     }
     if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down'], ['The server PC changed its address']] : [['The tablet is off, asleep or out of battery'], ['It lost the Wi-Fi'], ['The kiosk page was closed']], 'A tablet that does not report cannot take sign-offs.');
     if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again'], ['The database or a file was not reachable for a moment']], 'The log lines say which part failed.');
-    if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident), PATH_WHY);
+    if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident), subject === 'wall' ? 'A person has to look at the page on the wall.' : PATH_WHY);
     if (detector === 'drift') return riseAdvice(advice, incident, subject);
     if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC'], ['Windows updates or a virus scan'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
     if (detector === 'test') return advice('none', 'This is a test incident, so it needs no action.', [['Its numbers are made up']], 'It closes by itself.');

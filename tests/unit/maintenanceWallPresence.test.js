@@ -225,6 +225,14 @@ test('the wall is no part of the sign off: it is no fault of the check, and its 
     assert.equal((await store.verdicts('path', NOW - DAY)).length, 1);
 });
 
+test('the built in rules name the page on the wall, not a step that visitors need', async () => {
+    const f = detect('silent').findings[0];
+    const said = require('../../backend/features/aiops/advisor').ruleAdvice({ detector: 'path', kind: 'fault', subject: 'wall', severity: f.severity, title: f.title, evidence: f.evidence });
+    assert.match(JSON.stringify(said), /The page on the wall stopped loading its leaves\. A sign off does not need it\./);
+    assert.match(JSON.stringify(said), /A person has to look at the page on the wall\./);
+    assert.doesNotMatch(JSON.stringify(said), /step that visitors need/);
+});
+
 // ---- the page ----
 
 const steps = () => [['start', { open: true }], ['db', null], ['questions', null], ['save', null], ['mail', null]].map(([key, detail]) => ({ key, state: 'ok', ms: 9, summary: 'ok', detail }));
