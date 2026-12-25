@@ -61,7 +61,6 @@ function current(nowMs = Date.now()) {
 function reset() {
     cached = null;
 }
-control.onSchedulesChanged(reset); // a saved policy counts at once in the answer of this server
 
 // After an admin changed the mode or the policies: a History line when the kiosk page opens or closes because of it.
 // before: how work() read the two files until then. Both answers are for the same moment, so no other change slips in

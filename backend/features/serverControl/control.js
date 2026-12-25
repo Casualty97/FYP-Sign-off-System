@@ -53,7 +53,7 @@ function writeSchedulesConfig(config) {
 }
 // <Jun Kai end>
 
-// Called after every save of the policies (openState.js then works its answer out again)
+// Called after every schedule save (the scheduler uses it to refresh the Windows wake timer)
 function onSchedulesChanged(listener) {
     scheduleListeners.push(listener);
 }
