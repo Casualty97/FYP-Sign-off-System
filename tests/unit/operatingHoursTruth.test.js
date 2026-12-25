@@ -610,6 +610,7 @@ test('page: switch, delete, all on and a drag on an older list say who was faste
         // Bob's change comes while the question is still open, and the page refreshes behind it
         const change = async () => { const now = await read(); await send('PUT', `${P}/1`, { ...now.schedules[0], end_time: '16:30', seen: keyOf(now, 1) }, 'Bob'); };
         if (['switch', 'drag'].includes(kind)) await change(); else a.seen.answer = async () => { a.seen.answer = null; await change(); await a.wait(60000); return true; };
+        if (kind === 'drag') a.seen.shown = true; // another window is open: the refusal is told all the same
         await act(a.page);
         await settle();
         const told = a.seen.windows.at(-1);

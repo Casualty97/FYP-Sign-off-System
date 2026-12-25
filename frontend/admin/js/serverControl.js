@@ -503,7 +503,8 @@ const policyWarning = (check) => (check && !check.closesNow && !check.opensNow &
 
 // a kit window, with the focus back in its row when the list was drawn again behind it
 async function policyAsk(options, ask = uiConfirm) {
-    if (document.querySelector('dialog.ui-dialog[open]')) return false; // pressed twice while the check was on its way: one window
+    // pressed twice while the check was on its way: one question. A refusal is always told
+    if (ask === uiConfirm && document.querySelector('dialog.ui-dialog[open]')) return false;
     const { slot } = (document.activeElement && document.activeElement.dataset) || {};
     const yes = await ask(options);
     if (document.activeElement === document.body) policyFocus(slot);
