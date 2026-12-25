@@ -1,4 +1,5 @@
-# Weekly housekeeping. Opens or updates an issue when something needs a human; never pushes code.
+# Weekly housekeeping. Opens or updates an issue when something needs a human; never pushes code. The run itself is red
+# then, and the issue is closed again by the first run that finds everything in order.
 name: Maintenance
 
 on:
@@ -28,13 +29,7 @@ jobs:
       - name: Check that every pinned CDN file still exists
         id: cdn
         continue-on-error: true
-        run: |
-          node -e "
-            const fs=require('fs');const path=require('path');
-            const walk=(d,o=[])=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.isDirectory()){if(!['node_modules','.git','legacy'].includes(e.name))walk(path.join(d,e.name),o);}else if(/\.(js|html)$/.test(e.name))o.push(path.join(d,e.name));}return o;};
-            const urls=new Set();
-            for(const f of walk('frontend'))for(const m of fs.readFileSync(f,'utf8').matchAll(/https?:\/\/(cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|ajax\.googleapis\.com|storage\.googleapis\.com)[^'\"\`\s)<>]*/g))urls.add(m[0]);
-            (async()=>{let bad=0;for(const u of urls){try{const r=await fetch(u,{method:'HEAD'});if(!r.ok){bad++;console.log('::error::'+r.status+' '+u);}else console.log('ok '+u);}catch(e){bad++;console.log('::error::'+e.message+' '+u);}}process.exit(bad?1:0);})();"
+        run: node .github/scripts/cdn-check.js # <Jun Kai/>
       - name: Open or update the maintenance issue
         if: steps.audit.outcome == 'failure' || steps.cdn.outcome == 'failure'
         uses: actions/github-script@v9
@@ -46,3 +41,26 @@ jobs:
             const existing = issues.find((i) => i.title === title);
             if (existing) await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body });
             else await github.rest.issues.create({ ...context.repo, title, body, labels: ['maintenance'] });
+      # <Jun Kai start>
+      - name: Close the maintenance issue when both checks are fine again
+        if: steps.audit.outcome == 'success' && steps.cdn.outcome == 'success'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const title = 'Maintenance: dependency audit or CDN links need attention';
+            const { data: issues } = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: 'maintenance' });
+            for (const issue of issues.filter((i) => i.title === title)) {
+              const body = `Both checks passed: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+              await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body });
+              await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
+            }
+      # the two checks may fail without ending the job, so that the issue is written. The job says it here
+      - name: Red when one of the two checks failed
+        if: always() && (steps.audit.outcome != 'success' || steps.cdn.outcome != 'success')
+        env:
+          AUDIT: ${{ steps.audit.outcome }}
+          CDN: ${{ steps.cdn.outcome }}
+        run: |
+          echo "::error::npm audit: $AUDIT, files from the internet: $CDN. See the steps above"
+          exit 1
+      # <Jun Kai end>

@@ -39,7 +39,8 @@ test('only the live 2D and 3D wall screens count, known by the address of the pa
         '/3dTree': '3d', '/3dtree/': '3d', '/3dTree?quality=low&orbit=off&weather=live&clean=1': '3d',
         '/tree?demoFall=1&leaves=40': null, '/tree?demoYears=1': null, '/tree?demoLanding=1': null, '/3dTree?demo=7': null,
         '/3dTree?embed=1': null, '/3dTree?EMBED=1': null, '/3dTree?viewEditor=1&clean=1': null, '/3dTree?capture2d=1': null,
-        '/tree?tile=tree': null, '/tree?draft=1': null, '/tree?preview=1': null, '/tree?year=2025': null,
+        // a wall with a saved layout (Wall Studio) shows its tree in this frame, and only the frame asks for the leaves
+        '/tree/?tile=tree': '2d', '/tree?tile=pulse': null, '/tree/?tile=tree&draft=1': null, '/tree?draft=1': null, '/tree?preview=1': null, '/tree?year=2025': null,
         '/tree-demo': null, '/tree-preview/2d?draft=1': null, '/tree/tree.html': null, '/3dTree/3dTree.html': null,
         '/feedback': null, '/feedback/': null, '/admin': null, '/': null,
         '/constructor': null, '/__proto__': null, '/toString': null
@@ -79,7 +80,7 @@ test('demo copies, previews, other years and pages that are not walls change not
     const { watch, writes, clock, seen } = watcher();
     watch.saw(asked('/tree'), [leaf(1)], true);
     clock.at += 1000;
-    for (const page of ['/tree?demoFall=1', '/tree?tile=tree', '/3dTree?embed=1', '/tree-preview/2d?draft=1', '/feedback']) {
+    for (const page of ['/tree?demoFall=1', '/tree?tile=pulse', '/3dTree?embed=1', '/tree-preview/2d?draft=1', '/feedback']) {
         watch.saw(asked(page), [leaf(1), leaf(2)], true);
     }
     watch.saw(asked('/tree'), [leaf(1), leaf(2)], false);
@@ -134,6 +135,10 @@ test('a feedback id that comes back with a new created_at (the feedback table wa
     clock.at += 1000;
     watch.saw(asked('/3dTree'), [leaf(5, '2026-12-08T10:00:00.000Z')], true);
     assert.equal(seen().length, 2);
+});
+
+test('a page in a covered window, which asks at most every 190 seconds, is not called away', () => {
+    assert.ok(AWAY_MS >= require('../../backend/features/maintenance/wallPresence').ASK_MS);
 });
 
 test('a screen that stopped asking for longer than AWAY_MS starts again, without stamping what it missed', () => {

@@ -846,12 +846,10 @@ function filterItemsByRange(items, range) {
             cutoffDate.setDate(now.getDate() - 7);
             break;
         case 'monthly':
-            cutoffDate = new Date(now);
-            cutoffDate.setMonth(now.getMonth() - 1);
+            cutoffDate = new Date(monthsAgoSGT(1).getTime() - SGT_OFFSET_MS); // <Jun Kai/>
             break;
         case 'yearly':
-            cutoffDate = new Date(now);
-            cutoffDate.setFullYear(now.getFullYear() - 1);
+            cutoffDate = new Date(monthsAgoSGT(12).getTime() - SGT_OFFSET_MS); // <Jun Kai/>
             break;
         case 'all':
         default:

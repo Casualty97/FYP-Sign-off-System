@@ -171,6 +171,16 @@ const PATH_STEPS = {
         steps: [`${AGAIN} ${STUCK} ${COULD_NOT}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: ['**Feedback** in the sidebar shows when the last sign off of a visitor was saved: look at the newest **Date**.', 'A tablet that says that the email was already used today can mean that the first try was saved after all: look for it in **Feedback**.', DISK_CARD, SAVE_LOG, NEW_RESULT, CLOSES]
     }),
+    // no visitor waits for the wall, so there is nothing to tell them
+    wall: () => ({
+        means: 'The page on the wall does not load its leaves. Visitors do not need it to sign off.',
+        steps: [
+            `Go to the wall screen. If the tree page is open there, press ${key('F5')} on the keyboard of the server PC to load it again.`,
+            'If the tree does not come back, open the browser there and go to **http://localhost:3003/tree**. If the page shows an earlier year, go back to this year.',
+            'If the leaves are still missing, ask IT to look at the wall screen and read them the title of this incident. Visitors can go on meanwhile.'
+        ],
+        team: ['The server only sees when a wall page last asked for its leaves, not whether the monitor is on.', 'This incident closes by itself about 10 minutes after the page loads its leaves again.']
+    }),
     other: () => ({
         tell: TELL_LATER,
         steps: ['A step that visitors need failed its check, so a visitor may get stuck there. Try the kiosk page on one tablet.', AGAIN, `If it still fails, ${CALL_IT}`],

@@ -208,11 +208,13 @@ Two labels exist for special cases: `big-change` for a PR over 1500 changed line
 |---|---|---|
 | pr-rules | PR title format, forbidden files (photos, `.env`, logs), size label | fix the title or remove the file |
 | secret-scan | gitleaks on the new commits | remove the secret, rotate it if it was real |
-| static | `node --check`, ESLint errors, the contract checks (below) and the unit tests | run `npm run check` locally and fix |
+| static | `node --check`, ESLint errors and the contract checks (below) | run `npm run check` locally and fix |
+| unit (Ubuntu, and Windows when the servers changed) | the unit tests in several parts at the same time; also red when a test file hangs or did not run | run `npm run test:unit` locally and fix |
 | smoke (Ubuntu and Windows) | fresh MySQL 8.4, migrations, boots both servers, hits the routes, submits one feedback, then archives and deletes the records it seeded (`--archive`) | run `npm run smoke` locally; read the server log in the job artifacts |
 | dependency-audit | `npm audit`: a high or critical problem in a package fails it | update the package, or say in the PR why it cannot be updated yet |
 | code-scan | CodeQL on the JavaScript and the workflow files | open the finding on the Security tab and fix the code |
 | app-scan | starts both servers and scans the pages that need no sign in for web security problems | fix what it lists, then run it again |
+| installer-checks | the checks of the installer scripts that need no install | read the step that failed in the job log |
 | package | builds the offline install package on Windows and installs, updates and uninstalls it | read the step that failed in the job log; `docs/features/command-line-install.md` explains each step |
 | ci-summary | the one required check | green when every job above passed or was skipped, except code-scan and app-scan: those two are not counted, so look at them yourself |
 

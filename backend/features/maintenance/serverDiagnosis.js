@@ -100,6 +100,7 @@ function groupOf(incident) {
     if (HARDWARE.includes(detector) && subject === 'memory') return 'memory';
     if (HARDWARE.includes(detector) && subject === 'cpu') return 'cpu';
     if (detector === 'services' && ['database', 'kiosk', 'admin'].includes(subject)) return 'requests';
+    if (detector === 'path' && subject === 'wall') return null;
     if (detector === 'path' || detector === 'logs') return 'requests';
     return null;
 }
