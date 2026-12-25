@@ -1952,7 +1952,7 @@ function miFileHistory(extra, inc) {
 function miFileShort(key, inc, extra, end) {
     const done = miDone(inc), test = inc.test || inc.detector === 'test', over = !done && !test ? miOver(inc) : '', false0 = inc.verdict === 'false-alarm';
     const g = extra.file && extra.file.guidance, seen = g && Array.isArray(g.seen) ? g.seen.filter((c) => c && miStr(c.title)) : [];
-    const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : '';
+    const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
     const effect = miEffectRows(inc)[0][1];
     const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
     const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over';
@@ -1961,7 +1961,7 @@ function miFileShort(key, inc, extra, end) {
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
         test ? null : ['What visitors met', extra.error ? 'It could not be read.' : !extra.file ? 'Counting the sign offs.' : met ? met.lead : ''],
         ['What to do', done ? 'Nothing now.' + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 2.' : '')
-            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? 'Nothing now.' : '<button type="button" class="ui-link" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
+            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? 'Nothing now.' : '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
     ].filter((row) => row && row[1]);
     return '<dl class="mt-short">' + rows.map(([name, text, html]) => '<div><dt>' + name + '</dt><dd>' + (html ? text : miEsc(text)) + '</dd></div>').join('') + '</dl>';
 }
@@ -1988,9 +1988,10 @@ function miPaintFile() {
             : run && run.proof ? MI_WHO_LOST
             : fix && fix.by && !fix.automatic ? 'Approved by ' + fix.by : 'No fix was approved' + miSinceBack(inc);
     const head = '<div class="mt-file-head"><span class="mt-file-kicker">Incident file</span>' + close + '<h3 id="mt-file-title">' + miT(inc.title || 'Incident #' + key) + '</h3>' +
-        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div>' +
-        '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +
-        (seen > 1 ? '<span>Seen ' + miTimes(seen) + ', last ' + miEsc(miAt(inc.last_seen_at)) + '</span>' : '') + '</p></div>';
+        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div></div>';
+    // who logged it and what was approved stands under the answer
+    const who = '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +
+        (seen > 1 ? '<span>Seen ' + miTimes(seen) + ', last ' + miEsc(miAt(inc.last_seen_at)) + '</span>' : '') + '</p>';
     const steps = miFileSteps(inc, data);
     const did = '<section class="mt-fsec"><h4><i>3</i>What the kiosk did</h4>' + (steps.length
         ? '<ul class="mt-log is-steps">' + steps.map(([cls, at, text]) => '<li' + (cls ? ' class="' + cls + '"' : '') + '><i></i><time>' + miEsc(miClock(at)) + '</time><span>' + miT(text) + '</span></li>').join('') + '</ul>'
@@ -1998,9 +1999,11 @@ function miPaintFile() {
     const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileFixProof(fix) + miFileProof(extra, inc) + '</section>';
     // section 7: what staff checked with the step by step help for a slow database (maintenanceGuide.js), '' for other incidents
     const checked = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.file(key, data) : '';
-    const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-primary" data-act="print">Print the report</button>' +
+    // one main button: the next step while there is one, printing after that
+    const short = miFileShort(key, inc, extra, end);
+    const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-' + (short.includes('data-act="to-panel"') ? 'secondary' : 'primary') + '" data-act="print">Print the report</button>' +
         '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button><span>Kept with the incident on this page</span></div>';
-    const html = head + miFileShort(key, inc, extra, end) + '<div class="mt-file-body"><div>' + note + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + miFileImpact(extra, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
+    const html = head + short + who + '<div class="mt-file-body"><div>' + note + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + miFileImpact(extra, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
             const bar = el.querySelector('u > i');

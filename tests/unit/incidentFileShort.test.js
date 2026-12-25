@@ -28,7 +28,10 @@ test('an open incident: what happened, that it is still open, what visitors met 
     assert.equal(said['What happened'], 'Saving feedback is slower than usual. The readings show: Requests waited for a free database connection. That does not prove the cause.');
     assert.equal(said['Is it over'], 'Still open. The kiosk keeps checking, and what it finds is added to this file.');
     assert.equal(said['What to do'], 'Show the next step');
-    assert.match(said.html, /data-act="to-panel" data-inc="7"/);
+    assert.match(said.html, /ui-btn-primary" data-act="to-panel" data-inc="7"/);
+    const none = (state) => short(row(), { file: { guidance: { state, seen: [], steps: [] }, impact: null } })['What happened'];
+    assert.equal(none('read'), 'Saving feedback is slower than usual. The readings name no cause, so it is not known.');
+    assert.equal(none('unread'), 'Saving feedback is slower than usual.', 'readings that could not be read name nothing');
     // the file is not there yet, or could not be read: that is said and nothing is made up
     assert.equal(short(row())['What visitors met'], 'Counting the sign offs.');
     assert.equal(short(row(), { error: true })['What visitors met'], 'It could not be read.');

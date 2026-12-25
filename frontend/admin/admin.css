@@ -8177,6 +8177,11 @@ html[data-theme="dark"] .recovery-page .ui-events li:last-child { border-bottom:
     .hw-part-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hw-chart-big { height: 300px; }
 }
+/* sentences on these pages are 14 px. What only names or dates a value stays 12 or 13 */
+#health-page :is(.ui-card-header p, .ui-note, #health-summary-text), #hardware-page :is(.ui-card-header p, .ui-note), #server-schedule-page :is(.ui-card-header p, .ui-note, .ui-mode-desc, .policy-preview-note, .ui-help),
+#ai-settings-page :is(.ui-card-header p, .ui-note, .ai-row-text small, .ai-kiosk-line), #users-page :is(.ui-card-header p, .ui-note, .users-email-note),
+#maintenance-page :is(.mt-soft, .mt-rel-sum, .ui-note), .mt-file :is(.mt-soft, .mt-fold, .mt-fsec p) { font-size: 14px; }
+#health-page :is(.health-card-detail, .health-hist-none, #health-history-note), #hardware-page .hw-key-hint, #server-schedule-page .policy-tile-hint { font-size: 13px; }
 /* a phone: two cards beside each other are too narrow for the name and its pill */
 @media (max-width: 480px) {
     .hw-keys { grid-template-columns: minmax(0, 1fr); }
@@ -11006,7 +11011,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-end[data-s="person"] { background: color-mix(in srgb, var(--wg-amber) 15%, transparent); color: var(--wg-amber); }
 .mt-end[data-s="open"] { background: color-mix(in srgb, var(--wg-red) 12%, transparent); color: var(--wg-red); }
 /* a dot sits before every fact, and the left edge is cut off, so a fact that starts a line shows no dot */
-.mt-file-who { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 2px 0; margin: 4px 0 0 -14px; font-size: 13px; line-height: 1.35; color: var(--wg-soft); clip-path: inset(0 0 0 14px); }
+.mt-file-who { display: flex; flex-wrap: wrap; gap: 2px 0; margin: 8px 0 0 -14px; font-size: 13px; line-height: 1.35; color: var(--wg-soft); clip-path: inset(0 0 0 14px); }
 .mt-file-who span { position: relative; padding-left: 14px; }
 .mt-file-who span::before { content: ""; position: absolute; top: 6px; left: 5px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
 .mt-file-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
@@ -11168,11 +11173,16 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-fault { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
     .mt-todo, .mt-known, .mt-fault-foot { grid-column: 1; grid-row: auto; }
 }
-/* a phone: the steps stand under each other */
+/* a phone */
 @media (max-width: 560px) {
-    .mt-steps { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    .mt-step { min-height: 0; padding: 8px 11px; }
-    .mt-step::after { display: none; }
+    /* the five steps stay one row: the icon with its state and the name. The words of a step are in the panel a tap opens, and
+       a screen reader still hears them */
+    .mt-steps { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .mt-step { flex-direction: column; justify-content: flex-start; gap: 7px; min-height: 0; padding: 9px 0 8px; border-radius: 12px; text-align: center; }
+    .mt-step:not(:last-child)::after { display: none; }
+    .mt-step-text { flex: 0 1 auto; width: 100%; }
+    .mt-step strong { font-size: 12px; line-height: 1.25; letter-spacing: -0.02em; }
+    .mt-step-line { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .mt-band { flex-wrap: wrap; gap: 12px 16px; padding: 14px 16px; }
     .mt-band-text { flex-basis: 200px; }
     .mt-band-act { flex: 1 0 100%; }
@@ -11193,7 +11203,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-short > div { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 2px 12px; }
 .mt-short dt { font-weight: 650; color: var(--wg-soft); }
 .mt-short dd { margin: 0; color: var(--wg-ink); text-wrap: pretty; }
-.mt-short .ui-link { padding: 0; font-size: 14px; font-weight: 650; }
+.mt-short .ui-btn { margin-top: 2px; }
 .mt-fold { margin-top: 8px; font-size: 13px; line-height: 1.36; }
 .mt-fold > summary { cursor: pointer; width: fit-content; }
 .mt-fold > summary span { margin-left: 6px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
