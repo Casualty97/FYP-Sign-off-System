@@ -51,7 +51,24 @@ const startIfDown = safely('The kiosk server could not be started by the policie
     if (!state.dryRun) control.startKiosk(noteStart);
 });
 
+// Off hours that began while nothing was checked: this server was not running, or the PC slept. { key, text } or null.
+// When they began is only known by the policies of now, and why the hours are other ones than at the last check is not
+// known at all. The search starts after the last line of the History that says what the kiosk did
+const PAUSE_MS = 90 * 1000;
+function unseenOff(list, now, before) {
+    const known = [before, ...control.readAutomation().events.filter((e) => ['on', 'off', 'opened', 'closed', 'mode'].includes(e.type)).map((e) => new Date(e.at))].filter((d) => d && d < now);
+    const from = known.length ? new Date(Math.max(...known)) : new Date(now.getTime() - 14 * 86400000);
+    const began = policies.transitions(list, from, now).filter((c) => !c.on).pop();
+    if (!began && !state.lastOn) return null;
+    const clock = (date) => date.toLocaleString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    return {
+        key: `off|${(began ? began.at : now).toISOString()}`,
+        text: `off hours noticed now, at the first check after a pause: ${began ? `by the policies of now they began on ${clock(began.at)}` : `they began some time after ${clock(from)}`}`
+    };
+}
+
 function tick(now = new Date()) {
+    const before = state.lastTick && new Date(state.lastTick);
     state.lastTick = now.toISOString();
     const { schedules: list, unknown } = control.readSchedulesConfig();
     if (unknown) return; // policies that are not known switch nothing on or off
@@ -59,16 +76,18 @@ function tick(now = new Date()) {
     const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn });
     // lastOn is null on the first tick after a start: that is not a switch
     const switchedOn = decision.on && state.lastOn === false;
+    const paused = (!before || now - before > PAUSE_MS) && !decision.on && !decision.backSoon && (!decision.due || decision.due.edited);
+    const unseen = paused ? unseenOff(list, now, before) : null;
     state.lastOn = decision.on;
     if (control.readModeConfig().mode !== 'auto') return;
 
     if (switchedOn) control.recordEvent('on', `on hours started: "${decision.winner.policy.schedule_name}" is in force`, state.dryRun);
 
     // the last enabled policy was switched off: nothing decides the hours any more, so the kiosk is open
-    if (decision.switchedOff && list.some(policies.isEnabled)) {
+    if ((unseen || decision.switchedOff) && list.some(policies.isEnabled)) {
         // lastHibernateKey (name kept for saved files) marks this switch-off as recorded
-        control.setLastHibernateKey(decision.key);
-        control.recordEvent('off', `off hours started: ${policies.offReason(decision.due)} (the kiosk page shows the closed screen; the kiosk server keeps running)`, state.dryRun);
+        control.setLastHibernateKey(unseen ? unseen.key : decision.key);
+        control.recordEvent('off', `${unseen ? unseen.text : `off hours started: ${policies.offReason(decision.due)}`} (the kiosk page shows the closed screen; the kiosk server keeps running)`, state.dryRun);
         return;
     }
 

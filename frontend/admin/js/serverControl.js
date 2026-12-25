@@ -947,7 +947,7 @@ function renderPolicyPreview(preview) {
     if (!box || !preview) return;
     renderPolicyPreviewNav(preview);
     // the 60 s refresh only moves the "now" line when the bars did not change, so keyboard focus stays put
-    const key = JSON.stringify([preview.start, preview.today, preview.mode, preview.days]); // <Jun Kai/>
+    const key = JSON.stringify([preview.start, preview.mode, preview.days]); // <Jun Kai/>
     const nowLine = box.querySelector('.policy-now');
     if (key === policyPreviewKey && nowLine) {
         nowLine.style.left = `${(preview.nowMin / 14.4).toFixed(3)}%`;

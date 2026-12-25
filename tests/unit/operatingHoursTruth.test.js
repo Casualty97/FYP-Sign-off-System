@@ -90,6 +90,12 @@ test('an edit made on an older policy is refused with who changed it and when, a
     // with the newer state in hand the same change goes through
     assert.equal((await send('PUT', `${P}/1`, { ...late.body.policy, color: 'rose', seen: late.body.policy.key })).status, 200);
     assert.deepEqual([saved(1).end_time, saved(1).color], ['16:30', 'rose']);
+    // a form from before "Disable all" does not switch its policy on again
+    const form = (await read()).schedules[0];
+    await send('POST', `${P}/disable-all`, { seen: (await read()).key }, 'Bob');
+    const on = await send('PUT', `${P}/1`, { ...form, color: 'teal', seen: form.key });
+    assert.deepEqual([on.status, on.body.error, saved(1).is_active, saved(1).color], [409, 'Bob changed "Day" at 10:00 am, after this page had read it.', false, 'rose']);
+    await send('POST', `${P}/enable-all`, { seen: (await read()).key }, 'Ann');
     // a later day is named with its date
     t.mock.timers.setTime(moment(29, 9).getTime());
     assert.equal((await send('PUT', `${P}/1`, { ...mine, seen: keyOf(a, 1) })).body.error, 'Ann changed "Day" on 28 Dec at 10:00 am, after this page had read it.');
@@ -275,6 +281,47 @@ test('a policy that is switched, saved or deleted leaves a line when the kiosk o
     assert.deepEqual([openState.work().open, history()], [true, []]);
 });
 
+test('off hours that nobody saw begin are noticed later, without a cause that nobody knows', async (t) => {
+    const file = require.resolve('../../backend/features/serverControl/scheduler');
+    const start = () => { delete require.cache[file]; return require(file); };
+    const lines = () => history().map((line) => line.replace(' (the kiosk page shows the closed screen; the kiosk server keeps running)', ''));
+    const tick = (scheduler, now) => { t.mock.timers.setTime(now.getTime()); control.noteStartAttempt(); scheduler.tick(now); };
+    const NOTICED = 'off: off hours noticed now, at the first check after a pause: by the policies of now they began on Mon, 28 Dec, 6:00 pm';
+    // the PC slept from 17:59 to 18:30, or this server was started again in that time, twice
+    for (const restarts of [0, 2]) {
+        scene(t, { list: [DAY], now: moment(28, 17, 59) });
+        let scheduler = start();
+        tick(scheduler, moment(28, 17, 59));
+        for (const now of [moment(28, 18, 30), moment(28, 18, 31), moment(28, 19)]) {
+            if (restarts) scheduler = start();
+            tick(scheduler, now);
+            assert.deepEqual(lines(), [NOTICED], `${restarts} ${now}`);
+        }
+    }
+    // other hours after the pause: when they were changed, and by whom, is not known
+    scene(t, { list: [DAY] });
+    let scheduler = start();
+    tick(scheduler, moment(28, 10));
+    put(POLICIES, { schedules: [{ ...DAY, end_time: '09:00' }] });
+    tick(scheduler, moment(28, 12));
+    assert.deepEqual(lines(), ['off: off hours noticed now, at the first check after a pause: they began some time after Mon, 28 Dec, 10:00 am']);
+    // without a pause the cause is known, and what the History has already is not told again
+    for (const [now, over, why] of [[moment(28, 18), {}, '"Day" ends'], [moment(28, 17, 59), { end_time: '09:00' }, 'a policy change, no policy keeps it on']]) {
+        scene(t, { list: [DAY], now: moment(28, 17, 58) });
+        scheduler = start();
+        for (const minute of [58, 59]) if (moment(28, 17, minute) < now) tick(scheduler, moment(28, 17, minute));
+        put(POLICIES, { schedules: [{ ...DAY, ...over }] });
+        tick(scheduler, now);
+        assert.deepEqual(lines(), [`off: off hours started: ${why}`]);
+        tick(start(), moment(28, 20));
+        assert.equal(lines().length, 1);
+    }
+    scene(t, { mode: 'manual', now: moment(28, 22) });
+    await send('POST', '/server/mode', { mode: 'auto' }, 'Bob');
+    tick(start(), moment(28, 22, 30));
+    assert.deepEqual(history().map((line) => line.split(':')[0]), ['mode', 'closed']);
+});
+
 // ---------------------------------------------------------------- E: what a switch does to the kiosk now
 test('the check knows both directions, the three switches, and whether a next change exists at all', async (t) => {
     const ask = async (body) => (await send('POST', `${P}/check`, body)).body;
@@ -425,7 +472,7 @@ test('page: a slow answer from before a newer one, and an answer during a drag, 
     await a.wait(60000);
     cut.fail(new Error('cut'));
     await settle();
-    assert.equal(a.says().now, 'Kiosk open', 'an older read that failed takes nothing away');
+    assert.deepEqual([a.says().now, a.text('policy-mode-hint')], ['Kiosk open', 'Policies are followed.'], 'an older read that failed takes nothing away');
     vm.runInContext('policyDrag = {}', a.page);
     await send('POST', `${P}/disable-all`, { seen: (await read()).key }, 'Bob');
     await a.wait(60000);
@@ -433,6 +480,26 @@ test('page: a slow answer from before a newer one, and an answer during a drag, 
     vm.runInContext('policyDrag = null', a.page);
     await a.wait(10000);
     assert.equal(a.says().stop, '–');
+});
+
+test('page: the last policy goes while the kiosk is open, and nothing says off hours', async (t) => {
+    const acts = { switch: (p) => p.toggleScheduleStatus(1, false), delete: (p) => p.deleteSchedule(1), all: (p) => p.disableAllSchedules() };
+    for (const [kind, act] of Object.entries(acts)) {
+        scene(t, { list: [DAY] });
+        const a = pageOf('Ann');
+        await a.open();
+        await act(a.page);
+        await settle();
+        assert.deepEqual([a.says().now, a.text('policy-now-hint'), a.seen.toasts.filter(([words]) => /off hours/i.test(words)), a.seen.windows.length], ['Kiosk open', 'No policy is enabled: open day and night', [], 1], kind);
+        assert.match(a.seen.windows[0].message, /The kiosk stays open now, and nothing closes it again: with no enabled policy it is open day and night\.$/, kind);
+    }
+    // real off hours are still said
+    scene(t, { list: [DAY] });
+    const b = pageOf('Ann');
+    await b.open();
+    t.mock.timers.setTime(moment(28, 18, 1).getTime());
+    await b.wait(60000);
+    assert.equal(b.seen.toasts.filter(([words]) => /^Off hours have started/.test(words)).length, 1);
 });
 
 test('page: the server does not answer, and nothing on the page turns into a claim', async (t) => {
@@ -683,7 +750,7 @@ test('a kiosk server that died is still started in automatic mode, by the approv
     assert.deepEqual([await fixer.stillNeeded['start-kiosk'](), (await fixer.actions['start-kiosk']()).success, starts.length], [true, true, 1]);
     const file = require.resolve('../../backend/features/serverControl/scheduler');
     delete require.cache[file];
-    t.mock.timers.setTime(moment(28, 11).getTime()); // longer than the gap after the last start
+    control.noteStartAttempt(moment(28, 9).getTime()); // longer ago than the gap between two starts
     require(file).tick(new Date());
     assert.equal(starts.length, 2, 'the minute check of the policies');
 });
