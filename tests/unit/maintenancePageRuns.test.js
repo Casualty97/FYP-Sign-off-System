@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { withReadiness } = require('./helpers/readiness');
 
 const ROOT = path.join(__dirname, '..', '..');
 // in the order of admin.html; the server hands out dependencies.js under the name maintenanceDependencies.js
@@ -133,14 +134,14 @@ function browser() {
 
 const iso = (ms) => new Date(ms).toISOString();
 const steps = (down) => ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, label: key, state: key === down ? 'down' : 'ok', ms: 5, summary: '' }));
-const status = (at, down) => ({ state: down ? 'down' : 'ok', note: null, checking: false, everySeconds: 300, alarms: 'on', faults: [], lastRun: { at: iso(at), state: down ? 'down' : 'ok', trigger: 'timer', steps: steps(down), ms: 40 } });
+const status = (at, down) => withReadiness({ state: down ? 'down' : 'ok', note: null, checking: false, everySeconds: 300, alarms: 'on', faults: [], lastRun: { at: iso(at), state: down ? 'down' : 'ok', trigger: 'timer', steps: steps(down), ms: 40 } }, { now: at });
 const whole = (at, down) => ({ ...status(at, down), steps: steps(down), week: { from: iso(at - 7 * 86400000), passed: 950, checks: 960 }, line: { from: '2026-12-16T03:00:00.000Z', blockMs: 10800000, blocks: 'o'.repeat(56), since: '2026-12-16T03:00:00.000Z' },
     disk: null, outlook: null, kioskDown: null, kioskQuiet: null, kioskServer: { answers: true, open: true, checkedAt: iso(at), stale: false } });
 const healthy = (at) => ({ success: true, health: { checkedAt: iso(at), checks: ['database', 'kiosk', 'ollama', 'email', 'tablets', 'disk', 'server'].map((key) => ({ key, status: 'ok', summary: 'fine' })) } });
 const local = (at, answers) => ({ success: true, local: { at: iso(at), database: { answers, reason: answers ? null : 'no-answer-in-time', kind: answers ? null : 'unreachable', ms: 4, checkedAt: iso(at), waitMs: 1500, reuseMs: 3000, lastAnsweredAt: iso(at), lastAnsweredFrom: 'ping' },
     live: { everyMs: 30000, windowMs: 1800000, servers: [{ key: 'admin', name: 'the admin server', state: 'read', ageMs: 12000, cpu: 12, memoryMb: 180, loopMaxMs: 45, poolWaits: 0 }], path: { state: 'ok', checking: false, checkedAt: iso(at) }, kiosk: { answers: true, open: true, checkedAt: iso(at), stale: false } },
     unavailable: [], preserved: null } });
-const FINE = 'Everything a visitor needs is working.';
+const FINE = 'Visitors can sign off.';
 
 // the page is open and its first overview and health answers are good
 async function goodPage() {
@@ -191,6 +192,24 @@ test('a request that ends while another page is open never changes the button in
         assert.notEqual(p.head(), '', name);
     }
     assert.deepEqual(changed, []);
+});
+
+test('an answer that nothing renewed for more than 3 minutes is told as old, and each kind of answer renews it', QUICK, async () => {
+    const renew = {
+        overview: async (p) => { p.run("mtLoad('overview')"); await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t - 120000) }); },
+        status: async (p) => { p.leave(); p.run('mt.overviewFrom = null; refreshMaintenanceDot(true)'); await p.last(STATUS).answer({ success: true, status: status(p.t - 120000) }); },
+        'Check now': async (p) => { p.run('mtCheckNow()'); await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t) }); }
+    };
+    for (const [name, answer] of Object.entries(renew)) {
+        const p = await goodPage();
+        p.t += 181000; // the PC slept: its clock moved on, but no timer ran
+        p.run('mtPaint()');
+        assert.match(p.head(), /^The last answer of the server is from /, name);
+        await answer(p);
+        p.id('maintenance-page').classList.add('active');
+        p.run('mtPaint()');
+        assert.equal(p.head(), FINE, name);
+    }
 });
 
 test('a click on a button that is not green never opens an old green page first', QUICK, async () => {

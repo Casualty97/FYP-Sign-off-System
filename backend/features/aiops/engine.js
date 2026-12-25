@@ -111,15 +111,17 @@ function createRunner(overrides = {}) {
 
     // true while a policy keeps the kiosk closed, from the answer the kiosk page itself shows (openState.js): no enabled
     // policy, or the automation off or in dry run on this PC, means open. Close kiosk in manual mode is an admin's
-    // closed screen, not a policy. Throws when the mode file cannot be read.
+    // closed screen, not a policy. Throws while the mode or the policies are not known (serverControl/control.js).
     function closedByPolicy(now) {
         const mode = d.control().readModeConfig();
+        const { schedules, unknown } = d.control().readSchedulesConfig();
+        if (mode.mode === 'unknown' || (mode.mode === 'auto' && unknown)) throw new Error('the operating hours are not known');
         const state = d.openState().work({
             now,
             env: d.env(),
             readMode: () => mode.mode,
             readClosed: () => mode.kioskClosed,
-            readPolicies: () => d.control().readSchedulesConfig().schedules
+            readPolicies: () => schedules
         });
         return !state.open && !state.byAdmin;
     }
@@ -189,7 +191,7 @@ function createRunner(overrides = {}) {
     const means = (column, bucketSeconds, secondsBack) => all(
         `SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / ?) * ? * 1000 AS t, AVG(${column}) AS v
          FROM hardware_samples
-         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND
+         WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? SECOND AND sampled_at <= UTC_TIMESTAMP()
          GROUP BY t ORDER BY t`,
         [bucketSeconds, bucketSeconds, secondsBack]
     );
@@ -204,7 +206,7 @@ function createRunner(overrides = {}) {
             means('memory_percent', 600, DAY / 1000),
             means('disk_percent', 3600, (7 * DAY) / 1000),
             means('disk_used_gb', 3600, (30 * DAY) / 1000),
-            all('SELECT disk_percent AS percent, disk_total_gb AS totalGb FROM hardware_samples ORDER BY sampled_at DESC LIMIT 1', []),
+            all('SELECT disk_percent AS percent, disk_total_gb AS totalGb, UNIX_TIMESTAMP(sampled_at) * 1000 AS readAt FROM hardware_samples WHERE sampled_at <= UTC_TIMESTAMP() ORDER BY sampled_at DESC LIMIT 1', []),
             loadDevices()
         ]);
         reader.readNew();
@@ -220,6 +222,7 @@ function createRunner(overrides = {}) {
             rows, hourRows, memoryBuckets, diskBuckets, diskPoints,
             totalGb: latest[0] ? latest[0].totalGb : null,
             percent: latest[0] ? latest[0].percent : null,
+            readAt: latest[0] ? latest[0].readAt : null,
             runs: afterOutage(d.recorder().runs()),
             healthEverySeconds: conf && conf.healthEverySeconds,
             devices,

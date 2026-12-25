@@ -203,7 +203,8 @@ test('a due archive run, or the disk filling up, rules a slot out', () => {
     assert.equal(Date.parse(ruled.quiet[1].start), firstStart + 3 * HOUR);
     assert.equal(ruled.blocked.archive, 2);
     // the disk is full in a day and a half: nothing that ends later is offered
-    const disk = { state: 'filling', days: 2, daysLow: 1.5 };
+    const day = (n) => new Date(NOW + n * DAY).toISOString();
+    const disk = { state: 'filling', days: 2, daysLow: 1.5, measuredAt: day(0), fullAt: day(2), earliestAt: day(1.5) };
     const full = windows.recommend({ ...base, archiveRuns: [], archiveOn: true, disk, hours: 4 });
     assert.equal(full.checks.disk, 'checked');
     assert.equal(full.fullAt, new Date(NOW + 1.5 * DAY).toISOString());

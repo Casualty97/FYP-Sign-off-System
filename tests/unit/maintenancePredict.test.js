@@ -105,7 +105,7 @@ test('the readings are read again only every 10 minutes, a slow read never holds
     assert.equal(calls, 1);
     now = T0 + CACHE_MS + 1;
     fail = true;
-    assert.equal(await current(), first);
+    assert.deepEqual(await current(), { ...first, refreshFailed: true });
     assert.equal(calls, 2);
     now += 30 * 1000;
     await current();

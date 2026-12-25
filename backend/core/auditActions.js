@@ -73,6 +73,7 @@ const ACTIONS = {
         if (!policy) return ['policy', null, 'EDIT_POLICY'];
         return [policyTarget(policy.schedule_name), null, require('../features/serverControl/policies').isEnabled(policy) ? 'SWITCH_ON_POLICY' : 'SWITCH_OFF_POLICY'];
     }),
+    'POST /api/admin/server-schedules/again': row('POLICIES_SAVED_AGAIN', ({ answer }) => ['policies', number(answer.saved_count)]),
     'POST /api/admin/server-schedules/reorder': row('REORDER_POLICIES', ({ answer }) => ['policies', answer.schedules.length]),
     'POST /api/admin/server-schedules/enable-all': row('ENABLE_ALL_POLICIES', ({ answer }) => ['policies', number(answer.enabled_count)]),
     'POST /api/admin/server-schedules/disable-all': row('DISABLE_ALL_POLICIES', ({ answer }) => ['policies', number(answer.disabled_count)]),
@@ -82,7 +83,7 @@ const ACTIONS = {
     'POST /api/admin/server/stop': row('HIBERNATE_PC', () => ['server']),
     'POST /api/admin/server/restart': row('RESTART_SERVERS', () => ['server']),
     'POST /api/admin/server/mode': row('SERVER_MODE_UPDATED', ({ answer }) => [`server_mode:${answer.mode}`]),
-    'PUT /api/admin/hardware/settings': row('HARDWARE_SETTINGS_UPDATE', () => ['hardware']),
+    'PUT /api/admin/hardware/settings': row(['HARDWARE_SETTINGS_UPDATE', 'HARDWARE_FILE_SAVED_AGAIN'], ({ answer }) => ['hardware', null, answer.whole ? 'HARDWARE_FILE_SAVED_AGAIN' : 'HARDWARE_SETTINGS_UPDATE']),
 
     // VIEW_: only how one admin sees a page, so an incident file leaves it out of "What changed", as it does with every view
     'PUT /api/admin/dashboard/layout': row('VIEW_LAYOUT_DASHBOARD', () => ['dashboard'], { quietMs: LAYOUT_MS }),
