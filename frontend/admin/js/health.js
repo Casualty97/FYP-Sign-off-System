@@ -281,13 +281,19 @@ function renderHealthSummary() {
     const checks = healthLast.checks.filter((check) => visible.includes(check.key));
     const counts = { ok: 0, warn: 0, down: 0, unknown: 0 };
     for (const check of checks) counts[check.status] = (counts[check.status] || 0) + 1;
+    counts.unknown += Math.max(0, visible.length - checks.length); // a card that was switched on just now has no result either
+    // only a check that was healthy counts as healthy: one without a result or switched off never does
+    const calm = counts.unknown ? (counts.ok ? `No faults found, ${counts.unknown === 1 ? '1 check' : `${counts.unknown} checks`} gave no result` : 'No check has a result yet')
+        : counts.ok ? 'All checks healthy' : 'Every check here is switched off';
+    const time = new Date(healthLast.checkedAt).toLocaleTimeString('en-SG', { hour12: false });
+    const old = Math.abs(Date.now() - healthLast.readAt) > 90000; // three rounds of this page (startHealthPolling)
     // settings files that need a look (backend/core/settingsFile.js) are told here, because a card can be hidden
     const files = Array.isArray(healthLast.settingsFiles) ? healthLast.settingsFiles : [];
-    const state = counts.down ? 'down' : counts.warn || files.length ? 'warn' : 'ok';
+    const state = counts.down ? 'down' : counts.warn || files.length ? 'warn' : counts.unknown || !counts.ok || old ? 'muted' : 'ok';
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const line = state === 'down' ? `${plural(counts.down, 'check is', 'checks are')} down`
         : counts.warn ? `${plural(counts.warn, 'check needs', 'checks need')} attention`
-            : files.length ? `${plural(files.length, 'settings file needs', 'settings files need')} a look` : 'All checks healthy';
+            : files.length ? `${plural(files.length, 'settings file needs', 'settings files need')} a look` : old ? `Last checked at ${time}` : calm;
     const parts = [];
     if (counts.down) parts.push(`${counts.down} down`);
     if (counts.warn) parts.push(`${counts.warn} need${counts.warn === 1 ? 's' : ''} attention`);
@@ -300,8 +306,8 @@ function renderHealthSummary() {
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
     if (counts.off) shown.push([counts.off, 'off']);
-    setHealthStatus(state, line, [...files.map((file) => file.text), sub].join(' '), shown);
-    if (at) at.textContent = `Checked at ${new Date(healthLast.checkedAt).toLocaleTimeString('en-SG', { hour12: false })}`;
+    setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub].filter(Boolean).join(' '), shown);
+    if (at) at.textContent = `Checked at ${time}`;
 }
 // <Jun Kai end>
 
@@ -592,7 +598,7 @@ async function saveHealthRename(form) {
 
 // <Jun Kai start>
 function renderHealth(health) {
-    healthLast = health;
+    healthLast = { ...health, readAt: Date.now() };
     healthError = null;
     // another tab or admin session may have changed the saved choice: the server's list wins
     if (Array.isArray(health.hidden) && healthLayout && health.hidden.join(',') !== healthLayout.hidden.join(',')) {
@@ -603,6 +609,15 @@ function renderHealth(health) {
     renderHealthCards();
     renderHealthPanels();
     renderHealthSummary();
+    if (healthToTablets) showHealthTablets();
+}
+
+// opens this page at the Tablets list. The cards above the list only have their height once the first answer is drawn
+let healthToTablets = false;
+function showHealthTablets() {
+    if (!healthToTablets) showPage('health');
+    healthToTablets = !healthLast;
+    if (healthLast) document.getElementById('health-tablets-card')?.scrollIntoView({ block: 'start' });
 }
 
 async function loadHealthLayout() {
@@ -834,6 +849,11 @@ function startHealthPolling() {
     tabletRefreshTimer = setInterval(refreshTabletBattery, 1000);
     healthRefreshTimer = setInterval(() => {
         const page = document.getElementById('health-page');
-        if (page && page.classList.contains('active') && sessionStorage.getItem('loggedUser')) loadHealth();
+        if (page && page.classList.contains('active') && sessionStorage.getItem('loggedUser')) {
+            // <Jun Kai start> a request that hangs keeps the next one from starting, so the line on top says by itself that its results are old
+            renderHealthSummary();
+            // <Jun Kai end>
+            loadHealth();
+        }
     }, 30000);
 }

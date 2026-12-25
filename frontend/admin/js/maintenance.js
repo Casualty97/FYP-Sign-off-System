@@ -35,7 +35,7 @@ const mt = { built: false, loaded: false, overview: null, failed: false, failTex
     overviewSince: 0, overviewFrom: null, failStatus: null,
     // the number of the newest request of each source (mtLoad), whether the last overview request brought no answer, and
     // the PC's time of the last one that did
-    asks: {}, overviewStale: false, overviewReadAt: null };
+    asks: {}, overviewStale: false, overviewReadAt: null, stateReadAt: null };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
@@ -214,7 +214,7 @@ function mtVerdict() {
     // once the incidents are read, the page knows where the fix of a kiosk server that is down stands
     const kiosk = typeof mtKioskDown === 'function' ? mtKioskDown() : undefined;
     const kioskUnread = typeof miListStale === 'function' && miListStale();
-    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread });
+    return maintenanceVerdict.verdict(mt.overview, { failed: mt.failed, failedText: mt.failText, checking: mt.checking, kiosk, kioskUnread, readAt: mt.stateReadAt });
 }
 
 // An answer can come after the page was left. Nothing is painted then, because the button in the admin header (mtPaintDot)
@@ -434,7 +434,7 @@ async function mtLoad(source) {
         if (!mine()) return;
         if (source === 'overview') {
             // overviewFrom: the database panel ends only on an overview asked after the database answered again
-            mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from; mt.overviewReadAt = Date.now();
+            mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from; mt.overviewReadAt = mt.stateReadAt = Date.now();
         } else if (source === 'health') {
             mt.health = data.health && data.health.checks;
             mt.healthAt = data.health ? data.health.checkedAt || null : null;
@@ -489,7 +489,7 @@ async function mtCheckNow() {
         // (saveCheck.js)
         const data = await mtAsk('/api/admin/maintenance/check-now', 45000, { method: 'POST', body: '{}' });
         mt.overview = Object.assign({}, mt.overview || {}, data.status);
-        mt.failed = false; mt.loaded = true; done = true;
+        mt.failed = false; mt.loaded = true; mt.stateReadAt = Date.now(); done = true;
     } catch (err) {
         if (err.status !== 401) showNotification(err.status ? err.message : err.late ? 'Check now gave no answer in 45 seconds. If the check still ends, the Maintenance page shows its result by itself.' : 'The check could not start: the server did not answer. Try again.', 'error');
     } finally {
@@ -537,7 +537,7 @@ async function refreshMaintenanceDot(force, land) {
         if (!old()) {
             mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
-            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; }
+            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
