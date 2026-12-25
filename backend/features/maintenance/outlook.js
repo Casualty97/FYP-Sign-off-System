@@ -10,7 +10,7 @@
 //             'tail' when only their slowest sign offs are: the 9 in 10 time shows a growing slow tail days before the
 //             middle time does. Before there are enough
 //             days for that replay the state is 'untested': the usual time is known, a rise was not looked for yet.
-//   visitors  how many sign offs were usually recorded at this hour (feedback.created_at) over the past 8 days. It
+//   visitors  how many sign offs were usually recorded at this hour (deleted ones too) over the past 8 days. It
 //             counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
 //             number of visitors a stop would turn away. A day's hour counts only when the snapshots saved with the
 //             health rounds say the kiosk was meant to be open then (maintenance_snapshots.meant_open, kept 8 days)
@@ -64,6 +64,12 @@ const TRACE_SQL = `SELECT received_at, outcome, feedback_id, line_ms, gate_ms, s
     FROM submission_traces WHERE received_at >= ? - INTERVAL ${DAYS} DAY AND received_at <= ? AND COALESCE(outcome, '') <> 'daily_limit') t
     WHERE k <= ${DAY_TRACES}`;
 const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY AND created_at <= ?`;
+// and the ones that were archived or deleted since: their row in submission_traces stays 30 days, with the time and the
+// feedback id and nothing about the visitor. One question for both, so a row deleted meanwhile is not counted twice
+const SIGN_OFFS_SQL = `${FEEDBACK_SQL}
+    UNION ALL SELECT t.received_at FROM submission_traces t WHERE t.feedback_id IS NOT NULL
+    AND t.received_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY AND t.received_at <= ?
+    AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.id = t.feedback_id)`;
 const SNAP_SQL = `SELECT taken_at AS at, meant_open FROM maintenance_snapshots WHERE taken_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND taken_at <= ?`;
 const SERVICE_SQL = `SELECT check_key, checked_at, latency_ms FROM health_check_results
     WHERE check_key IN ('database', 'kiosk') AND latency_ms IS NOT NULL AND status <> 'down' AND checked_at >= ? - INTERVAL ${SERVICE_DAYS * 2} DAY
@@ -228,14 +234,24 @@ function serviceOutlook(rows, now) {
 
 const query = async (sql, params) => (await require('../../core/db').sidePool('outlook', 1).promise().query(sql, params))[0];
 
+// when each sign off of the past EVIDENCE_DAYS was made, the deleted ones too; windows.js counts with the same read.
+// Without the traces table (migration not run yet) only the ones that are left are known; any other failure is thrown
+async function signOffTimes(run, at) {
+    const rows = await run(SIGN_OFFS_SQL, [at, at, at, at]).catch((error) => {
+        if (reliability.notMigrated(error)) return run(FEEDBACK_SQL, [at, at]);
+        throw error;
+    });
+    return rows.map((r) => r.created_at);
+}
+
 // all three from the database at time now (the visitors part also reads the health rounds that watched each hour and
 // the snapshots that say whether the kiosk was meant to be open then). A snapshots table that is not there yet
 // (migration 018) gives snaps null, so no hour has a known open state; any other failure fails the whole read
 async function load({ run = query, now = Date.now() } = {}) {
     const at = new Date(now);
-    const [traces, feedback, service, watch, snaps] = await Promise.all([
+    const [traces, times, service, watch, snaps] = await Promise.all([
         run(TRACE_SQL, [at, at]),
-        run(FEEDBACK_SQL, [at, at]),
+        signOffTimes(run, at),
         run(SERVICE_SQL, [at, at]),
         run(WATCH_SQL, [at, at]),
         run(SNAP_SQL, [at, at]).catch((error) => {
@@ -245,7 +261,7 @@ async function load({ run = query, now = Date.now() } = {}) {
     ]);
     return {
         signoff: signoffOutlook(traces),
-        visitors: visitorOutlook(feedback.map((r) => r.created_at), now, reliability.roundsOf(watch), snaps),
+        visitors: visitorOutlook(times, now, reliability.roundsOf(watch), snaps),
         service: serviceOutlook(service, now)
     };
 }
@@ -289,7 +305,7 @@ function outlooker({ read = load, clock = Date.now, waitMs = WAIT_MS, hourly = f
 const current = outlooker({ hourly: true });
 
 module.exports = {
-    current, outlooker, load, visitorOutlook, evidenceByHour, closedNow, serviceOutlook, slowLately, sgHour, median,
+    current, outlooker, load, signOffTimes, visitorOutlook, evidenceByHour, closedNow, serviceOutlook, slowLately, sgHour, median,
     MIN_VISITOR_DAYS, MIN_VISITORS, MIN_SERVICE_HOURS, MIN_COMPARED_HOURS, WATCHED_MIN_MS, EVIDENCE_DAYS, CACHE_MS
 };
 // <Jun Kai end>

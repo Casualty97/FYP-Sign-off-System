@@ -38,7 +38,7 @@ test('sign off time: a day full of failed saves or of blocked repeats does not p
     for (let i = 0; i < 250; i++) put.run(noon + 1800000 + i * 1000, 'daily_limit', null, null);
     for (let i = 0; i < 250; i++) put.run(noon + 900000 + i * 1000, i % 2 ? 'error' : null, null, null);
     const run = async (sql, params) => {
-        if (!sql.includes('submission_traces')) return [];
+        if (!sql.includes('submission_traces') || sql.includes('FROM feedback')) return []; // the sign offs of the visitors part
         return lite.prepare(sql.replace(/INTERVAL (\d+) DAY/g, (_, n) => String(n * DAY))).all(...params.map(Number));
     };
     const { signoff } = await o.load({ run, now: T0 });
@@ -247,8 +247,8 @@ test('load reads the four tables and the snapshots with the time asked for', asy
     const seen = [];
     const run = async (sql, params) => {
         seen.push([sql.split(/\s+/).slice(0, 8).join(' '), params[0].getTime()]);
-        if (/submission_traces/.test(sql)) return [];
         if (/FROM feedback/.test(sql)) return [{ created_at: new Date(T0) }];
+        if (/submission_traces/.test(sql)) return [];
         if (/checked_at AS at/.test(sql)) return [];
         if (/maintenance_snapshots/.test(sql)) return [];
         return checks(48, () => 20);
@@ -259,6 +259,53 @@ test('load reads the four tables and the snapshots with the time asked for', asy
     assert.ok(seen.some(([sql]) => /maintenance_snapshots/.test(sql)), 'the snapshots are read for the visitors part');
     assert.ok(seen.every(([, t]) => t === T0));
     assert.deepEqual([out.signoff.state, out.visitors.n, out.service.state], ['learning', 1, 'ready']);
+});
+
+// the real questions about the sign offs, asked of a small SQLite database; every other table answers with no rows
+function signOffDb({ traces = true } = {}) {
+    const { DatabaseSync } = require('node:sqlite');
+    const lite = new DatabaseSync(':memory:');
+    lite.exec('CREATE TABLE feedback (id INTEGER PRIMARY KEY, created_at INTEGER)');
+    if (traces) lite.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER UNIQUE, received_at INTEGER, outcome TEXT)');
+    const run = async (sql, params) => {
+        if (!/FROM feedback/.test(sql)) return [];
+        if (!traces && /submission_traces/.test(sql)) throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' });
+        const plain = sql.replace(/[?] - INTERVAL ([0-9]+) DAY/g, (_, days) => '? - ' + days * DAY);
+        return lite.prepare(plain).all(...params.map(Number)).map((r) => ({ created_at: new Date(r.created_at) }));
+    };
+    return { lite, run };
+}
+
+test('a sign off that was deleted since still counts for the usual visitors, once, from its trace', async () => {
+    const windows = require('../../backend/features/maintenance/windows');
+    const times = arrivals(6, [10, 10, 10, 10, 15]).map(Number);
+    const { lite, run } = signOffDb();
+    times.forEach((t, i) => {
+        lite.prepare('INSERT INTO feedback VALUES (?, ?)').run(i + 1, t + 400);
+        lite.prepare('INSERT INTO submission_traces VALUES (?, ?, ?, ?)').run(i + 1, i + 1, t, 'saved');
+    });
+    // three rows that are no sign off of these days: not saved, seen by a wall screen only, and from before the 9 days
+    lite.exec("INSERT INTO submission_traces VALUES (9001, NULL, " + (NOW - HOUR) + ", 'error'), (9002, 9002, NULL, NULL), (9003, 9003, " + (NOW - 12 * DAY) + ", 'saved')");
+    const read = async () => [(await o.load({ run, now: NOW })).visitors.n, (await windows.loadRows({ run, now: NOW })).times.length];
+    assert.deepEqual(await read(), [times.length, times.length], 'nothing deleted: each one counts once');
+    lite.exec('DELETE FROM feedback WHERE id % 2 = 0');
+    assert.equal(lite.prepare('SELECT COUNT(*) AS n FROM feedback').get().n, times.length / 2, 'half of the rows are gone');
+    assert.deepEqual(await read(), [times.length, times.length], 'half of them deleted: the usual numbers stay');
+    lite.exec('DELETE FROM feedback');
+    assert.deepEqual(await read(), [times.length, times.length], 'all of them deleted');
+});
+
+test('without the traces table the sign offs that are left are counted, any other failure fails the read', async () => {
+    const windows = require('../../backend/features/maintenance/windows');
+    const { lite, run } = signOffDb({ traces: false });
+    lite.exec('INSERT INTO feedback VALUES (1, ' + (NOW - HOUR) + '), (2, ' + (NOW - DAY) + ')');
+    assert.equal((await windows.loadRows({ run, now: NOW })).times.length, 2);
+    const gone = async (sql, params) => {
+        if (/FROM feedback/.test(sql)) throw Object.assign(new Error('gone'), { code: 'PROTOCOL_CONNECTION_LOST' });
+        return run(sql, params);
+    };
+    await assert.rejects(windows.loadRows({ run: gone, now: NOW }), /gone/);
+    await assert.rejects(o.load({ run: gone, now: NOW }), /gone/);
 });
 
 test('load: a snapshots table that is not there yet leaves the hours unknown, any other snapshots failure fails the read', async () => {
