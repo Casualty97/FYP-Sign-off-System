@@ -575,7 +575,14 @@ function openIncidentsPage(id) {
 // Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
 function renderIncidentsBadge(status) {
     const badge = document.getElementById('incidents-nav-badge');
-    if (!badge || !status) return;
+    if (!badge) return;
+    if (!status) { // it could not be read: neither the number of before nor none
+        badge.hidden = false;
+        badge.textContent = '?';
+        badge.classList.remove('is-critical');
+        badge.setAttribute('aria-label', 'the open incidents could not be read');
+        return;
+    }
     const counts = status.counts || {};
     const open = Number(counts.open) || 0;
     const show = status.enabled !== false && open > 0;
@@ -596,7 +603,7 @@ async function refreshIncidentsBadge(force) {
     try {
         const data = await incidentsFetch('/api/admin/aiops/status');
         renderIncidentsBadge(data.status);
-    } catch { /* the count stays as it was; the incidents list shows the error */ }
+    } catch { renderIncidentsBadge(null); }
 }
 
 // The status and the open incidents, asked once for the System Health summary and the Hardware notice together

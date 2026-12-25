@@ -57,6 +57,18 @@ test('the database answers: the counts are sent as they are', async () => {
     assert.deepEqual([open.status, open.body.success, open.body.status.counts.open, open.body.status.counts.critical], [200, true, 2, 1]);
 });
 
+test('the number in the sidebar is a question mark when the open incidents could not be read', async () => {
+    const page = fs.readFileSync(path.resolve(__dirname, '../../frontend/admin/js/incidents.js'), 'utf8').replace(/\r\n/g, '\n');
+    const slice = page.slice(page.indexOf('\nfunction renderIncidentsBadge('), page.indexOf('\n// The status and the open incidents, asked once'));
+    const classes = new Set(), badge = { hidden: true, textContent: '', classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)), remove: (name) => classes.delete(name) }, setAttribute(name, value) { this.label = value; } };
+    let read = null;
+    const refresh = new Function('sessionStorage', 'setInterval', 'document', 'incidentsFetch', `let incidentsBadgeTimer = null, incidentsBadgeAt = 0; const INCIDENT_BADGE_MS = 60000;${slice}\nreturn refreshIncidentsBadge;`)(
+        { getItem: () => 'x' }, () => 1, { getElementById: () => badge }, async () => { if (!read) throw new Error('the database did not answer'); return { status: { counts: read } }; });
+    const shown = async (counts) => { read = counts; await refresh(true); return [badge.hidden, badge.hidden || badge.textContent, classes.has('is-critical')]; };
+    assert.deepEqual([await shown(null), badge.label], [[false, '?', false], 'the open incidents could not be read']);
+    assert.deepEqual([await shown({ open: 3, critical: 1 }), await shown(null), await shown({ open: 0 })], [[false, '3', true], [false, '?', false], [true, true, false]]);
+});
+
 test('the database does not answer: an error, and no 0 in it', async () => {
     const got = [];
     const wanted = [];
