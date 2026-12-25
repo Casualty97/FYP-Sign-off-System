@@ -18,14 +18,14 @@ const check = (cases) => { for (const [text, tone, words, question] of cases) as
 test('whole words with their endings, never a word inside another word', () => check([
     ['It was fun', 'positive', 'fun'], ['We enjoyed it', 'positive', 'enjoyed'], ['The screen crashed twice and I got angry', 'negative', 'crashed, angry'],
     ['I got my badge', 'neutral', ''], ['I will use less tissue paper', 'neutral', ''], ['The staff was unfriendly', 'negative', 'unfriendly'],
-    ['sooooo boringgg', 'negative', 'boring'], ['gooood', 'positive', 'good'], ['👍👍', 'positive', '👍'], ['It’s great', 'positive', 'great'],
-    ['the talk was too long', 'negative', 'too long'], ['too good', 'positive', 'good'], ['asdfghjkl', 'neutral', ''], ['', 'neutral', ''], [null, 'neutral', '']
+    ['sooooo boringgg', 'negative', 'boring'], ['gooood', 'positive', 'good'], ['👍👍', 'positive', '👍'], ['It’s great', 'positive', 'great'], ['I didn’t enjoy it', 'negative', 'didnt enjoy'],
+    ['the talk was too long', 'negative', 'too long'], ['too good', 'positive', 'good'], ['too many good games', 'positive', 'good'], ['asdfghjkl', 'neutral', ''], ['', 'neutral', ''], [null, 'neutral', '']
 ]));
 
 test('"not" turns a good word round and takes a bad word back', () => check([
     ['It was not good', 'negative', 'not good'], ['didn\'t enjoy it', 'negative', 'didnt enjoy'], ['No fun at all', 'negative', 'no fun'],
     ['I do not think the staff was helpful', 'negative', 'not think the staff was helpful'], ['no one was friendly', 'negative', 'nobody was friendly'],
-    ['The kiosk did not crash', 'neutral', ''], ['It was never boring', 'neutral', ''], ['we got through without any error', 'neutral', ''],
+    ['The kiosk did not crash', 'neutral', ''], ['It was never boring', 'neutral', ''], ['It was never nice', 'neutral', ''], ['we got through without any error', 'neutral', ''],
     ['I did not see any problem', 'neutral', ''], ['the camera did not work', 'negative', 'not work'], ['the camera works', 'neutral', ''],
     // it reaches only its own part of the sentence, and only a few words
     ['No, it was good', 'positive', 'good'], ['not slow but boring', 'negative', 'boring'], ['did not sit down in the nice chair', 'neutral', ''],

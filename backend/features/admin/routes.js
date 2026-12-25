@@ -2224,7 +2224,7 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
     (feedbackRows || []).forEach(row => {
         const metadata = parseAlertMetadata(row.metadata);
         const dateKey = getSgtDateKey(row.created_at);
-        // <Jun Kai/> a pledge is picked from a list and says nothing about the visit, so only the answers are read below
+        // <Jun Kai/> a pledge says nothing about the visit, so only the answers are read below
         row._alertMetadata = metadata;
         row._alertDateKey = dateKey;
     });
@@ -2411,7 +2411,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
         try {
             throwIfAnalysisAborted(signal);
             const modelName = getAnalysisModelName(mode);
-            // <Jun Kai start> a pledge is picked from a list and says nothing about the visit: it is only counted
+            // <Jun Kai start> a pledge says nothing about the visit: it is only counted
             const answers = (rows || []).filter(row => row.source !== 'Pledge'), pledgesLeftOut = (rows || []).length - answers.length;
             // <Jun Kai end>
             const rawItems = answers.map(row => ({

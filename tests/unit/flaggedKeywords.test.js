@@ -24,7 +24,7 @@ test('empty text and empty words never match', () => {
     for (const value of ['', '   ', null, undefined, 0]) {
         assert.deepEqual(analyzeFlaggedFeedbackText(value), { flagged: false, matchedKeywords: [], text: '' });
     }
-    assert.equal(names('bad', ['', '   ']), false);
+    assert.equal(names('bad, really', ['', '   ']), false);
 });
 
 test('spaces are tidied and a word list with spaces matches the phrase', () => {

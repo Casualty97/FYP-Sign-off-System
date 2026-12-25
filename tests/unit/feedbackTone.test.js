@@ -62,6 +62,10 @@ test('the Dashboard asks for a review because of answers, never because of pledg
     answers = [[LEARN, 'Plastic is bad for turtles'], [LEARN, 'Food waste is a problem in Singapore'], [LEARN, 'it is difficult to recycle styrofoam']];
     assert.deepEqual((await alerts()).map((one) => one.id), []);
     assert.equal((await report()).sentiment.negative, 0);
+    answers = Array(3).fill([LEARN, 'it is difficult to be honest every day']);
+    assert.deepEqual((await alerts()).map((one) => one.id), []);
+    answers = visit(...Array(3).fill('it is difficult to be honest every day'));
+    assert.equal((await alerts())[0].title, 'Negative feedback needs review');
 });
 
 test('a notice about waiting pledges speaks of pledges, not of a concern that nobody named', async (t) => {
@@ -99,6 +103,8 @@ test('"Climate change" names no fault of the kiosk, and the pledge "Waste less f
     answers = visit(...Array(3).fill('Climate change is a big problem and we can all help'));
     const { insights } = await report();
     assert.equal(JSON.stringify([insights.topConcerns, insights.suggestedActions]).includes('Performance'), false);
+    answers = visit(...Array(3).fill('the mealworms and the foodie corner'));
+    assert.deepEqual((await alerts()).map((one) => one.id), []);
     answers = visit('It was fun');
     pledges = Array(6).fill(preset('env-food'));
     assert.deepEqual((await alerts()).map((one) => one.id), ['monitoring-normal']);

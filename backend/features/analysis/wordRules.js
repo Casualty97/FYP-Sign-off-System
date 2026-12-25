@@ -178,8 +178,8 @@ function judge(text, question = '') {
         // "cannot recommend it enough", "could not have enjoyed it more"
         const most = good && !!not && (/^c/.test(not.word) || /^c(an|ould)$/.test(words[not.at - 1])) && words.slice(end, end + 3).some((one) => /^(enough|more)$/.test(one));
         const near = !!not && !!not.near && !most;
-        const never = kind === 'insult' || (kind === 'hardOf' && !/^threat/.test(label)); // nothing takes these back
-        if (never || kind === 'hardOf' ? never || !ofTheWorld(words, at) : /^bad/.test(kind) && !(near && takesBack(not.word, label, not.at === at - 1)) && !ofTheWorld(words, at)) standing.push(label);
+        const hard = kind === 'insult' || kind === 'hardOf'; // "not" takes none of these back
+        if ((hard || (/^bad/.test(kind) && !(near && takesBack(not.word, label, not.at === at - 1)))) && !ofTheWorld(words, at)) standing.push(label);
         // "I can't see any problem": the "not" belongs to the problem and no longer to "see"
         if (!good && near && hits.length && hits[hits.length - 1].not === not.at) hits.pop();
         const value = kind === 'needs' ? (near && not.turns ? -1 : 0) : good ? (!not || most ? 1 : near && not.turns ? -1 : 0) : near || (not && not.wish) ? 0 : -1;
