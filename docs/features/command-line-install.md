@@ -191,8 +191,9 @@ Two things on the disk tell it everything: is there a note, and is there an `app
 | on the way back after a failed check | yes | either build, closed, or missing | stays closed and says why | finishes the way back: the old build |
 
 An update without database changes never loads a backup. It writes a note only on the way back after a failed check, so
-that the folders are finished too. The note is only deleted after the old build and its database are back, so a second power cut during the repair
-changes nothing: the next run does it again.
+that the folders are finished too. The note is only deleted after the old build and its database are back, so a second
+power cut during the repair changes nothing: the next run does it again. One case is different: when somebody ran an older
+package in between, that package can have deleted `app.old`. Then the new build stays, because the database still fits it.
 
 "Stays closed" means: the window and a message box say that an update stopped half way, and which file repairs it.
 `kiosk-status.cmd` shows the same. While the installer is still working, the message says that the kiosk is being updated,
