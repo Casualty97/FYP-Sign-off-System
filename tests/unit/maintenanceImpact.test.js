@@ -59,7 +59,7 @@ test('submissions are counted by what happened to them', () => {
         row(T0, 'error'),
         row(T0, 'daily_limit')
     ]);
-    assert.deepEqual(c, { received: 6, saved: 3, late: 0, answeredError: 0, limit: 1, failed: 2, unknown: 0, emailsSent: 1, emailsFailed: 1, emailsUnknown: 0, slowestMs: 5070, slowestAtLeast: false });
+    assert.deepEqual(c, { received: 6, saved: 3, late: 0, answeredError: 0, limit: 1, failed: 2, unknown: 0, emailsSent: 1, emailsFailed: 1, emailsUnknown: 1, slowestMs: 5070, slowestAtLeast: false });
     assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false });
 });
 

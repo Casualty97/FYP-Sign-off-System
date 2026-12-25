@@ -19,7 +19,6 @@
 const traceStore = require('./traceStore');
 const traceContext = require('../../core/traceContext');
 
-const RECENT_RELEASES = 64;           // release times kept to count how many submissions one waited behind
 const GONE_WAIT_MS = 60 * 1000;       // a submission whose tablet left is followed this long for its save to end
 const CLEAN_UP_EVERY_MS = 6 * 60 * 60 * 1000;
 const SUBMIT_PATH = /^\/submit-feedback\/?$/i;
@@ -38,22 +37,25 @@ const guard = (step) => (...args) => {
 // of saves (a bad form, too many requests), so nothing about the save can be learned from it
 function outcomeFor(status, gone, reachedLine, commitUnknown = false) {
     if (commitUnknown) return 'save_unknown';
+    // stopped by the daily limit, also when the visitor's screen left before it was told (the row then has no reply time)
+    if (status === 429 && reachedLine) return 'daily_limit';
     let outcome = null;
     if (status >= 200 && status < 300) outcome = 'saved';
-    else if (status === 429 && reachedLine) outcome = 'daily_limit';
     else if (status >= 500) outcome = 'error';
     if (!gone) return outcome;
     // the tablet left before the reply reached it; feedback_id still shows whether the save went through
-    if (outcome || (status === null && reachedLine)) return 'client_gone';
+    // no answer at all: a bad form is answered at once, so it still waits in the line of saves or is being saved
+    if (outcome || status === null) return 'client_gone';
     return null;
 }
 
 // store and the options are swapped in by the tests
 function createTracer(store = traceStore.store, { now = Date.now, tracingOn = traceStore.tracingOn, goneWaitMs = GONE_WAIT_MS } = {}) {
-    const releases = [];
+    let releases = 0; // how many saves have ended, to count how many submissions one waited behind
 
     function newTrace(server, source) {
         const steps = { received: now() };
+        const releasesBefore = releases;
         let feedbackId = null;
         let waitedBehind = null;
         let finished = false;
@@ -95,8 +97,12 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         function savedLate(id) {
             if (!written || !row || row.outcome !== 'client_gone' || row.feedbackId !== null) return;
             feedbackId = id;
-            const late = { ...row, feedbackId: id, saveMs: gap('gate_passed', 'committed'), committedAt: new Date(steps.committed), outcome: 'saved_late' };
-            written = written.then((ok) => ok && traceStore.safely(() => store.savedLate(late)));
+            const late = {
+                ...row, feedbackId: id, lineMs: gap('received', 'line_left'), gateMs: gap('line_left', 'gate_passed'),
+                saveMs: gap('gate_passed', 'committed'), committedAt: new Date(steps.committed), outcome: 'saved_late', waitedBehind
+            };
+            // also when the first write failed: this one holds the whole row
+            written = written.then(() => traceStore.safely(() => store.savedLate(late)));
         }
 
         return {
@@ -111,11 +117,8 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 }
                 steps[step] = now();
                 if (step === 'committed' && finished) savedLate(detail.feedbackId);
-                if (step === 'line_left') waitedBehind = releases.filter((at) => at > steps.received).length;
-                if (step === 'released') {
-                    releases.push(steps.released);
-                    if (releases.length > RECENT_RELEASES) releases.shift();
-                }
+                if (step === 'line_left') waitedBehind = releases - releasesBefore;
+                if (step === 'released') releases += 1;
             },
             finish(status, gone) {
                 if (finished) return;

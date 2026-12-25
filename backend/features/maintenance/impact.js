@@ -69,7 +69,7 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
 // The submissions received in the stretch: how many were saved (late: of those, how many ended over a minute after the
 // visitor's screen left; answeredError: of those, how many got an error as the answer), stopped by the daily limit,
 // failed (nothing was saved), unknown (nobody saw how the save ended), and what happened to their thank you emails
-// (emailsUnknown: an email was due and no end of it is recorded)
+// (emailsUnknown: saved, and nothing says that no email was due or how it ended)
 function countJourneys(rows) {
     const out = { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
@@ -82,7 +82,7 @@ function countJourneys(rows) {
         if (savedRow(r) && r.outcome === 'error') out.answeredError += 1;
         if (r.email_state === 'sent') out.emailsSent += 1;
         else if (r.email_state === 'failed') out.emailsFailed += 1;
-        else if (r.email_state === 'queued') out.emailsUnknown += 1;
+        else if (savedRow(r) && r.email_state !== 'none') out.emailsUnknown += 1;
         if (savedRow(r)) {
             // the slowest is "at least" only when a row with a step missing is still slower than every complete one
             const total = totalOf(r);
@@ -172,17 +172,19 @@ function databaseDownIn(incident, data, a, b, own) {
 // The tablets sign off through the main server (port 3000), so a "Kiosk server down" incident does not stop them and
 // their sign offs prove nothing about it. The kiosk server (port 3003) saves the sign offs sent to it, and the wall
 // screens load their leaves from it (trace/wallWatch.js writes when a wall loaded a leaf). The proof of a saved row:
-// { at, via, row }, or null. For any other incident it is the time the row was received.
+// { at, via, row }, or null. at is when the database confirmed the save, not when the sign off came in: one that came in
+// during the incident and hung until the end is saved after it.
 // anySave: only whether the database answered again is asked, so a save whose visitor got no answer in time counts too
 const isKioskOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'kiosk';
+const savedAt = (r) => msOf(r.committed_at) ?? r.t;
 function proofOf(r, kioskOnly, anySave = false) {
     if (!savedRow(r)) return null;
     const answered = anySave || !savedOnly(r);
-    if (!kioskOnly) return answered ? { at: r.t, via: null, row: r } : null;
+    if (!kioskOnly) return answered ? { at: savedAt(r), via: null, row: r } : null;
     const committed = msOf(r.committed_at);
     const walls = [r.wall2d_ms, r.wall3d_ms].filter(isNumber).map(Number).filter((v) => v >= 0);
     const wallAt = committed !== null && walls.length ? committed + Math.min(...walls) : null;
-    const kioskAt = r.server === 'kiosk' && answered ? r.t : null;
+    const kioskAt = r.server === 'kiosk' && answered ? savedAt(r) : null;
     if (kioskAt === null && wallAt === null) return null;
     return kioskAt !== null && (wallAt === null || kioskAt <= wallAt) ? { at: kioskAt, via: 'kiosk', row: r } : { at: wallAt, via: 'wall', row: r };
 }
@@ -236,8 +238,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         opening: now - win.from <= KEEP.snaps && data && Array.isArray(data.snaps) && data.snaps.length ? openingOf(data.snaps, win.from, win.to, 2 * snapEveryMs) : null,
         // 'kiosk' for a kiosk server incident: its proof must come through the kiosk server (proofOf)
         server: kioskOnly ? 'kiosk' : null,
-        // for a kiosk server incident, the sign offs the tablets saved through the main server meanwhile
-        tabletsSaved: kioskOnly && known ? journeys.filter((r) => inWindow(r.t) && savedRow(r) && r.server === 'main').length : null,
+        // for a kiosk server incident, the sign offs the tablets saved through the main server meanwhile, and that it answered
+        tabletsSaved: kioskOnly && known ? journeys.filter((r) => inWindow(r.t) && savedRow(r) && !savedOnly(r) && r.server === 'main').length : null,
         after: null
     };
     if (!win.open && win.afterTo !== null) {
@@ -248,8 +250,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const proofs = signOffsKnown ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
-        // how many of these came in after the end and before the first proof, or null when they were not recorded
-        const before = (test) => (signOffsKnown ? journeys.filter((r) => later(r.t) && counted(r) && test(r) && (!firstSaved || r.t < firstSaved.at)).length : null);
+        // how many of these came after the end and before the first proof, or null when they were not recorded
+        const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
+        const before = (test) => (signOffsKnown ? journeys.filter((r) => later(when(r)) && counted(r) && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave

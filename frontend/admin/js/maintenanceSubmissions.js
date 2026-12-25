@@ -59,7 +59,7 @@ function rfSaveState(t) {
     const none = (v) => v === null || v === undefined;
     if (!none(t.feedback_id) || t.outcome === 'saved' || t.outcome === 'saved_late') return 'saved';
     if (t.outcome === 'error' || t.outcome === 'daily_limit') return 'not-saved';
-    if (t.outcome === 'client_gone' && (none(t.line_ms) || !none(t.save_ms))) return 'not-saved';
+    if (t.outcome === 'client_gone' && !none(t.save_ms)) return 'not-saved';
     return 'unknown';
 }
 
@@ -76,7 +76,7 @@ function rfOutcome(t) {
             ? { kind: 'person', pill: 'Saved, then error', s: 'person', saved: true, short: 'Saved, but the server answered with an error' }
             : { kind: 'bad', pill: 'Error', s: 'open', saved: false, short: 'Not saved because the server hit an error' };
     }
-    if (t.outcome === 'save_unknown' && state !== 'saved') return { kind: 'bad', pill: 'Not known', s: 'open', saved: null, short: 'Not known if it was saved, the database connection broke' };
+    if (t.outcome === 'save_unknown' && state !== 'saved') return { kind: 'bad', pill: 'Not known', s: 'open', saved: null, short: 'The database did not confirm the save' };
     // the save ended over a minute after the visitor's screen left, when the recorder had stopped waiting for it
     if (t.outcome === 'saved_late') return { kind: 'person', pill: 'Saved late', s: 'person', saved: true, short: "Saved late, over a minute after the visitor's screen left" };
     if (t.outcome === 'client_gone') {
@@ -351,7 +351,7 @@ function rfSheet(t) {
     const o = rfOutcome(t), total = rfTotal(t);
     const title = t.outcome === 'saved' ? (total !== null ? 'Saved and answered in ' + rfDur(total) : 'Saved') : o.short;
     const where = t.server === 'kiosk' ? 'Through the kiosk server' : t.server === 'main' ? 'Through the admin server' : '';
-    const meta = [miStamp(t.received_at), where, o.saved ? 'Feedback ' + t.feedback_id : '']
+    const meta = [miStamp(t.received_at), where, o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : '']
         .filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
     return '<div class="mt-file-head"><span class="mt-file-kicker">Feedback journey</span>'
         + '<button type="button" class="mt-x" data-rf="close" aria-label="Close the feedback journey">' + uiIcon('close', 14) + '</button>'
@@ -364,11 +364,13 @@ function rfSheet(t) {
 // section 1: the four steps on one time line, each bar starting where the step before it ended
 function rfServer(t, total) {
     // when the visitor's screen left first, the server could not send the answer, so it has no reply time
-    const gone = rfLeft(t), failed = t.outcome === 'error' || t.outcome === 'save_unknown';
+    const gone = rfLeft(t), failed = t.outcome === 'error' || t.outcome === 'save_unknown', state = rfSaveState(t);
     const steps = RF_STAGES.map(([key, field, name, hint]) => ({
         key, name, ms: rfMs(t[field]), none: key === 'reply' && gone ? 'not sent' : 'not recorded',
         hint: key === 'save' && t.outcome === 'daily_limit' ? 'Checked the daily limit, which was already reached'
             : key === 'save' && t.outcome === 'save_unknown' ? 'The connection to the database broke before it confirmed the save'
+            : key === 'save' && state === 'not-saved' ? 'Ended without a save'
+            : key === 'save' && state === 'unknown' ? 'How it ended was not recorded'
             : key === 'reply' && gone ? "The connection to the visitor's screen ended before the answer had gone out"
             : key === 'reply' && failed ? "Sent an error back to the visitor's screen" : hint
     }));
@@ -421,7 +423,7 @@ function rfUsualNote(steps) {
 }
 
 // the connection to the visitor's screen ended before the answer had gone out
-const rfLeft = (t) => t.outcome === 'client_gone' || t.outcome === 'saved_late' || (t.outcome === 'save_unknown' && rfMs(t.reply_ms) === null);
+const rfLeft = (t) => t.outcome === 'client_gone' || t.outcome === 'saved_late' || (['save_unknown', 'daily_limit'].includes(t.outcome) && rfMs(t.reply_ms) === null);
 
 // section 2: the visitor's screen, the thank you email and the two walls
 function rfNext(t, o) {
@@ -438,7 +440,7 @@ function rfNext(t, o) {
         saved: ['', 'The server sent it the answer that the feedback is saved. Whether the visitor saw it is not recorded.'],
         daily_limit: ['is-wait', "The server sent it the answer that this email address has reached today's feedback limit."],
         error: ['is-bad', o.saved ? 'The server sent it an error after the save. The visitor may have sent the feedback again.' : 'The server sent it the answer that the save failed.'],
-        save_unknown: ['is-bad', 'The server sent it an error. If the feedback was saved after all, sending it again saves it twice.']
+        save_unknown: ['is-bad', 'The server sent it an error. If the feedback was saved after all, a second try may have saved it twice.']
     }[t.outcome] || ['is-none', 'Not recorded.'];
     add([screen[0], "Visitor's screen", screen[1]]);
     if (o.saved === false) {
@@ -464,7 +466,7 @@ function rfNext(t, o) {
 function rfEmail(t, since) {
     const ms = rfMs(t.email_ms);
     if (t.email_state === 'sent') return ['', 'Email', 'The mail server took the thank you email' + (ms !== null ? ' after ' + rfDur(ms) : '') + '.', rfUsual(rf.openId, t, 'email', ms)];
-    if (t.email_state === 'failed') return ['is-bad', 'Email', 'The thank you email could not be sent' + (ms !== null ? ' (' + rfDur(ms) + ' spent trying)' : '') + '.'];
+    if (t.email_state === 'failed') return ['is-bad', 'Email', 'The thank you email failed: nothing confirmed that it was sent' + (ms !== null ? ' (' + rfDur(ms) + ' spent trying)' : '') + '.'];
     if (t.email_state === 'none') return ['is-none', 'Email', 'No thank you email. The visitor left no email address, or the email is switched off in settings.'];
     if (since < RF_EMAIL_WAIT_MS) return ['is-wait', 'Email', t.email_state === 'queued' ? 'The thank you email is on its way to the mail server.' : 'No thank you email recorded yet.'];
     if (t.email_state === 'queued') return ['is-none', 'Email', 'A thank you email was due, but whether it was sent was not recorded.'];

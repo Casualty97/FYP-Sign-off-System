@@ -9,9 +9,9 @@ const none = (v) => v === null || v === undefined;
 function saveState(r) {
     if (!none(r.feedback_id) || r.outcome === 'saved' || r.outcome === 'saved_late') return 'saved';
     if (r.outcome === 'error' || r.outcome === 'daily_limit') return 'not-saved';
-    // The visitor's screen left. It never reached the saves (no line time), or the save step ended without a commit (its
-    // time is there): nothing is saved. Without that time the save was still going on when the recorder stopped waiting.
-    if (r.outcome === 'client_gone' && (none(r.line_ms) || !none(r.save_ms))) return 'not-saved';
+    // The visitor's screen left, and the save step ended (its time is there) without a commit: nothing is saved. Without
+    // that time nobody saw the end: the save was still waiting or going on when the recorder stopped waiting for it.
+    if (r.outcome === 'client_gone' && !none(r.save_ms)) return 'not-saved';
     return 'unknown';
 }
 

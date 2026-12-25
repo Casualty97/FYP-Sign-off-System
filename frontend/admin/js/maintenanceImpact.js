@@ -54,7 +54,8 @@ const maintenanceImpact = (() => {
         else {
             const d = r.during;
             if (!d.received) {
-                out.lead = 'No visitor sent a sign off ' + span + '.';
+                out.lead = 'No visitor sign off was recorded ' + span + '.';
+                if (r.open) out.soft.push('A sign off that is still being saved is only recorded once it ends.');
                 out.soft.push(QUIET);
             } else {
                 out.lead = (r.journeysCut ? 'At least ' : '') + d.saved + ' of ' + plural(d.received, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
@@ -90,9 +91,9 @@ const maintenanceImpact = (() => {
     // The sign offs before the first proof that were neither proof nor a failed save, as one more sentence each. They also
     // stand behind "no sign off was saved ...", which only speaks of sign offs that were answered in time
     function between(a) {
-        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0;
-        return (n ? ' ' + plural(n, 'sign off') + (n === 1 ? ' was' : ' were') + ' saved, but the visitor got an error or had already left.' : '')
-            + (u ? ' For ' + plural(u, 'sign off') + ' it is not known whether ' + (u === 1 ? 'it was' : 'they were') + ' saved.' : '');
+        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, one = a.firstSignOff ? 'earlier sign off' : 'sign off';
+        return (n ? ' ' + plural(n, one) + (n === 1 ? ' was' : ' were') + ' saved, but the visitor got an error or had already left.' : '')
+            + (u ? ' For ' + plural(u, one) + ' it is not known whether ' + (u === 1 ? 'it was' : 'they were') + ' saved.' : '');
     }
 
     // section 4: the proof from visitors and the path check after the end, one sentence each; [] when there is none
@@ -109,15 +110,15 @@ const maintenanceImpact = (() => {
         if (a.endKnown === false) return unseen(a, signOffsKnown, fresh ? 'the first minute' : looked, hour ? '' : ' so far', ctx);
         if (signOffsKnown && r.server === 'kiosk') {
             // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again
-            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '', more = between(a);
+            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '', more = between(a), answered = a.savedOnlyBefore ? ' and answered' : '';
             const f = a.firstSignOff;
             if (f && f.via === 'wall') out.push('A visitor\'s leaf reached a wall screen ' + after(f) + '. The wall screens load their leaves from the kiosk server.' + failed + more);
-            else if (f) out.push('The first sign off through the kiosk server was saved ' + after(f) + '.' + failed + more);
+            else if (f) out.push('The first sign off through the kiosk server was saved' + answered + ' ' + after(f) + '.' + failed + more);
             else out.push((fresh ? 'No sign off has gone through the kiosk server or reached a wall screen since it ended yet.' : 'No sign off went through the kiosk server or reached a wall screen in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
         } else if (signOffsKnown) {
             if (a.firstSignOff) {
                 const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
-                out.push('The first visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : '') + between(a));
+                out.push('The first visitor sign off was saved' + (a.savedOnlyBefore ? ' and answered ' : ' ') + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : '') + between(a));
             } else {
                 const answered = a.savedOnlyBefore ? ' and answered' : '';
                 out.push((fresh ? 'No visitor sign off has been saved' + answered + ' since it ended yet.' : 'No visitor sign off was saved' + answered + ' in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : '') + between(a));

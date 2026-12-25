@@ -190,6 +190,11 @@ test('an email that was due and never ended is not known, and one that was not d
     assert.equal(line('sent'), 'The mail server took the thank you email.');
     const c = require('../../backend/features/maintenance/impact').countJourneys([{ outcome: 'saved', feedback_id: 1, email_state: 'queued' }]);
     assert.deepEqual([c.emailsSent, c.emailsFailed, c.emailsUnknown], [0, 0, 1]);
+    const { countJourneys } = require('../../backend/features/maintenance/impact');
+    const unknown = (row) => countJourneys([row]).emailsUnknown;
+    assert.equal(unknown({ outcome: 'error', feedback_id: 1, email_state: null }), 1, 'saved, and nothing was recorded');
+    assert.equal(unknown({ outcome: 'saved', feedback_id: 1, email_state: 'none' }), 0);
+    assert.equal(unknown({ outcome: 'error', feedback_id: null, email_state: null }), 0, 'nothing was saved');
 });
 
 // ---- the commit itself ----
@@ -204,7 +209,7 @@ test('no answer to the commit is not known: not saved, not failed, and the visit
     assert.match(body.message, /could not check whether your feedback was saved\. Please tell a staff member/);
     assert.match(body.error, /not known/);
     assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].feedback_id], ['save_unknown', null]);
-    assert.deepEqual(card(kiosk), ['Not known if it was saved, the database connection broke']);
+    assert.deepEqual(card(kiosk), ['The database did not confirm the save']);
     assert.equal(page.rfOutcome(kiosk.table[0]).saved, null);
     kiosk.onCommit = null;
     assert.equal((await signOff(kiosk)).status, 200, 'a later try goes through');
@@ -267,6 +272,50 @@ test('a visitor who left and nothing was saved: not saved, not "not known"', asy
     assert.deepEqual([kiosk.impact().failed, kiosk.impact().unknown], [1, 0]);
 });
 
+test('a visitor who left while waiting in the line of saves still gets a row, and it is put right when the save ends', async () => {
+    const kiosk = open({ goneWaitMs: 5 });
+    let go;
+    kiosk.onCommit = (answer) => { kiosk.onCommit = null; go = answer; };
+    const first = signOff(kiosk);
+    while (!go) await new Promise((resolve) => setTimeout(resolve, 2));
+    const second = signOff(kiosk, { ip: '192.168.50.78', email: 'lim@example.com' });
+    await settle();
+    kiosk.leave();
+    while (!kiosk.table.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual([kiosk.table[0].outcome, kiosk.table[0].line_ms], ['client_gone', null]);
+    assert.deepEqual([kiosk.impact().received, kiosk.impact().unknown], [1, 1]);
+    go();
+    await Promise.all([first, second]);
+    const late = kiosk.table.find((r) => r.outcome === 'saved_late');
+    assert.ok(late.feedback_id && Number.isInteger(late.line_ms) && Number.isInteger(late.gate_ms), 'the late row holds the steps that came later');
+    assert.equal(late.waited_behind, 1);
+    assert.deepEqual([kiosk.table.length, kiosk.impact().saved, kiosk.commits], [2, 2, 2]);
+});
+
+test('a late save is recorded although the first write of its row failed', async () => {
+    let failed = 0;
+    const kiosk = open({ goneWaitMs: 5, store: { addTrace: async () => { failed++; throw new Error('a short fault'); } } });
+    let go;
+    kiosk.onCommit = (answer) => { kiosk.leave(); go = answer; };
+    const sent = signOff(kiosk);
+    while (!failed) await new Promise((resolve) => setTimeout(resolve, 5));
+    go();
+    await sent;
+    assert.deepEqual(kiosk.table.map((r) => [r.outcome, r.email_state]), [['saved_late', 'sent']]);
+});
+
+test('a clock that is set back does not put saves ahead of a sign off that had none', () => {
+    const rows = [];
+    const clock = { t: 5000000 };
+    const { createTracer } = require('../../backend/features/trace/submissionTrace');
+    const tracer = createTracer({ addTrace: async (row) => { rows.push(row); } }, { now: () => clock.t, tracingOn: () => true });
+    const run = () => { const trace = tracer.newTrace('main', null); for (const step of ['line_left', 'gate_passed', 'released', 'replied']) trace.mark(step); trace.finish(200, false); };
+    run(); run();
+    clock.t -= 3600000;
+    run();
+    assert.deepEqual(rows.map((row) => row.waitedBehind), [0, 0, 0]);
+});
+
 // ---- more than one ----
 
 test('genuine sign offs one after another and at the same moment are all saved, each with its own id', async () => {
@@ -282,11 +331,16 @@ test('genuine sign offs one after another and at the same moment are all saved, 
 
 test('a sign off stopped by the daily limit is no failure', async () => {
     const kiosk = open({
-        settings: (config) => { config.validationRules = { ...config.validationRules, dailySubmissionLimit: 1 }; },
+        settings: (config) => { config.validationRules = { ...config.validationRules, dailySubmissionLimitPerEmail: 1 }; },
         answer: (sql) => (/FROM users/.test(sql) ? [{ id: 7, email_encrypted: kiosk.auth.encryptEmail(EMAIL), visit_count: 1 }] : /COUNT\(\*\) AS count/.test(sql) ? [{ count: 5 }] : undefined)
     });
     assert.equal((await signOff(kiosk)).status, 429);
-    assert.deepEqual([kiosk.impact().limit, kiosk.impact().failed], [1, 0]);
+    const { answer } = kiosk;
+    kiosk.answer = (sql) => { if (/COUNT\(\*\) AS count/.test(sql)) kiosk.leave(); return answer(sql); };
+    await signOff(kiosk); // this visitor leaves during the check
+    assert.deepEqual([kiosk.impact().limit, kiosk.impact().failed], [2, 0]);
+    const told = kiosk.table.map((row) => /The server sent it the answer that this email/.test(page.rfSheet(row)));
+    assert.deepEqual(told, [true, false]);
 });
 
 // ---- without the database, without the recorder ----
@@ -319,7 +373,7 @@ test('the page and the server read every kind of row the same way', () => {
             seen[state] = (seen[state] || 0) + 1;
         }
     assert.deepEqual(Object.keys(seen).sort(), ['not-saved', 'saved', 'unknown']);
-    assert.equal(saveState({ outcome: 'client_gone', feedback_id: null, line_ms: null, save_ms: null }), 'not-saved', 'it never reached the saves');
+    assert.equal(saveState({ outcome: 'client_gone', feedback_id: null, line_ms: null, save_ms: null }), 'unknown', 'it still waited in the line');
 });
 
 test('the journey says what the server sent, not what the visitor saw', () => {
@@ -331,6 +385,11 @@ test('the journey says what the server sent, not what the visitor saw', () => {
     assert.match(error, /sent it an error after the save/);
     assert.match(error, /The server sent an error back to the visitor's screen/);
     assert.doesNotMatch(error, /nothing was saved/);
+    const wrote = /wrote it to the database/;
+    assert.match(text({ outcome: 'saved', feedback_id: 43 }), wrote);
+    for (const row of [{ outcome: 'error' }, { outcome: 'client_gone' }, { outcome: 'client_gone', save_ms: null }]) assert.doesNotMatch(text({ ...row, feedback_id: null }), wrote);
+    assert.doesNotMatch(text({ outcome: 'saved', feedback_id: null }), /Feedback null/);
+    assert.match(text({ outcome: 'saved', feedback_id: 43, email_state: 'failed' }), /The thank you email failed: nothing confirmed that it was sent/);
     assert.match(text({ outcome: 'error', feedback_id: null, committed_at: null }), /nothing was saved/);
     const unknown = text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
     assert.match(unknown, /broke before it confirmed the save/);
@@ -360,13 +419,25 @@ test('the impact of an incident: a save answered with an error is no failure and
 
     const then = read([erred(end + 5 * MIN), row(end + 6 * MIN, 'error'), saved(end + 9 * MIN), erred(end + 10 * MIN)]);
     assert.deepEqual([then.after.firstSignOff.afterMs, then.after.failedBefore, then.after.savedOnlyBefore], [9 * MIN, 1, 1]);
-    assert.match(words.recovery(then, ctx)[0], /1 sign off failed before it\. 1 sign off was saved, but the visitor got an error/);
+    assert.match(words.recovery(then, ctx)[0], /^The first visitor sign off was saved and answered 9 min after it ended \(12:00\)\. 1 sign off failed before it\. 1 earlier sign off was saved, but the visitor got an error or had already left\.$/);
     assert.equal(words.recovery(read([saved(end + 5 * MIN)]), ctx)[0], 'The first visitor sign off was saved 5 min after it ended (12:00).');
 
     // an outage nobody saw end only asks whether the database answered again, and a confirmed save shows that
     const unseen = read([erred(end + 5 * MIN)], {}, { endKnown: false });
     assert.equal(unseen.after.firstSignOff.afterMs, 5 * MIN);
     assert.equal(unseen.after.savedOnlyBefore, 0);
+
+    // it came in during the incident and hung: the database confirmed it after the end
+    const hung = read([saved(end - 2 * MIN, { committed_at: new Date(end + 2 * MIN).toISOString() }), saved(end - 3 * MIN)]);
+    assert.equal(hung.after.firstSignOff.afterMs, 2 * MIN);
+    assert.equal(words.recovery(hung, ctx)[0], 'The first visitor sign off was saved 2 min after it ended (12:00).');
+    assert.equal(read([erred(end - 2 * MIN, { committed_at: new Date(end + 2 * MIN).toISOString() })]).after.savedOnlyBefore, 1);
+
+    // nothing recorded is not nobody
+    assert.equal(words.during(read([]), ctx).lead, 'No visitor sign off was recorded while this incident was open.');
+    const going = impact.receipt({}, { journeys: [], walks: [], snaps: [] }, { ...win, open: true, afterTo: null }, end, end - 100 * MIN);
+    assert.ok(words.during(going, ctx).soft.includes('A sign off that is still being saved is only recorded once it ends.'));
+    assert.ok(!words.during(read([]), ctx).soft.some((text) => /still being saved/.test(text)));
 
     // a kiosk server incident: the leaf of such a save on a wall still shows that the kiosk server gave it out
     const kioskDown = { detector: 'services', kind: 'down', subject: 'kiosk' };
@@ -375,5 +446,7 @@ test('the impact of an incident: a save answered with an error is no failure and
     const none = read([erred(end + 5 * MIN, { server: 'kiosk' })], kioskDown);
     assert.equal(none.after.firstSignOff, null);
     assert.match(words.recovery(none, ctx)[0], /1 sign off was saved, but the visitor got an error/);
+    // "the tablets kept working" needs an answer too
+    assert.equal(read([erred(end - 5 * MIN), saved(end - 4 * MIN)], kioskDown).tabletsSaved, 1);
 });
 // <Jun Kai end>
