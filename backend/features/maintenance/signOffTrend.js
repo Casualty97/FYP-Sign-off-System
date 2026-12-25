@@ -19,6 +19,7 @@
 const { slopeRange } = require('./predict');
 const { tOf } = require('../hardware/diskTrend');
 const usual = require('../trace/usualTimes');
+const { saveState } = require('../trace/saveState');
 const { enoughChecks, beatsGuess } = require('../hardware/forecast');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -73,11 +74,12 @@ function signoffOutlook(rows) {
     return groups.length < TREND_DAYS ? { ...out, state: 'untested', trendDays: groups.length, needTrendDays: TREND_DAYS, dayMin: DAY_MIN } : out;
 }
 
-// the newest sign offs without a save on record, when there are at least 3 in a row. tried: oldest first
+// the newest sign offs without a save on record, when there are at least 3 in a row. unknown: how many of them may be saved
+// after all, because nobody saw the end. tried: oldest first
 function unsavedNow(tried) {
     let i = tried.length;
     while (i > 0 && !usual.saved(tried[i - 1].r)) i--;
-    return tried.length - i >= UNSAVED_IN_A_ROW ? { n: tried.length - i, since: new Date(tried[i].t).toISOString() } : null;
+    return tried.length - i >= UNSAVED_IN_A_ROW ? { n: tried.length - i, unknown: tried.slice(i).filter((p) => saveState(p.r) === 'unknown').length, since: new Date(tried[i].t).toISOString() } : null;
 }
 
 // the days, oldest first: { day (the first one), days, list }. A day with fewer than 3 sign offs is taken together with the

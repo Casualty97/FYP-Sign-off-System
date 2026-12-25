@@ -633,9 +633,9 @@ function mtlSignoff(s) {
     const out = mtlNum(s && s.leftOut) || 0;
     const without = out ? `<p class="mt-why">${mtlCount(out, 'more sign off has', 'more sign offs have')} no time here, because ${out === 1 ? 'it was' : 'they were'} not saved or nobody saw the end.</p>` : '';
     // the newest ones in a row without a save: no time of an earlier sign off says that all is well, so this comes first
-    const un = s && s.unsaved && mtlNum(s.unsaved.n) ? s.unsaved : null;
+    const un = s && s.unsaved && mtlNum(s.unsaved.n) ? s.unsaved : null, open = un ? un.unknown || 0 : 0;
     const row = (name, value, more, on = {}) => (un
-        ? { k: 'signoff', name: 'The newest sign offs were not saved', value: un.n + ' in a row', warn: true, more: `<p class="mt-why">Since ${mtlAtHour(un.since)} no sign off has a save on record. They failed, or nobody saw how they ended. What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
+        ? { k: 'signoff', name: open ? 'The newest sign offs have no save on record' : 'The newest sign offs were not saved', value: un.n + ' in a row', warn: true, more: `<p class="mt-why">Since ${mtlAtHour(un.since)} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'all' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
         : { k: 'signoff', name, value, more: more + without, ...on });
     if (!s || !['learning', 'untested', 'steady', 'changed', 'tail', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {

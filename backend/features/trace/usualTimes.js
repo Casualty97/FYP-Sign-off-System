@@ -28,11 +28,8 @@ const STEPS = {
     wall2d: { floor: 2000, take: (r) => r.wall2d_ms },
     wall3d: { floor: 2000, take: (r) => r.wall3d_ms }
 };
-// the save went through: saved, saved late, or the feedback got its id, which is only recorded once the database has
-// confirmed the save, whatever went wrong after it (an error, or the visitor's screen left)
-function saved(r) {
-    return r.outcome === 'saved' || r.outcome === 'saved_late' || (r.feedback_id !== null && r.feedback_id !== undefined);
-}
+// the save went through, whatever went wrong after it: the one rule of saveState.js
+const saved = (r) => saveState(r) === 'saved';
 
 // The submissions that arrived in the 30 days before the time asked for, newest first. A wall time is counted from
 // the save's commit, as on the journey sheet (twinFeed.js LIST_SQL).
@@ -44,6 +41,7 @@ const PAST_SQL = `SELECT received_at, feedback_id, outcome, line_ms, gate_ms, sa
     ORDER BY received_at DESC, id DESC LIMIT ${MAX_ROWS}`;
 
 const { pageQuery } = require('./twinFeed');
+const { saveState } = require('./saveState');
 
 // a time in whole ms, or null when it was not recorded. A wall screen can load the leaf a moment before the save's
 // commit time is written, so a time below 0 counts as 0, as on the journey sheet.
