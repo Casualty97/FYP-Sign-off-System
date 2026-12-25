@@ -655,12 +655,12 @@ function mtlSignoff(s) {
 
 function mtlService(s) {
     if (!s || !s.checks) return null;
-    const row = (value, more, wait = false) => ({ k: 'service', wait, name: 'Response time', value, more });
+    const row = (value, more, on = {}) => ({ k: 'service', name: 'Response time', value, more, ...on });
     const days = mtlNum(s.days) || 7, need = mtlNum(s.needHours) || 48;
     const one = (name, c) => (c && mtlNum(c.low) !== null && mtlNum(c.high) !== null ? `${name} ${mtlMs(c.low)} to ${mtlMs(c.high)}` : null);
     if (s.state !== 'ready') {
         const have = Math.min(...['database', 'kiosk'].map((k) => mtlNum(s.checks[k] && s.checks[k].hours) || 0));
-        return row('not ready yet', `<p class="mt-why">The usual range needs ${need} hours of checks in the past ${mtlDays(days)}. ${have} so far.</p>`, true);
+        return row('not ready yet', `<p class="mt-why">The usual range needs ${need} hours of checks in the past ${mtlDays(days)}. ${have} so far.</p>`, { wait: true });
     }
     const named = [['Database', s.checks.database], ['Kiosk server', s.checks.kiosk]].filter(([name, c]) => one(name, c));
     if (!named.length) return null;
@@ -684,8 +684,9 @@ function mtlService(s) {
     // the newest hours come first when they are slow: a range over a week hardly moves for some hours
     const slow = named.filter(([, c]) => c.lately);
     if (slow.length) {
-        const told = slow.map(([name, c]) => `${name}: about ${mtlMs(mtlNum(c.lately.ms) || 0)} in the last ${mtlCount(mtlNum(c.lately.hours) || 0, 'hour', 'hours')} with a check, since ${mtlDay(Date.parse(c.lately.since))}, ${mtlHour(new Date(c.lately.since).getHours())}. Before that 9 in 10 hours were at ${mtlMs(mtlNum(c.lately.high) || 0)} or less.`).join(' ');
-        return row('slower than usual now', `<p class="mt-why">${told}</p><p class="mt-why">The past ${mtlDays(days)}: ${parts.join(', ')} (8 in 10 hours).${replay}</p>`);
+        const clock = (at) => { const h = new Date(at).getHours(); return `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'} on ${mtlDay(Date.parse(at))}`; };
+        const told = slow.map(([name, c]) => `${name}: about ${mtlMs(mtlNum(c.lately.ms) || 0)} in the last ${mtlCount(mtlNum(c.lately.hours) || 0, 'hour', 'hours')} with a check, since ${clock(c.lately.since)}. Before that 9 in 10 hours were at ${mtlMs(mtlNum(c.lately.high) || 0)} or less.`).join(' ');
+        return row('slower than usual now', `<p class="mt-why">${told}</p><p class="mt-why">The past ${mtlDays(days)}: ${parts.join(', ')} (8 in 10 hours).${replay}</p>`, { front: true });
     }
     return row(`${forecast ? 'usually' : 'usual range'} under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${lead}${replay}</p>`);
 }

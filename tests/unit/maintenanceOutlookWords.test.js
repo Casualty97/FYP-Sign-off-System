@@ -80,8 +80,8 @@ test('answer times: a range is only a forecast when its middle guessed closer th
 test('answer times: slow newest hours are the answer, not the usual range of the week', () => {
     const slow = { hours: 6, since: '2026-12-16T04:00:00.000Z', ms: 200, high: 18 };
     const row = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ lately: slow }), kiosk: check({ lately: null }) } });
-    assert.equal(row.value, 'slower than usual now');
-    assert.match(row.more, /^<p class="mt-why">Database: about 200 ms in the last 6 hours with a check, since Wed 16 Dec, .+\. Before that 9 in 10 hours were at 18 ms or less\.<\/p>/);
+    assert.deepEqual([row.value, row.front], ['slower than usual now', true], 'in view, not behind the other forecasts');
+    assert.match(row.more, /^<p class="mt-why">Database: about 200 ms in the last 6 hours with a check, since \d+ [ap]m on Wed 16 Dec\. Before that 9 in 10 hours were at 18 ms or less\.<\/p>/);
     assert.match(row.more, /The past 7 days: Database 10 ms to 18 ms, Kiosk server 10 ms to 18 ms \(8 in 10 hours\)\./);
     assert.ok(!/Kiosk server: about/.test(row.more));
 });
