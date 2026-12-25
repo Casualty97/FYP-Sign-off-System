@@ -1025,7 +1025,7 @@ test('a save of the sampling or of the alert lines never writes the other half w
     put(HARD, '{"cut');
     asked.length = 0;
     const saved = await send(hardwareRoutes, 'PUT', '/settings', { ...sampling, alerts: LINES });
-    assert.equal(asked.filter((sql) => /INTO audit_logs/.test(sql)).length, 1, 'Audit Logs tell of the alert lines');
+    assert.deepEqual([saved.body.whole, asked.filter((sql) => /INTO audit_logs/.test(sql)).length], [true, 0], 'core/auditActions.js reads whole for the one row of this save (auditActions.test.js)');
     assert.deepEqual([saved.status, saved.body.alerts.cpu, saved.body.alerts.disk, copies().length], [200, LINES.cpu, { warn: 85, critical: 95 }, 1], 'both together are the whole file');
     assert.equal((await send(hardwareRoutes, 'PUT', '/settings', { ...sampling, alerts: { cpu: { warn: 95, critical: 90 } } })).body.field, 'cpu.critical');
     for (const [url, body] of halves) {
