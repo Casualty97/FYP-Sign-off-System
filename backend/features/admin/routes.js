@@ -7506,7 +7506,7 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
     writeSchedulesConfig({ schedules: again.schedules });
     kioskOpenState.reset();
     console.log(`✅ The policy file was saved again with ${again.schedules.length} policies by ${req.session.user.username}`);
-    res.json({ success: true });
+    res.json({ success: true, saved_count: again.schedules.length });
   } catch (err) {
     console.error('❌ Error saving the policies again:', err);
     notSaved(res, err, 'Failed to save the policies');

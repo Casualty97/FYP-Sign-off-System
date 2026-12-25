@@ -259,8 +259,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => { // <Jun Kai/> System 
     try {
         settings.write(result.settings, lines.alerts);
         sampler.applySettings(result.settings);
-        if (lines.alerts) logAudit('HARDWARE_ALERT_LINES_UPDATE', req.session.user.username, 'hardware', null, req);
-        res.json({ success: true, settings: result.settings, alerts: settings.readAlerts() });
+        res.json({ success: true, settings: result.settings, alerts: settings.readAlerts(), whole: !!lines.alerts });
     } catch (error) { fail(res, error, 'settings save'); }
 });
 
