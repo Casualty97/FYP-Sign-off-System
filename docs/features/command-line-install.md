@@ -169,7 +169,8 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
 8. Start, wait for the admin page and check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
    one more try puts the previous version back. A step that failed in step 1 too, or that the check could not run,
    keeps the new version with a note, because the update did not break it.
-9. Delete `app.old`.
+9. Write the new build number into `data\install.json`, then delete `app.old`. Until then the file holds the old number,
+   so after a power cut in step 8 the nightly update does not think that everything is done.
 
 ### When an update fails or is cut off
 
@@ -196,15 +197,16 @@ power cut during the repair changes nothing: the next run does it again. One cas
 package in between, that package can have deleted `app.old`. Then the new build stays, because the database still fits it.
 
 "Stays closed" means: the window and a message box say that an update stopped half way, and which file repairs it.
-`kiosk-status.cmd` shows the same. While the installer is still working, the message says that the kiosk is being updated,
-and the window closes by itself. `uninstall.cmd` refuses to run without `-RemoveData` while the note is there, because the
-database can be half changed.
+`kiosk-status.cmd` shows the same. While an installer or uninstaller is still working, the window says so and ends by
+itself when it is done. `export-data.cmd`, and `uninstall.cmd` without `-RemoveData`, refuse to run while the note is
+there, because the database can be half changed.
 
 ### Sign offs that are newer than the backup
 
 The kiosk is closed from before the backup until the new version starts, so there are only two ways to get some: a
-visitor signs off in the minute in which the new version is checked, and then the check fails; or somebody started the
-kiosk by hand after an older installer was cut off. Before a database is replaced, the installer therefore:
+visitor signs off in the minute in which the new version is checked, and then the check fails; or a server runs that the
+installer did not find, because somebody started it with another Node.js (`npm start` in the app folder). Every time
+before a database is replaced, the installer therefore:
 
 1. checks the SHA-256 of the backup. A missing or different file stops the run with exit code 3 and changes nothing;
 2. counts the visitors saved after the backup, and since when. Their rows go to `newer-sign-offs.json` in the backup folder;
@@ -217,6 +219,9 @@ kiosk by hand after an older installer was cut off. Before a database is replace
 | newer sign offs, counted | says how many and since when, asks (Enter means yes) and copies them into the backup | changes nothing, exit code 3 |
 | it cannot be counted | asks (Enter means no) | changes nothing, exit code 3 |
 
+One exception: a change that stops half way can leave a database that cannot be counted. When the same run closed the
+kiosk before the backup, nobody can be missing, so the backup is loaded without a question.
+
 If the rows do not fit into the older database, the file `NOT-IN-THE-DATABASE.txt` in the backup folder says so. An update
 never deletes that folder, and every run of the installer and `kiosk-status.cmd` name it until somebody deletes the file.
 Staff can open `newer-sign-offs.json` in Notepad and read the names, comments and times. Emails and contact details are
@@ -224,7 +229,8 @@ locked in there the same way as in the database. `before-put-back.sql` is for a 
 a test PC.
 
 What stays impossible: only new rows are copied back. A change to an older row in that time (an admin who edited a
-visitor, a visit counter, the log of admin actions) is only in `before-put-back.sql`.
+visitor, a visit counter, the log of admin actions) is only in `before-put-back.sql`. The same goes for a table that only
+the new version has. Values of a new column are named in the log, and stay in `newer-sign-offs.json`.
 
 ### The update history
 
