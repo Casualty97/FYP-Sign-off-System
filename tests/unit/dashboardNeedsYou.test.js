@@ -49,6 +49,25 @@ test('open incidents stand first, the worst on top, and they count', async () =>
     assert.ok(!said.text.includes(NONE));
 });
 
+test('the answer under the title names the worst thing, whatever is on the board, and never says all is well on half an answer', async () => {
+    const quiet = [{ id: 'monitoring-normal', severity: 'low', title: 'All normal' }];
+    const said = async (answers) => { const page = await dashboard(answers); await page.load('needs'); const a = page.widgets.answer(); return [a.tone, a.text, a.sub, a.id]; };
+    assert.deepEqual(await said({ incidents: [incident({ id: 7, title: 'CPU high', severity: 'warn' }), incident({ id: 9 })], alerts: [ALERT] }), ['fault', 'Kiosk server down', 'Open incident, opened 5 min ago. 2 more things need you.', 9]);
+    assert.deepEqual(await said({ incidents: [incident({ id: 7, title: 'CPU high', severity: 'warn' })] }), ['warn', 'CPU high', 'Open incident, opened 5 min ago. The alerts could not be read.', 7]);
+    assert.deepEqual(await said({ incidents: [], alerts: [ALERT] }), ['warn', 'Few pledges', 'Only 2 today', undefined]);
+    assert.deepEqual((await said({ incidents: [], alerts: quiet })).slice(0, 2), ['ok', NONE]);
+    assert.deepEqual((await said({ incidents: [incident({ look: 'gone' })], alerts: quiet })).slice(0, 3), ['ok', NONE, 'What is still listed needs nobody now.']);
+    assert.deepEqual((await said({ alerts: quiet })).slice(0, 2), ['warn', 'The incidents could not be read.']);
+    assert.deepEqual((await said({ incidents: [] })).slice(0, 2), ['warn', 'The alerts could not be read.']);
+    const page = await dashboard({ incidents: [], alerts: quiet });
+    assert.equal(page.widgets.answer().text, 'Checking what needs you', 'before the first answer');
+    await page.load('needs');
+    page.answers.incidents = page.answers.alerts = null;
+    await page.load('needs', true);
+    assert.equal(page.widgets.answer().tone, 'calm', 'an old "none" is not green');
+    assert.match(page.widgets.answer().sub, /^These are from .*, newer ones could not be read\.$/);
+});
+
 test('nothing is only said when both lists were read and are empty', async () => {
     const quiet = [{ id: 'monitoring-normal', severity: 'low', title: 'All normal' }];
     assert.ok((await needs({ incidents: [], alerts: quiet })).text.includes(NONE));

@@ -228,6 +228,20 @@ const dashboardWidgets = (function () {
     }
     // how many incidents and alerts need staff, or null while neither is known
     const needsCount = () => ([got('alerts'), got('incidents')].some((e) => e.status === 'ok') ? needsIncidents().filter((i) => !i.calm).length + needsList().length : null);
+    // The answer under the title of the Dashboard, on every board: the worst thing that needs staff, or that there is none. Both
+    // lists have to be read before it says none, and numbers from an earlier look say from when they are
+    function answer() {
+        const [inc, al] = [got('incidents').status, got('alerts').status];
+        if (inc === 'loading' || al === 'loading') return { tone: 'calm', text: 'Checking what needs you', sub: 'Reading the open incidents and alerts.' };
+        const unread = inc !== 'error' ? (al === 'error' ? 'The alerts could not be read.' : '') : al === 'error' ? 'The incidents and the alerts could not be read.' : 'The incidents could not be read.';
+        const since = oldSince(['incidents', 'alerts']), old = since ? ' These are from ' + clock(since) + ', newer ones could not be read.' : '';
+        const incidents = needsIncidents().filter((i) => !i.calm), alerts = needsList(), more = incidents.length + alerts.length - 1;
+        const also = (more > 0 ? ' ' + more + ' more ' + (more === 1 ? 'thing needs' : 'things need') + ' you.' : '') + (unread ? ' ' + unread : '') + old;
+        if (incidents.length) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: incidents[0].sub + '.' + also, id: incidents[0].id };
+        if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: (alerts[0].message || '') + also };
+        if (unread) return { tone: 'warn', text: unread, sub: 'Press Refresh to try again.' };
+        return { tone: old ? 'calm' : 'ok', text: 'No open incident and no alert', sub: old.trim() || (needsIncidents().length ? 'What is still listed needs nobody now.' : 'A fault or an alert that needs staff shows here.') };
+    }
     // what earns each stamp of the Journey Passport
     const STAMP_HINTS = {
         firstFeedback: 'sent feedback', firstPledge: 'made a pledge', photoKeepsake: 'took a photo or got the keepsake email',
@@ -716,7 +730,7 @@ const dashboardWidgets = (function () {
     }
 
     return {
-        types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, rangeOf: rangeOf,
+        types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, answer: answer, rangeOf: rangeOf,
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
         onChange: (fn) => { changed = fn; },
         // how long ago an entry last came back (Infinity before its first load), and whether a load was answered 401

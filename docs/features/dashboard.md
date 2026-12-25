@@ -19,7 +19,7 @@ The Dashboard is one board of widgets. Each admin arranges their own board and i
 - Sizes: Small (1 by 1), Medium (2 by 1), Large (2 by 2) and Extra large (4 by 2) on a board of 6 columns (4 and then 2 columns on narrower screens). Each widget type allows only the sizes that suit it.
 - Edit widgets (or a long press, or picking a widget up with the mouse) starts edit mode: drag a widget to move it and the others make room, pull its corner or right click it to change its size, use the minus badge to remove it (with Undo), Add widgets opens the gallery, Reset brings the standard board of the role back. Escape or Done ends edit mode.
 - Outside edit mode a click or a tap on a widget opens its page. A tap opens the page on the click that follows the touch, so that click cannot land on a button of the page that just opened.
-- When Needs you is not on the board, its count is shown beside the page title, so an alert cannot be hidden by removing the widget.
+- Under the page title stands the answer first, on every board: the worst open incident or alert with how many more there are, and "Show the next step" for an incident. It says "No open incident and no alert" only when both lists were read. It cannot be removed, so an alert cannot be hidden by removing the Needs you widget (`answer` in dashboardWidgets.js, `drawAnswer` in dashboardBoard.js).
 - Needs you shows the open incidents first, the worst on top, and then the alerts. "Open" beside an incident opens it on Maintenance & Diagnostics. An incident that somebody handles, or that the newest check did not find any more, stands below the rest and does not count. A test incident is left out. When one of the two lists could not be read, the card says so. "No open incident and no alert" needs both lists.
 - When the numbers of a widget could not be read again, it keeps the last ones and shows from when they are ("From 10:05"), until an answer comes.
 - Every text from the server is escaped before it is shown.
@@ -33,8 +33,8 @@ Every widget reads the route its own page already uses, so the Dashboard and tha
 |---|---|---|
 | Visitors | Feedback today, This month, Feedback trends, Feedback breakdown, Visitors, Journey Passport, Most stamps | /api/admin/dashboard, /api/admin/visitor-trends, /api/admin/feedback-stats, /api/admin/journey-passport |
 | Tree | Leaves, Pledges, Daily leaves and pledges | /api/admin/leaf-pledge-trends |
-| Kiosk | Kiosk, Needs you, Intervention alerts, System status | /api/admin/server/status, /api/admin/intervention-alerts, /api/test-db |
-| Monitoring | Hardware, Disk forecast, Incidents, System Health | /api/admin/hardware/live, /api/admin/hardware/settings, /api/admin/hardware/series, /api/admin/aiops/incidents, /api/admin/health/history, /api/admin/health/layout |
+| Kiosk | Kiosk, Needs you, Intervention alerts, System status | /api/admin/server/status, /api/admin/aiops/incidents, /api/admin/intervention-alerts, /api/test-db |
+| Monitoring | Hardware, Disk forecast, Incidents, System Health | /api/admin/hardware/live, /api/admin/hardware/settings, /api/admin/hardware/series, /api/admin/maintenance/overview, /api/admin/aiops/incidents, /api/admin/health/history, /api/admin/health/layout |
 | Data | Visitor Data Archive, Audit log (System Admin only) | /api/admin/visitor-archive/overview, /api/admin/audit-logs |
 | Shortcuts | Quick actions | none |
 

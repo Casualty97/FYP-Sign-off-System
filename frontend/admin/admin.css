@@ -10046,11 +10046,22 @@ html[data-theme="dark"] {
 /* a held widget may pass the edge of the page area, so that area does not cut it off */
 .page-content:has(> #dashboard-page.active) { overflow: visible; }
 .wg-header { align-items: center; margin-bottom: 18px; }
+/* the answer under the title: the same colours as the sentence on top of Maintenance & Diagnostics, one row high */
+.wg-answer { --c: var(--wg-graphite); display: flex; align-items: center; gap: 14px; min-height: 64px; margin: 0 0 16px; padding: 10px 16px; box-sizing: border-box; border-color: color-mix(in srgb, var(--c) 38%, var(--l3-card-edge)); background: linear-gradient(96deg, color-mix(in srgb, var(--c) 14%, var(--theme-card-bg)) 0%, var(--theme-card-bg) 62%); }
+.wg-answer[hidden], .wg-answer [hidden] { display: none; }
+.wg-answer[data-s="ok"] { --c: var(--wg-green); }
+.wg-answer[data-s="warn"] { --c: var(--wg-amber); }
+.wg-answer[data-s="fault"] { --c: var(--wg-red); }
+.wg-answer-ic { display: grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; border-radius: 11px; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); }
+.wg-answer > div { flex: 1; min-width: 0; }
+.wg-answer strong { display: block; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.wg-answer-sub { display: block; font-size: 14px; line-height: 1.45; color: color-mix(in srgb, var(--wg-ink) 78%, transparent); }
+.wg-answer .ui-btn { flex: 0 0 auto; }
+@media (max-width: 560px) { .wg-answer { flex-wrap: wrap; } .wg-answer > div { flex-basis: calc(100% - 60px); } .wg-answer .ui-btn { flex: 1 1 100%; justify-content: center; } }
 .wg-head-actions { display: flex; align-items: center; gap: 10px; }
 .wg-refresh svg { transition: transform 0.9s ease; }
 .wg-refresh.is-spinning svg { transform: rotate(360deg); }
 /* the count of Needs you, in the header while that widget is not on the board */
-.wg-needs-pill { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--wg-red) 13%, transparent); color: var(--wg-red); font-size: 13px; font-weight: 650; white-space: nowrap; }
 .wg-seg button:focus-visible, .wg-acts button:focus-visible, .wg-remove:focus-visible, .wg-resize:focus-visible, .wg-add:focus-visible, .wg-cats button:focus-visible, .wg-menu button:focus-visible, .wg-toast button:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 
 /* the board: every widget is placed by script with a transform */

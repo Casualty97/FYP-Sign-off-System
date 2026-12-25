@@ -568,18 +568,31 @@ const dashboardBoard = (function () {
     window.addEventListener('pointerdown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
 
     // ---------- edit mode and the page header ----------
-    let headSig = '';
+    let headSig = '', answerSig = '';
+    // what needs somebody now, in one line under the title, whatever widgets are on the board
+    function drawAnswer() {
+        const a = W.answer(), box = document.getElementById('wg-answer'), sig = JSON.stringify(a);
+        if (sig === answerSig) return;
+        answerSig = sig;
+        box.hidden = false;
+        box.dataset.s = a.tone;
+        box.querySelector('.wg-answer-ic').innerHTML = icon(a.tone === 'ok' ? 'check' : a.tone === 'calm' ? 'clock' : 'alert', 20);
+        box.querySelector('strong').textContent = a.text;
+        box.querySelector('.wg-answer-sub').textContent = a.sub;
+        const go = box.querySelector('button');
+        go.hidden = a.id === undefined;
+        go.dataset.incident = a.id === undefined ? '' : a.id;
+    }
+    document.querySelector('#wg-answer button').addEventListener('click', (e) => openIncidentsPage(e.currentTarget.dataset.incident));
     function header() {
         if (!ready) return;
-        // the count of Needs you moves to the header while that widget is not on the board
-        const needs = items.some((i) => i.type === 'needs') ? 0 : W.needsCount() || 0;
-        const sig = (editing ? 'edit' : 'view') + needs;
+        drawAnswer();
+        const sig = editing ? 'edit' : 'view';
         if (sig !== headSig) {
             headSig = sig;
             head.innerHTML = editing
                 ? '<button type="button" class="ui-btn ui-btn-secondary" id="wg-reset">Reset</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-add">' + icon('plus') + 'Add widgets</button><button type="button" class="ui-btn ui-btn-primary" id="wg-done">Done</button>'
-                : (needs ? '<span class="wg-needs-pill" id="wg-needs">' + icon('bell', 14) + needs + (needs === 1 ? ' needs you' : ' need you') + '</span>' : '') +
-                    '<button type="button" class="ui-btn ui-btn-secondary wg-refresh" id="dashboard-refresh-btn">' + icon('refresh') + 'Refresh</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-edit">' + icon('grid') + 'Edit widgets</button>';
+                : '<button type="button" class="ui-btn ui-btn-secondary wg-refresh" id="dashboard-refresh-btn">' + icon('refresh') + 'Refresh</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-edit">' + icon('grid') + 'Edit widgets</button>';
         }
         sub.textContent = editing ? 'Drag a widget to move it, pull its corner to resize it, or right click it for more.' : updated || 'Loading...';
     }
