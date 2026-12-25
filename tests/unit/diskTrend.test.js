@@ -178,10 +178,10 @@ test('the pages say that the disk fills faster, with both rates', () => {
     const points = disk(30, (d) => 300 + Math.min(d, 26) + 30 * Math.max(0, d - 26));
     assert.match(cardSays(points, 660), /The disk may be full in about 14 days\. Between 10 and 21 days , Tue 5 to Sat 16 Jan\. Show details It fills faster now: 15\.5 GB a day in the last 7 days, 1\.0 GB a day before that\./);
     assert.match(cardSays(points, 660), /Daily growth 15\.5 GB \(last 7 days\) Readings used the last 30 days/);
-    assert.match(pageSays(points, 660), /Growth 15\.59 GB per day over the last 7 days, 1 GB before that/);
+    assert.match(pageSays(points, 660), /Growth 15\.5 GB per day over the last 7 days, 1 GB before that/);
     const even = disk(30, (d) => 300 + 5 * d);
     assert.ok(!/faster now/.test(cardSays(even, 500)) && !/before that/.test(pageSays(even, 500)));
-    assert.match(cardSays(disk(30, (d) => 300 + 30 * Math.max(0, d - 26)), 600), /15\.1 GB a day in the last 7 days, no growth before that\./);
+    assert.match(cardSays(disk(30, (d) => 300 + 30 * Math.max(0, d - 26)), 600), /15\.0 GB a day in the last 7 days, no growth before that\./);
 });
 
 test('the pages name the jump and the clean up that are left out, and say when it is too early to tell', () => {
