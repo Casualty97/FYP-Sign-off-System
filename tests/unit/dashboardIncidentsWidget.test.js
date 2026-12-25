@@ -29,6 +29,7 @@ async function rowsOf(open, closed) {
     await context.widgets.load(context.widgets.needsOf(it));
     const html = context.widgets.html(it, { w: 600, h: 400 }, 'Incidents');
     assert.equal(asked.length, 2);
+    assert.equal(html.split('<div class="wg-item" data-open-incident=').length - 1, open.length + closed.length, 'a click on a row opens its incident');
     return [...html.matchAll(/<i class="is-(\w+)"[^>]*><\/i><div><strong title="([^"]*)">.*?<\/strong><span title="([^"]*)">/g)].map((m) => m.slice(1));
 }
 

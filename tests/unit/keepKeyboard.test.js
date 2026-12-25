@@ -15,7 +15,7 @@ function pageOf() {
     const document = { body: { id: 'body' }, documentElement: {}, addEventListener: (type, fn) => { (heard[type] = heard[type] || []).push(fn); } };
     document.activeElement = document.body;
     const button = (id) => {
-        const b = { id, disabled: false, dataset: {}, closest: () => b, focus: (how) => { document.activeElement = b; focused.push([id, how]); (heard.focusin || []).forEach((fn) => fn({ target: b })); } };
+        const b = { id, disabled: false, dataset: {}, closest: () => b, focus: (how) => { if (b.disabled) return; document.activeElement = b; focused.push([id, how]); (heard.focusin || []).forEach((fn) => fn({ target: b })); } };
         return b;
     };
     const page = vm.createContext({ document, MutationObserver: class { constructor(fn) { watch = fn; } observe() {} } });
@@ -37,6 +37,17 @@ test('the button has the keyboard again once it works again, and the page does n
     p.turn(check, false);
     assert.equal(p.document.activeElement, check);
     assert.equal(JSON.stringify(p.focused.at(-1)), '["check",{"preventScroll":true}]');
+    // a button that was pressed and never switched off is not looked for when another one comes back
+    p.fire('click', { target: check }); p.document.activeElement = p.document.body;
+    p.turn(other, true); p.turn(other, false);
+    assert.equal(p.document.activeElement, p.document.body);
+});
+
+test('Enter in a field presses the button of its form, and the keyboard stays in the field', () => {
+    const p = pageOf(), field = p.button('field'), save = p.button('save');
+    field.focus(); p.fire('click', { target: save });
+    p.turn(save, true); p.turn(save, false);
+    assert.equal(p.document.activeElement, field);
 });
 
 test('a person who went on while it waited is left alone', () => {
@@ -49,6 +60,12 @@ test('a person who went on while it waited is left alone', () => {
         p.turn(check, false);
         assert.notEqual(p.document.activeElement, check, go);
     }
+    // the thing somebody went to is gone before the first button is back
+    const p = pageOf(), check = p.button('check'), next = p.button('next');
+    check.focus(); p.fire('click', { target: check }); p.turn(check, true);
+    next.focus(); p.document.activeElement = p.document.body;
+    p.turn(check, false);
+    assert.equal(p.document.activeElement, p.document.body);
 });
 
 test('a button drawn again while it waits hands the keyboard on to the new one', () => {

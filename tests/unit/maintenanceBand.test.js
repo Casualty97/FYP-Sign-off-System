@@ -55,7 +55,7 @@ test('the sentence names an open fault that the sign off check does not see', ()
     assert.equal(text(tablet({ evidence: {} })), 'a fault is open.', 'no name, so none is made up');
     assert.equal(text(open({ detector: 'disk', kind: 'full', title: 'Disk 91% full', evidence: { percent: 91 } })), 'the disk is almost full.');
     assert.equal(text(open({ detector: 'disk', kind: 'filling', title: 'Disk filling up' })), 'the disk is filling up.');
-    assert.equal(text(open({ detector: 'services', subject: 'email', title: 'Mail login failing (2 checks in a row)' })), 'no email can be sent.');
+    assert.equal(text(open({ detector: 'services', subject: 'email', title: 'Mail login failing (2 checks in a row)' })), 'emails may not be sent.');
     assert.equal(text(open({ detector: 'services', subject: 'database', title: 'Database down' })), 'a fault is open.', 'the sign off check just saved to it');
 });
 

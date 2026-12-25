@@ -41,7 +41,7 @@ const INCIDENT_DETECTOR_LABEL = {
     spike: 'Sudden spikes', timeOfDay: 'Unusual for the time of day', drift: 'Slow creep', disk: 'Disk filling up',
     services: 'Services down or slow', tablets: 'Named tablets offline', logs: 'Server errors', path: 'Visitor path check', test: 'Test'
 };
-const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questions: 'Questions', save: 'Saving a sign off' };
+const INCIDENT_PATH_STEP_LABEL = { start: 'Start screen', db: 'Database', questions: 'Questions', save: 'Saving a sign off', wall: 'Wall screen' };
 const INCIDENT_LIKELY = { high: 'Most likely', medium: 'Possible', low: 'Less likely' };
 const INCIDENT_SENSITIVITY = ['Very low', 'Low', 'Normal', 'High', 'Very high'];
 const INCIDENT_METRIC_LABEL = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };
@@ -323,7 +323,7 @@ function incidentFacts(incident) {
             if (e.firstSeen) add('First seen', incidentStamp(e.firstSeen));
             break;
         case 'path':
-            add(INCIDENT_PATH_STEP_LABEL[incident.subject] || incidentWords(incident.subject || 'step'), e.state === 'warn' ? 'Warning' : 'Down', '', e.state === 'warn' ? '' : 'bad');
+            add(INCIDENT_PATH_STEP_LABEL[incident.subject] || incidentWords(incident.subject || 'step'), e.state === 'warn' ? 'Warning' : e.state === 'silent' ? 'Leaves not loading' : 'Down', '', e.state === 'warn' ? '' : 'bad');
             if (incidentIsNumber(e.runs)) add('Failed checks', `${e.runs} in a row`);
             if (e.since) add('Since', incidentClock(e.since));
             if (e.summary) add('Last answer', incidentText(e.summary));
