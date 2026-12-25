@@ -50,10 +50,15 @@ test('every visitor path fault gets steps of its own: what is broken, what to lo
         const help = playbooks.helpFor(incident, advisor.ruleAdvice(incident));
         const all = texts(help);
         assert.equal(help.action, 'check-visitor-path', name);
-        assert.ok(help.steps.length >= 4, `${name} has real steps`);
+        const plain = help.steps.filter((s) => !s.means && !s.tell && !s.team);
+        assert.equal(plain.length, 3, `${name} has three steps for staff`);
+        for (const s of plain) assert.doesNotMatch(s.text, /Notepad|jsonl|npm run|the \*\*logs\*\* folder/, `${name} keeps the log file for the technical team`);
+        assert.match(plain[2].text, /IT support/, `${name} ends with who to call`);
+        assert.ok(help.steps.some((s) => s.team), `${name} has something for the technical team`);
+        assert.equal(help.steps.filter((s) => s.tell).length, name === 'db warn' ? 0 : 1, `${name} says what to tell visitors`);
         if (name !== 'db warn') assert.ok(help.steps[0].text.startsWith(incident.evidence.state === 'warn' ? rule.warn.means : rule.means), `${name} starts with what visitors meet`);
         assert.match(all, /\*\*Check again\*\*/, `${name} says how to test it now`);
-        assert.match(all, /tell the team|ask the team/i, `${name} says when to get help`);
+        assert.match(plain[2].text, /call IT support now|Ask IT support/, `${name} says when to get help`);
         first.add(help.steps.map((s) => s.text).join('\n'));
     }
     assert.equal(first.size, Object.keys(PATH_CASES).length, 'no two faults share the same steps');
@@ -131,8 +136,8 @@ test('the visitor path help never restarts, archives or promises a fix, and a st
         assert.doesNotMatch(all, /\b(?:this|that) (?:will )?fix(?:es)?\b|will be solved|probab/i, name);
         assert.doesNotMatch(all, IDLE, name);
     }
-    // MySQL stays with IT: nothing in a path check shows which service runs the kiosk's database
-    assert.match(texts(playbooks.helpFor(PATH_CASES['db down'], null)), /Do not restart a MySQL service yourself/);
+    // nothing in a path check shows which service runs the kiosk's database, so only the card of System Health may name one
+    assert.match(texts(playbooks.helpFor(PATH_CASES['db down'], null)), /do what the card says, and nothing else to MySQL/);
     // the evidence of an incident may still be the saved text
     const saved = { ...PATH_CASES['questions warn'], evidence: JSON.stringify(PATH_CASES['questions warn'].evidence) };
     assert.deepEqual(playbooks.helpFor(saved, null), playbooks.helpFor(PATH_CASES['questions warn'], null));

@@ -114,6 +114,7 @@ test('every code has words on the page, and only the start of a proven service t
         const text = [step.title, step.how, step.dont, ...step.soft].join(' ');
         assert.ok(!/undefined|null|NaN/.test(text), text);
         assert.equal(/choose Start/.test(text), one === 'start-service', one);
+        assert.match(step.tell, /Tell visitors who wait: "The kiosk cannot save sign offs right now\./);
         assert.ok(/Could not be read: what Windows says about the MySQL service\./.test(text), one);
     }
     const start = stepOf(local(stepFor({ reason: 'ECONNREFUSED', mysql: MINE, state: 'stopped', upMs: 50 * HOUR, freeBytes: 80 * GB })));

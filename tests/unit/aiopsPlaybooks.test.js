@@ -94,6 +94,24 @@ const ALL_CASES = [
     incident('drift', 'rising', 'memory', CLIMB), incident('drift', 'rising', 'disk', CLIMB), incident('drift', 'rising', 'disk', { shape: 'step', riseFrom: '08:10', riseTo: '08:30 on 16 Dec' }),
     ...['start', 'db', 'questions', 'save', 'other'].flatMap((step) => ['down', 'warn'].map((state) => incident('path', 'fault', step, { state })))
 ];
+test('the steps send nobody to the wrong server, the wrong log file or a cause that was not measured', () => {
+    // the tablets use the main server, never the kiosk server
+    assert.doesNotMatch(texts(playbooks.helpFor(incident('tablets', 'all-offline'), null).steps), /Kiosk server|Operating Hours/);
+    // a burst counts the errors of both servers together
+    assert.match(texts(playbooks.helpFor(incident('logs', 'burst', null, { value: 40 }), null).steps), /app-events-server\.jsonl\*\*, and then \*\*app-events-kiosk\.jsonl/);
+    for (const one of [incident('disk', 'full'), incident('disk', 'filling'), incident('drift', 'rising', 'disk', CLIMB)]) {
+        for (const action of playbooks.allowedFor(one)) {
+            const all = texts(playbooks.helpFor(one, { action }).steps);
+            assert.doesNotMatch(all, /most space/);
+            if (/Archive/.test(all)) assert.match(all, /frees less than the photos took/);
+        }
+    }
+    // a start can fail although the server answers: then only its data does not load
+    const after = playbooks.helpFor(incident('services', 'down', 'kiosk'), null, { fixKey: 'start-kiosk' }).fallback.steps;
+    assert.doesNotMatch(texts(after), /why the kiosk server stopped|until the kiosk answers/);
+    assert.ok(after.filter((s) => !s.team).every((s) => !/jsonl|Notepad/.test(s.text)) && after.some((s) => s.team && /jsonl/.test(s.text)));
+});
+
 const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localAi) => playbooks.allowedFor(one).flatMap((action) => {
     const help = playbooks.helpFor(one, { action }, { localAi });
     return help.steps.concat(help.fallback ? help.fallback.steps : []).map((s) => s.text);

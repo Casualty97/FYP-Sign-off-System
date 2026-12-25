@@ -410,6 +410,8 @@ const maintenanceLocal = (() => {
     };
     const STATE = { running: 'is running', stopped: 'is stopped', starting: 'is starting', stopping: 'is being stopped' };
     const UNREAD = { service: 'what Windows says about the MySQL service', room: 'how much space the drive has left' };
+    // without the database no sign off can be saved, whatever the reason
+    const TELL = 'Tell visitors who wait: "The kiosk cannot save sign offs right now. Please come back before you leave."';
     // null without a step, for a code this page does not know, and while the panel is too old to say what is so now
     function stepPart(db, old) {
         const s = isObj(db.step) ? db.step : null, name = s ? nameOf(s.service) : '';
@@ -419,7 +421,7 @@ const maintenanceLocal = (() => {
         const facts = [name && Object.prototype.hasOwnProperty.call(STATE, s.state) ? 'Windows says that ' + name + ' ' + STATE[s.state] + '.' : '',
             s.code === 'starting' && num(s.upMs) !== null ? 'The server PC has been on for ' + (span(s.upMs) || 'a short time') + '.' : '',
             Array.isArray(s.unread) && s.unread.length ? 'Could not be read: ' + and(s.unread.map((key) => UNREAD[key]).filter(Boolean)) + '.' : ''].filter(Boolean);
-        return { key: 'step', head: 'Your next step', title: got[0], how: got[1], dont: got[2], lines: [],
+        return { key: 'step', head: 'Your next step', title: got[0], how: got[1], dont: got[2], tell: TELL, lines: [],
             soft: facts.concat(['When the database answers again, this panel says so by itself. That is the sign that it worked.']) };
     }
 
@@ -477,7 +479,7 @@ const maintenanceLocal = (() => {
         if (!panel || typeof esc !== 'function') return '';
         const p = (text, cls) => '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(text) + '</p>';
         // the next step looks like the one of an incident (maintenanceGuide.js)
-        const step = (x) => '<div class="mt-go mt-local-do">' + p(x.head, 'mt-go-k') + p(x.title, 'mt-go-q') + p(x.how, 'mt-go-why') + (x.dont ? p(x.dont, 'mt-go-dont') : '') + x.soft.map((t) => p(t, 'mt-soft')).join('') + '</div>';
+        const step = (x) => '<div class="mt-go mt-local-do">' + p(x.head, 'mt-go-k') + p(x.title, 'mt-go-q') + p(x.how, 'mt-go-why') + (x.dont ? p(x.dont, 'mt-go-dont') : '') + p(x.tell, 'mt-go-tell') + x.soft.map((t) => p(t, 'mt-soft')).join('') + '</div>';
         const part = (x) => x.key === 'step' ? step(x) : '<div class="mt-sec mt-local-part"><h4>' + esc(x.head) + '</h4>' + (x.lines || []).map((t) => p(t)).join('') +
             (x.list && x.list.length ? '<ul class="mt-local-list">' + x.list.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
             (x.items && x.items.length ? '<ul class="mt-local-items">' + x.items.map((item) => '<li><strong>' + esc(item.head) + '</strong>' + item.lines.map((t) => '<span>' + esc(t) + '</span>').join('') + '</li>').join('') + '</ul>' : '') +
