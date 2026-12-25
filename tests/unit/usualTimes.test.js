@@ -125,9 +125,10 @@ test('a load test of thousands does not push the other days out of the read', as
     let id = 0;
     for (let day = 1; day <= 20; day++) for (let i = 0; i < 8; i++) put.run(NOW - day * DAY + i * 60000, ++id, 2, day === 20 ? 700 : null);
     for (let i = 0; i < 2300; i++) put.run(NOW - HOUR - i * 1000, ++id, 450, null); // from noon to 5 pm of today
+    for (let i = 0; i < 150; i++) put.run(NOW - 5 * DAY - HOUR + i * 1000, ++id, 900, null); // earlier on one day, before its 8 usual ones
     const run = async (sql, params) => lite.prepare(sql.replace(/INTERVAL (\d+) DAY/g, (_, n) => String(n * DAY)).replace(/TIMESTAMPDIFF\(MICROSECOND, (\w+), (\w+)\) DIV 1000/g, '$2 - $1')).all(...params.map(Number));
     const { steps } = await usual.usualTimes(undefined, { run, now: () => NOW });
-    assert.deepEqual([steps.line.n, steps.line.median, steps.line.p90], [170, 2, 2], '8 of each of the 20 days before and 10 of today');
+    assert.deepEqual([steps.line.n, steps.line.median, steps.line.p90], [172, 2, 2], '8 of each of the 20 days before, 2 more of the one with 158, and 10 of today');
     assert.equal(steps.wall2d.n, 8, 'the oldest day is read as well');
 });
 
