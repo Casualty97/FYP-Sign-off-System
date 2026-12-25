@@ -37,10 +37,10 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         try { value = Number((getSettings() || {}).pathCheckEverySeconds); } catch { value = NaN; }
         return Number.isFinite(value) && value > 0 ? value : DEFAULT_EVERY_SECONDS;
     };
-    const dueAt = () => {
+    const dueAt = (at = now()) => {
         const due = state.lastStartAt === null ? state.firstAt : state.lastStartAt + everySeconds() * 1000;
         // further away than any wait is: the clock of the PC was set back since the last run, so the next one is due now
-        return due - now() > Math.max(everySeconds() * 1000, firstRunDelayMs) ? now() : due;
+        return due - at > Math.max(everySeconds() * 1000, firstRunDelayMs) ? at : due;
     };
 
     function guarded(step, trigger) {
@@ -102,7 +102,8 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         if (state.timer.unref) state.timer.unref();
     }
     function tick() {
-        if (!state.inFlight && now() >= dueAt()) runNow({ trigger: 'timer' }).finally(schedule);
+        const at = now(); // one look at the clock: dueAt reads the settings, and a later look would never be due
+        if (!state.inFlight && at >= dueAt(at)) runNow({ trigger: 'timer' }).finally(schedule);
         else schedule();
     }
 
