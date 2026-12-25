@@ -6,7 +6,7 @@
 // slopeRange, diskOutlook and predictor are unit-tested in tests/unit/maintenancePredict.test.js.
 // <Jun Kai start>
 const forecast = require('../hardware/forecast');
-const { tOf } = require('../hardware/diskTrend'); // signOffTrend.js uses it with slopeRange
+const { tOf } = require('../hardware/diskTrend'); // the sign off time uses it with slopeRange
 const { hourlyDisk } = require('../hardware/diskPoints');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -22,7 +22,7 @@ const round1 = (x) => Math.round(x * 10) / 10;
 const cleanOf = (points) => (Array.isArray(points) ? points : []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v));
 
 // a straight line through the points: the growth a day and the standard error of that growth, or null. Only the sign off
-// time uses it (signOffTrend.js); a disk keeps what was written to it, so its growth is the average step (diskTrend.js)
+// time uses it; a disk keeps what was written to it, so its growth is the average step (diskTrend.js)
 function slopeRange(points) {
     const list = cleanOf(points);
     const n = list.length;
