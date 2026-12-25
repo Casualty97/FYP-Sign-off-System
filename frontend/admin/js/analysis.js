@@ -103,10 +103,10 @@ function renderFlaggedFeedback(items, feedbackCount) {
     const count = document.getElementById('flagged-count');
     const summary = document.getElementById('flagged-feedback-summary');
     if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="fr-empty">No flagged feedback. Nothing is hidden from the tree page.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="fr-empty">No flagged feedback. Archived submissions are not checked here.</td></tr>';
         if (count) count.hidden = true;
         foldFlagged();
-        if (summary) summary.textContent = 'The answers, the pledges and the names are checked. A flagged answer or pledge hides the submission from the tree page, a name does not.';
+        if (summary) summary.textContent = 'The answers, the pledges and the names are checked. A flagged answer or pledge normally hides the submission from the tree page, also after it is archived. A name hides nothing.';
         return;
     }
     // <Jun Kai end>
@@ -180,8 +180,8 @@ function renderFlaggedFeedback(items, feedbackCount) {
         const hidden = Object.values(grouped).filter((entry) => entry.answers.length || entry.comment).length;
         const named = Object.values(grouped).filter((entry) => entry.inName).length, texts = items.length - named;
         summary.textContent = [
-            texts && `${texts} flagged text${texts === 1 ? '' : 's'} in ${hidden} submission${hidden === 1 ? '' : 's'}. These submissions are hidden from the tree page.`,
-            named && `${named} visitor name${named === 1 ? ' holds' : 's hold'} a flagged word. A name alone hides nothing from the tree page.`
+            texts && `${texts} flagged text${texts === 1 ? '' : 's'} in ${hidden} submission${hidden === 1 ? '' : 's'}. A flagged answer or pledge normally hides the submission from the tree page.`,
+            named && `In ${named} submission${named === 1 ? '' : 's'} the name holds a flagged word. A name hides nothing from the tree page.`
         ].filter(Boolean).join(' ');
     }
     // <Jun Kai end>
@@ -635,7 +635,7 @@ async function analyzeFeedbackData() {
                     <div class="fr-facts">
                         <span><strong>Text responses analysed:</strong> ${total}</span>
                         <span><strong>Period:</strong> ${escapeHtml(summary.period || '')}</span>
-                        <span><strong>Pledges left out:</strong> ${Number(summary.pledgesLeftOut || 0)}, they are picked from a list and say nothing about the visit</span>
+                        <span><strong>Pledges left out:</strong> ${Number(summary.pledgesLeftOut || 0)}, a pledge says nothing about the visit</span>
                     </div>
                 </div>
             </div>

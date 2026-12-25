@@ -1994,8 +1994,8 @@ function isUsefulInsightText(text) {
     return true;
 }
 
-// <Jun Kai/> "fun" and "bad" are shorter than a useful text, but the rules know them
-const rulesCanRead = (text) => isUsefulInsightText(text) || judge(text).words.length > 0;
+// <Jun Kai/> the rules also read "fun", "bad" and "ok". All of them count, or five times "bad" beside twenty "ok" looks like nothing but complaints
+const rulesCanRead = (text) => isUsefulInsightText(text) || (!!text && text.length < 4 && !/^([0-9.\-/]+|yes|no|n\/a)$/i.test(text));
 
 function countKeywordHits(text, keywords) {
     const lower = text.toLowerCase();
@@ -2071,7 +2071,7 @@ function buildInsightCategories(items, categories, sentimentFilter) {
     return categories.map(category => {
         const matches = items.filter(item => {
             if (sentimentFilter && item.sentiment !== sentimentFilter) return false;
-            // <Jun Kai start> by the rules: only the parts of the text that made its tone. An engine's answers as before
+            // <Jun Kai start> by the rules: the parts of the text that made its tone. An engine's answers as before
             if (item.about !== undefined) return names(item.about, category.keywords);
             // <Jun Kai end>
             return countKeywordHits(item.text, category.keywords) > 0;
@@ -2119,7 +2119,7 @@ function buildSuggestedActions(concerns, sentiment) {
     if (actions.length === 0) {
         actions.push({
             title: 'Nothing to act on yet',
-            action: 'No common concern was found in the negative responses.',
+            action: 'No common concern was found in the negative responses. The ratings are not read for this.', // <Jun Kai/>
             priority: 'Low'
         });
     }
@@ -2297,7 +2297,7 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
     if (manyNegativeAnswers || pendingPledges.length >= 2) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
-            negativeThisWeek.length >= 5 || pendingPledges.length >= 4 ? 'high' : 'medium',
+            (manyNegativeAnswers && negativeThisWeek.length >= 5) || pendingPledges.length >= 4 ? 'high' : 'medium', // <Jun Kai/>
             manyNegativeAnswers ? 'Negative feedback needs review' : 'Pledges wait for a decision', // <Jun Kai/>
             `${negativeThisWeek.length} negative answer${negativeThisWeek.length === 1 ? '' : 's'} this week and ${pendingPledges.length} pledge${pendingPledges.length === 1 ? '' : 's'} waiting for a decision.`, // <Jun Kai/>
             // <Jun Kai start>

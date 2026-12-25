@@ -68,6 +68,8 @@ test('a notice about waiting pledges speaks of pledges, not of a concern that no
     t.after(() => { waiting = false; });
     waiting = true;
     pledges = [preset('env-litter'), preset('soc-help')];
+    answers = visit(...Array(5).fill('It was slow'), ...Array(20).fill('It was fun'));
+    assert.deepEqual((await alerts()).map((one) => [one.title, one.severity]), [['Pledges wait for a decision', 'medium']], 'five of 25 are not many');
     answers = visit('It was fun');
     let [notice] = await alerts();
     assert.deepEqual([notice.title, notice.message], ['Pledges wait for a decision', '0 negative answers this week and 2 pledges waiting for a decision.']);
@@ -84,6 +86,23 @@ test('a word counts as a whole word, and "not" is heard', async () => {
         'I got my badge and a photo': 'neutral', 'The staff were unfriendly': 'negative', 'It was not good': 'negative',
         'Not bad at all': 'positive', 'No problem finding the booth, great staff': 'positive', 'It was good': 'positive'
     });
+});
+
+test('short answers count, so a few complaints among many "ok" are not all there is', async () => {
+    pledges = [];
+    answers = visit('bad', 'sad', 'meh', 'bad', 'bad', ...Array(20).fill('ok'), '5', 'yes', 'no', '');
+    assert.deepEqual((await report()).sentiment, { positive: 0, neutral: 20, negative: 5, total: 25 });
+    assert.deepEqual((await alerts()).map((one) => one.id), []);
+});
+
+test('"Climate change" names no fault of the kiosk, and the pledge "Waste less food" is no comment about food', async () => {
+    answers = visit(...Array(3).fill('Climate change is a big problem and we can all help'));
+    const { insights } = await report();
+    assert.equal(JSON.stringify([insights.topConcerns, insights.suggestedActions]).includes('Performance'), false);
+    answers = visit('It was fun');
+    pledges = Array(6).fill(preset('env-food'));
+    assert.deepEqual((await alerts()).map((one) => one.id), ['monitoring-normal']);
+    assert.deepEqual((await report()).insights.suggestedActions.map((one) => one.action), ['No common concern was found in the negative responses. The ratings are not read for this.']);
 });
 
 test('the same words under two questions may have two tones', async () => {

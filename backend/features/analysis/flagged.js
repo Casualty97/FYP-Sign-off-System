@@ -3,33 +3,88 @@
 //   * Added keyword-based flagging for potential issues (e.g. "bad", "worst", "disappointed") (Done by Yu Kang)
 //   * Admin dashboard highlights flagged feedback for review (Done by Yu Kang)
 
-// <Jun Kai start>
-// The words and the rules around them ("not bad", "a threat to poor countries") stand in wordRules.js. The question is never
-// used here, because the tree asks without it: the list and the tree have to give the same answer.
-const { flaggedWords, FLAGGED_WORDS: FLAGGED_FEEDBACK_KEYWORDS } = require('./wordRules');
+const { judge } = require('./wordRules'); // <Jun Kai/>
+
+const FLAGGED_FEEDBACK_KEYWORDS = [
+    'awful',
+    'bad',
+    'broken',
+    'complaint',
+    'crash',
+    'disappointed',
+    'disappointing',
+    'dumb',
+    'error',
+    'fail',
+    'failed',
+    'frustrated',
+    'hate',
+    'horrible',
+    'idiot',
+    'inappropriate',
+    'offensive',
+    'pathetic',
+    'poor',
+    'problem',
+    'rubbish',
+    'stupid',
+    'terrible',
+    'threat',
+    'useless',
+    'violence',
+    'violent',
+    'worst'
+];
+
+// <Jun Kai start> in a pledge "rubbish" is what a visitor picks up: one of the pledges that the kiosk suggests says so
+// (pledgePresets in backend/config/defaults/parametersConfig.json). In an answer the word is still a complaint.
+const PLEDGE_KEYWORDS = FLAGGED_FEEDBACK_KEYWORDS.filter((word) => word !== 'rubbish');
+// <Jun Kai end>
 
 function normalizeFlaggedText(value) {
     return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
-const answer = (text, matchedKeywords) => ({ flagged: matchedKeywords.length > 0, matchedKeywords, text: normalizeFlaggedText(text) });
-const analyzeFlaggedFeedbackText = (text) => answer(text, flaggedWords(text));
+// <Jun Kai start>
+// A word counts with its endings ("crashed", "idiots"). These are typing mistakes, and insults and threats that the list lacks
+const MORE_WORDS = ['terribl', 'terible', 'horribl', 'horible', 'disappoint', 'dissapoint', 'disapoint', 'frustrat', 'moron', 'bastard', 'bitch', 'asshole', 'fuck', 'shit', 'retard',
+    'shut up', 'kill', 'beat', 'punch', 'stab', 'burn', 'bomb'];
+// The tree asks for every leaf every few seconds and most texts hold none of the words, so they get this quick look only
+const MAYBE = new RegExp(`${[...FLAGGED_FEEDBACK_KEYWORDS, ...MORE_WORDS].join('|').replace('shut up', 'shut')}|([a-z])\\1\\1`, 'i');
 
-// in a pledge "rubbish" is what a visitor picks up: one of the pledges that the kiosk suggests says so
-// (pledgePresets in backend/config/defaults/parametersConfig.json). In an answer the word is still a complaint.
-const analyzeFlaggedPledge = (text) => answer(text, flaggedWords(text).filter((word) => word !== 'rubbish'));
+// "not bad" and "plastic is a threat to turtles" are left out by the rules of wordRules.js. The question is not used,
+// because the tree gets all answers of a visitor as one text without the questions
+function getFlaggedKeywordMatches(text, keywords) {
+    if (!text || !MAYBE.test(text)) return [];
+    return judge(text).standing.filter((word) => [...keywords, ...MORE_WORDS].some((start) => word.startsWith(start)));
+}
+// <Jun Kai end>
+
+function analyzeFlaggedFeedbackText(text, keywords = FLAGGED_FEEDBACK_KEYWORDS) {
+    const normalizedText = normalizeFlaggedText(text);
+    const matchedKeywords = getFlaggedKeywordMatches(text, keywords); // <Jun Kai/>
+
+    return {
+        flagged: matchedKeywords.length > 0,
+        matchedKeywords,
+        text: normalizedText
+    };
+}
+
+// <Jun Kai start>
+const analyzeFlaggedPledge = (text) => analyzeFlaggedFeedbackText(text, PLEDGE_KEYWORDS);
 
 // one submission: its pledge first, then its answers
 function isFeedbackFlagged(textValues) {
     const [pledge, ...answers] = Array.isArray(textValues) ? textValues : [textValues];
     return analyzeFlaggedPledge(pledge).flagged || answers.some((text) => analyzeFlaggedFeedbackText(text).flagged);
 }
+// <Jun Kai end>
 
 module.exports = {
     FLAGGED_FEEDBACK_KEYWORDS,
     analyzeFlaggedFeedbackText,
-    analyzeFlaggedPledge,
+    analyzeFlaggedPledge, // <Jun Kai/>
     isFeedbackFlagged,
     normalizeFlaggedText
 };
-// <Jun Kai end>

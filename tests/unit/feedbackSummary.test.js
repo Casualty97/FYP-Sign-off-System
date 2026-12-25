@@ -86,7 +86,7 @@ test('the page shows the sentences of the server and works out no tone of its ow
     const html = elements['feedback-analysis-output'].innerHTML;
     assert.match(html, /Most responses are &lt;neutral&gt; \(99 of 100\)\./);
     assert.match(html, /<strong>Period:<\/strong> 12 Nov 2026 to 25 Dec 2026, without archived feedback/);
-    assert.match(html, /<strong>Pledges left out:<\/strong> 7, they are picked from a list and say nothing about the visit</);
+    assert.match(html, /<strong>Pledges left out:<\/strong> 7, a pledge says nothing about the visit</);
     assert.match(html, /<h4>Summary<\/h4>/);
     assert.doesNotMatch(html, /overall tone|All time<\/span>|AI insight|undefined|repeated/);
 });
