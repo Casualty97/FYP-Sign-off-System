@@ -241,7 +241,7 @@ const maintenanceVerdict = (() => {
         // sign off) while step 2 passed only asks for a look: the fault can be in that one function, not the whole database
         const dbOwn = stepOf(o, 'db'), dbBad = out.database.s === 'fail' && pick(['questions', 'save']).find((x) => x.state === 'down');
         if (dbBad && dbOwn && dbOwn.state === 'ok') {
-            out.database = { s: 'warn', line: out.database.line, title: 'Step ' + STEP[dbBad.key].n + ' failed: ' + (dbBad.summary || 'no answer') + '. The database answered its own check (step 2), so this does not show the whole database is down.' };
+            out.database = { s: 'warn', line: out.database.line, title: STEP[dbBad.key].label + ' failed: ' + (dbBad.summary || 'no answer') + '. The database answered its own check, so this does not show the whole database is down.' };
         }
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: 'Login fails', title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };

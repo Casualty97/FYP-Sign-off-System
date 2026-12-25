@@ -647,9 +647,8 @@ function miFaultView(fault) {
     fault.classList.toggle('is-failed', failed);
     miSet(P.tag, '<i></i>' + tag);
     miText(P.title, incidentText(String(inc.title || 'Incident #' + key)));
-    const step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
-    miText(P.sub, (step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path. ' : '') +
-        (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
+    const seen = Number(inc.occurrences) || 0;
+    miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
     // the step by step help for a slow database, under the fix. It is worked out first, because it can put a newer guide into data
     const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.html(key, data) : '';
     miSet(P.body, miEffectHtml(inc, failed) + '<section class="mt-sec">' + miFlagHtml(inc) + miLinkedHtml(inc) + miAdviserHtml(inc) + miFixHtml(inc, data) + guide + '</section>');
@@ -1154,7 +1153,7 @@ function miFeedRows() {
         const fault = bad && Array.isArray(o.faults) ? o.faults.find((f) => f.step === bad.key) : null;
         const ok = steps.filter((x) => x.state === 'ok').length;
         let text;
-        if (bad) text = 'Path check: ' + (st ? 'step ' + st.n + ', ' + st.label.toLowerCase() + ', ' : 'a step ') + (bad.state === 'down' ? 'failed.' : 'needs a look.');
+        if (bad) text = 'Path check: ' + (st ? st.label.toLowerCase() : 'a step') + ' ' + (bad.state === 'down' ? 'failed.' : 'needs a look.');
         else if (mtVerdict().base === 'meant') text = 'Path check passed. ' + maintenanceVerdict.closedText(o);
         else text = 'Path check passed: ' + (ok === steps.length ? 'all ' + ok + ' steps.' : ok + ' of ' + steps.length + ' steps, the rest not checked.');
         rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', text });
@@ -1751,7 +1750,7 @@ function miPaintFile() {
     const extra = miFileView(key, inc, data, entry, st);
     const note = extra.note ? '<p class="mt-soft mt-file-ep">' + miEsc(extra.note.trim()) + '</p>' : '';
     const end = miEnding(inc), fix = miFix(inc, data), run = miRun(inc), step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
-    const where = step ? 'Step ' + maintenanceVerdict.STEP[step].n + ' of the visitor path: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
+    const where = step ? 'Visitor sign off: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
     const logged = inc.detector === 'path' ? 'Logged by the path check' : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
     const approved = run && run.automatic && run.proof ? 'No approval needed: the fix ' + (run.proof === 'nothing' ? 'was due by itself' : 'ran by itself')
         : run && run.by && !run.automatic ? 'Approved by ' + run.by

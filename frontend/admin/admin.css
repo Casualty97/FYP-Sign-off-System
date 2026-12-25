@@ -10412,7 +10412,8 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 /* the arrow to the next step */
 .mt-step:not(:last-child)::after { content: ""; position: absolute; right: -16px; top: 50%; width: 7px; height: 7px; border-top: 2px solid color-mix(in srgb, var(--wg-ink) 34%, transparent); border-right: 2px solid color-mix(in srgb, var(--wg-ink) 34%, transparent); transform: translateY(-50%) rotate(45deg); pointer-events: none; }
 .mt-step-ic { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: 13px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
-.mt-step-ic i { position: absolute; right: -6px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border: 2px solid var(--theme-card-bg); border-radius: 50%; background: var(--c); color: #fff; }
+.mt-step-ic i { position: absolute; right: -6px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border: 2px solid var(--theme-card-bg); border-radius: 50%; background: var(--c); color: #fff; font-size: 12px; font-style: normal; font-weight: 800; line-height: 1; }
+.mt-step-ic i svg { stroke-width: 3.5; }
 .mt-step-text { flex: 1; min-width: 0; }
 .mt-step strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.35; }
 .mt-step-line { display: block; font-size: 13px; line-height: 1.4; color: var(--wg-soft); font-variant-numeric: tabular-nums; }

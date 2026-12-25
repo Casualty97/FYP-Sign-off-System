@@ -23,6 +23,8 @@ function statusOf(change = {}, { at = NOW - 2 * MIN, now = NOW, ...more } = {}) 
     const state = steps.some((s) => s.state === 'down') ? 'down' : steps.some((s) => s.state === 'warn') ? 'warn' : 'ok';
     return { state, note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: iso(now + 3 * MIN), lastRun: { at: iso(at), trigger: 'timer', state, steps }, ...more };
 }
+// the first of the five steps at the top of the page: its colour, its short words and the sentence behind it
+const startCard = (o) => { const c = mv.cards(o, { now: NOW })[0]; return [c.s, c.text, c.title]; };
 const answer = (status, { tablets = tabletsCheck([20]), open = { open: true }, hours = null, now = NOW } = {}) => ({ ...status, readiness: decide({ status, open, hours, tablets, now }) });
 
 const TABLETS = {
@@ -168,8 +170,8 @@ test('the opening state is the one of now, not the one of the last run', () => {
     assert.deepEqual([closed.s, closed.dot], ['meant', 'Closed'], 'it closed after the run');
     assert.ok(closed.sub.startsWith(`Visitors see the closed screen until ${clock(NOW + H)}.`));
     assert.equal(mv.nodes(o, [], NOW).kiosk.s, 'closed', 'the map says the same');
-    // the sentence under the map is about the run
-    assert.doesNotMatch(mv.caption(o), /found the kiosk closed/);
+    // the first step says how the kiosk is now, not how the run found it
+    assert.deepEqual(startCard(o), ['closed', 'Closed now', 'The kiosk is closed by Operating Hours.']);
     assert.deepEqual([closed.text, mv.closedText(o)], ['The kiosk is closed by Operating Hours.', 'The kiosk is closed by Operating Hours.']);
     // Close kiosk: no opening time, and what opens it again
     const byAdmin = mv.verdict(answer(statusOf(), { open: { open: false, opensAt: null, byAdmin: true } }), { now: NOW });
@@ -178,9 +180,10 @@ test('the opening state is the one of now, not the one of the last run', () => {
     const run = answer(statusOf({ start: { detail: { open: false, opensAt: null, byAdmin: true } } }), { open: { open: false, byAdmin: true } });
     assert.equal(mv.chips(run, NOW).find((c) => c.key === 'start').b, 'Closed by an admin');
     assert.match(mv.nodes(run, [], NOW).kiosk.title, /^Closed by an admin/);
-    assert.match(mv.caption(run), /found the kiosk closed by an admin,/);
+    assert.deepEqual(startCard(run), ['closed', 'Closed now', 'The kiosk is closed by an admin.']);
     assert.equal(answer(statusOf(), { open: { open: true, byAdmin: true } }).readiness.byAdmin, false);
-    assert.match(mv.caption(answer(statusOf(closedRun), { open: { open: false } })), /found the kiosk closed/);
+    assert.deepEqual(startCard(answer(statusOf(closedRun), { open: { open: false } })), ['closed', 'Closed now', 'The kiosk is closed by Operating Hours.']);
+    assert.equal(startCard(answer(statusOf(closedRun)))[0], 'ok', 'it opened after the run');
 });
 
 test('the page claims nothing from codes of another run, from no codes and from an answer that is too old', () => {

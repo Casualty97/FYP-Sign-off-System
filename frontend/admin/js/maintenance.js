@@ -4,7 +4,7 @@
 // are in maintenanceIncidents.js, and the timeline and the disk prediction are in maintenanceTimeline.js. Every role can open the page and press Check now. Each source loads and fails
 // on its own: the check every 10 seconds, the PC readings every 5 seconds and System Health every minute.
 const MT_NODES = {
-    tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. Step 1 starts here, the way a visitor starts.' },
+    tablets: { name: 'Tablets', icon: 'tablet', col: 'a', row: 1, about: 'The feedback tablets in the centre. A visitor starts here.' },
     // the steps of each box come from the one table of parts and steps (maintenanceDependencies.js). The start screen comes from the
     // admin server, so it sits on the path row; the kiosk server only feeds the walls and sits above it
     admin: { name: 'Admin server', icon: 'server', col: 'k', row: 1, steps: maintenanceVerdict.stepsFor('admin'), about: 'Serves the tablets and these admin pages, and keeps every fault the kiosk finds and what was done about it.' },
@@ -114,7 +114,7 @@ function mtLayout() {
     const fr = cx.d + cw.d / 2 + fx; cx.o = W - e0 - cw.o / 2;
     // the rows never drift far apart on a tall map: the spare height goes above and below the frame instead
     const fpT = lab + 5, fpB = 7, used = rh[0] + rh[1] + rh[2], free = (H0 - lab - fpT - fpB - 1 - used) / 2;
-    const g = mtClamp(free, 3, 40), ft = lab + Math.max(0, free - g);
+    const g = mtClamp(free, 3, 76), ft = lab + Math.max(0, free - g);
     const cy = [ft + fpT + rh[0] / 2]; cy[1] = cy[0] + rh[0] / 2 + g + rh[1] / 2; cy[2] = cy[1] + rh[1] / 2 + g + rh[2] / 2;
     const fb = cy[2] + rh[2] / 2 + fpB;
     Object.keys(MT_NODES).forEach((id) => {
@@ -156,7 +156,7 @@ function mtFitHead() {
     E.views.style.setProperty('--mt-head-b', Math.ceil(E.head.offsetTop + E.head.offsetHeight + 8) + 'px');
 }
 // the five steps under the band. A step is only written when it changed, so a button keeps its focus
-const MT_STEP_MARK = { ok: 'check', warn: 'alert', fail: 'cross', closed: 'clock', idle: 'minus' };
+const MT_STEP_MARK = { ok: 'tick', fail: 'close', closed: 'pause', idle: 'minus' };
 function mtPaintSteps(cards) {
     const E = mt.el;
     cards.forEach((c) => {
@@ -168,7 +168,7 @@ function mtPaintSteps(cards) {
         el.dataset.key = key;
         el.dataset.s = c.s;
         E.stepLine[c.key].textContent = c.text;
-        mtQ('.mt-step-ic i', el).innerHTML = uiIcon(MT_STEP_MARK[c.s], 11);
+        mtQ('.mt-step-ic i', el).innerHTML = c.s === 'warn' ? '!' : uiIcon(MT_STEP_MARK[c.s], 11);
         el.setAttribute('aria-label', c.name + ': ' + c.text + '. Show details');
     });
 }
@@ -206,7 +206,8 @@ function mtPaint() {
     const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
     if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
     E.band.dataset.s = down ? down.s : v.s;
-    mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(down ? down.icon : v.icon, 16);
+    const icon = down ? down.icon : v.icon;
+    mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(icon === 'check' ? 'tick' : icon, 27);
     // an open incident that the sentence does not name shows as a pill at the end of the band, in amber
     const pill = document.getElementById('mt-pill');
     pill.hidden = !said.pill;
