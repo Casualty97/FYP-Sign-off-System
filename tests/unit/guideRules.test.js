@@ -360,6 +360,26 @@ test('a row that says running while this server is not working on it proves noth
     assert.deepEqual([both.outcome, both.runs.map((r) => r.ended)], ['lead', ['not-saved', 'known']], 'a sure run beside it is still a lead');
 });
 
+test('an end that was never saved is not waited for once nothing can write it any more', () => {
+    const row = run(at(11), null, { live: false });
+    const gone = archive([row], { busy: false, starting: false });
+    assert.deepEqual([...short(gone), gone.runs, Object.hasOwn(gone, 'waiting'), rules.mayAsk(gone)], ['unknown', 'not-recorded', [{ start: at(11), end: null, ended: 'not-recorded', order: null }], false, false]);
+    // another archive is worked on, the server has just started, or nobody said whether it has
+    for (const more of [{ busy: true, starting: false }, { busy: false, starting: true }, { busy: false }]) assert.deepEqual([...short(archive([row], more)), archive([row], more).runs[0].ended], ['unknown', 'too-early', 'not-saved'], JSON.stringify(more));
+    // it proves no order and no cause, and it does not hide the run beside it
+    const both = archive([row, run(at(12), at(24))], { busy: false, starting: false });
+    assert.deepEqual([...short(both), both.runs.map((r) => [r.ended, r.order]), rules.mayAsk(both)], ['lead', null, [['not-recorded', null], ['known', 'unclear']], false]);
+    // it was seen running, and its end did not reach the table. That its end is not recorded takes the place of "still running",
+    // and with nothing running the last step is offered
+    const events = [started(1240, { archive: archive([run(at(11), null)]) }), answered(33, 'backup', 'no'), answered(35, 'disk', 'nothing')];
+    assert.deepEqual([next(events).next, left(next(events))], ['recheck', [['restart', 'archive-not-known']]]);
+    events.push(rechecked(45, 1100, { checks: [gone] }));
+    const { archive: kept } = rules.stateOf(events, OPENED).checks;
+    assert.deepEqual([...short(kept), kept.runs[0].ended], ['unknown', 'not-recorded', 'not-recorded']);
+    assert.deepEqual([next(events).next, next(events).again, left(next(events))], ['restart', [], []]);
+    assert.deepEqual(left(next(events, { busy: true })), [['restart', 'archive-running']], 'one that began since then still holds it back');
+});
+
 test('no archive is recorded only when the table was really read', () => {
     for (const rows of [null, undefined, {}, 'none', new Error('timed out')]) assert.deepEqual(short(archive(rows, { busy: true })), ['unknown', 'unreadable']);
     assert.deepEqual(short(archive([], { busy: undefined })), ['unknown', 'unreadable']);

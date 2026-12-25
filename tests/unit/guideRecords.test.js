@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { format } = require('mysql2');
-const { createRecords, refusalOf, MOST } = require('../../backend/features/maintenance/guideRecords');
+const { createRecords, refusalOf, MOST, RECOVERY_MS } = require('../../backend/features/maintenance/guideRecords');
 const { archiveThen, readingOf, waitsSince } = require('../../backend/features/maintenance/guideRules');
 const serverDiagnosis = require('../../backend/features/maintenance/serverDiagnosis');
 const incidentEvidence = require('../../backend/features/maintenance/incidentEvidence');
@@ -251,7 +251,13 @@ test('an archive that is running, that is being prepared, or that ends while it 
     const running = { archives: [{ id: 31, started_at: at(12), finished_at: null, status: 'running' }] };
     const seen = async (more) => { const { outcome, reason, runs } = await kiosk(more).one('archive'); return [outcome, reason, runs.map((r) => [r.start, r.ended, r.order])]; };
     assert.deepEqual(await seen({ ...running, busy: () => true, live: 31 }), ['lead', null, [[at(12), 'running', 'unclear']]]);
-    assert.deepEqual(await seen(running), ['unknown', 'too-early', [[at(12), 'not-saved', null]]], 'the row says running, but this server is not working on it');
+    // the row says running, but this server is not working on it. The end can still come while another archive is worked on, and
+    // for 20 minutes after a start of the server, because its recovery writes one. After that nothing writes it any more
+    const [early, never] = [['unknown', 'too-early', [[at(12), 'not-saved', null]]], ['unknown', 'not-recorded', [[at(12), 'not-recorded', null]]]];
+    assert.deepEqual([await seen({ ...running, busy: () => true }), await seen({ ...running, upMs: 20 * MIN - 1 }), await seen({ ...running, upMs: 20 * MIN }), await seen(running)], [early, early, never, never]);
+    // a row of last week that never got its end says the same. Beside an archive that is running, that one is the lead
+    assert.deepEqual(await seen({ archives: [{ started_at: at(12) - 7 * DAY, finished_at: null, status: 'deleting' }] }), ['unknown', 'not-recorded', [[at(12) - 7 * DAY, 'not-recorded', null]]]);
+    assert.deepEqual((await seen({ archives: [{ started_at: at(2), finished_at: null, status: 'running' }, { ...running.archives[0] }], busy: () => true, live: 31 })).slice(0, 2), ['lead', null]);
     assert.deepEqual(await seen({ busy: () => true }), ['unknown', 'too-early', []], 'it has no row yet');
     // busy only at the start, or only at the end of the read
     for (const times of [[true, false], [false, true]]) assert.deepEqual(await seen({ busy: () => times.shift() }), ['unknown', 'too-early', []]);
@@ -269,6 +275,12 @@ test('an archive that is running, that is being prepared, or that ends while it 
     assert.deepEqual(await seen({ archives: [{ started_at: at(10), finished_at: at(3), status: 'done' }] }), ['unknown', 'not-recorded', [[at(10), 'not-known', null]]]);
     const back = (start) => seen({ archives: [{ started_at: start, finished_at: at(-3000), status: 'done' }] });
     assert.deepEqual([(await back(at(9) - DAY))[1], (await back(at(9) - DAY - 1000))[1]], ['not-recorded', null], 'it counts for a day');
+});
+
+test('the wait after a start of the server covers the second try of the recovery', () => {
+    const text = fs.readFileSync(path.join(__dirname, '../../backend/features/archive/visitorScheduler.js'), 'utf8');
+    const minutesOf = (name) => Number(new RegExp(`const ${name} = (\\d+) \\* 60 \\* 1000;`).exec(text)[1]);
+    assert.ok(RECOVERY_MS > (minutesOf('FIRST_TICK_MS') + minutesOf('TICK_MS')) * MIN, `${minutesOf('FIRST_TICK_MS')} and ${minutesOf('TICK_MS')} minutes`);
 });
 
 test('an export, a download or a clean up is a lead with what its audit row stands for', async () => {
@@ -338,8 +350,41 @@ test('an archive or a delete that wrote its row after the alarm counts up to the
     for (const memory of [table, [], third.slice(-1)]) {
         const k = kiosk({ rounds: memory, table, now: day(2) + 210 * MIN, ...archives(day(2) + 100 * MIN) });
         const got = await k.ask(['archive'], shut);
-        assert.deepEqual([got.asked.lastNormal, got.asked.archiveTo, got.checks[0].outcome], [at(9), at(16, 5), 'clear'], `${memory.length} rounds in memory`);
+        assert.deepEqual([got.asked.lastNormal, got.asked.archiveTo, got.checks[0].outcome], [at(9), at(17), 'clear'], `${memory.length} rounds in memory`);
     }
+});
+
+test('an archive that began after the first normal check gives the same while the incident is open and once it has closed', async () => {
+    // slow from 2:14 to 2:16 pm, normal from 2:19 pm on, and closed by itself at 2:47 pm
+    const rounds = [...NORMAL, ...SLOW.slice(0, 3), ...Array.from({ length: 9 }, (_, i) => round(at(19 + 5 * i), 12))];
+    const seen = { last_seen_at: iso(at(16, 5)) };
+    const shut = { ...seen, status: 'resolved', resolved_at: iso(at(47)) };
+    const look = async (row, now, more, own = rounds) => {
+        const k = kiosk({ archives: row ? [{ status: 'done', ...row }] : [], rounds: own.filter((r) => Date.parse(r.at) <= now), now, admin: series(ADMIN, at(-200, 10), now) });
+        const { asked, checks: [archive], serverOnly: { runs, unread } } = await k.ask(['archive'], incident(more));
+        const reading = { ms: 12, failed: false, line: 500, at: at(46), steady: 9e6, pid: ADMIN, started: STARTED, rounds: 'ok' };
+        const said = archiveThen({ asked, archive, runs, unread, readings: [reading], everySeconds: 300, maxAgeMs: 11 * MIN, clockJumpMs: 5000 });
+        return { ...archive, readAt: null, to: null, said, until: archive.to };
+    };
+    const both = async (row, own) => { const [open, closed] = [await look(row, at(46), seen, own), await look(row, at(61), shut, own)]; assert.deepEqual({ ...closed, until: null }, { ...open, until: null }); return closed; };
+    const late = await both({ started_at: at(25), finished_at: at(35) });
+    assert.deepEqual([late.outcome, late.reason, late.runs, late.until, late.said], ['lead', null, [{ start: at(25), end: at(35), ended: 'known', order: 'after-end' }], at(47), null]);
+    // one slow answer at 2:29 pm that raised no alarm: the slow answers are over after that one, open or closed
+    const blip = rounds.map((r) => (r.at === iso(at(29)) ? round(at(29), 700) : r));
+    assert.deepEqual([(await both({ started_at: at(33), finished_at: at(35) }, blip)).runs[0].order, (await both({ started_at: at(35), finished_at: at(36) }, blip)).runs[0].order], ['after', 'after-end']);
+    assert.equal((await both(null)).outcome, 'clear');
+    // up to the closing, and a row from after it belongs to nothing here
+    const last = async (start) => (await look({ started_at: start, finished_at: start + MIN }, at(61), shut)).outcome;
+    assert.deepEqual([await last(at(47, 15)), await last(at(47, 16))], ['lead', 'clear']);
+    // a delete is written when it is done, so the same holds for it. An export and the PC samples count up to the first check
+    // that was normal again: here an export and a busy PC 2 minutes after the alarm was last seen, and an export after that
+    const others = async (now, more) => {
+        const samples = minutes(-60, 60).map((s) => (s.sampled_at === at(18, 30) ? { ...s, cpu_percent: '95.0' } : s));
+        const k = kiosk({ rounds: rounds.filter((r) => Date.parse(r.at) <= now), now, samples, audit: [[at(18), 'DOWNLOAD_EXCEL'], [at(25), 'DELETE_ARCHIVE_BY_DATE'], [at(26), 'DOWNLOAD_EXCEL']].map(([created_at, action]) => ({ created_at, action })) });
+        const [exports, pc] = (await k.ask(['exports', 'pc'], incident(more))).checks;
+        return [exports.outcome, exports.jobs.map((job) => job.at).sort(), exports.to, pc.outcome, pc.reason, pc.highestAt.cpu, pc.to];
+    };
+    for (const [now, more] of [[at(46), seen], [at(61), shut]]) assert.deepEqual(await others(now, more), ['lead', [at(18), at(25)], at(19), 'lead', null, at(18, 30), at(19)], more.status);
 });
 
 test('the check of the servers is about the newest opening, and says when it is too early for it', async () => {

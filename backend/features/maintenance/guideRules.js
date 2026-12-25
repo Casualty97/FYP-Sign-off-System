@@ -5,7 +5,8 @@
 // The results are codes, numbers and times in ms, never sentences: the page has the words, one for every code in CODES.
 // What is missing, damaged or of another type is "unknown", never "clear", "better" or "under" the alarm line.
 // Two things stay unseen. An archive that stops while it is being prepared leaves no row, so a second look says "clear".
-// When an incident closed before any check was normal again, an archive with a row from after the last check is not counted.
+// When an incident closed before any check was normal again, an archive with a row from after both the closing and the
+// last check is not counted.
 // A time may be given in ms, as a Date or as a date string. The unit tests are in tests/unit/guideRules.test.js.
 // <Jun Kai start>
 const { K, LATENCY_FLOOR_MS, markRounds } = require('../aiops/detectors');
@@ -114,13 +115,15 @@ function answersOf(runs, everySeconds, started) {
 //   lastNormal: the last check before firstSlow that was not slow. While it is null no check can be 'clear', and reason
 //               says why it is missing: 'unreadable' or 'not-recorded'
 //   exact:      false when rounds are missing between the two, so the start is only known to be before firstSlow
-//   over:       the first check after the slow answers that was not slow, or null while there is none
+//   over:       the first check after the slow answers that was not slow, or null while there is none. For a closed
+//               incident the checks up to its closing count, as they did while it was open, so it can be later than to
 //   to:         last_seen_at, or now while the incident is open
 //   archiveTo:  up to when the row of an archive or a delete counts, because both write it only after they have worked
-//               with the database. Once the incident has closed, that is the first check after the slow answers that was
-//               not slow, or the last check known while there is none
-function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs, now }) {
+//               with the database. Once the incident has closed, that is its closing (closedAt), or the first check after
+//               the slow answers that was not slow when that is later, or the last check known while there is none
+function timeAsked({ runs, unread, openedAt, since, closed, closedAt, lastSeenAt, maxAgeMs, now }) {
     const [opened, began, to] = [timeOf(openedAt), timeOf(since), timeOf(closed === false ? now : lastSeenAt)];
+    const until = Math.max(to, timeOf(closedAt));
     const slow = (c) => c.ms >= LATENCY_FLOOR_MS;
     // when the PC's clock was set back, only the rounds since then are in order. They are used alone when every older one
     // is from well before the opening. Otherwise the incident may have opened before that, and none of them can be used
@@ -139,14 +142,14 @@ function timeAsked({ runs, unread, openedAt, since, closed, lastSeenAt, maxAgeMs
     const known = firstSlow !== null && to >= opened;
     const reason = known && lastNormal !== null ? null : unread || !Array.isArray(runs) ? 'unreadable' : 'not-recorded';
     if (!known) return { firstSlow: null, lastNormal: null, exact: false, over: null, from: null, exportsFrom: null, to: null, archiveTo: null, reason };
-    const during = answers.filter((c) => c.at >= firstSlow && c.at <= to);
+    const during = answers.filter((c) => c.at >= firstSlow && c.at <= until);
     const lastSlow = during.filter(slow).pop();
     const over = lastSlow && during.find((c) => c.at > lastSlow.at);
     const next = lastSlow && (answers.find((c) => c.at > lastSlow.at && !slow(c)) || all[all.length - 1]);
     const from = lastNormal === null ? firstSlow : lastNormal;
     return {
         firstSlow, lastNormal, exact: within(firstSlow - lastNormal, maxAgeMs), over: over ? over.at : null,
-        from, exportsFrom: from - BEFORE_MS, to, archiveTo: next && next.at > to ? next.at : to, reason
+        from, exportsFrom: from - BEFORE_MS, to, archiveTo: next && next.at > until ? next.at : until, reason
     };
 }
 
@@ -178,7 +181,7 @@ function orderOf(start, end, asked) {
 }
 
 // one archive run held against the time asked about, or null when it does not touch it
-function archiveRun(row, asked, busy, now) {
+function archiveRun(row, asked, busy, starting, now) {
     const [start, finished] = [timeOf(row && row.startedAt), timeOf(row && row.finishedAt)];
     if (start === null) return { start, end: null, ended: 'not-known', order: null };
     // a recorded end is never earlier than the real one, so a run recorded as ended before that time did not touch it
@@ -186,7 +189,8 @@ function archiveRun(row, asked, busy, now) {
     // after a restart the recovery writes its own time as the end, and only the recovery writes 'interrupted'. The row can
     // be a little newer than now, because it is read after that and MySQL rounds to whole seconds
     const usable = finished >= start && finished <= now + ROUND_MS && row.restarted !== true && row.status !== 'interrupted';
-    const ended = usable ? (row.restarted === false ? 'known' : 'record') : finished !== null ? 'not-known' : busy && row.live === true ? 'running' : 'not-saved';
+    const open = busy && row.live === true ? 'running' : busy || starting !== false ? 'not-saved' : 'not-recorded';
+    const ended = usable ? (row.restarted === false ? 'known' : 'record') : finished !== null ? 'not-known' : open;
     const end = usable ? finished : null;
     return { start, end, ended, order: usable || ended === 'running' ? orderOf(start, end, asked) : null };
 }
@@ -195,13 +199,16 @@ function archiveRun(row, asked, busy, now) {
 // asked.from, and every run that is still active: { startedAt, finishedAt, status, live, restarted }.
 //   live: this server is working on it (progressFor()). busy: isBusy()
 //   restarted: whether the server readings show a start of the admin server while it ran, null when they cannot tell
+//   starting: whether the server started so recently that its recovery can still write the end of a run that a restart cut
+//             off. Only false ends the wait for such an end
 // Gives runs: [{ start, end, ended, order }], count, and waiting: true while an archive has no row or no end yet.
 //   ended: 'running', 'known', 'record' (only its record says so), 'not-known' (the server restarted while it ran, or its
-//          times cannot be right) or 'not-saved' (no end yet, and this server is not working on it)
+//          times cannot be right), 'not-saved' (no end yet, and this server is not working on it) or 'not-recorded' (no
+//          end, and nothing is left that would still write one: the write of its end failed)
 // An archive reads all its records before its start is written, so a start after the slow answers does not rule it out.
-function archiveOutcome({ asked, rows, busy, now }) {
+function archiveOutcome({ asked, rows, busy, starting, now }) {
     const readable = Array.isArray(rows) && typeof busy === 'boolean';
-    const runs = readable ? rows.map((row) => archiveRun(row, asked, busy, timeOf(now))).filter(Boolean) : [];
+    const runs = readable ? rows.map((row) => archiveRun(row, asked, busy, starting, timeOf(now))).filter(Boolean) : [];
     // busy without a row: an archive is being prepared, and it already reads the database. A row without an end was read
     // while its archive ended, or its recovery is still to come
     const waiting = readable && ((busy && !rows.some((row) => row && row.live === true)) || runs.some((run) => run.ended === 'not-saved'));
@@ -272,7 +279,7 @@ function serversOutcome({ asked, diagnosis, openedAt, keptFrom, now }) {
         });
 }
 
-// 4. Was the whole server PC busy? rows: the hardware samples from asked.from to asked.to, { at, cpu, memory } in % as
+// 4. Was the whole server PC busy? rows: the hardware samples from asked.from to slowUntil(asked), { at, cpu, memory } in % as
 // numbers. lines: the amber lines { cpu, memory }. stepSeconds: the time between two samples.
 // Gives over (what was at its amber line or over it), highest, highestAt (the time of the first sample that high), lines,
 // and samples (how many)
@@ -341,7 +348,8 @@ function stateOf(events, opening) {
         else {
             for (const check of d.checks) {
                 const had = state.checks[check.key];
-                // an archive that was seen running stays a lead, unless a restart means that its end will never be known
+                // an archive that was seen running stays a lead, unless its end will never be known: a restart cut it off, or
+                // its end was never saved
                 const undoes = had && had.outcome === 'lead' && check.outcome !== 'lead' && check.reason !== 'not-recorded';
                 if (mayAsk(had) && !undoes) state.checks[check.key] = check;
             }
@@ -357,6 +365,7 @@ function stateOf(events, opening) {
 // Why the restart of MySQL is not offered, or null. It would break off an archive, and it cannot help an admin server
 // that stood still itself. Only this server runs archives, and it cleans up one that a restart cut off without being
 // busy. Both write the end last, so with busy false an archive that has an end is over, whether that end is right or not.
+// One without an end is waited for only while its end can still come (archiveOutcome()).
 function noRestart({ archive, servers }, newest, busy) {
     if (busy === true) return 'archive-running';
     if (busy !== false || mayAsk(archive)) return 'archive-not-known';
@@ -566,7 +575,7 @@ function summaryOf({ incident, events, busy, now, maxAgeMs }) {
 const CODES = {
     check: CHECKS, did: DID, outcome: OUTCOMES,
     reason: ['unreadable', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
-    ended: ['running', 'known', 'record', 'not-known', 'not-saved'], order: ['before', 'unclear', 'after', 'after-end', 'ended'],
+    ended: ['running', 'known', 'record', 'not-known', 'not-saved', 'not-recorded'], order: ['before', 'unclear', 'after', 'after-end', 'ended'],
     kind: ['export-started', 'download-asked', 'download-done', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
     backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
     band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],

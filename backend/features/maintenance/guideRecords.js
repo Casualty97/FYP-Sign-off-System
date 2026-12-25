@@ -27,6 +27,9 @@ const AUDIT_KEEP_DAYS = 365; // archive/retention.js deletes audit rows after 1 
 // covered by them, so its end is only "by its record"
 const LINES_BEFORE_MS = 3 * HOUR_MS;
 const WARM_UP_MS = 4.5 * 60 * 1000; // as in aiops/detectors.js: how long answers after a start can be slow for that alone
+// The recovery of visitorScheduler.js writes the end of an archive run that a restart cut off: at the start of the server,
+// and after a try that failed 2 and 17 minutes later. A row that has no end after that is one whose end was never saved
+const RECOVERY_MS = 20 * 60 * 1000;
 const ROUNDING_MS = 500; // MySQL rounds the times that this app fills in to the nearest second
 
 // All times are whole seconds in UTC. The rounds, the audit rows and the PC samples are found by the index on their time:
@@ -170,7 +173,7 @@ function createRecords(given) {
         // was set forward while no server ran leaves nothing that shows it
         const recorder = d.recorder();
         const askedOf = (rounds, unread) => timeAsked({
-            runs: rounds, unread, openedAt: opening, since: incident.evidence && incident.evidence.since, closed,
+            runs: rounds, unread, openedAt: opening, since: incident.evidence && incident.evidence.since, closed, closedAt: until,
             lastSeenAt: incident.last_seen_at, maxAgeMs: recorder.maxAgeMs('database'), now: d.now()
         });
         const memory = roundsInMemory(recorder.runs());
@@ -204,7 +207,7 @@ function createRecords(given) {
                     startedAt: timeOf(row.started_at), finishedAt: timeOf(row.finished_at), status: row.status, live: Boolean(runner.progressFor(row.id))
                 }));
                 // busy before or after: an archive can end, or begin, while its row is read. Then the check is asked again
-                return { cut, rows, busy: before || runner.isBusy(), now: d.now() };
+                return { cut, rows, busy: before || runner.isBusy(), starting: d.upMs() < RECOVERY_MS, now: d.now() };
             },
             async exports() {
                 // Asked before the table is read, because an entry can arrive there in between. The counts do not say what
@@ -227,7 +230,7 @@ function createRecords(given) {
                 const { readAlerts, read } = d.hardware();
                 const { cpu, memory } = readAlerts();
                 const { intervalSeconds, retentionDays } = read();
-                const { cut, rows } = await inTime(SAMPLES_SQL, [from, to], (row) => ({
+                const { cut, rows } = await inTime(SAMPLES_SQL, [from, Math.max(to, asked.over)], (row) => ({
                     at: timeOf(row.sampled_at), cpu: percentOf(row.cpu_percent), memory: percentOf(row.memory_percent)
                 }));
                 return { cut, rows, lines: { cpu: cpu.warn, memory: memory.warn }, stepSeconds: stepOf(rows, intervalSeconds), keptFrom: readAt - retentionDays * DAY_MS };
@@ -283,5 +286,5 @@ function createRecords(given) {
     return { recordsFor };
 }
 
-module.exports = { ...createRecords(), createRecords, refusalOf, MOST };
+module.exports = { ...createRecords(), createRecords, refusalOf, MOST, RECOVERY_MS };
 // <Jun Kai end>

@@ -396,6 +396,9 @@ test('a load of the incident that was asked before the answer of a press and arr
     await p.release();
     assert.deepEqual([p.stores()[0].summary.steps.length, p.stores()[0].stepsLeft, p.acts()], [1, 39, BACKUP]);
     has(p.text(), 'Nothing recorded Archive:');
+    // nor in part 7 of the incident file, which is drawn from the same guide
+    const older = { opening: OPENED, stepsLeft: 40, v: 1, refused: 'error' };
+    has(words(p.run(`maintenanceGuide.file(id, { guide: ${JSON.stringify(older)} })`)), 'Started the checks', 'The cause was not confirmed.');
     // a load that was asked after it is taken as it is
     await w.press('answer', { key: 'backup', answer: 'no' });
     p.run('loadIncidentDetail(id)');

@@ -142,6 +142,19 @@ test('the first press times the database before it reads a record, and saves one
     assert.ok(elsewhere.includes('"mysql":"elsewhere"') && !elsewhere.includes('192.168'), 'where the database runs, never its address');
 });
 
+test('an archive whose end was never saved is not waited for without end, and the last step is offered', async () => {
+    const w = await world({ archives: [{ id: 31, started_at: at(12), finished_at: null, status: 'running' }], busy: () => true, live: 31 });
+    const first = (await w.press('checks')).body.guide;
+    assert.deepEqual([first.next.next, first.summary.leads.map((c) => c.runs[0].ended)], ['wait-archive', ['running']]);
+    // the archive is done, but the database did not take the end of its row
+    Object.assign(w.k, { busy: () => false, live: null, now: at(26) });
+    const again = (await w.press('recheck')).body.guide;
+    assert.deepEqual([again.next.next, again.next.again, again.next.leftOut, again.summary.leads], ['backup', [], [], []]);
+    assert.deepEqual(again.summary.notKnown[0].runs, [{ start: at(12), end: null, ended: 'not-recorded', order: null }]);
+    for (const answer of [BACKUP, { key: 'disk', answer: 'nothing' }]) { w.k.now += 3000; assert.deepEqual(said(await w.press('answer', answer)), [200, 'yes']); }
+    assert.equal((await w.load()).guide.next.next, 'restart');
+});
+
 test('an answer is final, is taken only for the step on offer, and reads nothing', async () => {
     const w = await world();
     await w.press('checks');

@@ -335,7 +335,10 @@ test('an archive run is worded by how its end is known and by where it lies agai
     has(line(archive([run(at(11), at(20), { restarted: true })])), 'Could not be established', 'An archive run started at 06:11. Its end is not known:');
     hasNot(line(archive([run(at(11), at(20), { restarted: true })])), '06:20', 'not proven', guide.UNKNOWN);
     has(line(archive([run(at(11), null, { live: false })])), 'Too early', 'An archive run started at 06:11 and has no end saved yet.');
-    assert.deepEqual(rules.CODES.ended.filter((code) => !['known', 'record', 'not-known', 'not-saved', 'running'].includes(code)), []);
+    const never = line(archive([run(at(11), null, { live: false })], { starting: false }));
+    has(never, 'Could not be established Whether a visitor data archive ran at the time: cannot be told, because', 'An archive run started at 06:11 and no end is recorded for it. The app was not working on an archive any more when it looked.');
+    hasNot(never, 'yet', 'try again', 'still running');
+    assert.deepEqual(rules.CODES.ended.filter((code) => !['known', 'record', 'not-known', 'not-saved', 'running', 'not-recorded'].includes(code)), []);
 });
 
 test('when the start of the slow answers is not known exactly, the page says what is known', () => {
