@@ -274,13 +274,13 @@ test('all or none: one row that does not fit, or a count that is wrong afterward
     assert.equal(kept.rows('users').length, 1);
 });
 
-test('the program asks MySQL for dates and JSON as text, and tells the code of an error, never a row of a visitor', (t) => {
+test('the program can be the first login after MySQL was started, asks for dates and JSON as text, and tells the code of an error, never a row of a visitor', (t) => {
     const app = tempFolder(t);
     const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(app, file)), { recursive: true }); fs.writeFileSync(path.join(app, file), text); };
     put('backend/.env', '');
     put('node_modules/dotenv/index.js', "exports.parse = () => ({ DB_PORT: '3399', DB_NAME: 'made_up' });");
-    put('node_modules/mysql2/promise.js', "exports.createConnection = async (o) => { console.log(JSON.stringify([o.port, o.database, o.dateStrings, o.jsonStrings])); throw Object.assign(new Error('Duplicate entry Ann'), { code: 'ER_DUP_ENTRY' }); };");
+    put('node_modules/mysql2/promise.js', "exports.createConnection = async (o) => { console.log(JSON.stringify([o.host, o.port, o.database, o.dateStrings, o.jsonStrings, o.allowPublicKeyRetrieval])); throw Object.assign(new Error('Duplicate entry Ann'), { code: 'ER_DUP_ENTRY' }); };");
     const out = spawnSync(process.execPath, [path.join(PACKAGE, 'newer-sign-offs.js'), 'last', '--app', app, '--out', path.join(app, 'last.json')], { encoding: 'utf8' });
-    assert.deepEqual([out.status, out.stdout.trim().split(/\s*\n\s*/)], [1, ['[3399,"made_up",true,true]', 'note  ER_DUP_ENTRY']]);
+    assert.deepEqual([out.status, out.stdout.trim().split(/\s*\n\s*/)], [1, ['["127.0.0.1",3399,"made_up",true,true,true]', 'note  ER_DUP_ENTRY']]);
 });
 // <Jun Kai end>

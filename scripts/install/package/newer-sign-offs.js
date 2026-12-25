@@ -26,9 +26,12 @@ function writeJson(file, value) { fs.writeFileSync(file, `${JSON.stringify(value
 async function connect(app) {
     const modules = path.join(app, 'node_modules');
     const env = require(path.join(modules, 'dotenv')).parse(fs.readFileSync(path.join(app, 'backend', '.env')));
+    const host = env.DB_HOST || '127.0.0.1';
+    // MySQL asks for its key at the first login after it was started, which is this one after a power cut (backend/core/dbHost.js)
+    const allowPublicKeyRetrieval = ['127.0.0.1', 'localhost'].includes(host);
     // dates and JSON stay the text MySQL gives, so they go back exactly as they were
     return require(path.join(modules, 'mysql2', 'promise')).createConnection({
-        host: env.DB_HOST || '127.0.0.1', port: Number(env.DB_PORT) || 3307, user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME, dateStrings: true, jsonStrings: true
+        host, allowPublicKeyRetrieval, port: Number(env.DB_PORT) || 3307, user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME, dateStrings: true, jsonStrings: true
     });
 }
 async function columnsOf(db, table) {
