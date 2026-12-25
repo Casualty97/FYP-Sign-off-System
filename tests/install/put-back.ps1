@@ -267,7 +267,7 @@ try {
     $fails++
 } finally {
     # the uninstall below deletes the logs, so CI gets a copy of them first
-    $logs = Join-Path $env:TEMP 'rp-xperience-kiosk\put-back'
+    $logs = Join-Path $env:TEMP 'rp-xperience-kiosk' # where every run without an install folder logs, so CI collects one folder
     New-Item -ItemType Directory -Path $logs -Force | Out-Null
     Copy-Item -Path (Join-Path $Root 'data\logs\*'), (Join-Path $Root 'mysql-data\mysqld.err'), (Join-Path $work '*.log') -Destination $logs -Force -ErrorAction SilentlyContinue
     if (Get-InstallInfo $Root) {
