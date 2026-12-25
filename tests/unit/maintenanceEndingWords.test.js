@@ -107,6 +107,8 @@ for (const [name, events, more, title, sentence, inFile = [], short = ['Closed',
         const said = await shown(events, more);
         assert.deepEqual([said.title, said.sentence], [title, sentence]);
         assert.deepEqual([said.tag, said.week, said.dot, said.kind, said.box], short);
+        // the picture of its row in Recent activity: blue arrows only for a fix that is told as what ended it
+        assert.equal(said.feedKind, said.kind !== 'itself' ? 'person' : / with an? .*fix/.test(title) ? 'fix' : 'ok');
         // the mark on the timeline is drawn with that dot
         assert.equal((said.mark || '').includes('has-fix') && (said.mark.match(/data-fix="(\w+)"/) || [])[1], more.now > 7 * 1440 ? false : { red: 'failed', green: 'started' }[said.dot] || false, said.mark);
         for (const words of inFile) assert.ok(said.file.includes(words), said.file);

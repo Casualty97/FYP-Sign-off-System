@@ -131,6 +131,8 @@ test('the disk card shows its figure and bar only when both are known, and its d
     words.mtlOpenRows.delete('disk');
     for (const less of [{ state: 'learning', readyDays: 6, recorded: 2 }, { ...FILLING, totalGb: null }, { ...FILLING, state: 'gone' }, null]) assert.ok(!/mt-fc-big|mt-fc-bar/.test(words.mtlDisk(less)), JSON.stringify(less));
     assert.match(words.mtlDisk({ ...FILLING, state: 'gone' }), /The disk forecast is not available\./, 'a state the page does not know is no forecast');
+    assert.match(words.mtlDisk({ ...FILLING, days: 0.4, daysLow: 0, daysHigh: 1 }), /The disk may be full within a day\./);
+    assert.match(words.mtlDisk({ ...FILLING, daysLow: 10, daysHigh: 10 }), /<span>Around <b>Thu 24 Dec<\/b>\.<\/span>/, 'a range of one day is one day');
     // an answer with holes: no made-up figure stands in for the missing one
     for (const state of ['filling', 'far', 'old']) assert.match(words.mtlDisk({ ...FILLING, state, days: null }), /The disk forecast is not available\./, state);
     const holes = words.mtlDisk({ ...FILLING, usedGb: null, gbPerDay: null, spanDays: null });
@@ -155,11 +157,18 @@ test('forecasts that are still collecting data share one row, and one that needs
     assert.match(words.mtlOutlook({ ...wait, signoff: rising }), /mt-out-val is-warn">by 30 ms a day/);
     words.mtlWin.data = { hours: words.mtlWin.hours, windows: [], checks: { openState: 'checked' } };
     assert.deepEqual(upTo(view(wait))[0], [['4 forecasts are still collecting data', '']]);
+    words.mtlWin.data = { hours: words.mtlWin.hours, checks: { openState: 'checked' }, quiet: [{ start: '2026-12-26T01:00:00Z', end: '2026-12-26T03:00:00Z', score: 1, hours: [{ closed: false }, { closed: false }] }] };
+    assert.deepEqual(upTo(view(wait))[0], [['4 more forecasts', '3 still collecting data']], 'a quiet time is ranked, so this one does not wait');
     words.mtlWin.data = null;
     // no outlook at all: no made-up row of it, and a single row that is left needs no shared one
     assert.deepEqual(view(null), [['Maintenance window', 'checking', 'window']]);
     box.role = 'system_admin';
     assert.deepEqual(upTo(view(wait, true))[0], [['Archive and disk space', 'checking'], ['4 more forecasts', '3 still collecting data']], 'what an archive frees stands in view while the disk fills up');
     assert.deepEqual(upTo(view(wait, false))[1].includes('room'), true);
+    // an archive that would take more room than it gives back is a warning, so it stands in view on every day
+    words.mtlRoomState.data = { state: 'ready', deleteAfter: true, photosFreedBytes: 0, zipBytes: 3e8, sameDrive: true, freedBytes: -3e8, counts: { feedback: 2 }, keep: {} };
+    const room = upTo(view(wait, false))[0][0];
+    words.mtlRoomState.data = null;
+    assert.equal(room[0], 'Archive and disk space', JSON.stringify(room));
 });
 // <Jun Kai end>

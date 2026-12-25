@@ -111,6 +111,8 @@ test('days worked out by older rules are shown but left out of the totals', () =
 
 test('the line never claims more than the stored days hold', () => {
     assert.equal(card.line(totals([])), 'No day counted by the current rules yet.');
+    // days whose faults were not kept say nothing about faults, and never "No faults"
+    assert.equal(card.line({ ...totals(week({})), faultsKnown: 0, faults: 0 }), 'No down time seen in the time watched in the past 7 days (168 h of 168 h).');
     const unkept = { watched_seconds: null, down_seconds: null, uptime_pct: null };
     assert.equal(card.line(totals(week(Object.fromEntries(['09', '10', '11', '12', '13', '14', '15'].map((d) => [d, unkept]))))),
         'The watched time of these days was not kept.');
