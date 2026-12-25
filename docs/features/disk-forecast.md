@@ -6,7 +6,7 @@ Owner: Role 3, Jun Kai. The code is `backend/features/hardware/diskTrend.js`. Th
 The server PC saves how full its disk is. Staff want to know on which day it is full, early enough to free space. The Maintenance page, the Hardware page, the dashboard, the maintenance window and the "Disk filling up" detector all use this one forecast. The alarm at 90 % full does not depend on it.
 
 ## The old way and where it failed
-Until 26 Dec 2026 the page drew one straight line through all readings of the last 30 days. Take a disk that grew 1 GB a day for 26 days and then 30 GB a day for 4 days, with 255 GB free. It is really full in 8.5 days. The line said 105 days, because 26 slow days outvoted 4 fast ones. It failed the other way too: one big install tilted the line, so a disk that hardly grows seemed to fill up. And after a big clean up the line pointed down for weeks. On the kiosk PC's own readings it said "not growing" from 11 Nov to 9 Dec 2026, while the disk grew by about 1.2 GB a day.
+Until 26 Dec 2026 the page drew one straight line through all readings of the last 30 days. Take a disk that grew 1 GB a day for 26 days and then 30 GB a day for 4 days, with 255 GB free. It is really full in 8.5 days. The line said 105 days, because 26 slow days outvoted 4 fast ones. It failed the other way too: one big install tilted the line, so a disk that hardly grows seemed to fill up. And after a big clean up the line pointed down for weeks. On the kiosk PC's own readings, where about 230 GB were deleted on 11 Nov 2026, it said "not growing" from 12 Nov to 10 Dec, while the used space went from 210 GB on 13 Nov to 234 GB on 10 Dec.
 
 ## The new way in five sentences
 1. Each day gets one number: the middle reading of its 24 hours.
@@ -45,6 +45,7 @@ These numbers describe made up disks. They do not say how often the forecast is 
 - One very busy week right before the disk is full: 89 % (old way 100 %). Nobody could know it a week earlier.
 - Growth that has stopped still counts until those days are 30 days old, so a warning can stay too long. The old way did the same.
 - Logs that are cleaned up every two weeks look like growth until the third clean up. Over all disks with logs that rotate, 26 % got a false warning at least once (old way 5 %).
+- On a disk with a few very uneven days the days left move a lot. On the kiosk PC's own readings the answer went from 714 days on 15 Dec to 44 (26 to 121) on 18 Dec, after one day with 10 GB more, and to 74 on 24 Dec. All of them are far beyond the 14 days of a warning, and the range shows how unsure they are.
 - When the speed has just changed, the disk is full before the first day of the range more often than on a steady disk.
 
-Run it yourself: `node scripts/disk-forecast-replay.js` (about 20 seconds, made up numbers only, nothing is saved). A small fixed run of it is a unit test, `tests/unit/diskForecastReplay.test.js`. The rules are tested in `tests/unit/diskTrend.test.js`.
+Run it yourself: `node scripts/disk-forecast-replay.js` (about 20 seconds with 30 disks of each kind, made up numbers only, nothing is saved). The table above is the average of three longer runs, `node scripts/disk-forecast-replay.js --seed=6001 --disks=100` and the same with 6002 and 6003, about a minute each. A small fixed run of it is a unit test, `tests/unit/diskForecastReplay.test.js`. The rules are tested in `tests/unit/diskTrend.test.js`.
