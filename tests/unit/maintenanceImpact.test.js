@@ -198,6 +198,15 @@ test('rows that were written after a database outage are counted, and there may 
     assert.deepEqual([quiet.visitors, quiet.databaseDown], ['ok', false]);
 });
 
+test('the incident file asks the recorder of this server for the sign offs that are not in the table', async () => {
+    const { rowFor } = require('../../backend/features/trace/traceStore');
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
+    rowFor(new Date(T0 + MIN)); // its end is still looked for
+    const load = async () => ({ journeys: [], walks: [], snaps: [], health: [], incidents: [] });
+    const r = await impact.forIncident(inc, { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, snapEvery: () => 300000, now: T0 + 3 * HOUR });
+    assert.deepEqual([r.visitors, r.during.received, r.notRecorded], ['ok', 0, 1]);
+});
+
 test('sign offs that this server could not record are counted, in the stretch they came in', () => {
     const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
     const now = T0 + 3 * HOUR, win = impact.windowOf(inc, now);

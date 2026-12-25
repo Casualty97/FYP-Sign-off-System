@@ -15,9 +15,11 @@ let atCommit = 'ok';
 // (no such row), 'locked', 'breaks', 'silent' (no answer at all) or 'broken' (an error of its own)
 let looks = [];
 const looked = []; // the questions that came
+let asking = [];   // the connections they came on
 const AGE = [{ catalog: 'def', schema: '', table: '', orgTable: '', name: 'age', orgName: 'age', characterSet: 63, columnLength: 21, columnType: 8, flags: 0, decimals: 0 }];
 function answerLook(connection, sql) {
     looked.push(sql);
+    asking.push(connection);
     const look = looks.length > 1 ? looks.shift() : looks[0];
     if (look === 'silent') return undefined;
     if (look === 'breaks') return connection.stream.destroy();
@@ -88,10 +90,13 @@ test('the connection breaks at the commit and there is no such row: not saved, a
 });
 
 test('while the row is locked the old transaction is still open: nothing is said before it is over', async () => {
+    asking = [];
     const saved = await save('breaks', 'locked', 'locked', 'locked', 0);
     assert.deepEqual([saved.error, saved.steps, looked.length], [null, ['committed'], 4]);
     const lost = await save('breaks', 'locked', 'breaks', 'none');
     assert.deepEqual([lost.error.commitUnknown, lost.steps, looked.length], [undefined, [], 3], 'a second break is only asked again');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(asking.map((connection) => connection.stream.destroyed), Array(7).fill(true), 'no question leaves its connection open');
 });
 
 test('no answer in time: not known, the visitor waits no longer, and the end is found later', async () => {

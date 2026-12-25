@@ -345,6 +345,31 @@ test('a visitor who left before anybody could check: found saved later, and neve
     late.look = HERE;
     await until(() => late.table[0].feedback_id);
     assert.deepEqual([rows(late), late.commits], [[['saved_late', late.looks[0], null]], 1]);
+    // and when nothing was saved, that row stays as it is
+    const none = open({ goneWaitMs: 5 });
+    none.look = NONE;
+    none.onCommit = (answer) => { none.leave(); go = answer; };
+    const second = signOff(none);
+    await until(() => none.table.length);
+    none.look = null;
+    go(lost());
+    await second;
+    none.look = NONE;
+    const asked = none.looks.length;
+    await until(() => none.looks.length > asked);
+    await settle();
+    assert.deepEqual(rows(none), [['client_gone', null, null]]);
+});
+
+test('the email that a second tap is due stands in the row of the first one, also when it never starts', async (t) => {
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    breakLine(t, 'response sent in');
+    assert.equal((await signOff(kiosk)).status, 200);
+    assert.deepEqual([rows(kiosk).map(([outcome, , mail]) => [outcome, mail]), kiosk.impact().emailsUnknown], [[['error', 'queued']], 1]);
 });
 
 test('with the recorder off a second tap is still not saved twice', async () => {
