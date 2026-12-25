@@ -87,6 +87,8 @@ test('a question that fails is an error with one line in the log, never days of 
         const { status, body } = await ask(url);
         assert.deepEqual([status, body.success, 'data' in body, log.mock.callCount()], [500, false, false, 1], url + ' ' + code);
     }
+    fail = (sql) => /deleted_record_counts/.test(sql) && 'ER_LOCK_WAIT_TIMEOUT'; // the deleted ones could not be counted: the days would be too low
+    assert.equal((await ask('/dashboard')).status, 500);
     // before migration 005 no record can be deleted: the days are whole without that table
     signOffs = many(3, '2026-12-26T01:00:00'); asked = [];
     fail = (sql) => /deleted_record_counts/.test(sql) && 'ER_NO_SUCH_TABLE';
