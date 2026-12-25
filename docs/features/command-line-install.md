@@ -135,7 +135,8 @@ folder is private to that user.
 If any step fails, everything this run made is undone in reverse order (the administrator items with one more
 prompt), and data kept by an earlier uninstall goes back to `data\kept` first. If the PC is turned off in the
 middle, `data\install-state.json` remembers the database login and whether kept data was moved; the next
-`install.cmd` moves that data back and finishes the install.
+`install.cmd` moves that data back and finishes the install. When the install was loading the data file of an old PC, the
+next run needs that file again: the photos and the key are only in there.
 
 Stopping the kiosk (before an update or an uninstall) ends only the node.exe processes that run from the install
 folder and the console window they run in, for example the `cmd /k` window "Restart application" opens.
@@ -254,7 +255,12 @@ the update: the check then finds the new start screen down.
 (only when its program is inside the install folder), the firewall rule (by its own id), the shortcuts (only when
 they still start this install), the program folders. The visitor data is kept: `backend\.env`, settings, photos,
 logs and uploaded pictures go to `data\kept`, the database stays in `mysql-data`, and `data\README.txt` says what is
-there. A later `install.cmd` in the same folder finds it and uses it again.
+there. A later `install.cmd` in the same folder finds it and uses it again. Its package must not be older than the removed
+kiosk: a database with changes that the package does not know is refused, and the data stays as it is.
+
+After a power cut in an update, run `install.cmd` first and never the `uninstall.cmd` of an older package. A package
+without the file `installer/app-closed.js` does not know the states above, and in the seconds of the swap its uninstaller can
+delete the photos and the key.
 
 `uninstall.cmd -RemoveData` deletes everything, after you type `DELETE` (`-ConfirmDelete DELETE` when unattended).
 At the end it checks that no folder, service, firewall rule, shortcut, scheduled task or kiosk program is left.
