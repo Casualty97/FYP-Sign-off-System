@@ -284,7 +284,10 @@ test('the program can be the first login after MySQL was started, asks for dates
     put('backend/.env', '');
     put('node_modules/dotenv/index.js', "exports.parse = () => ({ DB_PORT: '3399', DB_NAME: 'made_up' });");
     put('node_modules/mysql2/promise.js', "exports.createConnection = async (o) => { console.log(JSON.stringify([o.host, o.port, o.database, o.dateStrings, o.jsonStrings, o.allowPublicKeyRetrieval])); throw Object.assign(new Error('Duplicate entry Ann'), { code: 'ER_DUP_ENTRY' }); };");
-    const out = spawnSync(process.execPath, [path.join(PACKAGE, 'newer-sign-offs.js'), 'last', '--app', app, '--out', path.join(app, 'last.json')], { encoding: 'utf8' });
+    const run = () => spawnSync(process.execPath, [path.join(PACKAGE, 'newer-sign-offs.js'), 'last', '--app', app, '--out', path.join(app, 'last.json')], { encoding: 'utf8' });
+    const out = run();
     assert.deepEqual([out.status, out.stdout.trim().split(/\s*\n\s*/)], [1, ['["127.0.0.1",3399,"made_up",true,true,true]', 'note  ER_DUP_ENTRY']]);
+    put('node_modules/dotenv/index.js', "exports.parse = () => ({ DB_HOST: 'another-pc', DB_PORT: '3399', DB_NAME: 'made_up' });");
+    assert.match(run().stdout, /^\["another-pc",3399,"made_up",true,true,false\]/, 'the login key is only asked from this PC');
 });
 // <Jun Kai end>
