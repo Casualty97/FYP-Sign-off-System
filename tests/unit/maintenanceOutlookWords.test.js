@@ -82,6 +82,12 @@ test('a sign off time is only called steady after a rise was looked for', () => 
     assert.deepEqual([early.name, early.value, !!early.wait, !!early.warn], ['Sign off time', 'about 0.4 seconds', false, false]);
     assert.match(early.more, /half of 21 recent sign offs took under 400 ms, 9 in 10 under 800 ms\. Too few days to see a trend \(3 of 10\)\. A day counts with at least 3 sign offs\./);
     assert.ok(!/no rise|steady/.test(early.name + early.more));
+    const changed = { state: 'changed', n: 100, median: 200, p90: 900, since: '2026-12-16T04:00:00.000Z', newDays: 5, newN: 50, newMedian: 900, oldMedian: 200, slower: true };
+    const slow = words.mtlSignoff(changed), once = words.mtlSignoff({ ...changed, newDays: 1, newN: 10 }), fast = words.mtlSignoff({ ...changed, newMedian: 200, oldMedian: 900, slower: false });
+    assert.deepEqual([slow.name, slow.value, slow.warn], ['Sign offs take longer now', 'about 0.9 seconds', true]);
+    assert.match(slow.more, /half of 50 sign offs since Wed 16 Dec took 900 ms or more\. Before that it was 200 ms\.<\/p>/);
+    assert.match(once.more, /half of 10 sign offs on Wed 16 Dec took 900 ms or more\. Before that it was 200 ms\. One day does not show whether it stays that way\./);
+    assert.deepEqual([once.warn, fast.name, fast.warn], [false, 'Sign offs are faster now', false]);
     const steady = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800 });
     assert.equal(steady.name, 'Sign off time is steady');
     assert.match(steady.more, /9 in 10 under 800 ms, and no rise is clear\./);

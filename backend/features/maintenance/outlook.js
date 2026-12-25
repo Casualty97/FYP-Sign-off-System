@@ -2,8 +2,9 @@
 // The visitor side of the Forecasts card on Maintenance and Diagnostics, next to the disk prediction (predict.js):
 //   signoff   how long the kiosk takes to save a sign off (submission_traces: line, gate, save and reply added up), and
 //             whether that time is rising. "Rising" is said only when a straight line through the daily medians
-//             would have guessed each past day clearly better than the plain median of the days before it (a replay
-//             over at least 7 days), and its slowest likely growth is still above zero. Before there are enough
+//             would have guessed each past day clearly better than the plain median of the days before it, and better
+//             than the day just before it (a replay over at least 7 days), and its slowest likely growth is still above
+//             zero. When the newest days are far from the usual time without a rise a day, the state is 'changed'. Before there are enough
 //             days for that replay the state is 'untested': the usual time is known, a rise was not looked for yet.
 //   visitors  how many sign offs were usually recorded at this hour (feedback.created_at) over the past 8 days. It
 //             counts saved sign offs only. A quiet hour and a stopped kiosk both save nothing, so it is never a
@@ -38,6 +39,8 @@ const DAY_MIN = 3;              // a day counts in the trend with at least 3 sig
 const TREND_FIT_DAYS = 3;       // a line needs 3 such days to fit
 const TREND_MIN_REPLAYED = 7;   // and at least 7 more days are replayed before "rising" can be said
 const TREND_DAYS = TREND_FIT_DAYS + TREND_MIN_REPLAYED;
+const CHANGED_SPREADS = 5;      // how many usual day to day changes away counts as far, as for a day's step of the disk (diskTrend.js)
+const CHANGED_TIMES = 1.5;
 const AHEAD_DAYS = 14;
 const MIN_VISITOR_DAYS = 5;
 const MIN_VISITORS = 30;
@@ -82,7 +85,8 @@ function signoffMs(row) {
 }
 
 // rows: saved submissions of the past 30 days -> learning, untested (a usual time, but too few days to look for a rise),
-// steady (looked for, none is clear) or rising, with the numbers behind it
+// steady (looked for, none is clear), changed (the newest days are far from the usual time) or rising, with the numbers
+// behind it
 function signoffOutlook(rows) {
     const list = (Array.isArray(rows) ? rows : [])
         .map((r) => ({ t: msOf(r.received_at), ms: signoffMs(r) }))
@@ -100,20 +104,38 @@ function signoffOutlook(rows) {
     const days = trendDaysOf(byDay);
     if (days.length < TREND_DAYS) return { ...out, state: 'untested', trendDays: days.length, needTrendDays: TREND_DAYS, dayMin: DAY_MIN };
     const trend = signoffTrend(days);
-    return trend ? { ...out, ...trend, state: 'rising' } : out;
+    if (trend) return { ...out, ...trend, state: 'rising' };
+    const changed = newestDays(days);
+    return changed ? { ...out, ...changed, state: 'changed' } : out;
 }
 
 // the days that can count in the trend: [day number, times], oldest first
 const trendDaysOf = (byDay) => Array.from(byDay.entries()).filter(([, times]) => times.length >= DAY_MIN).sort((a, b) => a[0] - b[0]);
 
+// The newest days whose middle time is far from that of the days before, or null when the last day is in line. Far is
+// CHANGED_SPREADS times the usual change from one day to the next, and at least the save step's floor (usualTimes.js)
+// and CHANGED_TIMES times as long or as short. Without it the middle over 30 days calls a kiosk steady that got slow today
+function newestDays(days) {
+    const mids = days.map(([, times]) => median(times)), was = median(mids);
+    const limit = Math.max(usual.STEPS.save.floor, CHANGED_SPREADS * median(mids.slice(1).map((v, i) => Math.abs(v - mids[i]))));
+    const slower = mids[mids.length - 1] > was;
+    const far = (v) => (slower ? v - was > limit && v >= CHANGED_TIMES * was : was - v > limit && was >= CHANGED_TIMES * v);
+    let i = mids.length;
+    while (i > 0 && far(mids[i - 1])) i--;
+    if (i === mids.length) return null;
+    const times = days.slice(i).flatMap(([, list]) => list), before = days.slice(0, i).flatMap(([, list]) => list);
+    return { since: new Date(days[i][0] * DAY_MS - SGT_MS).toISOString(), newDays: days.length - i, newN: times.length, newMedian: median(times), oldMedian: median(before), slower };
+}
+
 // The rise of the daily median, or null when none is clear. days: from trendDaysOf, at least TREND_DAYS. They are
 // replayed: each from the fourth on is guessed from the days before it, once by the median of all their sign offs
 // and once by a straight line through their daily medians. At least 7 days must be replayed, the line must miss at
-// least 10 % less (forecast.beatsGuess), and the slowest likely growth (the line's 80% range) must still be above zero.
+// least 10 % less (forecast.beatsGuess), and also less than repeating the day before (one step up is no rise a day), and the slowest likely growth (the line's 80% range) must still be above zero.
 function signoffTrend(days) {
     const points = days.map(([day, times]) => ({ t: day * DAY_MS, v: median(times) }));
     let flatMiss = 0;
     let lineMiss = 0;
+    let sameMiss = 0;
     let tried = 0;
     for (let i = TREND_FIT_DAYS; i < days.length; i++) {
         const before = days.slice(0, i).flatMap(([, times]) => times);
@@ -122,10 +144,11 @@ function signoffTrend(days) {
         const guess = lineAt(points.slice(0, i), fit, points[i].t);
         flatMiss += Math.abs(median(before) - points[i].v);
         lineMiss += Math.abs(guess - points[i].v);
+        sameMiss += Math.abs(points[i - 1].v - points[i].v);
         tried++;
     }
     const fit = slopeRange(points);
-    if (!fit || !enoughChecks(tried, TREND_MIN_REPLAYED) || !beatsGuess(lineMiss, flatMiss)) return null;
+    if (!fit || !enoughChecks(tried, TREND_MIN_REPLAYED) || !beatsGuess(lineMiss, flatMiss) || lineMiss >= sameMiss) return null;
     const spread = tOf(fit.n - 2) * fit.se;
     const low = fit.gbPerDay - spread;
     if (!(low > 0)) return null;

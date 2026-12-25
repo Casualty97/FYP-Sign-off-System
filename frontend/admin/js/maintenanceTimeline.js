@@ -615,7 +615,7 @@ function mtlVisitors(v, painted = Date.now()) {
 
 function mtlSignoff(s) {
     const row = (name, value, more, on = {}) => ({ k: 'signoff', name, value, more, ...on });
-    if (!s || !['learning', 'untested', 'steady', 'rising'].includes(s.state)) return null;
+    if (!s || !['learning', 'untested', 'steady', 'changed', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {
         const n = mtlNum(s.n) || 0, need = mtlNum(s.need) || 20, days = mtlNum(s.days) || 0, needDays = mtlNum(s.needDays) || 3;
         const more = Math.max(0, need - n), moreDays = Math.max(0, needDays - days);
@@ -631,12 +631,17 @@ function mtlSignoff(s) {
         const have = mtlNum(s.trendDays) || 0, need = mtlNum(s.needTrendDays) || 10;
         return row('Sign off time', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}. Too few days to see a trend (${have} of ${need}). A day counts with at least ${mtlNum(s.dayMin) || 3} sign offs.</p>`);
     }
+    // one step up or down some days ago is no rise a day: both times, and one day alone does not count as lasting
+    if (s.state === 'changed') {
+        const lately = mtlNum(s.newMedian) || 0, days = mtlNum(s.newDays) || 1, on = mtlDay(Date.parse(s.since)), slower = s.slower === true;
+        return row(slower ? 'Sign offs take longer now' : 'Sign offs are faster now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: half of ${mtlCount(mtlNum(s.newN) || 0, 'sign off', 'sign offs')} ${days > 1 ? 'since' : 'on'} ${on} took ${mtlMs(lately)} or more. Before that it was ${mtlMs(mtlNum(s.oldMedian) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: slower && days > 1 });
+    }
     if (s.state === 'steady') {
         return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}, and no rise is clear.</p>`);
     }
     const per = mtlNum(s.msPerDay) || 0, low = mtlNum(s.lowPerDay) || 0, high = mtlNum(s.highPerDay) || 0;
     return row('Sign off gets slower', `by ${mtlMs(per)} a day`, `<p class="mt-why">With the day to day ups and downs seen so far: ${mtlMs(low)} to ${mtlMs(high)} a day (a rough spread, not a probability). In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +
-        `<p class="mt-why">Why: on ${mtlNum(s.tried) || 0} past days a line through the daily times guessed better than the usual time (off by ${mtlMs(mtlNum(s.lineMiss) || 0)} against ${mtlMs(mtlNum(s.flatMiss) || 0)}).</p>`, { warn: true });
+        `<p class="mt-why">Why: on ${mtlNum(s.tried) || 0} past days a line through the daily times guessed better than the usual time and than the day before (off by ${mtlMs(mtlNum(s.lineMiss) || 0)} against ${mtlMs(mtlNum(s.flatMiss) || 0)}).</p>`, { warn: true });
 }
 
 function mtlService(s) {

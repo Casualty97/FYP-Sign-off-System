@@ -63,10 +63,24 @@ test('sign off time: a clean rise over too few replayed days is not called a ris
     assert.equal(o.TREND_MIN_REPLAYED, 7);
 });
 
-test('sign off time: one slow day at the end is not called a rise', () => {
+test('sign off time: one slow day at the end is not called a rise, and not steady either', () => {
     // flat for 9 days, then one bad day: the line guesses the past no better than the median
     const out = o.signoffOutlook(days(10, 5, (d) => (d === 9 ? 400 : 100)));
-    assert.equal(out.state, 'steady');
+    assert.deepEqual([out.state, out.newDays, out.newN, out.newMedian, out.oldMedian, out.slower], ['changed', 1, 5, 400, 100, true]);
+    assert.equal(out.since, '2026-12-09T16:00:00.000Z', 'that day in Singapore');
+});
+
+test('sign off time: a step up some days ago is told as a step, never as so many ms more each day', () => {
+    for (const slow of [2, 5, 8]) {
+        const out = o.signoffOutlook(days(20, 5, (d) => (d >= 20 - slow ? 900 : 200)));
+        assert.deepEqual([out.state, out.newDays, out.newMedian, out.oldMedian, out.slower], ['changed', slow, 900, 200, true], slow + ' slow days');
+    }
+    const faster = o.signoffOutlook(days(30, 5, (d) => (d < 20 ? 900 : 200)));
+    assert.deepEqual([faster.state, faster.newDays, faster.newMedian, faster.slower], ['changed', 10, 200, false]);
+    // small or usual ups and downs are no change
+    assert.equal(o.signoffOutlook(days(12, 5, (d) => (d === 11 ? 120 : 100))).state, 'steady', '20 ms more');
+    assert.equal(o.signoffOutlook(days(12, 5, (d) => (d === 11 ? 1200 : 1000))).state, 'steady', 'a fifth more');
+    assert.equal(o.signoffOutlook(days(12, 5, (d) => 300 + 60 * (d % 3))).state, 'steady');
 });
 
 test('sign off time: a rise that swings up and down too much is not called a rise', () => {
