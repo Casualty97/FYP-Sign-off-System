@@ -266,4 +266,31 @@ test('pastRange describes the same time of day on earlier days and needs 3 of th
     assert.deepEqual(forecast.pastDailyRange([10, null, 20, 30]), { median: 20, low: 12, high: 28, days: 3 });
     assert.equal(forecast.pastDailyRange([10, 20]), null);
 });
+
+test('a check that can never finish with the present settings says so, and names the settings that would do', () => {
+    const bucketMs = 600000, HOUR_MS = 3600000;
+    // full samples for the whole keep period: how many stretches really fit
+    const starts = (days, hours) => {
+        const buckets = Array.from({ length: days * 144 }, (_, i) => ({ t: i * bucketMs, cpu: 40 + (i % 7) }));
+        return forecast.replayCheck(buckets, 'cpu', hours * 6, { bucketMs, windowMs: 24 * HOUR_MS }).starts;
+    };
+    const room = (retentionDays, horizonHours) => forecast.replayRoom({ horizonHours, retentionDays, bucketMs });
+    assert.deepEqual(room(30, 24), { keptDays: 30, most: 29, keepDays: 49, maxHours: 14 });
+    assert.equal(starts(30, 24), 29);
+    // the two ways out really give 48 stretches, and one step less does not
+    assert.deepEqual([starts(49, 24), room(49, 24)], [48, null]);
+    assert.ok(starts(48, 24) < 48 && room(48, 24));
+    assert.ok(starts(30, 14) >= 48 && room(30, 14) === null);
+    assert.ok(starts(30, 15) < 48 && room(30, 15));
+    assert.deepEqual([room(1, 24).most, room(1, 24).maxHours], [0, 0]);
+});
+
+test('the Hardware page never says that a check only needs time when the settings make it impossible', () => {
+    const page = require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../frontend/admin/js/hardware.js'), 'utf8') + '\n;({ hardwareReplayReason });',
+        { document: { addEventListener: () => {}, getElementById: () => null }, window: { addEventListener: () => {} }, localStorage: { getItem: () => null }, console });
+    const say = (retentionDays, hours, starts) => page.hardwareReplayReason({ verdict: 'unchecked', starts, needed: 48, room: forecast.replayRoom({ horizonHours: hours, retentionDays, bucketMs: 600000 }) }, hours);
+    assert.equal(say(30, 24, 29), 'It cannot be checked with these settings: that takes 48 past stretches of 24 hours, and samples kept for 30 days hold at most 29. Keep samples for 49 days or longer, or look at most 14 hours ahead');
+    assert.equal(say(1, 24, 0), 'It cannot be checked with these settings: that takes 48 past stretches of 24 hours, and samples kept for 1 day hold at most 0. Keep samples for 49 days or longer');
+    assert.equal(say(60, 24, 12), 'It is checked once there are 48 past stretches of 24 hours in which the PC was mostly on (12 so far)');
+});
 // <Jun Kai end>
