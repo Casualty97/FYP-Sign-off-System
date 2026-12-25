@@ -1121,90 +1121,19 @@ router.post('/keep-alive', auth.requireAuth, (req, res) => {
 const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The feedback numbers could not be read from the database' });
 // <Jun Kai end>
 
-// Dashboard data endpoint - FEEDBACK ONLY (matches Feedback Data page filters)
-router.get('/dashboard', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    console.debug('📊 Fetching dashboard data (feedback only, SGT timezone)...');
-    
-    // ── All queries now use DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) for consistency ──
-    // This ensures all date comparisons happen in Singapore timezone
-    
-    // ── Queries (FEEDBACK ONLY) ──────────────────────────────────────────
-    // Feedback submitted today (SGT) - matches "Today" filter
-    const feedbackTodayQuery = `
-        SELECT COUNT(*) as count 
-        FROM feedback 
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) = DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND is_active = 1 
-          AND archive_status = 'not_archived'
-    `;
-    
-    // Feedback submitted this week (SGT) - matches "This Week" filter (Mon-Today)
-    // WEEKDAY() returns 0=Monday, 6=Sunday
-    const feedbackThisWeekQuery = `
-        SELECT COUNT(*) as count 
-        FROM feedback 
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) >= DATE_SUB(DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00')), INTERVAL WEEKDAY(CONVERT_TZ(NOW(), '+00:00', '+08:00')) DAY)
-          AND DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) <= DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND is_active = 1 
-          AND archive_status = 'not_archived'
-    `;
-    
-    // Feedback submitted this month (SGT) - matches "This Month" filter (1st-Today)
-    const feedbackThisMonthQuery = `
-        SELECT COUNT(*) as count 
-        FROM feedback 
-        WHERE YEAR(CONVERT_TZ(created_at, '+00:00', '+08:00')) = YEAR(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND MONTH(CONVERT_TZ(created_at, '+00:00', '+08:00')) = MONTH(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) <= DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND is_active = 1 
-          AND archive_status = 'not_archived'
-    `;
-    // ─────────────────────────────────────────────────────────────────────
-
-    // Execute queries
-    db.get(feedbackTodayQuery, [], (err, feedbackToday) => {
-        if (err) {
-            console.error('❌ Error fetching today\'s feedback:', err);
-            return sayNotRead(res); // <Jun Kai/>
-        }
-        
-        db.get(feedbackThisWeekQuery, [], (err, feedbackThisWeek) => {
-            if (err) {
-                console.error('❌ Error fetching this week\'s feedback:', err);
-                return sayNotRead(res); // <Jun Kai/>
-            }
-            
-            db.get(feedbackThisMonthQuery, [], (err, feedbackThisMonth) => {
-                if (err) {
-                    console.error('❌ Error fetching this month\'s feedback:', err);
-                    return sayNotRead(res); // <Jun Kai/>
-                }
-                
-                // Compile stats - FEEDBACK ONLY
-                const stats = {
-                    feedbackToday: feedbackToday?.count || 0,
-                    feedbackThisWeek: feedbackThisWeek?.count || 0,
-                    feedbackThisMonth: feedbackThisMonth?.count || 0,
-                    // Keep feedbackSubmissions for backward compatibility
-                    feedbackSubmissions: feedbackThisMonth?.count || 0,
-                    // Timezone info for debugging
-                    timezone: 'Asia/Singapore (UTC+8) - using DATE(CONVERT_TZ) for all queries'
-                };
-                
-                console.debug('📊 Dashboard stats (feedback only, SGT DATE filtering):', {
-                    feedbackToday: stats.feedbackToday,
-                    feedbackThisWeek: stats.feedbackThisWeek,
-                    feedbackThisMonth: stats.feedbackThisMonth
-                });
-                
-                res.json({
-                    success: true,
-                    stats: stats
-                });
-            });
-        });
-    });
+// <Jun Kai start>
+// The sign offs of today, this week and this month (signOffDays.js says what counts)
+const signOffDays = require('./signOffDays');
+router.get('/dashboard', auth.requireAuth, async (req, res) => {
+    try {
+        const { today, week, month } = await signOffDays.totals();
+        res.json({ success: true, stats: { feedbackToday: today, feedbackThisWeek: week, feedbackThisMonth: month, feedbackSubmissions: month, timezone: 'Asia/Singapore (UTC+8)' } });
+    } catch (error) {
+        console.error('❌ Error fetching the feedback numbers:', error);
+        sayNotRead(res);
+    }
 });
+// <Jun Kai end>
 
 // Staff-facing sustainability summary for school reporting.
 router.get('/school-summary', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
@@ -1354,186 +1283,34 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
     });
 });
 
-// Get real feedback trends for line chart (FEEDBACK ONLY)
-router.get('/visitor-trends', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    const range = req.query.range || 'week';
-    let days = 7;
-    
-    if (range === 'month') days = 30;
-    if (range === 'year') days = 365;
-    
-    console.debug(`📈 Fetching REAL feedback trends for last ${days} days (SGT)...`);
-    
-    // SGT offset
-    const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;
-    
-    // Query feedback data grouped by date (in SGT)
-    // CONVERT_TZ converts from UTC to SGT for proper day grouping
-    // Use SGT-based date filtering to match chart iteration
-    const feedbackQuery = `
-        SELECT 
-            DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d') as date,
-            COUNT(*) as feedback
-        FROM feedback
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) >= DATE(DATE_SUB(CONVERT_TZ(NOW(), '+00:00', '+08:00'), INTERVAL ? DAY))
-        AND is_active = 1
-        AND archive_status = 'not_archived'
-        GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d')
-        ORDER BY date ASC
-    `;
-    
-    db.pool.query(feedbackQuery, [days], (err, feedbackResults) => {
-        if (err) {
-            console.error('❌ Error fetching feedback trends:', err);
-            return res.status(500).json({ 
-                success: false, 
-                error: err.message 
-            });
-        }
-        
-        console.debug(`📊 Raw feedback results: ${feedbackResults ? feedbackResults.length : 0} rows`);
-        if (feedbackResults && feedbackResults.length > 0) {
-            console.debug('   Sample:', feedbackResults[0]);
-        }
-        
-        // Build feedback map
-        const feedbackMap = {};
-        if (feedbackResults && feedbackResults.length > 0) {
-            feedbackResults.forEach(r => {
-                let dateStr;
-                if (r.date instanceof Date) {
-                    const year = r.date.getUTCFullYear();
-                    const month = String(r.date.getUTCMonth() + 1).padStart(2, '0');
-                    const day = String(r.date.getUTCDate()).padStart(2, '0');
-                    dateStr = `${year}-${month}-${day}`;
-                } else if (typeof r.date === 'string') {
-                    dateStr = r.date.split(' ')[0];
-                } else {
-                    console.warn('⚠️  Unexpected date format:', typeof r.date, r.date);
-                    return;
-                }
-                feedbackMap[dateStr] = parseInt(r.feedback) || 0;
-            });
-        }
-        
-        console.debug('📊 Feedback map keys:', Object.keys(feedbackMap));
-        console.debug('📊 Feedback map FULL:', feedbackMap);
-
-        // Build labels and data arrays using SGT dates
-        const labels = [];
-        const feedbackData = [];
-        
-        // Use SGT for date iteration
-        const sgtNow = new Date(Date.now() + SGT_OFFSET_MS);
-        
-        for (let i = days - 1; i >= 0; i--) {
-            // Calculate date in SGT
-            const sgtDate = new Date(sgtNow);
-            sgtDate.setUTCDate(sgtDate.getUTCDate() - i);
-            
-            const dateStr = sgtDate.getUTCFullYear() + '-' +
-                           String(sgtDate.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                           String(sgtDate.getUTCDate()).padStart(2, '0');
-            
-            // Format label
-            const dayName = new Date(dateStr + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'short' });
-            const dateLabel = new Date(dateStr + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            labels.push(`${dayName}\n${dateLabel}`);
-            
-            const feedback = feedbackMap[dateStr] || 0;
-            feedbackData.push(feedback);
-        }
-        
-        // Calculate total for debugging
-        const totalFeedback = feedbackData.reduce((a, b) => a + b, 0);
-        
-        console.debug(`✅ Found REAL feedback trends: ${feedbackResults.length} days with data`);
-        console.debug(`📈 Total feedback in range: ${totalFeedback}`);
-        console.debug('📊 Final feedback data:', feedbackData);
-        
-        res.json({
-            success: true,
-            data: {
-                labels,
-                feedbackData
-                // No visitorData - feedback only
-            }
-        });
-    });
+// <Jun Kai start>
+// Feedback per day of the last week, 30 days or year
+router.get('/visitor-trends', auth.requireAuth, async (req, res) => {
+    try {
+        const { range } = req.query, days = await signOffDays.lastDays(range === 'year' ? 365 : range === 'month' ? 30 : 7);
+        res.json({ success: true, data: { labels: days.map((day) => signOffDays.label(day.date)), feedbackData: days.map((day) => day.feedback) } });
+    } catch (error) {
+        console.error('❌ Error fetching feedback trends:', error);
+        sayNotRead(res);
+    }
 });
 
-// Get daily digital tree leaf and pledge counts for admin handover/reporting.
-router.get('/leaf-pledge-trends', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    const days = Math.min(30, Math.max(1, Number(req.query.days) || 6));
-    console.debug(`🌿 Fetching leaf and pledge trends for last ${days} days (SGT)...`);
-
-    const trendQuery = `
-        SELECT
-            DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d') AS date,
-            COUNT(*) AS leaves,
-            SUM(CASE WHEN comment IS NOT NULL AND TRIM(comment) != '' THEN 1 ELSE 0 END) AS pledges
-        FROM feedback
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) >= DATE(DATE_SUB(CONVERT_TZ(NOW(), '+00:00', '+08:00'), INTERVAL ? DAY))
-          AND is_active = 1
-          AND archive_status = 'not_archived'
-        GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d')
-        ORDER BY date ASC
-    `;
-
-    db.pool.query(trendQuery, [days - 1], (err, rows) => {
-        if (err) {
-            console.error('❌ Error fetching leaf and pledge trends:', err);
-            return res.status(500).json({ success: false, error: err.message });
-        }
-
-        const rowMap = {};
-        (rows || []).forEach(row => {
-            const dateStr = row.date instanceof Date
-                ? `${row.date.getUTCFullYear()}-${String(row.date.getUTCMonth() + 1).padStart(2, '0')}-${String(row.date.getUTCDate()).padStart(2, '0')}`
-                : String(row.date || '').split(' ')[0];
-
-            rowMap[dateStr] = {
-                leaves: Number(row.leaves) || 0,
-                pledges: Number(row.pledges) || 0
-            };
-        });
-
-        const labels = [];
-        const dates = [];
-        const leafData = [];
-        const pledgeData = [];
-        const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;
-        const sgtNow = new Date(Date.now() + SGT_OFFSET_MS);
-
-        for (let i = days - 1; i >= 0; i--) {
-            const sgtDate = new Date(sgtNow);
-            sgtDate.setUTCDate(sgtDate.getUTCDate() - i);
-
-            const dateStr = `${sgtDate.getUTCFullYear()}-${String(sgtDate.getUTCMonth() + 1).padStart(2, '0')}-${String(sgtDate.getUTCDate()).padStart(2, '0')}`;
-            const labelDate = new Date(`${dateStr}T00:00:00Z`);
-            const dayName = labelDate.toLocaleDateString('en-US', { weekday: 'short' });
-            const dateLabel = labelDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            const counts = rowMap[dateStr] || { leaves: 0, pledges: 0 };
-
-            dates.push(dateStr);
-            labels.push(`${dayName}\n${dateLabel}`);
-            leafData.push(counts.leaves);
-            pledgeData.push(counts.pledges);
-        }
-
+// Daily digital tree leaf and pledge counts: every sign off grew a leaf on its day
+router.get('/leaf-pledge-trends', auth.requireAuth, async (req, res) => {
+    try {
+        const days = await signOffDays.lastDays(Math.min(30, Math.max(1, Math.floor(Number(req.query.days)) || 6)));
+        const leafData = days.map((day) => day.feedback), pledgeData = days.map((day) => day.pledges);
+        const total = (list) => list.reduce((sum, value) => sum + value, 0);
         res.json({
             success: true,
-            data: {
-                labels,
-                dates,
-                leafData,
-                pledgeData,
-                totalLeaves: leafData.reduce((sum, value) => sum + value, 0),
-                totalPledges: pledgeData.reduce((sum, value) => sum + value, 0)
-            }
+            data: { labels: days.map((day) => signOffDays.label(day.date)), dates: days.map((day) => day.date), leafData, pledgeData, totalLeaves: total(leafData), totalPledges: total(pledgeData) }
         });
-    });
+    } catch (error) {
+        console.error('❌ Error fetching leaf and pledge trends:', error);
+        sayNotRead(res);
+    }
 });
+// <Jun Kai end>
 
 
 // Database test endpoint

@@ -14,6 +14,7 @@ const Module = require('module');
 let reads = 0;
 let answer = () => [null, []]; // (sql, number of the read) -> what the stand in pool calls back with
 const pool = { on() {}, getConnection() {}, query(sql, params, callback) { reads += 1; setImmediate(callback, ...answer(sql, reads)); } };
+pool.promise = () => ({ query: (sql, params) => new Promise((ok, no) => { pool.query(sql, params, (error, rows) => (error ? no(error) : ok([rows]))); }) });
 const load = Module._load;
 Module._load = function (request, ...rest) { return request === 'mysql2' ? { createPool: () => pool } : load.call(this, request, ...rest); };
 const db = require('../../backend/core/db');
@@ -40,14 +41,15 @@ async function ask(url) {
     return answers[0];
 }
 const failed = (code) => [Object.assign(new Error('stand in'), { code })];
-const row = (sql) => [null, [/FROM incidents/.test(sql) ? { open_count: 2, critical_count: 1, acknowledged_count: 0 } : { count: 7 }]];
+const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const row = (sql) => [null, [/FROM incidents/.test(sql) ? { open_count: 2, critical_count: 1, acknowledged_count: 0 } : /record_day/.test(sql) ? { day: today(), feedback: 7, pledges: '5' } : { count: 7 }]];
 
 test.beforeEach((t) => { for (const name of ['error', 'warn', 'debug']) t.mock.method(console, name, () => {}); });
 
 test('the database answers: the counts are sent as they are', async () => {
     answer = row;
-    const today = await ask('/dashboard');
-    assert.deepEqual([today.status, today.body.success, today.body.stats.feedbackToday, today.body.stats.feedbackThisMonth], [200, true, 7, 7]);
+    const { status, body } = await ask('/dashboard');
+    assert.deepEqual([status, body.success, body.stats.feedbackToday, body.stats.feedbackThisWeek, body.stats.feedbackThisMonth], [200, true, 7, 7, 7]);
     const stats = await ask('/feedback-stats');
     assert.ok(reads >= 5, 'one read for each count');
     assert.deepEqual([stats.status, stats.body.success, stats.body.stats.withEmail, stats.body.stats.longterm], [200, true, 7, 7]);
@@ -70,7 +72,7 @@ test('the database does not answer: an error, and no 0 in it', async () => {
 });
 
 test('the database stops answering in the middle: one count that could not be read is enough for an error', async () => {
-    for (const [url, count] of [['/dashboard', 3], ['/feedback-stats', 5]]) {
+    for (const [url, count] of [['/dashboard', 1], ['/feedback-stats', 5]]) {
         for (let bad = 1; bad <= count; bad++) {
             answer = (sql, number) => (number === bad ? failed('ETIMEDOUT') : row(sql));
             assert.equal((await ask(url)).status, 500, `${url}, read ${bad}`);
@@ -79,7 +81,7 @@ test('the database stops answering in the middle: one count that could not be re
 });
 
 test('any other error of one read is an error for the Dashboard too, with one line in the log', async () => {
-    for (const [url, count] of [['/dashboard', 3], ['/feedback-stats', 6]]) for (const code of ['ER_LOCK_WAIT_TIMEOUT', 'ER_NO_SUCH_TABLE']) {
+    for (const [url, count] of [['/dashboard', 1], ['/feedback-stats', 6]]) for (const code of ['ER_LOCK_WAIT_TIMEOUT', 'ER_BAD_FIELD_ERROR']) {
         for (let bad = 1; bad <= count + 1; bad++) { // the last round: every read fails
             answer = (sql, number) => (number === bad || bad > count ? failed(code) : row(sql));
             console.error.mock.resetCalls();
