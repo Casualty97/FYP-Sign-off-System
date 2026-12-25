@@ -7531,31 +7531,31 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
 // GET /api/admin/server-schedules/preview?days=7[&from=2026-11-10]  which policy decides each part of those days (up to
 // 42 days: the month calendar asks for a whole month);
 // manual: true in manual mode, where the policies are paused and the page shows the days empty
-function policyPlan(query) {
-  const days = Math.min(42, Math.max(1, parseInt(query.days, 10) || 7));
-  const now = new Date();
-  let start = now;
-  if (query.from !== undefined) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(query.from));
-    start = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
-    if (!start || start.getMonth() !== Number(m[2]) - 1 || Math.abs(start - now) > 10 * 366 * 86400000) {
-      return { status: 400, error: 'from must be a date like 2026-11-10, within 10 years of today' };
-    }
-  }
-  const { mode } = serverControl.readModeConfig();
-  const { schedules, unknown } = readSchedulesConfig();
-  if (unknown) return { status: 503, error: 'The policies are not known, so there is no plan to show.' };
-  return { preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } };
-}
-router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
+// { preview } or { status, error }
+function policyPlan(req) {
   try {
-    const { status, error, preview } = policyPlan(req.query);
-    if (error) return res.status(status).json({ success: false, error });
-    res.json({ success: true, preview });
+    const days = Math.min(42, Math.max(1, parseInt(req.query.days, 10) || 7));
+    const now = new Date();
+    let start = now;
+    if (req.query.from !== undefined) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.from));
+      start = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+      if (!start || start.getMonth() !== Number(m[2]) - 1 || Math.abs(start - now) > 10 * 366 * 86400000) {
+        return { status: 400, error: 'from must be a date like 2026-11-10, within 10 years of today' };
+      }
+    }
+    const { mode } = serverControl.readModeConfig();
+    const { schedules, unknown } = readSchedulesConfig();
+    if (unknown) return { status: 503, error: 'The policies are not known, so there is no plan to show.' };
+    return { preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } };
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
-    res.status(500).json({ success: false, error: 'Failed to build the preview' });
+    return { status: 500, error: 'Failed to build the preview' };
   }
+}
+router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
+  const { status, error, preview } = policyPlan(req);
+  res.status(status || 200).json(error ? { success: false, error } : { success: true, preview });
 });
 
 // POST /api/admin/server-schedules/check  { kind, id, policy, is_active }  what a change would do, before the page saves
@@ -8188,7 +8188,7 @@ router.get('/server/automation', auth.requireAuth, (req, res) => {
     const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask, key: again.key } };
     if (again && again.note) files.policies.problem = again.note;
     const { schedules, unknown } = readSchedulesConfig();
-    const page = req.query.days === undefined ? {} : { list: { unknown: Boolean(unknown), ...policyChanges.forPage(schedules) }, plan: policyPlan(req.query) };
+    const page = req.query.days === undefined ? {} : { list: { unknown: Boolean(unknown), ...policyChanges.forPage(schedules) }, plan: policyPlan(req) };
     scheduler.getStatus((automation) => res.json({ success: true, automation, files, ...page }), { limit });
     // <Jun Kai end>
 });
