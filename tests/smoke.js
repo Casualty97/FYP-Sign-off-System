@@ -544,6 +544,18 @@ async function archiveStep(cookie) {
       await expect('PUT /api/admin/assets/settings refuses an invalid timeout', `${BASE}/api/admin/assets/settings`, (r) => r.status === 400 && r.body?.success === false, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ threshold: -75, timeoutSeconds: 0 }) });
       await expect('GET /api/admin/server-schedules with the session', `${BASE}/api/admin/server-schedules`, (r) => r.body && r.body.success === true, { headers: { cookie } });
       await expect('GET /api/admin/dashboard with the session', `${BASE}/api/admin/dashboard`, (r) => r.body && r.body.success === true, { headers: { cookie } });
+      // <Jun Kai start> the questions of the lists, the alerts and the curves run in the database, and today is the same number in all of them
+      const counted = {};
+      for (const [url, read] of Object.entries({
+        feedback: (b) => b.feedback.length, archive: (b) => b.feedback.length, 'intervention-alerts': (b) => b.alerts.length, 'audit-logs?list=1&from=2026-01-01&action=LOGIN': (b) => b.logs.length,
+        dashboard: (b) => b.stats.feedbackToday, 'visitor-trends?range=year': (b) => b.data.feedbackData.at(-1), 'leaf-pledge-trends?days=6': (b) => b.data.leafData.at(-1)
+      })) await expect(`GET /api/admin/${url} reads the database`, `${BASE}/api/admin/${url}`, (r) => {
+        counted[url] = r.status === 200 && r.body.success === true ? read(r.body) : null;
+        return Number.isInteger(counted[url]) || r.text.slice(0, 160);
+      }, { headers: { cookie } });
+      const today = [counted.dashboard, counted['visitor-trends?range=year'], counted['leaf-pledge-trends?days=6']];
+      if (new Set(today).size === 1) pass(`the Dashboard and both curves count the same sign offs today (${today[0]})`); else fail(`the Dashboard and the curves count today differently: ${today}`);
+      // <Jun Kai end>
       // <Jun Kai start> signed in, the Tree Settings preview addresses send the 2D and the 3D tree page
       for (const [kind, mark] of [['2d', 'id="treeContainer"'], ['3d', 'id="landscape"']]) {
         await expect(`GET /tree-preview/${kind} with the session sends the ${kind.toUpperCase()} tree page`, `${BASE}/tree-preview/${kind}`, (r) => r.status === 200 && /text\/html/.test(r.headers.get('content-type') || '') && r.text.includes(mark) && r.text.includes('/tree/preview-draft.js') || `${r.status} ${r.text.slice(0, 80)}`, { headers: { cookie } });
