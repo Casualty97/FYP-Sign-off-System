@@ -20,7 +20,7 @@ function readArgs(argv) {
     for (let i = 1; i < argv.length; i += 2) args[argv[i].replace(/^--/, '')] = argv[i + 1];
     return args;
 }
-function readJson(file) { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
+function readJson(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
 function writeJson(file, value) { fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`); }
 
 async function connect(app) {
@@ -32,7 +32,7 @@ async function connect(app) {
     });
 }
 async function columnsOf(db, table) {
-    const [rows] = await db.query("SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND EXTRA NOT LIKE '%GENERATED%'", [table]);
+    const [rows] = await db.query("SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", [table]);
     return rows.map((row) => row.name);
 }
 
@@ -70,11 +70,10 @@ async function addRows(db, last, rows) {
     await db.beginTransaction();
     try {
         for (const table of TABLES.filter((name) => (rows[name] || []).length)) {
-            const here = await columnsOf(db, table);
+            const names = await columnsOf(db, table); // so a column that only the newer version has is left out
             for (const row of rows[table]) {
-                const names = here.filter((name) => row[name] !== undefined); // a column that only the newer version has is left out
                 // binary data does not survive the file, and mysql2 would save "[object Object]" without an error
-                const odd = names.find((name) => row[name] !== null && typeof row[name] === 'object');
+                const odd = names.find((name) => row[name] && typeof row[name] === 'object');
                 if (odd) throw new Error(`the column ${table}.${odd} cannot be copied`);
                 await db.query('INSERT INTO ?? (??) VALUES (?)', [table, names, names.map((name) => row[name])]);
             }
@@ -118,7 +117,7 @@ module.exports = { main, readArgs, describe, TABLES, SOME };
 if (require.main === module) {
     main(readArgs(process.argv.slice(2))).then((code) => { process.exitCode = code; }, (error) => {
         // the code and not the whole message, which can hold a row of a visitor
-        console.log(`  note  ${error.code || (error.sql ? 'database error' : error.message)}`);
+        console.log(`  note  ${error.code || error.message}`);
         process.exitCode = 1;
     });
 }

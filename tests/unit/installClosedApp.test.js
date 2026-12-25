@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const REPO = path.join(__dirname, '..', '..');
 const PACKAGE = path.join(REPO, 'scripts', 'install', 'package');
@@ -94,6 +95,34 @@ test('the sign looks again: it ends when the update is done, and starts the kios
     assert.equal((await runSign(closed.app, { onWait: () => fs.rmSync(closed.note, { force: true }) })).result, 'started');
 });
 
+test('the program in the place of startAll.js looks at the disk by itself, and the real start file runs in its place', async (t) => {
+    const { app, note } = closedKiosk(t);
+    fs.copyFileSync(path.join(PACKAGE, 'app-closed.js'), path.join(app, 'startAll.js'));
+    fs.writeFileSync(path.join(app, sign.PUT_AWAY), "console.log('the real kiosk')");
+    const start = () => spawnSync(process.execPath, ['startAll.js'], { cwd: app, encoding: 'utf8', timeout: 5000, env: { ...process.env, KIOSK_NO_BOX: '1' } });
+    fs.writeFileSync(note, '{"to":8}');
+    const closed = start();
+    assert.ok(closed.signal && closed.stdout.includes('build 8') && !closed.stdout.includes('the real kiosk'), closed.stdout);
+    fs.rmSync(note);
+    const open = start();
+    assert.deepEqual([open.status, open.stdout.trim().split('\n').pop()], [0, 'the real kiosk'], open.stderr);
+});
+
+test('a file that Windows does not let us look at: an installer at work, and never "it is gone"', async (t) => {
+    const { app, root, note } = closedKiosk(t);
+    const refuse = (method, file, code) => {
+        const real = fs[method];
+        return t.mock.method(fs, method, (name, ...rest) => { if (name === file) throw Object.assign(new Error(code), { code }); return real(name, ...rest); });
+    };
+    const lock = refuse('openSync', path.join(root, 'data', sign.LOCK), 'EBUSY');
+    const run = await runSign(app);
+    assert.deepEqual([run.result, run.boxes, run.started], ['waits', [], []], 'no box: the kiosk starts by itself in a minute');
+    assert.match(run.said[0], /being updated right now/);
+    lock.mock.restore();
+    refuse('statSync', note, 'EPERM');
+    assert.equal(sign.look(app).state, 'blocked');
+});
+
 test('the message box does not stand in the app folder, which the update has to rename', () => {
     let options = null;
     const child = { on() {}, unref() {} };
@@ -131,7 +160,8 @@ function fakeDb(tables, { failOn = null } = {}) {
         beginTransaction: async () => { saved = structuredClone(data); },
         commit: async () => { saved = null; },
         rollback: async () => { data = saved; },
-        end: async () => {},
+        ended: 0,
+        async end() { this.ended += 1; },
         query: async (sql, args) => {
             if (failOn && failOn(sql, args)) throw Object.assign(new Error('Duplicate entry Ann'), { code: 'ER_TEST', sql });
             const table = data[args[0]];
@@ -165,7 +195,9 @@ async function saveNewer(t, tables = later()) {
     const dir = tempFolder(t);
     const files = { since: path.join(dir, 'last.json'), out: path.join(dir, 'newer.json'), summary: path.join(dir, 'summary.json') };
     assert.equal(await run({ mode: 'last', out: files.since }, fakeDb(before())), 0);
-    const code = await run({ mode: 'newer', ...files }, fakeDb(tables));
+    const db = fakeDb(tables);
+    const code = await run({ mode: 'newer', ...files }, db);
+    assert.equal(db.ended, 1, 'an open connection would keep the program running, and the installer waiting');
     return { code, files };
 }
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -222,5 +254,15 @@ test('all or none: one row that does not fit, or a count that is wrong afterward
     const kept = fakeDb(before());
     await assert.rejects(run({ mode: 'add', from: odd.out }, kept), /users\.name cannot be copied/);
     assert.equal(kept.rows('users').length, 1);
+});
+
+test('the program asks MySQL for dates and JSON as text, and tells the code of an error, never a row of a visitor', (t) => {
+    const app = tempFolder(t);
+    const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(app, file)), { recursive: true }); fs.writeFileSync(path.join(app, file), text); };
+    put('backend/.env', '');
+    put('node_modules/dotenv/index.js', "exports.parse = () => ({ DB_PORT: '3399', DB_NAME: 'made_up' });");
+    put('node_modules/mysql2/promise.js', "exports.createConnection = async (o) => { console.log(JSON.stringify([o.port, o.database, o.dateStrings, o.jsonStrings])); throw Object.assign(new Error('Duplicate entry Ann'), { code: 'ER_DUP_ENTRY' }); };");
+    const out = spawnSync(process.execPath, [path.join(PACKAGE, 'newer-sign-offs.js'), 'last', '--app', app, '--out', path.join(app, 'last.json')], { encoding: 'utf8' });
+    assert.deepEqual([out.status, out.stdout.trim().split(/\s*\n\s*/)], [1, ['[3399,"made_up",true,true]', 'note  ER_DUP_ENTRY']]);
 });
 // <Jun Kai end>
