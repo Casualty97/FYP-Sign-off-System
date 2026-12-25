@@ -161,6 +161,33 @@ test('the newest sign offs without a save are named, whatever the earlier ones s
     assert.equal(signoffOutlook(failed(4)).unsaved.n, 4, 'also before there is a usual time');
 });
 
+test('one or two sign offs of the newest day are taken together with the day before', () => {
+    const rows = [...days(4, 6, () => 60), row(T0 + 4 * DAY, 61), row(T0 + 4 * DAY + HOUR, 62)];
+    const groups = groupsOf(rows.map((r) => ({ t: r.received_at.getTime(), ms: signoffMs(r) })));
+    assert.deepEqual(groups.map((g) => [g.list.length, g.days.size]), [[6, 1], [6, 1], [6, 1], [8, 2]]);
+});
+
+test('a change needs 3 days and 20 sign offs before it, and more than the usual change from day to day', () => {
+    const state = (list) => signoffOutlook(list.flatMap(([n, ms], d) => days(1, n, () => ms, d))).state;
+    // 15 or 18 usual ones and 2 days are too few to say what is usual, whatever comes after them
+    assert.deepEqual([state([[10, 60], [10, 60], [10, 900]]), state([[10, 60], [10, 60], [10, 60], [10, 900]])], ['untested', 'changed']);
+    assert.deepEqual([state([[5, 60], [5, 60], [5, 60], [10, 900]]), state([[7, 60], [7, 60], [7, 60], [10, 900]])], ['untested', 'changed']);
+    // days that go from 60 to 120 ms and back: 200 ms is one more of these ups and downs, on an even kiosk it is a change
+    const then200 = (low, high) => state([...Array.from({ length: 12 }, (_, d) => [10, d % 2 ? high : low]), [10, 200], [10, 200]]);
+    assert.deepEqual([then200(60, 120), then200(90, 90)], ['steady', 'changed']);
+});
+
+test('daily times that wander, that rose in one step, or that a line guesses hardly better are no steady rise', () => {
+    const state = (mids) => signoffOutlook(days(mids.length, 10, (d, i) => mids[d] + (i % 3) - 1)).state;
+    // it wanders up: the day before is the better guess for the next day than a line
+    assert.notEqual(state([106, 112, 122, 116, 126, 128, 134, 137, 130, 133]), 'rising');
+    // two levels with ups and downs
+    assert.notEqual(state([247, 224, 230, 254, 229, 244, 273, 253, 295, 293]), 'rising');
+    // the plain middle of the days before misses nearly as little as the line
+    assert.notEqual(state([93, 95, 85, 110, 115, 102, 95, 103, 113, 124, 102, 122, 142]), 'rising');
+    assert.equal(state(Array.from({ length: 12 }, (_, d) => 100 + 12 * d)), 'rising', 'a rise of 12 ms on each day is one');
+});
+
 test('the chance of shuffled cards is the known one', () => {
     // 3 marked cards among the first 5 of 20, with 4 marked: (C(4,3) C(16,2) + C(4,4) C(16,1)) / C(20,5) = 496 / 15504
     assert.ok(Math.abs(Math.exp(shuffled(3, 5, 4, 20)) - 496 / 15504) < 1e-12);

@@ -308,6 +308,21 @@ test('without the traces table the sign offs that are left are counted, any othe
     await assert.rejects(o.load({ run: gone, now: NOW }), /gone/);
 });
 
+test('a check that found the service down has no answer time', async () => {
+    const { DatabaseSync } = require('node:sqlite');
+    const lite = new DatabaseSync(':memory:');
+    lite.exec('CREATE TABLE health_check_results (check_key TEXT, checked_at INTEGER, latency_ms INTEGER, status TEXT)');
+    const put = lite.prepare('INSERT INTO health_check_results VALUES (?, ?, ?, ?)');
+    // 5 days of 20 ms, and in the last 4 hours the database is down: its checks give up after 5 seconds
+    for (let i = 0; i < 120; i++) for (const key of ['database', 'kiosk']) put.run(key, NOW - (i + 0.5) * HOUR, i < 4 && key === 'database' ? 5000 : 20, i < 4 && key === 'database' ? 'down' : 'ok');
+    const run = async (sql, params) => {
+        if (!/latency_ms IS NOT NULL/.test(sql)) return [];
+        return lite.prepare(sql.replace(/[?] - INTERVAL ([0-9]+) DAY/g, (_, n) => '? - ' + n * DAY)).all(...params.map(Number)).map((r) => ({ ...r, checked_at: new Date(r.checked_at) }));
+    };
+    const { database, kiosk } = (await o.load({ run, now: NOW })).service.checks;
+    assert.deepEqual([database.hours, kiosk.hours, database.lately], [116, 120, null]);
+});
+
 test('load: a snapshots table that is not there yet leaves the hours unknown, any other snapshots failure fails the read', async () => {
     const runWith = (error) => async (sql) => {
         if (/maintenance_snapshots/.test(sql)) throw error;

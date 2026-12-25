@@ -532,7 +532,7 @@ function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
     const usedGb = last ? last.v : total ? (percentNow / 100) * total : null;
     const usedText = usedGb !== null && total ? ` (${Math.round(usedGb)} of ${Math.round(total)} GB)` : '';
     const growth = !ready ? ''
-        : fit.daysUntilFull !== null ? ` At the current growth of ${fit.gbPerDay} GB per day it will be full in about ${daysText(fit.daysUntilFull)}.`
+        : fit.daysUntilFull !== null ? ` At the current growth of ${fit.gbPerDay} GB per day it will be full in about ${daysText(fit.daysUntilFull)}${diskRange(fit)}.${diskGrowthText(fit)}`
             : ` Disk use has not been growing over the last ${Math.round(fit.spanDays)} days.${diskGrowthText(fit)}`;
     const evidence = {
         metric: 'disk', value: usedGb === null ? null : round1(usedGb), unit: 'GB', percent: round1(percentNow), totalGb: total,

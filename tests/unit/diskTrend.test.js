@@ -26,6 +26,12 @@ function eventsOf(gbs, newest = 0) {
     const steps = gbs.map((gb, i) => ({ gb, days: 1, from: { t: i * DAY, v }, to: { t: (i + 1) * DAY, v: v += gb } }));
     return trend.events(steps, 500, v + newest);
 }
+// the same with the days between the readings: [gb, days] for each step
+function spacedOf(list) {
+    let v = 100, t = 0;
+    return trend.events(list.map(([gb, days]) => ({ gb, days, from: { t, v }, to: { t: t += days * DAY, v: v += gb } })), 500, v);
+}
+const usualDays = (n) => Array(n).fill([2, 1]);
 const ago = (iso) => Math.round((END - Date.parse(iso)) / DAY);
 
 test('growth that sped up four days ago is not averaged away: 255 GB left is about two weeks, not 100 days', () => {
@@ -245,6 +251,25 @@ test('events are only left out while enough usual days remain', () => {
     const out = eventsOf([1, 1, 1, 60, -60, 1]);
     assert.deepEqual([out.files.length, eventsOf([1, 1, 60, -60, 1]).files.length], [1, 1]);
     assert.deepEqual(eventsOf([1, 60, -60, 1]).files, [], 'two steps would be all that is left');
+    assert.deepEqual([eventsOf([1, 60, 1, 1]).leftOut.length, eventsOf([1, 60, 1]).leftOut.length], [1, 0], 'one jump among three steps stays');
+});
+
+test('one fall takes one jump back, and a day with hardly any growth on a fast disk is no clean up', () => {
+    const out = eventsOf([1, 1, 1, 40, 1, 1, 40, 1, 1, -40, 1, 1, 1, 1]);
+    assert.deepEqual([out.files.length, out.leftOut.map((s) => s.gb), out.cleanUps], [1, [40], 0], 'the other jump is still the one install');
+    // 3 GB less on one day of a disk that gets 30 GB a day: far from usual, but nobody freed anything worth a name
+    assert.deepEqual([eventsOf([30, 30, 30, 30, -3, 30, 30, 30]).cleanUps, eventsOf([30, 30, 30, 30, -60, 30, 30, 30]).cleanUps], [0, 1]);
+});
+
+test('only a long time without readings and with little growth is a time the PC was off', () => {
+    const gaps = (list) => spacedOf(list).gaps.length;
+    assert.equal(gaps([...usualDays(8), [3, 14], ...usualDays(3)]), 1, '14 days with 3 GB');
+    assert.equal(gaps([...usualDays(8), [1, 3], ...usualDays(3)]), 0, 'a long weekend is part of the week');
+    assert.equal(gaps([[20, 7], [10, 7], [20, 7], [12, 7], [20, 7]]), 0, 'a PC that is on once a week');
+    assert.equal(gaps([...usualDays(8), [25, 10], ...usualDays(3)]), 0, 'it grew as always, so it was on');
+    // a clean up, or the end of a big file, in that time is told as that and is left out once
+    const freed = spacedOf([...usualDays(8), [-100, 10], ...usualDays(3)]), file = spacedOf([...usualDays(8), [60, 1], [-60, 6], ...usualDays(3)]);
+    assert.deepEqual([freed.gaps.length, freed.leftOut.length, file.gaps.length, file.files.length], [0, 1, 0, 1]);
 });
 
 test('what is filling the disk now is known from the hours, long before a day of it is over', () => {
@@ -263,6 +288,23 @@ test('what is filling the disk now is known from the hours, long before a day of
     assert.equal(diskForecast(disk(30, (d) => 300 + 5 * d), 700).lately, null);
     const alone = disk(30, run).filter((p) => p.t < END - 3 * DAY || p.t > END - 6 * HOUR);
     assert.equal(diskForecast(alone, 700).lately, null);
+});
+
+test('what came today is only called filling right now while the newest hours go on with it', () => {
+    // of the last 24 hours: first GB came in 12 of them, and now GB in the newest 3
+    const day = (level, first, now) => (d) => { const h = Math.max(0, (d - 29) * 24); return level(d) + first * Math.min(1, h / 12) + now * Math.max(0, h - 21) / 3; };
+    const lately = (of, total) => diskForecast(disk(30, of), total).lately;
+    // 200 GB came and only 5 in the newest hours: at that pace 100 GB would last 2.5 days, but the copy is over
+    assert.deepEqual([lately(day(() => 700, 195, 5), 1000).days, lately(day(() => 700, 140, 60), 1000).days], [null, 0.2]);
+    // 4 GB a day is an ordinary day on a disk of 500 GB, also when only 10 GB are left
+    assert.deepEqual([lately(day(() => 478, 11.5, 0.5), 500).gb, lately(day(() => 478, 11.5, 0.5), 500).days], [12, null]);
+    // the forecast from the days is as soon as that: one date, the one with a range
+    const both = diskOutlook(disk(30, day((d) => 300 + 40 * Math.min(29, d), 76.9, 3.1)), 1600);
+    assert.ok(both.daysLow <= both.lately.days, JSON.stringify(both));
+    assert.ok(!/right now/.test(card.mtlDisk(both)));
+    // and an old answer knows nothing of now
+    const run = diskOutlook(disk(30, (d) => 300 + d + 20 * Math.max(0, d * 24 - 715)), 700);
+    assert.deepEqual([{}, { stale: true }].map((more) => /right now/.test(card.mtlDisk({ ...run, ...more }))), [true, false]);
 });
 
 test('the pages say that something is filling the disk, that a full disk is full, and which jumps count', () => {
@@ -287,6 +329,11 @@ test('the pages say that something is filling the disk, that a full disk is full
     const file = disk(30, (d) => 300 + 5 * d + (d >= 10.2 && d < 13.2 ? 90 : 0));
     assert.match(cardSays(file, 500), /About \d+ GB came on Sun 6 Dec and were gone again on Wed 9 Dec\. That is not counted\./);
     assert.match(pageSays(file, 500), /Not counted: \d+ GB that came on 6 Dec and went on 9 Dec\./);
+    assert.match(detectDisk({ points: file, totalGb: 500, sensitivity: 3, now: END }).explanation, /Left out of this: \d+ GB that came on 6 Dec and went on 9 Dec\./);
+    // three clean ups are named one by one, and from the fourth on they are part of the growth
+    const cleaned = (times) => cardSays(disk(30, (d) => 300 + 6 * d - times.filter((t) => d >= t).length * 40), 520);
+    assert.ok(!/Space was freed/.test(cleaned([5.2, 13.2, 21.2])), cleaned([5.2, 13.2, 21.2]));
+    assert.match(cleaned([5.2, 11.2, 17.2, 23.2]), /Space was freed 4 times in the last 30 days, so the growth is the average with that included\./);
 });
 
 test('faster is not said for the ups and downs of the days', () => {

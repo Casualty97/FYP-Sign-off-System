@@ -63,7 +63,7 @@ function signoffOutlook(rows) {
     const groups = groupsOf(list), counted = asc(usualOf(groups));
     const out = { ...base, state: 'steady', median: usual.percentile(counted, 0.5), p90: usual.percentile(counted, 0.9), counted: counted.length, dayShare: DAY_SHARE };
     const slower = changeOf(groups, 'slower'), quicker = slower ? null : changeOf(groups, 'quicker'), tail = changeOf(groups, 'tail');
-    const trend = quicker || groups.length < TREND_DAYS ? null : signoffTrend(groups);
+    const trend = signoffTrend(groups);
     if (trend) return { ...out, ...trend, state: 'rising' };
     // the slowest ones were slow for longer already: the first day of a slow middle time is then no single day
     if (slower) return { ...out, ...slower, state: 'changed', tail: tail && Date.parse(tail.since) < Date.parse(slower.since) ? tail : null };
@@ -167,7 +167,7 @@ function shuffled(k, n, marked, all) {
     return top + Math.log(rest);
 }
 
-// The rise of the daily median, or null when none is clear. groups: from groupsOf, at least TREND_DAYS. They are replayed:
+// The rise of the daily median, or null when none is clear. groups: from groupsOf, and fewer than TREND_DAYS give null. They are replayed:
 // each from the fourth on is guessed from the days before it, once by the median of all their sign offs and once by a
 // straight line through their daily medians. At least 7 days must be replayed, the line must miss at least 10 % less
 // (forecast.beatsGuess), and also less than repeating the day before, the slowest likely growth (the line's 80% range) must

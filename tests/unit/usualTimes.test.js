@@ -107,6 +107,7 @@ test('usualTimes asks for the 30 days before the time asked for, newest first, c
     assert.equal(asked.length, 1);
     assert.match(asked[0].sql, /received_at < \? AND received_at >= \? - INTERVAL 30 DAY/);
     assert.match(asked[0].sql, /ORDER BY received_at DESC, id DESC LIMIT 2000/);
+    assert.match(asked[0].sql, /^SELECT received_at, feedback_id, outcome, /, 'without its time a sign off has no day, and a load test day would count in full');
     assert.deepEqual(asked[0].params.map((d) => d.toISOString()), ['2026-12-14T09:00:00.000Z', '2026-12-14T09:00:00.000Z']);
     assert.equal(answer.before, '2026-12-14T09:00:00.000Z');
     assert.equal(answer.days, 30);
