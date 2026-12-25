@@ -298,6 +298,14 @@ test('off hours that nobody saw begin are noticed later, without a cause that no
             assert.deepEqual(lines(), [NOTICED], `${restarts} ${now}`);
         }
     }
+    // a policy file that nobody could read until somebody put the old one back by hand is a pause too
+    scene(t, { now: moment(28, 17) });
+    put(POLICIES, '{"cut');
+    const lost = start();
+    for (let minute = 0; minute < 3; minute++) tick(lost, moment(28, 18, 28 + minute));
+    put(POLICIES, { schedules: [DAY] });
+    tick(lost, moment(28, 18, 31));
+    assert.deepEqual(lines(), [NOTICED]);
     // a gap that ends in a few minutes is no off hours, like without a pause
     scene(t, { list: [DAY, policy(2, 'Evening', { start_time: '18:04', end_time: '21:00' })], now: moment(28, 17, 58) });
     tick(start(), moment(28, 18, 2));

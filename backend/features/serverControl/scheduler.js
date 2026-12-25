@@ -13,7 +13,7 @@ const control = require('./control');
 const policies = require('./policies');
 const openState = require('./openState');
 
-const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null };
+const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null, lastKnown: null };
 // startAll.js starts the kiosk server at the same moment as this server, and a cold start can take half a minute. A
 // second copy started from here in that time would fight it for port 3003. The copy that loses ends with an error
 // that shows in the server window for no real reason (startAll.js keeps this server running when its own copy
@@ -69,10 +69,11 @@ function unseenOff(list, now, before) {
 }
 
 function tick(now = new Date()) {
-    const before = state.lastTick && new Date(state.lastTick);
     state.lastTick = now.toISOString();
     const { schedules: list, unknown } = control.readSchedulesConfig();
     if (unknown) return; // policies that are not known switch nothing on or off
+    const before = state.lastKnown;
+    state.lastKnown = now;
     // worked out in manual mode too, so switching back to automatic at night is not mistaken for a switch-off
     const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn });
     // lastOn is null on the first tick after a start: that is not a switch
