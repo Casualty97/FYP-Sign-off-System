@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for what stands between a visitor and an update: the stop sign in the place of startAll.js
-// (scripts/install/package/app-closed.js), the program that saves and copies back what visitors saved after a backup
-// (newer-sign-offs.js), and the hold on saving while a new version is checked (backend/core/updateHold.js).
+// (scripts/install/package/app-closed.js) and the program that saves and copies back what visitors saved after a backup
+// (newer-sign-offs.js).
 // tests/install/power-cut.test.ps1 runs the stop sign in every state of an update. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -14,7 +14,6 @@ const REPO = path.join(__dirname, '..', '..');
 const PACKAGE = path.join(REPO, 'scripts', 'install', 'package');
 const sign = require('../../scripts/install/package/app-closed');
 const signOffs = require('../../scripts/install/package/newer-sign-offs');
-const hold = require('../../backend/core/updateHold');
 
 function tempFolder(t) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpk-closed-'));
@@ -40,7 +39,7 @@ async function runSign(app, { onWait = () => {} } = {}) {
     const stop = new Error('waits');
     const result = await sign.run(app, {
         say: (text) => seen.said.push(text),
-        box: (text, seconds) => seen.boxes.push([text, seconds]),
+        box: (text) => seen.boxes.push(text),
         start: (file) => seen.started.push(file),
         wait: async () => { seen.waits += 1; if (seen.waits > 2) throw stop; onWait(seen.waits); }
     }).catch((error) => { if (error !== stop) throw error; return 'waits'; });
@@ -64,7 +63,7 @@ test('an update that has to be taken back: nothing starts, and the reason, the b
     assert.equal(run.result, 'waits', 'it stays open, or startup-monitor.bat would open windows for ever');
     assert.deepEqual(run.started, []);
     assert.equal(run.said.length, 1);
-    assert.deepEqual(run.boxes, [[run.said[0], 0]], 'the box shows the same text and stays until somebody clicks');
+    assert.deepEqual(run.boxes, [run.said[0]], 'the box shows the same text and stays until somebody clicks');
     assert.match(run.said[0], /update to build 8 stopped half way/);
     assert.match(run.said[0], /no visitor can sign off until then/);
     assert.ok(run.said[0].includes(path.join(app, 'update.cmd')) && run.said[0].includes('build 8 or newer'), run.said[0]);
@@ -98,7 +97,7 @@ test('the sign looks again: it ends when the update is done, and starts the kios
 test('the message box does not stand in the app folder, which the update has to rename', () => {
     let options = null;
     const child = { on() {}, unref() {} };
-    sign.showBox('closed', 0, (shell, args, given) => { options = given; return child; });
+    sign.showBox('closed', (shell, args, given) => { options = given; return child; });
     assert.ok(options.cwd && !path.relative(process.env.SystemRoot || 'C:/Windows', options.cwd).startsWith('..'), `it starts in ${options.cwd}`);
     assert.equal(options.env.KIOSK_BOX_TEXT, 'closed');
 });
@@ -223,39 +222,5 @@ test('all or none: one row that does not fit, or a count that is wrong afterward
     const kept = fakeDb(before());
     await assert.rejects(run({ mode: 'add', from: odd.out }, kept), /users\.name cannot be copied/);
     assert.equal(kept.rows('users').length, 1);
-});
-
-// ---------------------------------------------------------------- nothing is saved while a new version is checked
-function send(method, url) {
-    const answer = { next: false, status: 200, body: null };
-    const res = { set: () => res, status: (code) => { answer.status = code; return res; }, json: (body) => { answer.body = body; return res; } };
-    hold.updateHold({ method, path: url }, res, () => { answer.next = true; });
-    return answer;
-}
-test('the hold: only with the file the installer names, only for 15 minutes, and only for what is saved', (t) => {
-    const file = path.join(tempFolder(t), 'update-hold');
-    const own = process.env.KIOSK_UPDATE_HOLD;
-    t.after(() => { if (own === undefined) delete process.env.KIOSK_UPDATE_HOLD; else process.env.KIOSK_UPDATE_HOLD = own; });
-    delete process.env.KIOSK_UPDATE_HOLD;
-    fs.writeFileSync(file, 'x');
-    assert.equal(send('POST', '/feedback/submit').next, true, 'a normal start has no hold, whatever files lie around');
-    process.env.KIOSK_UPDATE_HOLD = file;
-    const held = send('POST', '/feedback/submit');
-    assert.deepEqual([held.next, held.status, held.body], [false, 503, { success: false, message: hold.MESSAGE }]);
-    for (const [method, url] of [['GET', '/feedback/questions'], ['HEAD', '/tree'], ['POST', '/health/heartbeat']]) assert.equal(send(method, url).next, true, `${method} ${url}`);
-    for (const method of ['PUT', 'PATCH', 'DELETE']) assert.equal(send(method, '/admin/feedback/1').status, 503, method);
-    const made = fs.statSync(file).mtimeMs;
-    assert.deepEqual([hold.held(file, made + hold.LIMIT_MS - 1), hold.held(file, made + hold.LIMIT_MS), hold.held(file, made - 60000)], [true, false, false]);
-    fs.rmSync(file);
-    assert.equal(send('POST', '/feedback/submit').next, true, 'the check is done');
-});
-
-test('both servers ask the hold before any route that saves', () => {
-    for (const file of ['backend/server.js', 'backend/kioskServer.js']) {
-        const text = fs.readFileSync(path.join(REPO, file), 'utf8').split(/\r?\n/).filter((line) => !line.startsWith('//')).join('\n');
-        const at = text.indexOf("app.use('/api', require('./core/updateHold').updateHold)");
-        const routes = [...text.matchAll(/^app\.(use|post|put|patch|delete)\(\[?'\/api/gm)].map((m) => m.index).filter((i) => i !== at);
-        assert.ok(at > 0 && routes.length > 5 && at < Math.min(...routes), `${file}: ${at}, first route ${Math.min(...routes)}`);
-    }
 });
 // <Jun Kai end>

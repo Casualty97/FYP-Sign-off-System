@@ -48,10 +48,10 @@ function look(app) {
 }
 
 // The message box comes back every minute until somebody clicks it, and goes away once this program has ended
-function showBox(text, seconds, open = spawn) {
-    const command = '$s = New-Object -ComObject WScript.Shell; do { $r = $s.Popup($env:KIOSK_BOX_TEXT, [int]$env:KIOSK_BOX_SECONDS, $env:KIOSK_BOX_TITLE, 4144) } '
-        + 'while ($r -eq -1 -and $env:KIOSK_BOX_AGAIN -eq "yes" -and (Get-Process -Id $env:KIOSK_BOX_OWNER -ErrorAction SilentlyContinue))';
-    const env = { ...process.env, KIOSK_BOX_TEXT: text, KIOSK_BOX_TITLE: TITLE, KIOSK_BOX_OWNER: String(process.pid), KIOSK_BOX_SECONDS: String(seconds || 60), KIOSK_BOX_AGAIN: seconds ? 'no' : 'yes' };
+function showBox(text, open = spawn) {
+    const command = '$s = New-Object -ComObject WScript.Shell; do { $r = $s.Popup($env:KIOSK_BOX_TEXT, 60, $env:KIOSK_BOX_TITLE, 4144) } '
+        + 'while ($r -eq -1 -and (Get-Process -Id $env:KIOSK_BOX_OWNER -ErrorAction SilentlyContinue))';
+    const env = { ...process.env, KIOSK_BOX_TEXT: text, KIOSK_BOX_TITLE: TITLE, KIOSK_BOX_OWNER: String(process.pid) };
     const shell = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     // it can live a minute longer than this program, so it must not stand in the app folder: the update renames that folder
     const child = open(shell, ['-NoProfile', '-Command', command], { cwd: path.dirname(shell), env, stdio: 'ignore', windowsHide: true });
@@ -73,7 +73,7 @@ async function run(app, { box = showBox, say = console.log, wait = (ms) => new P
         }
         if (now.text !== said) {
             say(now.text);
-            box(now.text, now.state === 'running' ? 20 : 0);
+            if (now.state === 'blocked') box(now.text);
             said = now.text;
         }
         await wait(LOOK_AGAIN_MS);

@@ -231,15 +231,6 @@ function Repair-MySqlFiles([string]$Root) {
         Write-Ok "the settings follow the port that MySQL uses ($ini)"
     }
 }
-# A settings file that came back empty from a power cut: every backup has a copy of it (env.txt)
-function Repair-Settings([string]$Root, [string]$App) {
-    $file = Join-Path $App 'backend\.env'
-    if ((Get-AppDbLogin $App).Password) { return }
-    $copy = @(Get-ChildItem -Path (Join-Path $Root 'data\backups\*-build*\env.txt') -ErrorAction SilentlyContinue | Where-Object { Get-EnvValue (Read-EnvLines $_.FullName) 'DB_PASSWORD' '' } | Sort-Object FullName)[-1]
-    if (-not $copy) { Write-Bad "$file has no login for the database, and no backup in $Root\data\backups has a copy of it (env.txt)"; return }
-    Copy-WholeFile $copy.FullName $file
-    Write-Note "$file was empty or damaged: the copy from $($copy.FullName) is used"
-}
 function Repair-Leftovers([string]$Root) {
     $app = Join-Path $Root 'app'
     $new = Join-Path $Root 'app.new'
@@ -281,7 +272,6 @@ function Repair-Leftovers([string]$Root) {
         $note = Read-JsonFile $noteFile
         if (-not $note -or -not $note.to) { Stop-Here "$(Get-UnfinishedUpdate $Root), so nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete that file and run install.cmd again." $ExitRefused }
         Write-Step "The update to build $($note.to) stopped half way (was the PC turned off?): the version and database from before it are put back"
-        Repair-Settings $Root (Get-LoginApp $Root)
         if (-not (Confirm-PutBack $Root $note $false)) { Stop-Here 'the kiosk stays closed until this is decided' $ExitRefused }
         Undo-Update $Root $note
         # for Maintenance and Diagnostics. Not "tried", so the nightly update may try this build again: it did not fail
@@ -303,7 +293,6 @@ function Repair-Leftovers([string]$Root) {
         foreach ($folder in @($new, $old)) {
             if (-not (Remove-AppFolder $folder $app $Root)) { Write-Note "$folder could not be deleted, the next run tries again" }
         }
-        Repair-Settings $Root $app
         Open-App $app
         # the record follows the version that is in place now
         $info = Get-InstallInfo $Root
@@ -852,7 +841,6 @@ function Install-Update($Plan, $Pkg, $Info) {
     $app = Join-Path $root 'app'
     $new = Join-Path $root 'app.new'
     $old = Join-Path $root 'app.old'
-    $hold = Join-Path $root 'data\update-hold'
     $closed = $false     # the kiosk is stopped and nothing can start it
     $migrated = $false   # the database changes of the new version have begun
     $inPlace = $false    # the new version is in app
@@ -935,9 +923,6 @@ function Install-Update($Plan, $Pkg, $Info) {
         Write-Ok "build $($Pkg.build) is now in $app, with the settings, keys, visitor photos and logs ($count uploaded picture(s) copied)"
         if ($Plan.Role -eq 'WallPC') { Install-Shortcuts $next $app }
         if (-not $NoStart) {
-            # nothing is saved until the check is done (backend\core\updateHold.js)
-            Write-TextFile $hold 'Deleted when the check of the new version is done.'
-            $env:KIOSK_UPDATE_HOLD = $hold
             Start-Kiosk $app
             if (-not (Wait-KioskReady $app $Plan.Port)) { throw 'the new version did not start both servers (the line above says which one did not answer)' }
             Test-Fail 'after-start'
@@ -950,7 +935,6 @@ function Install-Update($Plan, $Pkg, $Info) {
             }
         }
         Save-InstallInfo $root $next
-        Clear-UpdateHold $hold
         [void](Remove-AppFolder $old $app $root)
         Save-UpdateNote $root $app 'kept' $checkFrom $Pkg.build $checkStarted $null $migrated $false
         return $next
@@ -965,7 +949,6 @@ function Install-Update($Plan, $Pkg, $Info) {
             throw [Management.Automation.RuntimeException]::new("STOP:$code")
         }
         Write-Step 'The update failed: putting the previous version back'
-        Remove-Item Env:\KIOSK_UPDATE_HOLD -ErrorAction SilentlyContinue
         try {
             if ($inPlace) { Close-App $app }
             [void](Stop-KioskServers $root)
@@ -976,14 +959,12 @@ function Install-Update($Plan, $Pkg, $Info) {
                 [void](Remove-AppFolder $old $app $root)
                 Write-Note "build $($Pkg.build) stays, although it failed: the version before does not have those sign offs"
                 Save-UpdateNote $root $app 'kept' $checkFrom $Pkg.build $checkStarted $null $migrated $false
-                Clear-UpdateHold $hold
                 if (-not $NoStart) { Start-Kiosk $app }
                 $code = $ExitRefused
             } else {
                 # for a power cut from here on. Without database changes a full disk must not stop the way back
                 if (-not (Test-Path -LiteralPath (Get-UnfinishedFile $root))) { try { Save-WholeJson (Get-UnfinishedFile $root) $note } catch { if ($note.database) { throw }; Write-Note "$($_.Exception.Message)" } }
                 Undo-Update $root $note
-                Clear-UpdateHold $hold
                 Save-UpdateNote $root $app 'put-back' $checkFrom $Pkg.build $checkStarted $reason $migrated $note.database
                 if (-not $NoStart) {
                     Start-Kiosk $app
@@ -997,13 +978,8 @@ function Install-Update($Plan, $Pkg, $Info) {
             Write-Bad 'Run install.cmd again: it finishes this first.'
         }
         throw [Management.Automation.RuntimeException]::new("STOP:$code")
-    } finally { Clear-UpdateHold $hold }
+    }
 }
-function Clear-UpdateHold([string]$File) {
-    Remove-Item Env:\KIOSK_UPDATE_HOLD -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
-}
-
 function Update-MySql($Plan, $Pkg, $Info) {
     $root = $Plan.Root
     if ((Compare-MySqlVersion $Pkg.mysql $Info.mysqlVersion) -lt 0) { Stop-Here "the package brings MySQL $($Pkg.mysql), older than the installed $($Info.mysqlVersion); a database is never opened by an older MySQL" $ExitRefused }

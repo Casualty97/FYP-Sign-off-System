@@ -54,11 +54,6 @@ function Invoke-Export {
         $info = Get-InstallInfo $root
         if (-not $info -or $info.kept) { Write-Bad "no installed kiosk in $root (give -InstallDir, or -Source for an older project folder)"; return $ExitRefused }
         $app = Join-Path $root 'app'
-        # half a database, or an app folder without its photos, must not become the data of another PC
-        if (Test-UpdateRunning $root) { Write-Bad 'an install or update is working on this kiosk right now: try again when it is done'; return $ExitRefused }
-        $unfinished = Get-UnfinishedUpdate $root
-        if (-not $unfinished -and -not (Test-Path -LiteralPath (Join-Path $app 'backend\.env'))) { $unfinished = 'an update stopped half way, and the settings are not in the app folder' }
-        if ($unfinished) { Write-Bad "${unfinished}: run update.cmd or install.cmd first, it repairs this"; return $ExitRefused }
         $dump = (Get-MySqlPaths $root).Dump
         $kind = 'install'
         $build = $info.build

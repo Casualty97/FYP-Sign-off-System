@@ -166,11 +166,9 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
    `backend\cache`, `uploads`, `logs`, the downloaded AI model, and `backend\.env` last); the note is deleted; `app.new`
    becomes `app`. Pictures uploaded on the admin page (every file in `assets` that the old build did not ship, from its
    `.shipped-assets.txt`) were copied in step 6.
-8. Start, wait for the admin page and check the new version the same way (`update-check.js after`). Until the check is
-   done nothing can be saved (`backend/core/updateHold.js` answers 503), so a sign off cannot get lost when the check
-   fails. A step that worked in step 1 and still fails after one more try puts the previous version back. A step that
-   failed in step 1 too, or that the check could not run, keeps the new version with a note, because the update did
-   not break it.
+8. Start, wait for the admin page and check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
+   one more try puts the previous version back. A step that failed in step 1 too, or that the check could not run,
+   keeps the new version with a note, because the update did not break it.
 9. Delete `app.old`.
 
 ### When an update fails or is cut off
@@ -202,8 +200,9 @@ database can be half changed.
 
 ### Sign offs that are newer than the backup
 
-The kiosk is closed from before the backup until the check is done, so normally there are none. There can be some when
-an older installer or a person started the kiosk in between. Before a database is replaced, the installer therefore:
+The kiosk is closed from before the backup until the new version starts, so there are only two ways to get some: a
+visitor signs off in the minute in which the new version is checked, and then the check fails; or somebody started the
+kiosk by hand after an older installer was cut off. Before a database is replaced, the installer therefore:
 
 1. checks the SHA-256 of the backup. A missing or different file stops the run with exit code 3 and changes nothing;
 2. counts the visitors saved after the backup, and since when. Their rows go to `newer-sign-offs.json` in the backup folder;
@@ -313,7 +312,7 @@ data, a reinstall cut off half way and then finished, a full uninstall, a laptop
 data (the same hashes as before the export), and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
 that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`, and `tests/unit/updateCheck.test.js`
 for the update check (the steps, the decision and the files it keeps), and `tests/unit/installClosedApp.test.js` for the
-stop sign, the newer sign offs and the hold on saving.
+stop sign and the newer sign offs.
 
 `tests/install/put-back.ps1` runs the real thing on a runner of its own: the installer of an older release, which does
 not know the stop sign, updated by a package with a real database change. The change fails half way, the new version

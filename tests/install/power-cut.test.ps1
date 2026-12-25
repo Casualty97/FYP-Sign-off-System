@@ -170,7 +170,6 @@ function New-Root {
     foreach ($p in @('app\backend\data', 'app\uploads', 'app\logs', 'mysql-data', 'data\backups\20200101-000000-build1')) { [void][IO.Directory]::CreateDirectory((Join-Path $root $p)) }
     New-Version (Join-Path $root 'app') 7
     foreach ($p in @('app\backend\.env', 'app\backend\data\settings.json', 'app\uploads\photo.jpg', 'app\logs\kiosk.log', 'data\backups\20200101-000000-build1\database.sql')) { [IO.File]::WriteAllText((Join-Path $root $p), 'own') }
-    [IO.File]::AppendAllText((Join-Path $root 'app\backend\.env'), "`r`nDB_PASSWORD=x") # made up, the settings must look whole
     Add-MySql (Join-Path $root 'mysql') 'old'
     Write-Db '001|1:Ann,2:Ben|plain'
     $script:info = [pscustomobject]@{ build = 7; mode = 'process'; port = 3000; mysqlPort = 3307; mysqlVersion = '8.4.11'; role = 'Laptop'; items = @(); commit = 'c7'; updatedAt = '' }
@@ -374,12 +373,7 @@ try {
     $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
     Test-That 'a note that cannot be deleted, without database changes: the next run opens the kiosk and loads no backup' ($end -eq 'STOP:1' -and $loads -eq 0 -and -not $fault -and (Get-Build) -eq 7) "$end, loaded $loads time(s) $fault"
 
-    foreach ($text in @('', "$([char]0)$([char]0)")) {
-        New-Root; $migration = 'none'; [void](Invoke-Update)
-        [IO.File]::WriteAllText("$root\app\backend\.env", $text)
-        $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
-        Test-That "a settings file that came back $(if ($text) { 'as zeros' } else { 'empty' }) is taken from the backup" (-not $fault -and (Test-Has 'was empty or damaged')) "$($said[-1]) $fault"
-    }
+    New-Root; $migration = 'none'; [void](Invoke-Update)
     $held = [IO.File]::Open((Get-InstallFile $root), 'Open', 'Read', 'None')
     $tries = 0
     & { function Start-Sleep { $script:tries++; if ($tries -eq 3) { $held.Dispose() } }; $script:info = Get-InstallInfo $root }

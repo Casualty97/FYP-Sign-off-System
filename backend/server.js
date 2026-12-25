@@ -384,8 +384,6 @@ const addressNow = () => {
     console.log = () => {};
     try { return getSelectedIP(); } finally { console.log = say; }
 };
-// while an update still checks this version, nothing is saved (core/updateHold.js)
-app.use('/api', require('./core/updateHold').updateHold);
 // no admin page waits for ever on a MySQL that hangs (core/readGuard.js). Only the addresses of the admin page, and those of
 // the tree when an admin asks: the tree inside the admin page keeps asking after the admin went on to another page. Tablets
 // get the visitor form from this server too, and it asks for its questions once, so an error there would stay on the screen.
