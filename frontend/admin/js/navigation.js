@@ -632,12 +632,30 @@ function reopenAdminPageFromAddress() {
     // a copied incident link (#incident=12) opens Maintenance & Diagnostics at that incident
     const incident = /^#incident=(\d{1,10})$/.exec(location.hash);
     if (incident && typeof openIncidentsPage === 'function') { openIncidentsPage(incident[1]); return; }
+    // a link to one sign off (#signoff=7341) opens its journey on the same page (maintenanceSignOff.js)
+    if (/^#signoff=/.test(location.hash)) { openSignOff(location.hash.slice(9)); return; }
     const key = adminPageFromAddress();
     // an old #incidents address opens the open incident on Maintenance & Diagnostics (incidents.js)
     if (key && location.hash === '#incidents' && typeof openIncidentsPage === 'function') openIncidentsPage();
     else if (key) showPage(key);
     else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');
 }
+
+// Back, Forward and a link inside the page only change the part after "#", so the page or the sign off that it names is
+// opened here. showPage writes the address without this event.
+window.addEventListener('hashchange', (event) => {
+    if (!sessionStorage.getItem('loggedUser')) return;
+    if (/^#signoff=/.test(location.hash)) { openSignOff(location.hash.slice(9), !incidentsPageOpen()); return; }
+    rfLeave();
+    if (/^#(incident|reset)=/.test(location.hash)) return;
+    const key = location.hash ? adminPageFromAddress() : 'dashboard';
+    const page = key && document.getElementById(`${key}-page`);
+    if (!page) return;
+    if (!page.classList.contains('active')) showPage(key);
+    // back from a journey: the keyboard goes on from the link that opened it
+    const came = [...page.querySelectorAll('a[href^="#signoff="]')].find((link) => event.oldURL.endsWith(link.hash));
+    if (came) came.focus({ preventScroll: true });
+});
 // <Jun Kai end>
 
 // Show page with role-based access control
