@@ -153,8 +153,8 @@ function Invoke-Uninstall {
     }
 
     # an install or update that stopped half way leaves the photos and the key in another folder than app. Every folder that
-    # is deleted below is emptied of them first, the one with the settings file before the others
-    $folders = @(@('app', 'app.old', 'app.new') | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { -not (Test-Path -LiteralPath (Join-Path $_ 'backend\.env')) })
+    # is deleted below is emptied of them first
+    $folders = @(@('app', 'app.old', 'app.new') | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ })
     if (-not $RemoveData -and $folders.Count) {
         Write-Step 'Keep the visitor data'
         $kept = Join-Path $root 'data\kept\app'
