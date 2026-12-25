@@ -680,8 +680,8 @@ const MI_STEP_TAG = { ok: ['green', 'Check passed'], warn: ['amber', 'Needs a lo
 function miStepView(fault) {
     const key = mi.step, card = mtStepCards().find((c) => c.key === key), run = !mt.failed && mt.overview && mt.overview.lastRun;
     // the check's own sentence can begin with the short words of the step: "3 questions load, 12 ms"
-    const same = card.title.toLowerCase().startsWith(card.text.toLowerCase());
-    const more = same ? card.title.slice(card.text.length) : card.title ? '. ' + card.title : '';
+    const seen = card.title || '', same = seen.toLowerCase().startsWith(card.text.toLowerCase());
+    const more = same ? seen.slice(card.text.length) : seen && '. ' + seen;
     miCalmView(fault, {
         tone: MI_STEP_TAG[card.s][0], tag: MI_STEP_TAG[card.s][1], title: card.name,
         sub: run && miMs(run.at) !== null ? 'Last checked ' + miAt(run.at) + '.' : '',

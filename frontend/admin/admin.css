@@ -10627,11 +10627,11 @@ html[data-theme="dark"] .mt-twin {
 /* the box under the map that holds the detection settings drawer and the approve dialog (incidents.js) */
 #maintenance-page #incidents-page { min-height: 0; margin-top: 16px; padding: 0; scroll-margin-top: 16px; }
 
-/* the timeline under the map: the past 7 days in two lanes, Health checks (blocks of 3 hours) and Incidents. It closes
-   to a slim bar with the count of the week, and keeps one height so the map above it never moves */
-.mt-time { display: flex; flex-direction: column; flex: 0 0 246px; min-height: 0; padding: 14px 20px 12px; user-select: none; -webkit-user-select: none; transition: flex-basis 0.3s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+/* the timeline: the past 7 days in lanes. It closes to a slim bar with the count of the week. Open and closed have a height
+   of their own, and a header that needs more lines in a narrow window makes the card higher instead of being cut off */
+.mt-time { display: flex; flex-direction: column; flex: 0 0 246px; min-height: min-content; padding: 14px 20px 12px; user-select: none; -webkit-user-select: none; transition: flex-basis 0.3s cubic-bezier(0.22, 1, 0.36, 1), padding 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 .mt-time-top { display: flex; align-items: center; gap: 12px; min-height: 30px; margin-bottom: 8px; }
-.mt-time-say { display: flex; align-items: baseline; flex: 1; gap: 10px; min-width: 0; }
+.mt-time-say { display: flex; flex-wrap: wrap; align-items: baseline; flex: 1; gap: 0 10px; min-width: 0; }
 .mt-time-say h3 { flex: 0 0 auto; }
 .mt-week { min-width: 0; font-size: 14px; line-height: 1.45; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-time-acts { display: flex; align-items: center; flex: 0 0 auto; gap: 14px; margin-left: auto; }
@@ -10641,13 +10641,13 @@ html[data-theme="dark"] .mt-twin {
 .mt-time-tog:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
 .mt-time-tog svg { color: var(--wg-soft); transform: rotate(180deg); transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 /* the closed bar says how many incidents the week had, and how many are still open */
-.mt-time-sum { display: none; align-items: baseline; min-width: 0; font-size: 13px; white-space: nowrap; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-time-sum > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mt-time-sum { display: none; align-items: baseline; font-size: 13px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-time-sum b { font-weight: 650; color: var(--wg-ink); }
 .mt-time-sum em { margin-left: 6px; font-style: normal; font-weight: 650; color: var(--wg-red); }
 .mt-time .mt-lanes { transition: opacity 0.2s ease-out 0.08s; }
 .mt-time.is-shut { flex: 0 0 60px; padding-top: 14px; padding-bottom: 14px; overflow: hidden; cursor: pointer; }
-.mt-time.is-moving { overflow: hidden; }
+.mt-time.is-moving { min-height: 0; overflow: hidden; }
+.mt-time.is-shut .mt-time-top { margin-bottom: 0; }
 .mt-time.is-shut .mt-time-sum { display: flex; }
 .mt-time.is-shut .mt-time-tog svg { transform: none; }
 .mt-time.is-shut .mt-lanes { opacity: 0; transition: opacity 0.12s ease-out; }
@@ -10661,10 +10661,6 @@ html[data-theme="dark"] .mt-twin {
 @media (max-width: 520px) {
     .mt-time-top { flex-wrap: wrap; row-gap: 6px; }
     .mt-time-say { flex: 1 1 auto; }
-    /* the closed bar has only the switch, and a second line would be cut off by its one height: the count of the
-       week ends in "…" instead */
-    .mt-time.is-shut .mt-time-top { flex-wrap: nowrap; }
-    .mt-time.is-shut .mt-time-say { flex: 1 1 0; }
 }
 .mt-lanes { position: relative; display: grid; grid-template-columns: var(--mt-name-w) minmax(0, 1fr); grid-template-rows: 16px 18px 18px repeat(4, minmax(15px, 1fr)) 16px; gap: 4px 8px; flex: 1; min-height: 0; align-items: stretch; }
 .mt-name { display: flex; flex-direction: column; justify-content: center; min-width: 0; font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }

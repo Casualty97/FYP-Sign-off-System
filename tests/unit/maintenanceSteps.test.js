@@ -67,6 +67,17 @@ test('while the database does not work, Saving says so and the steps that need i
     // a step whose own check failed stays red
     const failed = steps(answer(), overview({ state: 'down' }, { questions: { state: 'down', ms: null, summary: 'No answer in 5 s' } }));
     assert.deepEqual(failed[1], ['questions', 'fail', 'Not loading']);
+    // the panel of each step can be painted meanwhile, in every state the database can be in and before the first check
+    for (const mode of [null, 'down', 'mixed', 'partial', 'back']) for (const o of [overview(), null, overview({ lastRun: null }), overview({}, { mail: { summary: '', ms: null } })]) {
+        const page = pageOf({ o });
+        page.set({ local: answer(), mode });
+        page.run('mt.local = local; mt.localMode = mode');
+        for (const key of ['start', 'questions', 'save', 'db', 'mail']) {
+            page.run(`mi.step = '${key}'; miStepView(document.getElementById('mt-fault'))`);
+            assert.match(words(page.parts['mt-f-body'].innerHTML), /^What this step checks [A-Z].+?\. Check again/, key + ' ' + mode);
+            assert.doesNotMatch(words(page.parts['mt-f-body'].innerHTML), /undefined|null|\.\.|\. ,/, key + ' ' + mode);
+        }
+    }
     // the database answers, or nobody asked it: the last check counts
     for (const local of [answer({ answers: true, reason: null }), null]) assert.deepEqual(steps(local).map((c) => c[1]), ['ok', 'ok', 'ok', 'ok', 'ok']);
 });
@@ -91,6 +102,14 @@ test('a click on a step opens its incident, the policy that closed the kiosk, or
     assert.equal(other.run('mi.step'), 'db');
     other.run("miShowStep('constructor'); miShowStep('nothing')");
     assert.equal(other.run('mi.step'), 'db');
+});
+
+test('the map keeps its height while the words about one of its boxes stand under it', () => {
+    const page = pageOf(), map = page.parts['mt-map'];
+    map.offsetHeight = 420;
+    const hold = (on, height) => { map.offsetHeight = height; page.run('miHoldMap(' + on + ')'); return map.style.minHeight; };
+    // the first height counts, also when the page paints again while the words are open
+    assert.deepEqual([hold(true, 420), hold(true, 300), hold(false, 300), hold(true, 380)], ['420px', '420px', '', '380px']);
 });
 
 test('the panel of a step says what it checks, what the check saw and the last fault of that step only', () => {
@@ -121,8 +140,13 @@ test('the line about the past 7 days counts what the server counted, and nothing
     assert.equal(line({ from, passed: 0, checks: 3 }), '0 of 3 sign off checks passed in the past 7 days.');
     // no check yet, no numbers, and numbers that cannot be right
     for (const week of [null, { from }, { from, passed: 0, checks: 0 }, { from, passed: 5 }, { from, passed: 9, checks: 8 }, { from, passed: 'x', checks: 'y' }]) assert.equal(line(week), '', JSON.stringify(week));
-    // the closed incidents of a person, of a false alarm and of a test are not told as ended by the kiosk itself
-    assert.equal(line({ from, passed: 8, checks: 8 }, [closed(DAY, { resolved_by: 'jane' }), closed(DAY, { verdict: 'false-alarm' }), closed(DAY)]), 'All 8 sign off checks passed in the past 7 days.');
+    // a problem that an automatic restart ended counts, and only then: not one of a test, a false alarm, a restart that did
+    // not last or a problem that ended without one
+    const all = { from, passed: 8, checks: 8 }, alone = 'All 8 sign off checks passed in the past 7 days.';
+    const restarted = (more) => closed(DAY, { detector: 'services', kind: 'restarted', subject: 'admin', evidence: { held: true }, ...more });
+    assert.equal(line(all, [restarted()]), alone + ' 1 problem closed after an automatic fix or restart.');
+    assert.equal(line(all, [restarted(), restarted()]), alone + ' 2 problems closed after an automatic fix or restart.');
+    for (const other of [restarted({ test: true }), restarted({ verdict: 'false-alarm' }), restarted({ evidence: { held: false } }), restarted({ resolved_at: iso(NOW - 8 * DAY) }), closed(DAY)]) assert.equal(line(all, [other]), alone);
 });
 
 test('Recent activity shows the three newest rows, and See all the rest', () => {

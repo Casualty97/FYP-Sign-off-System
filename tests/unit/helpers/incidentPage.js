@@ -43,7 +43,7 @@ function incidentRoutes() {
 function incidentPage(now) {
     const element = () => ({ innerHTML: '', textContent: '', hidden: true, dataset: {}, style: {}, offsetWidth: 0, offsetHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
         contains: () => false, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, setAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
-    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file', 'mt-week', 'mt-feed-list', 'mt-feed-all'].map((id) => [id, element()]));
+    const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file', 'mt-week', 'mt-feed-list', 'mt-feed-all', 'mt-map'].map((id) => [id, element()]));
     const page = vm.createContext({
         console, clock: { now }, setTimeout: () => 0, clearTimeout() {}, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900 },
         sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null },
