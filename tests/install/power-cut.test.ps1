@@ -290,7 +290,7 @@ try {
         $fault = Get-Fault $(if ($good) { $end } elseif ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')
         $wanted = if ($good) { 8 } else { 7 }
         $name = "an update, database changes: $migration, $(if ($TestFail) { "fails $TestFail" } elseif ($good) { 'works' } else { 'fails there' })"
-        Test-That "${name}: build $wanted is there with everything" (-not $fault -and (Get-Build) -eq $wanted) "$end, build $(Get-Build), $(Read-Db), backup loaded $loads time(s) $fault"
+        Test-That "${name}: build $wanted is there with everything, without a word about two folders" (-not $fault -and (Get-Build) -eq $wanted -and -not (Test-Has 'both had files')) "$end, build $(Get-Build), $(Read-Db), backup loaded $loads time(s) $fault"
         Test-That '   the backup is loaded once when the database was changed, and never otherwise' ($loads -eq $(if ($good -or $migration -eq 'none') { 0 } else { 1 })) "$loads"
         if (-not $good) { Test-That '   it only says the database was not changed when no change was tried' ((Test-Has 'the database was not changed') -eq ($migration -eq 'none') -and (Test-Has 'the database is back') -eq ($migration -ne 'none')) ($said | Where-Object { $_ -like 'the database*' }) }
     }
@@ -457,9 +457,13 @@ try {
 
     New-Root; New-Version "$root\app.new" 8; [IO.Directory]::Move("$root\app\uploads", "$root\app.new\uploads"); [IO.File]::Move("$root\app\backend\.env", "$root\app.new\backend\.env")
     [void][IO.Directory]::CreateDirectory("$root\app\uploads"); foreach ($p in @('photo.jpg', 'second.jpg')) { [IO.File]::WriteAllText("$root\app\uploads\$p", 'other') }
-    $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
-    $aside = @(Get-ChildItem -Path "$root\data\backups\*-set-aside\uploads\*" | ForEach-Object { "$($_.Name)=$([IO.File]::ReadAllText($_.FullName))" }) -join ' '
-    Test-That 'photos in two folders are put together: the one next to the settings file counts, the other one is kept aside' (-not $fault -and $aside -eq 'photo.jpg=other' -and [IO.File]::Exists("$root\app\uploads\second.jpg")) "aside: $aside $fault"
+    $both = "$root-both"; Copy-Folder $root $both; $n = 0; $cut = 200; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben'); $count = $n; $cut = -1; $wrong = @()
+    for ($c = 0; $c -le $count; $c++) {
+        if ($c) { Use-Copy $both; $n = 0; $cut = $c; [void](Invoke-Repair); $first = "cut after '$at': "; Use-Copy $frozen; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben') } else { $first = '' }
+        $aside = @(Get-ChildItem -Path "$root\data\backups\*-set-aside\uploads\*" | ForEach-Object { "$($_.Name)=$([IO.File]::ReadAllText($_.FullName))" }) -join ' '
+        if ($fault -or $aside -ne 'photo.jpg=other' -or -not [IO.File]::Exists("$root\app\uploads\second.jpg")) { $wrong += "${first}aside $aside $fault" }
+    }
+    Test-That 'photos in two folders are put together: the one next to the settings file counts, the other one is kept aside, also after a cut' ($count -gt 5 -and $wrong.Count -eq 0) "$count cuts, $($wrong -join ' / ')"
 
     # ---- the small files that start the scripts
     New-Root; [IO.File]::Delete("$root\app\startAll.js"); $end = Invoke-Update
