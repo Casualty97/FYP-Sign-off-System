@@ -208,7 +208,9 @@ test('a kiosk server that does not answer is still named while no tablet reports
     assert.match(down.sub, /^No tablet is reporting\. The wall screen/);
 });
 
-test('the status, the overview and Check now each read the tablets for their own answer, and wait no longer than 1.5 s for them', async () => {
+test('the status, the overview and Check now each read the tablets for their own answer, and wait no longer than 1.5 s for them', async (t) => {
+    // "700 s ago" is yesterday just after midnight, so the clock stands still at 2 pm. The timers stay real.
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
     const file = (name) => require.resolve(path.join('..', '..', 'backend', 'features', name));
     const stub = (name, exports) => { require.cache[file(name)] = { id: file(name), filename: file(name), loaded: true, exports }; };
     let asked = 0, devices = () => tabletsCheck([20, 30, 40]);
@@ -237,8 +239,8 @@ test('the status, the overview and Check now each read the tablets for their own
     assert.deepEqual([(await ask('/status')).status.readiness.level, (await ask('/status')).status.readiness.tablets.expected], ['quiet', false]);
     // the database hangs: the answer comes, and claims only what the run proved
     devices = () => new Promise(() => {});
-    const from = Date.now(), stuck = (await ask('/status')).status.readiness;
+    const from = performance.now(), stuck = (await ask('/status')).status.readiness;
     assert.deepEqual([stuck.level, stuck.tablets.state], ['passed', 'unknown']);
-    assert.ok(Date.now() - from < 2500, `${Date.now() - from} ms`);
+    assert.ok(performance.now() - from < 2500, `${performance.now() - from} ms`);
 });
 // <Jun Kai end>
