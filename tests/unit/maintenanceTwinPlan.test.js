@@ -194,6 +194,7 @@ test('a closed kiosk turns every stand graphite and says when it opens', () => {
 });
 
 test('the tree wall follows the screen of the tree the walls are set to show', () => {
+    assert.equal(plan.WALL_AWAY_MS, require('../../backend/features/trace/wallWatch').AWAY_MS, 'the same time as the recorder');
     const atEdge = build({ walls: { '2d': null, '3d': screen(plan.WALL_AWAY_MS) } });
     assert.equal(atEdge.parts.tree.sub, 'Screen open');
     const gone = build({ walls: { '2d': null, '3d': screen(4 * 60000) } });

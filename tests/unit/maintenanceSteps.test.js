@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const playbooks = require('../../backend/features/aiops/playbooks');
 const { incidentPage } = require('./helpers/incidentPage');
 
@@ -109,6 +110,32 @@ test('a click on a step opens its incident, the policy that closed the kiosk, or
     assert.equal(other.run('mi.step'), 'db');
     other.run("miShowStep('constructor'); miShowStep('nothing')");
     assert.equal(other.run('mi.step'), 'db');
+});
+
+test('a wall that stopped has its own words in the panel, and nobody is told that the kiosk has a problem', () => {
+    const wall = (more) => incident({ kind: 'fault', subject: 'wall', severity: 'warn', title: 'Wall screen stopped loading its leaves', evidence: { step: 'wall', state: 'silent', summary: 'No wall page has loaded its leaves since 09:48' }, ...more });
+    const row = wall(), { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
+    assert.equal(top, 'The page on the wall does not load its leaves. Visitors do not need it to sign off.');
+    assert.match(left, /so a person has to do it\. Go to the wall screen\./);
+    assert.doesNotMatch(left, /Tell visitors|may get stuck/);
+    assert.equal((/<ol class="inc-steps">([\s\S]*?)<\/ol>/.exec(html)[1].match(/<li>/g) || []).length, 3);
+    assert.match(html, /<summary>For the technical team<\/summary>/);
+    assert.match(right, /^What was found Flagged: wall screen, no wall page has loaded its leaves since 09:48 Check again/);
+    // a click on the Tree wall box shows what the box says, not that nobody watches it
+    const box = (state) => {
+        const page = pageOf({ o: overview({ wall: { state, kind: '3d', lastAt: iso(NOW - 12 * MIN), incidentId: null, quiet: null } }) });
+        page.run("MT_NODES.tree = { name: 'Tree wall', about: '' }; mi.part = 'tree'; miPartView(document.getElementById('mt-fault'))");
+        return [words(page.parts['mt-f-tag'].innerHTML), words(page.parts['mt-f-body'].innerHTML)];
+    };
+    assert.equal(box('unread')[0], 'Could not be read');
+    assert.match(box('unread')[1], /Could not be read\. It could not be read when a wall page last loaded its leaves\./);
+    assert.doesNotMatch(box('brief')[1], /Not monitored/);
+    // the tiles of the incident
+    const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/incidents.js'), 'utf8');
+    const facts = vm.runInContext(source + '\nincidentFacts;', vm.createContext({ document: { addEventListener() {} }, window: {}, console }));
+    assert.deepEqual([facts(row)[0].label, facts(row)[0].value], ['Wall screen', 'Leaves not loading']);
+    // and it belongs to that box
+    assert.equal(pageOf({ incidents: [row] }).run('miPartOf(incidents[0])'), 'tree');
 });
 
 test('the map keeps its height while the words about one of its boxes stand under it', () => {
