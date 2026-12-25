@@ -4,7 +4,7 @@
 // that waited for the older one is told so at once. (It used to get no answer at all, and waited for ever.)
 // <Jun Kai start>
 const REPLACED_TEXT = 'This analysis was stopped, because a newer one was started. Press Analyze feedback to run yours again.';
-let modelRun = null;
+let modelRun = null; // the newest one, also after it ended: stopping that one again does nothing
 
 // The signal of this run. It fires when the run is replaced, which is answered here, or when the browser is gone: the work
 // stops then, and nothing may be answered any more
@@ -13,17 +13,14 @@ function begin(res, usesModel) {
     const run = {
         replace() {
             controller.abort();
-            if (!res.headersSent && !res.destroyed) res.status(409).json({ success: false, error: REPLACED_TEXT, replaced: true });
+            if (!res.headersSent) res.status(409).json({ success: false, error: REPLACED_TEXT, replaced: true });
         }
     };
     if (usesModel) {
         if (modelRun) modelRun.replace();
         modelRun = run;
     }
-    res.on('close', () => {
-        if (!res.writableEnded) controller.abort();
-        if (modelRun === run) modelRun = null;
-    });
+    res.on('close', () => { if (!res.writableEnded) controller.abort(); });
     return controller.signal;
 }
 
