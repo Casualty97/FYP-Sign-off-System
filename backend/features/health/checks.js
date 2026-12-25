@@ -27,7 +27,8 @@ const EMAIL_CACHE_MS = 5 * 60 * 1000; // an SMTP verify talks to Gmail, so keep 
 const query = (fn, sql, params) => new Promise((resolve, reject) => db[fn](sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
 const withTimeout = (promise, ms, label) => Promise.race([
     promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms))
+    // timedOut marks the limit of this file itself, so a caller can tell it from an error of the database // <Jun Kai/>
+    new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms} ms`), { timedOut: true })), ms)) // <Jun Kai/>
 ]);
 async function timed(fn) {
     const started = process.hrtime.bigint();
@@ -83,7 +84,20 @@ async function checkDatabase({ keySample = true } = {}) {
         // <Jun Kai start> the hint uses the last lookup; no new one starts now, but the next good check looks at once
         const mysql = require('./mysqlService');
         mysql.refresh();
-        return { ...base, status: 'down', summary: 'Not reachable', detail: { error: error.message, hint: mysql.hint() }, latencyMs: null };
+        // The statement of this check waited: its 5 seconds ran out, or the read guard did not send it after another
+        // one that waits (core/readGuard.js, the reason held). The guard then asks a question on a connection of its
+        // own. An answer means the database runs, and only the connections of the app are busy or wait for a lock:
+        // that is a warning, and the incident engine does not read it as a failed check.
+        const waited = error.timedOut === true || error.held === true;
+        if (waited && typeof db.answers === 'function' && await db.answers().catch(() => false)) {
+            return { ...base, status: 'warn', summary: 'Answers, but the connections of the app are busy or wait for a lock', detail: { error: error.message, held: true }, latencyMs: null };
+        }
+        // The summary says what was measured. The 5 seconds of this check ran out, or the read guard had already found
+        // that the database does not answer: both are no answer in time, and the database may still be running. Only
+        // a connection that failed is "not reachable".
+        const noAnswer = waited || error.code === 'ETIMEDOUT';
+        const summary = error.timedOut === true ? 'No answer within 5 seconds' : noAnswer ? 'No answer' : 'Not reachable';
+        return { ...base, status: 'down', summary, detail: { error: error.message, hint: mysql.hint(), ...(noAnswer ? { noAnswer: true } : {}) }, latencyMs: null };
         // <Jun Kai end>
     }
 }
@@ -249,6 +263,7 @@ function checkAutomation() {
             // <Jun Kai start>
             let summary = `${a.activeSchedules} enabled polic${a.activeSchedules === 1 ? 'y' : 'ies'}, AUTO mode`;
             if (!a.enabled) { status = 'unknown'; summary = 'Automation is off on this machine'; }
+            else if (a.mode === 'unknown' || (a.mode === 'auto' && a.policiesUnknown)) { status = 'warn'; summary = `The ${a.mode === 'auto' ? 'policies are' : 'mode is'} not known (the file could not be read), so the kiosk page stays open`; }
             else if (a.mode !== 'auto') { status = 'warn'; summary = a.kiosk && a.kiosk.byAdmin ? 'Manual mode: the kiosk page is closed by an admin until Start kiosk' : 'Manual mode: policies are paused'; }
             else if (!a.activeSchedules) { status = 'warn'; summary = 'AUTO mode but no enabled policy'; }
             else if (!a.activePolicies) { status = 'warn'; summary = 'AUTO mode but no Active policy, so the kiosk never runs'; }

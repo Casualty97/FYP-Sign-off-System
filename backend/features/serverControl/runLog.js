@@ -25,6 +25,7 @@ const { spawn } = require('child_process');
 const paths = require('../../core/paths');
 const { writeJsonAtomic } = require('../../core/jsonFile');
 const stopNote = require('../../core/stopNote');
+const { withoutVisitor } = require('../../core/log');
 const control = require('./control');
 const policies = require('./policies');
 const powerEvents = require('./powerEvents');
@@ -188,9 +189,11 @@ function describeStart({ stop, summary = null, startedBy = '', restart = null, s
 }
 
 // What to do once the PC is back. automation: 'on' | 'off' | 'dry-run'; mode: 'auto' | 'manual'; schedule:
-// policies.status now; kioskWasUp: whether the kiosk server answered before the stop (null = not known).
-function recoveryPlan({ automation, mode, schedule, kioskWasUp }) {
+// policies.status now; kioskWasUp: whether the kiosk server answered before the stop (null = not known); hoursKnown: false
+// when the mode or the policies could not be read (openState.js).
+function recoveryPlan({ automation, mode, schedule, kioskWasUp, hoursKnown = true }) {
     if (automation === 'off') return { act: false, reason: 'automation is switched off on this machine (KIOSK_AUTOMATION=off)' };
+    if (!hoursKnown || mode === 'unknown') return { act: false, reason: 'the mode or the policies could not be read (see Operating Hours)' };
     if (mode === 'auto') {
         const name = schedule && schedule.policy ? schedule.policy.schedule_name : null;
         if (schedule && schedule.on && name) return { act: true, reason: `the policy "${name}" says the kiosk runs now` };
@@ -241,7 +244,8 @@ function recover({ url, openTarget = (page) => page, deps, kioskWasUp, env = pro
         automation,
         mode: deps.readMode(),
         schedule: policies.status(deps.readPolicies(), deps.now()),
-        kioskWasUp
+        kioskWasUp,
+        hoursKnown: deps.hoursKnown ? deps.hoursKnown() : true
     });
     if (!plan.act) {
         // in off hours the kiosk page shows its closed screen by itself (openState.js): the line says so
@@ -319,7 +323,8 @@ function noteExits(proc = process) {
     proc.once('SIGINT', stop('ctrl-c'));
     proc.once('SIGHUP', stop('window-closed')); // Windows sends this when the console window is closed
     proc.once('SIGTERM', stop('terminated'));
-    proc.on('uncaughtExceptionMonitor', (error) => stopNote.write('crash', error && error.message ? error.message : String(error)));
+    // the activity log keeps this text, so it goes in without the name of a photo or an email address
+    proc.on('uncaughtExceptionMonitor', (error) => stopNote.write('crash', withoutVisitor(error && error.message ? error.message : error)));
     proc.on('exit', (code) => stopNote.write('exit', `exit code ${code}`));
 }
 
@@ -346,6 +351,7 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
         record: control.recordEvent,
         readMode: () => control.readModeConfig().mode,
         readPolicies: () => control.readSchedulesConfig().schedules,
+        hoursKnown: openState.hoursKnown,
         openUrl,
         kioskOpen: () => openState.work({ env }).open,
         bootMs: () => Date.now() - os.uptime() * 1000, // when Windows started, by its uptime
@@ -411,6 +417,6 @@ function reset() {
 
 module.exports = {
     STATE_FILE, BEAT_MS, GAP_MS, begin, beat, watchKiosk, reset, noteStop: stopNote.write, readState, classifyStop, describeStart, recoveryPlan, recover, recoveryPage, openUrl,
-    waitForKiosk, automationSetting, duration, stopDetail, ownRestart
+    waitForKiosk, automationSetting, duration, stopDetail, ownRestart, noteExits
 };
 // <Jun Kai end>

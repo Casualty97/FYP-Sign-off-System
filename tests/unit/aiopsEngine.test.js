@@ -58,7 +58,9 @@ function setup(world = {}, overrides = {}, from = START) {
                 if (w.heartbeatsMissing) return callback(Object.assign(new Error('no such table'), { code: 'ER_NO_SUCH_TABLE' }));
                 return callback(null, w.devices);
             }
+            if (w.sql) w.sql.push(sql);
             if (w.samplesError) return callback(new Error(w.samplesError));
+            if (w.newest && /AS readAt/.test(sql)) return callback(null, [w.newest(t)]);
             if (w.samples && /INTERVAL 1 DAY ORDER BY/.test(sql)) return callback(null, w.samples(t)); // the last 24 h of samples
             return callback(null, []); // no hardware samples: the hardware detectors report "no data"
         }
@@ -92,6 +94,23 @@ function setup(world = {}, overrides = {}, from = START) {
         cleanup: () => fs.rmSync(dir, { recursive: true, force: true })
     };
 }
+
+test('the disk alarm looks only at readings up to now, and a percent from an old row is no alarm', async () => {
+    const hours = { ago: 1 };
+    const s = setup({ sql: [], newest: (now) => ({ percent: 96, totalGb: 200, readAt: now - hours.ago * 60 * MINUTE }) });
+    try {
+        const fresh = await s.minutes(1);
+        assert.deepEqual([fresh.states.disk, fresh.anomalies], ['ok', 1]);
+        hours.ago = 40 * 24;
+        const old = await s.minutes(1);
+        assert.deepEqual([old.states.disk, old.anomalies, old.notes.disk], ['no-data', 0, 'Disk: No disk sample for more than a day']);
+        const averages = s.world.sql.filter((q) => /AVG\(/.test(q)), newest = s.world.sql.filter((q) => /AS readAt/.test(q));
+        assert.ok(averages.length >= 6 && newest.length === 2, `${averages.length} and ${newest.length}`);
+        for (const q of [...averages, ...newest]) assert.match(q, /sampled_at <= UTC_TIMESTAMP\(\)/);
+    } finally {
+        s.cleanup();
+    }
+});
 
 test('the hardware detectors wait 15 minutes after a start and again after a wake-up from hibernation', async () => {
     const s = setup();

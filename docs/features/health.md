@@ -20,6 +20,8 @@ Look (9 Nov 2026): the status pill on each card carries the state; a card that n
 
 Look (12 Nov 2026, picked from mockups): the summary is one big status line ("1 check needs attention", "All checks healthy") with the counts, tinted by the worst state. Checks that are not healthy come first under "Needs a look", the rest under "Healthy". Each card ends with a strip of its last 24 hours, one block per half hour showing the worst background result in it (GET /api/admin/health/history, from health_check_results; Ollama is not checked in the background, so its card says so). Log lines quoted in incidents lose the emoji of old console messages.
 
+What the status line claims (25 Dec 2026): "All checks healthy" needs every shown check that is switched on to be healthy. A check without a result is never counted as healthy: the line is then grey and says "No faults found, 1 check gave no result", or "No check has a result yet" when none has one. When all of them are switched off it says "Every check here is switched off". Results older than 90 seconds (three rounds of the page) are told as old, for example while a request hangs.
+
 Settings files (23 Dec 2026): the status line also names a settings file that is damaged, gone, cannot be opened or holds a value that cannot be used, and for 7 days the copy that was kept of it (see [parameters.md](parameters.md)). It is not a check of its own. The line the server writes to its log about such a file is an error line like any other, so it can open an incident of the lowest level. The page asks for it together with the checks, so it says nothing while every check is switched off under Customise.
 
 Incidents (11 Nov 2026, moved 13 Nov 2026): the incidents the anomaly detection opens show on the Maintenance & Diagnostics page, in its fault panel and incident file, since 7 Dec 2026 (from 13 Nov 2026 they had their own Incidents page, and from 5 Dec 2026 they were a list at the bottom of the Maintenance & Diagnostics page); System Health keeps a short summary right under its status line: the counts, the three most urgent incidents and All incidents, a row opening that incident on the Maintenance & Diagnostics page. It sits there because the status line counts only the health checks, so an "All checks healthy" line can never hide a critical incident. The Customise option Incidents summary hides it for that admin without stopping the detection. The detectors, the page and the API are in docs/features/aiops.md. The detection also runs the health checks in the background every 5 minutes (every check except email and Ollama, the mail login every 30 minutes) and keeps the results in health_check_results, so Customise changes only what this page requests; a check hidden here still runs in the background.
@@ -57,7 +59,8 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   it offline (`tabletOfflineMinutes`, 3 minutes by default, 2 to 30; the tablets report once a minute). A System Admin
   changes it (`PUT /api/admin/health/settings`, Audit Logs `HEALTH_SETTINGS_UPDATE`); for others it is greyed. Stored in
   `backend/data/health-settings.json` (backend/features/health/settings.js). The Tablets card's line follows it
-  ("Online means a report in the last N minutes"). Incidents keep their own minutes (Incidents, Settings, Named tablets
+  ("Online means a report in the last N minutes"). While that file cannot be read, a running server goes on with the
+  minutes it read last, the note at the top of the page says so, and the same minutes can be chosen again to make a new file. Incidents keep their own minutes (Incidents, Settings, Named tablets
   offline), so the list and an incident can disagree.
 - The Server PC and Disk cards follow the alert lines set on the Hardware page (see hardware.md, Alert lines per part).
 
@@ -75,17 +78,24 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
 - From then on the reads of pages are not sent at all and end with the same error at once. The question stays open, and
   its answer, or the first answer to anything on the main pool, ends this state. So the pages work again as soon as
   MySQL goes on.
+- When the connection of the last question failed, for example refused because MySQL is stopped, a read that is not sent
+  ends with that error and its code (ECONNREFUSED) and not with "The database does not answer" (since 25 Dec 2026). So
+  the database card of System Health, which is read in the request of the page, says "Not reachable" after a hang that
+  turned into a MySQL that is stopped.
 - When the connection of the question breaks, for example because MySQL is started again, the next page that reads asks a
-  new one, at most once in 3 seconds. The reads of that page wait up to half a second for the answer, so the page works
-  at once when MySQL is back. A question that has been open for 10 minutes is replaced in the same way.
+  new one, at most once in 3 seconds. The reads of that page wait until this question has ended, at most its 3 seconds
+  (since 25 Dec 2026; half a second before). So the page works at once when MySQL is back, and a PC that takes a
+  second or two to refuse a connection is still told as that. A read never ends with what an older question found.
+  A question that has been open for 10 minutes is replaced too, and the reads give that one half a second.
 - A count that could not be read is an error, not a 0. This holds for the feedback counts of the Dashboard
   (`/api/admin/dashboard` and `/api/admin/feedback-stats`) and for the number of open incidents in the sidebar
   (`/api/admin/aiops/status`). So these pages keep the numbers they had when they
   read again by themselves, also when MySQL is stopped. A press on Refresh shows a sentence instead.
 - The terminal of the admin server gets one line when this starts and one when it ends.
 - `server.js` switches it on (`db.guardReads()`), `kioskServer.js` does not. These still wait as they did before:
-  - POST, PUT and DELETE requests, background jobs, and everything the pages of the visitors ask for, also on a tablet
-    that gets them from the admin server. The visitor form asks for its questions once, so an error would stay on screen.
+  - POST, PUT and DELETE requests, background jobs other than the two rounds of the monitoring (see the next part), and
+    everything the pages of the visitors ask for, also on a tablet that gets them from the admin server. The visitor form
+    asks for its questions once, so an error would stay on screen.
   - Writes and transactions, also the ones inside a GET request. `GET /api/admin/lost-found-reports` creates or changes
     its table before it reads, and `GET /api/admin/feedback-analysis-cache-storage` creates its table at its first use
     after a server start.
@@ -96,3 +106,78 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31; Inciden
   counts as not answering until that answer comes.
 - A read that is not sent does not wait in the pool, so the server readings kept for an incident count fewer waits
   while this lasts.
+
+## The rounds of the monitoring while MySQL hangs (24 Dec 2026)
+- Two background jobs of the admin server read and write the database again and again: the health round of this page
+  (`backend/features/aiops/healthRecorder.js`, every 5 minutes unless changed) and the check of the anomaly detection
+  (`backend/features/aiops/engine.js`, every minute unless changed). Before this change a round that got no answer
+  never ended, and the next round is only planned when the one before it ends. So one hang switched both off until MySQL
+  went on: no health results, no incident and no fault email, and nothing on the page said so.
+- Both now run as a round of the same read guard (`round()` in `backend/core/readGuard.js`, reached through `db.round`).
+  While a round runs, every statement that it sends on the main pool is watched, reads and writes, also the ones that
+  its checks and its fixes send.
+- A round ends when its work ends. What is sent after that is no part of it and is never limited, for example
+  the result of a fix that is still starting the kiosk server, or a socket or a timer that was made in the round and
+  calls back later. The fault emails that a check starts go on after the check, so each of them runs as a round of its
+  own (`mailLater` in engine.js). A fault email job that waited for ever would hold back every later fault email.
+- A statement outside a round is never limited by this, also when it is sent in a callback on a connection of the pool
+  that a round used or opened. The pool opens its connections outside any round for that reason.
+- A statement of a round is given up for one of two reasons, and the two are never mixed (25 Dec 2026):
+  - Silent: no answer after 5 seconds and no answer to the question `SELECT 1` within 3 more seconds. The statement ends
+    with the error "The database did not answer within 8 seconds" (code ETIMEDOUT). The database does not answer. From
+    then on the statements of a round are not sent and end at once, like the reads of the pages.
+  - Held: MySQL answers the question but not the statement, for example a read of a table that is locked, a write that
+    waits for a full disk, or a statement that gets no free connection because every connection of the pool is in use.
+    The statement waits on and is given up after 4 waits (20 seconds), with "The database answers, but a statement of
+    the monitoring has waited 20 seconds or longer for a locked table or a free connection, so this check did not
+    finish". This error has no code of a database that does not answer (`held: true`, `isHeld` in
+    `backend/core/dbErrors.js`). A page read is never cut off this way. A round is, because the shortest check
+    interval is 30 seconds and one stuck round must not hold back the next one.
+  - A question that could not be asked at all proves nothing, so that statement is given up as not answered.
+- A held check is no outage. It is not counted, it sends no email and it opens no incident, however long it lasts. Only
+  the status of the anomaly detection on this page says it, with the words above. Played on a stand in database: a lock
+  on one table and a pool with no free connection, each for 10, 25, 50, 90 and 700 seconds, with a check every 30, 60
+  and 300 seconds, gave no email and no incident in all 30 runs (before this change 11 of them gave a "Database not
+  answering" email or incident).
+- After a question whose connection MySQL refused, a statement of a round that is not sent ends with that error and its
+  code (for example ECONNREFUSED), not with "does not answer". So a hang that turns into a MySQL that is stopped is
+  told as that. The same holds for a read of a page (see Pages while MySQL hangs above). The question after a failed
+  one gets its 3 seconds first, because a refusal can take a second or two. When it gets no answer either, the
+  statement ends with "The database does not answer".
+- A statement that was given up is not taken back. It stays on its connection of the pool until MySQL answers it or the
+  connection breaks. Its late answer is dropped. A write that MySQL finishes later still takes effect. The error of such
+  a statement carries `sent: true`. The error of a statement that was never sent does not.
+- What is held back while a statement that was given up is still out:
+  - Given up as held, read or write: no other statement of a round is sent, also no read. Each ends at once with the
+    held error. Without this rule every round would send its reads again behind the same lock, each on one more
+    connection, until the pool is used up and the admin pages wait too. It is never forgotten: only its own answer or
+    error ends it.
+  - A write given up as silent: no other write of a round is sent, so the same INSERT is not saved twice when MySQL goes
+    on. Reads are still sent once the database answers again. It is never forgotten either.
+  - A read given up as silent is forgotten after 10 minutes, because its connection can be dead without a word and a
+    read can be sent again.
+- The check of the anomaly detection first asks the guard whether a statement of an earlier round is still out
+  (`db.late()`), and the guard asks the question `SELECT 1` again each time. No answer: the check counts as a failed
+  database check, as before. An answer: the check fails with the held error and counts as nothing. So a lock behind
+  which the database stops answering is still counted, from the first check whose question got no answer.
+- A statement that never gets an answer nor an error stops the checks for as long as it is out. This is by design: the
+  checks cannot know whether their write took effect. When the database answers, this is the reason held: the status
+  on this page says so at every check, and no email and no incident follows, because nothing can be written and the
+  database itself is not down. It ends when the statement ends or the admin server is started again. With MySQL on the
+  same PC this needs a lock wait that never ends. When its connection dies without a word, which needs a MySQL on
+  another PC that lost its power, the checks keep failing until the connection reports its end (the pool of db.js has
+  TCP keepalive on, with the timing of Windows, not measured).
+- While the checks are held, the fault emails wait too, so nothing is sent after the statement that waits. An email that
+  falls due in that time goes out after the first check that finishes, marked as sent late (played: due at 9:59:30,
+  lock of 700 seconds from 9:58:40, sent at 10:10:50).
+- The database card says what was measured. "No answer within 5 seconds" means the 5 seconds of the check ran out, "No
+  answer" means the guard had already found that MySQL does not answer, and only a connection that failed reads "Not
+  reachable". The status is `down` in these three cases, so the stored results and the reliability numbers count them
+  as before. When the statement of the check waited but the database answers the question of the guard
+  (`db.answers()`), the card is a warning: "Answers, but the connections of the app are busy or wait for a lock". Two
+  such rounds in a row open no incident.
+- Not covered: the small pools beside the main pool, connections taken with `getConnection` and transactions, and the
+  other background jobs (the hardware readings, the clean up, the archive and the reliability numbers). These still
+  wait for MySQL as before.
+- Tests: tests/unit/readGuardRounds.test.js, tests/unit/readGuard.test.js (the reads of the pages),
+  tests/unit/aiopsHang.test.js, tests/unit/databaseCheckNoAnswer.test.js.

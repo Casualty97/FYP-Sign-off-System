@@ -43,6 +43,11 @@ const app = express();
 app.use(express.json({ limit: '50mb' }));
 app.use((req, res, next) => { req.session = { user: req.get('x-admin') ? { id: 1, username: 'staff', role: 'system_admin' } : undefined }; next(); });
 app.use('/api/feedback', require('../../backend/features/feedback/routes'));
+const tree = require('../../backend/features/tree/routes');
+tree.setDatabase({ all: ask, get: ask, run: ask, query: ask });
+const OPEN = [['/api/feedback', require('../../backend/features/feedback/routes')], ['/api/tree', tree.router], ['/api/pledgeboard', require('../../backend/features/pledgeboard/routes')],
+    ['/api/pulse', require('../../backend/features/pulse/routes')], ['/api/health', require('../../backend/features/health/publicRoutes')]];
+for (const [address, router] of OPEN.slice(1)) app.use(address, router);
 app.use('/api/admin/data-export', require('../../backend/features/archive/exportRoutes'));
 app.use('/api/admin', require('../../backend/features/admin/routes'));
 const server = http.createServer(app);
@@ -115,6 +120,32 @@ for (const [name, route, body, at, mark, status, expected] of [
         } finally { fault = null; }
     });
 }
+
+test('no route without a sign-in tells the address of the database when it does not answer', async (t) => {
+    t.after(() => { fault = null; });
+    const { requireAuth, requireAdmin } = require('../../backend/core/auth');
+    const body = { email: 'a@example.test', userIdentifier: 'made-up', deviceId: '123e4567-e89b-42d3-a456-426614174000' };
+    const tried = [];
+    const wrong = [];
+    // everything fails, or all but the first question of a route (the tree asks for the VIP names first)
+    for (const at of [/./, /^(?!\s*SELECT name\s+FROM vip_management)/]) {
+        fault = refusedAt(at);
+        for (const [address, router] of OPEN) {
+            for (const { route } of router.stack.filter((step) => step.route && ![requireAuth, requireAdmin].includes(step.route.stack[0].handle))) {
+                for (const method of Object.keys(route.methods)) {
+                    if (route.path === '/events') continue; // the live connection of the tree never ends
+                    const res = await fetch(base + address + route.path.replace(/:\w+/g, '1') + (method === 'get' ? '?userIdentifier=made-up' : ''),
+                        { method, headers: { 'Content-Type': 'application/json' }, ...(method === 'get' ? {} : { body: JSON.stringify(body) }) });
+                    const text = await res.text();
+                    tried.push(`${method} ${address}${route.path} ${res.status}`);
+                    if (/10\.9\.8\.7|3307|ECONNREFUSED/.test(text)) wrong.push(`${method} ${address}${route.path}: ${text}`);
+                }
+            }
+        }
+    }
+    assert.ok(tried.length > 40 && tried.filter((one) => one === 'get /api/tree/ 500').length === 2, `both questions of the tree failed: ${tried.join(', ')}`);
+    assert.deepEqual(wrong, []);
+});
 
 test('a report whose photo cannot be written names no folder, and one that is too large still gets its own sentence', async () => {
     const folder = path.join(paths.UPLOADS, 'lost-found');

@@ -127,6 +127,14 @@ test('a body that cannot be read gets a short JSON answer: no folder, no stack a
     }
 });
 
+test('the name of a VIP, which is a part of the address, is not printed', async () => {
+    for (const [method, name] of [['DELETE', 'Mei%20Lin'], ['PATCH', 'Mei%20Lin/status']]) {
+        said.length = 0;
+        assert.equal((await send(`/api/admin/vips/${name}`, '{', { method })).status, 400);
+        assert.deepEqual(said, [`⚠️ ${method} /api/admin/vips/...: the body was refused (400, entity.parse.failed)`]);
+    }
+});
+
 test('an address with a line break in it cannot write a second line in the terminal', async () => {
     const other = express();
     // Express writes a line break in an address as %0A today; this one arrives as it is

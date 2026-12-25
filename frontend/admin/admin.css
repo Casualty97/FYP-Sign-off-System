@@ -2179,7 +2179,10 @@ html[data-theme="dark"] #form-management-page, html[data-theme="dark"] #Feedback
 .fm-page-status .ui-pill, .qr-page-status .ui-pill { white-space: normal; }
 .ui-note.ui-note-file { margin: 0 0 16px; }
 /* its own dark text on the pale yellow, also with a theme that has light text on a dark page */
-p.ui-note.ui-note-file, #incidents-drawer p.ui-note-warn { color: #78350f !important; }
+p.ui-note.ui-note-file, #incidents-drawer p.ui-note-warn, #hardware-drawer p.ui-note-warn { color: #78350f !important; }
+/* the buttons under such a note that save the file again (Operating Hours) */
+.ui-file-again { margin: -4px 0 16px; }
+.ui-file-again[hidden] { display: none; }
 .fm-grid, .qr-grid { align-items: start; }
 /* the kit's 340px minimum is wider than a 360px phone, so it may shrink to the page */
 #form-management-page .fm-grid, #Feedback-page-QR-page .qr-grid { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
@@ -8682,6 +8685,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 /* <Jun Kai end> */
 
 /* <Jun Kai start> AI Settings page: a row per feature with what it runs on and what happens when it is off */
+.ai-off-again { margin: 0 0 16px; }
 .ai-card { margin-bottom: 18px; }
 .ai-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 6px; }
 .ai-card-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--theme-text-color); }

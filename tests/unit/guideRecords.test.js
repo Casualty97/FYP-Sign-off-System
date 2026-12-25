@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { format } = require('mysql2');
 const { createRecords, refusalOf, MOST, RECOVERY_MS } = require('../../backend/features/maintenance/guideRecords');
-const { archiveThen, exportsOutcome, readingOf, waitsSince } = require('../../backend/features/maintenance/guideRules');
+const { archiveThen, readingOf, waitsSince } = require('../../backend/features/maintenance/guideRules');
 const serverDiagnosis = require('../../backend/features/maintenance/serverDiagnosis');
 const incidentEvidence = require('../../backend/features/maintenance/incidentEvidence');
 const { readWindow } = require('../../backend/features/aiops/serverReadings');
@@ -125,6 +125,7 @@ function kiosk(more = {}) {
         archive: () => ({ ACTIVE_STATUSES: ['running', 'deleting', 'cleaning'], isBusy: () => k.busy(), progressFor: (id) => (id === k.live ? { runId: id } : null) }),
         hardware: () => ({ readAlerts: () => ({ cpu: { warn: 85, critical: 95 }, memory: { warn: 80, critical: 95 } }), read: () => ({ intervalSeconds: k.every, retentionDays: 30 }) }),
         readings: (from, to) => { k.span = [from, to]; return reader('lines', () => readWindow(from, to, dir)); },
+        waiting: () => (k.waiting ? k.waiting(k) : null),
         diagnose: (one, now, none, events) => reader('servers', () => serverDiagnosis.forIncident(one, now, dir, events)),
         saved: (one) => reader('copies', () => (k.copies === undefined ? incidentEvidence.forIncident(one, path.join(dir, 'copies')) : k.copies))
     });
@@ -298,23 +299,36 @@ test('an export, a download or a clean up is a lead with what its audit row stan
     assert.deepEqual([await old(at(-21) + 365 * DAY), await old(at(-21) + 365 * DAY + 1)], [['clear', null], ['unknown', 'too-old']]);
 });
 
-test('no export or clean up has an audit entry that can still wait on this PC while the table is read', () => {
-    const asked = { firstSlow: at(14), lastNormal: at(9), over: null, from: at(9), exportsFrom: at(-21), to: NOW, archiveTo: NOW, reason: null };
-    const counted = (action) => exportsOutcome({ asked, rows: [{ at: at(12), action }], keptFrom: 0 }).count === 1;
-    const [waiting, straight] = [[], []];
+test('an export, a clean up or a delete whose entry still waits on this PC is never taken for none', async (t) => {
+    quiet(t);
+    const counts = (more) => ({ readable: true, waiting: 1, damaged: 0, oldestAt: iso(at(12)), stopped: null, notKept: { signedIn: 0, open: 0 }, ...more });
+    const said = async (waiting, more = {}, one = incident()) => kiosk({ waiting: () => waiting, ...more }).say('exports', one);
+    assert.deepEqual([await said(null), await said(counts({ waiting: 0, oldestAt: null }))], [['clear', null], ['clear', null]]);
+    assert.deepEqual(await said(counts()), ['unknown', 'unreadable'], 'the entry that waits can be the export');
+    assert.deepEqual(await said(counts({ readable: false, waiting: null, oldestAt: null })), ['unknown', 'unreadable'], 'the folder could not be read');
+    const noRound = async (waiting) => said(waiting, { rounds: [], table: [] });
+    assert.deepEqual(await noRound(counts({ readable: false, waiting: null, oldestAt: null })), await noRound(null), 'there was no time to ask about');
+    assert.deepEqual(await said(counts(), { audit: [{ created_at: at(12), action: 'DOWNLOAD_EXCEL' }] }), ['lead', null], 'what is in the table counts as before');
+    // an entry from after the time that is asked about says nothing about it
+    const over = incident({ status: 'resolved', resolved_at: iso(at(31)) });
+    const later = (oldestAt) => said(counts({ oldestAt: iso(oldestAt) }), { now: at(300) }, over);
+    const { archiveTo } = (await kiosk({ now: at(300) }).ask(['exports'], over)).asked;
+    assert.deepEqual([await later(archiveTo), await later(archiveTo + 1)], [['unknown', 'unreadable'], ['clear', null]]);
+    // it asks before it reads the table, so an entry that arrives in between is seen in one of the two places
+    const k = kiosk({ waiting: ({ asked }) => { asked.push('waiting'); return null; } });
+    await k.ask(['exports']);
+    assert.deepEqual(k.asked.filter((name) => ['waiting', 'audit_logs'].includes(name)), ['waiting', 'audit_logs']);
+});
+
+test('every audit row goes through core/audit.js, where it can wait', () => {
+    const straight = [];
     for (const dir of ['core', 'features'].map((name) => path.join(__dirname, '../../backend', name))) {
         for (const name of fs.readdirSync(dir, { recursive: true }).filter((file) => file.endsWith('.js'))) {
             const text = fs.readFileSync(path.join(dir, name), 'utf8');
-            // a file without a logAudit of its own has the one of core/audit.js. The one in admin/routes.js hands some actions over
-            const [own] = /^function logAudit\([^]*?^\}/m.exec(text) || ['core/audit'];
-            const [, some = ''] = /const WITHOUT_DATABASE = \/(.+)\/;/.exec(text) || [];
-            for (const [, action] of text.matchAll(/\blogAudit\(\s*'(\w+)'/g)) {
-                if (counted(action)) (/core\/audit|pendingAudit/.test(own) && new RegExp(some).test(action) ? waiting : straight).push(action);
-            }
+            if (/INSERT INTO audit_logs/.test(text)) straight.push(path.basename(name));
         }
     }
-    assert.deepEqual(waiting, [], 'guideRecords.js must ask core/pendingAudit.js whether such an entry still waits before the second check says "clear"');
-    for (const action of ['DOWNLOAD_EXCEL', 'DATA_EXPORT_AUDIT_LOG']) assert.ok(straight.includes(action), `${action} was not found, so this test looked at the wrong files`);
+    assert.deepEqual(straight.sort(), ['audit.js', 'pendingAudit.js'], 'guideRecords.js and docs/features/audit.md say which rows can be lost');
 });
 
 test('an archive or a delete that wrote its row after the alarm counts up to the first normal check, and nothing from days later', async () => {

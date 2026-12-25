@@ -71,6 +71,12 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
   `backend/data/hardware-settings.json` (`settings.readAlerts`, `validateAlerts`, `writeAlerts`); a Sampling save keeps
   them and an alert save keeps the sampling. A file without them, or with a broken part, gives 85 / 95: nothing changes
   until someone sets them.
+- While the file cannot be read (25 Dec 2026, docs/features/parameters.md), a running server goes on with the settings it
+  read last, and the page and the Settings drawer show a note. No samples are deleted meanwhile, because the saved number
+  of days is not known for sure; the same goes for a file with no number of days, or with fewer than 1. After a restart the
+  built in settings are in use. A save of only the sampling or only the alert lines would write built in values for the
+  other half then, so it is refused; the drawer sends both together (`PUT /api/admin/hardware/settings` with `alerts`),
+  which makes the file good again.
 - They decide each part card's Normal / High / Critical (`hardwareTone(percent, part)`) and the dashed lines: a part's
   graph draws its own two; the graph with every part draws only a line all the parts on it share and then says the lines
   differ (`hardwareLinesFor`, `hardwareLegendLimits`), so no line is drawn that is not every shown part's real limit.
@@ -116,6 +122,13 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
   `forecast.disk` as null and `forecast.diskWait` ({ readyDays, recordedDays }), and the page and the dashboard's Disk
   forecast card say "Needs 4 more days of disk readings (2 of 6 recorded)". The Maintenance page and the "Disk filling
   up" detector use the same 6 days, so no page gives a date while another still waits.
+- The full date stays the same until a new reading comes (25 Dec 2026). `forecast.disk` carries `measuredAt` (the hour of
+  the newest reading) and `fullAt`, and `daysUntilFull` is counted from now to `fullAt` at each request. When the newest
+  reading is 26 hours old or older, `stale` is true and the page and the dashboard card say from which day the estimate
+  is. Before this, days were counted from the last reading and shown as days from today. Up to 2 days ahead, the page
+  also said that 0 of 6 days were recorded once the samples had stopped for longer than it looks back (2 days for a
+  forecast of 24 hours). A forecast more than 2 days ahead now takes the disk reading of
+  the newest day from its first sample on, not only after an hour of samples.
 - The page asks for `GET /series?range=<half the length in hours>&horizon=<hours>`. `horizon` (1 to 8760) is new; when
   it is left out the saved `forecastHours` is used, which is how the first visit picks up the length saved before. The
   page sends the length in Past mode too, because the part cards keep their short forecast line ("36% in 24 hours").

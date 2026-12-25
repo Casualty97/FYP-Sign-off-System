@@ -33,6 +33,10 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         lastRunAt: null, lastError: null, runCount: 0, lastPrune: 0, reported: new Set()
     };
     const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err) => (err ? reject(err) : resolve())));
+    // A round runs as a round of the read guard (core/readGuard.js): every statement of it, also the ones the checks
+    // send, is given up when the database does not answer it in time. So a round always ends, and the next one is
+    // planned on time. A stand in database of a test has no round() and runs as before.
+    const inRound = (fn) => { const database = db(); return typeof database.round === 'function' ? database.round(fn) : fn(); };
     const current = () => {
         try { return state.getSettings() || {}; }
         catch { return {}; }
@@ -63,9 +67,13 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         };
     }
 
+    // After each new entry, which stays. Older entries that are dated later than now are from before the PC clock was set
+    // back. They go, because the detector reads the runs by their time: they would stand as the newest ones and hide a
+    // service that is down until the clock has reached their time again.
     function trim() {
-        const cutoff = now() - KEEP_RUNS_MS;
-        while (state.runs.length && Date.parse(state.runs[0].at) < cutoff) state.runs.shift();
+        const nowMs = now();
+        const added = state.runs[state.runs.length - 1];
+        state.runs = state.runs.filter((entry) => entry === added || (Date.parse(entry.at) >= nowMs - KEEP_RUNS_MS && Date.parse(entry.at) <= nowMs));
     }
 
     async function store(entry) {
@@ -148,7 +156,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
 
     // a run that is still going is handed back instead of started again
     function runNow() {
-        if (!state.inFlight) state.inFlight = doRun().finally(() => { state.inFlight = null; });
+        if (!state.inFlight) state.inFlight = inRound(doRun).finally(() => { state.inFlight = null; });
         return state.inFlight;
     }
 
@@ -192,7 +200,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     function followUp() {
         if (now() >= state.nextRunAt) tick();
         else if (state.inFlight) plan(null);
-        else doFollowUp().then(plan, () => plan(null));
+        else inRound(doFollowUp).then(plan, () => plan(null));
     }
 
     // the interval is read again after every round

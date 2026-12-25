@@ -247,6 +247,9 @@ test('a snapshot tells whether the kiosk was open then, in words for the past', 
     assert.equal(hours.chips.find((c) => c.key === 'start').b, 'Closed by Operating Hours');
     const admin = pb.model({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: false, closedBy: 'admin', tablets: { online: 0, known: 1, stands: [tab('Front desk', false, T0 - 3600000)] } })] }, T0);
     assert.equal(admin.nodes.kiosk.line, 'Closed then');
+    assert.equal(admin.chips.find((c) => c.key === 'start').b, 'Closed by an admin');
+    const named = pb.model({ health: [], walks: [okWalk(T0 - MIN)], incidents: [], snaps: [snapAt(T0 - MIN, { open: false, closedBy: 'admin', opensAt: T0 + 3 * 3600000 })] }, T0);
+    assert.equal(named.chips.find((c) => c.key === 'start').b, 'Closed by Operating Hours', 'a policy with the name admin');
     assert.equal(admin.nodes.kiosk.title, 'Closed by an admin');
     assert.equal(admin.chips.find((c) => c.key === 'start').b, 'Closed by an admin');
     assert.equal(admin.twin.parts.t1.sub, 'Closed then');
