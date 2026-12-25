@@ -699,6 +699,9 @@ function Expand-MySql([string]$Root, [string]$Zip) {
     New-Item -ItemType Directory -Path $next -Force | Out-Null
     $code = Invoke-Native $Tar @('-xf', $Zip, '-C', $next) -Quiet
     if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $next 'bin\mysqld.exe'))) { throw "tar could not unpack the MySQL program files (exit code $code)" }
+    # my.ini lies with the program files. A power cut between the renames must not leave a MySQL without it
+    $ini = (Get-MySqlPaths $Root).Ini
+    if (Test-Path -LiteralPath $ini) { Copy-Item -LiteralPath $ini -Destination (Join-Path $next 'my.ini') -Force -ErrorAction Stop }
     return $next
 }
 

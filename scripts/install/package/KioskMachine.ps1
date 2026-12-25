@@ -226,6 +226,11 @@ try {
                 [void](Invoke-Native 'icacls.exe' @($m.Data, '/grant', "$($script:SvcAccount):(OI)(CI)F", '/T', '/Q') -Quiet)
             } else { Write-Ok "the MySQL data folder $($m.Data) is kept" }
             $result.mysql = $state
+            # a service that runs still listens on the port it was started with
+            if ((Get-ServiceState) -eq 'Running' -and -not (Test-TcpOpen $MySqlPort)) {
+                & sc.exe stop $ServiceName 2>&1 | Out-Null
+                for ($i = 0; $i -lt 60 -and (Get-ServiceState) -ne 'Stopped'; $i++) { Start-Sleep -Seconds 1 }
+            }
             if ((Get-ServiceState) -ne 'Running') { & sc.exe start $ServiceName 2>&1 | ForEach-Object { Write-Log 'OUT' "$_" } }
             if (-not (Wait-TcpOpen $MySqlPort 120)) {
                 Show-MySqlError $m

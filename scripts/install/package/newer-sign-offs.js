@@ -60,9 +60,11 @@ function describe(rows) {
     const count = (table) => (rows[table] || []).length;
     const all = TABLES.flatMap((table) => rows[table] || []);
     const first = all.map((row) => row.created_at).filter(Boolean).sort()[0] || null;
-    const parts = [`${count('feedback')} sign off${count('feedback') === 1 ? '' : 's'}`];
+    const parts = [];
+    if (count('feedback')) parts.push(`${count('feedback')} sign off${count('feedback') === 1 ? '' : 's'}`);
     if (count('lost_found_reports')) parts.push(`${count('lost_found_reports')} lost and found report(s)`);
     if (count('pledge_likes')) parts.push(`${count('pledge_likes')} like(s)`);
+    if (!parts.length) parts.push(`${all.length} row(s) without a sign off`);
     return { signOffs: count('feedback'), rowCount: all.length, first, text: `${parts.join(', ')} saved after the backup was made${first ? `, the first on ${first}` : ''}` };
 }
 
@@ -70,7 +72,9 @@ async function addRows(db, last, rows) {
     await db.beginTransaction();
     try {
         for (const table of TABLES.filter((name) => (rows[name] || []).length)) {
-            const names = await columnsOf(db, table); // so a column that only the newer version has is left out
+            const names = await columnsOf(db, table);
+            const extra = Object.keys(rows[table][0]).filter((name) => !names.includes(name));
+            if (extra.length) console.log(`  note  the version before has no ${table}.${extra.join(', ')}: what visitors saved there is only in newer-sign-offs.json`);
             for (const row of rows[table]) {
                 // binary data does not survive the file, and mysql2 would save "[object Object]" without an error
                 const odd = names.find((name) => row[name] && typeof row[name] === 'object');
