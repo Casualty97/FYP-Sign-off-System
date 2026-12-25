@@ -315,9 +315,11 @@ function answerOutcome(key, answer) {
 }
 
 const RULES_VERSION = 1;
-// the steps in the order they are asked: the first four read records and run together, the others need a person
-const CHECKS = ['archive', 'exports', 'servers', 'pc', 'backup', 'disk', 'restart'];
+// the steps in the order they are asked: the first four read records and run together, the others need a person. What uses
+// the disk is asked before the backup, because it can only be seen while the database is slow
+const CHECKS = ['archive', 'exports', 'servers', 'pc', 'disk', 'backup', 'restart'];
 const RECORDS = CHECKS.slice(0, 4);
+const HOLDS = ['archive', 'servers']; // without a result of these two the restart of MySQL is not offered at once
 const DID = ['start', 'retry', 'answer', 'recheck'];
 const OUTCOMES = ['lead', 'clear', 'unknown', 'done', 'not-done'];
 const runsOf = (check) => (check && Array.isArray(check.runs) ? check.runs.filter(Boolean) : []);
@@ -327,6 +329,27 @@ const sureRun = (run) => run.ended === 'known';
 // Whether a check may be asked: not asked yet, not readable or too early the last time, or an archive that was still
 // running or being prepared then. Every other outcome is final for its opening.
 const mayAsk = (check) => !check || ['unreadable', 'too-early'].includes(check.reason) || check.waiting === true || stillRuns(check);
+// staff could not find out about the backup: IT can still tell them later
+const askLater = (check) => Boolean(check) && check.key === 'backup' && check.reason === 'staff';
+
+// The checks that count after these steps, by their key. The first final outcome of a check stays. A lead is not undone by
+// a look that found less, and "could not find out" only by a real answer
+function checksOf(steps) {
+    const checks = {};
+    for (const check of steps.flatMap((step) => step.checks)) {
+        const had = checks[check.key];
+        const undoes = had && had.outcome === 'lead' && check.outcome !== 'lead' && check.reason !== 'not-recorded';
+        if (askLater(had) ? !askLater(check) : mayAsk(had) && !undoes) checks[check.key] = check;
+    }
+    return checks;
+}
+
+const looksAt = (steps, key) => steps.flatMap((step) => step.checks).filter((check) => check.key === key);
+// how many of the newest looks at a check in a row could not read it
+function unreadInRow(steps, key) {
+    const looks = looksAt(steps, key);
+    return looks.length - 1 - looks.findLastIndex((check) => check.reason !== 'unreadable');
+}
 
 // The saved steps of one opening put together. events: all events of the incident, as the store gives them. A step is an
 // event of the type 'guide' with the detail { v, opening, did, asked, checks, reading, result, archive, waits }: asked is
@@ -339,6 +362,7 @@ const mayAsk = (check) => !check || ['unreadable', 'too-early'].includes(check.r
 function stateOf(events, opening) {
     if (!Array.isArray(events)) return null;
     const state = { steps: [], checks: {}, readings: [], newest: null, asked: null, others: {}, unread: 0 };
+    const newer = (step) => (step.reading || ['start', 'recheck'].includes(step.did) ? step.reading : state.newest);
     for (const event of events.filter((e) => e && e.type === 'guide').sort((a, b) => Number(a.id) - Number(b.id))) {
         const d = event.detail || {};
         const own = timeOf(d.opening);
@@ -346,65 +370,89 @@ function stateOf(events, opening) {
         if (own !== null && own !== timeOf(opening)) state.others[own] = (state.others[own] || 0) + 1;
         else if (own === null || !whole) Object.assign(state, { unread: state.unread + 1, newest: null });
         else {
-            for (const check of d.checks) {
-                const had = state.checks[check.key];
-                // an archive that was seen running stays a lead, unless its end will never be known: a restart cut it off, or
-                // its end was never saved
-                const undoes = had && had.outcome === 'lead' && check.outcome !== 'lead' && check.reason !== 'not-recorded';
-                if (mayAsk(had) && !undoes) state.checks[check.key] = check;
-            }
-            if (d.reading) state.readings.push(d.reading);
-            if (d.reading || ['start', 'recheck'].includes(d.did)) state.newest = d.reading || null;
+            const step = { at: timeOf(event.at), did: d.did, checks: d.checks, reading: d.reading || null, result: d.result || null, archive: d.archive || null, waits: d.waits || null };
+            state.steps.push(step);
+            if (step.reading) state.readings.push(step.reading);
+            state.newest = newer(step);
             if (d.asked && (!state.asked || state.asked.lastNormal === null)) state.asked = d.asked;
-            state.steps.push({ at: timeOf(event.at), did: d.did, checks: d.checks, reading: d.reading || null, result: d.result || null, archive: d.archive || null, waits: d.waits || null });
         }
     }
+    state.checks = checksOf(state.steps);
     return state;
 }
 
-// Why the restart of MySQL is not offered, or null. It would break off an archive, and it cannot help an admin server
-// that stood still itself. Only this server runs archives, and it cleans up one that a restart cut off without being
-// busy. Both write the end last, so with busy false an archive that has an end is over, whether that end is right or not.
-// One without an end is waited for only while its end can still come (archiveOutcome()).
-function noRestart({ archive, servers }, newest, busy) {
-    if (busy === true) return 'archive-running';
-    if (busy !== false || mayAsk(archive)) return 'archive-not-known';
-    if (mayAsk(servers)) return 'servers-not-checked';
-    if (servers.adminBlocked) return 'admin-blocked';
-    return bandOf(newest) === 'slow' && newest.rounds === 'ok' ? null : 'not-seen-slow';
+// The next step after these steps, and with 'to-it' the reason why the restart of MySQL is not offered, or null.
+// newest: the last reading, or null
+function follow({ steps, checks, newest }, { open, busy, now, maxAgeMs }) {
+    const say = (next, reason = null) => ({ next, reason });
+    const age = newest ? number(timeOf(now) - newest.at) : null;
+    const old = open && newest !== null && !(age !== null && within(age, maxAgeMs));
+    const band = old ? null : bandOf(newest);
+    // a planned backup explains a slowdown that is over too, and what else ran does not
+    if (!open || band === 'under') return say(checks.backup ? null : 'backup');
+    if (band === 'failed') return say('database-panel');
+    // the newest look, not the lead that is kept: an archive that ended without a readable end is asked about once
+    if (busy === true || stillRuns(looksAt(steps, 'archive').pop())) return say(busy === false ? 'recheck' : 'wait-archive');
+    if (steps.findLastIndex((step) => step.checks.some((c) => c.outcome === 'done')) > steps.findLastIndex((step) => step.reading)) return say('check-restart');
+    // what follows is about a database that is slow now, so the last check has to show that
+    const again = old ? 'check-old' : !newest || newest.failed !== false ? 'check-unsure' : newest.rounds === 'woke-up' ? 'check-woke-up' : null;
+    if (!checks.disk) return say(again || 'disk');
+    if (!checks.backup) return say('backup');
+    if (again) return say(again);
+    if (checks.restart) return say('to-it');
+    // A restart would break off an archive, and it cannot help an admin server that stood still itself. Only this server
+    // runs archives, and it cleans up one that a restart cut off without being busy. Both write the end last, so with busy
+    // false an archive that has an end is over, whether that end is right or not. One without an end is waited for only
+    // while its end can still come (archiveOutcome()). Runs that could not be read twice do not hold the restart back for
+    // ever: staff look themselves first (askFirst)
+    const { servers } = checks;
+    if (busy !== false) return say('to-it', 'archive-not-known');
+    if (HOLDS.some((key) => mayAsk(checks[key]) && unreadInRow(steps, key) < 2)) return say('retry');
+    if (mayAsk(servers)) return say('to-it', 'servers-not-checked');
+    if (servers.adminBlocked) return say('to-it', 'admin-blocked');
+    return band === 'slow' && newest.rounds === 'ok' ? say('restart') : say('to-it', 'not-seen-slow');
 }
 
-// What comes next, or null without a state. closed: whether the incident is closed. busy: isBusy() at this moment,
+// What comes next, or null without a state. closed: whether the incident is closed, and closedAt: since when. busy: isBusy() at this moment,
 // because an archive can start after the archive check was answered for good. now: this moment too, so never earlier than
 // the newest reading. maxAgeMs: while the incident is open, an older reading says nothing about now.
-// Gives { next, again, leftOut, askFirst, recheck }:
-//   next:     'start', 'database-panel' (the database does not answer), 'wait-archive', 'recheck' (the archive that was
-//             running has ended), 'backup', 'disk', 'restart' or null
+// Gives { next, again, leftOut, askFirst, answers, recheck }:
+//   next:     'start', the question 'disk', 'backup' or 'restart', or
+//             'database-panel': the database does not answer. 'wait-archive': an archive runs. 'recheck': it has ended
+//             'check-old', 'check-unsure', 'check-woke-up': check the database again first, because the last check is too
+//             old, gave no usable answer, or came just after a wake up. 'check-restart': it was made before the restart
+//             'retry': the archive or the servers have no result yet, and the restart waits for it
+//             'asked-restart': the restart was offered before, so only whether it was done is asked
+//             'to-it': it is not known to be quick again, and no step is left. null: nothing more to do
 //   again:    the record checks that may be asked again
-//   leftOut:  the steps that are not shown, [{ key, reason }]
-//   askFirst: before a restart of MySQL, what staff make sure of first: no export and no backup is running at that
-//             moment. Both checks were about the slow time, so their outcomes do not show that
+//   leftOut:  the steps that this help will not offer, [{ key, reason }]
+//   askFirst: before a restart of MySQL, what staff make sure of first: no export, no backup and no archive is running
+//             at that moment. The checks were about the slow time, so their outcomes do not show that, and the restart can
+//             be made an hour later
+//   answers:  the questions that can be answered now. The restart is one of them for good once it was offered: it is done
+//             an hour later or at night, when the database is quick again or the last check is old
 //   recheck:  whether the database may be checked again
-function nextStep(state, { closed, busy, now, maxAgeMs }) {
+function nextStep(state, { closed, closedAt, busy, now, maxAgeMs }) {
     if (!state) return null;
     const { checks, steps } = state;
-    if (!steps.length) return { next: 'start', again: [], leftOut: [], askFirst: [], recheck: false };
+    if (!steps.length) return { next: 'start', again: [], leftOut: [], askFirst: [], answers: [], recheck: false };
     const open = closed === false;
-    const age = state.newest ? number(timeOf(now) - state.newest.at) : null;
-    const newest = open && (age === null || !within(age, maxAgeMs)) ? null : state.newest;
-    const band = bandOf(newest);
-    // the newest look, not the lead that is kept: an archive that ended without a readable end is asked about once
-    const looked = steps.flatMap((step) => step.checks).filter((check) => check.key === 'archive').pop();
-    const over = band === 'under' ? 'under-line' : !open ? 'closed' : null;
-    const leftOut = [['disk', over], ['restart', over || noRestart(checks, newest, busy)]]
-        .filter(([key, reason]) => reason && !checks[key]).map(([key, reason]) => ({ key, reason }));
-    let next = CHECKS.slice(4).find((key) => !checks[key] && !leftOut.some((step) => step.key === key)) || null;
-    if (band === 'under') next = null;
-    else if (open && band === 'failed') next = 'database-panel';
-    else if (open && (busy === true || stillRuns(looked))) next = busy === false ? 'recheck' : 'wait-archive';
+    const { next, reason } = follow(state, { open, busy, now, maxAgeMs });
+    // Each saved step is looked at once more as it was then. Whether an archive ran at that moment is not saved, so it
+    // counts as none: then staff are asked about a restart that was not offered to them, and "Not done" is still right.
+    // A step from after the closing offered no restart
+    const offered = !checks.restart && steps.some((step, i) => {
+        if (!open && number(closedAt) !== null && step.at >= closedAt) return false;
+        const then = steps.slice(0, i + 1);
+        const read = then.findLast((one) => one.reading || ['start', 'recheck'].includes(one.did));
+        return follow({ steps: then, checks: checksOf(then), newest: read ? read.reading : null }, { open: true, busy: false, now: step.at, maxAgeMs }).next === 'restart';
+    });
+    const left = open ? [['restart', reason]] : ['disk', 'restart'].filter((key) => !checks[key] && !(key === 'restart' && offered)).map((key) => [key, 'closed']);
     return {
-        next, again: RECORDS.filter((key) => mayAsk(checks[key])), leftOut,
-        askFirst: next === 'restart' ? ['exports', 'backup'] : [],
+        next: next === null && offered ? 'asked-restart' : next,
+        again: RECORDS.filter((key) => mayAsk(checks[key])), leftOut: left.filter((step) => step[1]).map(([key, why]) => ({ key, reason: why })),
+        askFirst: next === 'restart' ? ['exports', 'backup', 'archive'] : [],
+        answers: ['disk', 'backup', 'restart'].filter((key) => next === key || (key === 'restart' && offered) || askLater(key === 'backup' && checks.backup)),
         recheck: open
     };
 }
@@ -540,7 +588,8 @@ function closingOf(incident, endEvent) {
 //   leads, clear, notKnown: the checks by outcome. A lead is never a proof, also when its cause is under confirmed
 //   blindSpots: always the same list
 //   archive, waits: the newest of archiveThen() and waitsSince(), which can speak against a lead
-//   steps, others, unread, asked, last (the newest reading): from stateOf()
+//   reopened:   whether this opening is not the first one of the incident
+//   steps, others, unread, asked, last (the newest reading): from stateOf(). band: where last lies, from bandOf()
 //   alarmAfter: last_seen_at when the alarm was still seen long after the newest reading, otherwise null. What looked
 //               settled in that reading did not last then, so archive and waits are null when they say so
 function summaryOf({ incident, events, busy, now, maxAgeMs }) {
@@ -548,7 +597,7 @@ function summaryOf({ incident, events, busy, now, maxAgeMs }) {
     const { start, end, endEvent } = openingOf(incident, events);
     const state = stateOf(events, start);
     const closed = incident.status === 'resolved';
-    const { leftOut } = nextStep(state, { closed, busy, now, maxAgeMs });
+    const { leftOut } = nextStep(state, { closed, closedAt: end, busy, now, maxAgeMs });
     const evidence = incident.evidence && incident.evidence.metric === 'database_latency' ? incident.evidence : {};
     const { archive, servers } = state.checks;
     // the restart of MySQL is no check, so it is only among the steps
@@ -567,7 +616,8 @@ function summaryOf({ incident, events, busy, now, maxAgeMs }) {
         },
         leads: checks.filter((c) => c.outcome === 'lead'), clear: checks.filter((c) => c.outcome === 'clear'),
         notKnown: checks.filter((c) => !['lead', 'clear'].includes(c.outcome)), blindSpots: BLIND_SPOTS, leftOut,
-        archive: lasting('archive', ['fits', 'fits-reading']), waits: lasting('waits', ['none-since', 'stopped']), last, alarmAfter, steps: state.steps, others: state.others, unread: state.unread
+        archive: lasting('archive', ['fits', 'fits-reading']), waits: lasting('waits', ['none-since', 'stopped']), last, band: bandOf(last), alarmAfter, steps: state.steps, others: state.others, unread: state.unread,
+        reopened: events.some((e) => e && e.type === 'reopened')
     };
 }
 
@@ -580,8 +630,8 @@ const CODES = {
     backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
     band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],
     pair: ['no-reading', 'restarted', 'out-of-order', 'no-line', 'woke-up', 'rounds-stopped', 'before-not-sure'],
-    next: ['start', 'database-panel', 'wait-archive', 'recheck', 'backup', 'disk', 'restart'],
-    leftOut: ['under-line', 'closed', 'archive-running', 'archive-not-known', 'servers-not-checked', 'admin-blocked', 'not-seen-slow'],
+    next: ['start', 'database-panel', 'wait-archive', 'recheck', 'check-old', 'check-unsure', 'check-woke-up', 'check-restart', 'disk', 'backup', 'retry', 'restart', 'asked-restart', 'to-it'],
+    leftOut: ['closed', 'archive-not-known', 'servers-not-checked', 'admin-blocked', 'not-seen-slow'],
     archive: ['still-slow', 'slow-again', 'against', 'fits', 'fits-reading', 'not-known', 'end-not-known', 'order-not-known'],
     result: ['better', 'same', 'worse', 'unknown'], waits: ['none-since', 'stopped', 'still', 'not-yet', 'not-known'],
     closing: ['open', 'quiet', 'detector-off', 'person', 'not-known'], blindSpots: BLIND_SPOTS
@@ -589,6 +639,6 @@ const CODES = {
 
 module.exports = {
     alarmLine, readingOf, bandOf, compare, timeAsked, archiveOutcome, exportsOutcome, serversOutcome, pcOutcome, answerOutcome,
-    mayAsk, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, RULES_VERSION, ROUND_MS, CHECKS, RECORDS, CODES, JOB_ACTIONS
+    mayAsk, askLater, unreadInRow, stateOf, nextStep, archiveThen, waitsSince, openingOf, summaryOf, RULES_VERSION, ROUND_MS, CHECKS, RECORDS, HOLDS, CODES, JOB_ACTIONS
 };
 // <Jun Kai end>

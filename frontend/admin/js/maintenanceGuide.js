@@ -10,6 +10,7 @@
 const maintenanceGuide = (() => {
     const VERSION = 1;
     const RECORDS = ['archive', 'exports', 'servers', 'pc'];
+    const HOLDS = ['archive', 'servers']; // the two that a restart of MySQL waits for, as in guideRules.js
     const UNKNOWN = 'This page has no words for this result.';
     const NO_TIME = 'a time that is not recorded';
     const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -35,7 +36,7 @@ const maintenanceGuide = (() => {
         // why a check has no result. Each sentence holds for every way its check can end with that reason: a read that
         // failed, came late or was cut, a start of the slow answers that no kept check shows, a gap in what is recorded
         reason: {
-            unreadable: 'could not be read completely, so nothing is said about it. This does not mean that nothing ran.',
+            unreadable: 'could not be read completely, so nothing is said about it.',
             'not-recorded': 'cannot be told, because what is recorded does not cover the whole time or does not show when the slow answers began.',
             'too-old': 'cannot be told, because the records of that time may already be deleted.',
             'too-early': 'cannot be told yet.',
@@ -79,7 +80,7 @@ const maintenanceGuide = (() => {
         },
         disk: {
             mysql: 'Staff said that MySQL (mysqld) used the disk most when they looked. That was later than the start of the incident.',
-            other: 'Staff said that another programme used the disk most when they looked. That was later than the start of the incident.',
+            other: 'Staff said that another program used the disk most when they looked. That was later than the start of the incident.',
             nothing: 'Staff said that nothing stood out in the use of the disk when they looked.',
             'not-checked': 'Staff could not check what uses the disk.'
         },
@@ -106,21 +107,26 @@ const maintenanceGuide = (() => {
             'before-not-sure': 'the check before was taken while the regular checks had stopped or the PC had just woken up, so it is not a fair one to compare with.'
         },
         next: {
-            start: (f) => (f.closed
-                ? 'You can still let the app look in its own records for anything that ran at the time. It reads records only and saves what it finds with this incident. Steps about what is happening right now are left out, because the incident is closed.'
-                : 'First, let the app look in its own records for anything that ran at the same time. It also times the database once, the same way the regular health checks do. It changes no setting and stops nothing. What it finds is saved with this incident.'),
-            'database-panel': 'The newest check of the database failed. If this page shows the panel "Database not reachable", read it: it shows what can still be read without the database. Then check the database again.',
+            start: (f) => (f.closed ? 'Let the app look in its own records for anything that ran at the time. It only reads records, and saves what it finds with this incident.'
+                : 'Let the app look in its own records for anything that ran at the same time, and time the database once. It changes no setting and stops nothing. What it finds is saved with this incident.'),
+            'database-panel': 'If this page shows the panel "Database not reachable", read it: it shows what can still be read without the database. Then check the database again.',
             'wait-archive': 'A visitor data archive is running or being prepared, or it was when the app last looked. Let it finish, and do not restart the server or MySQL while it runs. Then check the database again.',
             recheck: 'The app is not working on an archive any more. Check the database again to see how it answers now.',
+            'check-old': (f, t) => 'The last check is from ' + t(f.at) + '. Check the database again first.',
+            'check-unsure': 'The last check gave no usable answer. Check the database again first.',
+            'check-woke-up': 'At the last check the server PC had just woken up or the server had just started, and the first answers after that can be slow. Check the database again in a few minutes.',
+            'check-restart': 'Check the database again to see whether the restart helped.',
+            retry: (f) => 'Try the checks without a result again: ' + (f.names || 'the archive and the servers') + '. The restart of MySQL, which is the last step, waits for them.',
             backup: (f, t) => 'Ask IT whether a backup or other work on the database was planned around ' + t(f.around) + '.',
             disk: (f) => (f.mysql === 'elsewhere' ? "The kiosk's database does not run on this PC. Ask IT what is using the disk on the PC that runs the database."
-                : 'Press Ctrl + Shift + Esc on the server PC to open Task Manager, click the Disk column and look at what uses the disk most right now. Do not end any programme because of it.'),
-            restart: (f) => 'This is the last step.' + (f.first ? ' First make sure that ' + f.first + ' is running right now, because a restart would break it off.' : '')
+                : 'Press Ctrl + Shift + Esc on the server PC to open Task Manager, click the Disk column and look at what uses the disk most right now. Do not end any program because of it.'),
+            restart: (f) => 'This is the last step. Visitors cannot sign off while MySQL restarts, so choose a quiet moment.' +
+                (f.first ? ' First make sure that ' + f.first + ' is running, because a restart would break it off.' + (f.archive ? ' A System Admin sees an archive under Visitor Data Archive.' : '') : ''),
+            'asked-restart': 'Did you restart MySQL by hand? That was the last step of this help.',
+            'to-it': (f) => (f.slow ? 'It is still slow, and this help has nothing more to try. ' : 'This help has nothing more to try, and whether the database is still slow cannot be told. ') + WORDS.note.toIt
         },
         leftOut: {
-            'under-line': 'the newest check of the database was under the alarm line',
             closed: 'the incident is closed, and steps about what is happening right now are only offered while it is open',
-            'archive-running': 'an archive is running, and a restart would break it off',
             'archive-not-known': 'it is not known whether an archive is running, and a restart would break one off',
             'servers-not-checked': "the check of the kiosk's own servers has no result yet",
             'admin-blocked': 'the readings show a blocked server that may be the admin server, and the database is timed inside that server, so MySQL may not be what was slow',
@@ -154,9 +160,8 @@ const maintenanceGuide = (() => {
             'not-known': (f, t) => 'This incident closed at ' + t(f.closedAt) + '. How it closed is not recorded.'
         },
         blindSpots: {
-            'mysql-backup': 'whether a MySQL backup ran', 'disk-use': 'how busy the disk was', 'query-locks': 'whether one query blocked another inside MySQL',
-            'connections-used': 'how many database connections were in use (only waits are counted)',
-            'archive-previews': 'whether an archive preview ran (it reads the same records as an archive and leaves no row)', 'timed-clean-ups': 'whether the timed clean ups ran'
+            'mysql-backup': 'MySQL backups', 'disk-use': 'how busy the disk was', 'query-locks': 'queries that block each other', 'connections-used': 'how many connections were in use',
+            'archive-previews': 'archive previews', 'timed-clean-ups': 'the timed clean ups'
         },
 
         // the lists below are the page's own
@@ -164,20 +169,22 @@ const maintenanceGuide = (() => {
         ask: {
             archive: 'Whether a visitor data archive ran at the time', exports: 'Whether an export, a download or a clean up started near it',
             servers: "Whether requests were held up inside the kiosk's own servers", pc: 'Whether the whole server PC was busy',
-            backup: 'Whether a backup or other work on the database was planned', disk: 'What uses the disk most', restart: 'Whether MySQL was restarted by hand'
+            disk: 'What uses the disk most', backup: 'Whether a backup or other work on the database was planned', restart: 'Whether MySQL was restarted by hand'
         },
         tag: { unreadable: 'Could not be read', 'too-early': 'Too early', staff: 'Not known', 'not-asked': 'Not asked' },
         button: {
             backup: { yes: 'Yes, there was', no: 'No', 'not-found-out': 'I could not find out' },
-            disk: { mysql: 'MySQL (mysqld)', other: 'Another programme', nothing: 'Nothing stands out', 'not-checked': 'I could not check' },
+            disk: { mysql: 'MySQL (mysqld)', other: 'Another program', nothing: 'Nothing stands out', 'not-checked': 'I could not check' },
             restart: { done: 'Done', 'not-done': 'Not done' }
         },
         why: {
-            backup: 'A backup reads the whole database, and the app keeps no record of backups.',
+            backup: (f) => (f.over ? 'The answer can explain why it was slow, and a planned backup can be moved to a time when nobody uses the kiosk.' : 'A backup reads the whole database, and the app keeps no record of backups.'),
             disk: 'What is busy on the disk now may be what slows the database. It shows this moment only, not the time the incident opened.',
             restart: 'It is the only step that changes something, so it comes last and only while the database is still slow.'
         },
-        first: { exports: 'no export', backup: 'no backup' },
+        first: { exports: 'no export', backup: 'no backup', archive: 'no visitor data archive' },
+        // a question that can still be answered while another step comes first
+        later: { restart: 'If you restarted MySQL by hand since, save it here:', backup: 'If IT has told you since, save it here:' },
         same: {
             under: 'The slow answers may already have been over at the check before.',
             slow: 'One answer each is too little to say whether it is getting quicker or slower.', failed: 'The check still fails.'
@@ -213,7 +220,7 @@ const maintenanceGuide = (() => {
         },
         refused: { 'no-opening': 'The step by step help is not available for this incident right now.', error: 'The step by step help is not available for this incident right now.' },
         note: {
-            rules: 'These steps follow the same rules every time. They use no AI, start nothing by themselves and prove no cause.',
+            rules: 'This help follows the same rules every time and uses no AI. It starts nothing by itself and proves no cause.',
             newer: 'The steps of this incident were saved by a newer version of the kiosk than this page knows, so they are not shown. Reload the page.',
             pressing: 'Another step for this incident is still being worked on or saved. The buttons come back when it has ended.',
             local: 'The database does not answer right now, so no step can be saved. The buttons come back when it answers.',
@@ -221,12 +228,16 @@ const maintenanceGuide = (() => {
             sending: 'This takes a few seconds, and up to half a minute while the database is slow. The result shows here by itself.',
             other: 'A step for another incident is still being worked on. The buttons can be used when it has ended.',
             none: 'This help has no further step for this incident right now.',
+            toIt: 'Open the incident file and give it to IT.',
+            nothingRan: 'This does not mean that nothing ran.',
+            noLead: 'The records do not explain it.',
+            reopened: (f, t) => 'This incident opened again at ' + t(f.at) + '.',
             cause: 'The cause is not known.',
             timed: 'The answer is timed inside the admin server, so a busy server also makes it look slow.',
             lasts: (f) => 'One answer under the alarm line does not show that it will last.' +
                 (num(f.clearAfter) ? ' The incident closes by itself after ' + count(f.clearAfter, 'minute') + ' without the alarm.' : ''),
             alarmAfter: (f, t) => 'The alarm was still seen at ' + t(f.at) + ', long after the newest check, so that check does not show how it went on.',
-            byHand: 'You can check by hand: a System Admin can open Visitor Data Archive for the archive runs and Audit Logs for the exports.',
+            byHand: 'A System Admin can also look by hand: Visitor Data Archive shows the archive runs, and Audit Logs the exports.',
             restart: "Ask IT to restart the kiosk's database at a quiet time. Do not restart a MySQL service yourself.",
             waiting: (f) => 'An archive is being prepared, or one has no end saved yet.' + (f.file ? '' : ' Try again in a moment.'),
             readings: (f, t) => 'The readings of this time are saved by ' + t(f.at) + '.' + (f.file ? '' : ' Try again then.'),
@@ -234,7 +245,7 @@ const maintenanceGuide = (() => {
             adminBlocked: 'The database is timed inside the admin server, so the slow answers may not come from MySQL.',
             unread: (f) => count(f.n, 'saved step') + ' could not be read.',
             // the incident file: the summary of a guide that nobody used, and the steps of an opening before the newest one
-            unused: 'Nobody worked through this incident with the guide.',
+            unused: 'No step of the guide is saved for this incident.',
             earlier: (f) => 'An earlier opening' + (f.day ? ' on ' + f.day : '') + ' also has ' + count(f.n, 'saved step') + '.'
         },
         // what only part 7 of the incident file says. It can be read long after the steps, so it says so
@@ -242,7 +253,7 @@ const maintenanceGuide = (() => {
             title: 'What staff checked with the guide', found: 'What the checks found', steps: 'The steps, one by one', newest: 'The newest check of the database',
             then: 'Below, each step stands with its time and is told as it was then. Who pressed is written in Audit Logs only.',
             worst: (f) => 'The slowest answer that the alarm saw was ' + (num(f.ms) ? msText(f.ms) : 'not recorded') + '.',
-            unusedNow: 'Nobody has worked through the newest opening of this incident with the guide.',
+            unusedNow: 'No step of the guide is saved for the newest opening of this incident.',
             noReading: 'No answer time of the database is saved with these steps.',
             saving: 'A step was still being worked on or saved when this was read, so it may be missing here.',
             cause: 'The cause was not confirmed.'
@@ -313,26 +324,31 @@ const maintenanceGuide = (() => {
 
     // A reading with the one before it: the result when there is one, both figures, the alarm line and the usual answer.
     // Without a result only the figures are shown, so the page never works out a result of its own. view.file: the
-    // incident file can be read long after the check, and the line was worked out with the setting of that day
-    function readingHtml(r, res, before, more, view) {
+    // incident file can be read long after the check, and the line was worked out with the setting of that day. view.brief:
+    // the newest answer and its result already stand in the first line of the panel. servers: the check of the servers, or nothing
+    function readingHtml(r, res, before, more, servers, view) {
         if (!r) return '';
         const soft = (text) => (text ? '<p class="mt-soft">' + miEsc(text) + '</p>' : '');
         const told = res ? resultText(r, res, before, view) : null;
-        const head = told ? '<p><b>' + miEsc(told[0]) + '</b> ' + miEsc(told[1]) + '</p>' : '';
+        const head = !told ? '' : view.brief && res.result !== 'unknown' ? '' : '<p><b>' + miEsc(told[0]) + '</b> ' + miEsc(told[1]) + '</p>';
         const lines = (num(r.line) ? 'Alarm line: ' + msText(r.line) + (view.file ? ' with the setting of that time.' : " with today's setting.") : 'The alarm line cannot be worked out for this incident.') +
-            ' ' + usualText(r.usual);
-        return '<div class="mt-walk-read">' + head + soft((res && before ? figure(before, view) + ' ' : '') + figure(r, view) + ' ' + lines) +
+            (view.brief && num(r.usual) ? '' : ' ' + usualText(r.usual));
+        return '<div class="mt-walk-read">' + head + soft((res && before ? figure(before, view) + ' ' : '') + (view.brief ? '' : figure(r, view) + ' ') + lines) +
             (!res && own(WORDS.rounds, r.rounds) ? soft(WORDS.rounds[r.rounds]) : '') +
             // two checks that are not compared anyway get no second sentence about the clock
             (res && own(WORDS.clock, res.clock) && (res.clock === 'changed' || res.result !== 'unknown') ? soft(WORDS.clock[res.clock]) : '') +
-            more.map(soft).join('') + soft(WORDS.note.timed) + '</div>';
+            (head || !res || res.result !== 'same' ? '' : soft(say('same', res.after))) + more.map(soft).join('') +
+            // the servers matter for this figure only when their check found something or has no result
+            soft(servers && servers.outcome !== 'clear' && servers.reason !== 'not-asked' ? WORDS.note.timed : '') + '</div>';
     }
 
-    const listHtml = (checks, g, view) => (checks.length ? '<ul class="mt-inv-list mt-walk-list">' + checks.map((c) => {
+    // more: what else is said about a check, by its key
+    const listHtml = (checks, g, view, more = {}) => (checks.length ? '<ul class="mt-inv-list mt-walk-list">' + checks.map((c) => {
         const line = checkLine(c, g, view);
-        return '<li data-v="' + line.v + '"><span class="mt-inv-here">' + miEsc(line.tag) + '</span>' + miEsc(line.text) + line.small.filter(Boolean).map((text) => '<small>' + miEsc(text) + '</small>').join('') + '</li>';
+        return '<li data-v="' + line.v + '"><span class="mt-inv-here">' + miEsc(line.tag) + '</span>' + miEsc(line.text) + [...line.small, own(more, c.key) ? more[c.key] : ''].filter(Boolean).map((text) => '<small>' + miEsc(text) + '</small>').join('') + '</li>';
     }).join('') + '</ul>' : '');
 
+    const serversOf = (checks) => arr(checks).find((c) => c.key === 'servers');
     // what a step says about the archive and about waiting requests, under its reading
     const after = (step, view) => [step.archive ? say('archive', step.archive.code, step.archive, view) : '', step.waits ? say('waits', step.waits.code, step.waits, view) : ''];
     const lastRead = (steps) => arr(steps).filter((step) => step.reading).pop() || null;
@@ -340,9 +356,9 @@ const maintenanceGuide = (() => {
     // The sentences that the panel and the incident file both show. named: with the time the incident opened, and in the
     // file with its day
     const slowText = (guide, named, view) => {
-        const n = guide.summary.slowInRow, day = named && view.day ? view.day(guide.opening) : '';
+        const n = guide.summary.slowInRow, day = named && view.file && view.day ? view.day(guide.opening) : '';
         return (num(n) && n > 0 ? 'Confirmed: at least ' + count(n, 'database check') + ' in a row ' + (n === 1 ? 'was' : 'were') + ' slow' : 'How many database checks in a row were slow is not recorded') +
-            (named ? ', and the incident opened ' + (day ? 'on ' + day : 'at ' + clockOf(view)(guide.opening)) : '') + '.';
+            (named ? ', and the incident opened ' + (guide.summary.reopened === true ? 'again ' : '') + (day ? 'on ' + day : 'at ' + clockOf(view)(guide.opening)) : '') + '.';
     };
     // when the slow answers began, as the first press found it. Before that press there is nothing to say here
     function beganText(a, view) {
@@ -354,23 +370,54 @@ const maintenanceGuide = (() => {
             : a.reason === 'unreadable' ? 'Older checks could not be read' : 'The checks that are kept do not show the last check before it that was not slow') + ', so the start is not known more exactly.';
     }
     // "The records do not explain it" only when each of the four record checks was made and found nothing
+    const noLead = (leads, clear) => !leads.length && RECORDS.every((key) => clear.some((c) => c.key === key));
     function sumText(s) {
         const leads = arr(s.leads), clear = arr(s.clear), without = arr(s.notKnown).filter((c) => RECORDS.includes(c.key) && c.reason !== 'not-asked').length;
         return [leads.length ? count(leads.length, 'lead') + ' so far. A lead is not proof.' : '',
-            without ? count(without, 'check of the records', 'checks of the records') + ' gave no result. This does not mean that nothing ran.' : '',
-            !leads.length && RECORDS.every((key) => clear.some((c) => c.key === key)) ? 'The records do not explain it.' : ''].filter(Boolean).join(' ');
+            without ? count(without, 'check of the records', 'checks of the records') + ' gave no result. ' + WORDS.note.nothingRan : '',
+            noLead(leads, clear) ? WORDS.note.noLead : ''].filter(Boolean).join(' ');
     }
     // the newest reading with the one before it, and what the checks since then say. '' when no step has a reading
-    function newestHtml(guide, view) {
-        const s = guide.summary, steps = arr(s.steps), read = lastRead(steps), before = read && lastRead(steps.slice(0, steps.indexOf(read)));
+    function newestHtml(guide, view, told = {}) {
+        const s = { ...guide.summary, ...told }, steps = arr(s.steps), read = lastRead(steps), before = read && lastRead(steps.slice(0, steps.indexOf(read)));
         if (!read) return '';
         // "under the alarm line" is only said from a code of the rules
-        const under = Boolean(read.result && read.result.after === 'under') || arr(s.leftOut).some((step) => step.reason === 'under-line');
         return readingHtml(read.reading, read.result, before && before.reading, [...after(s, view), num(s.alarmAfter) ? say('note', 'alarmAfter', { at: s.alarmAfter }, view) : '',
-            under && guide.closed !== true ? say('note', 'lasts', { clearAfter: guide.clearAfter }) : ''], view);
+            s.band === 'under' && guide.closed !== true ? say('note', 'lasts', { clearAfter: guide.clearAfter }) : ''], serversOf([...arr(s.leads), ...arr(s.notKnown)]), view);
     }
     const blindText = (s) => 'The app keeps no record of these, so none of them is ruled out: ' + join(arr(s.blindSpots).map((code) => say('blindSpots', code))) + '.';
-    const leftOutText = (step) => say('check', step.key) + ': left out, because ' + say('leftOut', step.reason) + '.';
+    // the steps that are not offered, those with the same reason together
+    const leftOutTexts = (steps) => [...new Set(arr(steps).map((step) => step.reason))].map((reason) =>
+        join(arr(steps).filter((step) => step.reason === reason).map((step) => say('check', step.key))) + ': left out, because ' + say('leftOut', reason) + '.');
+
+    // The first line of the panel: how the database answered at the newest check, or how the incident closed, or what the
+    // alarm saw while there is no check yet. As [the result, the sentence]
+    function stateText(guide, view) {
+        const s = guide.summary, t = clockOf(view), step = lastRead(s.steps), r = step && step.reading, res = step && step.result;
+        if (guide.closed === true) return ['', say('closing', s.closing, { closedAt: s.closedAt, clearAfter: guide.clearAfter }, view)];
+        if (!r) return ['', slowText(guide, true, view) + ' ' + WORDS.note.cause];
+        const when = ' at the last check, at ' + t(r.at);
+        return [res && res.result !== 'unknown' ? say('result', res.result) + ':' : '',
+            r.failed === true ? 'The database did not answer' + when + '.' : r.failed !== false || !num(r.ms) ? 'The database gave no usable answer' + when + '.'
+                : 'The database ' + (s.band === 'under' ? 'was under the alarm line' : s.band === 'slow' ? 'was slow' : 'answered') + when + ': ' + msText(r.ms) + (num(r.usual) ? ', usually ' + msText(r.usual) : '') + '.'];
+    }
+    // the next step in words. The panel draws them, and the line for screen readers says them after a press
+    function nextText(guide, view) {
+        const s = guide.summary, n = guide.next, read = lastRead(s.steps), names = (keys, list) => join(arr(keys).filter((key) => own(WORDS[list], key)).map((key) => WORDS[list][key]));
+        const over = guide.closed === true || s.band === 'under';
+        if (!(guide.stepsLeft > 0)) return WORDS.refusal.full + (over ? '' : ' ' + WORDS.note.toIt);
+        return n.next === null ? WORDS.note.none : say('next', n.next, {
+            closed: guide.closed === true, at: read ? read.reading.at : null, around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, slow: s.band === 'slow',
+            first: names(n.askFirst, 'first'), archive: arr(n.askFirst).includes('archive'), names: names(HOLDS.filter((key) => arr(n.again).includes(key)), 'check')
+        }, view);
+    }
+    // The record checks that found nothing, in one line, each with the time it looked at. Records say that nothing is
+    // recorded, and readings that nothing in them stands out
+    function clearText(checks, view) {
+        const t = clockOf(view), part = (keys) => join(checks.filter((c) => keys.includes(c.key)).map((c) => say('check', c.key) + ' (' + t(c.from) + ' to ' + t(c.to) + ')'));
+        const [rows, readings] = [part(['archive', 'exports']), part(['servers', 'pc'])];
+        return [rows ? 'Nothing recorded: ' + rows + '.' : '', readings ? 'Nothing unusual in the readings: ' + readings + '.' : ''].filter(Boolean).join(' ');
+    }
     // a guide that draws no steps, in one line
     const offText = (guide) => (guide.refused || guide.v === VERSION ? (own(WORDS.refused, guide.refused) ? WORDS.refused[guide.refused] : WORDS.refused.error) : WORDS.note.newer);
 
@@ -391,74 +438,84 @@ const maintenanceGuide = (() => {
         view = view || {};
         // what the server said to the last press. An incident that lost its guide with that answer still shows it
         const told = view.notice ? say('refusal', view.notice.code, view.notice, view) : '';
-        const note = told ? '<p class="mt-walk-note" role="status">' + miEsc(told) + '</p>' : '';
+        const note = told ? '<p class="mt-walk-note">' + miEsc(told) + '</p>' : '';
         if (!guide || typeof guide !== 'object') return note;
-        const p = (text, cls) => '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + miEsc(text) + '</p>';
-        const soft = (text) => (text ? p(text, 'mt-soft') : '');
+        const p = (text, cls) => (text ? '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + miEsc(text) + '</p>' : '');
+        const soft = (text) => p(text, 'mt-soft');
         // a guide that draws no steps is one grey line under what the panel shows anyway
         if (!isFull(guide)) return p(offText(guide), 'mt-soft mt-gap');
         const s = guide.summary, n = guide.next;
-        const t = clockOf(view), used = s.used === true, closed = guide.closed === true, steps = arr(s.steps);
-        const leads = arr(s.leads), clear = arr(s.clear), all = arr(s.notKnown);
-        // a question that is still to come is not listed as not known while a step is offered
-        const notKnown = all.filter((c) => c.reason !== 'not-asked' || n.next === null);
-        // the first saved answer counts, as in the rules
-        const restart = steps.flatMap((step) => arr(step.checks)).find((c) => c.key === 'restart');
+        const t = clockOf(view), used = s.used === true, closed = guide.closed === true, full = !(guide.stepsLeft > 0), steps = arr(s.steps);
+        const leads = arr(s.leads), clear = arr(s.clear), notKnown = arr(s.notKnown).filter((c) => c.reason !== 'not-asked');
+        const answers = full ? [] : arr(n.answers).filter((key) => own(WORDS.button, key));
 
         // no button while another press is out, no step can be saved or the database does not answer. A wait after a
         // check that failed only holds back the presses that time the database
         // a load in the middle of this page's own press of the incident also says pressing, and that is no other press
-        const hold = guide.pressing === true && (!view.sending || view.sending === 'other') ? WORDS.note.pressing : !(guide.stepsLeft > 0) ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
+        const hold = guide.pressing === true && (!view.sending || view.sending === 'other') ? WORDS.note.pressing : full ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
         const wait = !closed && num(guide.readingAt) && !(view.now >= guide.readingAt) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
         // While a press is out the buttons stay in the tab order, so the reader keeps the place: they are only marked
         // as not available, and press() sends nothing
         const button = (act, label, main, reads, more) => (hold || (reads && wait) ? '' : '<button type="button" class="mt-btn' + (main ? ' is-main' : '') + '" data-act="' + act + '"' + (more || '') +
             (view.sending ? ' aria-disabled="true"' : '') + '>' + miEsc(view.sending !== act ? label : act.indexOf('guide-answer-') === 0 ? 'Saving' : 'Checking') + '</button>');
         const row = (buttons) => (buttons.join('') ? '<div class="mt-btns">' + buttons.join('') + '</div>' : '');
+        const answerRow = (key, but) => row(Object.keys(WORDS.button[key]).filter((answer) => answer !== but)
+            .map((answer) => button('guide-answer-' + key + '-' + answer, WORDS.button[key][answer], false, false, ' data-key="' + key + '" data-answer="' + answer + '"')));
+        const tryAgain = (main) => button('guide-checks', 'Try these again', main, false);
 
         // the box can take the focus, for a reader whose button is gone with the answer
         let html = '<div class="mt-next mt-walk" tabindex="-1" role="group" aria-label="Work through it"><h5>Work through it</h5>';
         const u = view.unsaved;
         if (u && u.step && u.saved !== 'yes' && !isSaved(guide, u.step)) {
             html += '<div class="mt-walk-unsaved"><p><b>' + miEsc(say('saved', u.saved)) + '</b> ' + miEsc(say('did', u.step.did) + ' at ' + t(u.step.at) + '.') + '</p>' +
-                readingHtml(u.step.reading, u.step.result, (lastRead(steps) || {}).reading, after(u.step, view), view) + listHtml(arr(u.step.checks), guide, view) + '</div>';
+                readingHtml(u.step.reading, u.step.result, (lastRead(steps) || {}).reading, after(u.step, view), serversOf(u.step.checks), view) + listHtml(arr(u.step.checks), guide, view) + '</div>';
         }
 
-        if (closed) html += p(say('closing', s.closing, { closedAt: s.closedAt, clearAfter: guide.clearAfter }, view));
-        html += p(slowText(guide, !used, view) + (used ? '' : ' ' + WORDS.note.cause)) + soft(beganText(s.asked, view));
-        const sum = sumText(s);
-        if (sum) html += p(sum);
-        html += listHtml(leads, guide, view) + newestHtml(guide, view);
+        // first the state in one line
+        const [result, state] = stateText(guide, view);
+        html += '<p>' + (result ? '<b>' + miEsc(result) + '</b> ' : '') + miEsc(state) + '</p>';
+        html += soft([used && s.reopened === true ? say('note', 'reopened', { at: guide.opening }, view) : '', ...earlier(guide, view).slice(-1)].filter(Boolean).join(' '));
 
-        // The record checks that may be asked again stand above the next step. An archive that still runs is asked again
-        // by "Check the database again", so it only stands here when that button is not offered, as for a closed incident
-        const again = arr(n.again).filter((key) => !(n.recheck === true && leads.some((c) => c.key === key)));
-        html += listHtml(notKnown, guide, view);
-        if (again.length) {
-            html += soft('These can be tried again: ' + join(again.map((key) => say('check', key))) + '.' + (again.some((key) => ['archive', 'exports'].includes(key)) ? ' ' + WORDS.note.byHand : '')) +
-                row([button('guide-checks', 'Try these again', false, false)]);
-        }
-
-        // the next step, one at a time
-        const main = !own(WORDS.button, n.next);
-        if (n.next === 'start') html += p(say('next', 'start', { closed })) + row([button('guide-checks', 'Start the checks', true, true)]);
-        else if (own(WORDS.button, n.next)) {
-            const facts = { around: s.asked && num(s.asked.firstSlow) ? s.asked.firstSlow : guide.opening, mysql: guide.mysql, first: join(arr(n.askFirst).filter((key) => own(WORDS.first, key)).map((key) => WORDS.first[key])) };
-            html += '<p><b>Next step:</b> ' + miEsc(say('next', n.next, facts, view)) + '</p>';
-            // the sentence of the playbook, with its bold parts
-            if (n.next === 'restart') html += '<p>' + (typeof guide.restartStep === 'string' && guide.restartStep ? incidentStepHtml(guide.restartStep) : miEsc(WORDS.note.restart)) + '</p>';
-            html += soft('Why this step: ' + WORDS.why[n.next]);
-            html += row(Object.keys(WORDS.button[n.next]).map((answer) => button('guide-answer-' + n.next + '-' + answer, WORDS.button[n.next][answer], false, false, ' data-key="' + n.next + '" data-answer="' + answer + '"')));
-        } else if (n.next !== null) html += '<p><b>Next step:</b> ' + miEsc(say('next', n.next)) + '</p>';
-        else html += soft(WORDS.note.none);
-        if (n.recheck === true) html += row([button('guide-recheck', 'Check the database again', main, true)]);
+        // Then the next step with its buttons, one at a time
+        const question = full ? null : n.next === 'asked-restart' ? 'restart' : own(WORDS.button, n.next) ? n.next : null;
+        html += n.next === null && !full ? soft(nextText(guide, view)) : '<p><b>Next step:</b> ' + miEsc(nextText(guide, view)) + '</p>';
+        // the sentence of the playbook, with its bold parts
+        if (question && n.next === 'restart') html += '<p>' + (typeof guide.restartStep === 'string' && guide.restartStep ? incidentStepHtml(guide.restartStep) : miEsc(WORDS.note.restart)) + '</p>';
+        if (question && n.next !== 'asked-restart') html += soft('Why this step: ' + say('why', question, { over: closed || s.band === 'under' }));
+        if (n.next === 'to-it') html += leftOutTexts(n.leftOut).map(soft).join('');
+        if (question) html += answerRow(question);
+        // the way to the file saves nothing, so nothing holds it back
+        const file = n.next === 'to-it' || (full && !closed && s.band !== 'under') ? '<button type="button" class="mt-btn is-main" data-act="file">Open the incident file</button>' : '';
+        html += row([file, n.next === 'start' ? button('guide-checks', 'Start the checks', true, true) : n.next === 'retry' ? tryAgain(true) : '', n.recheck === true ? button('guide-recheck', 'Check the database again', !question && !['retry', 'to-it'].includes(n.next), true) : '']);
+        if (answers.includes('restart') && question !== 'restart') html += p(WORDS.later.restart) + answerRow('restart');
         // Under the buttons, where the reader pressed: what the server said to the last press, then why a button is
         // missing or cannot be used while a press is out. A sentence that both would say stands once
-        html += (told !== (hold || wait) ? note : '') + soft(hold || wait || (!view.sending ? '' : view.sending === 'other' ? WORDS.note.other : WORDS.note.sending));
+        html += (told !== (hold || wait) ? note : '') + soft((full ? '' : hold) || wait || (!view.sending ? '' : view.sending === 'other' ? WORDS.note.other : WORDS.note.sending));
 
-        html += listHtml(restart ? [...clear, restart] : clear, guide, view);
+        // From here on what the steps gave: what may be behind it, what has no result, and what found nothing
+        html += soft(beganText(s.asked, view));
+        html += p(noLead(leads, clear) ? WORDS.note.noLead : leads.length ? count(leads.length, 'lead') + ' so far. A lead is not proof.' : '');
+        // what the checks say about the archive stands beside it
+        const archive = s.archive && leads.some((c) => c.key === 'archive') ? say('archive', s.archive.code, s.archive, view) : '';
+        html += listHtml(leads, guide, view, { archive });
+        const unread = notKnown.filter((c) => c.reason === 'unreadable' && RECORDS.includes(c.key)), rest = notKnown.filter((c) => !unread.includes(c));
+        // An archive that still runs is asked again by "Check the database again", so it only stands here when that button
+        // is not offered, as for a closed incident
+        const again = arr(n.again).filter((key) => !(n.recheck === true && leads.some((c) => c.key === key))), others = again.filter((key) => !unread.some((c) => c.key === key));
+        const byHand = again.some((key) => ['archive', 'exports'].includes(key)) ? ' ' + WORDS.note.byHand : '';
+        if (unread.length) {
+            html += p('Could not be read: ' + join(unread.map((c) => say('check', c.key))) + '. ' + WORDS.note.nothingRan + (unread.length < RECORDS.length ? ' The other checks went on.' : '') + ' Try again in a minute.' + byHand);
+        }
+        html += listHtml(rest, guide, view);
+        if (others.length) html += soft('These can be tried again: ' + join(others.map((key) => say('check', key))) + '.' + (unread.length ? '' : byHand));
+        if (again.length && n.next !== 'retry') html += row([tryAgain(false)]);
+        if (answers.includes('backup') && n.next !== 'backup') html += p(WORDS.later.backup) + answerRow('backup', 'not-found-out');
+        html += soft(clearText(clear.filter((c) => RECORDS.includes(c.key)), view));
+        // the first saved answer counts, as in the rules
+        const restart = steps.flatMap((step) => arr(step.checks)).find((c) => c.key === 'restart');
+        html += listHtml([...clear.filter((c) => !RECORDS.includes(c.key)), ...(restart ? [restart] : [])], guide, view);
+        html += newestHtml(guide, { ...view, brief: !closed }, archive ? { archive: null } : {});
         if (used) html += soft(blindText(s));
-        html += arr(n.leftOut).map((step) => soft(leftOutText(step))).join('');
         if (s.unread > 0) html += soft(say('note', 'unread', { n: s.unread }));
         return html + soft(WORDS.note.rules) + '</div>';
     }
@@ -498,7 +555,7 @@ const maintenanceGuide = (() => {
         const facts = [arr(sure.seen).length ? join(arr(sure.seen).map((code) => say('cause', code))) + '.' : '', ...arr(sure.archives).map((run) => miLower(say('ended', 'known', run, view)))].filter(Boolean);
         return wrap(p(slowText(guide, true, view) + ' ' + say('file', 'worst', { ms: s.worst }) + ' ' + usualText(s.usual)) + facts.map((text) => p('Confirmed: ' + text)).join('') +
             (guide.closed === true ? p(say('closing', s.closing, { closedAt: s.closedAt, clearAfter: guide.clearAfter }, view)) : '') + soft(beganText(s.asked, view)) +
-            title('found') + soft(sumText(s)) + listHtml([...arr(s.leads), ...arr(s.notKnown), ...arr(s.clear)], guide, view) + soft(blindText(s)) + arr(s.leftOut).map((step) => soft(leftOutText(step))).join('') +
+            title('found') + soft(sumText(s)) + listHtml([...arr(s.leads), ...arr(s.notKnown), ...arr(s.clear)], guide, view) + soft(blindText(s)) + leftOutTexts(s.leftOut).map(soft).join('') +
             title('steps') + soft(WORDS.file.then) + '<ul class="mt-log is-steps">' + steps.map((step, i) => stepHtml(step, (lastRead(steps.slice(0, i)) || {}).reading, guide, view)).join('') + '</ul>' +
             title('newest') + (newestHtml(guide, view) || soft(WORDS.file.noReading)) + rest + '<p class="mt-gap"><b>' + miEsc(WORDS.file.cause) + '</b></p>');
     }
@@ -512,10 +569,12 @@ const maintenanceGuide = (() => {
     // a refusal about something that is still running. It ends when the incident was loaded again and no press is out
     const running = (n) => Boolean(n) && (n.code === 'busy' || (n.code === 'wait' && !num(n.retryAt)));
 
+    // a number that is no date gives no words, and the guide then says that the time is not recorded
+    const clockText = (ms) => (Number.isNaN(new Date(ms).getTime()) ? '' : miClock(new Date(ms).toISOString()));
     const viewOf = (key) => ({
-        now: Date.now(),
-        // a number that is no date gives no words, and the guide then says that the time is not recorded
-        clock: (ms) => (Number.isNaN(new Date(ms).getTime()) ? '' : miClock(new Date(ms).toISOString())),
+        now: Date.now(), clock: clockText,
+        // an incident can open again within the hour, so an earlier opening has its time too
+        day: (ms) => (clockText(ms) ? new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'long' }) + ' at ' + maintenanceVerdict.when(ms, ms) : ''),
         sending: st.out ? (st.out.key === key ? st.out.act : 'other') : null,
         unsaved: st.unsaved.get(key) || null, notice: st.notice.get(key) || null,
         // only while the page shows that the database does not answer. In its other states a press is left to the server
@@ -536,7 +595,7 @@ const maintenanceGuide = (() => {
 
     // Draws the page again, and nothing more for a reader who went elsewhere meanwhile. A reader whose button is gone
     // with the answer is put at the start of the guide, and the page does not jump. answered: what the server said to
-    // the press, or else the lowest buttons of the step that came with the answer, is brought into view by the shortest way
+    // the press, or else the buttons of the step that came with the answer, is brought into view by the shortest way
     function paint(answered) {
         const was = document.activeElement, held = Boolean(was && was.dataset && String(was.dataset.act).indexOf('guide-') === 0), y = window.scrollY;
         mtIncidentsRepaint();
@@ -545,7 +604,7 @@ const maintenanceGuide = (() => {
         if (!answered && window.scrollY !== y) window.scrollTo(window.scrollX, y);
         const is = document.activeElement, box = document.querySelector('.mt-walk'), rows = box ? box.querySelectorAll('.mt-btns') : [];
         if (box && !(is && is.dataset && is.dataset.act)) box.focus({ preventScroll: true });
-        const show = answered ? document.querySelector('.mt-walk-note') || rows[rows.length - 1] : null;
+        const show = answered ? document.querySelector('.mt-walk-note') || rows[0] : null;
         if (show) show.scrollIntoView({ block: 'nearest' });
     }
 
@@ -559,9 +618,7 @@ const maintenanceGuide = (() => {
 
     // part 7 of the incident file, from the same guide as the fault panel. data: the detail of the incident from miData()
     function file(id, data) {
-        const { clock } = viewOf(String(id)), guide = newestGuide(String(id), data), dayOf = (ms) => new Date(ms).toDateString();
-        // an incident can open again within the hour, so an earlier opening has its time too
-        const day = (ms) => (clock(ms) ? new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'long' }) + ' at ' + maintenanceVerdict.when(ms, ms) : '');
+        const { clock, day } = viewOf(String(id)), guide = newestGuide(String(id), data), dayOf = (ms) => new Date(ms).toDateString();
         // the first line names the day of the opening, so only a time of another day has its day beside it
         return filePart(guide, { day, clock: (ms) => (dayOf(ms) === dayOf(guide.opening) ? maintenanceVerdict.when(ms, ms) : clock(ms)) });
     }
@@ -596,11 +653,25 @@ const maintenanceGuide = (() => {
         }
         st.quiet = Date.now() + QUIET_MS;
         paint(true);
+        speak(spoken(key));
+    }
+
+    // The line for screen readers in the head of the panel. It is always on the page, because a reader may not hear a line
+    // that comes in together with its words. After a press it says the next step, or why nothing was done
+    function speak(text) {
+        const line = document.getElementById('mt-f-say');
+        if (line) line.textContent = text;
+    }
+    function spoken(key) {
+        const { guide } = miData(key), view = viewOf(key);
+        if (view.notice) return say('refusal', view.notice.code, view.notice, view);
+        return !isFull(guide) ? '' : (view.unsaved && view.unsaved.saved !== 'yes' ? say('saved', view.unsaved.saved) + ' ' : '') + (guide.next.next === null ? '' : 'Next step: ') + nextText(guide, view);
     }
 
     async function send(key, act, body) {
         st.out = { key, act };
         st.notice.delete(key);
+        speak('');
         paint(false);
         const id = encodeURIComponent(key);
         const url = act === 'guide-checks' ? `/api/admin/maintenance/guide/${id}/checks` : act === 'guide-recheck' ? `/api/admin/maintenance/guide/${id}/recheck` : `/api/admin/maintenance/guide/${id}/answer`;
