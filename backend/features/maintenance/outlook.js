@@ -131,14 +131,15 @@ function visitorOutlook(times, now, rounds, snaps) {
     const base = { needDays: MIN_VISITOR_DAYS, need: MIN_VISITORS, n: list.length, days, hour, hourAt: new Date(hourOf(now) * HOUR_MS).toISOString(), spanDays: EVIDENCE_DAYS - 1 };
     if (days < MIN_VISITOR_DAYS || list.length < MIN_VISITORS) return { ...base, state: 'learning' };
     const byHour = evidenceByHour({ times: list, rounds, snaps, now });
-    const here = asc(byHour[hour]);
+    const here = asc(byHour[hour].slice(1 - EVIDENCE_DAYS)); // the newest ones, no more days than the row names
     if (here.length < MIN_VISITOR_DAYS) return { ...base, watchedDays: here.length, state: 'unwatched' };
-    // the busiest hour: the highest mean count of the hours with at least 5 watched days (the earliest on a tie)
+    // the busiest hour: the highest mean count of the hours with at least 5 watched days, without the fullest day of each
+    // hour, so one afternoon of a load test does not name it (the earliest hour on a tie)
     let top = hour;
     let best = -1;
     byHour.forEach((counts, h) => {
         if (counts.length < MIN_VISITOR_DAYS) return;
-        const mean = counts.reduce((s, c) => s + c, 0) / counts.length;
+        const mean = (counts.reduce((s, c) => s + c, 0) - Math.max(...counts)) / (counts.length - 1);
         if (mean > best) [top, best] = [h, mean];
     });
     return { ...base, watchedDays: here.length, state: 'ready', usual: pct(here, 0.5), low: pct(here, 0.1), high: pct(here, 0.9), busiestHour: top, busiestUsual: median(byHour[top]) };

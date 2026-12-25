@@ -125,6 +125,16 @@ test('visitors: an hour the health rounds did not watch, with down time or under
     assert.deepEqual([fifty.state, fifty.watchedDays], ['ready', 7]);
 });
 
+test('visitors: one afternoon of a load test does not name the busiest hour, and no more days are counted than the row names', () => {
+    const usualDays = arrivals(7, [10, 10, 11, 11, 11, 11, 11, 14, 14]);
+    const loaded = [...usualDays, ...Array.from({ length: 200 }, (_, i) => new Date(at(4, 14) + i * 1000))];
+    const out = o.visitorOutlook(loaded, NOW, seven.rounds, seven.snaps);
+    assert.deepEqual([out.busiestHour, out.busiestUsual, out.usual], [11, 5, 2]);
+    // the snapshots of a ninth day are still there when the cleaning has not run for a day
+    const late = o.visitorOutlook(arrivals(9, [10, 10, 11, 11]), at(9, 10, 30), rounds(9), snaps(9));
+    assert.deepEqual([late.watchedDays, late.spanDays], [8, 8]);
+});
+
 test('visitors: the busiest hour only counts hours with 5 open, watched days', () => {
     // 6 days: two at 10 am, six at 3 pm
     const times = arrivals(6, [10, 10, 15, 15, 15, 15, 15, 15]);
