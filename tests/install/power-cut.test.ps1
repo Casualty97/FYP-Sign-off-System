@@ -43,7 +43,7 @@ function Copy-Folder([string]$From, [string]$To) {
 }
 # every function and command that changes files ends with a tick
 $real = @{}
-foreach ($name in @('Move-Folder', 'Move-File', 'Remove-File', 'Write-TextFile', 'Save-ToDisk', 'Save-WholeJson')) { $real[$name] = (Get-Item "function:$name").ScriptBlock }
+foreach ($name in @('Move-Folder', 'Move-File', 'Remove-File', 'Write-TextFile', 'Save-ToDisk', 'Save-WholeJson', 'Enter-UpdateLock')) { $real[$name] = (Get-Item "function:$name").ScriptBlock }
 function Move-Folder($From, $To) { & $real['Move-Folder'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 function Move-File($From, $To) { & $real['Move-File'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 function Remove-File($Path) { & $real['Remove-File'] $Path; Tick "deleted $(Split-Path $Path -Leaf)" }
@@ -103,7 +103,7 @@ function Invoke-Setup($App, $SetupArgs, $StdIn) {
     foreach ($d in @('uploads\photos', 'logs', 'backend\data')) { [void][IO.Directory]::CreateDirectory((Join-Path $App $d)) }; Tick 'empty folders'
     if ($migration -eq 'none') { return 0 }
     $p = (Read-Db) -split '\|'
-    Write-Db "$($p[0])|$($p[1])|half"; Tick 'half a change' # MySQL keeps the first half, and the list does not have the change yet
+    Write-Db "$($p[0])|$($p[1])|half"; if ($signOffUnseen) { Add-Person 'Unseen' }; Tick 'half a change' # MySQL keeps the first half, and the list does not have the change yet
     if ($migration -eq 'fails half way') { return 1 }
     Write-Db "001,002|$($p[1])|changed"; Tick 'changes'
     return 0
@@ -120,6 +120,7 @@ function Invoke-UpdateCheck { return 0 }
 function Save-UpdateNote { $script:noted = "$($args[2]) $($args[3]) to $($args[4]), tried $($args[7]), restored $($args[8])" }
 function Start-Sleep { } # the retries of a held file are not what is tested here
 function Set-BluetoothEnv { }
+function Enter-UpdateLock { }
 function Remove-KioskAutoUpdateTask { }
 function Set-PrivateAcl { }
 function Initialize-MySqlData { return 'kept' }
@@ -170,11 +171,11 @@ function New-Root {
     foreach ($p in @('app\backend\data', 'app\uploads', 'app\logs', 'mysql-data', 'data\backups\20200101-000000-build1')) { [void][IO.Directory]::CreateDirectory((Join-Path $root $p)) }
     New-Version (Join-Path $root 'app') 7
     foreach ($p in @('app\backend\.env', 'app\backend\data\settings.json', 'app\uploads\photo.jpg', 'app\logs\kiosk.log', 'data\backups\20200101-000000-build1\database.sql')) { [IO.File]::WriteAllText((Join-Path $root $p), 'own') }
-    Add-MySql (Join-Path $root 'mysql') 'old'
+    Add-MySql (Join-Path $root 'mysql') 'old'; Write-MySqlIni $root 3307
     Write-Db '001|1:Ann,2:Ben|plain'
     $script:info = [pscustomobject]@{ build = 7; mode = 'process'; port = 3000; mysqlPort = 3307; mysqlVersion = '8.4.11'; role = 'Laptop'; items = @(); commit = 'c7'; updatedAt = '' }
     Save-InstallInfo $root $info
-    $script:loads = 0; $script:starts = 0; $script:asked = 0; $script:loadFails = $false; $script:addFails = $false; $script:cannotCount = $false; $script:diskFull = $false; $script:signOffInCheck = $false; $script:StartAfter = $false; $script:noted = ''; $script:overKept = $false; $script:mysqlInPackage = '8.4.11'
+    $script:loads = 0; $script:starts = 0; $script:asked = 0; $script:loadFails = $false; $script:addFails = $false; $script:cannotCount = $false; $script:diskFull = $false; $script:signOffInCheck = $false; $script:signOffUnseen = $false; $script:StartAfter = $false; $script:noted = ''; $script:overKept = $false; $script:mysqlInPackage = '8.4.11'
     $script:mysqlAnswers = $true; $script:NonInteractive = $false; $script:answer = 'default'; $script:TestFail = ''; $said.Clear(); $script:n = 0
 }
 function Invoke-Update {
@@ -207,7 +208,7 @@ function Get-Fault([string]$End, [string[]]$People) {
     $fits = if ($build -eq 7) { $db -like '001|*|plain' } elseif ($build -eq 8) { ($migration -eq 'none' -and $db -like '001|*|plain') -or $db -like '001,002|*|changed' } else { $false }
     if (-not $fits) { $p += "build $build with the database $db" }
     if ((Test-AppClosed (Join-Path $root 'app')) -or (Get-UnfinishedUpdate $root) -or (Test-Path "$root\app.new") -or (Test-Path "$root\app.old") -or (Test-Path "$root\data\backups\unfinished") -or (Test-Path "$root\data\kept") -or (Test-Path "$root\mysql.new") -or (Test-Path "$root\mysql.old") -or (Test-Path "$root\data\install-state.json")) { $p += 'something is left' }
-    if (-not (Test-Path "$root\mysql\bin\mysqld.exe") -or -not (Test-Path "$root\mysql\bin\mysqldump.exe")) { $p += 'MySQL is not whole' }
+    if (-not (Test-Path "$root\mysql\bin\mysqld.exe") -or -not (Test-Path "$root\mysql\bin\mysqldump.exe") -or -not (Test-Path "$root\mysql\my.ini")) { $p += 'MySQL is not whole' }
     elseif ((Get-MySqlVersion $root) -ne "$((Get-InstallInfo $root).mysqlVersion)") { $p += 'the record names another MySQL' }
     if ([int](Get-InstallInfo $root).build -ne $build) { $p += "the record says build $((Get-InstallInfo $root).build)" }
     foreach ($who in $People) { if (@(Get-People $db | Where-Object { $_ -like "*:$who" }).Count -ne 1) { $script:lost++; $p += "$who IS LOST" } elseif ($who -like 'Visitor*' -and -not (Test-Path "$root\app\uploads\$who.jpg")) { $p += "the photo of $who is lost" } }
@@ -223,7 +224,7 @@ function Get-Print {
 }
 # the start at sign in must fit the state: never without settings, never on half a database
 # An uninstall deletes the app once its data is in data\kept, so there nothing may be left to start
-function Get-StartFault([string]$Boot) { if ($Boot -eq 'no start file' -and (Test-Own "$root\data\kept\app")) { return '' }; if ($Boot -eq 'blocked' -or $Boot -eq 'no app' -or $Boot -match '^started (7 on 001/plain|8 on 001/plain|8 on 001,002/changed)$') { return '' }; return "at sign in: $Boot" }
+function Get-StartFault([string]$Boot) { if ($Boot -eq 'no start file' -and (Test-Own "$root\data\kept\app")) { return '' }; if ($Boot -eq 'blocked' -or $Boot -eq 'no app' -or $Boot -match '^started (7 on 001/plain|8 on 001,002/changed)$' -or ($migration -eq 'none' -and $Boot -eq 'started 8 on 001/plain')) { return '' }; return "at sign in: $Boot" }
 
 $seen = @{}; $states = 0; $bad = 0; $lost = 0; $started = 0; $uninstalls = 0; $deepest = $(if ($Twice) { 2 } else { 1 })
 function Add-Bad([string]$Text) { $script:bad++; if ($bad -le 25) { Write-Host "BAD  $Text" } }
@@ -401,6 +402,13 @@ try {
     New-Root; Close-App "$root\app"; Close-App "$root\app"; Open-App "$root\app"
     Test-That 'an app that is closed twice still opens with its own start file' ([IO.File]::ReadAllText("$root\app\startAll.js") -ceq $startJs) (Start-AtSignIn)
 
+    foreach ($night in @($false, $true)) {
+        New-Root; $migration = 'fails half way'; $signOffUnseen = $true; $NonInteractive = $night
+        $end = Invoke-Update; $db = Read-Db; $boot = Start-AtSignIn; $NonInteractive = $false
+        $fault = Get-Fault $(if ($night) { Invoke-Repair } else { 'done' }) @('Ann', 'Ben', 'Unseen')
+        $fine = if ($night) { $end -eq 'STOP:3' -and $db -like '*:Unseen|half' -and $boot -eq 'blocked' } else { $end -eq 'STOP:1' }
+        Test-That "a server that the installer did not find saves somebody during the change, $(if ($night) { 'at night: it stops, and a person decides' } else { 'with a person: copied back' })" ($fine -and -not $fault) "$end, database $db, at sign in: $boot, then $(Read-Db) $fault"
+    }
     New-Root; $migration = 'fails half way'; $cannotCount = $true; $NonInteractive = $true
     $end = Invoke-Update
     $fault = Get-Fault $(if ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')
@@ -442,6 +450,37 @@ try {
     $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
     $aside = @(Get-ChildItem -Path "$root\data\backups\*-set-aside\uploads\*" | ForEach-Object { "$($_.Name)=$([IO.File]::ReadAllText($_.FullName))" }) -join ' '
     Test-That 'photos in two folders are put together: the one next to the settings file counts, the other one is kept aside' (-not $fault -and $aside -eq 'photo.jpg=other' -and [IO.File]::Exists("$root\app\uploads\second.jpg")) "aside: $aside $fault"
+
+    # ---- the small files that start the scripts
+    New-Root; [IO.File]::Delete("$root\app\startAll.js"); $end = Invoke-Update
+    Test-That 'a version without its start file can be repaired by an update' (-not (Get-Fault $end @('Ann', 'Ben')) -and (Get-Build) -eq 8) $end
+
+    New-Root; $during = 0
+    & { function Invoke-UpdateCheck { $script:during = [int](Get-InstallInfo $root).build; return 0 }; [void](Invoke-Update) }
+    Test-That 'install.json names the new build only once it passed its check, so after a cut in the check the nightly update comes back' ($during -eq 7 -and [int](Get-InstallInfo $root).build -eq 8) "during the check: build $during"
+
+    New-Root; $InstallDir = $root; $RemoveData = $false; $NonInteractive = $true; $boot = ''
+    & { function Enter-UpdateLock($Root) { & $real['Enter-UpdateLock'] $Root }; function Copy-UserAssets { $script:boot = Start-AtSignIn; return 0 }; $script:code = Invoke-Uninstall 6>$null }
+    Exit-UpdateLock
+    Test-That 'a start while an uninstall moves the data waits' ($boot -eq 'blocked' -and $code -eq 0 -and (Test-Own "$root\data\kept\app")) "exit $code, at sign in: $boot"
+
+    New-Root; $InstallDir = $root; $RemoveData = $true; $ConfirmDelete = 'DELETE'; $NonInteractive = $true
+    & { function Get-Leftovers { return @('a file that somebody has open') }; function Remove-Tree($Path) { if ($Path -eq $root) { [IO.File]::Delete((Get-InstallFile $root)); return $false }; return $true }; $script:code = Invoke-Uninstall 6>$null }
+    Test-That 'an uninstall that could not delete everything keeps its record, and the second try finishes it' ($code -eq 1 -and (Invoke-Uninstall 6>$null) -eq 0 -and -not (Test-Path $root)) "first try: exit $code"
+
+    New-Root; $own = "$root\app\scripts\install\package"; [void][IO.Directory]::CreateDirectory($own)
+    foreach ($f in @([IO.Directory]::GetFiles($src))) { [IO.File]::Copy($f, (Join-Path $own (Split-Path $f -Leaf))) }
+    [IO.File]::Copy("$src\app\uninstall.cmd", "$root\app\uninstall.cmd")
+    [IO.File]::WriteAllText("$own\Uninstall-Kiosk.ps1", "[IO.File]::WriteAllLines('$root\copied.txt', [string[]]@(Get-ChildItem -LiteralPath `$PSScriptRoot -Name))")
+    & cmd.exe /d /c "$root\app\uninstall.cmd" -DryRun | Out-Null
+    $copied = @(Get-Content "$root\copied.txt")
+    $wanted = @(foreach ($f in @('Uninstall-Kiosk.ps1', 'KioskCommon.ps1')) { [regex]::Matches([IO.File]::ReadAllText("$src\$f"), '\$PSScriptRoot ''([\w.-]+)''') | ForEach-Object { $_.Groups[1].Value } }) | Sort-Object -Unique
+    Test-That 'uninstall.cmd works from a copy in the temp folder, with every file its scripts take from their own folder' ($wanted.Count -ge 3 -and @($wanted | Where-Object { $copied -notcontains $_ }).Count -eq 0) "it needs $($wanted -join ', ')"
+
+    Remove-Item "$root\mysql\bin\mysqld.exe"; Close-App "$root\app"
+    $info = Get-InstallInfo $root; $info.mysqlPort = 1; Save-InstallInfo $root $info
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Start-KioskDatabase.ps1" | Out-Null
+    Test-That 'start-kiosk.cmd reaches the stop sign when the program files of MySQL are missing' ($LASTEXITCODE -eq 0 -and (Start-AtSignIn) -eq 'blocked') "exit $LASTEXITCODE"
 
     New-Root; [IO.File]::WriteAllText("$root\mysql\my.ini", "[mysqld]`r`nport=3308`r`n")
     [void](Invoke-Repair)

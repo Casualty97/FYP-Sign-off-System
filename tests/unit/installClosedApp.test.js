@@ -57,6 +57,15 @@ test('an update that was cut off with nothing at stake: the real start file come
     assert.equal(run.boxes.length, 0);
 });
 
+test('a virus scanner holds the start file for a moment: the sign tries again and does not end', async (t) => {
+    const { app } = closedKiosk(t);
+    const real = fs.renameSync;
+    let tries = 0;
+    t.mock.method(fs, 'renameSync', (from, to) => { tries += 1; if (tries < 3) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return real(from, to); });
+    const run = await runSign(app);
+    assert.deepEqual([run.result, tries, run.started.length, run.said.length], ['started', 3, 1, 1]);
+});
+
 test('an update that has to be taken back: nothing starts, and the reason, the build and the next step are told once', async (t) => {
     const { app, note } = closedKiosk(t);
     fs.writeFileSync(note, '\uFEFF{"from":7,"to":8}');
@@ -117,7 +126,7 @@ test('a file that Windows does not let us look at: an installer at work, and nev
     const lock = refuse('openSync', path.join(root, 'data', sign.LOCK), 'EBUSY');
     const run = await runSign(app);
     assert.deepEqual([run.result, run.boxes, run.started], ['waits', [], []], 'no box: the kiosk starts by itself in a minute');
-    assert.match(run.said[0], /being updated right now/);
+    assert.match(run.said[0], /being updated or removed right now/);
     lock.mock.restore();
     refuse('statSync', note, 'EPERM');
     assert.equal(sign.look(app).state, 'blocked');
@@ -212,6 +221,13 @@ test('sign offs after the backup are counted, with the time of the first one, an
     assert.deepEqual(readJson(files.out).rows.users.map((r) => r.name), ['Cid', 'Dee']);
 });
 
+test('rows without a sign off are never told as "0 sign offs"', async (t) => {
+    const only = before();
+    only.users.rows.push({ id: 2, name: 'Cid', created_at: '2026-12-26 10:05:00' });
+    const { code, files } = await saveNewer(t, only);
+    assert.deepEqual([code, readJson(files.summary).text], [signOffs.SOME, '1 row(s) without a sign off saved after the backup was made, the first on 2026-12-26 10:05:00']);
+});
+
 test('nobody after the backup: exit code 0, and no file with visitors is written', async (t) => {
     const { code, files } = await saveNewer(t, before());
     assert.equal(code, 0);
@@ -232,7 +248,9 @@ test('a table that cannot be read is never "nobody": it fails and writes nothing
 test('they are copied into the loaded backup with their numbers, without the column only the newer version has', async (t) => {
     const { files } = await saveNewer(t);
     const loaded = fakeDb(before());
+    const said = t.mock.method(console, 'log', () => {});
     assert.equal(await run({ mode: 'add', from: files.out }, loaded), 0);
+    assert.match(said.mock.calls.map((call) => call.arguments[0]).join('\n'), /^ {2}note {2}the version before has no feedback\.new_column: .* newer-sign-offs\.json$/);
     assert.deepEqual(loaded.rows('users').map((r) => r.name), ['Ann', 'Cid', 'Dee']);
     assert.deepEqual(loaded.rows('feedback').slice(1), [{ id: 6, user_id: 2, created_at: '2026-12-26 10:05:00' }, { id: 7, user_id: 3, created_at: '2026-12-26 10:03:00' }]);
     assert.equal(loaded.rows('feedback_answers').length, 2);
