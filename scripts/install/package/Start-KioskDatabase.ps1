@@ -8,7 +8,7 @@ $app = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $root = Split-Path $app -Parent
 $info = Get-InstallInfo $root
 if (-not $info) { Write-Host "No install record in $root\data: start the kiosk from a folder made by install.cmd."; exit 1 }
-if ((Test-AppClosed $app) -and ((Test-UpdateRunning $root) -or (Get-UnfinishedUpdate $root))) { exit 0 }
+if ((Test-AppClosed $app) -and ((Test-UpdateRunning $root) -or (Get-UnfinishedUpdate $root) -or -not (Test-Path -LiteralPath (Get-MySqlPaths $root).Mysqld))) { exit 0 }
 $port = [int]$info.mysqlPort
 if (Test-TcpOpen $port) { exit 0 }
 Write-Host "Starting the kiosk's MySQL (port $port)..."

@@ -32,7 +32,7 @@ function readJson(file) {
 function look(app) {
     const data = path.join(app, '..', 'data');
     if (there(path.join(app, PUT_AWAY)) === 'gone') return { state: 'open' };
-    if (installerWorks(path.join(data, LOCK))) return { state: 'running', text: 'The kiosk is being updated right now. It starts by itself when the update is done.' };
+    if (installerWorks(path.join(data, LOCK))) return { state: 'running', text: 'The kiosk is being updated or removed right now. After an update it starts by itself.' };
     const how = `Run ${path.join(app, 'update.cmd')} or install.cmd of a kiosk package`;
     const note = path.join(data, NOTE);
     if (there(note) !== 'gone') {
@@ -66,8 +66,9 @@ async function run(app, { box = showBox, say = console.log, wait = (ms) => new P
         const now = look(app);
         if (now.state === 'open') { say('The update is done.'); return 'open'; }
         if (now.state === 'ready') {
+            // takes this file's place in one step. A virus scanner can hold one of the two for a moment
+            try { fs.renameSync(path.join(app, PUT_AWAY), path.join(app, 'startAll.js')); } catch { await wait(LOOK_AGAIN_MS); continue; }
             say('An update or uninstall was cut off before it changed the database: the kiosk starts as before.');
-            fs.renameSync(path.join(app, PUT_AWAY), path.join(app, 'startAll.js')); // takes this file's place in one step
             start(path.join(app, 'startAll.js'));
             return 'started';
         }

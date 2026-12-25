@@ -142,6 +142,7 @@ function Invoke-Uninstall {
     if (-not $RemoveData) { Move-KioskLog $root }
 
     Write-Step 'Stop the kiosk'
+    if (-not $RemoveData) { Enter-UpdateLock $root } # a start from here on waits, or it would save into folders that go
     $n = Stop-KioskServers $root
     Write-Ok "kiosk servers stopped ($n node process(es) of this folder)"
     $mode = "$($info.mode)"
@@ -169,6 +170,7 @@ function Invoke-Uninstall {
     }
 
     Write-Step 'Remove'
+    [void](Stop-KioskServers $root) # a window that was opened in the meantime holds the app folder
     foreach ($it in @($info.items | Where-Object { $_.type -eq 'shortcut' })) {
         if (Test-OwnShortcut $it.id $root) { Remove-Item -LiteralPath $it.id -Force -ErrorAction SilentlyContinue; Write-Ok "removed $($it.text)" }
         elseif (Test-Path -LiteralPath $it.id) { Write-Note "$($it.id) now starts something else, so it was left alone" }
@@ -206,6 +208,8 @@ function Invoke-Uninstall {
     $left = @(Get-Leftovers $root $info $dataKept)
     if ($left.Count) {
         foreach ($l in $left) { Write-Bad "still there: $l" }
+        # without this record a second try would not know what to remove
+        if ($RemoveData -and (Test-Path -LiteralPath $root)) { Save-InstallInfo $root $info }
         Write-Info "Log file: $script:LogFile"
         return $ExitFailed
     }
@@ -218,7 +222,7 @@ function Invoke-Uninstall {
 $null = Start-KioskLog 'uninstall'
 if (-not (Enter-InstallLock)) { Write-Bad 'an install or uninstall of the kiosk is running; wait for it to finish'; exit $ExitRefused }
 $exitCode = $ExitFailed
-try { $exitCode = Invoke-Uninstall } catch { Write-Bad "$($_.Exception.Message)"; $exitCode = $ExitFailed } finally { Exit-InstallLock }
+try { $exitCode = Invoke-Uninstall } catch { Write-Bad "$($_.Exception.Message)"; $exitCode = $ExitFailed } finally { Exit-UpdateLock; Exit-InstallLock }
 Write-Log 'END' "exit code $exitCode"
 exit $exitCode
 # <Jun Kai end>
