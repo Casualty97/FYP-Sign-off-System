@@ -543,6 +543,9 @@ test('the impact of an incident: a save answered with an error is no failure and
     assert.equal(none.after.firstSignOff, null);
     assert.match(words.recovery(none, ctx)[0], /^No sign off went through the kiosk server without a problem or reached a wall screen in the hour after it ended\. 1 sign off was saved, but the visitor got an error/);
     assert.match(words.recovery(read([], kioskDown), ctx)[0], /^No sign off went through the kiosk server or reached a wall screen in the hour after it ended\.$/);
+    const cut = row(end + 5 * MIN, 'save_unknown', { server: 'kiosk' });
+    assert.match(words.recovery(read([cut], kioskDown), ctx)[0], /^No sign off is known to have gone through the kiosk server or reached a wall screen in the hour after it ended[.] For 1 sign off/);
+    assert.match(words.recovery(read([cut, saved(end + 8 * MIN, { server: 'kiosk' })], kioskDown), ctx)[0], /^A sign off through the kiosk server was saved 8 min after it ended/);
     // a leaf that a wall loaded later than the first proof, or after the hour, does not hide the save itself
     for (const [wall3d_ms, more, sentence] of [[9 * MIN, [saved(end + 2 * MIN, { server: 'kiosk' })], /^A sign off through the kiosk server was saved 2 min after it ended \(12:00\)\. 1 earlier sign off/],
         [70 * MIN, [], /^No sign off went through the kiosk server without a problem .* 1 sign off was saved, but/]]) {
