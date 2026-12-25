@@ -555,6 +555,25 @@ test('the steps for a person come one at a time, and the restart of MySQL comes 
     has(say(guideOf([...disk, answered(34, 'disk', 'nothing'), answered(35, 'restart', 'not-done')])), 'Not done Staff said that MySQL was not restarted.');
 });
 
+test('the restart that was offered can be answered an hour later, before a new check and after one that is quick', () => {
+    const offered = [opened(), started(), answered(33, 'disk', 'nothing'), answered(34, 'backup', 'no')], RESTART = buttons('restart');
+    // the page stayed open, and the last check is an hour old: the check comes first, and the restart can be answered beside it
+    const old = guideOf(offered, {}, {}, { now: at(95) }), text = say(old);
+    assert.equal(old.next.next, 'check-old');
+    has(text, 'If you restarted MySQL by hand since, save it here: Done Not done');
+    assert.ok(text.indexOf('Next step:') < text.indexOf('If you restarted'), 'the next step stands first');
+    assert.deepEqual(acts(html(old)), ['guide-recheck', ...RESTART]);
+    // quick again: only whether it was done is asked, without the reason for doing it
+    const quick = guideOf([...offered, rechecked(reading(46, 12))]);
+    assert.equal(quick.next.next, 'asked-restart');
+    has(say(quick), 'Did you restart MySQL by hand?');
+    hasNot(say(quick), 'Why this step', 'left out', 'If you restarted');
+    assert.deepEqual(acts(html(quick)), [...RESTART, 'guide-recheck']);
+    // a check that holds the restart back has its button at the next step, and no second one below
+    const held = guideOf([opened(), started(1240, { archive: archive(null, { busy: false }) }), answered(33, 'disk', 'nothing'), answered(34, 'backup', 'no')]);
+    assert.deepEqual([held.next.next, acts(html(held))], ['retry', ['guide-checks', 'guide-recheck']]);
+});
+
 test('no button is offered while a press is out, no step can be saved, the database does not answer or its next check must wait', () => {
     const g = (outer) => guideOf([opened(), started(1240, { archive: archive(null) })], {}, outer);
     assert.equal(acts(html(g())).length, 6);
