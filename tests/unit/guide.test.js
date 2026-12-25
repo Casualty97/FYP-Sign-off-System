@@ -994,6 +994,64 @@ test('the incident route sends the guide, and leaves the saved steps out of its 
     assert.deepEqual(res.sent.guide.summary.steps[0].reading.ms, 1240);
 });
 
+test('the entry in the incident list says how the newest regular check was since the last reading of the help, without a statement', async (t) => {
+    const w = await world(), other = await w.add({ fingerprint: 'other', subject: 'kiosk' });
+    const engine = require('../../backend/features/aiops/engine'), shared = require('../../backend/features/maintenance/guide');
+    const kept = { ...engine.store }, asked = [];
+    // the real list route over the store of this world, with the guide of this world in it
+    Object.assign(engine.store, { list: (...q) => { asked.push('list'); return w.store.list(...q); }, latestEvents: (...q) => { asked.push('latest'); return w.store.latestEvents(...q); }, events: (id) => { asked.push('events'); return w.store.events(id); } });
+    t.mock.method(shared, 'inList', (row) => w.guide.inList(row));
+    t.after(() => Object.assign(engine.store, kept));
+    const { route } = require('../../backend/features/aiops/routes').stack.find((layer) => layer.route && layer.route.path === '/incidents' && layer.route.methods.get);
+    const list = async () => {
+        const res = { status(code) { this.code = code; return this; }, json(sent) { this.sent = JSON.parse(JSON.stringify(sent)); return this; } };
+        await route.stack.at(-1).handle({ params: {}, query: { status: 'all' } }, res);
+        const rows = Object.fromEntries(res.sent.incidents.map((row) => [row.id, row]));
+        assert.equal('regularCheck' in rows[other], false, 'nothing for another incident');
+        if (!('regularCheck' in rows[w.id])) return 'no field';
+        assert.equal(rows[w.id].regularCheck.since, readAt);
+        return rows[w.id].regularCheck.was;
+    };
+    let readAt = w.k.now;
+    const later = async (ms, min = 1) => { w.k.now += min * MIN; w.k.rounds.push(round(w.k.now, ms)); return list(); };
+    await w.load();
+    assert.deepEqual([await list(), asked], ['no field', ['list', ...Array(6).fill('latest')]]);
+    await w.press('checks');
+    const calls = { ...w.calls };
+    // back and forth around the alarm line of 500 ms
+    assert.deepEqual([await list(), await later(1240), await later(12), await later(499), await later(500), await later(null), await later(12)], [null, 'slow', 'quick', 'quick', 'slow', null, 'quick']);
+    assert.deepEqual([w.calls, asked.filter((name) => name === 'events')], [calls, []], 'nothing more is asked');
+    // slow once more at a new reading of the help: a check that is quick again after it is news, although it was quick before too
+    readAt = w.k.now += MIN;
+    await w.press('recheck');
+    assert.deepEqual([(await w.load()).guide.next.next, await list(), await later(12), (await w.load()).guide.next.next], ['disk', null, 'quick', 'check-quick']);
+    // the regular checks stop
+    w.k.now += 11 * MIN;
+    const last = await list();
+    w.k.now += 1;
+    assert.deepEqual([last, await list()], ['quick', null]);
+    // the clock is set back, and forward again
+    assert.equal(await later(12), 'quick');
+    w.k.now -= HOUR;
+    assert.deepEqual([await list(), await later(12)], [null, null]);
+    w.k.now += 2 * HOUR;
+    assert.deepEqual([await list(), await later(12)], [null, 'quick']);
+    // a server that has just started has not read the steps yet, and the page that loads the incident brings them back
+    w.guide = w.make();
+    assert.equal(await list(), 'no field');
+    await w.load();
+    assert.equal(await list(), 'quick');
+    // marked as a false alarm, and closed
+    await w.store.update(w.id, { verdict: 'false-alarm' });
+    await w.load();
+    assert.equal(await list(), 'no field');
+    await w.store.update(w.id, { verdict: null });
+    await w.load();
+    assert.equal(await list(), 'quick');
+    await w.store.update(w.id, { status: 'resolved', resolved_at: iso(w.k.now) });
+    assert.equal(await list(), 'no field');
+});
+
 // The guide as the admin server runs it: only the store and the database are stand ins here, and the clock is the real one
 test('without stand ins a press runs the real health check, record reads and settings, and saves its step in the store of the incidents', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });

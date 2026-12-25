@@ -496,6 +496,78 @@ test('the reader keeps the place: the pressed button holds the focus while it is
     has(p.text(), 'The last check of this help gave no usable answer. The next one can start at a time that is not recorded.');
 });
 
+// The page with the list route of the incidents as well, which it loads again every 30 seconds. loads: how often it asked for the incident itself
+async function openPage(w) {
+    const p = await page(w), { fetch } = p.ctx, { getElementById } = p.doc;
+    p.doc.getElementById = (id) => (id === 'maintenance-page' ? { classList: { contains: () => true } } : getElementById(id));
+    const ok = (body) => ({ status: 200, ok: true, json: async () => JSON.parse(JSON.stringify(body)) });
+    const row = async () => { const incident = await w.store.get(w.id); return { ...incident, ...w.guide.inList(incident) }; };
+    p.ctx.fetch = async (url, options) => (url === '/api/admin/aiops/status' ? ok({ success: true, status: {} }) : url.startsWith('/api/admin/aiops/incidents?') ? ok({ success: true, incidents: [await row()] }) : fetch(url, options));
+    p.run('renderIncidents = () => mtIncidentsRepaint(); renderIncidentsBadge = () => {}; incidentsAfterDetail = () => {};');
+    p.list = async (times = 1) => { for (let i = 0; i < times; i++) { p.run('loadIncidents(true)'); await p.pass(30000); } };
+    p.loads = async (work) => { const before = p.gets(); await work(); return p.gets() - before; };
+    p.round = (ms) => w.k.rounds.push({ at: new Date(w.k.now).toISOString(), results: [{ key: 'database', status: 'ok', latencyMs: ms }] });
+    await p.list();
+    return p;
+}
+
+test('a page that stays open follows the regular checks, and loads the incident once for each change', async () => {
+    const w = await world(), p = await openPage(w), q = await openPage(w);
+    for (const act of ['guide-checks', 'guide-answer-disk-nothing', 'guide-answer-backup-no']) await p.go(act);
+    has(p.text(), 'Next step: This is the last step.');
+    await Promise.all([p.list(2), q.list(2)]);
+    assert.equal(await p.loads(() => p.list(10)), 0, 'nothing changed');
+    p.round(12);
+    assert.deepEqual([await p.loads(() => p.list(10)), await q.loads(() => q.list(10))], [1, 1], 'both open pages');
+    // the page of the second admin is loaded 5 minutes later here, and the regular check still counts
+    for (const one of [p, q]) has(one.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    hasNot(p.text(), 'This is the last step');
+    p.round(12);
+    assert.equal(await p.loads(() => p.list(10)), 0, 'the same once more');
+    // it goes back and forth: one load for each change, and none in between
+    for (const ms of [1240, 12, 1240]) { p.round(ms); assert.equal(await p.loads(() => p.list(4)), 1, String(ms)); }
+    // a new reading that is slow, and then a regular check that is quick: the step before is not left on the page
+    p.round(12);
+    await p.list(2);
+    await p.go('guide-recheck');
+    has(p.text(), 'Next step: This is the last step.');
+    p.round(12);
+    await p.pass(16000);
+    p.round(12);
+    await p.list(2);
+    has(p.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    // it closes while the box is open: one load for that, and none for the checks after it
+    await w.store.update(w.id, { status: 'resolved', resolved_at: new Date(w.k.now).toISOString() });
+    assert.equal(await p.loads(() => p.list(2)), 1);
+    for (const ms of [1240, 12]) { p.round(ms); assert.equal(await p.loads(() => p.list(4)), 0, 'closed'); }
+});
+
+test('no incident is loaded for a regular check while the box is not open', async () => {
+    const w = await world(), p = await openPage(w);
+    await p.go('guide-checks');
+    await p.list(2);
+    p.run('miHideFault()');
+    for (const ms of [12, 1240, 12]) { p.round(ms); assert.equal(await p.loads(() => p.list(4)), 0); }
+    // it is loaded when the box is opened again
+    assert.equal(await p.loads(async () => { p.run('miShowFault(id)'); await p.pass(0); }), 1);
+    has(p.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+});
+
+test('a restart that this help never offered is asked about in words that are right, and one that it offered as well', async () => {
+    const w = await world(), p = await page(w), ASK = 'Next step: Was MySQL restarted by hand during this incident? If nobody did, press Not done.';
+    for (const act of ['guide-checks', 'guide-answer-disk-nothing']) await p.go(act);
+    await p.pass(60000);
+    w.k.rounds.push({ at: new Date(w.k.now).toISOString(), results: [{ key: 'database', status: 'ok', latencyMs: 12 }] });
+    await p.go('guide-answer-backup-no');
+    has(p.text(), 'was under the alarm line again (12 ms). Check the database again first.');
+    w.ms = 12;
+    await p.go('guide-recheck');
+    has(p.text(), ASK);
+    hasNot(p.text(), 'last step of this help');
+    await p.go('guide-answer-restart-not-done');
+    has(p.text(), 'Staff said that MySQL was not restarted.', 'This help has no further step');
+});
+
 test('the page loads the guide above the incident panel, has a sentence for each audit row of a press, and colours no result as a fault', () => {
     const scripts = [...read('admin.html').matchAll(/<script src="\/admin\/js\/(maintenance[A-Za-z]*)\.js"><\/script>/g)].map((m) => m[1]);
     assert.deepEqual([scripts[scripts.indexOf('maintenanceIncidents') - 1], count(read('admin.html'), 'maintenanceGuide.js')], ['maintenanceGuide', 1]);

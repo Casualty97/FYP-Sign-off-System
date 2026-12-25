@@ -139,7 +139,8 @@ router.get('/incidents', auth.requireAuth, async (req, res) => {
                     fixRun: fixRun(newest),
                     closing: closingOf(i, newest, conf),
                     advice: advice[i.id] ? { at: advice[i.id].at, ...shownAdvice(advice[i.id].detail, i) } : null, // <Jun Kai/> saved rule advice never says "high"
-                    adviceBusy: engine.advisor.isBusy(i.id)
+                    adviceBusy: engine.advisor.isBusy(i.id),
+                    ...guide.inList(i)
                 };
             }))
         });
