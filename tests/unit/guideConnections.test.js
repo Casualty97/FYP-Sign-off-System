@@ -153,11 +153,21 @@ test('what a question does with the connection that it gets, step by step', asyn
     asked[3](null, b);
     await second;
     assert.deepEqual(log.splice(0), ['b asked', 'b goodbye', 'b closed']);
+    // the driver reports that closing to the question too, and nothing is counted down or closed a second time
+    b.answer(new Error('closed'));
+    assert.deepEqual(log, []);
     // a connection that comes when its question is over is kept, and nothing is asked on it
     const third = assert.rejects(c.query('SELECT 1', []), { code: 'GUIDE_TOO_LATE' });
     await third;
     give(4, 'd');
     assert.deepEqual(log.splice(0), ['d back']);
+    // two of the three on their way fail: the question still waits for the last one
+    const late = createConnections({ ...LIMITS, pool: () => pool });
+    late.prepare();
+    const only = late.query('SELECT 1', []);
+    for (const i of [5, 6]) asked[i](new Error('refused'));
+    give(7, 'e').answer(null, [8]);
+    assert.deepEqual([await only, log.splice(0)], [[8], ['e asked', 'e back']]);
 });
 
 test('at most five connections are open, and a question that finds none free is refused at once and never waits', async (t) => {

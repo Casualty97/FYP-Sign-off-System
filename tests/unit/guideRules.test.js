@@ -450,6 +450,7 @@ test('an export is known by its start only', () => {
     }, 'with the kind of the job, and without the name of its action');
     // one from before the last normal check comes with the time of that check
     assert.deepEqual([exported([row(at(-15), 'DATA_EXPORT_AUDIT_LOG')]).lastNormal, exported([row(at(9), 'DATA_EXPORT_AUDIT_LOG')]).lastNormal], [at(9), undefined]);
+    assert.equal(exported([row(at(-15), 'DATA_EXPORT_AUDIT_LOG'), row(at(15), 'DATA_EXPORT_AUDIT_LOG')]).lastNormal, at(9), 'one of the two is from before it');
     for (const [time, order] of [[at(-21), 'before'], [at(8, 45), 'before'], [at(9), 'unclear'], [at(14), 'unclear'], [at(20), 'after']]) assert.equal(exported([row(time, 'DATA_EXPORT_AUDIT_LOG')]).jobs[0].order, order);
     assert.equal(exported([row(at(-21) - 1, 'DATA_EXPORT_AUDIT_LOG')]).outcome, 'clear', 'more than half an hour before the last normal check');
 });
