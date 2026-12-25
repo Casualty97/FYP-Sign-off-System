@@ -4,6 +4,7 @@
 
 **Where the code is**
 
+- backend/features/analysis/wordRules.js (what the words of a text say: the tone, the reason for it, the flagged words)
 - backend/features/analysis/cacheStore.js, flagged.js
 - backend/features/analysis/summary.js (the sentences on top of Feedback Reports)
 - analysis routes still inside backend/features/admin/routes.js (analysis_modes, classifySentiment, feedback-insight-summary)
@@ -19,7 +20,19 @@ The flagged list on Feedback Reports has one row per submission, the newest firs
 
 The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of the incident settings (`localAi` in backend/data/aiops-settings.json, 17 Nov 2026). Off, or when the page could not read the switch: the page leaves these modes and the AI cache storage button out, so only the rule-based analysis stands there (refreshAnalysisModes in frontend/admin/js/analysis.js, run when Feedback Reports opens), and GET /feedback-insight-summary and GET /feedback-sentiment-analysis answer 409 before any analysis starts or any result is cached. Rule-Based Analysis always works.
 
-Flagged words (backend/features/analysis/flagged.js): a submission is on the flagged list of Feedback Reports, and gets no leaf on the tree, when its pledge or one of its answers holds a word of the list. In a pledge the word "rubbish" does not count (25 Dec 2026): one of the pledges that the kiosk suggests is to pick up rubbish, and before this change everybody who chose it got no leaf. In an answer the word still counts. A test checks every suggested pledge of the default settings.
+**How the rules read a text** (backend/features/analysis/wordRules.js, 26 Dec 2026)
+
+- One function, judge(text, question), gives the tone, the words that made it and the flagged words. Feedback Reports, the Dashboard notice "Negative feedback needs review" and the flagged list all use it. Before this change the two pages looked for pieces of text, so "tissue" held "issue" and "unfriendly" held "friendly".
+- A word counts whole, with its usual endings and a few typing mistakes. "Not", "no", "never" and "without" reach the next few words of the same part of the sentence: "not good" is a complaint, "never boring" is none. Fixed phrases such as "not bad", "can't wait" and "waste of time" are read first.
+- A sentence about the environment and an answer to "What did you learn today?" say nothing about the visit, so "plastic is bad for turtles" is neutral. A question is neutral too, unless it asks why something is bad.
+- When a text holds praise and a complaint, one side needs two words more than the other. Otherwise it is neutral.
+- Neutral also means that the rules do not know. They read English, some Singlish and a few Malay words and emoji. Chinese and Tamil answers are always neutral, and so is irony. Under each response, "Because of" shows the words that decided.
+- The concerns, compliments, examples and suggested actions come from the parts of the text that made its tone.
+- The rules were built and tested with 225 made up sentences (tests/unit/helpers/visitorSentences.js). They are no measurement of real feedback, so the page gives no accuracy figure.
+
+A pledge is picked from a list and says nothing about the visit. In every mode the pledges are left out of the tone, the categories and the Dashboard notice, and the summary shows how many were left out.
+
+Flagged words (backend/features/analysis/flagged.js): a submission is on the flagged list of Feedback Reports, and gets no leaf on the tree, when its pledge or one of its answers holds a word of the list. Since 26 Dec 2026 a mild word such as "bad", "problem" or "error" does not count when "not" takes it back ("not bad", "no problem") or when the words next to it speak of the environment ("climate change is a big problem"). An insult always counts, also after "not". The rules look only at the words around the flagged word and never at the question, because the tree gets the answers of a visitor as one text without the questions. A flagged word in the name is shown as "In the name". It hides nothing from the tree page. In a pledge the word "rubbish" does not count (25 Dec 2026): one of the pledges that the kiosk suggests is to pick up rubbish, and before this change everybody who chose it got no leaf. In an answer the word still counts. A test checks every suggested pledge of the default settings.
 
 **How a model answer is read** (backend/features/admin/feedbackModels.js)
 

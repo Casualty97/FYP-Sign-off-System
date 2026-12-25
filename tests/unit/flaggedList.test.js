@@ -84,4 +84,17 @@ test('one submission with several flagged texts is one row', async () => {
     assert.ok(html.includes('so &lt;bad>'));
     assert.equal(page.part('flagged-feedback-summary').textContent, '2 flagged texts in 1 submission. These submissions are hidden from the tree page.');
 });
+
+test('a word in the name reads "In the name" and is never said to be hidden from the tree', async () => {
+    const page = flaggedPage(), name = (id) => ({ feedback_id: id, name: '<b>Idiot</b>', source: 'Name', text: '<b>Idiot</b>', matchedKeywords: ['idiot'] });
+    const load = async (flagged) => { page.answer = { success: true, flagged }; await page.loadFlaggedFeedback(); return [page.part('flagged-feedback-table-body').innerHTML, page.part('flagged-feedback-summary').textContent]; };
+    let [html, summary] = await load([name(4)]);
+    assert.match(html, /<td>In the name<\/td>/);
+    assert.equal(html.includes('<b>'), false);
+    assert.equal(summary, '1 visitor name holds a flagged word. A name alone hides nothing from the tree page.');
+    [html, summary] = await load([name(4), { feedback_id: 4, source: 'Answer', text: 'so bad', matchedKeywords: ['bad'] }, name(5)]);
+    assert.deepEqual(page.seen(), [5, 4]);
+    assert.match(html, /<td>Feedback and name<\/td>/);
+    assert.equal(summary, '1 flagged text in 1 submission. These submissions are hidden from the tree page. 2 visitor names hold a flagged word. A name alone hides nothing from the tree page.');
+});
 // <Jun Kai end>
