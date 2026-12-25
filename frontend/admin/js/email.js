@@ -234,12 +234,12 @@ async function loadEmailPreview() {
     const fresh = frame.cloneNode();
     fresh.srcdoc = p.html || '';
     fresh.hidden = false;
-    document.getElementById('email-preview-frame').replaceWith(fresh);
+    frame.replaceWith(fresh);
     if (empty) empty.hidden = true;
   } catch (err) {
     if (asked !== emailPreviewAsked) return;
     console.error(err);
-    document.getElementById('email-preview-frame').hidden = true;
+    frame.hidden = true;
     if (empty) { empty.hidden = false; empty.textContent = `The preview could not be built: ${err.message}`; }
   }
 }

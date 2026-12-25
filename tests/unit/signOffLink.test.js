@@ -463,14 +463,14 @@ test('the email preview adds no step of its own to Back and Forward, and the new
     assert.deepEqual([page.frame.name, page.frame.srcdoc, page.frame.hidden, 'srcdoc' in first], ['frame copy copy', '<p>Hello</p>', false, false]);
     // two at the same time, the answers in either order, and a newest one that fails hides the older one
     answer = () => new Promise((resolve) => { waits.push(resolve); });
-    for (const [order, last, shown] of [[[0, 1], true, 'new'], [[1, 0], true, 'new'], [[0, 1], false, null], [[1, 0], false, null]]) {
+    const text = (html) => ({ success: true, preview: { html } }), failed = { success: false, error: 'x' };
+    for (const [order, older, newest, shown] of [[[0, 1], text('old'), text('new'), 'new'], [[1, 0], text('old'), text('new'), 'new'], [[0, 1], text('old'), failed, null], [[1, 0], text('old'), failed, null], [[1, 0], failed, text('new'), 'new']]) {
         waits.length = 0;
         const both = [ctx.load(), ctx.load()];
         await settle();
-        const say = [() => waits[0]({ success: true, preview: { html: 'old' } }), () => waits[1](last ? { success: true, preview: { html: 'new' } } : { success: false, error: 'x' })];
-        for (const i of order) { say[i](); await settle(); }
+        for (const i of order) { waits[i]([older, newest][i]); await settle(); }
         await Promise.all(both);
-        assert.equal(page.frame.hidden ? null : page.frame.srcdoc, shown, order.join() + ' ' + last);
+        assert.equal(page.frame.hidden ? null : page.frame.srcdoc, shown, order.join() + ' ' + newest.success);
     }
 });
 
