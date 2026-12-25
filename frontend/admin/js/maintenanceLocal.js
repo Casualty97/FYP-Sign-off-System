@@ -171,6 +171,10 @@ const maintenanceLocal = (() => {
         return list.length === 1 && list[0].ok !== fine;
     }
 
+    // the band answers first whether visitors can sign off. While the kiosk is closed nobody is stopped
+    const NO_SAVE = [WORDS.unreachable, WORDS.error, WORDS.mixed];
+    const first = (w, base) => (base !== 'meant' && NO_SAVE.some((x) => x.text === w.text) ? 'Visitors may not be able to sign off: ' + w.text[0].toLowerCase() + w.text.slice(1) : w.text);
+
     // the band over the map while the panel shows: a path check that passed before the database stopped working must
     // not read as "all working". An open fault keeps its own sentence
     function band(v, said, local, mode) {
@@ -180,7 +184,7 @@ const maintenanceLocal = (() => {
         if (base === 'fault' || (base === 'fixing' && !v.back)) return null;
         // v.open and v.back: the sentence starts with "Visitors can sign off", which nobody knows while the database does not work
         const lead = base === 'ok' || v.open || v.back ? 'The last visitor path check passed.' + (v.back ? ' The kiosk server is back up.' : '') : String(said.text || '');
-        return { s: 'warn', icon: 'alert', pill: said.pill || 'Needs a look', dot: w.title, text: w.text, lead };
+        return { s: 'warn', icon: 'alert', pill: said.pill || 'Needs a look', dot: w.title, text: first(w, base), lead };
     }
 
     // The Database box of the map while the panel shows: the green of a path check that ran before the database stopped
