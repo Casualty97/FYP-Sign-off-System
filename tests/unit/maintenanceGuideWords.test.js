@@ -19,6 +19,7 @@ const ctx = vm.createContext({ document: { getElementById: () => null }, inciden
 vm.runInContext('var window = globalThis;', ctx);
 vm.runInContext(read('analysis.js').match(/function escapeHtml\(text\) \{[^}]*\}/)[0], ctx, { filename: 'analysis.js' });
 vm.runInContext(read('vips.js').match(/function escapeHtmlSafe\(value\) \{[\s\S]*?\n\}/)[0], ctx, { filename: 'vips.js' });
+vm.runInContext(read('uiKit.js').match(/const UI_ICON_PATHS = \{[\s\S]*?\n\};/)[0] + '\n' + read('uiKit.js').match(/function uiIcon\(name, size = 16\) \{[\s\S]*?\n\}/)[0], ctx, { filename: 'uiKit.js' });
 vm.runInContext(read('incidents.js').match(/function incidentStepHtml\(text, busiest\) \{[\s\S]*?\n\}/)[0], ctx, { filename: 'incidents.js' });
 const SOURCE = read('maintenanceGuide.js');
 const guide = vm.runInContext(`${SOURCE}\nmaintenanceGuide;`, ctx, { filename: 'maintenanceGuide.js' });
@@ -101,7 +102,9 @@ function guideOf(events, row = {}, outer = {}, when = {}) {
 // everything that was drawn in this file is kept, for the test of the words that no sentence may hold
 const shown = [];
 const VIEW = { shownFor: 0, clock, sending: null, unsaved: null, notice: null, local: false };
-const html = (g, view = {}) => { const out = guide.panel(g, { ...VIEW, ...view }); shown.push(out); return out; };
+const parts = (g, view = {}) => guide.panel(g, { ...VIEW, ...view });
+// the whole panel in one piece: the note, the next step, what was found so far, and all checks
+const html = (g, view = {}) => { const { note, next, found, all } = parts(g, view), out = note + next + found + all; shown.push(out); return out; };
 // the words of a piece of the page, without its tags
 const words = (text) => String(text).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 const say = (g, view) => words(html(g, view));
@@ -125,8 +128,10 @@ test('every code of the rules and of the routes has words of its own, and an unk
         // the table itself, so a code that only gets the stand in sentence fails here
         assert.deepEqual(Object.keys(guide.WORDS[list]).sort(), [...codes].sort(), list);
         for (const code of codes) {
-            const text = guide.say(list, code, FACTS, VIEW);
-            assert.ok(text.length > 2 && text !== guide.UNKNOWN, `${list}.${code}: ${text}`);
+            // a next step has a title and a text, and some have a warning
+            const texts = list !== 'next' ? [guide.say(list, code, FACTS, VIEW)] : Object.values(guide.WORDS.next[code]).map((entry) => (typeof entry === 'function' ? entry(FACTS, (time) => clock(time)) : entry));
+            if (list === 'next') assert.ok(texts.length >= 2 && !Object.keys(guide.WORDS.next[code]).some((part) => !['title', 'text', 'dont'].includes(part)), code);
+            for (const text of texts) assert.ok(text.length > 2 && text !== guide.UNKNOWN, `${list}.${code}: ${text}`);
         }
     }
     for (const [list, code] of [['reason', 'new-code'], ['no-list', 'lead'], ['reason', 'constructor'], ['reason', '__proto__'], ['reason', undefined], ['reason', ['staff']], ['WORDS', 'reason'], ['button', 'backup']]) {
