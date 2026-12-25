@@ -80,6 +80,24 @@ test('a certificate with a key that does not belong to it is replaced', () => {
     assert.equal(httpsCert.problemWith(made.cert, made.key), '');
 });
 
+test('another program holds the old files for a moment: the new certificate is saved all the same', (t) => {
+    const dir = tempDir();
+    write(dir, httpsCert.makeCert({ days: 10 }));
+    const rename = fs.renameSync;
+    let refused = 0;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (refused % 4 < 3) { refused++; throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); }
+        refused++;
+        return rename(from, to);
+    });
+    const warnings = [];
+    const made = httpsCert.loadOrMake(dir, { log() {}, warn: (m) => warnings.push(m) });
+    assert.deepEqual(warnings, []);
+    assert.equal(refused, 8, 'three refusals for each of the two files');
+    assert.deepEqual(files(dir), { key: made.key, cert: made.cert });
+    assert.deepEqual(fs.readdirSync(dir).sort(), [httpsCert.CERT_FILE, httpsCert.KEY_FILE].sort(), 'no temporary file stays');
+});
+
 test('when no certificate can be saved the server runs on plain http (null), nothing is thrown', () => {
     const blocker = path.join(tempDir(), 'not-a-folder');
     fs.writeFileSync(blocker, 'x');
