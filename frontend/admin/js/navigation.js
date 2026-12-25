@@ -710,6 +710,8 @@ function showPage(pageName) {
     } else if (pageName === 'hardware') {
         loadHardware();
         startHardwarePolling();
+    } else if (pageName === 'ai-settings') {
+        loadAiSettingsPage(); // here and not on the links, so a refresh loads the switches too
     } else if (pageName === 'visitor-archive') {
         vaLoad();
         vaStartPolling();

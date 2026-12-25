@@ -352,7 +352,7 @@
                             <span class="nav-label">Assets</span>
                         </a>
                         <!-- <Jun Kai/> AI Settings: every AI feature on or off (System Admins) -->
-                        <a href="#" onclick="showPage('ai-settings'); loadAiSettingsPage();" class="nav-item" data-admin-only>
+                        <a href="#" onclick="showPage('ai-settings');" class="nav-item" data-admin-only>
                             <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 2.4 1.2 4.5 3 5.7V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.3c1.8-1.2 3-3.3 3-5.7a7 7 0 0 0-7-7z"></path><line x1="9" y1="22" x2="15" y2="22"></line></svg></span>
                             <span class="nav-label">AI Settings</span>
                         </a>
@@ -4058,6 +4058,8 @@
                     </div>
 
                     <p id="ai-settings-held" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
+                    <div id="ai-settings-off-again" class="ai-off-again" hidden><button type="button" class="ui-btn ui-btn-secondary" id="ai-settings-off-btn" onclick="saveAiSetting('all', false)">Turn all AI off</button></div>
+                    <p id="ai-settings-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
 
                     <div class="ui-card ai-card">
                         <label class="ai-row ai-row-master">
@@ -4066,7 +4068,7 @@
                                 <small>Off: none of the features below runs an AI model or sends anything to an online AI service, whatever the switches below say. Each switch keeps its own setting for when this is on again.</small>
                             </span>
                             <span class="ai-row-state" id="ai-settings-all-state"></span>
-                            <span class="ui-switch ai-row-switch"><input type="checkbox" id="ai-settings-all" aria-label="All AI features"><span class="ui-switch-track"></span></span>
+                            <span class="ui-switch ai-row-switch"><input type="checkbox" id="ai-settings-all" aria-label="All AI features" disabled><span class="ui-switch-track"></span></span>
                         </label>
                     </div>
 
@@ -4188,7 +4190,7 @@
                                         <span class="ui-fact-hint" id="incidents-advisor-help"></span>
                                     </div>
                                     <!-- <Jun Kai start> the switch for all AI models is on the AI Settings page now -->
-                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings'); loadAiSettingsPage();">AI Settings</button> page.</p>
+                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
                                     <div class="inc-drawer-callout inc-drawer-callout-quiet" id="incidents-ai-all-off" hidden>All AI features are switched off on the AI Settings page, so the advisor gives rule-based advice.</div>
                                     <!-- <Jun Kai end> -->
                                 </section>
@@ -4402,6 +4404,7 @@
                     </div>
                     <!-- the open CPU, memory, GPU or disk incident, or a quiet link to the incidents on the Maintenance &amp; Diagnostics page (incidents.js) -->
                     <div class="hw-inc" id="hardware-incidents-note" hidden></div>
+                    <p id="hardware-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p><!-- <Jun Kai/> -->
                     <div class="hw-room">
                         <!-- <Jun Kai start> the cards' column: how fresh the numbers are, then the cards -->
                         <div class="hw-side">
@@ -4561,6 +4564,7 @@
                                 <button type="button" class="ui-btn ui-btn-icon inc-drawer-close" onclick="closeHardwareSettings()" aria-label="Close" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                             </div>
                             <div class="inc-drawer-body" id="hardware-drawer-body">
+                                <p id="hardware-drawer-problem" class="ui-note ui-note-warn" role="status" hidden></p><!-- <Jun Kai/> -->
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Forecast sampling</div>
                                     <div class="hw-drawer-text">The graphs and the forecast are built from these samples. A forecast needs samples going back at least as far as it looks ahead, and a CPU, memory or GPU forecast line is only drawn once it has beaten simple guesses when replayed on these samples. Forecasts more than 2 days ahead also use the daily summaries, which are kept for good.</div>
@@ -5197,10 +5201,20 @@
                         <!-- <Jun Kai start> what the automation did: a drawer from the right -->
                         <div class="ui-row">
                             <button type="button" class="ui-btn ui-btn-secondary" id="schedule-history-btn" onclick="openScheduleHistory()" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></svg>History</button>
-                            <button class="ui-btn ui-btn-primary" onclick="showAddScheduleModal()">New policy</button>
+                            <button class="ui-btn ui-btn-primary" id="policy-new" onclick="showAddScheduleModal()">New policy</button>
                         </div>
                         <!-- <Jun Kai end> -->
                     </div>
+
+                    <!-- <Jun Kai start> while the policy file or the mode file cannot be used -->
+                    <p id="policies-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
+                    <button type="button" class="ui-btn ui-btn-secondary ui-file-again" id="policies-again" onclick="savePoliciesAgain()" hidden></button>
+                    <p id="mode-problem" class="ui-note ui-note-warn ui-note-file" role="status" hidden></p>
+                    <div class="ui-row ui-file-again" id="mode-again" role="group" aria-label="Save the mode again" hidden>
+                        <button type="button" class="ui-btn ui-btn-secondary" onclick="saveModeAgain('auto')">Save as automatic mode</button>
+                        <button type="button" class="ui-btn ui-btn-secondary" onclick="saveModeAgain('manual')">Save as manual mode</button>
+                    </div>
+                    <!-- <Jun Kai end> -->
 
                     <!-- <Jun Kai start> -->
                     <div class="policy-tiles">

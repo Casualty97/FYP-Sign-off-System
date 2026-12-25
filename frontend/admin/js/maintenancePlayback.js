@@ -98,7 +98,8 @@ const maintenancePlayback = (() => {
         // step 1 carries whether the kiosk was meant to be open, the same shape as the live walk (probes.js)
         const stepOf = (s) => {
             const out = { key: s.key, state: s.state, summary: s.summary || '' };
-            if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null };
+            if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null,
+                byAdmin: snap.closedBy === 'admin' && !snap.opensAt }; // snapshots.js: 'admin', or the name of the policy
             return out;
         };
         // whether a failed check could open an incident then, as the snapshot saved it (migration 022); 'unknown' before
@@ -232,11 +233,6 @@ const maintenancePlayback = (() => {
         // with no snapshot, whether the kiosk was open is not known: the Kiosk server box then only says what its own
         // check saw (Running), and step 1 shows on the Admin server box
         const snap = st.snap;
-        if (nodes.kiosk && nodes.kiosk.s === 'closed' && snap && snap.closedBy === 'admin') {
-            nodes.kiosk.title = 'Closed by an admin';
-            const start = chips.find((c) => c && c.key === 'start' && c.s === 'closed');
-            if (start) start.b = 'Closed by an admin';
-        }
         if (typeof tones === 'function') tones(nodes, st.incidents);
         const tablets = snap && snap.tablets ? snapTablets(snap.tablets, t) : null;
         const health = tablets ? st.health.filter((c) => c.key !== 'tablets').concat([tablets]) : st.health;

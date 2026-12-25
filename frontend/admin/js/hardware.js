@@ -54,6 +54,7 @@ const HARDWARE_RANGE_SAME = { '1d': '24h', '1w': '7d' };
 let hardwareRetentionDays = 30;
 let hardwareIntervalSeconds = 60;
 let hardwareSaved = null; // the settings as last loaded, to tell what a save changes
+let hardwareProblem = null; // <Jun Kai/> why the settings file cannot be used, or null
 // <Jun Kai start> the graph's Past / Forecast switch (17 Nov 2026). Past shows what was measured over hardwareRange;
 // Forecast shows half the forecast length before now, then hardwareHorizon hours ahead. The chips are the same buttons
 // in both modes. The view is kept in this browser (localStorage) and starts as Past, 24 hours.
@@ -232,6 +233,12 @@ function hardwareDiskWait(wait) {
     const more = Math.max(1, need - have);
     return `Needs ${more} more ${more === 1 ? 'day' : 'days'} of disk readings (${have} of ${need} recorded)`;
 }
+
+// when the disk is full, and what says that the estimate is an old one (disk.stale: no reading for more than a day)
+const hardwareDiskFull = (disk) => (disk.daysUntilFull === null ? 'Not growing' : disk.passed ? 'Date has passed' : hardwareDaysWords(disk.daysUntilFull));
+const hardwareDiskOld = (disk) => (disk && disk.stale ? `Last estimate from ${new Date(disk.measuredAt).toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}, newer readings are not available` : '');
+// the line under the disk number
+const hardwareDiskNext = (disk) => (!disk ? 'forecast not ready' : (disk.stale ? 'last estimate: ' : '') + (disk.daysUntilFull === null ? 'not growing' : disk.passed ? 'date has passed' : `full in ${hardwareDaysWords(disk.daysUntilFull)}`));
 
 function hardwareDaysWords(days) {
     return days > 3650 ? '10+ years' : `${days} day${days === 1 ? '' : 's'}`;
@@ -758,8 +765,8 @@ function hardwareForecastFacts(key, info, current) {
         const free = Math.max(0, disk.totalGb - disk.lastUsedGb);
         return [
             [ahead, at === null ? '–' : `${at.toFixed(0)}%`, disk.daysUntilFull === null ? 'not growing, so it stays level' : 'if the growth carries on'],
-            ['Disk full in', disk.daysUntilFull === null ? 'Not growing' : hardwareDaysWords(disk.daysUntilFull), `${free.toFixed(0)} of ${Number(disk.totalGb).toFixed(0)} GB free`],
-            ['Growth', `${disk.gbPerDay} GB per day`, `over the last ${disk.spanDays} days`]
+            ['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `${free.toFixed(0)} of ${Number(disk.totalGb).toFixed(0)} GB free`],
+            ['Growth', `${disk.gbPerDay} GB per day`, `over ${disk.stale ? '' : 'the last '}${disk.spanDays} days`]
         ];
     }
     const part = info.parts[key];
@@ -974,7 +981,7 @@ function renderHardwareForecast(forecast, latest) {
         set(`hardware-${key}-next`, part.ready ? `${part.end.value.toFixed(0)}% in ${info.words}` : part.withheld ? 'no forecast line' : 'forecast not ready'); // <Jun Kai/>
     }
     const disk = info.parts.disk.disk;
-    set('hardware-disk-next', !disk ? 'forecast not ready' : disk.daysUntilFull === null ? 'not growing' : `full in ${hardwareDaysWords(disk.daysUntilFull)}`);
+    set('hardware-disk-next', hardwareDiskNext(disk));
     const fitDays = disk ? Math.round(disk.spanDays) : 0;
     const fitWords = fitDays >= 1 ? `of the last ${fitDays === 1 ? 'day' : `${fitDays} days`}` : 'measured so far';
     hardwareDiskForecastText = disk && disk.daysUntilFull === null ? 'Used space on the project drive. It is not growing, so the dashed line stays level.' : `Used space on the project drive. The dashed line continues the growth ${fitWords}.`;
@@ -994,8 +1001,8 @@ function renderHardwareForecast(forecast, latest) {
             return [label, `${part.end.value.toFixed(0)}%`, info.daily ? `usual daily average, ${likely}` : likely];
         });
         if (!disk) cells.push(['Disk full in', '–', info.parts.disk.reason]);
-        else if (disk.daysUntilFull === null) cells.push(['Disk full in', 'Not growing', `${disk.gbPerDay} GB per day over the last ${disk.spanDays} days`]);
-        else cells.push(['Disk full in', hardwareDaysWords(disk.daysUntilFull), `growing ${disk.gbPerDay} GB per day over the last ${disk.spanDays} days`]);
+        else if (disk.daysUntilFull === null) cells.push(['Disk full in', 'Not growing', hardwareDiskOld(disk) || `${disk.gbPerDay} GB per day over the last ${disk.spanDays} days`]);
+        else cells.push(['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `growing ${disk.gbPerDay} GB per day over the last ${disk.spanDays} days`]);
         box.innerHTML = cells.map(([l, v, h]) => `<div><span class="ui-fact-label">${escapeHtmlSafe(l)}</span><span class="ui-fact-value">${escapeHtmlSafe(v)}</span><span class="ui-fact-hint">${escapeHtmlSafe(h)}</span></div>`).join('');
     }
     const rough = document.getElementById('hardware-forecast-rough');
@@ -1042,6 +1049,8 @@ function renderHardwareSettings(overview) {
     hardwareRetentionDays = settings.retentionDays || 30;
     hardwareIntervalSeconds = settings.intervalSeconds || 60;
     hardwareSaved = { ...settings };
+    hardwareProblem = overview.problem || null; // <Jun Kai/>
+    uiFileProblem('hardware-problem', hardwareProblem); // <Jun Kai/>
     set('hardware-interval-text', hardwareSpell('interval', settings.intervalSeconds || 60));
     set('hardware-retention-text', hardwareSpell('retention', settings.retentionDays || 30));
     // <Jun Kai/> the fields are filled when the Settings drawer opens (openHardwareSettings), never under someone's typing
@@ -1482,6 +1491,7 @@ function fillHardwareDrawer() {
         if (hardwareSaved[field.key] !== undefined) fillHardwareField(name, hardwareSaved[field.key]);
     }
     fillHardwareAlertRows(hardwareAlerts);
+    uiFileProblem('hardware-drawer-problem', hardwareProblem); // <Jun Kai/> belongs to the values just filled in
     const admin = hardwareIsSystemAdmin();
     document.querySelectorAll('#hardware-alerts-rows input').forEach((input) => { input.disabled = !admin; });
     const note = document.getElementById('hardware-alerts-admin');
@@ -1521,8 +1531,24 @@ function closeHardwareSettings() {
     setTimeout(() => { if (drawer.open) drawer.close(); }, 180);
 }
 
+// the settings the server has now, into the drawer
+async function refillHardwareDrawer() {
+    const data = await fetch('/api/admin/hardware/settings').then((response) => response.json());
+    if (!data.success) return;
+    hardwareSaved = { ...data.settings };
+    hardwareAlerts = data.alerts;
+    hardwareProblem = data.problem;
+    fillHardwareDrawer();
+}
+
 async function saveHardwareSettings() {
     if (hardwareDrawerBusy || hardwareDrawerWaiting) return;
+    const back = await uiFileIsBack('hardware-drawer-problem', '/api/admin/hardware/settings', refillHardwareDrawer);
+    if (back) {
+        hardwareDrawerStatus(back, 'error');
+        return;
+    }
+    const whole = Boolean(hardwareProblem); // a broken file is written new, with every setting in the drawer
     // the forecast length is picked on the graph now (17 Nov 2026): the saved one goes back unchanged
     const sampling = { forecastHours: hardwareSaved.forecastHours };
     for (const [name, field] of Object.entries(HARDWARE_SETTING_FIELDS)) {
@@ -1535,7 +1561,7 @@ async function saveHardwareSettings() {
         sampling[field.key] = result.value;
     }
     let alerts = null;
-    if (hardwareIsSystemAdmin() && hardwareAlertsDirty()) {
+    if (hardwareIsSystemAdmin() && (whole || hardwareAlertsDirty())) {
         const read = readHardwareAlerts();
         if (read.error) {
             hardwareDrawerStatus(read.error, 'error');
@@ -1549,7 +1575,7 @@ async function saveHardwareSettings() {
         closeHardwareSettings();
         return;
     }
-    await hardwareSaveAll({ sampling: samplingChanged ? sampling : null, alerts });
+    await hardwareSaveAll(whole ? { sampling: { ...sampling, alerts }, alerts: null } : { sampling: samplingChanged ? sampling : null, alerts });
 }
 
 // PUT one part; a refused alert line is marked in the drawer
@@ -1573,9 +1599,14 @@ async function hardwareSaveAll(pending) {
     const saved = [];
     try {
         if (pending.sampling) {
-            await hardwarePut('/api/admin/hardware/settings', pending.sampling);
-            hardwareSaved = { ...hardwareSaved, ...pending.sampling };
+            const data = await hardwarePut('/api/admin/hardware/settings', pending.sampling);
+            hardwareSaved = data.settings;
             saved.push('sampling');
+            if (pending.sampling.alerts) {
+                hardwareAlerts = data.alerts;
+                hardwareProblem = null;
+                saved.push('alerts');
+            }
         }
         if (pending.alerts) {
             const data = await hardwarePut('/api/admin/hardware/alert-lines', { alerts: pending.alerts });

@@ -39,11 +39,10 @@ const ROUNDS_SQL = `SELECT id, checked_at, check_key, status, latency_ms FROM he
 const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_archives
     WHERE (started_at <= ? AND (finished_at >= ? OR (started_at >= ? AND finished_at < started_at)))
     OR status IN (?) ORDER BY started_at DESC LIMIT ?`;
-// The exports, downloads, clean ups and deletes that the second check counts all write their row straight into the table.
-// None of them goes through core/audit.js, whose entries wait in files on this PC while the database does not answer. A
-// row that the database did not take is lost, and the clean up that runs by itself (archive/retention.js) writes none. So
-// an empty list only says that none is recorded. Sign ins and other actions are not asked for: many of them would fill
-// the list and push out the one export that matters
+// The rows that the second check counts. They go through core/audit.js, whose entries wait in files on this PC while the
+// database does not answer, so exports() below asks for those too. The clean up that runs by itself
+// (archive/retention.js) writes none. So an empty list only says that none is recorded. Sign
+// ins and other actions are not asked for: many of them would fill the list and push out the one export that matters
 const AUDIT_SQL = `SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ?
     AND (action IN (?) OR action LIKE 'DATA_EXPORT%') ORDER BY created_at LIMIT ?`;
 const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';
@@ -105,6 +104,7 @@ function createRecords(given) {
         recorder: () => require('../aiops/healthRecorder'),
         archive: () => require('../archive/visitorRunner'),
         hardware: () => require('../hardware/settings'),
+        waiting: () => require('../../core/pendingAudit').counts(), // null when no server runs, then nothing waits
         readings: readWindow, diagnose, saved: savedCopies, ...given
     };
     const oneRead = createOneRead({ waitMs: d.waitMs });
@@ -207,8 +207,13 @@ function createRecords(given) {
                 return { cut, rows, busy: before || runner.isBusy(), now: d.now() };
             },
             async exports() {
+                // Asked before the table is read, because an entry can arrive there in between. The counts do not say what
+                // waits, so any entry from before the end of that time can be an export: a row without an action. When there is
+                // no time to ask about, the check already says why it is not known
+                const kept = d.waiting();
+                const waits = !asked.reason && kept && (!kept.readable || (kept.waiting > 0 && timeOf(kept.oldestAt) <= archiveTo));
                 const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action }));
-                return { cut, rows, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
+                return { cut, rows: waits ? [...rows, { at: null, action: null }] : rows, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };
             },
             async servers() {
                 // the events of this opening alone: a closing that was not saved would join it with the one before

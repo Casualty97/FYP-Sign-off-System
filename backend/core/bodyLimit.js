@@ -26,7 +26,8 @@ const UNREADABLE = 'The server could not read what was sent. Reload the page and
 function answerBodyError(err, req, res, next) {
     const status = Number(err && err.status);
     if (!(status >= 400 && status < 500)) return next(err);
-    console.warn(`⚠️ ${req.method} ${forLog(req.path)}: the body was refused (${status}, ${err.type || 'not readable'})`);
+    const address = forLog(req.path).replace(/(\/vips\/).+/i, '$1...'); // the name of a VIP is a part of the address
+    console.warn(`⚠️ ${req.method} ${address}: the body was refused (${status}, ${err.type || 'not readable'})`);
     const tooLarge = err.limit === LARGE_BYTES ? TOO_LARGE_PICTURE : TOO_LARGE;
     res.status(status).json({ success: false, error: err.type === 'entity.too.large' ? tooLarge : UNREADABLE });
 }

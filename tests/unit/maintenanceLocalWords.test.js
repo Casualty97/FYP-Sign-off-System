@@ -247,8 +247,8 @@ test('the next question goes out at once only when a new answer disagrees', () =
 });
 
 test('the band never says all working while the database is not answering, and an open fault keeps its own sentence', () => {
-    const ok = { s: 'ok', base: 'ok', pill: 'All working', icon: 'check', text: 'Everything a visitor needs is working.', sub: 'Checked 2 min ago.' };
-    const said = { text: 'Everything a visitor needs is working again.', sub: 'Fixed by itself.', pill: '' };
+    const ok = { s: 'ok', base: 'ok', pill: 'Ready', icon: 'check', text: 'Visitors can sign off.', sub: 'Checked 2 min ago.' };
+    const said = { text: 'The sign off checks pass again.', sub: 'Fixed by itself.', pill: '' };
     assert.deepEqual(ml.band(ok, said, down()), { s: 'warn', icon: 'alert', pill: 'Needs a look', dot: 'Database not reachable', text: 'The database is not reachable.', lead: 'The last visitor path check passed.' });
     // a check that is running keeps the state of the run before it
     assert.equal(ml.band({ s: 'checking', base: 'ok' }, said, down()).lead, 'The last visitor path check passed.');
@@ -306,7 +306,7 @@ test('why the database is not answering is said in fixed words, with a plain err
 });
 
 test('a database that answers with an error is not called not reachable: every heading follows the kind of fault', () => {
-    const ok = { s: 'ok', base: 'ok', pill: 'All working', text: 'Everything a visitor needs is working.' };
+    const ok = { s: 'ok', base: 'ok', pill: 'Ready', text: 'Visitors can sign off.' };
     const said = (local) => {
         const panel = ml.view(local), band = ml.band(ok, { text: '' }, local), nodes = { database: { s: 'ok', line: 'Saving works', title: '' } };
         ml.tone(nodes, local);
@@ -354,7 +354,7 @@ test('a database that comes and goes, parts that could not be read and a databas
     assert.deepEqual(ml.view(up(), { mode: 'back' }).lead, ['The database answers again. This panel stays until the database has answered 2 checks in a row and the page has read the Maintenance overview again.']);
     assert.equal(ml.view(up(), { mode: 'back' }).title, 'Database answers again');
     // the band and the map never say all working while one of these is up
-    const ok = { s: 'ok', base: 'ok', pill: 'All working', text: 'Everything a visitor needs is working.' };
+    const ok = { s: 'ok', base: 'ok', pill: 'Ready', text: 'Visitors can sign off.' };
     for (const [mode, dot, text, line] of [['mixed', 'Database comes and goes', 'The database comes and goes.', 'Comes and goes'],
         ['partial', 'Parts of the page could not be read', 'The database answers, but parts of this page could not be read.', 'Parts not read'],
         ['back', 'Database answers again', 'The database answers again. The page is reading the Maintenance overview again.', 'Answers again']]) {
@@ -1098,11 +1098,12 @@ test('the incident list keeps the status of its last failed load for the databas
 // ---- "none" about a list that could not be read ----
 
 globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
+const { withReadiness } = require('./helpers/readiness');
 const mv = vm.runInThisContext(`${read('maintenanceVerdict.js')}\nmaintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
 const NOW = Date.parse('2026-12-05T06:00:00Z');
 const okSteps = () => ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, label: key, state: 'ok', ms: 20, summary: '', detail: key === 'start' ? { open: true, opensAt: null } : undefined }));
-const overview = (more) => Object.assign({ state: 'ok', note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: new Date(NOW + 3 * MIN).toISOString(),
-    lastRun: { at: new Date(NOW - 2 * MIN).toISOString(), trigger: 'timer', state: 'ok', steps: okSteps() } }, more);
+const overview = (more, now = NOW) => withReadiness(Object.assign({ state: 'ok', note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: new Date(NOW + 3 * MIN).toISOString(),
+    lastRun: { at: new Date(NOW - 2 * MIN).toISOString(), trigger: 'timer', state: 'ok', steps: okSteps() } }, more), { now });
 const kioskSilent = { kioskServer: { answers: false, open: true, checkedAt: new Date(NOW - 4 * MIN).toISOString(), stale: false } };
 
 // the incident part of the page (maintenanceIncidents.js) with stand-ins for the page parts it writes to
@@ -1150,10 +1151,10 @@ test('before the first load and after a failed load, the page never works out th
 
 test('the band does not say that no incident is open for a silent kiosk server when the list could not be read', () => {
     const read1 = mv.verdict(overview(kioskSilent), { now: NOW, kiosk: null });
-    assert.equal(read1.sub, 'The tablets still work. No incident is open for it. Checked 4 min ago.');
+    assert.equal(read1.sub, 'Visitors can still sign off. No incident is open for it. Checked 4 min ago.');
     const lost = mv.verdict(overview(kioskSilent), { now: NOW, kiosk: undefined, kioskUnread: true });
     assert.deepEqual([lost.s, lost.text], ['warn', 'The kiosk server is not answering.']);
-    assert.equal(lost.sub, 'The tablets still work. Whether an incident is open for it could not be read just now. Checked 4 min ago.');
+    assert.equal(lost.sub, 'Visitors can still sign off. Whether an incident is open for it could not be read just now. Checked 4 min ago.');
     // the mark of the status route counts again while the list cannot be read
     const marked = Object.assign(overview(kioskSilent), { kioskDown: { id: 7, since: new Date(NOW - 10 * MIN).toISOString() } });
     assert.equal(mv.verdict(marked, { now: NOW, kiosk: undefined, kioskUnread: true }).s, 'fault');
@@ -1162,7 +1163,7 @@ test('the band does not say that no incident is open for a silent kiosk server w
     assert.match(mv.verdict(overview(Object.assign({ alarms: 'detection-off' }, kioskSilent)), { now: NOW, kioskUnread: true }).sub, /Anomaly detection is off, so no incident opens\./);
     // and the page hands over what it knows about the list
     assert.ok(read('maintenance.js').includes('const kioskUnread = typeof miListStale === \'function\' && miListStale();'));
-    assert.ok(read('maintenance.js').includes('checking: mt.checking, kiosk, kioskUnread }'));
+    assert.ok(read('maintenance.js').includes('checking: mt.checking, kiosk, kioskUnread, readAt: mt.stateReadAt }'));
 });
 
 test('the feed says that it could not be read, not that nothing happened yet, when the list could not be read', () => {
@@ -1185,7 +1186,7 @@ test('the panel of a map box says that its past faults could not be read, not th
     page.ctx.incidentsLoadedAt = Date.now();
     page.run('mi.part = "database"; miPartView(fault)');
     assert.ok(body.innerHTML.includes('<p class="mt-soft">No faults in the past 7 days.</p>'));
-    assert.ok(body.innerHTML.includes('<b>Nothing flagged.</b> It works as usual.'));
+    assert.ok(body.innerHTML.includes('<b>Nothing flagged.</b> Its last check passed.'));
     assert.equal(tag.innerHTML, '<i></i>Nothing flagged');
     page.ctx.incidentsError = LOST;
     page.run('miPartView(fault)');
@@ -1195,11 +1196,11 @@ test('the panel of a map box says that its past faults could not be read, not th
     page.ctx.mt.local = down();
     page.ctx.mt.localMode = null;
     page.run('miPartView(fault)');
-    assert.ok(body.innerHTML.includes('<b>Nothing flagged.</b> It works as usual.'));
+    assert.ok(body.innerHTML.includes('<b>Nothing flagged.</b> Its last check passed.'));
     // the panel shows: the database is not reachable, while the last path check still shows it passed
     page.ctx.mt.localMode = 'down';
     page.run('miPartView(fault)');
-    assert.ok(!body.innerHTML.includes('It works as usual.'));
+    assert.ok(!body.innerHTML.includes('Its last check passed.'));
     assert.ok(body.innerHTML.includes('<b>Flagged:</b> not reachable, the database did not answer the last time the admin server asked it'));
     assert.equal(tag.innerHTML, '<i></i>Flagged');
     assert.equal(fault.dataset.tone, 'amber');
@@ -1212,7 +1213,7 @@ test('the panel of a map box still opens on a page that did not load the panel s
     page.ctx.mt.overview = overview();
     page.ctx.incidentsLoadedAt = Date.now();
     page.run('mi.part = "database"; miPartView(fault)');
-    assert.ok(page.parts['mt-f-body'].innerHTML.includes('<b>Nothing flagged.</b> It works as usual.'));
+    assert.ok(page.parts['mt-f-body'].innerHTML.includes('<b>Nothing flagged.</b> Its last check passed.'));
     assert.equal(page.parts['mt-f-tag'].innerHTML, '<i></i>Nothing flagged');
 });
 
@@ -1223,13 +1224,13 @@ const PAGE = read('maintenance.js');
 const cut = (name) => new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}').exec(PAGE)[0];
 // an overview whose last path check ran 2 minutes before the real clock, so the page's own clock words fit
 const freshRun = (state = 'ok', steps = okSteps()) => overview({ state, nextRunAt: new Date(Date.now() + 3 * MIN).toISOString(),
-    lastRun: { at: new Date(Date.now() - 2 * MIN).toISOString(), trigger: 'timer', state, steps } });
+    lastRun: { at: new Date(Date.now() - 2 * MIN).toISOString(), trigger: 'timer', state, steps } }, Date.now());
 
 test('the band of a silent kiosk server can be worked out when the page hands over no options', () => {
     const silent = { kioskServer: { answers: false, open: true, checkedAt: new Date(Date.now() - 4 * MIN).toISOString(), stale: false } };
     const said = mv.verdict(Object.assign(freshRun(), silent));
     assert.deepEqual([said.s, said.text], ['warn', 'The kiosk server is not answering.']);
-    assert.match(said.sub, /^The tablets still work\. No incident is open for it\. Checked 4 min ago\.$/);
+    assert.match(said.sub, /^Visitors can still sign off\. No incident is open for it\. Checked 4 min ago\.$/);
 });
 
 // mtPaint() of maintenance.js with stand-ins for the page parts it writes to and for the painters it calls
@@ -1277,7 +1278,7 @@ test('while the panel shows, the band, the header dot, the Database box and the 
     const box = () => [page.el.node.database.dataset.s, page.el.line.database.textContent];
     page.paint();
     assert.equal(page.el.band.dataset.s, 'ok');
-    assert.equal(page.ids['mt-verdict'].textContent, 'Everything a visitor needs is working.');
+    assert.equal(page.ids['mt-verdict'].textContent, 'Visitors can sign off.');
     const fine = box();
     assert.equal(fine[0], 'ok');
     assert.equal(page.dots[0].s, 'ok');
@@ -1304,9 +1305,9 @@ test('while the panel shows, the band, the header dot, the Database box and the 
     page.mt.localMode = null;
     page.paint();
     assert.equal(page.el.band.dataset.s, 'ok');
-    assert.equal(page.ids['mt-verdict'].textContent, 'Everything a visitor needs is working.');
+    assert.equal(page.ids['mt-verdict'].textContent, 'Visitors can sign off.');
     assert.deepEqual(box(), fine);
-    assert.deepEqual([page.dots[3].s, page.dots[3].text], ['ok', 'Everything a visitor needs is working.']);
+    assert.deepEqual([page.dots[3].s, page.dots[3].text], ['ok', 'Visitors can sign off.']);
 });
 
 test('a fault that the path check found keeps its own sentence, colour and box while the panel shows', () => {
@@ -1343,7 +1344,7 @@ test('a database that answers while a part of the page could not be read never r
         assert.deepEqual([page.el.node.database.dataset.s, page.el.line.database.textContent], ['warn', 'Parts not read']);
         assert.deepEqual([page.dots[0].s, page.dots[0].dot], ['warn', 'Parts of the page could not be read']);
         for (const text of [page.ids['mt-verdict'].textContent, page.ids['mt-pill-word'].textContent, page.dots[0].text, page.dots[0].pill]) {
-            assert.ok(!/All working|Everything a visitor needs is working/.test(text), text);
+            assert.ok(!/Ready|can sign off|checks pass/.test(text), text);
         }
         // the panel names the part, with the same line that mtLocalPaint() uses
         assert.equal(page.run('maintenanceLocal.view(mt.local, { mode: mt.localMode, unread: maintenanceLocal.unread(mtLocalSigns()) }).lead[0]'), lead);
@@ -1436,7 +1437,7 @@ test('the panel of a database that answers names the parts of the page that coul
     assert.equal(page.box.hidden, false);
     assert.equal(page.box.said['aria-label'], 'Parts of the page could not be read');
     assert.ok(page.html.includes('The database answered a short check, but the page could not read the 7 day record.'));
-    assert.ok(!/All working|Everything a visitor needs is working/.test(page.html));
+    assert.ok(!/Ready|can sign off|checks pass/.test(page.html));
 });
 
 // mtLoad(), mtLocalSync() and the 5 s round of maintenance.js together, with a clock and requests that the test holds
