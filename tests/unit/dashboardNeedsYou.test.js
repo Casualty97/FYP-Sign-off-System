@@ -125,8 +125,8 @@ test('the disk date has the rough range of the Maintenance page, and only for th
     };
     assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }), /187 days until the disk is full \(176 to 264\)/);
     assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: null } }), /until the disk is full \(not before 176\)/);
-    assert.doesNotMatch(await text({ disk: { days: 90, daysLow: 80, daysHigh: 100 } }), /range/, 'another estimate');
-    assert.doesNotMatch(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }, { stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /range/);
+    assert.doesNotMatch(await text({ disk: { days: 90, daysLow: 80, daysHigh: 100 } }), /until the disk is full \(/, 'another estimate');
+    assert.doesNotMatch(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }, { stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /until the disk is full \(/);
     assert.match(await text(null), /187 days until the disk is full/);
 });
 // <Jun Kai end>
