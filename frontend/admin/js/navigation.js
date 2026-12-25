@@ -641,17 +641,27 @@ function reopenAdminPageFromAddress() {
     else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');
 }
 
+const adminWindowOpen = () => [...document.querySelectorAll('dialog[open], .modal')].some((box) => box.getClientRects().length);
+
 // Back, Forward and a link inside the page only change the part after "#", so the page or the sign off that it names is
 // opened here. showPage writes the address without this event.
 window.addEventListener('hashchange', (event) => {
     if (!sessionStorage.getItem('loggedUser')) return;
-    if (/^#signoff=/.test(location.hash)) { openSignOff(location.hash.slice(9), !incidentsPageOpen()); return; }
-    rfLeave();
-    if (/^#(incident|reset)=/.test(location.hash)) return;
-    const key = location.hash ? adminPageFromAddress() : 'dashboard';
-    const page = key && document.getElementById(`${key}-page`);
-    if (!page) return;
-    if (!page.classList.contains('active')) showPage(key);
+    const signOff = /^#signoff=/.test(location.hash);
+    if (!signOff) rfLeave();
+    if (/^#(incident=|reset=|schedule-history$)/.test(location.hash)) return;
+    const key = signOff ? 'maintenance' : ['', '#dashboard'].includes(location.hash) ? 'dashboard' : adminPageFromAddress();
+    const page = key && document.getElementById(`${key}-page`), open = document.querySelector('.page.active');
+    // An open window keeps its page: the text in it is not saved yet, and a window of a page that is hidden would still
+    // block the whole screen. pushState: after it is closed, Back goes to the same page as before
+    if (!page || (page !== open && adminWindowOpen())) {
+        if (page) history.pushState(null, '');
+        rememberAdminPage(open.id.slice(0, -5));
+        showNotification(page ? 'Close the open window first.' : 'This address names no page that your account can open.', 'warning');
+        return;
+    }
+    if (signOff) { openSignOff(location.hash.slice(9), page !== open); return; }
+    if (page !== open) showPage(key);
     // back from a journey: the keyboard goes on from the link that opened it
     const came = [...page.querySelectorAll('a[href^="#signoff="]')].find((link) => event.oldURL.endsWith(link.hash));
     if (came) came.focus({ preventScroll: true });

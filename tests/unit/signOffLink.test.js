@@ -18,7 +18,7 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").rep
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 function browser(hash = '#feedback-data', role = 'admin') {
-    const p = { asks: [], entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
+    const p = { asks: [], windows: [], entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
     const here = () => p.entries[p.at];
     const el = (more) => {
         const names = new Set(), hears = {};
@@ -26,7 +26,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
             addEventListener: (type, run) => { hears[type] = run; }, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() { p.document.activeElement = e; }, ...more };
         return e;
     };
-    const pages = Object.fromEntries(['dashboard', 'maintenance', 'feedback-data', 'users'].map((name) => [name + '-page', el()]));
+    const pages = Object.fromEntries(['dashboard', 'maintenance', 'feedback-data', 'users'].map((name) => [name + '-page', el({ id: name + '-page' })]));
     Object.values(pages).forEach((page) => page.classList.add('page'));
     // the link in the open side panel of the Feedback page
     pages['feedback-data-page'].querySelectorAll = () => (p.link ? [p.link] : []);
@@ -34,13 +34,13 @@ function browser(hash = '#feedback-data', role = 'admin') {
     const rowEl = el(), range = el();
     const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el(), 'mt-sign-list': el(), 'asset-range-alert': el() };
     p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ids[id] || null,
-        querySelectorAll: (q) => (q === '.page' ? Object.values(pages) : []), querySelector: (q) => (/mt-play-range/.test(q) ? range : /data-trace="1"/.test(q) ? rowEl : null) };
+        querySelectorAll: (q) => (q === '.page' ? Object.values(pages) : q === 'dialog[open], .modal' ? p.windows : []), querySelector: (q) => (q === '.page.active' ? Object.values(pages).find((page) => page.classList.contains('active')) : /mt-play-range/.test(q) ? range : /data-trace="1"/.test(q) ? rowEl : null) };
     const moved = async (to) => { const oldURL = 'http://x/admin' + here().hash; to(); await settle(); await p.hears.hashchange({ oldURL }); await settle(); };
     const none = () => {};
     const ctx = vm.createContext({
         console, setTimeout, clearTimeout, setInterval: none, AbortController, Date: class extends Date { static now() { return NOW; } }, document: p.document, CSS: { escape: String }, Element: class {},
         location: { pathname: '/admin', search: '', get hash() { return here().hash; } }, event: undefined,
-        history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
+        history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state) { p.entries.splice(p.at + 1, Infinity, { hash: here().hash, state }); p.at += 1; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
         addEventListener: (type, run) => { p.hears[type] = run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
         sessionStorage: { getItem: (k) => ({ loggedUser: 'staff', userRole: role })[k] || null }, showNotification: (text) => { p.said = text; },
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
@@ -104,11 +104,46 @@ test('a link pasted into a new tab opens after the sign in, and closing it stays
     await p.follow('#signoff=6');
     assert.deepEqual([p.dialog.open, p.asks.at(-1).url.endsWith('=6')], [true, true]);
     await p.follow('#users');
-    assert.deepEqual([p.dialog.open, p.on()], [false, 'maintenance-page'], 'a page that this role may not open is not opened by its address');
+    assert.deepEqual([p.dialog.open, p.on(), p.hash(), p.said], [false, 'maintenance-page', '#maintenance', 'This address names no page that your account can open.']);
     // the way back never leaves this page, wherever the journey was opened
     await p.move(-1);
     p.run('rfClose()');
     assert.deepEqual([p.went, p.hash()], [[], '#maintenance']);
+});
+
+test('Back, Forward and an address open the page they name, but never change the page under an open window', async () => {
+    const p = browser('#feedback-data', 'system_admin');
+    await p.start();
+    await p.follow('#users');
+    assert.equal(p.on(), 'users-page');
+    // a drawer with typed text: hidden with its page it would still block the whole screen
+    p.windows = [{ getClientRects: () => [] }, { getClientRects: () => [{}] }];
+    const drawer = p.windows;
+    const stays = () => assert.deepEqual([p.on(), p.hash(), p.said, p.dialog.open], ['users-page', '#users', 'Close the open window first.', false]);
+    for (let i = 0; i < 2; i += 1) {
+        p.said = '';
+        await p.move(-1);
+        stays();
+    }
+    p.windows = [{ getClientRects: () => [] }];
+    p.said = '';
+    await p.move(-1);
+    assert.deepEqual([p.on(), p.hash(), p.said], ['feedback-data-page', '#feedback-data', ''], 'closed: Back goes on as before');
+    await p.follow('#users');
+    p.windows = drawer;
+    await p.follow('#signoff=7341');
+    stays();
+    p.windows = [];
+    // the Dashboard has a plain address, and a name that is no page leaves everything as it is
+    await p.follow('#dashboard');
+    assert.equal(p.on(), 'dashboard-page');
+    await p.follow('#nonsense');
+    assert.deepEqual([p.on(), p.hash(), p.said], ['dashboard-page', '', 'This address names no page that your account can open.']);
+    // these three have a reader of their own
+    for (const own of ['#incident=5', '#reset=x', '#schedule-history']) {
+        await p.follow(own);
+        assert.deepEqual([p.on(), p.hash()], ['dashboard-page', own]);
+    }
 });
 
 test('a role that may not open the page gets no sheet over another page', async () => {
