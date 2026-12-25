@@ -7,8 +7,8 @@ const maintenanceTwinPlan = (() => {
     // the map's states in the scene's words: green, amber, red, or graphite for no signal
     const TONE = { ok: 'ok', warn: 'warn', fail: 'bad', idle: 'off', closed: 'off' };
     const tone = (s) => TONE[s] || 'off';
-    // a wall screen counts as open while it asked for the leaves in the last 3 minutes (AWAY_MS in wallWatch.js)
-    const WALL_AWAY_MS = 3 * 60 * 1000;
+    // a wall screen counts as open while it asked for the leaves in the last 200 seconds (AWAY_MS in wallWatch.js)
+    const WALL_AWAY_MS = 200 * 1000;
     const STANDS = 3;
 
     // "40 s ago", "5 min ago", "3 h ago", "2 d ago"

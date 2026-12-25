@@ -181,6 +181,7 @@ const miBuild = (value, other) => (value ? 'build ' + String(value) : other);
 // the box on the map an incident belongs to, or null
 function miPartOf(inc) {
     const step = miStepOf(inc);
+    if (inc.detector === 'path' && inc.subject === 'wall') return 'tree';
     if (miIsKiosk(inc)) return 'kiosk';
     if (miIsRestart(inc)) return 'admin';
     if (step) return maintenanceVerdict.PART[step] || 'database';
@@ -412,6 +413,7 @@ function miFixResult(inc, data) {
 function miEffect(inc) {
     const e = miEv(inc), d = inc.detector, step = miStepOf(inc);
     const title = miSentence(incidentText(String(inc.title || 'Something needs a look')));
+    if (d === 'path' && inc.subject === 'wall') return ['The page on the wall does not load its leaves. Visitors do not need it to sign off.', 'The page on the wall did not load its leaves. Visitors do not need it to sign off.'];
     if (d === 'path' && e.state === 'warn') {
         const st = maintenanceVerdict.STEP[inc.subject];
         return [st && st.warn ? st.warn : title, title];
@@ -423,10 +425,10 @@ function miEffect(inc) {
         return ['The tablets cannot reach the admin server, so visitors cannot give feedback.', 'The tablets could not reach the admin server' + (gap ? ' for ' + gap : '') + ', so visitors could not give feedback.'];
     }
     if (miIsPutBack(inc)) return ['The kiosk is stopped while the update runs, so visitors cannot give feedback.', 'The kiosk was stopped while the update ran, so visitors could not give feedback.'];
-    if (step === 'start') return ['Visitors cannot start feedback on the tablets.', 'Visitors could not start feedback on the tablets.'];
-    if (step === 'db') return ['Feedback from visitors cannot be saved.', 'Feedback from visitors could not be saved.'];
+    if (step === 'start') return ['Visitors may not be able to start feedback on the tablets.', 'Visitors may not have been able to start feedback on the tablets.'];
+    if (step === 'db') return ['Feedback from visitors may not be saved.', 'Feedback from visitors may not have been saved.'];
     if (step === 'questions') return ['The feedback form shows no questions.', 'The feedback form showed no questions.'];
-    if (step === 'save') return ['Visitors cannot save their sign off.', 'Visitors could not save their sign off.'];
+    if (step === 'save') return ['Visitors may not be able to save their sign off.', 'Visitors may not have been able to save their sign off.'];
     if (step === 'mail') return ['Visitors do not get their email after feedback.', 'Visitors did not get their email after feedback.'];
     if (d === 'tablets') {
         const name = e.name || (Array.isArray(e.names) && e.names.length ? miJoin(e.names.map(String)) : 'a tablet');
@@ -473,7 +475,7 @@ function miFlag(inc) {
     const e = miEv(inc), runs = Number(e.runs) || 0;
     if (inc.detector === 'path') {
         const st = maintenanceVerdict.STEP[inc.subject];
-        return [st ? st.label.toLowerCase() : 'visitor path', miLower(miNoStop(e.summary)), runs > 1 ? runs + ' failed checks in a row' : ''].filter(Boolean).join(', ');
+        return [st ? st.label.toLowerCase() : inc.subject === 'wall' ? 'wall screen' : 'visitor path', miLower(miNoStop(e.summary)), runs > 1 ? runs + ' failed checks in a row' : ''].filter(Boolean).join(', ');
     }
     if (inc.detector === 'services' && inc.kind === 'down') {
         const name = miLower(INCIDENT_SERVICE_LABEL[inc.subject] || 'The service');
@@ -766,14 +768,15 @@ function miPartView(fault) {
     // expected or unknown: no check watches this box, so the panel never says it works (k from maintenanceVerdict.nodes)
     const unwatched = node.k === 'expected' || node.k === 'unknown';
     const said = [id === 'pc' ? 'disk' : miLower(String(node.line || '')), miLower(miNoStop(node.title))].filter(Boolean).join(', ');
-    const flag = unwatched
+    // own: a box that brings its own words (the Tree wall)
+    const flag = node.own ? '<b>' + miEsc(node.line) + '.</b> ' + miEsc(node.title) : unwatched
         ? '<b>' + (node.k === 'expected' ? miEsc(node.line) + '.' : 'Not monitored.') + '</b> ' + miEsc(node.title)
         : flagged
             ? '<b>Flagged:</b> ' + miEsc(said || 'its check needs a look')
             : '<b>Nothing flagged.</b> ' + (node.s === 'ok' ? (id === 'pc' ? 'The disk is normal.' : 'Its last check passed.') : miEsc(node.line ? node.line + '.' : 'Not checked.'));
     miCalmView(fault, {
         tone: node.s === 'fail' ? 'red' : node.s === 'warn' ? 'amber' : node.s === 'ok' ? 'green' : 'grey',
-        tag: node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not monitored' : flagged ? 'Flagged' : 'Nothing flagged', title: N.name,
+        tag: node.own ? miEsc(node.line) : node.k === 'expected' ? 'Expected' : node.k === 'unknown' ? 'Not monitored' : flagged ? 'Flagged' : 'Nothing flagged', title: N.name,
         sub: !unwatched && o && o.lastRun && miMs(o.lastRun.at) !== null ? 'Last checked ' + miAt(o.lastRun.at) + '.' : '',
         heading: 'What it means', about, flag, mine: (i) => miPartOf(i) === id, link: id === 'pc' ? ['hardware', 'Open Hardware'] : null
     });
@@ -1012,7 +1015,7 @@ function mtOpenFault() {
 // what such a fault is called after "Visitors can sign off, but". '' when it has no words of its own
 function miBandWords(inc) {
     const e = miEv(inc), d = inc.detector;
-    if (d === 'services') return inc.kind === 'slow' ? 'the database is slow' : inc.subject === 'email' ? 'no email can be sent' : '';
+    if (d === 'services') return inc.kind === 'slow' ? 'the database is slow' : inc.subject === 'email' ? 'emails may not be sent' : '';
     if (d === 'tablets') return e.name ? (/^tablet\b/i.test(e.name) ? '' : 'the tablet ') + e.name + ' is offline' : '';
     return d !== 'disk' ? '' : inc.kind === 'full' ? 'the disk is almost full' : 'the disk is filling up';
 }
@@ -1899,7 +1902,7 @@ function miPaintFile() {
     const note = extra.note ? '<p class="mt-soft mt-file-ep">' + miEsc(extra.note.trim()) + '</p>' : '';
     const end = miEnding(inc), fix = miFix(inc, data), run = miRun(inc), step = miStepOf(inc), seen = Number(inc.occurrences) || 0;
     const where = step ? 'Visitor sign off: ' + maintenanceVerdict.STEP[step].label.toLowerCase() : INCIDENT_DETECTOR_LABEL[inc.detector] || 'Incident';
-    const logged = inc.detector === 'path' ? 'Logged by the path check' : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
+    const logged = inc.detector === 'path' ? (inc.subject === 'wall' ? 'Logged by the wall screen check' : 'Logged by the path check') : inc.test || inc.detector === 'test' ? 'Logged as a test' : 'Logged by the detector "' + (INCIDENT_DETECTOR_LABEL[inc.detector] || inc.detector) + '"';
     const approved = run && run.automatic && run.proof ? 'No approval needed: the fix ' + (run.proof === 'nothing' ? 'was due by itself' : 'ran by itself')
         : run && run.by && !run.automatic ? 'Approved by ' + run.by
             : run && run.proof ? MI_WHO_LOST
