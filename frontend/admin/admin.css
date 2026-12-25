@@ -8287,7 +8287,7 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
 .policy-cal-day.is-today { border-color: #1f6fd0; box-shadow: 0 0 0 3px rgba(31, 111, 208, 0.16); }
 .policy-cal-n { font-size: 13px; font-weight: 600; color: var(--theme-text-color); font-variant-numeric: tabular-nums; }
 .policy-cal-day.is-today .policy-cal-n { color: #1857a8; }
-.policy-chip { display: block; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.policy-chip { display: block; padding: 2px 7px; border-radius: 6px; font-size: 12px; font-weight: 600; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .policy-chip-stop { background: #e5e9ee; color: #475569; }
 .policy-cal-hours, .policy-cal-more { font-size: 12px; line-height: 1.4; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .policy-swatch-grey { background: #cbd5e1; }
@@ -8302,7 +8302,7 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
 @media (max-width: 1100px) { .policy-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) {
     .policy-cal-day { min-height: 64px; padding: 6px; }
-    .policy-chip { padding: 1px 4px; font-size: 10px; }
+    .policy-chip { padding: 1px 3px; }
     .policy-cal-hours { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .policy-cal-day, .policy-color input + span { transition: none; } }
