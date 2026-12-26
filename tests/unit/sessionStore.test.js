@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { spawnSync } = require('child_process');
 const express = require('express');
 const session = require('express-session');
 const sessionStore = require('../../backend/core/sessionStore');
@@ -51,6 +52,12 @@ test('our store drops the sessions that ran out, and only those', async (t) => {
     t.mock.timers.tick(11 * MIN);
     assert.equal(held(), 1, 'the five phones are gone, the tablet that came back is not');
     assert.equal((await ask(tablet.cookie)).photos, 3, 'the tablet kept its session');
+});
+
+test('a program that made the store can still end by itself', () => {
+    const file = path.join(__dirname, '..', '..', 'backend', 'core', 'sessionStore.js');
+    const run = spawnSync(process.execPath, ['-e', 'require(process.argv[1]).create()', file], { timeout: 20000 });
+    assert.equal(run.status, 0, 'its timer kept the program alive');
 });
 
 test('both servers use this store', () => {
