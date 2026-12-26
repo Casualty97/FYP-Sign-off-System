@@ -220,12 +220,15 @@ test('the choices of the filter on the page are the groups of the server', () =>
 
 // ---- the page: the real script on a stand in page
 
-function openPage() {
+// The page writes the year behind a day of another year, so its clock stands still here: these tests must say the same in every year.
+const PAGE_NOW = at('2026-12-26T17:00:00').getTime();
+function openPage(now = PAGE_NOW) {
+    class PageDate extends Date { constructor(...given) { super(...(given.length ? given : [now])); } static now() { return now; } }
     const elements = {}, timers = [], calls = [];
     const make = (id) => ({ id, value: '', textContent: '', innerHTML: '', attributes: {}, children: [], classList: { toggle() {} }, setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; }, appendChild(child) { this.children.push(child); }, addEventListener() {} });
     const el = (id) => (elements[id] ||= make(id));
     const context = vm.createContext({
-        URLSearchParams, AbortController, Intl, Date, setTimeout: (run) => timers.push(run), clearTimeout: (id) => { if (id) timers[id - 1] = null; }, uiIcon: () => '', uiPlaceUnder() {},
+        URLSearchParams, AbortController, Intl, Date: PageDate, setTimeout: (run) => timers.push(run), clearTimeout: (id) => { if (id) timers[id - 1] = null; }, uiIcon: () => '', uiPlaceUnder() {},
         escapeHtml: (text) => String(text), document: { getElementById: el, querySelectorAll: () => [], createElement: () => make('') },
         fetch: (url, { signal }) => new Promise((resolve, reject) => calls.push({ signal, url: decodeURIComponent(url.replace(/\+/g, ' ')), answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) }))
     });
@@ -253,6 +256,13 @@ test('the page asks for 50 entries, says how many there are in all, and turns th
     assert.deepEqual([page.info(), page.el('next-audit-btn').disabled, page.el('prev-audit-btn').disabled, page.busy()], ['Showing 101 to 120 of 120 (15000 in total)', true, false, false]);
     page.run('nextAuditPage()');
     assert.equal(page.calls.length, 3, 'no page after the last one');
+});
+
+test('from 1 January on a day of the year before carries its year, and the last day of December is yesterday', async () => {
+    const page = openPage(at('2027-01-01T00:01:00').getTime()), answer = pageOf(3, { total: 3, all: 3, days: { '2027-01-01': 1, '2026-12-31': 1, '2026-11-03': 1 } });
+    answer.logs[0].created_at = at('2027-01-01T00:00:30').toISOString(); answer.logs[1].created_at = at('2026-12-31T23:59:30').toISOString();
+    page.run('loadAuditLogs()'); page.calls[0].answer(answer); await page.settle();
+    assert.match(page.body(), /Today · Friday, 1 January · 1 event .* Yesterday · Thursday, 31 December 2026 · 1 event .* Tuesday, 3 November 2026 · 1 event /);
 });
 
 test('a filter asks the server once the typing stops, and until the answer the page never says that nothing matches', async () => {
