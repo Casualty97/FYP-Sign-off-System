@@ -132,6 +132,7 @@ const labels = new Map([...html.matchAll(/<label[^>]*for="([^"]+)"[^>]*>([^<]*)/
 const steps = [...html.matchAll(/data-pa-group="[^"]*"[^>]*data-pa-name="([^"]*)"/g)].map((match) => [match.index, match[1]]);
 function openSettings(more = {}) {
     const start = html.indexOf('id="parameter-adjustment-page"'), end = html.indexOf('</main>', start) > 0 ? html.indexOf('</main>', start) : html.length;
+    const tree = html.indexOf('id="tree-adjustment-page"'), treeEnd = html.indexOf(' class="page"', tree + 60);
     const step = (index) => (steps.filter(([from]) => from > start && from < index).pop() || [])[1];
     const control = (match, i) => {
         const get = (name) => (new RegExp(`\\b${name}="([^"]*)"`).exec(match[0]) || [])[1];
@@ -145,13 +146,14 @@ function openSettings(more = {}) {
     };
     const all = [...html.matchAll(/<(input|select|textarea)\b[^>]*>/g)].map((match, i) => [match.index, control(match, i)]);
     const page = all.filter(([index, own]) => index > start && index < end && own.closest('[data-pa-group]')).map(([, own]) => own);
+    const treePage = all.filter(([index]) => index > tree && index < treeEnd).map(([, own]) => own);
     const fields = new Map(all.filter(([, own]) => own.id).map(([, own]) => [own.id, own]));
     const made = {};
     const plain = (id) => (made[id] ||= { id, hidden: true, innerHTML: '', textContent: '', dataset: {}, classList: { toggle() {} }, addEventListener() {}, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {} });
     const document = {
         createElement: () => { const box = {}; Object.defineProperty(box, 'textContent', { set(text) { box.innerHTML = String(text); } }); return box; },
         getElementById: (id) => fields.get(id) || (['pa-problem', 'treeadj-problem', 'parameter-status'].includes(id) ? plain(id) : null), addEventListener() {},
-        querySelectorAll: (selector) => (selector.startsWith('#parameter-adjustment-page [data-pa-group] :is(') ? page : []),
+        querySelectorAll: (selector) => (selector.startsWith('#parameter-adjustment-page [data-pa-group] :is(') ? [...page, ...treePage.filter((own) => own.id)] : selector.startsWith('#tree-adjustment-page input') ? treePage : []),
         querySelector(selector) {
             const [, name, value] = selector.match(/^input\[name="([^"]+)"\](?:\[value="([^"]+)"\]|:checked)$/) || [];
             const radios = all.map(([, own]) => own).filter((own) => own.name === name && own.type === 'radio');
@@ -279,6 +281,111 @@ test('a damaged settings file is saved with every setting of the page, as before
     assert.equal(read(PARAMS).feedbackMessages.thankYouTitle, 'Bye');
 });
 
+test('a double click on Save saves once, and never before the question is answered', async () => {
+    clean();
+    let answer;
+    const page = openSettings({ pick: () => new Promise((done) => { answer = done; }) });
+    await page.load();
+    await anna('feedbackMessages', 'thankYouTitle', 'Anna');
+    page.set(TITLE, 'Ben');
+    const saves = [page.save(), page.save()];
+    while (!answer) await new Promise((done) => setImmediate(done));
+    assert.deepEqual([page.sent.length, read(PARAMS).feedbackMessages.thankYouTitle], [1, 'Anna'], 'nothing is saved while it asks');
+    answer(null);
+    await Promise.all(saves);
+    assert.deepEqual([page.sent.length, page.asked.length, read(PARAMS).feedbackMessages.thankYouTitle, page.fields.get(TITLE).value], [1, 1, 'Anna', 'Ben']);
+    const again = page.save();
+    answer = null;
+    while (!answer) await new Promise((done) => setImmediate(done));
+    answer([true]);
+    await again;
+    assert.equal(read(PARAMS).feedbackMessages.thankYouTitle, 'Ben', 'and the next click saves');
+});
+
+test('a file that is damaged after the page was opened is written new with every setting of the page', async () => {
+    clean();
+    await anna('contentSettings', 'temporaryRetentionDays', 44);
+    const page = openSettings();
+    await page.load();
+    fs.writeFileSync(at(PARAMS), '{"cut');
+    forget(PARAMS); // the server was started again
+    page.set(TITLE, 'Ben');
+    await page.save();
+    const saved = read(PARAMS);
+    assert.deepEqual([page.sent.length, saved.feedbackMessages.thankYouTitle, saved.contentSettings.temporaryRetentionDays], [2, 'Ben', 44]);
+});
+
+test('Save without a change shows what is saved now', async () => {
+    clean();
+    const page = openSettings();
+    await page.load();
+    await anna('feedbackMessages', 'thankYouTitle', 'Anna');
+    await page.save();
+    assert.deepEqual([page.sent, page.fields.get(TITLE).value, read(PARAMS).feedbackMessages.thankYouTitle], [[], 'Anna', 'Anna']);
+});
+
+test('the leaf size is one slider that is saved in two places: a save makes them equal again', async () => {
+    clean();
+    await anna('badgeLeafStyles', 'leafScale', 1.5);
+    const page = openSettings();
+    await page.load();
+    assert.equal(page.fields.get('param-sharedLeafScale').value, '1', 'the slider shows the other place');
+    await page.save();
+    assert.deepEqual([page.sent, read(PARAMS).badgeLeafStyles.leafScale], [[{ badgeLeafStyles: { leafScale: 1 }, seen: { 'badgeLeafStyles.leafScale': 1.5 } }], 1]);
+    await page.save();
+    assert.equal(page.sent.length, 1, 'and then there is nothing to save');
+});
+
+test('Tree Settings: its save never puts back what somebody else saved, also not with a second click', async () => {
+    const source = fs.readFileSync(path.join(FRONTEND, 'admin/js/treeAdjustment.js'), 'utf8').split('\r\n').join('\n');
+    const part = (start) => source.slice(source.indexOf(start), source.indexOf('\n}\n', source.indexOf(start)) + 3);
+    const WIDTH = 'param-ovalWidth', OPACITY = 'param-leafOpacity', SCENE = 'tree3d-camHeight';
+    for (const [name, first, width, pick, want] of [['another setting', false, null, null, [900, 0.5]], ['after a save that fills the form again', true, null, null, [900, 0.5]],
+        ['the same setting, and what is saved stays', false, '700', false, [900, 0.5]], ['the same setting, and mine is picked', false, '700', true, [700, 0.5]]]) {
+        clean();
+        const page = openSettings({ pick: (rows) => rows.map(() => pick) });
+        await page.load();
+        const other = page.fields.get(SCENE) || [...page.fields.values()].find((field) => field.id.startsWith('tree3d-') && field.type === 'number');
+        vm.runInContext(`let treeAdjSaving = false; const folds = []; let withPicture = ${first};
+            const TREE = [{ id: 'leafPic', run: async () => populateParameterForm((await (await fetch('/api/admin/parameters')).json()).parameters) }, { id: 'canopy', run: () => saveParameters() }];
+            const treeAdjPending = () => ({ groups: TREE.filter((group) => withPicture || group.id === 'canopy'), folds }); const treeAdjFileIsBack = async () => null, treeAdjFileNote = async () => {}, treeAdjReadSaved = async () => {};
+            const treeAdjShowBar = () => {}, treeAdjChangeMap = () => ({}), treeAdjNamed = () => [];
+            ${['function treeAdjSnapshot(', 'function treeAdjRestore(', 'async function treeAdjSaveAll('].map(part).join('\n')}`, page.ctx);
+        await anna('treeParameters', 'ovalWidth', 900);
+        await anna('treeParameters', 'vipLeafDisplayScale', 1.7); // a field of another card
+        page.set(OPACITY, '0.5');
+        if (width) page.set(WIDTH, width);
+        other.value = '7'; // a change of another card, that its own save did not take
+        for (const click of [1, 2]) {
+            await page.ctx.treeAdjSaveAll();
+            const { ovalWidth, leafOpacity, vipLeafDisplayScale } = read(PARAMS).treeParameters;
+            assert.deepEqual([ovalWidth, leafOpacity, page.fields.get(WIDTH).value, page.fields.get(OPACITY).value, other.value], [...want, ...want.map(String), '7'], `${name}, click ${click}`);
+            assert.deepEqual([vipLeafDisplayScale, page.fields.get('param-vipLeafDisplayScale').value], [1.7, '1.7'], `${name}, the other card, click ${click}`);
+        }
+        assert.equal(page.asked.length, width ? 1 : 0, name);
+    }
+});
+
+test('Tree Settings: a wall that somebody switched back stays, also when this page switched it before', async () => {
+    const source = fs.readFileSync(path.join(FRONTEND, 'admin/js/treeAdjustment.js'), 'utf8').split('\r\n').join('\n'), start = source.indexOf('async function treeAdjShowOnWall(');
+    for (const both of [false, true]) {
+        clean();
+        await anna('treeParameters', 'treeDisplayMode', '2d');
+        const page = openSettings();
+        await page.load();
+        const said = [];
+        Object.assign(page.ctx, { showNotification: (text) => said.push(text), treeAdjMode: () => '3d', treeAdjFileIsBack: async () => null, treeAdjFileNote: async () => {}, treeAdjReadSaved: async () => {}, treeAdjRenderWall() {}, treeAdjEl: (id) => page.fields.get(id) });
+        vm.runInContext(`uiConfirm = async () => true; ${source.slice(start, source.indexOf('\n}\n', start) + 3)}`, page.ctx);
+        await page.ctx.treeAdjShowOnWall();
+        assert.deepEqual([said, read(PARAMS).treeParameters.treeDisplayMode, page.sent.length], [['The wall now shows the 3D tree.'], '3d', 1]);
+        await anna('treeParameters', 'treeDisplayMode', '2d');
+        if (both) await anna('treeParameters', 'leafOpacity', 0.8);
+        page.set('param-leafOpacity', '0.5');
+        await page.save();
+        assert.deepEqual([read(PARAMS).treeParameters.treeDisplayMode, page.asked.length], ['2d', both ? 1 : 0]);
+    }
+});
+
 test('the list of what was changed has the values that the server gave, and null for one it did not give', () => {
     const { ctx } = openSettings();
     const list = ctx.uiOnlyChanged({ days: '60', title: 'A', on: true }, { days: '30', title: 'A', on: false, extra: 1 }, { days: 60, title: 'A', on: true });
@@ -331,9 +438,10 @@ test('Users: a save of a name never touches the role, and a field that somebody 
         assert.deepEqual([answer.status, answer.body.now, update()], [409, now, undefined], JSON.stringify(body));
         assert.match(answer.body.error, REFUSED);
     }
-    accounts({ ...MEI, full_name: null, email: null });
-    assert.equal((await send(routes, 'PUT', '/users/5', { full_name: 'Mei', email: 'mei@example.com', seen: { full_name: '', email: '' } })).status, 200, 'an empty field is the same as none');
-    assert.deepEqual(update()[1], ['Mei', 'mei@example.com', '5', null, null], 'compared with what is stored');
+    accounts({ ...MEI, full_name: null, email: null, role: null }); // the list shows the username and IT Staff for these
+    const old = await send(routes, 'PUT', '/users/5', { full_name: 'Mei', email: 'mei@example.com', role: 'IT_admin', seen: { full_name: 'mei', email: '', role: 'IT_staff' } });
+    assert.equal(old.status, 200, old.body.error);
+    assert.deepEqual(update()[1], ['Mei', 'IT_admin', 'mei@example.com', '5', null, null, null], 'compared with what is stored');
 });
 
 test('Users: a change in the middle of a save is not undone, and a password is checked with the name of now', async () => {
@@ -560,6 +668,35 @@ test('Detection settings: only what was changed is saved, and a part is never sa
     assert.equal(fs.readFileSync(at(NAME), 'utf8'), '{"cut');
     assert.equal((await save({ ...settings.read(), retentionDays: 45 })).status, 200, 'every setting');
     assert.equal(settings.read().retentionDays, 45);
+});
+
+test('Detection settings: after a save the window still knows what it shows, so the next save undoes nothing either', async () => {
+    clean();
+    const settings = features('aiops/settings'), source = fs.readFileSync(path.join(FRONTEND, 'admin/js/incidents.js'), 'utf8').split('\r\n').join('\n');
+    settings.write({ ...settings.read(), advisor: { enabled: true, model: 'qwen2.5:3b' } });
+    const said = [], form = settings.read(), box = { disabled: false, focus() {} };
+    const ctx = vm.createContext({ console, form, said, confirmed: true, escapeHtmlSafe: String, document: { getElementById: () => box, querySelectorAll: () => [], addEventListener() {} }, window: { addEventListener() {} },
+        incidentsFetch: async (url, options = {}) => { const answer = await send(detection, options.method || 'GET', url.replace('/api/admin/aiops', ''), options.body ? JSON.parse(options.body) : {}); if (answer.status >= 400) throw new Error(answer.body.error); return JSON.parse(JSON.stringify(answer.body)); } });
+    const start = source.indexOf('async function saveIncidentSettings(');
+    vm.runInContext(`${fs.readFileSync(path.join(FRONTEND, 'admin/js/uiKit.js'), 'utf8')}
+        let incidentsSettingsBusy = false, incidentsDrawerDirty = false, incidentsSettingsData = { settings: JSON.parse(JSON.stringify(form)) }, incidentsDrawerSnapshot = JSON.stringify(form);
+        const incidentsIsAdmin = () => true, readIncidentSettings = () => JSON.parse(JSON.stringify(form)), incidentsSettingsStatus = (text, tone) => said.push(tone === 'error' ? text : tone), incidentsConfirmRisk = async () => true, incidentsSavedText = () => 'Saved';
+        const loadIncidents = () => {}, renderIncidentDetectors = (data) => { form.detectors = JSON.parse(JSON.stringify(data.settings.detectors)); }, incidentsFieldControl = () => null, fillIncidentSettings = async () => {}, incidentsSaveButtonState = () => {};
+        uiFileIsBack = async () => null; uiFileProblem = () => {};
+        ${source.slice(start, source.indexOf('\n}\n', start) + 3)}`, ctx);
+    settings.write({ ...settings.read(), advisor: { enabled: false, model: 'qwen2.5:3b' }, detectors: { ...settings.read().detectors, spike: { enabled: true, sensitivity: 4 } } }); // somebody else
+    form.intervalSeconds = 120;
+    await ctx.saveIncidentSettings();
+    assert.deepEqual([said.pop(), settings.read().intervalSeconds, settings.read().advisor.enabled], ['saved', 120, false]);
+    form.advisor = { enabled: true, model: 'gemma2:2b' };
+    await ctx.saveIncidentSettings();
+    assert.match(said.pop(), REFUSED);
+    assert.deepEqual(settings.read().advisor, { enabled: false, model: 'qwen2.5:3b' }, 'the other one switched the adviser off');
+    form.advisor = { enabled: true, model: 'qwen2.5:3b' };
+    form.intervalSeconds = 60;
+    form.detectors.spike.sensitivity = 5; // the cards were drawn again, so they show what is saved
+    await ctx.saveIncidentSettings();
+    assert.deepEqual([said.pop(), settings.read().intervalSeconds, settings.read().detectors.spike.sensitivity], ['saved', 60, 5]);
 });
 
 test('Hardware settings: only the changed parts are saved, and a line that somebody else moved is refused', async () => {

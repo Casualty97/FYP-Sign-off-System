@@ -214,7 +214,6 @@ function updateLostFoundReportStatus(id, status, from, callback) {
     }
 
     if (!VALID_STATUSES.has(from) || from === normalizedStatus) return callback(new Error('Load the page again (F5), then click once more.')); // <Jun Kai/> an old page sends no from
-
     ensureLostFoundTable((tableErr) => {
         if (tableErr) return callback(tableErr);
 

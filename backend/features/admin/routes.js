@@ -3091,8 +3091,8 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
             username ??= targetUser.username;
             const passwordBad = password && password.trim() !== '' ? accountEmail.passwordProblem(password, username) : null;
             if (passwordBad) return res.status(400).json({ error: passwordBad });
-            const shown = ['username', 'full_name', 'email', 'role'];
-            if (changedMeanwhile(res, req.body, Object.fromEntries(shown.map((name) => [name, targetUser[name] ?? ''])))) return;
+            const shown = ['username', 'full_name', 'email', 'role'], empty = { full_name: targetUser.username, email: '', role: 'IT_staff' }; // as GET /users gives them
+            if (changedMeanwhile(res, req.body, Object.fromEntries(shown.map((name) => [name, targetUser[name] || empty[name]])))) return;
             if (emailSent && !email && targetUser.email) {
                 return res.status(400).json({ error: 'The email cannot be removed: it is needed to reset a forgotten password. Enter another one instead.' });
             }

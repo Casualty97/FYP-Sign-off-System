@@ -1315,7 +1315,8 @@ async function saveIncidentSettings() {
         // the drawer stays open; a saved level resets what was learned, so the detector cards are drawn again
         const fresh = await incidentsFetch('/api/admin/aiops/settings').catch(() => null);
         if (fresh) {
-            incidentsSettingsData = fresh;
+            const opened = incidentsSettingsData.settings; // the fields that were not saved still show these
+            incidentsSettingsData = { ...fresh, settings: { ...opened, ...Object.fromEntries(['detectors', ...Object.keys(payload)].map((key) => [key, fresh.settings[key]])) } };
             renderIncidentDetectors(fresh, fresh.settings || {});
         }
         incidentsDrawerSnapshot = JSON.stringify(readIncidentSettings());

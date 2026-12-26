@@ -3,7 +3,6 @@
 // A page that was opened some time ago never undoes what somebody else saved since. In seen it sends what each setting
 // that it saves was when it opened ({ 'group.key': value }). A request without seen is saved as it is.
 const { isDeepStrictEqual } = require('util');
-
 const at = (data, name) => name.split('.').reduce((value, key) => value?.[key], data) ?? null;
 
 // Answers 409 and gives true when one of them is something else now, unless both chose the same. stored: the settings of now

@@ -72,12 +72,13 @@ function parameterControlValue(control) {
 }
 
 const parameterValues = () => new Map(parameterControls().map((control) => [parameterControlKey(control), parameterControlValue(control)]));
-
-let parameterLoaded = {}, parameterForm = {}; // the settings as the server gave them, and what the form made of them
+let parameterLoaded = {}, parameterSaving = null; // the settings as the server gave them, and the save on its way
+let parameterForm = {}; // what the form made of parameterLoaded
 function takeParameterSnapshot(config) {
     parameterSnapshot = parameterValues();
     parameterLoaded = config;
     parameterForm = collectParameterForm();
+    parameterForm.badgeLeafStyles.leafScale = config.badgeLeafStyles?.leafScale; // one slider, saved in two places: a save makes them equal again
     updateParameterChanges();
 }
 
@@ -101,7 +102,7 @@ function setParameterControl(control, values) {
 function parameterControlName(control) {
     let heading = control.closest('.ui-field');
     while (heading && !heading.matches('.pa-subhead')) heading = heading.previousElementSibling;
-    return [control.closest('[data-pa-group]')?.dataset.paName, heading?.textContent, control.labels[0]?.textContent || control.getAttribute('aria-label')]
+    return [control.closest('[data-pa-group]')?.dataset.paName, heading?.textContent, control.labels?.[0]?.textContent || control.getAttribute('aria-label')]
         .filter(Boolean).map((text) => text.trim()).join(', ');
 }
 
@@ -116,11 +117,8 @@ async function takeSavedParameters(saved) {
     const words = (control, values) => [...(control.options || [])].find((option) => option.value === at(values, control))?.textContent.trim() ?? at(values, control);
     changed.forEach((control) => setParameterControl(control, mine));
     const yours = both.length ? await uiKeepWhich(both.map((control) => ({ name: parameterControlName(control), before: words(control, before), now: words(control, now), mine: words(control, mine) }))) : [];
-    if (yours) both.forEach((control, i) => { if (!yours[i]) setParameterControl(control, now); });
-    else {
-        [parameterSnapshot, parameterLoaded, parameterForm] = older;
-        parameterControls().forEach((control) => setParameterControl(control, mine));
-    }
+    if (!yours) [parameterSnapshot, parameterLoaded, parameterForm] = older;
+    (yours ? both.filter((control, i) => !yours[i]) : parameterControls()).forEach((control) => setParameterControl(control, yours ? now : mine));
     return Boolean(yours);
 }
 
@@ -1013,16 +1011,17 @@ async function uploadParameterBackground() {
     }
 }
 
-async function saveParameters(tries = 0) { // <Jun Kai/> tries
+function saveParameters() { return (parameterSaving ||= sendParameters().finally(() => { parameterSaving = null; })); } // <Jun Kai/> a double click saves once
+async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
     try {
         setParameterStatus('Saving parameters...', 'info');
         // <Jun Kai start>
         const back = await uiFileIsBack('pa-problem', '/api/admin/parameters', loadParameters);
         if (back) return setParameterStatus(back, 'error');
-        const whole = !document.getElementById('pa-problem').hidden; // a damaged file is written new, with every setting
+        const whole = all || !document.getElementById('pa-problem').hidden; // a damaged file is written new, with every setting
         const payload = whole ? collectParameterForm() : changedParameters();
         if (!whole && !Object.keys(payload.seen).length) {
-            populateParameterForm(parameterLoaded);
+            await loadParameters();
             return setParameterStatus(tries ? 'The settings that were saved before stay.' : 'Nothing was saved, because there is no change on this page.', 'info');
         }
         // <Jun Kai end>
@@ -1033,10 +1032,8 @@ async function saveParameters(tries = 0) { // <Jun Kai/> tries
             body: JSON.stringify(payload)
         });
         const data = await response.json();
-        // <Jun Kai start>
-        if (data.changed && !(await takeSavedParameters(data.parameters))) return setParameterStatus('Nothing was saved. Your changes are still on this page.', 'info');
-        if (data.changed && tries < 3) return await saveParameters(tries + 1);
-        // <Jun Kai end>
+        if (data.changed && !(await takeSavedParameters(data.parameters))) return setParameterStatus('Nothing was saved. Your changes are still on this page.', 'info'); // <Jun Kai/>
+        if (response.status === 409 && !whole && tries < 3) return await sendParameters(tries + 1, !data.changed); // <Jun Kai/> not changed: the file was damaged after this page was opened
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to save parameters');
 
         populateParameterForm(data.parameters || {}); // <Jun Kai/> one request: it holds the layout of the start screen too

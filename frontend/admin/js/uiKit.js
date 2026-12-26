@@ -117,15 +117,13 @@ async function uiFileIsBack(id, url, load) {
 }
 // <Jun Kai end>
 
-// <Jun Kai start> An older page never undoes what somebody else saved: a save sends only what was changed on this page, and in
-// seen what those settings were when it opened. The server answers 409 when one of them is something else now.
-// before and now: the values of the form when it opened and now. loaded: the settings as the server gave them
+// <Jun Kai start> An older page never undoes what somebody else saved (backend/core/olderPage.js): a save sends only what was changed on
+// this page, and in seen what that was when it opened. before, now: the values of the form then and now. loaded: as the server gave them
 function uiOnlyChanged(before, now, loaded = before) {
     const names = Object.keys(now).filter((name) => JSON.stringify(now[name]) !== JSON.stringify(before[name]));
     const pick = (from) => Object.fromEntries(names.map((name) => [name, from[name] ?? null]));
     return { ...pick(now), seen: pick(loaded) };
 }
-
 // Asked when this page and somebody else (or another tab) changed the same setting. rows: { name, before, now, mine } in the words of the page.
 // What is saved stays picked until the admin picks the other one. Gives a list with true for each of yours, or null for Go back
 async function uiKeepWhich(rows) {
