@@ -140,7 +140,7 @@ function miLook(inc) {
 const MI_NO_READING = {
     services: ['There is no new System Health check to compare.', 'Open System Health to see when it last ran.'],
     path: ['There is no new check of the sign off to compare.', 'Press Check now.'],
-    tablets: ['No tablet has a name now, and only named tablets are watched.', 'Give the tablet a name on System Health.'],
+    tablets: ['No tablet has a name now, and only named tablets are watched.', 'A tablet that is still in use needs a name on System Health.'],
     logs: ['There is no log of the servers to read yet.', '']
 };
 function miWhyOld(inc) {
@@ -168,9 +168,13 @@ function miWhyOld(inc) {
     return null;
 }
 
-// A silent tablet while the checks pause by themselves (the kiosk is closed, or has just opened): the panel says that there is
-// nothing to do now, so it sends nobody to the tablet either
-const miTabletRests = (inc) => inc.detector === 'tablets' && miLook(inc) === 'old' && /^Nothing to do now/.test((miWhyOld(inc) || ['', ''])[1]);
+// A silent tablet while the checks pause by themselves (the kiosk is closed, or has just opened) or while no tablet has a name
+// (the last one is not in use any more): nobody watches it now, so the panel sends nobody to it either
+function miTabletRests(inc) {
+    if (inc.detector !== 'tablets' || miLook(inc) !== 'old') return false;
+    const why = miWhyOld(inc) || ['', ''];
+    return why === MI_NO_READING.tablets || /^Nothing to do now/.test(why[1]);
+}
 
 // The time of a System Health check that found the kiosk server down again after the checks of a fix had passed, or 0. The
 // incident's own "last seen" does not show that: it is the time of a look, which can still rest on a check from before the fix
@@ -462,8 +466,11 @@ function miFixResult(inc, data) {
 // ---- what a fault means ----
 
 // The feedback form asks for its questions once, when it opens. A tablet that opened it during the fault stays without them, also
-// after the server gives them again, and no check sees that. Said until a day after the end; '' for every other incident
+// after the server gives them again, and no check sees that. Said until a day after the end. The other sentence
+// is for the incident of all tablets; '' for every other incident
 function miTabletsAfter(inc) {
+    // the incident for all tablets is over with the first one that reports
+    if (inc.detector === 'tablets' && inc.kind === 'all-offline' && !miDone(inc) && miLook(inc) === 'gone') return 'At least one tablet reports again. Each one that is still silent has an incident of its own.';
     const lost = inc.detector === 'path' && inc.subject === 'questions' && !inc.test && inc.verdict !== 'false-alarm' && !(miDone(inc) && Date.now() - miMs(inc.resolved_at) > MI_DAY);
     return lost ? 'Open the kiosk page again on each tablet where the questions are missing.' : '';
 }

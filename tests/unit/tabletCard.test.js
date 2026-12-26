@@ -16,11 +16,12 @@ const ONE = { id: 7, detector: 'tablets', kind: 'offline', subject: 'dev-1', evi
 const stepsOf = (incident) => playbooks.helpFor(incident, null).steps;
 const rowsOf = (steps) => steps.flatMap((step) => step.cases || []);
 
-// every world, for a person who can open the settings of the tablet and for one who cannot: the ones that ended well, and all steps
+// every world, for a person who can open the settings of the tablet and for one who cannot, with and without the phone of a visitor in
+// the list: the ones that ended well, and all steps
 function playAll(steps) {
     const sum = { runs: 0, solved: 0, it: 0, bad: [], steps: 0, most: 0 };
-    for (const locked of [false, true]) for (const { causes, state } of world.worlds) {
-        const { end, s, log } = world.play(steps, state, locked);
+    for (const locked of [false, true]) for (const visitor of [false, true]) for (const { causes, state } of world.worlds) {
+        const { end, s, log } = world.play(steps, state, { locked, visitor });
         sum.runs += 1; sum.steps += log.length; sum.most = Math.max(sum.most, log.length);
         if (end === 'solved') sum.solved += 1;
         else if (end === 'it' && (world.onlyIt(s) || (locked && !s.onWifi))) sum.it += 1;
@@ -30,8 +31,8 @@ function playAll(steps) {
 }
 
 test('who follows the card gets every tablet back, or ends at IT support where nobody else can help', () => {
-    assert.equal(world.worlds.length, 135);
-    for (const incident of [ONE, ALL]) assert.deepEqual(playAll(stepsOf(incident)), { runs: 270, solved: 196, it: 74, bad: [], steps: 1335, most: 11 });
+    assert.equal(world.worlds.length, 152);
+    for (const incident of [ONE, ALL]) assert.deepEqual(playAll(stepsOf(incident)), { runs: 608, solved: 424, it: 184, bad: [], steps: 3440, most: 12 });
     // no line is there for nothing: without any one of them a person ends worse, or walks another way
     const steps = stepsOf(ONE), whole = JSON.stringify(playAll(steps));
     let lines = 0;
@@ -40,13 +41,16 @@ test('who follows the card gets every tablet back, or ends at IT support where n
         const less = steps.map((step) => (!step.cases ? step : { ...step, cases: step.cases.map((r) => (r !== row ? r : { ...r, lines: r.lines.filter((l) => l !== line) })) }));
         assert.notEqual(JSON.stringify(playAll(less)), whole, `${row.key}: ${line.does}`);
     }
-    assert.equal(lines, 21);
+    assert.equal(lines, 23);
+    // a tablet that works after the first step is not taken for a fault: the list tells
+    assert.deepEqual(world.play(steps, { ...world.HEALTHY, power: 'asleep' }).log, ['power', 'list']);
+    assert.deepEqual(world.play(steps, { ...world.HEALTHY, onWifi: false, radio: false }).log, ['wifi', 'join', 'list']);
 });
 
 test('a new address of the server PC needs the warning line and then the name', () => {
     const play = (steps) => world.play(steps, { ...world.HEALTHY, asks: 'old' });
     const steps = stepsOf(ONE);
-    assert.deepEqual(play(steps).log, ['wifi', 'open', 'compare', 'accept', 'more', 'find', 'name']);
+    assert.deepEqual(play(steps).log, ['wifi', 'open', 'compare', 'accept', 'list', 'more', 'find', 'name']);
     const without = (...keys) => steps.map((step) => (step.cases ? { ...step, cases: step.cases.filter((row) => !keys.includes(row.key)) } : step));
     assert.equal(play(without('name')).end, 'none');
     assert.notEqual(play(without('warning')).end, 'solved');
@@ -59,9 +63,10 @@ test('a new address of the server PC needs the warning line and then the name', 
 
 test('each sentence tells the step that the model plays for it, and nothing dangerous', () => {
     const TELLS = {
-        power: /^Plug it in, wait a minute and switch it on\.$/, wifi: /[Ll]ook in \*\*Settings\*\*, \*\*Wi-Fi\*\*/, join: /^It is not on the Wi-Fi of the kiosk: join it/, router: /not in the list.*: look whether the Wi-Fi router has power\.$/,
-        lamp: /^No lamp on the router is on: switch it on/, open: /[Oo]pen the kiosk page (again: type the address below|with the address below)/, compare: /^Look at the address in the bar/, accept: /press \*\*Advanced\*\* \(or \*\*Show Details\*\*\) and go on to the page\.$/,
-        clear: /^Not in use any more: clear its name/, find: /look for an entry that is \*\*Online\*\* and begins with \*\*dev-\*\*/, name: /^Exactly one entry fits: clear the name of the old entry first, then give that name to the new one/,
+        power: /^Plug it in, wait some minutes and switch it on\.$/, wifi: /[Ll]ook in \*\*Settings\*\*, \*\*Wi-Fi\*\*/, join: /^Its Wi-Fi is off, or on another network: switch it on and join the Wi-Fi of the kiosk[.,]/, list: /^This is also how it looks when it works\. .*wait two minutes\. Then look at .*: when it is \*\*Online\*\* there, you are done\.$/, router: /not in the list.*: look whether the Wi-Fi router has power\.$/,
+        lamp: /^No lamp on the router is on: switch it on(,| and) wait some minutes/, open: /[Oo]pen the kiosk page (again: type the address below|with the address below)/, compare: /^Look at the address in the bar/, accept: /press \*\*Advanced\*\* \(or \*\*Show Details\*\*\) and go on to the page\.$/,
+        clear: /^Not in use any more: clear its name/, find: /look for entries that are \*\*Online\*\* and begin with \*\*dev-\*\*/, name: /^Only one of them has the battery level that this tablet shows: clear the name of the old entry first, then give that name to this one/,
+        which: /^More than one has it, or the list shows no battery: close the page on the tablet\. The entry that goes \*\*Offline\*\* some minutes later, and \*\*Online\*\* again when you open the page again, is this tablet\./,
         pc: /^Look at the server PC: is it on the network/, pcjoin: /^It is not: connect it again, then open the kiosk page again\.$/, it: /call IT support/
     };
     assert.deepEqual(Object.keys(TELLS).sort(), Object.keys(world.FITS).sort());
@@ -71,11 +76,17 @@ test('each sentence tells the step that the model plays for it, and nothing dang
             for (const { does, text } of row.lines) { if (does !== null) assert.match(text, TELLS[does], `${row.key} ${does}`); }
             assert.match(row.short, /^[A-Z].*[.?]$/);
             // the short words name the first step of the line
-            assert.match(row.short, { power: /Plug it in/, wifi: /Wi-Fi/, compare: /Compare the address/, open: /^Open the kiosk page again/, clear: /Clear its name/, find: /new tablet/ }[row.lines[0].does], row.key);
+            assert.match(row.short, { power: /Plug it in/, wifi: /Wi-Fi/, compare: /Compare the address/, open: /^Open the kiosk page again/, list: /Online again/, clear: /Clear its name/, find: /new tablet/ }[row.lines[0].does], row.key);
         }
         const text = steps.map((step) => step.text).join(' ');
         // a reader that knows only text gets every word of the card
         for (const said of steps.flatMap((step) => [step.title, ...(step.more || []), ...(step.cases || []).flatMap((row) => [row.sees, ...row.lines.map((l) => l.text)])]).filter(Boolean)) assert.ok(text.includes(said), said);
+        // words that keep a person from a wrong or a harmful step, exactly as they are
+        for (const said of ['Do not open the page again yet: it comes back by itself once it reaches the server PC.', 'It has other numbers: do not go on.', 'scan the code with the camera of the tablet, not with your own phone.', 'You cannot tell which one it is: change nothing and call IT support.',
+            'Phones of visitors are in that list too.', 'Still in use: find it first.', '"Does Windows on the server PC count its network as Private? The firewall rule of the kiosk does not count on a Public one. And does the Wi-Fi let its devices reach each other?"',
+            'If somebody is using the tablet, wait until they are done. After each step look at the screen again and take the line that fits then.', 'ask them to give it a fixed one.']) assert.ok(text.includes(said), said);
+        assert.deepEqual(rowsOf(steps).map((row) => row.sees), ['Nothing, it is dark', '"The kiosk is offline"', 'A warning, such as "not private"', 'The start page, or "The kiosk is closed"', 'An error page, or anything else', 'The tablet is not there',
+            'The page opens, but two minutes later the tablet is still listed as Offline', 'The page still does not open, or it says "The kiosk is offline"']);
         assert.doesNotMatch(text, /restart|unplug|reset|Kiosk server|Operating Hours|probab|percent|%|\{|undefined|null/i);
     }
 });
@@ -91,6 +102,8 @@ test('the first line fits the incident: one tablet, all of them, and a test', ()
     const last = (incident) => stepsOf(incident).pop().text;
     assert.match(last(ALL), /Then do the same on the other tablets\./);
     assert.doesNotMatch(last(ONE), /other tablets/);
+    assert.match(last(ONE), /While the checks for faults run, this incident closes by itself some 10 to 15 minutes later\.$/);
+    assert.match(last({ ...ONE, evidence: { test: true } }), /A test incident closes by itself 10 minutes after it was opened\.$/);
 });
 
 test('an address counts for the tablets only when it is of a real network of the PC', () => {
@@ -150,17 +163,27 @@ const drawn = (over, status) => {
     const said = page.show(incident, cardOf(incident));
     return { page, said, panel: page.parts['mt-f-body'].innerHTML, file: page.parts['mt-file'].innerHTML };
 };
-const cardIn = (html) => (html.match(/<div class="inc-card">.*?<\/button><\/div>/s) || [''])[0];
+const cardIn = (html) => (html.match(/<div class="inc-card">.*? minutes (?:later|after it was opened)\.<\/p><\/div>/s) || [''])[0];
 
 test('the panel and the incident file show the same card, each line folded with its own name', () => {
     for (const incident of [{}, { kind: 'all-offline', subject: null, evidence: { names: ['A', 'B'] } }]) {
-        const { panel, file } = drawn(incident);
+        const { page, panel, file } = drawn(incident);
         assert.ok(cardIn(panel).length > 3000);
         assert.equal(cardIn(file), cardIn(panel));
         assert.equal(cardIn(panel).split('<div class="inc-address"').length, 2);
         const names = [...cardIn(panel).matchAll(/<details class="inc-(?:case|more)" data-k="card:7:(\w+)"><summary data-act="fold" data-h="card-(\w+)">/g)].map((m) => { assert.equal(m[1], m[2]); return m[1]; });
         assert.deepEqual(names, ['dark', 'offline', 'warning', 'start', 'other', 'absent', 'more', 'name', 'still']);
         assert.doesNotMatch(panel + file, /undefined|\*\*|null/);
+        // every sentence is drawn, in the order of the steps
+        const words = cardIn(panel).replace(/<[^>]+>/g, '\n'), plain = (text) => page.run('incidentStepHtml')(text).replace(/<[^>]+>/g, '\n');
+        let at = 0;
+        for (const step of stepsOf(row(incident))) {
+            for (const said of step.address ? [] : [step.cases ? step.title : step.text, step.soft, ...(step.cases || []).flatMap((c) => [c.sees, c.short, ...c.lines.map((l) => l.text)]), ...(step.more || [])].filter(Boolean)) {
+                const next = words.indexOf(plain(said), at);
+                assert.ok(next >= at, said);
+                at = next + plain(said).length;
+            }
+        }
         // the file has the card in place of the button that leads to the panel
         assert.doesNotMatch(file, /data-act="to-panel"/);
     }
@@ -188,8 +211,17 @@ test('an incident that is over, or not found any more, sends nobody to a tablet'
     const { said } = drawn({ detector: 'services', kind: 'down', subject: 'kiosk', evidence: {}, look: 'old' }, checks({}, true));
     assert.match(said.panel, /the kiosk server is not watched while it is closed/);
     assert.doesNotMatch(said.panel, /finds the tablet silent/);
+    // no tablet has a name any more, so nobody watches this one
+    const none = drawn({ look: 'old' }, checks({ state: 'no-data' }, false));
+    assert.match(none.said.panel, /A tablet that is still in use needs a name on System Health\./);
+    assert.doesNotMatch(none.panel + none.file, /inc-card|before you touch it/);
+    // the incident of all tablets is over with the first one that reports, and the others are not forgotten
+    const some = drawn({ kind: 'all-offline', subject: null, look: 'gone' }), others = 'At least one tablet reports again. Each one that is still silent has an incident of its own.';
+    assert.match(some.panel, /<p class="mt-go-q">Look at each tablet<\/p>/);
+    for (const html of [some.panel, some.file]) assert.ok(html.includes(others));
+    for (const over of [{ look: 'gone' }, { kind: 'all-offline', look: 'old' }, { kind: 'all-offline', status: 'resolved', resolved_at: '2026-12-25T01:59:30Z' }]) assert.doesNotMatch(drawn(over, checks({}, true)).file, /reports again/);
     // a pause with another reason leaves the card where it is, and so does a check that found the tablet silent
-    for (const [look, status] of [['old', checks({ state: 'no-data' }, false)], ['found', checks({}, true)]]) assert.ok(cardIn(drawn({ look }, status).panel), look);
+    for (const [look, status] of [['old', { ...checks({}, false), enabled: false }], ['found', checks({}, true)]]) assert.ok(cardIn(drawn({ look }, status).panel), look);
     const test = drawn({ test: true, evidence: { name: 'Entrance', test: true } });
     for (const html of [test.panel, test.file]) assert.match(cardIn(html), /<p class="mt-go-q">This is a test incident, so nobody has to go to a tablet\. On a real one, go to the tablet/);
 });
@@ -197,7 +229,7 @@ test('an incident that is over, or not found any more, sends nobody to a tablet'
 test('the card shows an address only when the server says a tablet can use it, and takes an old one away', async () => {
     const { page } = drawn({}), draw = () => page.run("incidentAddressHtml('W')"), URL = 'https://192.168.1.20:3000/feedback';
     page.run('painted = 0; renderIncidents = () => { painted += 1; };');
-    const ask = async (reply) => { page.set({ reply }); page.run('incidentAddress.at = 0; incidentAddress.asking = false; incidentsFetch = (...asked) => { lastAsked = asked; return reply(); };'); draw(); await new Promise((done) => setImmediate(done)); return draw(); };
+    const ask = async (reply) => { page.set({ reply }); page.run('incidentAddress.at = Date.now() - 26000; incidentAddress.asking = false; incidentsFetch = (...asked) => { lastAsked = asked; return reply(); };'); draw(); await new Promise((done) => setImmediate(done)); return draw(); };
     assert.match(draw(), /data-s="wait".*Asking the server PC for its address\./);
     const good = { success: true, qrSvg: '<svg a="#"></svg>', url: URL, forTablets: 'yes' };
     const shown = await ask(async () => good);
@@ -212,7 +244,21 @@ test('the card shows an address only when the server says a tablet can use it, a
         assert.match(html, new RegExp(`^<div class="inc-address" data-s="${state}">`), state);
         assert.doesNotMatch(html, /192\.168|<img|localhost/);
         assert.match(html, /do not go past a warning on a tablet\./);
+        assert.match(html, { none: /The server PC is on no network now, .*then call IT support\./, unsure: /It is not known which address the tablets can use now\..*call IT support: the kiosk has to be told its address \(SERVER_IP\)\./, unread: /The address could not be read just now\..*The page asks again by itself\./ }[state]);
+        // without a network the way begins at the server PC, but a test sends nobody anywhere
+        const first = (test) => page.run(`incidentCard([{ text: 'Go', lead: true, test: ${test} }], 7)`);
+        assert.equal(/Go to the server PC first/.test(first(false)), state === 'none');
+        assert.doesNotMatch(first(true), /server PC/);
     }
+    // an answer from long ago is not the address of now, also when the clock was set back
+    for (const age of [90001, -90001]) {
+        await ask(async () => good);
+        page.set({ reply: () => new Promise(() => {}) });
+        page.run(`incidentAddress.at = Date.now() - ${age};`);
+        assert.match(draw(), /data-s="wait"/, String(age));
+        assert.equal(page.run('incidentAddress.asking'), true);
+    }
+    page.run('incidentAddress.asking = false;');
     // not asked again before 25 seconds, and never twice at a time
     let asked = 0;
     page.set({ reply: () => { asked += 1; return new Promise(() => {}); } });
@@ -227,5 +273,19 @@ test('the card shows an address only when the server says a tablet can use it, a
     page.run('stop()');
     await new Promise((done) => setImmediate(done));
     assert.match(draw(), /data-s="unread"/);
+});
+
+test('the button opens every line of its own card and closes them again, and paper has them all open', () => {
+    const { page } = drawn({}), lines = [{ open: false }, { open: true }], press = () => page.run('miAct')({ target: { closest: () => button } });
+    const button = { dataset: { act: 'card-all' }, closest: (name) => (name === '.inc-card' ? { querySelectorAll: (what) => (what === 'details' ? lines : []) } : null) };
+    press();
+    assert.deepEqual(lines, [{ open: true }, { open: true }]);
+    press();
+    assert.deepEqual(lines, [{ open: false }, { open: false }]);
+    assert.match(drawn({}).panel, /open all lines and take photos of it\. <button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines<\/span><span>Close all lines<\/span><\/button><\/p>/);
+    // the page itself was checked in a browser. This keeps the rules that show one of the two names, and none on paper
+    const css = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.css'), 'utf8');
+    assert.ok(css.includes('.inc-card:has(details:not([open])) .inc-card-all > span + span, .inc-card:not(:has(details:not([open]))) .inc-card-all > span:first-child { display: none; }'));
+    assert.match(css, /html\.mt-print-file #mt-file \.inc-card-all \{ display: none !important; \}/);
 });
 // <Jun Kai end>

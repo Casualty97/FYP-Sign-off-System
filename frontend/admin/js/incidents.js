@@ -390,14 +390,16 @@ function incidentCard(steps, id) {
     const fold = (key, name, title, soft, inner) => `<details class="${name}" data-k="card:${escapeHtmlSafe(id)}:${escapeHtmlSafe(key)}"><summary data-act="fold" data-h="card-${escapeHtmlSafe(key)}"><b>${incidentStepHtml(title)}</b> <span>${incidentStepHtml(soft)}</span></summary>${inner}</details>`;
     const said = (text) => `<p>${incidentStepHtml(text)}</p>`;
     const part = (step) => {
-        if (step.lead) return `<p class="mt-go-q">${incidentStepHtml(step.text)}</p>`;
+        // without a network no tablet can work, so the way begins at the server PC
+        if (step.lead) return `<p class="mt-go-q">${incidentStepHtml(!step.test && incidentAddressNow() === 'none' ? 'Go to the server PC first: it is on no network now, so no tablet can reach it.' : step.text)}</p>`;
+        if (step.all) return `<p>${incidentStepHtml(step.text)} <button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines</span><span>Close all lines</span></button></p>`;
         if (step.address) return incidentAddressHtml(step.text);
         if (!step.cases) return said(step.text);
         const rows = step.cases.map((row) => fold(row.key, 'inc-case', row.sees, row.short, `<ul>${row.lines.map((line) => `<li>${incidentStepHtml(line.text)}</li>`).join('')}</ul>`)).join('');
         const inner = `<div class="inc-cases">${rows}</div>${step.more.map(said).join('')}`;
         return step.fold ? fold('more', 'inc-more', step.title, step.soft, inner) : `<h5>${incidentStepHtml(step.title)}</h5>${inner}`;
     };
-    return `<div class="inc-card">${steps.map(part).join('')}<button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines</span><span>Close all lines</span></button></div>`;
+    return `<div class="inc-card">${steps.map(part).join('')}</div>`;
 }
 
 // The address of the kiosk page and its code on that card. The PC can lose its network, or get another address, while the
@@ -406,21 +408,25 @@ const INCIDENT_ADDRESS_FRESH_MS = 25000;
 const incidentAddress = { at: 0, asking: false, url: '', code: '', state: 'wait' };
 const INCIDENT_ADDRESS_NOT = {
     wait: ['Asking the server PC for its address.', ''],
-    none: ['The server PC is on no network now, so no tablet can reach it.', 'Look at the server PC first: is its network cable in, or is its Wi-Fi on? The address comes back here by itself. Until then, do not go past a warning on a tablet.'],
-    unsure: ['It is not known which address the tablets can use now.', 'Look at the server PC first: is its network cable in, or is its Wi-Fi on? Until an address stands here, do not go past a warning on a tablet.'],
+    none: ['The server PC is on no network now, so no tablet can reach it.', 'Is its network cable in, or is its Wi-Fi on? If both are fine, look whether the Wi-Fi router has power, then call IT support. The address comes back here by itself. Until then, do not go past a warning on a tablet.'],
+    unsure: ['It is not known which address the tablets can use now.', 'Look at the server PC: is its network cable in, or is its Wi-Fi on? If both are fine, call IT support: the kiosk has to be told its address (SERVER_IP). Until an address stands here, do not go past a warning on a tablet.'],
     unread: ['The address could not be read just now.', 'The page asks again by itself. Until an address stands here, do not go past a warning on a tablet.']
 };
 
+// an answer from long ago (another page was open meanwhile) is not shown as the address of now. The clock can be set back too
+const incidentAddressAge = () => Math.abs(Date.now() - incidentAddress.at);
+const incidentAddressNow = () => (incidentAddressAge() > 90000 ? 'wait' : incidentAddress.state);
+
 function incidentAddressHtml(words) {
     void loadIncidentAddress();
-    const { state, url, code } = incidentAddress, [title, more] = INCIDENT_ADDRESS_NOT[state] || [];
+    const { url, code } = incidentAddress, state = incidentAddressNow(), [title, more] = INCIDENT_ADDRESS_NOT[state] || [];
     if (title) return `<div class="inc-address" data-s="${state}"><div><b>${title}</b>${more ? `<p>${more}</p>` : ''}</div></div>`;
     return `<div class="inc-address" data-s="yes"><img src="${code}" width="112" height="112" alt="The code of the kiosk page"><div><b class="inc-url">${escapeHtmlSafe(url).replace('/feedback', '<wbr>/feedback')}</b><p>${incidentStepHtml(words)}</p></div></div>`;
 }
 
 async function loadIncidentAddress() {
     const kept = incidentAddress;
-    if (kept.asking || Date.now() - kept.at < INCIDENT_ADDRESS_FRESH_MS) return;
+    if (kept.asking || incidentAddressAge() < INCIDENT_ADDRESS_FRESH_MS) return;
     kept.asking = true;
     let next = { state: 'unread', url: '', code: '' }, timer = null;
     try {
