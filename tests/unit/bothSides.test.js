@@ -140,6 +140,8 @@ test('sign offs that wait in the memory of the server can be the saved ones, so 
     const same = file([], [alone(T0 + MIN)], { waiting: [T0 + MIN] });
     assert.equal(same.lead, '1 visitor sign off was saved while this incident was open.');
     assert.doesNotMatch(same.all, /not in the records/);
+    // the saved one can be the waiting one, also when a save of that second has an unknown end
+    assert.doesNotMatch(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN)], { waiting: [T0 + MIN] }).all, /more sign off/);
 });
 
 test('a save that nobody saw end and the feedback of that second are one sign off', () => {
@@ -152,7 +154,7 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     const gone = { line_ms: null, gate_ms: null, save_ms: null };
     assert.equal(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 9 * MIN)]).r.both.pairs, 1);
     assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + 9 * MIN)]).r.both.pairs, 0);
-    assert.match(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 31 * MIN)]).lead, /, of at least 2 that were sent\.$/);
+    assert.match(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 31 * MIN)]).lead, /^At least 1 visitor .*, of at least 2 that were sent\.$/);
 });
 
 test('an open incident: how a sign off of the last minutes went can still be written down', () => {

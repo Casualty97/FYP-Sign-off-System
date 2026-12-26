@@ -87,7 +87,7 @@ const maintenanceImpact = (() => {
             else if (!known) out.lines.push('Whether ' + (s.sent ? 'others' : 'one') + ' failed is not on record.' + why);
             if (known) {
                 // one that waits in the memory of the server can be one of the saved ones
-                const rest = alone ? Math.max(0, n - alone + s.pairs) : n;
+                const rest = Math.max(0, n - alone);
                 if (alone && s.pairs) out.lines.push((s.pairs === 1 ? 'One' : s.pairs) + ' of the saved ones can be the same sign off as one below that failed or is not known to be saved.');
                 if (rest) out.lines.push((alone ? 'At least ' + rest + ' more sign off' + (rest === 1 ? '' : 's') : plural(rest, 'sign off')) + (rest === 1 ? ' is' : ' are') + ' not in the records, so this file cannot say whether ' + (rest === 1 ? 'it was' : 'they were') + ' saved.' + (d.unknown ? '' : LOOK));
                 if (d.late) out.lines.push(plural(d.late, 'sign off') + (d.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
