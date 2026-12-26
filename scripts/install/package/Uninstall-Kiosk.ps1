@@ -46,7 +46,8 @@ function Write-KeptReadme([string]$Root) {
         '  mysql-data      the database (only administrators can open this folder)',
         '  data\backups    the database copies made before each update',
         '',
-        'To use the data again, run install.cmd of any package with this folder (the default folder, or -InstallDir).',
+        'To use the data again, run install.cmd of a package that is not older than the removed kiosk, with this folder',
+        '(the default folder, or -InstallDir).',
         'To delete it for good, run uninstall.cmd -RemoveData -InstallDir "' + $Root + '" from a package.',
         'The encryption key in data\kept\app\backend\.env is needed to read stored emails and archive zips.'
     ) -join "`r`n"
@@ -96,10 +97,18 @@ function Invoke-Uninstall {
         return $ExitRefused
     }
     $app = Join-Path $root 'app'
-    $keptOnly = [bool]$info.kept
+    # an install over the kept data that was cut off can have put MySQL, and its service, next to it again
+    $keptOnly = [bool]$info.kept -and -not @(@('mysql', 'mysql.new') | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) }).Count
     if ($keptOnly -and -not $RemoveData) {
         Write-Ok "the kiosk is already removed from $root; only its kept data is there. Add -RemoveData to delete it."
         return $ExitOk
+    }
+
+    # the database can be half changed, and nobody would know that from the kept data
+    $unfinished = Get-UnfinishedUpdate $root
+    if ($unfinished -and -not $RemoveData) {
+        Write-Bad "$unfinished. Nothing was removed: uninstall after that."
+        return $ExitRefused
     }
 
     Write-Step "What is removed from $root"
@@ -135,25 +144,43 @@ function Invoke-Uninstall {
     if (-not $RemoveData) { Move-KioskLog $root }
 
     Write-Step 'Stop the kiosk'
+    if (-not $RemoveData) { Enter-UpdateLock $root } # a start from here on waits, or it would save into folders that go
     $n = Stop-KioskServers $root
     Write-Ok "kiosk servers stopped ($n node process(es) of this folder)"
+    # a server that the automatic update started runs as administrator, and Windows does not tell this window where it is from
+    foreach ($port in @([int]$info.port, $KioskServerPort)) {
+        $owner = Get-PortOwner $port
+        if (-not $owner -or $RemoveData) { continue }
+        Write-Bad "$($owner.Name) (process $($owner.ProcessId)) still uses port $port. It can be the kiosk, and then a visitor could sign off while the folders go. No data was moved or deleted. Close it, or restart the PC, and run uninstall.cmd again."
+        return $ExitRefused
+    }
+    Remove-OpenedImport
     $mode = "$($info.mode)"
     if ($mode -ne 'service' -and (Test-Path -LiteralPath (Get-MySqlPaths $root).Mysqld)) {
         Stop-KioskMySql $root ([int]$info.mysqlPort) 'process'
         Write-Ok 'MySQL of this folder stopped'
     }
 
-    if (-not $RemoveData -and (Test-Path -LiteralPath $app)) {
+    # an install or update that stopped half way leaves the photos and the key in another folder than app. Every folder that
+    # is deleted below is emptied of them first
+    $folders = @(@('app', 'app.old', 'app.new') | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    if (-not $RemoveData -and $folders.Count) {
         Write-Step 'Keep the visitor data'
         $kept = Join-Path $root 'data\kept\app'
         if (-not (Test-Path -LiteralPath $kept)) { New-Item -ItemType Directory -Path $kept -Force | Out-Null }
-        $count = Copy-UserAssets $app $kept
-        Move-AppData $app $kept
+        # when the PC goes off from here on, no kiosk starts without its settings
+        if (Test-Path -LiteralPath $app) { Close-App $app }
+        $count = 0
+        foreach ($folder in $folders) {
+            $count += Copy-UserAssets $folder $kept
+            Move-AppData $folder $kept $root
+        }
         Write-KeptReadme $root
         Write-Ok "settings, keys, visitor photos, logs and $count uploaded picture(s) moved to $kept"
     }
 
     Write-Step 'Remove'
+    [void](Stop-KioskServers $root) # a window that was opened in the meantime holds the app folder
     foreach ($it in @($info.items | Where-Object { $_.type -eq 'shortcut' })) {
         if (Test-OwnShortcut $it.id $root) { Remove-Item -LiteralPath $it.id -Force -ErrorAction SilentlyContinue; Write-Ok "removed $($it.text)" }
         elseif (Test-Path -LiteralPath $it.id) { Write-Note "$($it.id) now starts something else, so it was left alone" }
@@ -177,22 +204,23 @@ function Invoke-Uninstall {
         $m = Get-MySqlPaths $root
         if (Test-Path -LiteralPath $m.Base) { if (Remove-Tree $m.Base) { Write-Ok "removed $($m.Base)" } }
         if ($RemoveData -and (Test-Path -LiteralPath $root)) {
-            if (Remove-Tree $root) { Write-Ok "removed $root, with the database and the visitor data" } else { Write-Bad "$root could not be deleted (is a file in it open?)" }
+            if (Remove-KioskRoot $root) { Write-Ok "removed $root, with the database and the visitor data" } else { Write-Bad "$root could not be deleted (is a file in it open?)" }
         }
     }
 
-    $dataKept = -not $RemoveData
-    if ($dataKept -and (Test-Path -LiteralPath $root)) {
-        $record = [pscustomobject]@{ kept = $true; keptAt = (Get-Date).ToString('s'); build = $info.build; mode = $info.mode; port = $info.port; mysqlPort = $info.mysqlPort; mysqlVersion = $info.mysqlVersion; root = $root; items = @(@($info.items | Where-Object { $_.id -eq 'root' -or $_.id -eq 'mysql-data' })) }
-        Save-InstallInfo $root $record
-    }
-
     Write-Step 'Check that nothing is left'
+    $dataKept = -not $RemoveData
     $left = @(Get-Leftovers $root $info $dataKept)
     if ($left.Count) {
         foreach ($l in $left) { Write-Bad "still there: $l" }
+        # with the whole record a second try knows what to remove
+        if (Test-Path -LiteralPath $root) { Save-InstallInfo $root $info }
         Write-Info "Log file: $script:LogFile"
         return $ExitFailed
+    }
+    if ($dataKept -and (Test-Path -LiteralPath $root)) {
+        $record = [pscustomobject]@{ kept = $true; keptAt = (Get-Date).ToString('s'); build = $info.build; mode = $info.mode; port = $info.port; mysqlPort = $info.mysqlPort; mysqlVersion = $info.mysqlVersion; root = $root; items = @(@($info.items | Where-Object { $_.id -eq 'root' -or $_.id -eq 'mysql-data' })) }
+        Save-InstallInfo $root $record
     }
     if ($dataKept) { Write-Ok "the kiosk is removed; only its visitor data is kept in $root (see $root\data\README.txt)" }
     else { Write-Ok 'nothing of the kiosk is left: no folder, service, shortcut, firewall rule or scheduled task' }
@@ -203,7 +231,7 @@ function Invoke-Uninstall {
 $null = Start-KioskLog 'uninstall'
 if (-not (Enter-InstallLock)) { Write-Bad 'an install or uninstall of the kiosk is running; wait for it to finish'; exit $ExitRefused }
 $exitCode = $ExitFailed
-try { $exitCode = Invoke-Uninstall } catch { Write-Bad "$($_.Exception.Message)"; $exitCode = $ExitFailed } finally { Exit-InstallLock }
+try { $exitCode = Invoke-Uninstall } catch { Write-Bad "$($_.Exception.Message)"; $exitCode = $ExitFailed } finally { Exit-UpdateLock; Exit-InstallLock }
 Write-Log 'END' "exit code $exitCode"
 exit $exitCode
 # <Jun Kai end>

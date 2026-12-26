@@ -135,7 +135,8 @@ folder is private to that user.
 If any step fails, everything this run made is undone in reverse order (the administrator items with one more
 prompt), and data kept by an earlier uninstall goes back to `data\kept` first. If the PC is turned off in the
 middle, `data\install-state.json` remembers the database login and whether kept data was moved; the next
-`install.cmd` moves that data back and finishes the install.
+`install.cmd` moves that data back and finishes the install. When the install was loading the data file of an old PC, the
+next run needs that file again: the photos and the key are only in there.
 
 Stopping the kiosk (before an update or an uninstall) ends only the node.exe processes that run from the install
 folder and the console window they run in, for example the `cmd /k` window "Restart application" opens.
@@ -149,24 +150,110 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
 1. Check the running version: the start screen, the database and the feedback questions, the way a visitor uses
    them (`update-check.js before`, run with the old version's own Node.js). Skipped when the old version does not
    answer on its port, or with `-NoStart`.
-2. Stop the kiosk servers of this folder (only node.exe whose command line is inside it, never every node.exe).
-3. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
+2. Unpack the new build into `app.new`. The kiosk stays open until this is done.
+3. Close the kiosk: the real `startAll.js` is put away as `startAll.put-away.js`, a stop sign (`app-closed.js`) takes its
+   place, and the servers of this folder are stopped (only node.exe whose command line is inside it, never every
+   node.exe). Every way to start the kiosk runs `node startAll.js`, so from here on nobody can start it and no visitor
+   can save anything, also when the installed version is older than this rule.
+4. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
    (the last five are kept, but none that is older than 90 days, because deleted visitors are still in there; the one
-   of this update always stays). The update stops here when one of the three cannot be copied.
-4. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
-5. The new build unpacked into `app.new`, then the app's data moved into it: `backend\.env`, `backend\data`,
-   `backend\certs`, `backend\cache`, `uploads`, `logs`, the downloaded AI model, and pictures uploaded on the admin
-   page (every file in `assets` that the old build did not ship, from its `.shipped-assets.txt`).
-6. The new database changes (`setup.js install` never drops a table).
-7. Swap: `app` becomes `app.old`, `app.new` becomes `app`; start and wait for the admin page.
-8. Check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
+   of this update always stays). The folder is called `unfinished` until everything is in it. The update stops here
+   when one of the three cannot be copied.
+5. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
+6. Copy `backend\.env` into `app.new`. Only when the package brings a database change that this database does not have
+   yet: write the note `data\update-unfinished.json`, which says "take this update back" and names the backup, its
+   SHA-256 and the last sign off in it. Then make the database changes (`setup.js install` never drops a table).
+7. Swap: `app` becomes `app.old`; the app's own data moves from there into `app.new` (`backend\data`, `backend\certs`,
+   `backend\cache`, `uploads`, `logs`, the downloaded AI model, and `backend\.env` last); the note is deleted; `app.new`
+   becomes `app`. Pictures uploaded on the admin page (every file in `assets` that the old build did not ship, from its
+   `.shipped-assets.txt`) were copied in step 6. When the new build has a picture of the same name, the uploaded one goes
+   into `data\backups\<time>-set-aside`, and the run says so. Photos and settings that are in two folders after a cut go there
+   too, when both have a file of the same name. An update deletes such a folder after 90 days, like the old backups, because
+   there can be photos of deleted visitors in it.
+8. Start, wait for the admin page and check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
    one more try puts the previous version back. A step that failed in step 1 too, or that the check could not run,
    keeps the new version with a note, because the update did not break it.
-9. Delete `app.old`.
+9. Write the new build number into `data\install.json`, then delete `app.old`. Until then the file holds the old number,
+   so after a power cut in step 8 the nightly update does not think that everything is done.
 
-If a step fails, the previous build comes back: the swap is undone, the data is moved back, and if the database
-changed, the backup is loaded back. A run that stopped half way (power cut) is finished first by the next
-`install.cmd`.
+### When an update fails or is cut off
+
+If a step fails, the previous build comes back with its data, and the backup is loaded back when the package brought a
+database change that was not there yet. A change that stopped half way is not in the list of applied changes, so the
+list alone does not decide this.
+
+After a power cut the next `install.cmd` or `update.cmd` (the nightly update included) repairs first and then goes on.
+The nightly update leaves two states to a person: a cut repair of the same build, because it sees nothing new, and a missing
+`app` folder, because its script is in there. It also stops, with exit code 3, wherever a developer has to decide.
+Two things on the disk tell it everything: is there a note, and is there an `app` folder.
+
+| The cut came | Note | `app` | A start before the repair | What the next run does |
+|---|---|---|---|---|
+| while the new build was unpacked | no | the old build, open | the kiosk starts as always | deletes `app.new` |
+| from closing the kiosk until the database changes | no | the old build, closed | the kiosk opens itself and starts, because nothing had changed. Only while MySQL was being replaced it can wait for the next run | opens it, deletes the leftovers |
+| during the database changes | yes | the old build, closed | stays closed and says why | loads the backup back, deletes the note, opens the old build |
+| during the swap, before the note is deleted | yes | missing | nothing to start | puts the old build and its data back, then the same as above |
+| during the swap, with no note (deleted, or no database change) | no | missing | nothing to start | finishes the swap: the new build |
+| after the last rename, in the check, or right after it failed | no | the new build | the new build starts | keeps it, says that its check was not finished or not passed, deletes `app.old` |
+| on the way back after a failed check, when the database goes back too | yes | either build, closed, or missing | stays closed and says why | finishes the way back: the old build |
+| while an uninstall moves the data or deletes the programs | no | the old build, closed, half deleted or gone | stays closed and says why | `uninstall.cmd` finishes the uninstall, `install.cmd` puts the data back and keeps the kiosk |
+
+The note always means that the database was being changed. An update without database changes never has one and never loads
+a backup. The note is only deleted after the old build and its database are back, so a second power cut during the repair
+changes nothing: the next run does it again. One case is different: when somebody ran an older package in between. What the
+next run does then:
+
+- The package deleted `app.old`, or a part of it, and stopped: the new build stays, because the database still fits it. When
+  it stopped because the database is newer, `data\install.json` names the build from before until the next update.
+- It opened the kiosk again: visitors may have signed off since then, so the run stops with exit code 3, changes nothing and
+  names the backup. A developer decides which database counts. If it is the present one, delete
+  `data\update-unfinished.json` and run `install.cmd` again: it goes on with every sign off in it. The installer does not load
+  the backup in this case, a developer has to do that by hand.
+- Its uninstaller removed the kiosk and kept the data: the next `install.cmd` loads the backup first, by the rules below. When
+  there was no `app` folder, that uninstaller has deleted the photos and the key (see Uninstall).
+
+A new install over kept data changes that database too, so it makes the same backup and the same note before it does.
+
+An update that follows a repair in the same run starts the repaired kiosk first. Only a version that runs can be compared
+with the new one, and without that a build that had failed its check would stay.
+
+"Stays closed" means: the window and a message box say what stopped half way, and which file repairs it.
+`kiosk-status.cmd` says that the kiosk is closed. While an installer or uninstaller is still working, the window says so and
+ends by itself when it is done. `export-data.cmd`, and `uninstall.cmd` without `-RemoveData`, refuse to run while the note is
+there, because the database can be half changed. `export-data.cmd` also refuses after an uninstall that stopped half way,
+because the settings and photos are in two folders then.
+
+When `data\install.json` itself is damaged or missing, for example after a disk error, the installer changes nothing and
+says so. A developer has to write that file again. After a finished uninstall that kept the data that file is not needed: the
+next install uses the kept data.
+
+### Sign offs that are newer than the backup
+
+A database in which the installer finds something that a visitor saved after the backup is never replaced. The kiosk is closed from before the
+backup until the new version starts, so there are only three ways to get such a sign off: in the minute in which the new
+version is checked, and then the check fails; from a server that the installer did not find, because somebody started it
+with another Node.js (`npm start` in the app folder); or after an older package opened the kiosk again. Every time before a backup is loaded, the installer therefore:
+
+1. checks the SHA-256 of the backup. A missing or different file stops the run with exit code 3 and changes nothing;
+2. counts the sign offs, lost and found reports and likes that were saved after the backup. The note holds the number and
+   the time of the last row of each table, and a row counts as newer when one of the two is higher;
+3. saves the whole present database as `before-put-back.sql` in the backup folder and names that file.
+
+| | The new version was open for its check | The kiosk was closed the whole time |
+|---|---|---|
+| nobody saved anything | the build before and the backup come back | the same |
+| somebody did | the new build stays, with everybody in it | exit code 3, nothing changes, a developer decides |
+| it cannot be read | the new build stays | the backup is loaded, and the run says in which file the present database is |
+| the present database cannot be copied (a full disk) | the new build stays | the backup is only loaded when nobody saved anything |
+
+A person and the nightly update get the same answer, and there is no question to get wrong. It has a price: when a visitor
+signs off in the minute of a check that fails, the build that failed stays until a newer one comes. The run ends with exit
+code 3 and says so.
+
+What stays impossible: what an admin changed in the minute of a check that then fails is only in `before-put-back.sql`. That
+file is for a developer, who can load it into a MySQL on a test PC. An update deletes it together with its old backup.
+
+### The update history
 
 Every update is written to `backend\data\update-checks.json` (the last 20, kept or put back, with the result of the
 check). A put back also leaves a record in `backend\data\update-putbacks.json`. The next check of the anomaly
@@ -186,7 +273,17 @@ the update: the check then finds the new start screen down.
 (only when its program is inside the install folder), the firewall rule (by its own id), the shortcuts (only when
 they still start this install), the program folders. The visitor data is kept: `backend\.env`, settings, photos,
 logs and uploaded pictures go to `data\kept`, the database stays in `mysql-data`, and `data\README.txt` says what is
-there. A later `install.cmd` in the same folder finds it and uses it again.
+there. A later `install.cmd` in the same folder finds it and uses it again. Its package must not be older than the removed
+kiosk: a database with changes that the package does not know is refused, and the data stays as it is.
+
+When a program still uses one of the kiosk's two ports after its servers were stopped, `uninstall.cmd` stops there and names
+it. It can be a kiosk server that the automatic update started: that one runs as administrator, and Windows does not tell a
+normal window where it is from. Restart the PC and run `uninstall.cmd` again. With `-RemoveData` it goes on, because then
+there are no photos to keep.
+
+After a power cut in an update, run `install.cmd` first and never the `uninstall.cmd` of an older package. A package
+without the file `installer/app-closed.js` does not know the states above, and in the seconds of the swap its uninstaller can
+delete the photos and the key.
 
 `uninstall.cmd -RemoveData` deletes everything, after you type `DELETE` (`-ConfirmDelete DELETE` when unattended).
 At the end it checks that no folder, service, firewall rule, shortcut, scheduled task or kiosk program is left.
@@ -214,7 +311,7 @@ tables, the old encryption key instead of a new one, and the admin accounts of t
 | version check | build number, database changes, MySQL version |
 | backup before every update | `data\backups` |
 | one run at a time | a system wide lock |
-| unattended use | every question has an option; exit codes 0 done, 1 failed and undone, 2 an administrator step is missing, 3 refused |
+| unattended use | every question has an option; exit codes 0 done, 1 failed, 2 an administrator step is missing, 3 refused or a developer has to decide; the last lines on the screen say what is there now |
 | health check | waits until the admin page and the kiosk screen server answer |
 | status | `app\kiosk-status.cmd` |
 | HTTPS certificate | `app\kiosk-cert.cmd show`, `trust`, `untrust` or `renew` (runs `scripts\cert.js` with the kiosk's own Node.js, because an installed PC has no npm); trust counts for the Windows user who runs it |
@@ -244,8 +341,15 @@ elsewhere if a build older than the last three may be needed again.
 
 CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.ps1` (the passphrase lock) and
 `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a put back
-build, which old backups an update deletes, and that every command the scripts call exists). Both make their own small
+build, which old backups an update deletes, and that every command the scripts call exists). They make their own small
 files, so they do not wait for the package.
+
+CI job `power-cut` (three runners that share the cuts, at the same time): `tests/install/power-cut.test.ps1` cuts an update, an
+uninstall and an install over kept data off after every single file operation, on made up folders with stand ins for MySQL
+and the servers. After each cut it starts the kiosk, lets a visitor sign off, tries the uninstall, and runs the installer
+again, always through `Invoke-Install` and `Invoke-Uninstall`, the functions behind `install.cmd` and `uninstall.cmd`. With
+`-Twice` every repair is cut off once more, which takes much longer, so CI does not do it. `ci-summary` proves that the
+three parts together did every cut.
 
 CI job `package` (another Windows runner, at the same time): builds the package, then runs
 `tests/install/package-flow.ps1`: the one command install from a download, the MySQL service stopped and started
@@ -253,14 +357,21 @@ again, a repair through the package's `install.cmd`, an update through its `upda
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
 a refused older package, the installed `update.cmd` with another source, an export, an uninstall that keeps the
 data, a reinstall cut off half way and then finished, a full uninstall, a laptop install that loads the exported
-data, and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
+data (the same hashes as before the export), and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
 that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`, and `tests/unit/updateCheck.test.js`
-for the update check (the steps, the decision and the files it keeps).
+for the update check (the steps, the decision and the files it keeps), and `tests/unit/installClosedApp.test.js` for the
+stop sign and the newer sign offs.
+
+CI job `put-back` (another runner, at the same time): `tests/install/put-back.ps1` runs the real thing: the installer of
+an older release, which does not know the stop sign, updated by a package with a real database change. The change fails half way, the new version
+fails after it, the installer and MySQL are killed in the middle of it, a visitor signs off in between, and an older
+uninstaller runs in between. After each one every compared table, the structure and the photos must have the same
+hashes as before.
 
 Not covered by CI (the runner is already an administrator and has the Visual C++ runtime): the real Windows prompt,
 answered by a different administrator account while a standard user installs, the questions when `install.cmd` is
 double clicked, a PC that never had Visual Studio or the Visual C++ runtime, a network that Windows calls Public,
-and a real restart of the Wall PC. These are for the test on the school VM.
+a real restart of the Wall PC, and a real power cut (whether the last writes had reached the disk). These are for the test on the school VM.
 
 ## Not here on purpose
 

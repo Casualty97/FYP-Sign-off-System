@@ -480,7 +480,11 @@ async function setEnv(opts, input) {
         fs.copyFileSync(FILES.example, FILES.env);
         text = fs.readFileSync(FILES.env, 'utf8');
     }
-    if (changes.length) fs.writeFileSync(FILES.env, applyEnv(text, changes));
+    if (changes.length) {
+        // written beside it first: the key in this file must survive a power cut
+        fs.writeFileSync(`${FILES.env}.part`, applyEnv(text, changes), { flush: true });
+        fs.renameSync(`${FILES.env}.part`, FILES.env);
+    }
     say.ok(`backend/.env: ${changes.length ? changes.map((c) => c.key).join(', ') : 'nothing'} set`);
     return 0;
 }

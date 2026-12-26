@@ -896,8 +896,9 @@ a fresh install, and what a real power cut leaves behind.
 
 Every run of `install.cmd`, `update.cmd` and `uninstall.cmd` ends with an exit code. Print it right after the run
 with `$LASTEXITCODE`. The installer document lists them under
-[Safety features](features/command-line-install.md#safety-features): 0 done, 1 failed and undone, 2 an
-administrator step is missing, 3 refused. "Failed and undone" holds for `install.cmd` and `update.cmd`. For
+[Safety features](features/command-line-install.md#safety-features): 0 done, 1 failed, 2 an
+administrator step is missing, 3 refused or a developer has to decide. After a failed `install.cmd` or `update.cmd` the
+last lines on the screen say what was put back. For
 `uninstall.cmd`, exit code 1 means that the uninstall failed or that something of the kiosk is still there, and
 nothing is put back. It prints the error, or one line "still there: ..." for each thing that is left
 (`scripts/install/package/Uninstall-Kiosk.ps1`).
@@ -1046,9 +1047,9 @@ Steps and their order are in [Update, in order](features/command-line-install.md
 
 What you should see:
 
-- Step 2: exit code 1, which means failed and undone. Step 3: the older build.
-- Step 6: the update prints its steps, among them "Stop the kiosk and back up", a line of the form "Kiosk build X to
-  Y", "Database changes of the new version", "Switch to the new version" and the check of the new version
+- Step 2: exit code 1, and the lines before it say that the older build is back. Step 3: the older build.
+- Step 6: the update prints its steps, among them "Close the kiosk and back up", a line of the form "Kiosk build X to
+  Y", "Settings and database changes of the new version", "Switch to the new version" and the check of the new version
   (`scripts/install/package/Install-Kiosk.ps1`). Exit code 0.
 - Step 7: the newer build, and one more folder in `data\backups`.
 
@@ -1065,19 +1066,19 @@ down what it says, or that it is not there and whether Anomaly detection was on.
 
 ### Part D: a power cut half way through an update
 
-The installer document says: "A run that stopped half way (power cut) is finished first by the next `install.cmd`."
+The installer document says: "After a power cut the next `install.cmd` or `update.cmd` repairs first and then goes on."
 This part cuts the power on purpose, by hand, and writes down what the next run does.
 
 Do it twice, each time starting from the older build (the snapshot from after part A):
 
 - Once during the step "Kiosk build X to Y". In this step the new build is unpacked into a folder `app.new` next to
-  the running one, and the settings, keys, visitor photos and logs are moved into it. The database is not changed
-  yet.
-- Once during the step "Database changes of the new version".
+  the running one. The kiosk is still open and nothing else is changed yet.
+- Once during the step "Settings and database changes of the new version". Use a newer package that brings a database
+  change (its `version.json` lists one that the older build does not have), or this part cannot show the important case.
 
 The folders are only switched in the later step "Switch to the new version", which renames `app` to `app.old` and
-`app.new` to `app` (`Install-Update` in `scripts/install/package/Install-Kiosk.ps1`). That step is two folder moves
-and is over in a moment, so it is hard to hit by hand. If the folder list of step 4 shows `app.old` and no `app`,
+`app.new` to `app` (`Install-Update` in `scripts/install/package/Install-Kiosk.ps1`) and moves the settings, keys,
+visitor photos and logs in between. That step is only renames and is over in a moment, so it is hard to hit by hand. If the folder list of step 4 shows `app.old` and no `app`,
 the cut landed inside it. Write that down as a third case.
 
 A cut can also land after the switch, while the step "Check the new version" runs or while the folder `app.old` is
@@ -1097,39 +1098,43 @@ case. In this case `app` is already the newer build and the database changes wer
    Get-ChildItem C:\RPXperienceKiosk\data\backups -Name
    ```
 
+   On a Wall PC, also write down what the kiosk's own window says after the sign in. After a cut during "Settings and
+   database changes of the new version" the kiosk must not start when the package brings a database change: a window
+   and a message box say "The kiosk was not started: the update to build Y stopped half way". After a cut before that
+   step the older build must start by itself.
+
 5. Run `.\install.cmd` in the folder of the newer package again. Write down the first lines it prints and its exit
    code.
 6. Run `kiosk-status.cmd`, sign in on the admin page, and count the tables with part A of check 2.
 
 What you should see in step 4: after a cut in either of the two chosen steps, the install folder holds both `app`
-and `app.new`.
+and `app.new`. After a cut during the database changes `data` also holds the note `update-unfinished.json`.
 
 What you should see in step 5, from `Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`, before the
 update goes on:
 
-- After a cut in either of the two chosen steps: "an unfinished new version was found: its data goes back and the
-  folder is removed".
-- After a cut inside "Switch to the new version", when `app.old` is there and `app` is not: "an update stopped half
-  way: the previous version is put back first". The line above follows it when the folder `app.new` is still there.
-- Then, in every case: "the leftovers of the unfinished run are cleared". This line can also show alone, when only
-  the record of the stopped run was left.
-- In the fourth case (`app` and `app.old`, no `app.new`) that line shows alone too. The code removes `app.old`
-  without a line of its own and puts nothing back, so the newer build stays in `app` although its check never
-  finished. The install record is only written at the end of an update (`Save-InstallInfo` in `Install-Kiosk.ps1`),
-  so it still names the older build X. The run then goes on with "build X is installed: it is updated to build Y,
-  keeping all data", and the whole update runs again, with its check of the new version (start screen, database,
-  feedback questions).
+- After a cut while the note was there: "The update to build Y stopped half way (was the PC turned off?): the version
+  and database from before it are put back", then "the present database is saved as ..." and "the database is back as
+  it was before the update". Only then the update starts again and makes a new backup.
+- After a cut in the last moment of "Switch to the new version", when neither the note nor `app` is there: "an update
+  stopped at its last step: it is finished now". The newer build is in `app`.
+- When the newer build is in `app` by then: "build Y stays, although its check was not finished or not passed".
+- Then, in every case: "the leftovers of the unfinished run are cleared". This line shows alone after a cut before the
+  database changes.
 
-To confirm on the VM, and the main reason for this part: the code that clears up after a stopped run moves folders
-and data back, but no line in it loads the database backup. A normal failed update does load it back
-(`Restore-KioskDatabase`). So after a cut during "Database changes of the new version", the database may hold some
-of the new changes while the older build is put back. Write down the `schema_migrations` count of step 6 and whether
-the run of step 5 finished the update by itself.
+The table "When an update fails or is cut off" in `docs/features/command-line-install.md` lists every state.
 
-Keep the name of the backup folder that the first run made (the newest name in `data\backups` in step 4). The run of
-step 5 makes a new backup folder before it changes anything, and after a cut during the database changes that new
-backup is a copy of a database that may already hold some of the new changes. Only the folder from the first run
-is the copy from before the update.
+The main reason for this part: after a cut during the database changes the database can hold some of the new changes
+while the older build is put back, so the backup has to be loaded back. `tests/install/put-back.ps1` does this in CI by
+ending the installer, its programs and MySQL. A real power cut is still needed here, because only that shows whether
+the note and the backup had really reached the disk.
+
+When that backup is missing or was changed, the run of step 5 stops with exit code 3 and changes nothing. Write down
+the sentence and keep the whole `data` folder. Also write down the `schema_migrations` count of step 6 and whether the
+run of step 5 finished the update by itself.
+
+Keep the name of the backup folder that the first run made (the newest name in `data\backups` in step 4). It must
+still be there after step 5, next to the new one.
 
 If nobody can power the VM off from outside, the closest thing by hand is to end the installer's own PowerShell
 process in Task Manager at the same moment. That shows what a stopped run leaves, but MySQL and Windows keep
