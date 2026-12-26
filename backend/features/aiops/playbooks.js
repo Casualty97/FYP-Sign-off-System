@@ -9,6 +9,7 @@ const mysqlService = require('../health/mysqlService');
 const { RULES } = require('../maintenance/detector');
 const { MISSING_TABLE, NO_QUESTIONS } = require('../maintenance/probes');
 const { shapeOf, riseSpan } = require('./detectors');
+const { tabletSteps } = require('./tabletCard');
 const key = (name) => `[[${name}]]`;
 const step = (text, live = null) => (live ? { text, live } : { text });
 const OPEN_TASK_MANAGER = `Press ${key('Ctrl')} + ${key('Shift')} + ${key('Esc')} to open Task Manager.`;
@@ -175,8 +176,8 @@ const PATH_STEPS = {
     wall: () => ({
         means: 'The page on the wall does not load its leaves. Visitors do not need it to sign off.',
         steps: [
-            `Go to the wall screen. If the tree page is open there, press ${key('F5')} on the keyboard of the server PC to load it again.`,
-            'If the tree does not come back, open the browser there and go to **http://localhost:3003/tree**. If the page shows an earlier year, go back to this year.',
+            `Go to the wall screen and open **http://localhost:3003/tree** in its browser again. When that address is open there already, ${key('F5')} on the keyboard of the server PC is enough.`,
+            'If the page shows an earlier year, go back to this year.',
             'If the leaves are still missing, ask IT to look at the wall screen and read them the title of this incident. Visitors can go on meanwhile.'
         ],
         team: ['The server only sees when a wall page last asked for its leaves, not whether the monitor is on.', 'This incident closes by itself about 10 minutes after the page loads its leaves again.']
@@ -315,24 +316,7 @@ const STEPS = {
         step(incident.detector === 'drift' ? riseStays('disk') : 'Check **This PC** again in a day: this incident closes once the disk stops filling this fast.')
     ],
     'check-mail-login': (incident) => { const { steps, team = [] } = mailSteps(incident); return marked({ tell: MAIL_TELL, steps: steps.concat(MAIL_CLOSES), team }); },
-    'check-tablet': (incident) => {
-        const evidence = incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {};
-        if (incident.kind === 'all-offline') {
-            return [
-                step('Go to one tablet: is it switched on and charged? Open the kiosk page on it. If the page opens, do the same on the others.'),
-                step('If it does not open, look whether the tablet is on the Wi-Fi (**Settings**, **Wi-Fi**) and whether the Wi-Fi router is on. The tablets reach the server PC through it.'),
-                step('Look whether the server PC is on the network: the network icon at the bottom right of its screen. If a website opens on it, it is.'),
-                step('If it still does not work, call IT support.')
-            ];
-        }
-        const name = typeof evidence.name === 'string' && evidence.name.trim() ? evidence.name.trim() : 'the tablet';
-        return [
-            step(`Go to the tablet **${name}** and check the screen is on and it is charging.`),
-            step('Check it is on the same Wi-Fi as the server PC (**Settings**, **Wi-Fi**).'),
-            step('Reopen the kiosk page: scan the QR code on the **Feedback QR Code** page (System Admin only), or pull down to refresh.'),
-            step('The card **Tablets** in **System Health** shows when it reports again. This incident closes by itself some 10 to 15 minutes later.')
-        ];
-    },
+    'check-tablet': (incident) => tabletSteps(incident, evidenceOf(incident)),
     'review-server-log': (incident) => {
         const evidence = incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {};
         // a burst counts the errors of both servers together, so only a new line knows its file

@@ -30,6 +30,7 @@ const standIn = (name, exports) => {
 const DOWN = () => Object.assign(new Error('connect ECONNREFUSED 10.9.8.7:3307'), { code: 'ECONNREFUSED' });
 const TABLET = '123e4567-e89b-42d3-a456-426614174000';
 const world = { down: false, changes: 1, mail: true };
+const QUESTION = { question_text: 'How was it?', question_type: 'text', display_order: 1, is_required: 0, is_active: 1 };
 function rowsOf(sql, params) {
     if (/FROM admin_users WHERE (username|id) = \? AND is_active|WHERE username = \? AND is_active/.test(sql)) return [{ id: 1, username: params[0], role: 'system_admin' }];
     if (/FROM admin_users WHERE id = \?/.test(sql)) return [{ id: Number(params[0]), username: 'another', role: 'IT_staff', is_deleted: 1 }];
@@ -37,6 +38,7 @@ function rowsOf(sql, params) {
     if (/(COUNT|MAX)\(/i.test(sql)) return [{ count: 0, answer_count: 0, archived: 4, active: 9 }];
     if (/FROM device_heartbeats/.test(sql)) return [{ device_id: TABLET }];
     if (/information_schema/.test(sql)) return [{ TABLE_NAME: 'overlays', table_name: 'overlays' }];
+    if (/FROM questions (q WHERE q\.id|WHERE id)/.test(sql)) return world.changes ? [{ ...QUESTION, id: Number(params[0]) }] : [];
     if (/FROM overlays WHERE id/.test(sql)) return [{ id: 5, display_name: 'Frame' }];
     if (/JOIN users u/.test(sql)) return [{ id: 7, name: 'Mei Lin', email_encrypted: 'x', metadata: '{}' }];
     return /FROM feedback WHERE id/.test(sql) ? [{ id: 7, metadata: '{}' }] : [];
@@ -159,8 +161,10 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('POST /api/admin/overlays', overlay(), 'ADD_OVERLAY overlay 31');
     await leaves('DELETE /api/admin/overlays/5', {}, 'DELETE_OVERLAY overlay 5');
     await leaves('POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }, 'ADD_QUESTION question 31');
-    await leaves('PUT /api/admin/questions/8', { question_text: 'How?', question_type: 'text' }, 'EDIT_QUESTION question 8');
-    await leaves('DELETE /api/admin/questions/8', {}, 'DELETE_QUESTION question 8');
+    await leaves('PUT /api/admin/questions/8', { question_text: 'How was it?', seen: QUESTION }, 'EDIT_QUESTION question 8');
+    await leaves('PUT /api/admin/questions/9', { question_text: 'How?', seen: QUESTION }, 'EDIT_QUESTION question:new text is question 31 9');
+    await leaves('PUT /api/admin/questions/10', { question_text: 'How?', same_question: true, seen: QUESTION }, 'EDIT_QUESTION question:same question in better words 10');
+    await leaves('DELETE /api/admin/questions/8', { seen: QUESTION }, 'DELETE_QUESTION question 8');
     await leaves('PUT /api/admin/countdown-management', { countdown_seconds: 5 }, 'COUNTDOWN_UPDATED countdown_seconds 5');
     await leaves('PUT /api/admin/feedback-analysis-cache-storage', { storageMode: 'json' }, 'ANALYSIS_STORAGE_UPDATED analysis_storage:json');
     assert.ok(fs.existsSync(path.join(HOME, 'cache', 'feedback-analysis-cache-settings.json')), 'saved for this test only, not for the kiosk of this PC');
@@ -215,7 +219,7 @@ test('while the database is down nothing is claimed that needs it, and what is k
         'DELETE /api/admin/overlays/5', 'DELETE /api/admin/questions/8', 'POST /api/feedback/feedback/7/retry-email', `DELETE /api/admin/health/tablets/${TABLET}`,
         'DELETE /api/admin/feedback/7', 'POST /api/admin/saved-themes/deactivate-all', 'PUT /api/admin/saved-themes/3/activate', 'DELETE /api/admin/saved-themes/3', 'DELETE /api/admin/vips/Mei'];
     const calls = [...NEED.map((route) => [route, {}]), ['POST /api/admin/users', USER], ['PUT /api/admin/users/5', { username: 'another', full_name: 'A', role: 'IT_staff' }], ['POST /api/admin/overlays', overlay()],
-        ['POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/questions/8', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/countdown-management', { countdown_seconds: 5 }],
+        ['POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/questions/8', { question_text: 'How?', seen: QUESTION }], ['PUT /api/admin/countdown-management', { countdown_seconds: 5 }],
         ['PUT /api/pledgeboard/admin/pledges/7/status', { status: 'approved' }], ['POST /api/admin/saved-themes', { theme_name: 'Ours', theme_data: { a: 1 } }], ['POST /api/admin/vips', { name: 'Mei' }]];
     calls.push(['PATCH /api/admin/lost-found-reports/3/status', { status: 'resolved', from: 'new' }], ['POST /api/admin/lost-found-reports/3/contact', { password: 'x' }], ['POST /api/admin/lost-found-reports/export.csv', { password: 'x' }], ['POST /api/admin/decrypt-email', { feedbackId: 7, password: 'x' }], ['POST /api/admin/verify-password', { password: 'x' }],
         ['POST /api/admin/download-excel', { password: 'x' }]);
@@ -257,8 +261,8 @@ test('a request that is refused, finds no record or changes nothing leaves no ro
     assert.deepEqual(rows(), []);
     odd = null;
     world.changes = 0; // the database found no such record
-    for (const [route, body] of [['PUT /api/admin/feedback/7', { comment: 'x' }], ['PUT /api/admin/questions/8', { question_text: 'How?', question_type: 'text' }], ['DELETE /api/admin/questions/8', {}]]) {
-        assert.equal((await send(route, body)).status, 200, route);
+    for (const [route, body, status] of [['PUT /api/admin/feedback/7', { comment: 'x' }, 200], ['PUT /api/admin/questions/8', { question_text: 'How?', seen: QUESTION }, 404], ['DELETE /api/admin/questions/8', { seen: QUESTION }, 404]]) {
+        assert.equal((await send(route, body)).status, status, route);
         assert.deepEqual(rows(), [], route);
     }
     world.mail = false; // these two answer 200 with success false

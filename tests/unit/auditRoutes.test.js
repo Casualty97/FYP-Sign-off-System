@@ -199,6 +199,7 @@ test('the name in a sentence stays as it was typed, and is left out when the row
     const text = (action, target_type, target_id = null) => say({ action, target_type, target_id }).text;
     assert.equal(text('EDIT_POLICY', "policy:$& {id} constructor_2: a-b"), 'edited the operating hours policy "$& {id} constructor_2: a-b"');
     assert.equal(text('DELETE_POLICY', 'policy'), 'deleted the operating hours policy');
+    assert.deepEqual([text('EDIT_QUESTION', 'question', 7), text('EDIT_QUESTION', 'question:new text is question 9', 7)], ['edited question #7', 'edited question #7 "new text is question 9"']);
     assert.equal(text('SAVE_ASSET', 'asset:AA:BB'), 'saved the Bluetooth asset "AA:BB"');
     assert.deepEqual([text('PLEDGE_TOPICS_UPDATED', 'pledge_topics', 5), text('PLEDGE_TOPICS_UPDATED', 'pledge_topics'), text('SERVER_MODE_UPDATED', 'server_mode:auto'), text('ADD_USER', 'user', 12), text('ADD_USER', 'user')],
         ['saved the 5 pledge topics', 'saved the pledge topics', 'switched the kiosk to auto mode', 'added a user #12', 'added a user']);
