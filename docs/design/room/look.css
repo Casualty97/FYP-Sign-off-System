@@ -2,7 +2,12 @@
 /* <Jun Kai start> The look "room": the admin pages of the centre in its own colours. The Maintenance page opens onto the
    centre itself, a dark green room with the answer on it, the next step at its right and the last 24 hours at its foot.
    look.js moves the parts of the page and writes data-mark (the state) and data-word (its one word). The product keeps
-   painting its own elements, so everything here only changes how they look. */
+   painting its own elements, so everything here only changes how they look.
+
+   For pages.css and pages.js: everything above the line "5. The room" is for every page: the variables, the ten marks
+   (data-mark, .room-mark), the header and the menu. The style #dynamic-theme-styles (Style & Theme Settings, "important"
+   on many texts and cards) rests in light and in dark as long as look.js runs, so no rule here needs "important" against
+   it. In dark mode it rests in the product too, so a light card there comes from another rule. */
 
 /* 1. Colours and letters. The variables of the product come first, so pages without rules of their own follow */
 html[data-look="room"][data-look] {
@@ -11,6 +16,7 @@ html[data-look="room"][data-look] {
     --rm-forest: #10392d; --rm-paper: #fffefa; --rm-lime: #c4ee83;
     --rm-head: 56px; --rm-menu: 232px; --rm-dock: 360px; --rm-strip: 60px; --rm-pad: 32px;
     --rm-ease: cubic-bezier(0.2, 0, 0, 1);
+    --rm-bar: #33463d;
     --rm-page: #f6f8f4; --rm-sheet: #ffffff; --rm-ink: #16271f; --rm-soft: #50625a; --rm-link: #1b6b45; --rm-line: rgba(22, 39, 31, 0.14); --rm-edge: #75877e;
     --rm-good: #2b7548; --rm-look: #8a5200; --rm-bad: #b3241c; --rm-busy: #1f5fbf; --rm-none: #5a6b62; --rm-focus: #1f5fbf;
     --rm-main: #10392d; --rm-main-ink: #ffffff; --rm-well: rgba(16, 57, 45, 0.06); --rm-open: #10392d;
@@ -23,8 +29,8 @@ html[data-look="room"][data-look] {
     --rm-i-unknown: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='2.4' stroke-dasharray='4.7 3'/%3E%3Cpath d='M9.7 9.7a2.4 2.4 0 1 1 3.5 2.2c-.8.4-1.2.9-1.2 1.7M12 16.6v.01' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --rm-i-closed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='2.4'/%3E%3Cpath d='M7.9 12h8.2' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --rm-i-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.8' y='2.8' width='18.4' height='18.4' rx='2' fill='none' stroke='%23000' stroke-width='2.4'/%3E%3Cpath d='M7.9 12h8.2' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    --rm-i-unwatched: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='2.7' stroke-linecap='round' stroke-dasharray='.01 5.12'/%3E%3C/svg%3E");
-    --rm-i-expect: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='2.7' stroke-linecap='round' stroke-dasharray='.01 5.12'/%3E%3Cpath d='M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --rm-i-unwatched: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.6' fill='none' stroke='%23000' stroke-width='3.8' stroke-linecap='round' stroke-dasharray='.01 7.53' transform='rotate(22.5 12 12)'/%3E%3C/svg%3E");
+    --rm-i-expect: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-dasharray='.01 7.53' transform='rotate(22.5 12 12)'/%3E%3Cpath d='M7.7 7.7l8.6 8.6M16.3 7.7l-8.6 8.6' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     --theme-bg-color: var(--rm-page); --theme-text-color: var(--rm-ink); --theme-card-bg: var(--rm-sheet); --theme-card-text: var(--rm-soft);
     --theme-border-color: color-mix(in srgb, var(--rm-edge) 45%, transparent); --theme-header-color: var(--rm-ink);
     --theme-btn-primary-bg: var(--rm-main); --theme-btn-primary-text: var(--rm-main-ink); --theme-btn-secondary-bg: var(--rm-sheet); --theme-btn-secondary-text: var(--rm-ink);
@@ -48,6 +54,7 @@ html[data-look="room"][data-look] {
     scroll-padding-top: calc(var(--rm-head) + 16px);
 }
 html[data-look="room"][data-look][data-theme="dark"] {
+    --rm-bar: #c3d2c9;
     --rm-page: #0a1511; --rm-sheet: #14231c; --rm-ink: #e9f1ec; --rm-soft: #a6b8ae; --rm-link: #a6dd9a; --rm-line: rgba(163, 181, 170, 0.22); --rm-edge: #68807a;
     --rm-good: #7fcf8f; --rm-look: #f2b84b; --rm-bad: #ff9a90; --rm-busy: #8fbcff; --rm-none: #a3b5aa; --rm-focus: #c4ee83;
     --rm-main: #c4ee83; --rm-main-ink: #10392d; --rm-well: rgba(233, 241, 236, 0.07); --rm-open: #1a4a3b;
@@ -143,75 +150,104 @@ html[data-look="room"][data-look] :is(.inc-nav-badge, .nav-group-badge) { backgr
     html[data-look="room"][data-look] .nav-top { padding: 0; }
     html[data-look="room"][data-look] :is(.nav-menu-btn, .nav-search) { border-radius: 8px; }
 }
+/* a phone: the crest, the state, the moon and the menu button. Logout stands at the end of the open menu */
+@media (max-width: 639px) {
+    html[data-look="room"][data-look] { --rm-head: 52px; --rm-pad: 20px; }
+    html[data-look="room"][data-look] .admin-header { padding: 0 60px 0 20px; }
+    html[data-look="room"][data-look] .admin-header .header-left h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    html[data-look="room"][data-look] .admin-header .user-info { display: none; }
+    html[data-look="room"][data-look] .admin-header .header-left { flex: none; margin-right: 12px; }
+    html[data-look="room"][data-look] .admin-header .header-right { flex: 1; justify-content: flex-end; min-width: 0; }
+    html[data-look="room"][data-look] .admin-header .mt-status { width: auto; min-width: 0; margin-right: auto; padding: 0 8px; }
+    html[data-look="room"][data-look] .admin-header #mt-status-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    html[data-look="room"][data-look] .admin-header :is(.mt-status, .theme-toggle) { height: 44px; }
+    html[data-look="room"][data-look] .admin-header .theme-toggle { width: 44px; }
+    html[data-look="room"][data-look] .sidebar { position: relative; z-index: 45; padding: 0; }
+    html[data-look="room"][data-look] .sidebar:is(.is-menu-open, .is-searching) { padding: 12px 8px; }
+    html[data-look="room"][data-look] .sidebar .nav-menu-btn { position: fixed; z-index: 45; right: 8px; top: 4px; flex: none; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--rm-paper); }
+    html[data-look="room"][data-look] .sidebar .nav-menu-btn > :not(svg:first-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    html[data-look="room"][data-look] .sidebar:not(.is-menu-open, .is-searching) .nav-search { display: none; }
+    html[data-look="room"][data-look] .rm-nav-end { padding: 8px 12px; }
+    html[data-look="room"][data-look] .rm-nav-end .logout-btn { height: 44px; padding: 0 12px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font-size: 14px; font-weight: 600; }
+}
 
 /* 5. The room */
 html[data-look="room"][data-look] #maintenance-page.mt-page.active { gap: 0; padding: 0; }
-html[data-look="room"][data-look] .rm-room { position: relative; box-sizing: border-box; height: max(calc(100vh - 292px), 240px); overflow: hidden; background: #0f3329; color: var(--rm-ink); --rm-free-r: 0px; }
-html[data-look="room"][data-look] .rm-room[data-dock] { --rm-free-r: var(--rm-dock); }
+html[data-look="room"][data-look] .rm-room { --rm-free-r: 0px; position: relative; box-sizing: border-box; height: max(calc(100vh - 292px), 240px); overflow: hidden; background: #0f3329; color: var(--rm-ink); --rm-bar: #c3d2c9; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"][data-dock] { --rm-free-r: var(--rm-dock); }
 html[data-look="room"][data-look][data-theme="dark"] .rm-room { box-shadow: 0 1px 0 #4a8469, -1px 0 0 #4a8469; }
 html[data-look="room"][data-look] .rm-room :focus-visible { outline: 3px solid var(--rm-focus); outline-offset: 2px; }
-html[data-look="room"][data-look] .rm-scene { position: absolute; inset: 0 var(--rm-free-r) var(--rm-strip) 0; overflow: hidden; }
+html[data-look="room"][data-look] .rm-stage { position: absolute; inset: 0 var(--rm-free-r) var(--rm-strip) 0; }
+html[data-look="room"][data-look] .rm-scene { position: absolute; inset: 0; overflow: hidden; }
 html[data-look="room"][data-look] .rm-scene > svg { display: block; width: 100%; height: 100%; }
 html[data-look="room"][data-look] .rm-scene :is(.rs-part, .rs-rail) { transition: opacity 0.6s var(--rm-ease); }
 html[data-look="room"][data-look] .rm-scene .rs-part { pointer-events: auto; cursor: pointer; }
 html[data-look="room"][data-look] .rm-scene .is-dim { opacity: 0.4; }
 html[data-look="room"][data-look] .rm-scene .is-dim:is(.is-cut, .is-dark) { opacity: 0.75; }
 html[data-look="room"][data-look] .rm-room.is-first .rm-scene *, html[data-look="room"][data-look] .rm-room.is-first .mt-node, html[data-look="room"][data-look] .rm-room.is-first .rm-sign { transition: none; }
-/* a thin line leads from a name that stands further away to its part */
-html[data-look="room"][data-look] .rm-leads { position: absolute; inset: 0 var(--rm-free-r) var(--rm-strip) 0; pointer-events: none; }
+/* a thin line leads from a name that found no place at its part */
+html[data-look="room"][data-look] .rm-leads { position: absolute; inset: 0; pointer-events: none; }
 html[data-look="room"][data-look] .rm-leads path { fill: none; stroke: #7fb39c; stroke-width: 1.2px; }
 html[data-look="room"][data-look] .rm-leads path[data-dim] { opacity: 0.55; }
-html[data-look="room"][data-look] .rm-room.is-3d .rm-leads, html[data-look="room"][data-look] .rm-room.is-3d .rm-scene, html[data-look="room"][data-look] .rm-room.is-3d .rm-sign { visibility: hidden; }
+html[data-look="room"][data-look] .rm-room.is-3d :is(.rm-leads, .rm-scene, .rm-sign) { visibility: hidden; }
 
-/* the name of the page and the answer, like a title on a wall */
+/* the name of the page and the answer, like a title on a wall. The answer alone has the light letters */
+html[data-look="room"][data-look] .rm-text { position: absolute; z-index: 6; left: 0; right: 0; top: 0; padding: 16px var(--rm-pad) 0; pointer-events: none; }
+html[data-look="room"][data-look] .rm-text > * { pointer-events: none; }
+html[data-look="room"][data-look] .rm-text :is(button, a, .ui-info, .mt-head-actions, .mt-title h2, .mt-band-text > *) { pointer-events: auto; }
 html[data-look="room"][data-look] .rm-room .mt-header { position: static; display: block; margin: 0; }
-html[data-look="room"][data-look] .rm-room .mt-title { position: absolute; z-index: 4; left: var(--rm-pad); top: 16px; }
-html[data-look="room"][data-look] .rm-room .mt-tagline { margin: 0 0 2px; font-size: 13px; font-weight: 600; line-height: 1.4; letter-spacing: 0; color: var(--rm-soft); }
-html[data-look="room"][data-look] .rm-room .mt-title h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; color: var(--rm-ink); white-space: nowrap; }
+html[data-look="room"][data-look] .rm-room .mt-title { width: max-content; max-width: calc(100% - var(--rm-free-r)); }
+html[data-look="room"][data-look] .rm-room .mt-tagline { margin: 0 0 2px; font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: 0; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-title h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-room .mt-title h2 .ui-info { margin-left: 6px; vertical-align: -3px; }
 html[data-look="room"][data-look] .rm-room .ui-info-btn { width: 24px; height: 24px; border: 0; background: transparent; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-room .ui-info-btn:is(:hover, [aria-expanded="true"]) { background: var(--rm-well); color: var(--rm-ink); }
-html[data-look="room"][data-look] .rm-room .mt-band { position: absolute; z-index: 4; left: var(--rm-pad); top: 78px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0 14px; width: max-content; max-width: min(620px, calc(100% - var(--rm-free-r) - 2 * var(--rm-pad))); min-height: 0; padding: 0; overflow: visible; border: 0; border-radius: 0; background: none; }
+html[data-look="room"][data-look] .rm-room .mt-band { position: static; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0 14px; width: max-content; max-width: min(620px, 100% - var(--rm-free-r)); min-height: 0; margin: 14px 0 0; padding: 0; overflow: visible; border: 0; border-radius: 0; background: none; }
 html[data-look="room"][data-look] .rm-room .mt-band-ic { --rm-is: 30px; margin-top: 4px; }
 html[data-look="room"][data-look] .rm-room .mt-band[data-mark="fault"] .mt-band-ic { --rm-is: 38px; margin-top: 0; }
 html[data-look="room"][data-look] .rm-room .mt-band-text strong { font-family: var(--rm-display); font-size: 32px; font-weight: 700; line-height: 1.18; letter-spacing: -0.02em; text-wrap: balance; }
-html[data-look="room"][data-look] .rm-room .mt-band-text span { margin-top: 8px; font-size: 15px; line-height: 1.5; color: var(--rm-soft); }
-html[data-look="room"][data-look] .rm-room .mt-band-act { grid-column: 2; justify-self: start; margin-top: 14px; height: 44px; padding: 0 18px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font-size: 15px; font-weight: 600; }
-html[data-look="room"][data-look] .rm-room .mt-band[data-s="fault"] .mt-band-act { border-color: transparent; background: var(--rm-lime); color: var(--rm-forest); }
+html[data-look="room"][data-look] .rm-room .mt-band-text span, html[data-look="room"][data-look] .rm-room .mt-band-text[data-say]:not([data-say=""])::after { display: block; margin-top: 8px; font-size: 15px; line-height: 1.5; color: var(--rm-soft); }
+/* what stands elsewhere on the page is not said again: look.js leaves the rest of the line in data-say */
+html[data-look="room"][data-look] .rm-room .mt-band-text[data-say] span { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-room .mt-band-text[data-say]:not([data-say=""])::after { content: attr(data-say); width: max-content; max-width: 100%; }
+html[data-look="room"][data-look] .rm-room .mt-band-act { grid-column: 2; justify-self: start; margin-top: 14px; height: 48px; padding: 0 20px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font-size: 16px; font-weight: 600; }
+html[data-look="room"][data-look] .rm-room .mt-band[data-s="fault"] .mt-band-act { border-color: transparent; background: var(--rm-lime); color: var(--rm-forest); font-weight: 700; }
+/* the way to the fix is not needed while the fix itself is open */
+html[data-look="room"][data-look] .rm-room[data-told] .mt-band-act { display: none; }
 html[data-look="room"][data-look] .rm-room .mt-band .ui-link { color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
 html[data-look="room"][data-look] .rm-room .mt-pill { grid-column: 2; justify-self: start; height: auto; margin-top: 8px; padding: 0; border-radius: 0; background: none; color: var(--c); font-size: 15px; font-weight: 600; }
 html[data-look="room"][data-look] .rm-room .mt-pill i { display: none; }
 
 /* the row of buttons in the top right corner keeps its place, with and without the dock */
-html[data-look="room"][data-look] .rm-room .mt-head-actions { position: absolute; z-index: 6; right: 24px; top: 12px; gap: 8px; }
+html[data-look="room"][data-look] .rm-room .mt-head-actions { display: flex; align-items: center; gap: 8px; }
+html[data-look="room"][data-look] .rm-text .mt-head-actions { position: absolute; z-index: 6; right: 24px; top: 12px; }
 html[data-look="room"][data-look] .rm-room #mt-check { min-width: 0; height: 36px; padding: 0 16px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font-size: 14px; }
 html[data-look="room"][data-look] .rm-room #mt-check:hover:not(:disabled) { filter: none; background: var(--rm-well); }
 html[data-look="room"][data-look] .rm-room:not([data-main]) #mt-check { border-color: transparent; background: var(--rm-lime); color: var(--rm-forest); }
 html[data-look="room"][data-look] .rm-room:not([data-main]) #mt-check:hover:not(:disabled) { background: #d2f49b; }
 html[data-look="room"][data-look] .rm-room .mt-alerts-btn { border: 0; border-radius: 8px; background: transparent; color: var(--rm-ink); }
 html[data-look="room"][data-look] .rm-room .mt-alerts-btn:is(:hover, [aria-expanded="true"]) { background: var(--rm-well); color: var(--rm-ink); }
-html[data-look="room"][data-look] .rm-room .mt-head { position: absolute; z-index: 6; right: calc(24px + var(--rm-acts, 150px) + 16px); top: 12px; margin: 0; }
+html[data-look="room"][data-look] .rm-room .mt-head { position: static; margin: 0 8px 0 0; }
 html[data-look="room"][data-look] .rm-room .mt-map-title { display: none; }
 html[data-look="room"][data-look] .rm-room .mt-view { gap: 4px; padding: 0; border: 0; border-radius: 0; background: none; }
-html[data-look="room"][data-look] .rm-room .mt-view button { height: 36px; padding: 0 8px; border-radius: 8px; background: transparent; box-shadow: none; color: var(--rm-soft); font-size: 14px; font-weight: 600; }
+html[data-look="room"][data-look] .rm-room .mt-view button { height: 36px; padding: 0 8px; border-radius: 8px; background: transparent; box-shadow: none; color: var(--rm-soft); font-size: 14px; font-weight: 600; white-space: nowrap; }
 html[data-look="room"][data-look] .rm-room .mt-view button:hover:not(:disabled) { background: var(--rm-well); }
 html[data-look="room"][data-look] .rm-room .mt-view button[aria-pressed="true"] { color: var(--rm-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
 
 /* the names in the room are the buttons of the product. The drawing brings the parts and the rails */
-html[data-look="room"][data-look] .rm-room .mt-path { position: absolute; inset: 0 var(--rm-free-r) var(--rm-strip) 0; display: block; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; pointer-events: none; }
-html[data-look="room"][data-look] .rm-room .mt-path :is(.mt-head, .mt-node, .mt-twin, .mt-twin-note) { pointer-events: auto; }
-html[data-look="room"][data-look] .rm-room .mt-views, html[data-look="room"][data-look] .rm-room .mt-map { position: absolute; inset: 0; min-height: 0 !important; overflow: visible !important; }
-/* the row of buttons stands over the dock too, so its frame may not end at the dock */
-html[data-look="room"][data-look] .rm-room .mt-views { right: calc(-1 * var(--rm-free-r)); }
-html[data-look="room"][data-look] .rm-room .mt-map { right: var(--rm-free-r); }
+html[data-look="room"][data-look] .rm-room .mt-path { --rm-free-r: 0px; position: absolute; inset: 0; display: block; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; pointer-events: none; }
+html[data-look="room"][data-look] .rm-room .mt-path :is(.mt-node, .mt-twin, .mt-twin-note) { pointer-events: auto; }
+html[data-look="room"][data-look] .rm-room :is(.mt-views, .mt-map) { position: absolute; inset: 0; min-height: 0 !important; overflow: visible !important; }
 html[data-look="room"][data-look] .rm-room :is(.mt-lines, .mt-pc-label) { display: none; }
 html[data-look="room"][data-look] .rm-room .mt-node { left: 0 !important; top: 0 !important; display: flex; align-items: center; gap: 8px; width: max-content; height: 28px; padding: 0 10px 0 6px; border: 0; border-radius: 4px; background: #17413a; box-shadow: none; color: var(--rm-ink); cursor: pointer; transform: translate(calc(var(--rx, 0) * 1px), calc(var(--ry, 0) * 1px)); transition: transform 0.6s var(--rm-ease), background-color 0.12s var(--rm-ease), opacity 0.24s var(--rm-ease); }
-html[data-look="room"][data-look] .rm-room .mt-node:hover { background: #21544b; }
+html[data-look="room"][data-look] .rm-room .mt-node:is(:hover, :focus-visible) { z-index: 5; background: #21544b; }
 html[data-look="room"][data-look] .rm-room .mt-node::after { content: attr(data-word) !important; position: static !important; font-size: 13px; line-height: 17px; color: var(--rm-soft); white-space: nowrap; animation: none !important; box-shadow: none !important; }
+/* the tick alone says "Working". The word comes back for somebody who points at the name */
+html[data-look="room"][data-look] .rm-room .mt-node[data-calm]:not(:hover, :focus-visible)::after { content: none !important; }
 html[data-look="room"][data-look] .rm-room .mt-node strong { align-self: auto; overflow: visible; font-size: 14px; font-weight: 600; line-height: 18px; }
 html[data-look="room"][data-look] .rm-room .mt-node :is(.mt-n-ic, .mt-n-line, .mt-hw) { display: none; }
 html[data-look="room"][data-look] .rm-room .mt-node[data-mark="fault"]::after { font-weight: 600; color: var(--rm-bad); }
-html[data-look="room"][data-look] .rm-room .mt-node[data-mark="look"]::after { color: var(--rm-look); }
+html[data-look="room"][data-look] .rm-room .mt-node:is([data-mark="look"], [data-mark="expect"])::after { color: var(--rm-look); }
 html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"] { height: 26px; padding: 0 8px; background: transparent; }
 html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"]::before { content: "Server PC"; font-size: 14px; font-weight: 600; line-height: 18px; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"]::after { content: none !important; }
@@ -222,66 +258,169 @@ html[data-look="room"][data-look] .rm-room .mt-node[data-dim] { background: rgba
 html[data-look="room"][data-look] .rm-room .mt-node[data-dim]::after { color: #93ab9f; }
 html[data-look="room"][data-look] .rm-room .mt-node[data-dim][data-mark="expect"] { background: #17413a; color: var(--rm-ink); }
 html[data-look="room"][data-look] .rm-room .mt-node[data-dim][data-mark="expect"]::after { color: var(--rm-look); }
-html[data-look="room"][data-look] .rm-room .mt-node[data-lost] { opacity: 0; }
+/* a name without a free place comes back for the keyboard, over its part */
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"][data-dim]:not(:hover) { background: transparent; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-lost]:not(:focus-visible) { opacity: 0; pointer-events: none; }
+/* the part everything is about is the strongest name in the room. With a fault it is one unit with its sign */
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud] { z-index: 4; gap: 0 10px; height: 40px; padding: 0 14px 0 10px; background: #17413a; color: #ffffff; --rm-is: 22px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud] strong { font-size: 16px; font-weight: 700; line-height: 20px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud]::after { font-size: 15px; font-weight: 700; line-height: 20px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud][data-mark="fault"] { padding: 0 14px 0 12px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud][data-mark="fault"]::before { display: none; }
 
 /* the only white area in the room */
-html[data-look="room"][data-look] .rm-sign { position: absolute; z-index: 3; left: 0; top: 0; width: 40px; height: 40px; margin: -56px 0 0 -20px; display: grid; place-items: center; border-radius: 4px; background: #ffffff; pointer-events: none; transition: transform 0.6s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-sign { position: absolute; z-index: 5; left: 0; top: 0; width: 40px; height: 40px; margin: -56px 0 0 -20px; display: grid; place-items: center; border-radius: 4px; background: #ffffff; pointer-events: none; transition: transform 0.6s var(--rm-ease); }
 html[data-look="room"][data-look] .rm-sign[hidden] { display: none; }
 html[data-look="room"][data-look] .rm-sign .room-mark { --rm-c: #b3241c; --rm-is: 30px; }
-html[data-look="room"][data-look] .rm-sign::after { content: ""; position: absolute; left: 50%; top: 100%; width: 3px; height: var(--rm-pole, 16px); margin-left: -1.5px; background: #ffffff; }
+html[data-look="room"][data-look] .rm-sign::after { content: ""; position: absolute; left: 50%; top: 100%; width: 3px; height: 16px; margin-left: -1.5px; background: #ffffff; }
+
+/* the 3D view stands in the place of the drawing, with one quiet line at its foot */
+html[data-look="room"][data-look] .rm-room .mt-twin { position: absolute; inset: 0; }
+html[data-look="room"][data-look] .rm-room .mt-twin[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-twin-stage { position: absolute; inset: 0; border-radius: 0; }
+html[data-look="room"][data-look] .rm-room .mt-twin-foot { position: absolute; left: 0; right: 0; bottom: 6px; flex-wrap: nowrap; gap: 4px 16px; min-height: 28px; padding: 0 24px 0 var(--rm-pad); font-size: 13px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-twin-legend { flex: 1 1 0; gap: 0 14px; }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-legend-cap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-foot { gap: 4px; }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-foot button { padding: 0 5px; }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-legend { gap: 0 8px; }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-turn { display: none; }
+html[data-look="room"][data-look] .rm-room[data-past] .mt-twin-foot { visibility: hidden; }
+html[data-look="room"][data-look] .rm-room .mt-twin-legend-cap { font-weight: 400; color: inherit; opacity: 1; }
+html[data-look="room"][data-look] .rm-room :is(.mt-play-open, .mt-twin-more) { height: 28px; padding: 0 8px; border: 0; background: transparent; color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
+html[data-look="room"][data-look] .rm-room :is(.mt-play-open, .mt-twin-more):hover { background: var(--rm-well); }
+html[data-look="room"][data-look] .rm-room .mt-twin-turn { top: auto; right: auto; left: var(--rm-pad); bottom: 36px; font-size: 13px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-play-tag { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-twin-note { position: absolute; left: var(--rm-pad); bottom: 8px; max-width: 520px; margin: 0; font-size: 13px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-twin-wait { color: var(--rm-soft); }
+/* a past moment: nobody may read it as now. The dock stays outside the frame, it is about now */
+html[data-look="room"][data-look] .rm-room[data-past]::after { content: ""; position: absolute; z-index: 8; inset: 0 var(--rm-free-r) 0 0; border: 3px dashed #fffefa; pointer-events: none; }
+html[data-look="room"][data-look] .rm-past { position: absolute; z-index: 5; left: var(--rm-pad); bottom: 12px; display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 6px 0 14px; border-radius: 4px; background: #17413a; }
+html[data-look="room"][data-look] .rm-past[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-past b { font-size: 16px; font-weight: 700; white-space: nowrap; }
+html[data-look="room"][data-look] .rm-past button { height: 32px; padding: 0 12px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+html[data-look="room"][data-look] .rm-past button:hover { background: var(--rm-well); }
+
+/* The 3D scene of the room (maintenanceTwin.js). It takes every colour from here, the same in light and dark. The
+   signs of the states are the .room-mark of the look. */
+html[data-look="room"][data-look] .mt-twin {
+    /* states: working, fault, needs a look, not checked */
+    --tw-green: #8fd6a0; --tw-red: #ff9a90; --tw-amber: #ffc560; --tw-graphite: #a3b5aa;
+    /* the hall. A body shows its colour on the top, the front of it then is #2a6350 and the front of a frame #1f5141 */
+    --tw-ground: #0f3329; --tw-floor: #143d31; --tw-shade: #061d17;
+    --tw-plate: #1a4a3b; --tw-glass: #3d7d68; --tw-screen-body: #2f6b57; --tw-slot: #1d4c3d;
+    --tw-edge3d: #7fb39c; --tw-rail-line: #5f9a82; --tw-card-solid: #3d7d68; --tw-dot: transparent;
+    /* the pictures on the screens, from dark to light */
+    --tw-pic-1: #0b2a21; --tw-pic-2: #2f7a55; --tw-pic-3: #8fd6a0; --tw-pic-4: #f2fbe0;
+    /* real events: a sign off is lime, the test sign off (path check) a paler lime */
+    --tw-blue: #c4ee83; --tw-violet: #e6f7c8;
+    /* names */
+    --tw-ink: #fffefa; --tw-soft: #bcd6c6; --tw-chip: #17413a; --tw-chip-edge: transparent;
+    /* the marks on the dark ground */
+    --rm-good: #8fd6a0; --rm-look: #ffc560; --rm-bad: #ff9a90; --rm-none: #a3b5aa; --rm-is: 18px;
+}
+html[data-look="room"][data-look] .mt-twin-stage { border-radius: 0; }
+/* a part in focus: the note would stand on the legend, and nobody turns the room then */
+html[data-look="room"][data-look] .rm-room[data-focus] .mt-twin-turn { display: none; }
+html[data-look="room"][data-look] .mt-twin .lab { --g: 8px; box-sizing: border-box; height: 28px; padding: 0 10px 0 6px; border: 0; border-radius: 4px; background: var(--tw-chip); box-shadow: none; font-size: 14px; line-height: 28px; transition: opacity 240ms cubic-bezier(0.2, 0, 0, 1); }
+html[data-look="room"][data-look] .mt-twin .lab > b { gap: 8px; font-weight: 600; }
+html[data-look="room"][data-look] .mt-twin .lab > b em { font-size: 13px; font-weight: 400; }
+html[data-look="room"][data-look] .mt-twin .lab > b i { width: var(--rm-is); height: var(--rm-is); border-radius: 0; box-shadow: none; }
+html[data-look="room"][data-look] .mt-twin .lab.sig > b i { width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; }
+html[data-look="room"][data-look] .mt-twin .lab[data-part="hw"] { padding: 0 8px; background: transparent; color: var(--tw-soft); }
+/* the state in words is only for a screen reader here, the sign shows it */
+html[data-look="room"][data-look] .mt-twin .lab .sub { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+/* one part in focus: the names of the others step back like in the flat picture */
+html[data-look="room"][data-look] .mt-twin .lab.is-dim { background: #153b34; color: #b0c7bb; --rm-good: #6fb084; --rm-none: #93a79b; }
+html[data-look="room"][data-look] .mt-twin .lab.is-out { opacity: 0; }
+html[data-look="room"][data-look] .mt-twin-labels .links line { stroke: var(--tw-edge3d); stroke-width: 1px; }
+/* the sign of a fault stands on a pole over its part, and the name of the part is joined to it */
+html[data-look="room"][data-look] .mt-twin .lab.is-unit { height: 40px; padding: 0 14px 0 12px; border-radius: 0 4px 4px 0; font-size: 16px; line-height: 40px; }
+html[data-look="room"][data-look] .mt-twin .lab.is-unit.is-left { padding: 0 12px 0 14px; border-radius: 4px 0 0 4px; }
+html[data-look="room"][data-look] .mt-twin .lab.is-unit .room-mark { display: none; }
+html[data-look="room"][data-look] .mt-twin-sign { --rm-is: 30px; --rm-bad: #b3241c; position: absolute; left: 0; top: 0; width: 40px; height: 40px; margin: -56px 0 0 -20px; display: grid; place-items: center; border-radius: 4px; background: #ffffff; }
+html[data-look="room"][data-look] .mt-twin-sign::after { content: ""; position: absolute; left: 50%; top: 100%; width: 3px; height: 16px; margin-left: -1.5px; background: #ffffff; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab { --g: 5px; --rm-is: 14px; height: 20px; padding: 0 7px 0 4px; font-size: 12px; line-height: 20px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab > b { gap: 5px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab.is-unit { height: 28px; padding: 0 9px 0 8px; font-size: 13px; line-height: 28px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .mt-twin-sign { --rm-is: 21px; width: 28px; height: 28px; margin: -38px 0 0 -14px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .mt-twin-sign::after { height: 10px; width: 2px; margin-left: -1px; }
+/* on a phone the signs stand alone, and only a part that needs somebody says its name */
+html[data-look="room"][data-look] .mt-twin-stage.narrow .lab:not([data-k="fault"], [data-k="look"], [data-k="expect"], .sig) { padding: 0 3px; }
+html[data-look="room"][data-look] .mt-twin-stage.narrow .lab:not([data-k="fault"], [data-k="look"], [data-k="expect"], .sig) :is(.tt, em) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .mt-twin-stage.narrow .lab[data-part="hw"] { visibility: hidden; padding: 0; width: 0; }
+@media (prefers-reduced-motion: reduce) {
+    html[data-look="room"][data-look] .mt-twin .lab { transition: none; }
+}
 
 /* 6. The dock at the right side of the room: one calm column, the next step first */
-html[data-look="room"][data-look] .rm-dock { position: absolute; z-index: 5; right: 0; top: 0; bottom: 0; width: var(--rm-dock); box-sizing: border-box; padding: 60px 0 0; background: #17413a; border-left: 1px solid var(--rm-line); }
-html[data-look="room"][data-look] .rm-dock::before { content: ""; position: absolute; left: 0; right: 0; top: 59px; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-dock { box-sizing: border-box; background: #17413a; }
 html[data-look="room"][data-look] .rm-room:not([data-dock]) .rm-dock { display: none; }
-html[data-look="room"][data-look] .rm-dock-in { box-sizing: border-box; height: 100%; padding: 12px 24px 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #5f9a82 transparent; }
-html[data-look="room"][data-look] .rm-dock .mt-fault { display: block; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--rm-ink); font-size: 14px; animation: rm-in 0.24s var(--rm-ease); user-select: text; -webkit-user-select: text; }
+html[data-look="room"][data-look] .rm-dock-in { display: flex; flex-direction: column; box-sizing: border-box; padding: 16px 24px 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #5f9a82 transparent; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock { position: absolute; z-index: 5; right: 0; top: 0; bottom: 0; width: var(--rm-dock); padding: 60px 0 0; border-left: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock::before { content: ""; position: absolute; left: 0; right: 0; top: 59px; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock-in { height: 100%; }
+/* the links at the end stand at the foot of the dock, also when there is little above them */
+html[data-look="room"][data-look] .rm-dock-in > :has(> .mt-fault:not([hidden])) { display: flex; flex-direction: column; flex: 1 0 auto; }
+html[data-look="room"][data-look] .rm-dock .mt-fault { position: relative; display: flex; flex-direction: column; flex: 1 0 auto; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--rm-ink); font-size: 14px; animation: rm-in 0.24s var(--rm-ease); user-select: text; -webkit-user-select: text; }
+html[data-look="room"][data-look] .rm-dock .mt-fault[hidden] { display: none; }
 html[data-look="room"][data-look] .rm-dock .mt-fault::before { display: none; }
 @keyframes rm-in { from { opacity: 0; } }
 html[data-look="room"][data-look] .rm-dock .mt-fault-body { display: block; }
-html[data-look="room"][data-look] .rm-dock .mt-fault-head { display: block; padding: 0 36px 0 0; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-fault-head { display: block; padding: 0 36px 12px 0; line-height: 1.45; }
 html[data-look="room"][data-look] .rm-dock .mt-fault-tag { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 html[data-look="room"][data-look] .rm-dock .mt-fault-head strong { font-size: 14px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
 html[data-look="room"][data-look] .rm-dock .mt-fault-sub { display: block; font-size: 13px; line-height: 1.4; color: var(--rm-soft); }
-html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x { top: -6px; right: -8px; width: 32px; height: 32px; border-radius: 8px; background: transparent; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x { z-index: 1; top: -6px; right: -8px; width: 32px; height: 32px; border-radius: 8px; background: transparent; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x:hover { background: var(--rm-well); color: var(--rm-ink); }
-html[data-look="room"][data-look] .rm-dock .mt-eff { display: block; margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--rm-soft); }
+/* the answer beside the dock names this incident, and the room shows what gets nothing: the dock starts with the way out */
+html[data-look="room"][data-look] .rm-room[data-told] :is(.mt-fault-head strong, .mt-fault-sub), html[data-look="room"][data-look] .rm-room[data-told]:not([data-gaps]) .mt-eff { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-room[data-told] .mt-fault-head { padding: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-eff { display: block; margin: 0 0 12px; font-size: 14px; line-height: 1.45; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-dock .mt-eff li { display: block; }
 html[data-look="room"][data-look] .rm-dock .mt-eff svg { display: none; }
-html[data-look="room"][data-look] .rm-dock .mt-todo { margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid var(--rm-line); font-size: 15px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-dock .mt-todo { margin: 0; padding: 0; border: 0; font-size: 15px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-room:not([data-told]) .rm-dock .mt-todo { padding-top: 12px; border-top: 1px solid var(--rm-line); }
 html[data-look="room"][data-look] .rm-dock .mt-go, html[data-look="room"][data-look] .rm-dock .mt-go:has(> .mt-do[data-s]) { padding: 0; border-radius: 0; background: none; }
 html[data-look="room"][data-look] .rm-dock .mt-go-k { font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-dock .mt-do { margin: 0; }
-html[data-look="room"][data-look] .rm-dock .mt-go .mt-go-q { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
-html[data-look="room"][data-look] .rm-dock .mt-go .mt-go-why { margin: 4px 0 0; font-size: 15px; line-height: 1.45; color: var(--rm-ink); }
-html[data-look="room"][data-look] .rm-dock .mt-go .mt-btns { margin-top: 12px; }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-go-q { margin: 2px 0 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-go-why { margin: 6px 0 0; font-size: 15px; line-height: 1.45; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-btns { margin: 18px 0 0; }
 html[data-look="room"][data-look] .rm-dock .mt-btn { border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); }
 html[data-look="room"][data-look] .rm-dock .mt-btn:hover { background: var(--rm-well); }
-html[data-look="room"][data-look] .rm-dock .mt-go .mt-btn.is-main { width: 100%; min-height: 48px; border-color: transparent; background: var(--rm-lime); color: var(--rm-forest); font-size: 16px; font-weight: 600; }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-btn.is-main { width: 100%; min-height: 56px; border-color: transparent; background: var(--rm-lime); color: #10392d; font-size: 16px; font-weight: 700; }
 html[data-look="room"][data-look] .rm-dock .mt-go .mt-btn.is-main:hover { background: #d2f49b; }
 html[data-look="room"][data-look] .rm-dock .mt-btn:active { transform: none; }
-html[data-look="room"][data-look] .rm-dock details > summary { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; font-weight: 400; color: var(--rm-soft); list-style: none; cursor: pointer; }
+html[data-look="room"][data-look] .rm-dock details > summary, html[data-look="room"][data-look] .rm-causes { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 400; color: var(--rm-soft); list-style: none; cursor: pointer; }
+html[data-look="room"][data-look] .rm-dock .mt-go details > summary { margin-top: 10px; }
 html[data-look="room"][data-look] .rm-dock details > summary::-webkit-details-marker { display: none; }
-html[data-look="room"][data-look] .rm-dock details > summary::before { content: ""; width: 6px; height: 6px; margin: 0 2px 0 3px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); transition: transform 0.12s var(--rm-ease); }
-html[data-look="room"][data-look] .rm-dock details[open] > summary::before { transform: rotate(135deg); }
-html[data-look="room"][data-look] .rm-dock details > summary:hover { color: var(--rm-ink); }
-html[data-look="room"][data-look] .rm-dock .mt-proc { margin: 6px 0 0; padding: 0; border: 0; font-size: 13px; line-height: 1.5; }
-html[data-look="room"][data-look] .rm-dock .mt-known { margin: 6px 0 0; padding: 12px 0 0; border-top: 1px solid var(--rm-line); font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock details > summary::before, html[data-look="room"][data-look] .rm-causes::before { content: ""; width: 6px; height: 6px; margin: 0 2px 0 3px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); transition: transform 0.12s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-dock details[open] > summary::before, html[data-look="room"][data-look] .rm-causes[aria-expanded="true"]::before { transform: rotate(135deg); }
+html[data-look="room"][data-look] .rm-dock details > summary:hover, html[data-look="room"][data-look] .rm-causes:hover { color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-dock .mt-proc { margin: 0; padding: 0; border: 0; font-size: 13px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-dock .mt-known { position: relative; margin: 12px 0 0; padding: 16px 0 0; border-top: 1px solid var(--rm-line); font-size: 14px; line-height: 1.45; }
 html[data-look="room"][data-look] .rm-dock .mt-known h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.4; }
-html[data-look="room"][data-look] .rm-dock .mt-flag { align-items: flex-start; gap: 12px; padding: 0; font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-flag { display: block; padding: 0; font-size: 14px; line-height: 1.45; }
 html[data-look="room"][data-look] .rm-dock .mt-flag > span { padding: 0; }
 html[data-look="room"][data-look] .rm-dock .mt-flag > span::before { display: none; }
 html[data-look="room"][data-look] .rm-dock .mt-flag b { font-weight: 400; color: var(--rm-soft); }
-html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn { height: auto; padding: 0; border: 0; background: none; font-size: 14px; line-height: 1.45; font-weight: 400; text-decoration: underline; text-underline-offset: 3px; }
-html[data-look="room"][data-look] .rm-dock .mt-adv { margin: 10px 0 0; padding: 0; border: 0; border-radius: 0; background: none; }
-html[data-look="room"][data-look] .rm-dock .mt-adv-head { font-size: 14px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--rm-soft); }
+/* "Check now" stands above, so its twin is only a word in the line of what was found */
+html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn { position: absolute; right: 0; top: 16px; height: auto; padding: 0; border: 0; background: none; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn:hover { color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
+html[data-look="room"][data-look] .rm-dock .mt-known:not(:has(> h4)) .mt-flag { padding-right: 96px; }
+/* the possible causes are folded until somebody asks */
+html[data-look="room"][data-look] .rm-causes { margin-top: 4px; }
+html[data-look="room"][data-look] .rm-dock .mt-adv { height: 0; margin: 0; padding: 0; overflow: hidden; visibility: hidden; opacity: 0; border: 0; border-radius: 0; background: none; interpolate-size: allow-keywords; transition: height 0.24s var(--rm-ease), opacity 0.24s var(--rm-ease), visibility 0s 0.24s; }
+html[data-look="room"][data-look] .rm-dock[data-causes] .mt-adv { height: auto; visibility: visible; opacity: 1; transition: height 0.24s var(--rm-ease), opacity 0.24s var(--rm-ease), visibility 0s; }
+html[data-look="room"][data-look] .rm-dock .mt-adv-head { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-dock .mt-adv-head b { font-weight: 400; }
 html[data-look="room"][data-look] .rm-dock .mt-adv-head svg { display: none; }
 html[data-look="room"][data-look] .rm-dock .mt-adv > p { margin: 0 0 4px; font-size: 14px; line-height: 1.45; }
 html[data-look="room"][data-look] .rm-dock .mt-cause { grid-template-columns: 76px minmax(0, 1fr); gap: 0; font-size: 14px; line-height: 1.45; }
 html[data-look="room"][data-look] .rm-dock .mt-fault .mt-cause + .mt-cause { margin-top: 2px; }
 html[data-look="room"][data-look] .rm-dock .mt-likely, html[data-look="room"][data-look] .rm-dock .mt-likely.is-low { margin: 0; padding: 0; border-radius: 0; background: none; color: var(--rm-soft); font-size: 13px; font-weight: 400; line-height: 20px; }
-html[data-look="room"][data-look] .rm-dock .mt-fault-foot { margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-dock .mt-fault-foot { margin: auto 0 0; padding: 14px 0 0; border: 0; }
 html[data-look="room"][data-look] .rm-dock .mt-foot-links .ui-link { font-size: 14px; font-weight: 600; color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
 html[data-look="room"][data-look] .rm-dock .mt-foot-links .mt-false { font-size: 13px; font-weight: 400; color: var(--rm-soft); text-decoration: none; }
 html[data-look="room"][data-look] .rm-dock .mt-foot-links .mt-false:hover { text-decoration: underline; }
@@ -298,14 +437,14 @@ html[data-look="room"][data-look] .rm-strip { position: absolute; z-index: 4; le
 html[data-look="room"][data-look] .rm-strip > b { font-size: 14px; font-weight: 600; white-space: nowrap; }
 html[data-look="room"][data-look] .rm-line { position: relative; height: 59px; font-variant-numeric: tabular-nums; }
 html[data-look="room"][data-look] .rm-line > * { position: absolute; }
-html[data-look="room"][data-look] .rm-line[data-play] { cursor: pointer; }
+html[data-look="room"][data-look] .rm-line[data-play] { cursor: pointer; touch-action: pan-y; }
 html[data-look="room"][data-look] .rm-seg { top: 29px; height: 2px; background: var(--rm-good); }
 html[data-look="room"][data-look] .rm-seg[data-k="none"] { height: 0; background: none; border-top: 2px dashed #5f9a82; opacity: 1; }
 html[data-look="room"][data-look] .rm-seg[data-k="warn"] { background: var(--rm-look); }
 html[data-look="room"][data-look] .rm-seg[data-k="bad"] { background: var(--rm-bad); }
 html[data-look="room"][data-look] .rm-block { top: 23px; height: 14px; min-width: 6px; border-radius: 2px; background: var(--rm-bad); }
 html[data-look="room"][data-look] .rm-block[data-k="look"] { background: var(--rm-look); }
-html[data-look="room"][data-look] .rm-tick { top: 23px; width: 2px; height: 14px; margin-left: -1px; background: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-tick { top: 21px; width: 2px; height: 18px; margin-left: -1px; background: var(--rm-ink); }
 html[data-look="room"][data-look] .rm-dot { top: 26px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--rm-lime); }
 html[data-look="room"][data-look] .rm-say { top: 4px; font-size: 13px; line-height: 16px; white-space: nowrap; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-say[data-k="bad"] { font-weight: 600; color: var(--rm-bad); }
@@ -313,43 +452,66 @@ html[data-look="room"][data-look] .rm-say[data-k="look"] { font-weight: 600; col
 html[data-look="room"][data-look] .rm-hour { top: 41px; font-size: 12px; line-height: 14px; white-space: nowrap; color: var(--rm-soft); transform: translateX(-50%); }
 html[data-look="room"][data-look] .rm-hour[data-now] { right: 0; transform: none; font-weight: 600; color: var(--rm-ink); }
 html[data-look="room"][data-look] .rm-notch { top: 33px; width: 1px; height: 6px; background: #5f9a82; }
+/* the playback of the product lies exactly over the line, so its slider is the line */
+html[data-look="room"][data-look] .rm-strip .mt-play { grid-column: 2; grid-row: 1; z-index: 1; display: block; position: relative; height: 59px; padding: 0; pointer-events: none; }
+html[data-look="room"][data-look] .rm-strip .mt-play[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-strip .rm-line { grid-column: 2; grid-row: 1; }
+html[data-look="room"][data-look] .rm-strip .mt-play :is(.mt-play-when, .mt-play-live, .mt-play-gaps, .mt-play-marks) { display: none; }
+html[data-look="room"][data-look] .rm-strip .mt-play-track { position: absolute; left: -8px; right: -8px; top: 18px; height: 24px; min-width: 0; }
+html[data-look="room"][data-look] .rm-strip .mt-play-range { height: 24px; background: transparent; appearance: none; -webkit-appearance: none; pointer-events: auto; }
+html[data-look="room"][data-look] .rm-strip .mt-play-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 24px; border: 0; border-radius: 4px; background: var(--rm-paper); box-shadow: 0 0 0 2px #0f3329; }
+html[data-look="room"][data-look] .rm-strip .mt-play-range::-moz-range-thumb { width: 16px; height: 24px; border: 0; border-radius: 4px; background: var(--rm-paper); }
+html[data-look="room"][data-look] .rm-room[data-past] .rm-say { visibility: hidden; }
+html[data-look="room"][data-look] .rm-strip .mt-play-say { position: absolute; left: 0; top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; line-height: 16px; white-space: nowrap; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc { position: absolute; right: 0; bottom: 72px; flex-wrap: nowrap; justify-content: flex-end; max-width: 100%; pointer-events: auto; }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc button { height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: #17413a; color: var(--rm-ink); font-size: 13px; }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc button:disabled { color: #8ba99b; }
 
-/* 8. Under the room: three columns on the page, no cards */
+/* 8. Under the room: the readings of the server PC as one line, then what happened beside what may come */
 html[data-look="room"][data-look] .mt-page .mt-card { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 html[data-look="room"][data-look] .mt-page h3 { font-size: 15px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
-html[data-look="room"][data-look] .rm-under { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; gap: 0; padding: 20px 0 28px; }
-html[data-look="room"][data-look] .mt-page .rm-under > section { grid-column: auto; min-width: 0; padding: 0 var(--rm-pad); }
-html[data-look="room"][data-look] .mt-page .rm-under > section + section { border-left: 1px solid var(--rm-line); }
-html[data-look="room"][data-look] .mt-feed-top { margin-bottom: 8px; }
-html[data-look="room"][data-look] .mt-row { align-items: flex-start; gap: 12px; padding: 8px 0; }
+html[data-look="room"][data-look] .rm-under { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 20px 64px; padding: 16px var(--rm-pad) 24px; }
+html[data-look="room"][data-look] .mt-page .rm-under > section { grid-column: auto; min-width: 0; }
+html[data-look="room"][data-look] .mt-page .rm-under > .rm-pc { grid-column: 1 / -1; }
+html[data-look="room"][data-look] .mt-feed-top { margin-bottom: 6px; }
+html[data-look="room"][data-look] .mt-row { align-items: flex-start; gap: 12px; padding: 6px 0; border: 0; }
 html[data-look="room"][data-look] .mt-row:first-child { padding-top: 0; }
 html[data-look="room"][data-look] .mt-row[data-mark] > i { margin-top: 2px; }
 html[data-look="room"][data-look] .mt-row[data-mark="fault"] > i { --rm-is: 22px; margin: 0 -2px; }
 html[data-look="room"][data-look] .mt-row-tx { font-size: 13px; line-height: 1.5; }
 html[data-look="room"][data-look] .mt-row-tx b { font-size: 15px; font-weight: 400; line-height: 1.5; }
+html[data-look="room"][data-look] .mt-row-tx[data-when] > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .mt-row-tx[data-when]::after { content: attr(data-when); display: block; color: var(--rm-soft); }
 html[data-look="room"][data-look] button.mt-row::after { margin-top: 8px; }
-html[data-look="room"][data-look] .mt-fc-disk { padding-bottom: 10px; line-height: 1.5; }
+html[data-look="room"][data-look] .mt-fc-disk { padding-bottom: 4px; border: 0; line-height: 1.5; }
 html[data-look="room"][data-look] .mt-fc-disk .mt-fc-say, html[data-look="room"][data-look] .mt-fc-disk .mt-fc-big { font-size: 15px; font-weight: 400; line-height: 1.5; }
+/* the remarks of the forecasts open together with the list under them */
+html[data-look="room"][data-look] #mt-ahead:has(> .mt-out-row > .mt-out-tog[aria-expanded="false"]) > .mt-fc-disk .mt-fc-sub, html[data-look="room"][data-look] #mt-ahead > .mt-out-row > .mt-out-tog[aria-expanded="false"] .mt-out-val { display: none; }
+html[data-look="room"][data-look] #mt-ahead > .mt-out-row { border: 0; }
+html[data-look="room"][data-look] #mt-ahead > .mt-out-row > .mt-out-tog { justify-content: flex-start; gap: 8px; min-height: 28px; color: var(--rm-soft); }
 html[data-look="room"][data-look] .mt-out-tog strong { font-size: 15px; font-weight: 400; }
-html[data-look="room"][data-look] .rm-pc > h3 { margin-bottom: 8px; }
-html[data-look="room"][data-look] .rm-pc-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 12px 16px; margin: 0; }
-html[data-look="room"][data-look] .rm-pc-row > div { --k: var(--rm-cpu); min-width: 0; }
-html[data-look="room"][data-look] .rm-pc-row > [data-k="mem"] { --k: var(--rm-mem); }
-html[data-look="room"][data-look] .rm-pc-row > [data-k="gpu"] { --k: var(--rm-gpu); }
-html[data-look="room"][data-look] .rm-pc-row > [data-k="disk"] { --k: var(--rm-disk); }
-html[data-look="room"][data-look] .rm-pc-row dt { font-size: 13px; line-height: 1.5; color: var(--rm-soft); }
-html[data-look="room"][data-look] .rm-pc-row dd { margin: 0; font-size: 20px; font-weight: 600; line-height: 30px; font-variant-numeric: tabular-nums; }
+html[data-look="room"][data-look] #mt-ahead > .mt-out-row > .mt-out-tog strong { flex: none; font-size: 14px; color: inherit; text-decoration: underline; text-decoration-color: var(--rm-line); text-underline-offset: 3px; }
+html[data-look="room"][data-look] .rm-pc { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 48px; }
+html[data-look="room"][data-look] .rm-pc-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 40px; margin: 0; }
+html[data-look="room"][data-look] .rm-pc-row > div { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0 10px; min-width: 0; }
+html[data-look="room"][data-look] .rm-pc-row dt { font-size: 14px; line-height: 1.5; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-pc-row dd { margin: 0; font-size: 18px; font-weight: 600; line-height: 26px; font-variant-numeric: tabular-nums; }
 html[data-look="room"][data-look] .rm-pc-row dd[data-none] { font-size: 14px; font-weight: 400; color: var(--rm-soft); white-space: nowrap; }
-html[data-look="room"][data-look] .rm-pc-row .rm-bar { display: block; height: 4px; margin-top: 4px; background: color-mix(in srgb, var(--k) 22%, transparent); }
-html[data-look="room"][data-look] .rm-pc-row .rm-bar u { display: block; height: 100%; background: var(--k); transition: width 0.6s var(--rm-ease); }
-html[data-look="room"][data-look] .rm-pc-row .rm-word { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--rm-c); }
+html[data-look="room"][data-look] .rm-pc-row .rm-bar { grid-column: 1 / -1; display: block; height: 4px; margin-top: 4px; background: color-mix(in srgb, var(--rm-bar) 20%, transparent); }
+html[data-look="room"][data-look] .rm-pc-row .rm-bar[data-none] { height: 0; margin-top: 6px; border-top: 2px dashed color-mix(in srgb, var(--rm-bar) 45%, transparent); background: none; }
+html[data-look="room"][data-look] .rm-pc-row .rm-bar u { display: block; height: 100%; background: var(--rm-bar); transition: width 0.6s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-pc-row [data-mark] .rm-bar u { background: var(--rm-c); }
+html[data-look="room"][data-look] .rm-pc-row [data-mark] dd { color: var(--rm-c); }
+html[data-look="room"][data-look] .rm-pc-row .rm-word { position: absolute; right: 0; top: 4px; display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; color: var(--rm-c); }
 html[data-look="room"][data-look] .rm-pc-row .rm-word .room-mark { --rm-is: 16px; }
 
 /* the five steps as one plain line */
 html[data-look="room"][data-look] .rm-below { display: flex; flex-direction: column; padding: 0 var(--rm-pad) 48px; }
-html[data-look="room"][data-look] .rm-below > * { margin: 0; padding: 24px 0 0; border-top: 1px solid var(--rm-line); }
-html[data-look="room"][data-look] .rm-below > * + * { margin-top: 28px; }
-html[data-look="room"][data-look] .mt-page .rm-below > .mt-card { padding: 24px 0 0; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-below > * { margin: 0; padding: 20px 0 0; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-below > * + * { margin-top: 24px; }
+html[data-look="room"][data-look] .mt-page .rm-below > .mt-card { padding: 20px 0 0; border-top: 1px solid var(--rm-line); }
 html[data-look="room"][data-look] .mt-steps { gap: 24px; }
 html[data-look="room"][data-look] .mt-step { align-items: flex-start; gap: 10px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none !important; box-shadow: none !important; }
 html[data-look="room"][data-look] .mt-step .mt-step-ic { margin-top: 2px; }
@@ -391,5 +553,97 @@ html[data-look="room"][data-look] .inc-drawer-callout { border: 0; border-left: 
 html[data-look="room"][data-look] .inc-drawer-title { font-size: 15px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--rm-ink); }
 html[data-look="room"][data-look] .mt-fsec h4, html[data-look="room"][data-look] .mt-sec h4 { font-size: 15px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--rm-ink); }
 
-@media (prefers-reduced-motion: reduce) { html[data-look="room"][data-look] *, html[data-look="room"][data-look] *::before, html[data-look="room"][data-look] *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; } }
+/* 10. Other windows. look.js writes data-mode and puts the parts in the order of the screen */
+@media (max-width: 1260px) { html[data-look="room"][data-look] { --rm-dock: 336px; } }
+@media (max-height: 760px) and (min-width: 1025px) {
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-tagline { display: none; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-band { margin-top: 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-band-text strong { font-size: 28px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock-in { padding: 12px 24px 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-go .mt-btns { margin-top: 12px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-go .mt-btn.is-main { min-height: 48px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-go details > summary { margin-top: 4px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-known { margin-top: 6px; padding-top: 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-flag .mt-btn { top: 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-fault-foot { padding-top: 6px; }
+}
+html[data-look="room"][data-look] .rm-room:not([data-mode="wide"]) { height: auto; }
+html[data-look="room"][data-look] .rm-room:not([data-mode="wide"]) :is(.rm-strip) { position: relative; right: 0; }
+/* the picture with the answer on it, then the next step, then the 24 hours */
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] { display: grid; grid-template-columns: minmax(0, 1fr); }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-text { position: relative; grid-area: 1 / 1; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-stage { position: relative; inset: auto; grid-area: 1 / 1; min-height: 240px; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"]:not([data-dock]) .rm-stage { min-height: 320px; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-band { max-width: min(560px, 100%); }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-band-text strong { font-size: 28px; }
+/* a low window: the answer, the next step with its button, then the picture */
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-text { position: relative; padding-bottom: 20px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-stage { position: relative; inset: auto; height: 260px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .mt-title { max-width: calc(100% - 330px); }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-title { max-width: calc(100% - 330px); }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock-in { padding: 16px var(--rm-pad); overflow: visible; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-fault:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; gap: 0 48px; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-fault-body { display: contents; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-fault :is(.mt-fault-head, .mt-eff) { grid-column: 1 / -1; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-fault .mt-todo { grid-column: 1; grid-row: 3 / 5; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-fault .mt-known { grid-column: 2; grid-row: 3; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .mt-fault .mt-fault-foot { grid-column: 2; grid-row: 4; align-self: end; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-known { margin: 0; padding: 0 36px 0 0; border: 0; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-flag .mt-btn { top: 0; right: 36px; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-todo { padding: 0; border: 0; }
+html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-go .mt-btns { margin-top: 12px; }
+
+/* a phone */
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-text { position: relative; padding-top: 10px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-title { width: auto; max-width: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-tagline { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-title h2 { font-size: 15px; line-height: 20px; white-space: normal; text-wrap: balance; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band { display: block; width: auto; max-width: none; margin-top: 8px; }
+/* the header right above shows the same shape */
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-ic { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-text strong { font-size: 22px; line-height: 27px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-text::after { margin-top: 4px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-act { width: 100%; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-stage { position: relative; inset: auto; height: 180px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] :is(.mt-map, .mt-twin-legend, .mt-twin-turn) { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock-in { padding: 12px var(--rm-pad); overflow: visible; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-x { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-go-why { margin-top: 2px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-btns { margin-top: 10px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-btn.is-main { min-height: 48px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock :is(summary, .rm-causes) { min-height: 44px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-known { margin-top: 0; padding-top: 12px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-todo:not(:has(details)) + .mt-known { margin-top: 12px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-flag .mt-btn { top: 12px; }
+html[data-look="room"][data-look] .rm-parts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 16px; margin: 0; padding: 12px var(--rm-pad); list-style: none; }
+html[data-look="room"][data-look] .rm-parts button { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 48px; padding: 6px 0; border: 0; background: none; font: inherit; font-size: 13px; line-height: 18px; text-align: left; color: var(--rm-soft); cursor: pointer; }
+html[data-look="room"][data-look] .rm-parts .room-mark { --rm-is: 18px; margin-top: 1px; }
+html[data-look="room"][data-look] .rm-parts b { display: block; font-size: 14px; font-weight: 600; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-parts :is([data-mark="fault"], [data-mark="look"], [data-mark="expect"]) > span { color: var(--rm-c); }
+html[data-look="room"][data-look] .rm-room .rm-pc { padding: 16px var(--rm-pad); border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room .rm-pc { display: block; }
+html[data-look="room"][data-look] .rm-room .rm-pc h3 { margin: 0 0 8px; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-room .rm-pc-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 24px; }
+html[data-look="room"][data-look] .rm-tools { display: flex; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-tools .mt-head-actions { flex: 1; }
+html[data-look="room"][data-look] .rm-tools .mt-head { margin-right: auto; }
+html[data-look="room"][data-look] .rm-tools :is(#mt-check, .mt-alerts-btn, .mt-view button) { height: 44px; }
+@media (max-width: 1100px) {
+    html[data-look="room"][data-look] .rm-pc { gap: 0 32px; }
+    html[data-look="room"][data-look] .rm-pc-row { gap: 12px 24px; }
+}
+@media (max-width: 639px) {
+    html[data-look="room"][data-look] .rm-under { grid-template-columns: minmax(0, 1fr); padding: 20px var(--rm-pad) 24px; }
+    html[data-look="room"][data-look] .rm-strip { gap: 0; grid-template-columns: minmax(0, 1fr); height: 84px; padding: 0 var(--rm-pad); }
+    html[data-look="room"][data-look] .rm-strip > b { align-self: end; }
+    html[data-look="room"][data-look] .rm-strip .rm-line, html[data-look="room"][data-look] .rm-strip .mt-play { grid-column: 1; grid-row: 2; }
+    html[data-look="room"][data-look] .mt-steps { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    html[data-look="room"][data-look] .mt-step:not(:last-child)::after { display: none; }
+    html[data-look="room"][data-look] .mt-step { flex-direction: row; gap: 12px; text-align: left; }
+    html[data-look="room"][data-look] .mt-step .mt-step-text { flex: 1 1 0; width: auto; }
+    html[data-look="room"][data-look] .mt-step strong { font-size: 15px; letter-spacing: 0; }
+    html[data-look="room"][data-look] .mt-step .mt-step-line { position: static; display: block; width: auto; height: auto; overflow: visible; clip-path: none; }
+}
+
+@media (prefers-reduced-motion: reduce) { html[data-look="room"][data-look] *, html[data-look="room"][data-look] *::before, html[data-look="room"][data-look] *::after { transition: none !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; } }
 /* <Jun Kai end> */

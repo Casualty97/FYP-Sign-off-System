@@ -98,6 +98,21 @@ function withEdges(mesh, thr = 25, wide = 0.02) {
 // So the map and the live twin show one place, seen from the same side
 const S = 58;
 const X = (x) => (x - 440) / S, Z = (z) => (215 - z) / S;
+// Where everything stands: the table of scene.js, copied. When the drawing moves a part, copy it again
+const T = 16;    // the height of the server PC
+const PC = { x: 0, y: 0, z: 0, w: 606, h: T, d: 384 };
+const AT = {
+    admin: { x: 48, y: T, z: 72, w: 80, h: 92, d: 52 },
+    kiosk: { x: 328, y: T, z: 102, w: 92, h: 82, d: 52 },
+    ai: { x: 164, y: T, z: 72, w: 54, h: 8, d: 54 },
+    database: { x: 234, y: T, z: 282, r: 45, h: 80 },
+    archive: { x: 54, y: T, z: 286, w: 88, h: 38, d: 52 },
+    email: { x: -150, y: 0, z: 446, w: 60, h: 58, d: 34 },
+    tree: { x: 348, y: 0, z: 560, w: 482, h: 184, d: 15, foot: 12 },
+    pledge: { x: 708, y: 0, z: 112, w: 180, h: 108, d: 9, foot: 36 }
+};
+const TABS = [{ n: 3, x: -104, z: 190 }, { n: 2, x: -156, z: 86 }, { n: 1, x: -208, z: -26 }];
+const mid = (b) => (b.r ? [X(b.x), Z(b.z)] : [X(b.x + b.w / 2), Z(b.z + b.d / 2)]);
 const box = (w, h, d, mat) => new THREE.Mesh(new THREE.BoxGeometry(w / S, h / S, d / S), mat);
 
 // canvas textures
@@ -147,11 +162,21 @@ const treeTex = canvasTex(TW, TH, (g, w, h) => {
     g.fillStyle = P.pic1;
     g.fillRect(0, 0, w, h);
 }, true);
-// the same wall when it gets nothing: the light is out and the tree is only just there
+// the same wall when it gets nothing: the light is out and only a thin outline of the tree is there, as in the drawing
+const OUTLINE = ['M533 43Q533 43 540 43 547 43 551 48 555 53 562 53 569 53 574 50 579 48 585 48 591 48 597 52 603 55 602 60 602 64 604 68 607 71 612 69 617 67 622 70 626 74 627 73 628 72 632 73 636 74 637 76 638 78 637 80 636 83 643 88 650 93 660 92 671 90 677 98 683 105 686 106 690 107 690 112 691 117 694 120 697 122 700 122 702 122 706 125 709 128 709 130 709 131 706 132 702 134 700 137 698 140 700 142 703 145 705 145 707 145 713 152 719 159 718 162 717 164 719 166 721 167 725 166 729 166 731 164 733 162 736 163 738 164 736 170 734 176 736 178 738 181 742 182 747 184 746 187 745 190 746 194 747 197 742 198 738 200 740 208 741 216 738 222 734 228 729 228 724 228 720 232 716 236 692 235 667 234 666 236 664 238 660 238 655 238 652 240 648 241 640 236 633 231 626 232 619 233 618 228 616 224 613 222 610 219 604 220 598 222 596 216 593 210 582 204 572 197 572 194 572 191 575 188 578 186 577 184 576 181 574 181 571 181 563 187 555 193 558 196 560 198 560 200 559 203 554 203 548 203 544 202 541 200 537 204 533 207 528 204 524 200 525 196 526 193 524 190 522 188 520 188 519 188 516 192 514 197 510 195 505 193 502 198 500 203 492 208 483 214 478 213 474 212 464 213 455 214 452 212 450 210 446 210 441 210 436 206 431 202 430 204 428 205 424 205 419 205 413 200 407 195 404 198 402 200 400 205 398 210 394 210 390 209 386 214 381 219 376 220 372 221 370 224 367 226 367 230 367 233 364 234 362 236 361 232 360 228 355 225 350 222 339 222 328 222 318 228 307 233 304 231 300 229 295 229 290 229 281 224 272 219 269 214 266 210 258 206 250 202 250 200 250 197 254 190 259 184 257 179 255 174 260 169 266 164 272 163 279 162 278 158 276 153 276 146 276 138 284 134 293 129 292 126 291 122 292 120 293 119 304 108 314 98 320 98 326 97 328 98 329 100 334 101 338 102 342 100 347 98 354 92 360 86 367 85 374 84 376 84 378 84 381 88 384 91 387 90 390 90 396 86 402 81 400 76 398 71 404 60 410 50 416 50 421 50 424 54 426 59 433 60 440 60 445 60 450 59 458 53 466 47 482 47 498 47 499 48 500 48 507 48 514 47 518 48 521 50 527 46 533 43 533 43Z', 'M386 217C431 214 472 221 478 248C481 276 459 290 425 293C455 296 459 310 438 321C466 314 483 307 486 301C488 314 491 321 494 328C497 321 501 310 503 301C516 307 534 316 554 321C545 307 528 300 521 292C538 294 548 293 562 292C531 286 517 279 513 255C514 224 552 213 600 218'];
+const off = () => mix(P.pic1, P.shade, 0.35);
 const treeOffTex = canvasTex(TW, TH, (g, w, h) => {
-    if (treeLum) return duotone(g, w, h, [[0.2, mix(P.pic1, P.shade, 0.55)], [1, mix(P.pic1, P.pic2, 0.17)]]);
-    g.fillStyle = mix(P.pic1, P.shade, 0.55);
+    const k = w / 1000;
+    g.fillStyle = off();
     g.fillRect(0, 0, w, h);
+    g.save();
+    g.translate(0, (h - 372.4 * k) / 2);
+    g.scale(k, k);
+    g.strokeStyle = mix(P.pic1, P.rail, 0.34);
+    g.lineWidth = 2.2;
+    g.lineJoin = 'round';
+    for (const d of OUTLINE) g.stroke(new Path2D(d));
+    g.restore();
 }, true);
 function loadTree() {
     const img = new Image();
@@ -164,7 +189,6 @@ function loadTree() {
         treeLum = new Uint8Array(TW * TH);
         for (let i = 0; i < treeLum.length; i++) treeLum[i] = 0.3 * px[i * 4] + 0.59 * px[i * 4 + 1] + 0.11 * px[i * 4 + 2];
         treeTex.userData.redraw();
-        treeOffTex.userData.redraw();
         invalidate();
     };
     img.src = TREE.src;
@@ -183,7 +207,7 @@ function sheet(w, h, draw, themed = true) {
 }
 // the pledgeboard: a few notes, a little askew, like paper on a board
 const NOTES = [[0, 0, -2], [1, 0, 1], [2, 0, -1], [3, 0, 2], [0, 1, 2], [1, 1, -2], [2, 1, 2], [0, 2, -1], [1, 2, 1]];
-const board = (ground, cols, pen) => sheet(170, 104, (rect, g, w, h) => {
+const board = (ground, cols, pen) => sheet(170, 98, (rect, g, w, h) => {
     rect(0, 0, w, h, 0, ground());
     for (const [i, j, a] of NOTES) {
         const x = 13 + i * 38.5, y = 12 + j * 29;
@@ -195,9 +219,8 @@ const board = (ground, cols, pen) => sheet(170, 104, (rect, g, w, h) => {
         g.restore();
     }
 });
-const off = () => mix(P.pic1, P.shade, 0.35);
-const pledgeTex = board(() => P.pic1, () => [mix(P.pic3, P.edge, 0.45), mix(P.pic2, P.pic3, 0.6), mix(P.pic3, P.pic4, 0.6)], () => P.pic2);
-const pledgeOffTex = board(off, () => { const n = mix(P.pic1, P.pic2, 0.14); return [n, n, n]; }, off);
+const pledgeTex = board(() => mix(P.ground, P.plate, 0.4), () => [mix(P.pic3, P.edge, 0.45), mix(P.pic2, P.pic3, 0.6), mix(P.pic3, P.pic4, 0.6)], () => P.pic2);
+const pledgeOffTex = sheet(170, 98, (rect, g, w, h) => rect(0, 0, w, h, 0, off()));
 // the page of the visitors on a tablet that reports, and the same screen without it
 const tabletTex = sheet(63, 43, (rect, g, w, h) => {
     rect(0, 0, w, h, 0, mix(P.pic4, P.soft, 0.35));
@@ -208,34 +231,37 @@ const tabletTex = sheet(63, 43, (rect, g, w, h) => {
 const tabletOffTex = sheet(63, 43, (rect, g, w, h) => rect(0, 0, w, h, 0, off()));
 // the fronts of the bodies
 const half = () => mix(P.slot, P.edge, 0.4);
-const adminTex = sheet(80, 100, (rect) => {
-    for (let i = 0; i < 4; i++) { rect(8, 9 + i * 21.5, 64, 17, 2, P.slot); rect(13, 16.5 + i * 21.5, 18, 2, 1, half()); rect(53, 15.5 + i * 21.5, 14, 4, 1.5, P.edge); }
+const adminTex = sheet(80, 92, (rect) => {
+    for (let i = 0; i < 4; i++) { rect(8, 8 + i * 20, 64, 16, 2, P.slot); rect(13, 15 + i * 20, 18, 2, 1, half()); rect(53, 14 + i * 20, 14, 4, 1.5, P.edge); }
 });
 const kioskTex = sheet(92, 82, (rect) => {
     rect(8, 9, 76, 39, 2, P.slot);
-    for (let i = 0; i < 5; i++) rect(15, 15.5 + i * 6.2, 62, 2, 1, half());
+    for (let i = 0; i < 13; i++) rect(14 + i * 5.2, 14, 2, 29, 1, P.rail);
     rect(8, 53, 76, 17, 2, P.slot); rect(13, 60.5, 18, 2, 1, half()); rect(65, 59.5, 14, 4, 1.5, P.edge);
 });
-const boxTex = sheet(66, 29, (rect) => rect(21, 9, 24, 7, 3.5, P.slot));
+const boxTex = sheet(88, 30, (rect) => {
+    for (let i = 0; i < 3; i++) { rect(6, 4 + i * 9, 76, 6.5, 1.5, P.slot); rect(35, 6 + i * 9, 18, 2.4, 1.2, P.edge); }
+});
 const pcTex = sheet(606, 16, (rect) => {
-    rect(26, 6, 5, 5, 2.5, half()); rect(40, 7.5, 34, 2, 1, half());
-    for (let i = 0; i < 30; i++) rect(418 + i * 5.6, 4.5, 2, 7.5, 1, half());
+    rect(360, 6, 5, 5, 2.5, half()); rect(372, 7.5, 30, 2, 1, half());
+    for (let i = 0; i < 26; i++) rect(424 + i * 5.6, 4.5, 2, 7.5, 1, half());
 });
-const mailTex = sheet(68, 46, (rect, g, w, h) => {
-    g.lineWidth = 1.5; g.lineJoin = g.lineCap = 'round';
+// the letter box: its front, and the letter that stands half in the slot
+const mailTex = sheet(60, 41, (rect) => { rect(8, 8, 44, 20, 2, P.slot); rect(21, 12, 18, 3, 1.5, P.edge); });
+const letterTex = sheet(38, 17, (rect, g, w) => {
+    rect(0, 0, w, 17, 1.5, mix(P.pic3, P.pic4, 0.6));
     g.strokeStyle = P.rail;
-    g.beginPath(); g.moveTo(3, h - 3); g.lineTo(w * 0.37, h * 0.47); g.moveTo(w - 3, h - 3); g.lineTo(w * 0.63, h * 0.47); g.stroke();
-    g.strokeStyle = P.soft;
-    g.beginPath(); g.moveTo(2, 2.5); g.lineTo(w / 2 - 3, h * 0.58); g.quadraticCurveTo(w / 2, h * 0.63, w / 2 + 3, h * 0.58); g.lineTo(w - 2, 2.5); g.stroke();
+    g.lineWidth = 1.3;
+    g.lineJoin = g.lineCap = 'round';
+    g.beginPath(); g.moveTo(1, 1); g.lineTo(w / 2, 13); g.lineTo(w - 1, 1); g.stroke();
 });
-const chipTex = sheet(60, 60, (rect) => {
-    for (let i = 0; i < 5; i++) { const a = 14 + i * 7; rect(a, 4, 3, 5, 1, P.edge); rect(a, 51, 3, 5, 1, P.edge); rect(4, a, 5, 3, 1, P.edge); rect(51, a, 5, 3, 1, P.edge); }
+const chipTex = sheet(54, 54, (rect) => {
+    for (let i = 0; i < 5; i++) { const a = 14 + i * 7; rect(a, 4, 3, 5, 1, P.edge); rect(a, 45, 3, 5, 1, P.edge); rect(4, a, 5, 3, 1, P.edge); rect(45, a, 5, 3, 1, P.edge); }
 });
 
-// layout: the plate is the server PC, everything on it runs on that one PC
-// ew and ns are where the edge is, so a rail can step down there
-const PT = 16 / S;
-const PLATE = { cx: X(303), cz: Z(215), w: 606 / S, d: 430 / S };
+// layout: the plate is the server PC, everything on it runs on that one PC. A rail that leaves it steps down at its edge
+const PT = T / S;
+const PLATE = { cx: mid(PC)[0], cz: mid(PC)[1], w: PC.w / S, d: PC.d / S };
 const onPlate = (x, z) => Math.abs(x - PLATE.cx) <= PLATE.w / 2 && Math.abs(z - PLATE.cz) <= PLATE.d / 2;
 const yAt = (x, z) => (onPlate(x, z) ? PT : 0);
 function rrShape(w, d, r) {
@@ -249,7 +275,7 @@ function rrShape(w, d, r) {
 }
 
 // the hall: a floor a little lighter than the wall behind it (the wall is the ground of the page), and a low skirting
-const BACK = Z(640);
+const BACK = Z(586);
 const hall = new THREE.Group();
 const floorCol = tint(new THREE.MeshBasicMaterial(), 'floor');
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 80).rotateX(-Math.PI / 2), floorCol);
@@ -260,8 +286,8 @@ const shadows = new THREE.Mesh(new THREE.PlaneGeometry(60, 40).rotateX(-Math.PI 
 shadows.position.set(0, 0, BACK + 20);
 shadows.receiveShadow = true;
 shadows.renderOrder = -10;
-const skirt = new THREE.Mesh(new THREE.PlaneGeometry(400, 9 / S), tint(new THREE.MeshBasicMaterial(), 'plate'));
-skirt.position.set(0, 4.5 / S, BACK);
+const skirt = new THREE.Mesh(new THREE.PlaneGeometry(400, 6 / S), tint(new THREE.MeshBasicMaterial(), 'plate'));
+skirt.position.set(0, 3 / S, BACK);
 hall.add(floor, shadows, skirt);
 scene.add(hall);
 
@@ -271,7 +297,7 @@ function part(id, x, z) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     scene.add(g);
-    const p = { id, x, z, g, leds: [], mats: [], edge: null, screens: [], status: 'ok', kind: 'none', ledsDark: false, dim: 0 };
+    const p = { id, x, z, g, mats: [], screens: [], status: 'ok', kind: 'none', dim: 0 };
     PARTS[id] = p;
     making = p;
     return p;
@@ -305,45 +331,55 @@ function disc(p, radius, h, y, key = 'glass', edges = true) {
     p.g.add(m);
     return m;
 }
-const T = 16;    // the height of the server PC
-
 function serverPc() {
     const p = part('hw', PLATE.cx, PLATE.cz);
-    const geo = new THREE.ExtrudeGeometry(rrShape(PLATE.w, PLATE.d, 5 / S), { depth: PT, bevelEnabled: false, curveSegments: 4 });
+    const geo = new THREE.ExtrudeGeometry(rrShape(PLATE.w, PLATE.d, 16 / S), { depth: PT, bevelEnabled: false, curveSegments: 8 });
     geo.rotateX(-Math.PI / 2);
     p.g.add(withEdges(new THREE.Mesh(geo, solidMat('plate'))));
-    face(p, pcTex, 606, 16, -303, 0, 215);
+    face(p, pcTex, 606, 16, -303, 0, 192);
+    const rim = new THREE.Mesh(ringGeo(ringLine(PLATE.w - 18 / S, PLATE.d - 18 / S), 1, 0, 0.018), tint(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), 'screen'));
+    rim.userData.line = true;
+    rim.position.y = PT + 0.004;
+    p.g.add(rim);
 }
-function admin(x, z) {
+function admin([x, z], b) {
     const p = part('admin', x, z);
-    body(p, 80, 100, 56, T);
-    face(p, adminTex, 80, 100, -40, T, 28);
+    body(p, b.w, b.h, b.d, T);
+    face(p, adminTex, b.w, b.h, -b.w / 2, T, b.d / 2);
 }
-function kiosk(x, z) {
+function kiosk([x, z], b) {
     const p = part('kiosk', x, z);
-    body(p, 92, 82, 56, T);
-    face(p, kioskTex, 92, 82, -46, T, 28);
+    body(p, b.w, b.h, b.d, T);
+    face(p, kioskTex, b.w, b.h, -b.w / 2, T, b.d / 2);
 }
-function database(x, z) {
+function database([x, z]) {
     const p = part('db', x, z);
     for (let i = 0; i < 3; i++) {
         disc(p, 45, 23, T + i * 28);
         if (i) disc(p, 41, 6, T + i * 28 - 5.5, 'slot', false);
     }
+    for (const rr of [36, 6]) {
+        const m = new THREE.Mesh(new THREE.RingGeometry((rr - 0.7) / S, (rr + 0.7) / S, 64).rotateX(-Math.PI / 2), tint(new THREE.MeshBasicMaterial(), 'rail'));
+        m.userData.line = true;
+        m.position.y = (T + 79) / S + 0.006;
+        p.g.add(m);
+    }
 }
-function aiChip(x, z) {
+function aiChip([x, z], b) {
     const p = part('ai', x, z);
-    body(p, 60, 9, 60, T);
-    const pins = face(p, chipTex, 60, 60, -30, 0, 0);
+    body(p, b.w, b.h, b.d, T);
+    const pins = face(p, chipTex, b.w, b.d, 0, 0, 0);
     pins.rotation.x = -Math.PI / 2;
-    pins.position.set(0, (T + 9) / S + 0.006, 0);
-    body(p, 38, 6, 38, T + 9, 'screen');
+    pins.position.set(0, (T + b.h) / S + 0.006, 0);
+    body(p, b.w - 22, 6, b.d - 22, T + b.h, 'screen');
 }
-function archive(x, z) {
+// a low cabinet with three drawers
+function archive([x, z], b) {
     const p = part('archive', x, z);
-    body(p, 66, 29, 46, T);
-    body(p, 72, 13, 52, T + 29);
-    face(p, boxTex, 66, 29, -33, T, 23);
+    body(p, b.w - 8, 4, b.d - 8, T, 'plate', false);
+    body(p, b.w, b.h - 8, b.d, T + 4);
+    body(p, b.w + 4, 4, b.d + 4, T + b.h - 4);
+    face(p, boxTex, b.w, 30, -b.w / 2, T + 4, b.d / 2);
 }
 
 // The four readings of the server PC stand in numbers on the page, so the scene draws no bars for them: four coloured
@@ -383,14 +419,14 @@ function wall(id, x, z, w, h, y, tex, offTex) {
     p.dark.renderOrder = 2;
     return p;
 }
-function treeWall(x, z) {
+function treeWall([x, z]) {
     const p = wall('tree', x, z, 482, 184, 12, treeTex, treeOffTex);
     body(p, 430, 12, 15, 0, 'plate');
     // the light of the picture on the floor in front of it, two flat steps. It goes out with the picture
     p.spill = new THREE.MeshBasicMaterial({ color: P.pic2, transparent: true, opacity: 0.2, depthWrite: false });
     p.spill.userData.key = 'pic2';
     tinted.push(p.spill);
-    for (const [aside, deep] of [[34, 150], [20, 88]]) {
+    for (const [aside, deep] of [[32, 132], [18, 76]]) {
         const at = [[-235, 7.5], [235, 7.5], [235 - aside, 7.5 + deep], [-235 - aside, 7.5 + deep]].map(([a, b]) => [a / S, 0.002, b / S]);
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute([...at[0], ...at[2], ...at[1], ...at[0], ...at[3], ...at[2]], 3));
@@ -400,15 +436,19 @@ function treeWall(x, z) {
         scene.add(m);
     }
 }
-function pledgeWall(x, z) {
-    const p = wall('pledge', x, z, 180, 114, 54, pledgeTex, pledgeOffTex);
+function pledgeWall([x, z], b) {
+    const p = wall('pledge', x, z, b.w, b.h, b.foot, pledgeTex, pledgeOffTex);
     body(p, 72, 5, 44, 0);
-    disc(p, 5, 50, 5, 'glass', false);
+    disc(p, 5, b.foot - 4, 5, 'glass', false);
 }
-function email(x, z) {
-    const p = part('email', x, z);
-    body(p, 68, 46, 6, 0);
-    face(p, mailTex, 68, 46, -34, 0, 3);
+// a letter box with a letter in its slot
+function email([x, z], b) {
+    const p = part('email', x, z), top = b.h - 17;
+    body(p, b.w - 8, 4, b.d - 8, 0, 'plate', false);
+    body(p, b.w, top - 4, b.d, 4);
+    face(p, mailTex, b.w, 41, -b.w / 2, 0, b.d / 2);
+    body(p, 46, 0.6, 8, top, 'shade', false);
+    face(p, letterTex, 38, 17, -19, top, 0);
 }
 
 // status feet: a thin ring on the floor around each part in the colour of its state. A state a check saw is a closed
@@ -469,40 +509,39 @@ function feet(id, w, d, round = false) {
 }
 
 const STATUS_IDS = ['t1', 't2', 't3', 'admin', 'kiosk', 'db', 'ai', 'archive', 'tree', 'pledge', 'email'];
-const STANDS = [[-204, -36], [-158, 100], [-112, 236]];
 function buildParts() {
     serverPc();
-    admin(X(88), Z(102));
-    kiosk(X(396), Z(102));
-    database(X(260), Z(318));
-    aiChip(X(70), Z(334));
-    archive(X(503), Z(263));
-    STANDS.forEach(([x, z], i) => tablet(i + 1, X(x), Z(z)));
-    treeWall(X(581), Z(619.5));
-    pledgeWall(X(798), Z(102.5));
-    email(X(158), Z(503));
+    admin(mid(AT.admin), AT.admin);
+    kiosk(mid(AT.kiosk), AT.kiosk);
+    database(mid(AT.database));
+    aiChip(mid(AT.ai), AT.ai);
+    archive(mid(AT.archive), AT.archive);
+    for (const t of TABS) tablet(t.n, X(t.x), Z(t.z));
+    treeWall(mid(AT.tree));
+    pledgeWall(mid(AT.pledge), AT.pledge);
+    email(mid(AT.email), AT.email);
     making = null;
-    for (const [id, w, d, round] of [['admin', 108, 84], ['kiosk', 120, 84], ['db', 116, 116, true], ['ai', 84, 84], ['archive', 98, 78], ['t1', 66, 66, true], ['t2', 66, 66, true], ['t3', 66, 66, true], ['tree', 506, 48], ['pledge', 98, 70], ['email', 92, 34]]) feet(id, w / S, d / S, round);
+    for (const [id, w, d, round] of [['admin', 108, 80], ['kiosk', 120, 80], ['db', 116, 116, true], ['ai', 78, 78], ['archive', 118, 80], ['t1', 66, 66, true], ['t2', 66, 66, true], ['t3', 66, 66, true], ['tree', 506, 48], ['pledge', 98, 70], ['email', 88, 62]]) feet(id, w / S, d / S, round);
     for (const p of Object.values(PARTS)) p.g.traverse((o) => { if (o.isMesh && !o.material.map && !o.userData.line) { o.castShadow = true; o.receiveShadow = true; } });
 }
 
 // Links between parts, drawn as flat rails on the floor, in the px of the flat picture. A rail that leaves the server PC
 // has a point on its edge and one just outside, so it steps down there
 const L2 = {
-    t1: [[-183, -36], [88, -36], [88, -0.6], [88, 0], [88, 74]],
-    t2: [[-137, 100], [-44, 100], [-44, -36], [88, -36], [88, -0.6], [88, 0], [88, 74]],
-    t3: [[-91, 236], [-44, 236], [-44, -36], [88, -36], [88, -0.6], [88, 0], [88, 74]],
-    adminDb: [[128, 116], [222, 116], [222, 294]],
-    adminAi: [[66, 130], [66, 304]],
-    adminEmail: [[104, 130], [104, 200], [156, 200], [156, 430], [156, 430.6], [156, 500]],
-    adminKiosk: [[128, 88], [350, 88]],
-    kioskDb: [[372, 130], [372, 296], [299, 296]],
-    dbArchive: [[303, 334], [503, 334], [503, 286]],
-    kioskTree: [[406, 130], [406, 186], [606, 186], [606.6, 186], [656, 186], [656, 612]],
-    kioskPledge: [[396, 74], [396, 48], [606, 48], [606.6, 48], [798, 48], [798, 80]]
+    t1: [[-187, -26], [-52, -26], [-52, 86], [-0.6, 86], [0, 86], [48, 86]],
+    t2: [[-135, 86], [-0.6, 86], [0, 86], [48, 86]],
+    t3: [[-83, 190], [-52, 190], [-52, 86], [-0.6, 86], [0, 86], [48, 86]],
+    adminDb: [[100, 124], [100, 186], [216, 186], [216, 250]],
+    adminAi: [[128, 98], [164, 98]],
+    adminEmail: [[48, 112], [18, 112], [18, 336], [0, 336], [-0.6, 336], [-120, 336], [-120, 446]],
+    adminKiosk: [[116, 124], [116, 140], [328, 140]],
+    kioskDb: [[352, 154], [352, 200], [250, 200], [250, 240]],
+    dbArchive: [[204, 310], [142, 310]],
+    kioskTree: [[390, 154], [390, 212], [550, 212], [550, 384], [550, 384.6], [550, 560]],
+    kioskPledge: [[420, 126], [606, 126], [606.6, 126], [764, 126]]
 };
 // two rails of the tablets run into the first one, so only the way up to it is drawn
-const JOIN = { t2: [[-137, 100], [-44, 100], [-44, -22], [-30, -36]], t3: [[-91, 236], [-44, 236], [-44, 100]] };
+const JOIN = { t2: [[-135, 86], [-38, 86]], t3: [[-83, 190], [-52, 190], [-52, 100], [-38, 86]] };
 // round corners, as points close together
 function bend(list, r = 14) {
     const out = [list[0]], len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), go = (a, b, l) => { const L = len(a, b) || 1; return [a[0] + (b[0] - a[0]) * l / L, a[1] + (b[1] - a[1]) * l / L]; };
@@ -543,10 +582,10 @@ function ribbonMesh(pts, w, lift, key, op, opt = {}) {
         const L = Math.hypot(bx - ax, bz - az);
         if (L < 1e-6) continue;
         const ux = (bx - ax) / L, uz = (bz - az) / L, nx = -uz * w / 2, nz = ux * w / 2 * FLAT;
-        const cnt = Math.max(1, Math.ceil(L / 0.08));
+        const cnt = Math.max(1, Math.ceil(L / (opt.dash ? 0.03 : 0.08)));
         for (let j = 0; j < cnt; j++) {
             const s0 = (j / cnt) * L, s1 = ((j + 1) / cnt) * L;
-            if (opt.dash && ((total + s0) / 0.3) % 1 >= 0.55) continue;
+            if (opt.dash && ((total + s0) / opt.dash) % 1 >= 0.6) continue;
             const x0 = ax + ux * s0, z0 = az + uz * s0, x1 = ax + ux * s1, z1 = az + uz * s1;
             const y0 = yAt(x0, z0) + lift, y1 = yAt(x1, z1) + lift;
             pos.push(x0 + nx, y0, z0 + nz, x0 - nx, y0, z0 - nz, x1 + nx, y1, z1 + nz, x0 - nx, y0, z0 - nz, x1 - nx, y1, z1 - nz, x1 + nx, y1, z1 + nz);
@@ -580,30 +619,41 @@ function buildLinks() {
         scene.add(m);
         RAILS[k] = m;
     }
+    cutLines(0.09, 0.3);
+}
+// The kiosk server is down: the ways to the two walls are strong dashes in the colour of the walls that get nothing, as
+// in the flat picture. Only the broken part itself is red. The way to the database is only broken off: the database does not miss anything
+let cutWide = 0;
+function cutLines(wide, dash) {
+    if (Math.abs(wide / cutWide - 1) < 0.08) return;
+    cutWide = wide;
     for (const k of ['kioskDb', 'kioskTree', 'kioskPledge']) {
-        const m = ribbonMesh(LINKS[k], 0.066, 0.008, 'red', 1, { dash: true });
+        const was = CUTS[k], loud = k !== 'kioskDb', m = ribbonMesh(LINKS[k], loud ? wide : wide * 0.6, 0.008, loud ? 'amber' : 'rail', was ? was.material.opacity : 1, { dash });
         m.renderOrder = -3;
-        m.visible = false;
+        m.visible = !!was && was.visible;
+        if (was) { scene.remove(was); was.geometry.dispose(); was.material.dispose(); tinted.splice(tinted.indexOf(was.material), 1); }
         tinted.push(m.material);
         scene.add(m);
         CUTS[k] = m;
     }
 }
-// A tablet that reports shows its page. One that is silent is dark, and a stand without a tablet is faded and has no ring
+// A tablet that reports shows its page and one that is silent is dark. There is a stand for each tablet the page knows
+// and no other, so nobody looks for a tablet that does not exist
 function setTablets(parts) {
-    let changed = false;
+    let count = false, light = false;
     for (const id of ['t1', 't2', 't3']) {
-        const v = parts[id], p = PARTS[id], away = v && !v.hidden ? 0 : 1, lit = !away && v.s === 'ok';
-        if (p.away === away && p.lit.visible === lit) continue;
-        p.away = away;
-        p.lit.visible = lit;
-        p.ring.visible = !away;
-        changed = true;
+        const v = parts[id], p = PARTS[id], here = !!v && !v.hidden, lit = here && v.s === 'ok';
+        if (p.lit.visible !== lit) { p.lit.visible = lit; light = true; }
+        if (p.g.visible === here) continue;
+        p.g.visible = p.ring.visible = RAILS[id].visible = here;
+        count = true;
     }
-    if (changed) { paintDims(); invalidate(); }
+    // the rail of the first one is the way for all of them
+    RAILS.t1.visible = ['t1', 't2', 't3'].some((id) => PARTS[id].g.visible);
+    if (count) { renderer.shadowMap.needsUpdate = true; fitW = 0; }
+    if (count || light) invalidate();
 }
-// The kiosk server is down, so the walls and its link to the database get nothing: dashed rails in the colour of a
-// fault, and the picture on both walls goes out
+// The kiosk server is down, so the walls get nothing: dashed rails, and the picture on both walls goes out
 let cutOn = false;
 const SPILL = 0.2;
 function cut(on) {
@@ -630,7 +680,8 @@ function invalidate() {
 }
 function frame(t) {
     raf = 0;
-    const dt = lastT ? Math.min(t - lastT, 50) : 16;
+    // by the real time, also on a slow computer: a line that needs a second is gone after a second, and then all is still
+    const dt = lastT ? Math.min(t - lastT, 250) : 16;
     lastT = t;
     clock += dt;
     for (const a of [...anims]) if (!a(clock)) anims.delete(a);
@@ -823,9 +874,9 @@ export function play(list, onStep) {
 export function tracesBusy() { return [...traces].map((tr) => ({ key: tr.key, path: tr.path, p: Math.round(tr.p * 100) / 100 })); }
 export function traceMemory() { return { geometries: renderer.info.memory.geometries, traces: traces.size }; }
 
-// labels: HTML chips pinned to points in the scene, each tied to its point by a thin line. A label tries the sides
-// listed for it, best first, and moves further out or slides along until it covers no other label, no other part's
-// point and not the card title; this runs again on every turn of the scene, so the labels never pile up
+// labels: HTML chips pinned to points in the scene, tied to it by a thin line when they stand apart. A label
+// has one side of its part. There it moves further out or slides along until it covers no other label, no other part
+// and no text of the page; this runs again on every turn of the scene, so the labels never pile up
 const LABELS = new Map();
 const NS = 'http://www.w3.org/2000/svg';
 const linesEl = document.createElementNS(NS, 'svg');
@@ -838,7 +889,7 @@ function placeOne(L) {
     L.x = (_v.x + 1) / 2 * W;
     L.y = (1 - _v.y) / 2 * H;
     // how far the part reaches to both sides of its point, for a name that stands beside it
-    if (CORNERS[L.key]) { L.near = boxOf(CORNERS[L.key].body); L.wl = Math.max(0, L.x - L.near.l); L.wr = Math.max(0, L.near.r - L.x); }
+    if (CORNERS[L.key]) { L.near = boxOf(CORNERS[L.key].body); L.wl = Math.max(0, L.x - L.near.l); L.wr = Math.max(0, L.near.r - L.x); L.wt = Math.max(0, L.y - L.near.t); }
 }
 function placeLabels() { for (const L of LABELS.values()) placeOne(L); layout(); }
 // The corners of each part, once for its body and once with the ring on the floor. They change only when a part does
@@ -911,7 +962,7 @@ const OUT_FAR = { N: [...OUT.N, 116, 144], S: [...OUT.S, 74, 98, 126], W: [...OU
 function labelBox(L, dir, out, slide) {
     const w = L.w, h = L.h, g = GAP + out, d = g * 0.7;
     let x, y;
-    if (dir === 'N') { x = slide - w / 2; y = -g - h; }
+    if (dir === 'N') { x = slide - w / 2; y = -g - h - (L.wt || 0); }
     else if (dir === 'S') { x = slide - w / 2; y = g; }
     else if (dir === 'W') { x = -g - w - (L.wl || 0); y = slide - h / 2; }
     else if (dir === 'E') { x = g + (L.wr || 0); y = slide - h / 2; }
@@ -930,15 +981,20 @@ const ORDER = ['kiosk', 'admin', 'db', 'tree', 'pledge', 'hw', 'archive', 'email
 const BAD = 4000;
 // a label over more than a third of another part's box hides that part's state, so that place is not good either
 const COVER = 1 / 3;
+const URGENT = ['fault', 'look', 'expect'];
 // one round: each label in turn takes its cheapest place; returns the summed cost and the label worst off
 function arrangeOnce(vis, heads, rects) {
     const taken = heads.slice();
     const EDGE = isCompact() ? 2 : 8, PAD = 6, tight = W < 500, far = isCompact() ? OUT_FAR : OUT;
     let total = 0, worst = null, worstCost = 0;
     for (const L of vis) {
+        // the name of a broken part stands beside its sign, always
+        if (SIGNS.has(L.key)) { L.box = unitBox(L); L.cost = 0; taken.push(L.box); continue; }
         let best = null, bestCost = Infinity, bestCover = 0;
         L.dirs.forEach((dir, i) => {
             for (const out of far[dir]) {
+                // on a phone most names are only a sign, and a sign far from its part says nothing
+                if (tight && out > 16 && !URGENT.includes(PARTS[L.key].kind)) break;
                 for (const s of slides(L, dir)) {
                     let c = i * 40 + out * (tight ? 4 : 0.8) + Math.abs(s) * 0.35;
                     if (c >= bestCost) continue;
@@ -966,6 +1022,7 @@ function arrangeOnce(vis, heads, rects) {
             }
         });
         L.box = best;
+        L.cost = bestCost;
         taken.push(best);
         total += bestCost;
         const bad = bestCost >= BAD ? bestCost : bestCover > COVER ? BAD - 1 : 0;
@@ -977,23 +1034,29 @@ function arrangeOnce(vis, heads, rects) {
 // four rounds is kept. Returns true when every label found a good place
 function arrange() {
     const heads = [...blocks(), ...plateBoxes()];
-    let order = [...ORDER.map((k) => LABELS.get(k)), ...[...LABELS.values()].filter((L) => !ORDER.includes(L.key))].filter((L) => L && L.on);
+    let order = [...[...SIGNS.keys()].map((k) => LABELS.get(k)), ...ORDER.filter((k) => !SIGNS.has(k)).map((k) => LABELS.get(k))].filter((L) => L.on);
     let keep = null;
     const rects = partRects(true);
     for (let round = 0; round < 4; round++) {
         const r = arrangeOnce(order, heads, rects), ok = !r.worst;
         // a round where every label found a good place wins over one where some label did not, whatever the totals
-        if (!keep || (ok && !keep.ok) || (ok === keep.ok && r.total < keep.total)) keep = { total: r.total, ok, boxes: order.map((L) => [L, L.box]) };
+        if (!keep || (ok && !keep.ok) || (ok === keep.ok && r.total < keep.total)) keep = { total: r.total, ok, boxes: order.map((L) => [L, L.box, L.cost]) };
         if (!r.worst) break;
-        order = [r.worst, ...order.filter((L) => L !== r.worst)];
+        order = [...order.filter((L) => SIGNS.has(L.key)), r.worst, ...order.filter((L) => L !== r.worst && !SIGNS.has(L.key))];
     }
-    if (keep) for (const [L, b] of keep.boxes) L.box = b;
+    // a name without a free place is left out. One whose part needs somebody may cover another, but never leaves the stage
+    if (keep) for (const [L, b, c] of keep.boxes) {
+        const cut = b.l < 0 || b.t < 0 || b.r > W || b.b > H;
+        L.box = c >= BAD && (cut || !URGENT.includes(PARTS[L.key].kind)) ? null : b;
+        L.el.classList.toggle('is-out', !L.box);
+    }
     return !keep || keep.ok;
 }
 // The sign of a fault: a white plate on a short pole over the part, like in the flat picture. It is the one white thing
 const SIGNS = new Map();
 function setPlate(id, on) {
     if (on === SIGNS.has(id)) return;
+    LABELS.get(id).el.classList.toggle('is-unit', on);
     if (!on) { SIGNS.get(id).el.remove(); SIGNS.delete(id); queueLayout(); return; }
     const el = document.createElement('span'), i = document.createElement('i');
     el.className = 'mt-twin-sign';
@@ -1012,6 +1075,13 @@ function plateBoxes() {
     const b = plateBox();
     return [...SIGNS.values()].map((s) => { const [x, y] = toPx(s.anchor); return { l: x + b.l, t: y + b.t, r: x + b.r, b: y + b.b }; });
 }
+// the sign and the name of the broken part are one thing: the plate, and right beside it the name at the same height
+function unitBox(L) {
+    const [x, y] = toPx(SIGNS.get(L.key).anchor), b = plateBox(), left = x + b.r + L.w > W - 8;
+    L.el.classList.toggle('is-left', left);
+    const l = left ? x + b.l - L.w : x + b.r;
+    return { l, t: y + b.t, r: l + L.w, b: y + b.t + L.h };
+}
 let rq = 0;
 function layout() {
     if (!labelsEl.getClientRects().length) { sizesDirty = true; return; }
@@ -1029,14 +1099,15 @@ function layout() {
 function drawLabels() {
     for (const s of SIGNS.values()) { const [x, y] = toPx(s.anchor); s.el.style.translate = Math.round(x) + 'px ' + Math.round(y) + 'px'; }
     for (const L of LABELS.values()) {
+        if (L.on && SIGNS.has(L.key)) L.box = unitBox(L);
         const b = L.on ? L.box : null;
         L.line.style.display = b ? '' : 'none';
         if (!b) continue;
         L.el.style.translate = Math.round(b.l) + 'px ' + Math.round(b.t) + 'px';
         L.at = [b.l - L.x, b.t - L.y];
         // a name right beside its part needs no line, and the server PC is too large to miss
-const n = L.near;
-        if (L.key === 'hw' || (b.l < n.r + GAP + 5 && b.r > n.l - GAP - 5 && b.t < Math.max(n.b, L.y) + GAP + 5 && b.b > n.t - GAP - 5)) { L.line.style.display = 'none'; continue; }
+        const n = L.near;
+        if (L.key === 'hw' || SIGNS.has(L.key) || (b.l < n.r + GAP + 5 && b.r > n.l - GAP - 5 && b.t < Math.max(n.b, L.y) + GAP + 5 && b.b > n.t - GAP - 5)) { L.line.style.display = 'none'; continue; }
         // the line runs from the part to the nearest edge of its label, and ends just under the label
         const ex = Math.min(Math.max(L.x, b.l + 1), b.r - 1), ey = Math.min(Math.max(L.y, b.t + 1), b.b - 1);
         L.line.setAttribute('x1', L.x.toFixed(1));
@@ -1074,6 +1145,7 @@ function setAvoid(el) {
 // One sign for each state, with the names of the look (look.css draws them): the shape says it without the colour.
 // line: the ring on the floor
 const LINE = { ok: 'solid', back: 'solid', look: 'solid', fault: 'solid', unwatched: 'dot', expect: 'dot', check: 'dash', unknown: 'dash', closed: 'dash', off: 'dash' };
+const TONE = { ok: 'green', back: 'green', look: 'amber', expect: 'amber', fault: 'red' };
 const UNWATCHED = ['tree', 'pledge', 'archive'];
 function kindOf(id, v, s) {
     const said = v.sub || '';
@@ -1125,18 +1197,19 @@ function setLabel(key, v) {
     return changed;
 }
 function buildLabels() {
-    // the sides each name may use, best first
-    const T1 = (T + 100) / S, at = (id, y, dz = 0) => [PARTS[id].x, y, PARTS[id].z + dz / S];
-    for (const n of [1, 2, 3]) mkLabel('t' + n, at('t' + n, 0, 33), 'S SE SW W', 'Tablet ' + n);
-    mkLabel('admin', at('admin', PT, 42), 'S SE SW E N', 'Admin server');
-    mkLabel('kiosk', at('kiosk', PT, 42), 'S SE SW E N', 'Kiosk server');
-    mkLabel('db', at('db', T1 - 0.35), 'E N NE W', 'Database');
-    mkLabel('ai', at('ai', (T + 15) / S, -30), 'N NW W E', 'Local AI');
-    mkLabel('archive', at('archive', (T + 42) / S, -20), 'N NE E S', 'Archive');
-    mkLabel('hw', [PLATE.cx, 0, PLATE.cz + PLATE.d / 2], 'S SW SE', 'Server PC');
-    mkLabel('tree', at('tree', 0, 40), 'S SE SW W', 'Tree wall');
-    mkLabel('pledge', at('pledge', 0, 35), 'S SE SW W E', 'Pledgeboard');
-    mkLabel('email', at('email', 34 / S), 'W N E NW', 'Email');
+    // Each name has one side of its part and keeps it in every view, so nobody has to look for it again. It may slide
+    // along that side or go further out on it
+    const at = (id, y, dz = 0) => [PARTS[id].x, y / S, PARTS[id].z + dz / S];
+    for (const n of [1, 2, 3]) mkLabel('t' + n, at('t' + n, 0, 33), 'S', 'Tablet ' + n);
+    mkLabel('admin', at('admin', T, 40), 'S', 'Admin server');
+    mkLabel('kiosk', at('kiosk', T + AT.kiosk.h), 'N', 'Kiosk server');
+    mkLabel('db', at('db', T + AT.database.h), 'N', 'Database');
+    mkLabel('ai', at('ai', T + 14), 'N', 'Local AI');
+    mkLabel('archive', at('archive', T + AT.archive.h), 'N', 'Archive');
+    mkLabel('hw', [PLATE.cx, 0, PLATE.cz + PLATE.d / 2], 'S', 'Server PC');
+    mkLabel('tree', at('tree', 0, 40), 'S', 'Tree wall');
+    mkLabel('pledge', at('pledge', AT.pledge.foot + AT.pledge.h), 'N', 'Pledgeboard');
+    mkLabel('email', at('email', AT.email.h), 'N', 'Email');
 }
 
 // kind: the sign, when it says more than the four states of the scene (a part no check watches, closed)
@@ -1147,10 +1220,11 @@ function setStatus(id, s, kind = 'unknown') {
     p.said = kind;
     const k = forced.get(id) || kind, was = p.kind;
     p.kind = k;
-    const key = SC[s];
+    const key = TONE[k] || 'graphite';
     for (const [name, m] of Object.entries(p.rings)) m.visible = name === LINE[k];
     p.ringMat.color.set(P[key]);
     setPlate(id, k === 'fault');
+    if (was !== k && (was === 'fault' || k === 'fault')) paintDims();
     const L = LABELS.get(id);
     if (L) {
         L.el.dataset.s = s;
@@ -1163,10 +1237,11 @@ function setStatus(id, s, kind = 'unknown') {
 // The page knows more than the scene: "Working again", or a wall nobody watches. It can name the sign of a part here, so
 // the flat picture and this one always show the same one. null gives the part back to its own state
 export function setSign(id, kind) {
-    const p = PARTS[id];
-    if (!p || !p.ring || (kind && !LINE[kind]) || (forced.get(id) || null) === (kind || null)) return;
-    if (kind) forced.set(id, kind); else forced.delete(id);
-    setStatus(id, p.status, p.said);
+    // the id may be the one of the map. The tablets have one box there and three stands here, each with its own state
+    const p = id === 'tablets' ? null : PARTS[id] || PARTS[(FOCUS[id] || [])[0]];
+    if (!p || !p.ring || (kind && !LINE[kind]) || (forced.get(p.id) || null) === (kind || null)) return;
+    if (kind) forced.set(p.id, kind); else forced.delete(p.id);
+    setStatus(p.id, p.status, p.said);
 }
 
 // the newest readings are kept for the page, nothing in the scene moves for them (see HW_KEYS)
@@ -1541,9 +1616,9 @@ function measureExtents() {
     for (const L of LABELS.values()) {
         L.fw = L.on ? L.w : -1;
         L.fh = L.on ? L.h : -1;
-        if (L.on) list.push({ key: L.key, anchor: L.anchor, box: labelBox(L, L.dirs[0], 0, 0) });
+        if (L.on && !SIGNS.has(L.key)) list.push({ key: L.key, anchor: L.anchor, box: labelBox(L, L.dirs[0], 0, 0) });
     }
-    for (const [id, s] of SIGNS) list.push({ key: id, anchor: s.anchor, box: plateBox() });
+    for (const [id, s] of SIGNS) { const b = plateBox(), L = LABELS.get(id); list.push({ key: id, anchor: s.anchor, box: { ...b, r: b.r + (L.on ? L.w : 0) } }); }
     return list;
 }
 // every part (with its ring) and every name as a box on the stage, for the camera as it stands now
@@ -1685,6 +1760,8 @@ export function onView(fn) {
 // The other parts step back into the dark of the room and their names go to 40 %. Bodies, pictures, rings and rails all
 // follow one number from 0 to 1 for each part
 const DIM = 0.62;
+// the broken part: white edges and a lighter body
+const LOUD = { edge: () => P.ink, glass: () => mix(P.glass, P.edge, 0.55) };
 const _col = new THREE.Color(), _dark = new THREE.Color();
 const isLit = (id) => !chosen || chosenIds().includes(id) || (WITH[chosen] || []).includes(id);
 function dimGoal(id) {
@@ -1699,8 +1776,9 @@ function paintDims(p = 1) {
     for (const part of Object.values(PARTS)) {
         if (p >= 1) part.dimFrom = dimGoal(part.id);
         part.dim = part.dimFrom + (dimGoal(part.id) - part.dimFrom) * p;
-        const f = Math.max(part.dim * DIM, part.away ? 0.5 : 0);
-        for (const m of part.mats) m.color.copy(_col.set(P[m.userData.key])).lerp(_dark, f);
+        const f = part.dim * DIM;
+        const loud = part.kind === 'fault' ? LOUD : null;
+        for (const m of part.mats) m.color.copy(_col.set(loud && loud[m.userData.key] ? loud[m.userData.key]() : P[m.userData.key])).lerp(_dark, f);
         for (const m of part.screens) m.opacity = 1 - f;
         if (part.ringMat) part.ringMat.opacity = 1 - f;
     }
@@ -1712,6 +1790,7 @@ function paintDims(p = 1) {
     }
     paintSpill();
 }
+function paintCuts() { for (const k in CUTS) CUTS[k].material.opacity = 1 - Math.max(...ENDS[k].map((id) => PARTS[id].dim)) * DIM; }
 function paintSpill() {
     const t = PARTS.tree;
     t.spill.opacity = SPILL * (1 - t.dark.material.opacity) * (1 - t.dim * DIM);
@@ -1725,6 +1804,9 @@ function markNames() {
 function goTo(v, ms) {
     const my = ++camRun, from = view, goal = v;
     CAM = v;
+    const px = H / (2 * Math.tan(camera.fov * Math.PI / 360) * v.d), tight = W < 500;    // px of one unit
+    cutLines(Math.max(0.085, (tight ? 2.6 : 4.4) / px), Math.max(0.3, (tight ? 9 : 17) / px));
+    paintCuts();
     const was = new Map();    // where each name stands now, from its part
     for (const L of LABELS.values()) was.set(L, L.on ? L.at : null);
     let still = !!from && Math.abs(from.az - v.az) + Math.abs(from.el - v.el) + Math.abs(from.d - v.d) + from.t.distanceTo(v.t) < 0.03;
@@ -1809,7 +1891,7 @@ const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 export function partAt(x, y) {
     // a label is drawn over the scene and can sit in front of another part, so the labels go first
     for (const L of LABELS.values()) {
-        if (!L.on || L.el.hidden) continue;
+        if (!L.on || L.el.hidden || !L.box) continue;
         const r = L.el.getBoundingClientRect();
         if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return L.key;
     }

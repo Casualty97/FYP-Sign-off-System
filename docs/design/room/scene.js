@@ -23,16 +23,17 @@ window.roomScene = (() => {
     // where everything stands. The server PC is a stage of 16 with its front left corner at 0, 0
     const PC = { x: 0, y: 0, z: 0, w: 606, h: 16, d: 384 }, T = PC.h;
     const AT = {
-        admin: { x: 48, y: T, z: 72, w: 80, h: 100, d: 52 },
-        kiosk: { x: 350, y: T, z: 72, w: 92, h: 82, d: 52 },
-        ai: { x: 38, y: T, z: 272, w: 60, h: 9, d: 60 },
-        database: { x: 264, y: T, z: 282, r: 45, h: 80 },
-        archive: { x: 470, y: T, z: 212, w: 66, h: 42, d: 46 },
-        email: { x: 114, y: 0, z: 450, w: 68, h: 46, d: 6 },
+        admin: { x: 48, y: T, z: 72, w: 80, h: 92, d: 52 },
+        kiosk: { x: 328, y: T, z: 102, w: 92, h: 82, d: 52 },
+        ai: { x: 164, y: T, z: 72, w: 54, h: 8, d: 54 },
+        database: { x: 234, y: T, z: 282, r: 45, h: 80 },
+        archive: { x: 54, y: T, z: 286, w: 88, h: 38, d: 52 },
+        email: { x: -150, y: 0, z: 446, w: 60, h: 58, d: 34 },
         tree: { x: 348, y: 0, z: 560, w: 482, h: 184, d: 15, foot: 12 },
-        pledge: { x: 712, y: 0, z: 92, w: 180, h: 114, d: 9, foot: 54 }
+        pledge: { x: 708, y: 0, z: 112, w: 180, h: 108, d: 9, foot: 36 }
     };
-    const TABS = [{ x: -112, z: 208 }, { x: -158, z: 86 }, { x: -204, z: -36 }];
+    // the third stand is the last to come: the page says how many tablets it knows
+    const TABS = [{ n: 3, x: -104, z: 190 }, { n: 2, x: -156, z: 86 }, { n: 1, x: -208, z: -26 }];
 
     // the tones of the matt faces: the light comes from the upper left, so the top is the lightest and the right side the darkest
     const BODY = { top: '#3d7d68', lit: '#33705b', front: '#2a6350', side: '#1c4a3b' }, STAGE = { top: '#1a4a3b', lit: '#1c4f3f', front: '#174235', side: '#113429' };
@@ -78,13 +79,19 @@ window.roomScene = (() => {
     const draw = {
         pc: () => shade(plan(PC, 16), 0, PC.h) + block(PC, 16, STAGE, 'rs-stage') + line(poly(plan(PC, 16, -9).map(([x, z]) => P(x, T, z))), 'rs-rim') +
             // the front of a PC: the button, the slot and the grille
-            front(0, T, 0, rect(26, 6, 5, 5, 2.5, 'rs-slot') + rect(40, 7.5, 34, 2, 1, 'rs-slot') + many(30, (i) => rect(418 + i * 5.6, 4.5, 2, 7.5, 1, 'rs-slot'))),
-        admin: () => { const b = AT.admin; return shade(plan(b, 5), T, b.h) + seat(b, 5, T) + block(b, 5) + front(b.x, b.y + b.h, b.z, many(4, (i) => rect(8, 9 + i * 21.5, b.w - 16, 17, 2, 'rs-in') + rect(13, 16.5 + i * 21.5, 18, 2, 1, 'rs-soft') + rect(b.w - 27, 15.5 + i * 21.5, 14, 4, 1.5, 'rs-mark'))); },
+            front(0, T, 0, many(26, (i) => rect(424 + i * 5.6, 4.5, 2, 7.5, 1, 'rs-slot')) + rect(372, 7.5, 30, 2, 1, 'rs-slot') + rect(360, 6, 5, 5, 2.5, 'rs-slot')),
+        admin: () => { const b = AT.admin; return shade(plan(b, 5), T, b.h) + seat(b, 5, T) + block(b, 5) + front(b.x, b.y + b.h, b.z, many(4, (i) => rect(8, 8 + i * 20, b.w - 16, 16, 2, 'rs-in') + rect(13, 15 + i * 20, 18, 2, 1, 'rs-soft') + rect(b.w - 27, 14 + i * 20, 14, 4, 1.5, 'rs-mark'))); },
         kiosk: () => { const b = AT.kiosk; return shade(plan(b, 5), T, b.h) + seat(b, 5, T) + block(b, 5) + front(b.x, b.y + b.h, b.z, rect(8, 9, b.w - 16, 39, 2, 'rs-in') + many(13, (i) => rect(14 + i * 5.2, 14, 2, 29, 1, 'rs-fin')) + rect(8, 53, b.w - 16, 17, 2, 'rs-in') + rect(13, 60.5, 18, 2, 1, 'rs-soft') + rect(b.w - 27, 59.5, 14, 4, 1.5, 'rs-mark')); },
         ai: () => { const b = AT.ai, pins = many(5, (i) => rect(14 + i * 7, 5, 3, 5, 1, 'rs-mark') + rect(14 + i * 7, b.d - 10, 3, 5, 1, 'rs-mark') + rect(5, 14 + i * 7, 5, 3, 1, 'rs-mark') + rect(b.w - 10, 14 + i * 7, 5, 3, 1, 'rs-mark')); return shade(plan(b, 5), T, b.h) + seat(b, 5, T) + block(b, 5) + topOf(b.x, b.y + b.h, b.z + b.d, pins) + block({ x: b.x + 11, y: b.y + b.h, z: b.z + 11, w: b.w - 22, h: 6, d: b.d - 22 }, 3, CASE) + topOf(b.x + 11, b.y + b.h + 6, b.z + b.d - 11, rect(11, 11, b.w - 44, b.d - 44, 2, 'rs-die')); },
         database: () => { const b = AT.database; return shade(ring(b.x, b.z, b.r), T, b.h) + path(poly(ring(b.x, b.z, b.r + 2.5).map(([x, z]) => P(x, T, z))), 'rs-seat') + [0, 1, 2].map((i) => (i ? disc(b.x, b.z, b.r - 4, b.y + i * 28 - 6, 6, FOOT, 'rs-bare') : '') + disc(b.x, b.z, b.r, b.y + i * 28, 23)).join('') + oval(b.x, b.z, b.r - 9, b.y + b.h - 1, 'rs-line rs-faint') + oval(b.x, b.z, 6, b.y + b.h - 1, 'rs-line rs-faint'); },
-        archive: () => { const b = AT.archive; return shade(plan(b, 3), T, b.h) + seat(b, 3, T) + block({ ...b, h: b.h - 13 }, 3) + block({ x: b.x - 3, y: b.y + b.h - 13, z: b.z - 3, w: b.w + 6, h: 13, d: b.d + 6 }, 3) + front(b.x, b.y + b.h - 13, b.z, rect(b.w / 2 - 12, 9, 24, 7, 3.5, 'rs-in')) + topOf(b.x, b.y + b.h, b.z + b.d, rect(b.w / 2 - 5, -3, 10, b.d + 6, 0, 'rs-tape')); },
-        email: () => { const b = AT.email; return shade(plan(b, 2), 0, b.h) + seat(b, 2, 0) + block(b, 2, { ...BODY, front: '#357460', lit: '#357460' }) + front(b.x, b.y + b.h, b.z, line(`M3 ${b.h - 3}L${b.w * 0.37} ${b.h * 0.47}M${b.w - 3} ${b.h - 3}L${b.w * 0.63} ${b.h * 0.47}`, 'rs-line rs-faint') + line(`M2 2.5L${b.w / 2 - 3} ${b.h * 0.58}Q${b.w / 2} ${b.h * 0.63} ${b.w / 2 + 3} ${b.h * 0.58}L${b.w - 2} 2.5`)); },
+        archive: () => { const b = AT.archive, l = { ...b, y: b.y + 4, h: b.h - 8 }; return shade(plan(b, 3), T, b.h) + seat(b, 3, T) + block({ x: b.x + 4, y: b.y, z: b.z + 4, w: b.w - 8, h: 4, d: b.d - 8 }, 2, FOOT, 'rs-quiet') + block(l, 3) + block({ x: b.x - 2, y: b.y + b.h - 4, z: b.z - 2, w: b.w + 4, h: 4, d: b.d + 4 }, 3) + front(b.x, l.y + l.h, b.z, many(3, (i) => rect(6, 4 + i * 9, b.w - 12, 6.5, 1.5, 'rs-in') + rect(b.w / 2 - 9, 6 + i * 9, 18, 2.4, 1.2, 'rs-mark'))); },
+        email: () => {
+            // a letter box, built like the racks, with a letter half in its slot
+            const b = AT.email, top = b.h - 17, l = { ...b, y: 4, h: top - 4 }, w = 38, x = (b.w - w) / 2;
+            return shade(plan(b, 4), 0, top) + seat(b, 4, 0) + block({ x: b.x + 4, y: 0, z: b.z + 4, w: b.w - 8, h: 4, d: b.d - 8 }, 2, FOOT, 'rs-quiet') + block(l, 4) +
+                topOf(b.x, top, b.z + b.d, rect(x - 4, b.d / 2 - 4, w + 8, 8, 2, 'rs-hole')) + front(b.x + x, b.h, b.z + b.d / 2, rect(0, 0, w, 17, 1.5, 'rs-letter') + line(`M1 1L${w / 2} 13L${w - 1} 1`, 'rs-fold')) +
+                front(b.x, top, b.z, rect(8, 8, b.w - 16, 20, 2, 'rs-in') + rect(b.w / 2 - 9, 12, 18, 3, 1.5, 'rs-mark'));
+        },
         tree: () => {
             const b = AT.tree, y = b.foot, f = 5;
             return shade(plan(b, 3), 0, b.h + y) + block({ x: b.x + 26, y: 0, z: b.z, w: b.w - 52, h: y, d: b.d }, 2, FOOT, 'rs-quiet') + block({ ...b, y }, 3, CASE) +
@@ -94,16 +101,16 @@ window.roomScene = (() => {
             const b = AT.pledge, mid = b.x + b.w / 2, y = b.foot, g = { x: b.x, y, z: b.z, w: b.w, h: b.h, d: b.d }, base = { x: mid - 36, y: 0, z: b.z - 18, w: 72, h: 5, d: 44 };
             const notes = [[0, 0, -2], [1, 0, 1], [2, 0, -1], [3, 0, 2], [0, 1, 2], [1, 1, -2], [2, 1, 2], [0, 2, -1], [1, 2, 1]];
             const inner = notes.map(([i, j, a]) => { const x = 13 + i * 38.5, yy = 12 + j * 29; return `<g transform="rotate(${a} ${x + 16} ${yy + 12})">` + rect(x, yy, 32, 23, 1.5, 'rs-note rs-n' + (i + j * 2) % 3) + rect(x + 5, yy + 7, 19 - (i + j) % 2 * 4, 2, 1, 'rs-pen') + rect(x + 5, yy + 12, 13 + (i * 3 + j) % 3 * 3, 2, 1, 'rs-pen') + '</g>'; }).join('');
-            return shade(plan(g, 3), 0, b.h + y, y) + shade(plan(base, 5), 0, 5) + seat(base, 5, 0) + block(base, 5) + disc(mid, b.z + 7, 5, 5, y - 4) + block(g, 3, CASE) +
+            return shade(plan({ ...g, x: g.x + 30, w: g.w - 60 }, 3), 0, b.h + y, y + 30).replace('rs-shade', 'rs-shade rs-soft-shade') + shade(plan(base, 5), 0, 5) + seat(base, 5, 0) + block(base, 5) + disc(mid, b.z + 7, 5, 5, y - 4) + block(g, 3, CASE) +
                 front(b.x + 5, y + b.h - 5, b.z, rect(0, 0, b.w - 10, b.h - 10, 1, 'rs-screen') + `<g class="rs-on">${rect(0, 0, b.w - 10, b.h - 10, 1, 'rs-board')}${inner}</g>`);
         },
-        tablets: () => TABS.map((t, i) => {
+        tablets: () => TABS.map((t) => {
             // the tablet leans back, so that a visitor who stands in front of it can read it
             const w = 72, h = 52, r = 6, lean = 52 * Math.PI / 180, up = Math.sin(lean), back = Math.cos(lean), y = 76, thick = 6;
             const spot = (a, b, off) => P(t.x - w / 2 + a, y + b * up - off * back, t.z - h * back / 2 + b * back + off * up);
             const v = [-VY[0] * up - VZ[0] * back, -VY[1] * up - VZ[1] * back], o = [t.x - w / 2, y + h * up, t.z + h * back / 2];
             const edge = plan({ x: 0, z: 0, w, d: h }, r);
-            return `<g class="rs-tab" data-n="${3 - i}">` + shade(ring(t.x, t.z, 21), 0, 3) + shade(plan({ x: t.x - w / 2, z: t.z - 16, w, d: 32 }, 5), 0, y + 18, y + 14) + path(poly(ring(t.x, t.z, 23.5).map(([x, z]) => P(x, 0, z))), 'rs-seat') +
+            return `<g class="rs-tab" data-n="${t.n}">` + shade(ring(t.x, t.z, 21), 0, 3) + shade(plan({ x: t.x - w / 2, z: t.z - 16, w, d: 32 }, 5), 0, y + 18, y + 14) + path(poly(ring(t.x, t.z, 23.5).map(([x, z]) => P(x, 0, z))), 'rs-seat') +
                 disc(t.x, t.z, 21, 0, 4) + disc(t.x, t.z + 3, 3.6, 4, y + 16) +
                 path(poly(hull(edge.flatMap(([a, b]) => [spot(a, b, 0), spot(a, b, thick)]))), 'rs-body', ` fill="${BODY.side}"`) +
                 sheet(o, VX, v, rect(0, 0, w, h, r, 'rs-lid', ` fill="${BODY.top}"`) + rect(4.5, 4.5, w - 9, h - 9, 2.5, 'rs-screen') + '<g class="rs-form">' + rect(4.5, 4.5, w - 9, h - 9, 2.5, 'rs-lit') + rect(11, 11, 30, 4.5, 1.5, 'rs-ink') + many(3, (n) => rect(11 + n * 17, 20, 14, 10, 2, 'rs-ink2')) + rect(11, 35, 22, 7, 2, 'rs-ink') + '</g>') + '</g>';
@@ -120,17 +127,18 @@ window.roomScene = (() => {
     // the rails: points on the floor or on the stage, round corners. [x, height, z]
     const A = AT.admin, K = AT.kiosk, D = AT.database;
     const RAILS = {
-        ta: [[[TABS[2].x + 21, 0, TABS[2].z], [88, 0, -36], [88, 0, 0], [88, T, 0], [88, T, A.z]],
-            [[TABS[1].x + 21, 0, TABS[1].z], [-44, 0, TABS[1].z], [-44, 0, -36], [-16, 0, -36]],
-            [[TABS[0].x + 21, 0, TABS[0].z], [-44, 0, TABS[0].z], [-44, 0, 60]]],
-        ia: [[[66, T, A.z + A.d], [66, T, 272]]],
-        ae: [[[104, T, A.z + A.d], [104, T, 178], [148, T, 178], [148, T, PC.d]], [[151, 0, 414], [151, 0, 450]]],
-        ad: [[[A.x + A.w, T, 98], [222, T, 98], [222, T, 266]]],
-        da: [[[D.x + 20, T, 248], [AT.archive.x, T, 248]]],
-        dt: [[[D.x + 30, T, 306], [424, T, 306], [424, T, PC.d]], [[427, 0, 414], [427, 0, 560]]],
-        kt: [[[406, T, K.z + K.d], [406, T, 172], [PC.w, T, 172], [PC.w, 0, 172], [660, 0, 172], [660, 0, 560]]],
-        kp: [[[396, T, K.z], [396, T, 47], [PC.w, T, 47], [PC.w, 0, 47], [816, 0, 47], [816, 0, 78]]],
-        dp: [[[270, T, 246], [270, T, 23], [PC.w, T, 23], [PC.w, 0, 23], [788, 0, 23], [788, 0, 78]]]
+        ta: [[[-52, 0, 86], [-6, 0, 86]], [[0, T, 86], [A.x, T, 86]],
+            [[TABS[2].x + 21, 0, TABS[2].z], [-52, 0, TABS[2].z], [-52, 0, 86], [-30, 0, 86]],
+            [[TABS[0].x + 21, 0, TABS[0].z], [-52, 0, TABS[0].z], [-52, 0, 86], [-30, 0, 86]],
+            [[TABS[1].x + 21, 0, 86], [-50, 0, 86]]],
+        ia: [[[A.x + A.w, T, 98], [AT.ai.x, T, 98]]],
+        ae: [[[A.x, T, 112], [18, T, 112], [18, T, 336], [0, T, 336]], [[-6, 0, 336], [-120, 0, 336], [-120, 0, 446]]],
+        ad: [[[100, T, A.z + A.d], [100, T, 186], [216, T, 186], [216, T, 250]]],
+        da: [[[D.x - 30, T, 310], [AT.archive.x + AT.archive.w, T, 310]]],
+        dt: [[[D.x + 30, T, 262], [482, T, 262], [482, T, PC.d]], [[485, 0, 414], [485, 0, 560]]],
+        kt: [[[390, T, K.z + K.d], [390, T, 212], [550, T, 212], [550, T, PC.d]], [[553, 0, 414], [553, 0, 560]]],
+        kp: [[[K.x + K.w, T, 126], [PC.w, T, 126], [PC.w, 0, 126], [764, 0, 126]]],
+        dp: [[[246, T, 244], [246, T, 40], [PC.w, T, 40], [PC.w, 0, 40], [800, 0, 40], [800, 0, 96]]]
     };
     const RAIL_KEYS = ['ia', 'ae', 'ta', 'ad', 'da', 'dt', 'dp', 'kt', 'kp'];
     // the camera is flat, so a curve bent in the room is the same curve bent on the paper
@@ -143,17 +151,17 @@ window.roomScene = (() => {
         }
         return d + 'L' + pt(P(...ps.at(-1)));
     };
-    const rail = (k) => `<g class="rs-rail" data-e="${k}">${RAILS[k].map((ps) => path(bend(ps), 'rs-bed')).join('')}${RAILS[k].map((ps) => path(bend(ps), 'rs-band')).join('')}</g>`;
+    const rail = (k) => `<g class="rs-rail" data-e="${k}">${['rs-bed', 'rs-band'].map((c) => RAILS[k].map((ps, i) => path(bend(ps), c, k === 'ta' && i > 1 ? ` data-n="${[1, 3, 2][i - 2]}"` : '')).join('')).join('')}</g>`;
 
     // ---- measuring ----
     const ids = ['tablets', 'admin', 'ai', 'kiosk', 'database', 'pc', 'archive', 'email', 'tree', 'pledge'];
     const ORDER = ['tree', 'email', 'ai', 'database', 'archive', 'tablets', 'admin', 'kiosk', 'pledge'];
     const flat = (b) => corners(b).map((p) => P(...p));
     const HULLS = {
-        pc: [hull(flat(PC))], admin: [hull(flat(AT.admin))], kiosk: [hull(flat(AT.kiosk))], ai: [hull(flat(AT.ai))], archive: [hull(flat(AT.archive))], email: [hull(flat(AT.email))],
+        pc: [hull(flat(PC))], admin: [hull(flat(AT.admin))], kiosk: [hull(flat(AT.kiosk))], ai: [hull(flat(AT.ai))], archive: [hull(flat({ ...AT.archive, x: AT.archive.x - 2, z: AT.archive.z - 2, w: AT.archive.w + 4, d: AT.archive.d + 4 }))], email: [hull(flat(AT.email))],
         database: [(() => { const b = AT.database, a = P(b.x, b.y, b.z), t = P(b.x, b.y + b.h, b.z), ry = b.r * sd; return hull(Array.from({ length: 24 }, (_, i) => [a, t].map((c) => [c[0] + b.r * Math.cos(i * Math.PI / 12), c[1] + ry * Math.sin(i * Math.PI / 12)])).flat()); })()],
         tree: [hull(flat({ ...AT.tree, y: AT.tree.foot })), hull(flat({ ...AT.tree, x: AT.tree.x + 26, w: AT.tree.w - 52, h: AT.tree.foot }))],
-        pledge: [hull(flat({ ...AT.pledge, y: AT.pledge.foot })), hull(flat({ x: AT.pledge.x + AT.pledge.w / 2 - 34, y: 0, z: AT.pledge.z - 20, w: 68, h: AT.pledge.foot, d: 46 }))],
+        pledge: [hull(flat({ ...AT.pledge, y: AT.pledge.foot })), hull(flat({ x: AT.pledge.x + AT.pledge.w / 2 - 36, y: 0, z: AT.pledge.z - 18, w: 72, h: AT.pledge.foot, d: 44 }))],
         tablets: TABS.map((t) => { const b = P(t.x, 0, t.z), f = (y, z) => [P(t.x - 36, y, t.z + z), P(t.x + 36, y, t.z + z)]; return hull([...f(76, -16), ...f(72, -11), ...f(117, 16), ...f(113, 21), [b[0] - 21, b[1]], [b[0] + 21, b[1]], [b[0], b[1] + 10]]); })
     };
     const boxOf = (hs) => { const ps = hs.flat(), xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]); return { l: Math.min(...xs), t: Math.min(...ys), r: Math.max(...xs), b: Math.max(...ys) }; };
@@ -189,11 +197,12 @@ window.roomScene = (() => {
     const away = (r, b) => Math.max(0, b.l - r.r, r.l - b.r, b.t - r.b, r.t - b.b);
 
     // ---- the names ----
-    // where a name may stand at its part, the best side first: right, left, above, below
-    const LIKES = { tablets: 'balr', admin: 'arbl', kiosk: 'rbla', ai: 'arlb', database: 'ralb', pc: 'b', archive: 'arbl', email: 'lrab', tree: 'bal', pledge: 'abrl' };
+    // every name has one home at its part: the side, and where along that side (0 = left or top, 1 = right or bottom).
+    // It slides along this side when it must, and takes another side only when nothing else is left
+    const HOME = { tablets: ['b', 0], admin: ['b', 0], kiosk: ['a', 0.05], ai: ['b', 0], database: ['a', 0], pc: ['b', 0.62], archive: ['a', 1], email: ['a', 1], tree: ['a', 0], pledge: ['a', 1] };
     // what it costs to leave a name out. When there is no room, the archive goes first, then the email and the PC
-    const NONE = { archive: 90, pc: 110, email: 120, ai: 120 }, AIR = 8, GAP = 8;
-    const none = (id, area) => (id === area.focus ? 5000 : (area.must || []).includes(id) ? 2000 : area.focus && NEEDS[area.focus].includes(id) ? 900 : area.focus ? 60 : NONE[id] || 600);
+    const NONE = { archive: 90, email: 105, pc: 120, ai: 120 }, AIR = 8, GAP = 8;
+    const none = (id, area) => (id === (area.sign || area.focus) ? 5000 : (area.must || []).includes(id) ? 2000 : area.focus && NEEDS[area.focus].includes(id) ? 1500 : area.focus ? 60 : NONE[id] || 600);
     // what gets nothing when a part is down, or what it lives from: the camera keeps it in the picture
     const NEEDS = { kiosk: ['tree', 'pledge'], database: ['admin', 'tree', 'pledge'], admin: ['tablets', 'database'], tablets: ['admin'], email: ['admin'], archive: ['database'], ai: ['admin'], tree: ['kiosk', 'database'], pledge: ['kiosk', 'database'], pc: ['admin', 'kiosk', 'database'] };
     // how far down (or up) the parts reach between two upright lines
@@ -206,38 +215,41 @@ window.roomScene = (() => {
         }
         return y;
     };
-    // the name of the wall hangs at the left end of the wall itself, so that nobody reads it for the pledgeboard
-    const SIDE = [-0.3, 0, 0.2, 0.35, 0.5, 0.65, 0.8, 1, 1.3], FAR = [0, 8, 18, 32, 50, 72];
-    function spots(id, hs, b, s) {
-        const out = [], w = s.w, h = s.h, wall = id === 'tree', own = wall ? [hs[0]] : hs, air = wall ? 2 : id === 'pc' ? 4 : GAP;
-        [...LIKES[id]].forEach((way, n) => {
-            const flat = way === 'a' || way === 'b', best = wall ? (flat ? 0 : 0.8) : flat ? 0.5 : 0.3, slope = wall ? 70 : id === 'pc' ? 3 : 7;
-            for (const far of FAR) for (const f of SIDE) {
-                const c = n * 7 + far * 0.7 + Math.abs(f - best) * slope;
-                let x, y;
-                if (flat) { x = b.l + (b.r - b.l - w) * f; const e = reach(own, x, x + w, way === 'b'); if (e === null) continue; y = way === 'b' ? e + air + far : e - air - h - far; } else { x = way === 'r' ? b.r + air + far : b.l - air - far - w; y = b.t + (b.b - b.t - h) * f; }
-                out.push({ l: x, t: y, r: x + w, b: y + h, c });
-            }
-        });
+    const SLIDE = [0, 0.06, -0.06, 0.13, -0.13, 0.21, -0.21, 0.3, -0.3, 0.42, -0.42, 0.56, -0.56, 0.72, -0.72, 0.95, -0.95, 1.2];
+    // the camera looks only at the home side (one), so that the homes decide where it stands.
+    // Close to a fault the two screens may also have their name at the right, where the drawing ends
+    function spots(id, hs, b, s, W, H, one) {
+        const out = [], w = s.w, h = s.h, wall = id === 'tree', own = wall ? [hs[0]] : hs, air = wall ? 3 : id === 'pc' ? 4 : GAP, [home, best] = HOME[id];
+        for (const way of one ? (one === 'near' && (wall || id === 'pledge') ? [home, 'r'] : [home]) : [home, ...(wall ? 'rl' : 'arbl'.replace(home, ''))]) for (const far of one ? [0, 8] : [0, 6, 14, 26]) for (const d of SLIDE) {
+            const flat = way === 'a' || way === 'b', f = (way === home ? best : 0.5) + d, c = (way === home ? 0 : 110) + far * 1.2 + Math.abs(d) * (wall ? 90 : 26);
+            let x, y;
+            if (flat) { x = Math.max(AIR, Math.min(W - AIR - w, b.l + (b.r - b.l - w) * f)); const e = reach(own, x, x + w, way === 'b'); if (e === null) continue; y = way === 'b' ? e + air + far : e - air - h - far; } else { x = way === 'r' ? b.r + air + far : b.l - air - far - w; y = Math.max(AIR, Math.min(H - AIR - h, b.t + (b.b - b.t - h) * f)); }
+            out.push({ l: x, t: y, r: x + w, b: y + h, c });
+        }
         return out.sort((p, q) => p.c - q.c);
     }
-    const railPts = RAIL_KEYS.flatMap((k) => RAILS[k].flatMap((ps) => ps.slice(1).flatMap((b, i) => { const a = ps[i], n = Math.max(1, Math.ceil(Math.hypot(...a.map((v, j) => b[j] - v)) / 22)); return Array.from({ length: n }, (_, j) => P(...a.map((v, q) => v + (b[q] - v) * j / n))); })));
+    const railPts = RAIL_KEYS.flatMap((k) => RAILS[k].flatMap((ps) => ps.slice(1).flatMap((b, i) => { const a = ps[i], n = Math.max(1, Math.ceil(Math.hypot(...a.map((v, j) => b[j] - v)) / 16)); return Array.from({ length: n }, (_, j) => Object.assign(P(...a.map((v, q) => v + (b[q] - v) * j / n)), { k })); })));
+    // the rails that a fault of a part cuts: no name covers them
+    const CUTS = { kiosk: ['kt', 'kp'], database: ['dt', 'dp', 'da', 'ad'], admin: ['ta', 'ae', 'ad'], tablets: ['ta'], email: ['ae'] };
     const STAGED = new Set(['admin', 'kiosk', 'ai', 'database', 'archive', 'pc']);
-    const onTop = (cam, id) => { const s = AT[id], b = at(cam, BOX[id]); if (!s || id === 'tree') return { x: (b.l + b.r) / 2, y: b.t + 4 * cam.k }; const p = s.w ? P(s.x + s.w / 2, s.y + s.h + (s.foot || 0), s.z + s.d / 2) : P(s.x, s.y + s.h, s.z); return { x: p[0] * cam.k + cam.x, y: p[1] * cam.k + cam.y }; };
-    // the sign of a fault: a plate of 40 px on a pole of 16 px
+    // on the tablets the pole stands on the stand in front, which is always drawn
+    const onTop = (cam, id) => { const s = AT[id], b = at(cam, BOX[id]); if (id === 'tablets') { const p = P(TABS[2].x, 113, TABS[2].z + 17); return { x: p[0] * cam.k + cam.x, y: p[1] * cam.k + cam.y }; } if (!s) return { x: (b.l + b.r) / 2, y: b.t + 4 * cam.k }; const p = s.w ? P(s.x + s.w / 2, s.y + s.h + (s.foot || 0), s.z + s.d / 2) : P(s.x, s.y + s.h, s.z); return { x: p[0] * cam.k + cam.x, y: p[1] * cam.k + cam.y }; };
+    // the sign of a fault: a plate of 40 px on a pole of 16 px. The name of the part stands beside the plate, at the same height
     const signBox = (cam, id) => { const p = onTop(cam, id); return { l: p.x - 20, t: p.y - 56, r: p.x + 20, b: p.y }; };
+    const beside = (sign, s) => [0, 1].flatMap((left) => [0, 6, 12, 18, 24].map((down) => { const x = left ? sign.l - 6 - s.w : sign.r + 6, y = sign.t + 20 - s.h / 2 + down; return { l: x, t: y, r: x + s.w, b: y + s.h, c: left * 30 + down }; }));
     const seenPart = (b, w, h) => Math.max(0, Math.min(b.r, w) - Math.max(b.l, 0)) * Math.max(0, Math.min(b.b, h) - Math.max(b.t, 0)) / ((b.r - b.l) * (b.b - b.t));
 
-    function solve(cam, sizes, area, deep = 260) {
+    function solve(cam, sizes, area, deep = 260, one = true) {
         const { w, h } = area, keep = boxes(area.keepOut), live = ids.filter((id) => id !== 'ai' || sizes.ai), hs = {}, bx = {}, marked = area.sign || area.focus, sign = marked ? signBox(cam, marked) : null;
         for (const id of live) { hs[id] = seen(HULLS[id], cam); bx[id] = at(cam, BOX[id]); }
-        const rails = railPts.map((p) => [p[0] * cam.k + cam.x, p[1] * cam.k + cam.y]), solid = live.filter((id) => id !== 'pc');
+        const cuts = (marked && CUTS[marked]) || [], rails = railPts.map((p) => [p[0] * cam.k + cam.x, p[1] * cam.k + cam.y, cuts.includes(p.k) ? 14 : 2.2]), solid = live.filter((id) => id !== 'pc');
         const clear = (r, id, line) => {
-            if (r.l < AIR || r.t < AIR || r.r > w - AIR || r.b > h - AIR || keep.some((k) => meet(r, k, 4)) || (sign && meet(r, sign, 4))) return false;
+            if (r.l < AIR || r.t < AIR || r.r > w - AIR || r.b > h - AIR || keep.some((k) => meet(r, k, 4)) || (sign && id !== marked && meet(r, sign, 24))) return false;
             const wide = { l: r.l - 3, t: r.t - 3, r: r.r + 3, b: r.b + 3 };
             for (const o of solid) if (meet(r, bx[o], 3) && (o === id ? (id === 'tree' ? touch(r, hs[o][0]) : hs[o].some((q) => touch(r, q))) : hs[o].some((q) => touch(wide, q)))) return false;
             // a name that stands nearer to another part is read as the name of that part
             if (line) return !solid.some((o) => o !== id && meet(r, bx[o], 14) && hs[o].some((q) => gap(r, q) < 14));
+            if (id === marked) return true;
             const own = Math.min(...hs[id].map((q) => gap(r, q)));
             for (const o of solid) if (o !== id && away(r, bx[o]) <= own + 1 && hs[o].some((q) => gap(r, q) <= own + 1)) return false;
             return true;
@@ -246,18 +258,20 @@ window.roomScene = (() => {
         for (const id of live) {
             // a part that the camera has left, or almost left, has no name
             if (!sizes[id] || seenPart(bx[id], w, h) < 0.6) continue;
-            const ok = [];
-            for (const r of spots(id, hs[id], bx[id], sizes[id])) { if (clear(r, id)) ok.push(r); if (ok.length === 40) break; }
+            let ok = [];
+            for (const r of id === marked ? beside(sign, sizes[id]) : spots(id, hs[id], bx[id], sizes[id], w, h, one)) { if (clear(r, id)) ok.push(r); if (ok.length === 40) break; }
+            // the name of the broken part is never missing: rather it covers a quiet part
+            if (id === marked && !ok.length) for (const all of [false, true]) if (!ok.length) ok = beside(sign, sizes[id]).filter((r) => r.l >= AIR && r.r <= w - AIR && !keep.some((k) => meet(r, k, 4)) && (all || !(NEEDS[id] || []).some((o) => hs[o].some((q) => touch(r, q))))).map((r) => ({ ...r, c: r.c + (all ? 1200 : 400) }));
             for (const r of ok) {
-                for (const p of rails) if (p[0] > r.l - 2 && p[0] < r.r + 2 && p[1] > r.t - 2 && p[1] < r.b + 2) r.c += 3;
+                for (const p of rails) if (p[0] > r.l - 2 && p[0] < r.r + 2 && p[1] > r.t - 2 && p[1] < r.b + 2) r.c += p[2];
                 if (!STAGED.has(id) && hs.pc.some((q) => touch(r, q))) r.c += 25;
                 // the place above a part belongs to the sign of a fault
                 for (const o of solid) if (o !== id && o !== 'tree') { const q = bx[o], m = (q.l + q.r) / 2; if (r.l < m + 22 && r.r > m - 22 && r.t < q.t && r.b > q.t - 44) r.c += 9; }
-                if (id === area.focus) r.c *= 4;
+                
             }
             list.push({ id, no: none(id, area), ok: ok.sort((p, q) => p.c - q.c) });
         }
-        list.sort((p, q) => (q.id === area.focus) - (p.id === area.focus) || p.ok.length - q.ok.length);
+        list.sort((p, q) => (q.id === marked) - (p.id === marked) || p.ok.length - q.ok.length);
         // what the names that are still to come cost at least: a branch that cannot win is left at once
         const rest = list.map((l) => (l.ok.length ? Math.min(l.no, l.ok[0].c) : l.no)); for (let i = rest.length - 2; i >= 0; i--) rest[i] += rest[i + 1];
         rest.push(0);
@@ -267,7 +281,7 @@ window.roomScene = (() => {
             if ((best && cost + rest[i] >= best.cost - 0.5) || steps++ > deep) return;
             if (i === list.length) { best = { cost, pick: pick.slice() }; return; }
             for (const r of list[i].ok) {
-                let hit = r.c >= list[i].no; for (let j = 0; j < taken.length && !hit; j++) hit = meet(r, taken[j], 6);
+                let hit = r.c >= list[i].no; for (let j = 0; j < taken.length && !hit; j++) hit = meet(r, taken[j], j === 0 && marked && list[0].id === marked ? 24 : 6);
                 if (hit) continue;
                 taken.push(r); pick[i] = r; walk(i + 1, cost + r.c); taken.pop();
             }
@@ -275,19 +289,19 @@ window.roomScene = (() => {
         };
         walk(0, 0);
         const got = {}; if (best) best.pick.forEach((r, i) => { if (r) got[list[i].id] = r; });
-        return { cost: best ? best.cost : 1e6, got, list, clear, bx };
+        return { cost: best ? best.cost : 1e6, got, list, clear, bx, marked };
     }
     const kept = new Map();
     // the top left corner of each name, null for a name that has no place: its part is outside of the picture, or all is full
     function place(cam, sizes, area) {
         const key = JSON.stringify([cam.k, cam.x, cam.y, sizes, area]);
         if (kept.has(key)) return kept.get(key);
-        const s = solve(cam, sizes, area, 6000), got = { ...s.got };
+        const s = solve(cam, sizes, area, 6000, false), got = { ...s.got };
         // nothing is free right beside a part that matters: the nearest free place that is still nearer to it than to any other.
         // Last of all a place that stands apart from every part, with line: true, because the page has to draw a line to the part
         for (const { id, no } of s.list.slice().sort((p, q) => q.no - p.no)) for (const line of [false, true]) if (!got[id] && no > 200) {
             const b = s.bx[id], z = sizes[id]; let best = null;
-            for (let y = AIR; y <= area.h - AIR - z.h; y += 5) for (let x = AIR; x <= area.w - AIR - z.w; x += 6) { const r = { l: x, t: y, r: x + z.w, b: y + z.h }, far = Math.hypot(Math.max(0, b.l - r.r, r.l - b.r), Math.max(0, b.t - r.b, r.t - b.b)); if (far > (line ? 240 : 90) || (best && far >= best.far) || Object.values(got).some((o) => meet(r, o, 4)) || !s.clear(r, id, line)) continue; best = { ...r, far, line }; }
+            for (let y = AIR; y <= area.h - AIR - z.h; y += 5) for (let x = AIR; x <= area.w - AIR - z.w; x += 6) { const r = { l: x, t: y, r: x + z.w, b: y + z.h }, far = Math.hypot(Math.max(0, b.l - r.r, r.l - b.r), Math.max(0, b.t - r.b, r.t - b.b)); if (id === s.marked || far > (line ? 240 : 90) || (best && far >= best.far) || Object.entries(got).some(([o, q]) => meet(r, q, o === s.marked ? 24 : 6)) || !s.clear(r, id, line)) continue; best = { ...r, far, line }; }
             if (best) got[id] = best;
         }
         const out = Object.fromEntries(Object.keys(sizes).map((id) => [id, got[id] ? { x: Math.round(got[id].l), y: Math.round(got[id].t), ...(got[id].line ? { line: true } : {}) } : null]));
@@ -297,9 +311,10 @@ window.roomScene = (() => {
     }
 
     // ---- the camera ----
-    const USUAL = { tablets: { w: 150, h: 28 }, admin: { w: 192, h: 28 }, kiosk: { w: 188, h: 28 }, database: { w: 166, h: 28 }, pc: { w: 86, h: 28 }, archive: { w: 190, h: 28 }, email: { w: 152, h: 28 }, tree: { w: 200, h: 28 }, pledge: { w: 226, h: 28 } };
+// the usual widths of the names, for a call without sizes
+    const USUAL = Object.fromEntries(Object.entries({ tablets: 172, admin: 195, kiosk: 190, database: 168, pc: 84, archive: 193, email: 153, tree: 202, pledge: 228 }).map(([id, w]) => [id, { w, h: 28 }])), LOST = { ...USUAL, kiosk: { w: 172, h: 28 }, tree: { w: 233, h: 28 }, pledge: { w: 262, h: 28 } };
     const memo = new Map();
-    function fit({ w, h, focus = null, keepOut = null, small = false, sizes = USUAL, must = [] }) {
+    function fit({ w, h, focus = null, keepOut = null, small = false, sizes = focus ? LOST : USUAL, must = [] }) {
         const key = JSON.stringify([w, h, focus, keepOut, small, sizes, must]), area = { w, h, focus, must, keepOut: small ? null : keepOut };
         if (memo.size > 60) memo.clear();
         if (!memo.has(key)) memo.set(key, (!small && focus && near(area, sizes)) || whole(area, small, sizes));
@@ -312,7 +327,7 @@ window.roomScene = (() => {
     // all parts in the picture, as large as possible
     function whole(area, small, sizes) {
         const { w, h } = area, keep = boxes(area.keepOut); let top = null, best = null;
-        for (let k = Math.min((w - 2 * AIR) / (full.r - full.l), (h - 2 * AIR) / (full.b - full.t), 1.6); k > 0.16; k *= top ? 0.95 : 0.985) {
+        for (let k = Math.min((w - 2 * AIR) / (full.r - full.l), (h - 2 * AIR) / (full.b - full.t), 1.6); k > 0.16; k *= top ? 0.975 : 0.985) {
             const tries = [], x0 = AIR - full.l * k, x1 = w - AIR - full.r * k, y0 = AIR - full.t * k, y1 = h - AIR - full.b * k, dx = Math.max(6, (x1 - x0) / 16), dy = Math.max(4, (y1 - y0) / 12);
             for (let x = x0; x <= x1 + 0.01; x += dx) for (let y = y0; y <= y1 + 0.01; y += dy) {
                 const cam = { k, x, y };
@@ -323,7 +338,7 @@ window.roomScene = (() => {
             top = top || tries[0].cam;
             if (small || !sizes) return top;
             // a little smaller is better when the names then stand at their parts
-            for (const t of tries.filter((_, i) => i % Math.ceil(tries.length / 7) === 0)) { const c = solve(t.cam, sizes, area).cost + t.off * 0.05 + (1 - k / top.k) * 320; if (!best || c < best.c) best = { c, cam: { ...t.cam, short: c > 260 } }; }
+            for (const t of tries.filter((_, i) => i % Math.ceil(tries.length / 10) === 0)) { const c = solve(t.cam, sizes, area).cost + t.off * 0.1 + (1 - k / top.k) * 320; if (!best || c < best.c) best = { c, cam: { ...t.cam, short: c > 260 } }; }
             if (k < top.k * 0.8) break;
         }
         return best ? best.cam : top || { k: 0.3, x: 0, y: 0 };
@@ -332,35 +347,47 @@ window.roomScene = (() => {
     function near(area, sizes) {
         const { w, h, focus: id } = area, keep = boxes(area.keepOut), b = BOX[id], k0 = whole({ ...area, focus: null }, false, null).k, need = NEEDS[id].map((o) => HULLS[o][0]), rest = ids.filter((o) => o !== id && o !== 'pc' && !NEEDS[id].includes(o));
         const inside = (q) => q.l >= AIR && q.t >= AIR && q.r <= w - AIR && q.b <= h - AIR, top = Math.max(0, ...keep.map((r) => r.b));
+        const ends = (CUTS[id] || []).flatMap((k) => RAILS[k].flat().map((p) => P(...p)));
         let best = null, levels = 0;
         for (let f = 1.6; f >= 0.9 && levels < 9; f -= 0.035) {
+            // the cut rails are to be followed to their ends
             const k = Math.min(k0 * f, 1.6), x0 = AIR - b.l * k, x1 = w - AIR - b.r * k, y0 = AIR - b.t * k, y1 = h - AIR - b.b * k, found = [];
             for (let x = x0; x <= x1; x += 8) for (let y = y0; y <= y1; y += 6) {
                 const cam = { k, x, y }, me = at(cam, b), sign = signBox(cam, id);
                 if (!need.every((n) => inside(at(cam, n.box))) || !inside(sign) || keep.some((r) => meet(sign, r, 4)) || HULLS[id].some((q) => under(cam, q, keep, AIR)) || need.some((q) => under(cam, q, keep, AIR))) continue;
                 let c = Math.abs((me.l + me.r) / 2 / w - 0.5) * 260 + Math.abs(((me.t + me.b) / 2 - top) / Math.max(60, h - top) - 0.6) * 40 - f * 260;
                 for (const o of rest) for (const q of HULLS[o]) if (under(cam, q, keep, 2)) c += 90;
+                for (const [x2, y2] of ends) if (x2 * k + x < 6 || x2 * k + x > w - 6 || y2 * k + y > h - 9) c += 30;
                 found.push({ c, cam });
             }
             if (!found.length) continue;
             levels++;
             found.sort((p, q) => p.c - q.c);
-            // the best view of this size, and a few beside it in case the names stand better there
-            for (const i of [0, 3, 8, 16, 30]) if (found[i]) { const n = solve(found[i].cam, sizes, area).cost, c = found[i].c + n * 0.2; if (!best || c < best.c) best = { c, cam: { ...found[i].cam, short: n > 800 } }; }
+            // the best views of this size, and the best ones further left and right: the names may stand better there
+            const lanes = new Map(); for (const v of found) if (!lanes.has(v.cam.x)) lanes.set(v.cam.x, v);
+            const side = [...lanes.values()], step = Math.max(1, (side.length - 9) / 8), look = new Set([...side.slice(0, 9), ...Array.from({ length: 8 }, (_, i) => side[9 + Math.floor(i * step)]).filter(Boolean), ...found.filter((_, i) => i % 7 === 3).slice(0, 5)]);
+            for (const v of look) { const n = solve(v.cam, sizes, area, 260, 'near').cost, c = v.c + n * 0.25; if (!best || c < best.c) best = { c, cam: { ...v.cam, short: n > 800 } }; }
         }
         return best && best.cam;
     }
 
     const far = 3000, BACK = 586;
     // the hall: the floor, the wall behind it and a skirting between them
-    const room = () => path(poly([P(-far, 0, BACK), P(far, 0, BACK), P(far, 0, -far), P(-far, 0, -far)]), 'rs-floor') + path(poly([P(-far, 0, BACK), P(far, 0, BACK), P(far, 6, BACK), P(-far, 6, BACK)]), 'rs-skirt') + spill();
-    const part = (id) => `<g class="rs-part" data-part="${id}"${id === 'tablets' ? ' data-online="0"' : ''}>${draw[id]()}</g>`;
+    // At the left, under the words, floor and wall are one tone; towards the wall screen they part in one line along its foot
+    const room = () => {
+        const id = `rs${uid}floor`, a = P(60, 0, BACK), b = P(470, 0, BACK);
+        defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${n1(a[0])}" y1="0" x2="${n1(b[0])}" y2="0"><stop offset="0" stop-color="#174538" stop-opacity="0"/><stop offset="1" stop-color="#174538"/></linearGradient>`);
+        return path(poly([P(-far, 0, BACK), P(far, 0, BACK), P(far, 0, -far), P(-far, 0, -far)]), 'rs-floor', ` fill="url(#${id})"`) + spill();
+    };
+    const part = (id) => `<g class="rs-part" data-part="${id}"${id === 'tablets' ? ' data-known="3" data-online="0"' : ''}>${draw[id]()}</g>`;
     const inside = () => { uid += 1; defs = []; const drawn = room() + part('pc') + RAIL_KEYS.map(rail).join('') + ORDER.map(part).join(''); return `<defs>${defs.join('')}</defs>${drawn}`; };
+    // the low picture of the Dashboard: words at the left, so the room stands at the right. The front edge of the PC may leave it
+    const still = (w, h) => { const k = Math.min((h - 6) / 436, (w - 80) / (full.r - full.l)); return { k, x: w - 36 - full.r * k, y: 12 - full.t * k }; };
     const move = (cam) => `translate(${n1(cam.x)} ${n1(cam.y)}) scale(${n4(cam.k)})`;
 
     return {
         svg: () => `<svg class="rs" aria-hidden="true"><g class="rs-cam">${inside()}</g></svg>`,
-        still: (w, h) => `<svg class="rs" aria-hidden="true"><g class="rs-cam" transform="${move(fit({ w, h, keepOut: { l: 0, t: 0, r: 640, b: 110 }, small: true }))}">${inside()}</g></svg>`,
+        still: (w, h) => `<svg class="rs" aria-hidden="true"><g class="rs-cam" transform="${move(still(w, h))}">${inside()}</g></svg>`,
         fit, place, move,
         box: (cam, id) => { const b = at(cam, BOX[id]); return { x: b.l, y: b.t, w: b.r - b.l, h: b.b - b.t }; },
         // the point on top of a part where the pole of a fault sign stands, and the box { l, t, r, b } that sign needs
