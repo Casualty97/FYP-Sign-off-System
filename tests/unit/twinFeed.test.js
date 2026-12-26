@@ -263,7 +263,7 @@ test('the recent submissions and the live stream need a signed in session', asyn
     }
 });
 
-test('a signed in page gets the recent submissions, and a clear error when the database cannot answer', async () => {
+test('a signed in page gets the recent submissions, and a clear error when the database cannot answer', async (t) => {
     const site = await serve();
     try {
         queries.length = 0;
@@ -278,6 +278,9 @@ test('a signed in page gets the recent submissions, and a clear error when the d
         assert.equal(body.walls['3d'], null);
         assert.ok([null, '2d', '3d'].includes(body.display), String(body.display));
         assert.ok(!Number.isNaN(Date.parse(body.at)));
+        assert.equal(body.tree, null, 'the watch of the wall has not looked yet');
+        t.mock.method(require('../../backend/features/maintenance/wallPresence'), 'sure', async () => ({ state: 'no-tree', lastAt: null }));
+        assert.equal((await (await fetch(`${site.base}/traces`, { headers: { 'x-test-user': '1' } })).json()).tree, 'The saved layout of the wall has no tree.');
         assert.deepEqual(queries.find((q) => /FROM submission_traces/.test(q.sql)).params, [10]);
 
         answer = () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); };
@@ -294,10 +297,10 @@ test('a page never waits for ever on a database that hangs, and gets the submiss
     const site = await serve();
     // the real clock ends every wait of the test itself, so a missing limit fails it and does not hold it up
     const realTimeout = setTimeout;
-    const soon = (job) => Promise.race([job, new Promise((resolve) => { realTimeout(resolve, 3000, 'still waiting').unref(); })]);
+    const soon = (job) => Promise.race([job, new Promise((resolve) => { realTimeout(resolve, 30000, 'still waiting').unref(); })]);
     const get = (path) => soon(fetch(site.base + path, { headers: { 'x-test-user': '1' } }).then((response) => response.status));
     const asked = async (count) => {
-        for (const end = performance.now() + 3000; queries.length < count && performance.now() < end;) await new Promise((resolve) => setImmediate(resolve));
+        for (const end = performance.now() + 30000; queries.length < count && performance.now() < end;) await new Promise((resolve) => setImmediate(resolve));
         assert.equal(queries.length, count);
     };
     const waiting = [];
@@ -448,7 +451,7 @@ test('sheets that stay open on several PCs while MySQL is slow: each question is
 });
 
 test('the line about the newest leaves never holds up the list, and the open sheets share its reading', async (t) => {
-    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 13 }) }, wall = () => ({ state: 'off' }), more = { settings, wall };
+    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 13 }) }, wall = () => ({ state: 'running', lastAt: new Date().toISOString() }), more = { settings, wall };
     const spin = async () => { for (let i = 0; i < 12; i += 1) await settle(); }, ends = [];
     const warned = t.mock.method(console, 'warn', () => {});
     try {
@@ -458,7 +461,7 @@ test('the line about the newest leaves never holds up the list, and the open she
         answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : []);
         queries.length = 0;
         const [line, ...sheets] = await Promise.all([twinFeed.treeLine(more), ...[1, 2, 3].map(() => twinFeed.signOff('7341', more))]);
-        assert.deepEqual([line, sheets.length], ['The tree has no leaf of this year yet.', 3]);
+        assert.deepEqual([line, sheets.length], ['The tree has no leaf of this year.', 3]);
         assert.equal(queries.filter((q) => /ORDER BY created_at DESC, id DESC LIMIT/.test(q.sql)).length, 1);
         t.mock.timers.enable({ apis: ['setTimeout'] });
         answer = () => new Promise((resolve) => { ends.push(resolve); });

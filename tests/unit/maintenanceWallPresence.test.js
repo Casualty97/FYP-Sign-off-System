@@ -165,6 +165,18 @@ function world() {
     return w;
 }
 
+test('a wall that would be said to have stopped is looked at once more first', async () => {
+    const w = world();
+    await w.watch.look();
+    await w.go(30 * MIN, true);
+    await w.go(12 * MIN);
+    w.last = w.t; // somebody opens the page again
+    const reads = w.reads;
+    assert.deepEqual([w.state(), (await w.watch.sure()).state, w.reads], ['silent', 'running', reads + 1]);
+    await w.watch.sure();
+    assert.equal(w.reads, reads + 1, 'one that runs is not asked again');
+});
+
 test('a page that stops is found after ten minutes, and one that loads again ends it at once', async () => {
     const w = world();
     assert.deepEqual(w.watch.state(), { state: 'waiting', kind: null, lastAt: null, why: 'start' }, 'before the first look nothing is known');

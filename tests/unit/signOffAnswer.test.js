@@ -18,8 +18,8 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(
 const mt = { overview: { wall: {} } };
 const parts = Object.fromEntries(['mt-journey-in', 'mt-journey-say'].map((id) => [id, { innerHTML: '', textContent: '', contains: () => false }]));
 const page = vm.createContext({
-    console, mt, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
-    miEsc: String, miMs: (v) => (v ? Date.parse(v) : null), miStamp: () => 'then', miClock: () => 'now', uiIcon: () => '', maintenanceTwinPlan: { usual: () => null }
+    console, mt, AbortSignal, clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
+    miEsc: String, miMs: (v) => (v ? Date.parse(v) : null), miStamp: () => 'then', miClock: () => 'now', uiIcon: () => '', maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }
 });
 for (const name of ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
     const file = 'frontend/admin/js/' + name + '.js';
@@ -59,15 +59,15 @@ test('thirteen sign offs that an earlier version of the answer got wrong', () =>
         ['the same, and 20 newer sign offs came since', { wall: wall('silent', 16), place: 'made-room' }, 'Saved, but the wall is not loading its leaves now' + LOOK],
         ['two sign offs 6 s apart: its own time is written, the last load of the list is older', { ...recent, restsAt: NOW - SEC }, 'Saved, on the tree and emailed'],
         ['the display was changed to 2D while the 3D wall had it', { loaded: { kind: '3d', at: NOW - 16 * MIN }, wall: wall('silent', 16) }, 'Saved, but the wall is not loading its leaves now' + LOOK],
-        ['the last wall page ran for less than 10 minutes', { wall: wall('brief', 16) }, 'Saved, but the wall may have stopped' + LOOK],
-        ['the watch cannot prove yet that the wall stopped', { wall: wall('waiting', 16) }, 'Saved, but the wall may have stopped' + LOOK],
+        ['the last wall page ran for less than 10 minutes', { wall: wall('brief', 16) }, 'Saved and emailed'],
+        ['the watch cannot prove yet that the wall stopped', { wall: wall('waiting', 16) }, 'Saved and emailed'],
         ['the server has just started, so nothing is known about the wall yet', { wall: wall('waiting', null) }, 'Saved and emailed'],
         ['the database had not confirmed the save, and it was saved after all', { outcome: 'save_unknown', email: none }, 'Saved, but the visitor was told that it is not known' + TELL + ' | Send it'],
         ['the visitor gave up during a slow save', { outcome: 'client_gone', from: NOW - 17 * MIN - 38 * SEC }, "Saved after 38 s, but the visitor's screen left first" + TELL],
-        ['the server failed right after the save, so no email went out', { outcome: 'error', email: none }, 'Saved, but the server answered with an error' + TELL + ' | Send it'],
+        ['the server failed right after the save, so no email went out', { outcome: 'error', email: none }, 'Saved, but the server answered with an error | Send the email'],
         ['the second try of a visitor whose first one was saved', { ...not, outcome: 'daily_limit' }, 'Not saved, because this email had already signed off today' + SEARCH],
         ['the same, read two days later', { ...not, outcome: 'daily_limit', savedAt: NOW - 2 * DAY }, 'Not saved, because this email had already signed off that day' + SEARCH],
-        ['the wall is behind and the email failed: the line of the email keeps its link', { loaded: null, wall: wall('silent', 20), email: failed, fault: 412 }, 'Saved, but the wall has not loaded the leaf yet | See how to fix the wall | Send it again']
+        ['the wall is behind and the email failed: the title names both, and the line of the email keeps its link', { loaded: null, wall: wall('silent', 20), email: failed, fault: 412 }, 'Saved, but the wall has not loaded the leaf yet, and the email failed | See how to fix the wall | Send it again']
     ];
     for (const [name, { fault, ...more }, want] of cases) {
         mt.overview.wall.incidentId = fault;
@@ -80,18 +80,22 @@ test('every other end: the worst thing that is true comes first, and there is ne
     const queued = { state: 'queued', ms: null, sentAt: null }, soon = { savedAt: NOW - 20 * SEC, restsAt: NOW + SEC, loaded: { kind: '3d', at: NOW - 14 * SEC } }, record = (state, more) => ({ record: { state, at: NOW - MIN, ...more } });
     const again = ' | Send the email again', tree = ' | Open Tree Settings', gone = { place: 'made-room', roomAt: NOW - 5 * MIN };
     const cases = [
-        [{}, 'Saved, on the tree and emailed'], [{ email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'], [{ email: none }, 'Saved and on the tree'], [{ email: { ...failed, sentAt: NOW - MIN } }, 'Saved, on the tree and emailed'],
+        [{}, 'Saved, on the tree and emailed'], [{ email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'], [{ email: none }, 'Saved and on the tree | Send it again'], [{ email: { ...failed, sentAt: NOW - MIN } }, 'Saved, on the tree and emailed'],
         [{ email: failed }, 'Saved and on the tree, but the email failed' + again], [{ email: { ...failed, stored: false } }, 'Saved and on the tree, but the email failed'], [{ email: queued }, 'Saved and on the tree, but the email may not have gone out' + again],
         [{ ...gone, email: failed }, 'Saved, but the email failed' + again], [gone, 'Saved, and newer leaves have taken its place | Tell the visitor that the wall had loaded the leaf, and that newer ones took its place.'], [{ ...gone, loaded: null }, 'Saved, and newer leaves have taken its place'],
         [{ ...gone, roomAt: NOW - SEC }, 'Saved, and newer leaves are about to take its place'], [{ year: 2025 }, 'Saved, and its leaf is on the tree of 2025'], [record('archived', { leafKept: false }), 'Saved, and archived without its leaf'],
         [{ ...record('deleted'), email: failed }, 'Saved, and deleted later by an admin'], [record('gone', { why: '' }), 'Saved, but the record is gone'], [record('unread'), 'Saved, but where its leaf is could not be read'], [{ ...record('unread'), email: failed }, 'Saved, but where its leaf is could not be read'],
-        [{ drawn: null, loaded: null, email: failed }, 'Saved, but the email failed' + again], [{ drawn: false }, 'Saved, but it gets no leaf on the tree'], [{ drawn: false, listed: true }, 'Saved, but it gets no leaf on the tree | Open Feedback Reports Its row near now there shows which word was found.'], [record('off'), 'Saved, but it gets no leaf on the tree'],
-        [{ bare: true }, 'Saved, but the tree shows no leaves now' + tree], [{ hidden: true, email: failed }, 'Saved, but the wall shows no leaves now' + tree + ' | Send it again'], [{ noTree: true }, 'Saved, but the layout of the wall has no tree'],
+        [{ drawn: null, loaded: null, email: failed }, 'Saved, but the email failed' + again], [{ drawn: false }, 'Saved, but it gets no leaf on the tree'], [{ drawn: false, listed: true }, 'Saved, but it gets no leaf on the tree | Open Feedback Reports Its row near now shows which word was found. Older rows are under "Show all".'],
+        [{ drawn: false, listed: true, savedAt: NOW - 2 * DAY }, 'Saved, but it gets no leaf on the tree | Open Feedback Reports Its row near then shows which word was found. Older rows are under "Show all".'], [record('off'), 'Saved, but it gets no leaf on the tree'],
+        [{ bare: true }, 'Saved, but the tree shows no leaves now' + tree], [{ hidden: true, email: failed }, 'Saved, but the wall shows no leaves now, and the email failed' + tree + ' | Send it again'], [{ noTree: true }, 'Saved, but the layout of the wall has no tree'],
+        // the leaf needs nobody, so the lost email has the next action
+        [{ loaded: null, wall: wall('closed', 20), email: failed }, 'Saved, but the wall has not loaded the leaf yet, and the email failed' + again], [{ noTree: true, email: { ...failed, stored: false } }, 'Saved, but the layout of the wall has no tree, and the email failed'], [{ loaded: null, wall: wall('waiting', 20) }, 'Saved, but the wall has not loaded the leaf yet'],
+        [{ outcome: 'error', email: { ...none, stored: false } }, 'Saved, but the server answered with an error' + TELL], [{ wall: wall('running', 5) }, 'Saved and emailed'],
         [{ loaded: null, wall: wall('closed', 20) }, 'Saved, but the wall has not loaded the leaf yet'], [{ ...gone, loaded: null, wall: wall('silent', 20) }, 'Saved, but the wall has not loaded the leaf' + LOOK], [{ wall: wall('closed', 5) }, 'Saved and emailed'],
         [{ ...soon }, 'Saved, and its leaf is on the way'], [{ ...soon, loaded: null, wall: wall('running', 0.5), email: queued }, 'Saved, and its leaf is on the way'], [{ ...soon, restsAt: NOW - SEC, email: queued }, 'Saved and on the tree, and the email is on its way'],
         [{ ...soon, restsAt: NOW - SEC, email: none }, 'Saved and on the tree'], [{ row: { save_ms: 40994 } }, 'Saved and on the tree, but the answer took 41 s'], [{ row: { save_ms: 2992 } }, 'Saved, on the tree and emailed'], [{ row: { save_ms: 2993 } }, 'Saved and on the tree, but the answer took 3.0 s'],
         [{ outcome: 'saved_late' }, "Saved late, after the visitor's screen had left" + TELL], [{ outcome: 'client_gone', from: NOW - 17 * MIN - 2999 }, "Saved, but the visitor's screen left first" + TELL], [{ ...not, outcome: 'client_gone' }, "Not saved, and the visitor's screen left first | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now."],
-        [{ saved: 'unknown', outcome: 'client_gone', loaded: null, email: none }, 'It is not known whether this was saved | Look on the Feedback page If the name is listed there with a time near now, it was saved.'],
+        [{ saved: 'unknown', outcome: 'client_gone', loaded: null, email: { ...none, stored: false } }, 'It is not known whether this was saved | Look on the Feedback page If the name is listed there with a time near now, it was saved.'],
         // a second tap that belongs to this sign off got the thank you page: the first answer was an error, and nobody has to tell the visitor
         [{ outcome: 'error', row: { save_ms: 5200 } }, 'Saved, on the tree and emailed'], [{ outcome: 'error', email: failed }, 'Saved and on the tree, but the email failed' + again], [{ outcome: 'error', email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'],
         // staff sent the email of a sign off that nobody tapped again: that says nothing about what the visitor was told
@@ -121,6 +125,7 @@ test('every key that the server can send has a title that says no more than its 
         if (/on the tree(?! of)/.test(title) && !/no leaf/.test(title)) assert.equal(leaf.ok, true, where);
         if (/emailed/.test(title)) assert.equal(email.ok, true, where);
         if (leaf.ok === false) assert.match(title, /^Saved, but /, where);
+        if (leaf.ok === false) assert.equal(/, and the email failed$/.test(title), email.ok === false, where);
         if (leaf.ok !== false && email.ok === false && ['saved', null].includes(outcome) && !/not saved|not known|gone|deleted|could not be read/i.test(title)) assert.match(title, /but the email failed$/, where);
         assert.ok(!(act && todo), where);
         assert.ok(!(act && act.to === 'resend') || again, where);
@@ -132,7 +137,7 @@ test('every key that the server can send has a title that says no more than its 
 test('"Send the email again": one question, one email, and what became of it', async () => {
     const asked = [], posts = [], quiet = [];
     let say, answer;
-    Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method }) => { posts.push(method + ' ' + url); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
+    Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal }) => { posts.push(method + ' ' + url); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
     const sheet = () => top(parts['mt-journey-in'].innerHTML), line = () => / Email (.*?) Leaf /.exec(words(parts['mt-journey-in'].innerHTML))[1];
     const LEFT = 'Saved and on the tree, but the email failed | Send the email again', TRY = 'Nothing confirmed that it was sent. The try ended after 9.0 s.';
     const press = async (status, body) => { rf.mails.clear(); told({ email: failed }); page.rfResend(); say(true); await settle(); answer(status, body); await settle(); };
@@ -148,7 +153,8 @@ test('"Send the email again": one question, one email, and what became of it', a
     say(true);
     await settle();
     page.rfResend();
-    assert.deepEqual([asked.length, posts, sheet(), line()], [2, ['POST /api/feedback/feedback/7/retry-email'], 'Saved and on the tree, but the email failed | Sending…', TRY + ' Sending it. A slow mail server can take up to 2 minutes.']);
+    assert.deepEqual([asked.length, posts, sheet(), line()], [2, ['POST /api/feedback/feedback/7/retry-email'], 'Saved and on the tree, but the email failed | Sending…', TRY + ' Sending it. This can take a few minutes when the mail server is slow.']);
+    assert.match(parts['mt-journey-in'].innerHTML, /data-rf="resend" aria-disabled="true">Sending/);
     // the answer comes while another sign off is open: that sheet says nothing about it, and the own one still knows
     const other = told({ row: { feedback_id: 8 }, email: failed }), mine = { email: failed };
     parts['mt-journey-say'].textContent = '';
@@ -161,11 +167,11 @@ test('"Send the email again": one question, one email, and what became of it', a
     await press(200, { success: true, flagUpdated: false });
     assert.deepEqual([sheet(), line()], ['Saved, on the tree and emailed', 'The mail server took it at now. That could not be written into its record.'], 'no button for a second one');
     // the words of the mail server can hold the address, so only a sentence of the kiosk itself is shown
-    const cases = [[200, { success: false, refused: true, error: 'The limit.' }, 'The limit.'], [200, { success: false, error: '550 <siti@example.com> is unknown' }, 'The try at now did not work. Nothing confirmed that it was sent.'], [500, { success: false, error: 'siti@example.com' }, 'The try at now did not work. Nothing confirmed that it was sent.'],
-        [0, null, 'The answer of the server did not arrive, so it is not known whether it was sent. Wait 2 minutes, then look here again.'], [412, { success: false, error: 'x' }, ''], [401, { success: false }, '']];
+    const cases = [[200, { success: false, refused: true, error: 'The limit.' }, 'At now: The limit.'], [200, { success: false, error: '550 <siti@example.com> is unknown' }, 'The try at now did not work. Nothing confirmed that it was sent.'], [500, { success: false, error: 'siti@example.com' }, 'The try at now did not work. Nothing confirmed that it was sent.'],
+        [0, null, 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.'], [412, { success: false, error: 'x' }, ''], [401, { success: false }, '']];
     for (const [status, body, want] of cases) {
         await press(status, body);
-        assert.deepEqual([sheet(), line()], [LEFT, (TRY + ' ' + want).trim()], String(status));
+        assert.deepEqual([sheet(), line(), parts['mt-journey-say'].textContent], [LEFT, (TRY + ' ' + want).trim(), want], String(status));
         assert.doesNotMatch(parts['mt-journey-in'].innerHTML, /siti@/);
     }
     // what the server says by now comes first: the failed try is in the Audit Logs, also after the page was loaded again
@@ -178,22 +184,50 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.equal(line(), BACK + ' The try at now did not work. Nothing confirmed that it was sent.', 'the next try is not in it yet');
     assert.equal(server(NOW), BACK.replace('10:17', '10:19'));
     await press(200, { success: false, refused: true, error: 'The limit.' });
-    assert.equal(server(null), TRY + ' Whether staff sent it again could not be read. The limit.');
+    assert.equal(server(null), TRY + ' Whether staff sent it again could not be read. At now: The limit.');
     // the address is gone: the button goes, and why nothing was sent stays
     rf.now.email = emailNow(facts({ email: { ...failed, stored: false } })); page.rfPaintSheet();
-    assert.deepEqual([sheet(), line()], ['Saved and on the tree, but the email failed', TRY + ' The limit.']);
+    assert.deepEqual([sheet(), line()], ['Saved and on the tree, but the email failed', TRY + ' At now: The limit.']);
+    rf.now.email = emailNow(facts({ email: { ...failed, tried: NOW } })); page.rfPaintSheet();
+    assert.doesNotMatch(line(), /The limit/, 'or once a newer try is written down');
+    // somebody else sends it while the question is open
+    told({ email: failed }); rf.mails.clear(); const before = posts.length;
+    page.rfResend(); rf.now.email = emailNow(facts({ email: { ...failed, sentAt: NOW } })); say(true); await settle();
+    assert.equal(posts.length, before);
     rf.now.email = emailNow(facts({ email: { ...failed, sentAt: NOW } })); page.rfPaintSheet();
     assert.doesNotMatch(line(), /The limit/, 'and it goes once the mail server took one');
     // a number and its unit stay on one line, in the title and in the lines
     for (const text of ['9.0 s', '10:19 am', '52 ms']) assert.ok(server(NOW) && parts['mt-journey-in'].innerHTML.includes(text.replace(' ', String.fromCharCode(160))) && !parts['mt-journey-in'].innerHTML.includes(text), text);
 });
 
+test('the next action goes where it says, and each sheet starts folded and says nothing about the one before it', () => {
+    const went = [], note = (what) => () => { went.push(what); };
+    Object.assign(page, { rfLeave: note('close'), showPage: (name) => { went.push(name); }, mtShowIncident: (id) => { went.push('fault ' + id); }, history: { replaceState: (state, title, to) => { went.push(to); } }, location: { pathname: '', search: '' } });
+    Object.assign(parts, { 'mt-band': { scrollIntoView: note('top') }, 'mt-band-act': { focus: note('focus') }, 'mt-journey': { open: true, classList: { remove() {} } } });
+    for (const to of [{ to: 'feedback-data' }, { to: 'fault', id: '412' }, { to: 'band' }]) page.rfGo(to);
+    assert.deepEqual(went, ['close', 'feedback-data', 'close', '#maintenance', 'fault 412', 'close', '#maintenance', 'top', 'focus']);
+    const row = rowOf(facts()), folded = () => /<details class="rf-steps">/.test(parts['mt-journey-in'].innerHTML);
+    parts['mt-journey-say'].textContent = 'The mail server took it at now.';
+    rf.steps = true;
+    page.rfPaintSheet();
+    assert.equal(folded(), false, 'an open fold stays open when the sheet is drawn again');
+    page.rfShow('9', row, 'link');
+    assert.deepEqual([folded(), parts['mt-journey-say'].textContent], [true, '']);
+});
+
+test('the line about the newest leaves is shown with the list, and goes when the list could not be read', () => {
+    const line = parts['mt-sign-tree'] = { hidden: true, textContent: '' };
+    parts['mt-sign-list'] = { innerHTML: '', contains: () => false, querySelector: () => null };
+    const take = (tree, failed) => { page.rfTake({ at: iso(NOW), traces: [], tree }); Object.assign(rf, { loaded: true, failed }); page.rfPaint(); return [line.hidden, line.textContent]; };
+    assert.deepEqual([take('The oldest is from 6:57.', false), take('The oldest is from 6:57.', true), take(null, false)], [[false, 'The oldest is from 6:57.'], [true, ''], [true, '']]);
+});
+
 test('the route that sends it again: what it refuses, one at a time, and never twice at once', async (t) => {
     const { create, request, settle: rest } = require('./helpers/kioskRoutes');
-    let rows = [{ id: 7, name: 'Siti', email_encrypted: 'stored', comment: 'I pledge to walk.', metadata: null, created_at: iso(NOW) }], sent = 0;
-    const kiosk = create({ answer: (sql) => (/u\.email_encrypted/.test(sql) ? rows : /SELECT COUNT/.test(sql) ? [{ n: sent }] : undefined) }), mails = kiosk.mails;
+    let rows = [{ id: 7, name: 'Siti', email_encrypted: 'stored', comment: 'I pledge to walk.', metadata: null, created_at: iso(NOW) }], sent = 0, written;
+    const kiosk = create({ answer: (sql) => (/u\.email_encrypted/.test(sql) ? rows : /SELECT COUNT/.test(sql) ? [{ n: sent }] : /UPDATE feedback SET email_sent/.test(sql) ? written : undefined) }), mails = kiosk.mails;
     kiosk.auth.decryptEmail = () => 'siti@example.com';
-    const press = async () => { const { status, body } = await request(kiosk, 'POST', '/api/feedback/feedback/7/retry-email', { body: {}, session: { user: { id: 1, username: 'staff', role: 'admin' } } }); return [status, body.success, body.refused, body.error]; };
+    const press = async () => { const { status, body } = await request(kiosk, 'POST', '/api/feedback/feedback/7/retry-email', { body: {}, session: { user: { id: 1, username: 'staff', role: 'admin' } } }); return [status, body.success, body.refused, body.error ?? body.flagUpdated]; };
     const errors = console.error, logs = console.log;
     console.error = console.log = () => {};
     try {
@@ -206,20 +240,24 @@ test('the route that sends it again: what it refuses, one at a time, and never t
         assert.deepEqual(await press(), TWICE);
         t.mock.timers.enable({ apis: ['setTimeout'] });
         end({ success: true });
-        assert.deepEqual((await first).slice(0, 2), [200, true]);
+        assert.deepEqual(await first, [200, true, undefined, true]);
         service.sendThankYouEmail = real;
         assert.deepEqual([await press(), mails.length], [TWICE, 0], 'a second PC whose question was still open');
         t.mock.timers.tick(119999);
         assert.deepEqual(await press(), TWICE);
         t.mock.timers.tick(1);
-        assert.deepEqual([(await press())[1], mails.length], [true, 1], 'and after 2 minutes it can be sent again');
+        written = new Error('no space');
+        assert.deepEqual([await press(), mails.length], [[200, true, undefined, false], 1], 'and after 2 minutes it can be sent again');
         t.mock.timers.tick(120000);
         t.mock.timers.reset();
         sent = 450;
         assert.deepEqual(await press(), [200, false, true, 'The kiosk reached its own limit for visitor emails (450 in 24 hours), so this email was not sent']);
         sent = 0;
         kiosk.mails = { push: () => { throw new Error('550 unknown'); } };
-        assert.deepEqual(await press(), [200, false, false, '550 unknown']);
+        assert.deepEqual(await press(), [200, false, false, 'Nothing confirmed that it was sent.'], 'never the words of the mail server');
+        service.sendThankYouEmail = () => { throw new Error('siti@example.com'); };
+        assert.deepEqual(await press(), [500, false, undefined, 'The email could not be made.']);
+        service.sendThankYouEmail = real;
         kiosk.mails = mails;
         Object.assign(kiosk.config.featureFlags, { thankYouEmailEnabled: false, badgeEmailEnabled: false });
         assert.deepEqual((await press()).slice(0, 3), [200, false, true]);

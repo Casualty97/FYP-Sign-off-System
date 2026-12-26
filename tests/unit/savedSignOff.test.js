@@ -475,9 +475,9 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     const unknown = await text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
     assert.match(unknown, /broke before it confirmed the save/);
     assert.match(unknown, /Leaf Not known, because it is not known whether this sign off was saved\./);
-    assert.match(unknown, /It is not known whether this was saved .*Look on the Feedback page .*If the name is listed there with a time near now, it was saved\./);
+    assert.match(unknown, /It is not known whether this was saved .*Look on the Feedback page .*If the name is listed there with a time near today, it was saved\./);
     assert.match(unknown, /Email None was sent, because the visitor was not told/);
-    assert.match(error, /Email None was sent, because the visitor was not told/);
+    assert.match(error, /Email None was sent, because the server hit an error right after the save\./);
     assert.doesNotMatch(error, /Look on the Feedback page/);
     assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
     assert.doesNotMatch(unknown, /sign off was not saved|Feedback 43/);

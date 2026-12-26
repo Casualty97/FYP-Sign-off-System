@@ -7,6 +7,7 @@
 // and a pasted address all come through here.
 
 const RF_ASK_MS = 12000;      // the server gives up on its database after 11 s (8 for the journey, 3 for its leaf and email), so after this nobody answers
+const RF_MAIL_MS = 180000;   // so long the page waits for the answer about an email. The server refuses another try of it until its own one ended
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
@@ -69,7 +70,10 @@ function rfGo({ to, id }) {
     if (to !== 'fault' && to !== 'band') { showPage(to); return; }
     rfAddress(null, 'maintenance');
     if (to === 'fault') mtShowIncident(id);
-    else document.getElementById('mt-band')?.scrollIntoView({ block: 'center' });
+    else {
+        document.getElementById('mt-band')?.scrollIntoView({ block: 'center' });
+        document.getElementById('mt-band-act')?.focus({ preventScroll: true });
+    }
 }
 
 // "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email. What
@@ -85,27 +89,27 @@ async function rfResend() {
     });
     rf.asksFirst = false;
     rfHoldFocus();
-    if (!go) return;
+    const mine = () => !!rf.openTrace && String(rf.openTrace.feedback_id) === id;
+    if (!go || (mine() && rf.now?.email?.ok)) return; // somebody else sent it while the question was open, and the sheet says so
     const had = rf.now?.email?.tried || null; // the failed try before this one
     const put = (state, text, more) => {
         rf.mails.set(id, { state, text, ...more });
         rfPaintSheet();
-        const say = document.getElementById('mt-journey-say');
-        if (say && rf.openTrace && String(rf.openTrace.feedback_id) === id) say.textContent = text;
+        if (mine()) rfAloud(text);
     };
-    put('sending', 'Sending it. A slow mail server can take up to 2 minutes.');
+    put('sending', 'Sending it. This can take a few minutes when the mail server is slow.');
     let answer = null, status = 0;
     try {
-        const response = await fetch(`/api/feedback/feedback/${encodeURIComponent(id)}/retry-email`, { method: 'POST' });
+        const response = await fetch(`/api/feedback/feedback/${encodeURIComponent(id)}/retry-email`, { method: 'POST', signal: AbortSignal.timeout(RF_MAIL_MS) });
         status = response.status;
         answer = await response.json();
     } catch { /* told below */ }
     const at = miClock(new Date(rfNow()).toISOString());
     // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
-    if (status === 401 || status === 412) { rf.mails.delete(id); rfPaintSheet(); }
-    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Wait 2 minutes, then look here again.', { had });
+    if (status === 401 || status === 412) { rf.mails.delete(id); rfPaintSheet(); if (mine()) rfAloud(''); }
+    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had });
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
-    else if (answer.refused) put('not', answer.error);
+    else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
     else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');

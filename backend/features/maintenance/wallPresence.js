@@ -123,7 +123,13 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
         const passed = tick - last.mono, rows = last.rows && last.rows.map((row) => ({ ...row, age_ms: isNumber(row.age_ms) ? Number(row.age_ms) + passed : null }));
         return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved === null ? 0 : tick - last.proved, upMs: tick - startTick, openedAt, ranLong: ranLongAt !== null && at - ranLongAt < IN_USE_MS, now: at });
     }
-    return { look, state };
+    // A wall that would be said to have stopped is looked at once more first, or one that somebody has just opened again is
+    // blamed until the next look
+    async function sure() {
+        if (['silent', 'not-seen', 'unused'].includes(state().state)) await look();
+        return state();
+    }
+    return { look, state, sure };
 }
 
 // ---- on the server ----
@@ -168,5 +174,5 @@ function start() {
     if (timer.unref) timer.unref();
 }
 
-module.exports = { judge, createWatch, treeShown, start, state: watch.state, LIMIT_MS, ASK_MS, GAP_MS, JUMP_MS, IN_USE_MS };
+module.exports = { judge, createWatch, treeShown, start, state: watch.state, sure: watch.sure, LIMIT_MS, ASK_MS, GAP_MS, JUMP_MS, IN_USE_MS };
 // <Jun Kai end>

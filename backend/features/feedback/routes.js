@@ -979,13 +979,14 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 res.json({
                     success: false,
                     refused: Boolean(emailResult.refused || emailResult.switchedOff), // <Jun Kai/> the limit of the kiosk, or both emails are switched off
-                    error: emailResult.error
+                    error: emailResult.refused || emailResult.switchedOff ? emailResult.error : 'Nothing confirmed that it was sent.' // <Jun Kai/> the words of the mail server can hold the address
                 });
             }
         } catch (error) {
+            console.error('❌ The email could not be sent again:', forLog(error.message)); // <Jun Kai/>
             res.status(500).json({
                 success: false,
-                error: error.message
+                error: 'The email could not be made.' // <Jun Kai/>
             });
         } finally {
             // <Jun Kai start>

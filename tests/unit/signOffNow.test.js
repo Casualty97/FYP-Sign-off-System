@@ -146,13 +146,13 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         // the clock was an hour ahead at the save
         [{ loaded: own, savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known, because the clock of the server was put back since then.'],
         // a wall had it in that hour and stopped since: that load is no sign that it runs now
-        [{ savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN, loaded: { kind: '3d', at: NOW + 55 * MIN + 6 * SEC }, ...wall('running', 5) }, 'wall-late: The 3D wall loaded it at 11:14 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am.'],
+        [{ savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN, loaded: { kind: '3d', at: NOW + 55 * MIN + 6 * SEC }, ...wall('running', 5) }, 'wall-late: The 3D wall loaded it at 11:14 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am. Whether a wall page runs now is not known.'],
         [wall('no-tree', 12), NO_TREE],
         [{ year: 2025 }, 'last-year: Not on the wall, which shows the leaves of 2026. It is on the tree of 2025, which the Year Review of the wall can show.'],
         // a wall that stopped comes before the newer leaves, because none of them reaches it
         [{ ...wall('silent', 14), ...room }, 'wall-away: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall has not loaded its leaves since 10:05 am, so its page may be closed or frozen.'],
-        [wall('running', 5), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am.'],
-        [wall('waiting', 12), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:07 am.'],
+        [wall('running', 5), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am. Whether a wall page runs now is not known.'],
+        [wall('waiting', 12), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:07 am. Whether a wall page runs now is not known.'],
         [{ ...wall('unused', null), loaded: { kind: '3d', at: NOW - 8 * DAY }, savedAt: NOW - 8 * DAY - 6 * SEC }, 'wall-away: The 3D wall loaded it on 17 Dec, 10:19 am, 6.0 s after the save. No wall page has loaded its leaves in the last 7 days.'],
         [wall('closed', 12), 'was-on: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The kiosk is closed now, so the wall may be off.'],
         [wall('off', null), 'wall-unsure: The 3D wall loaded it at 10:02 am, 6.0 s after the save. Whether a wall page runs now is not known.'],
@@ -249,7 +249,7 @@ test('what became of the email', () => {
         [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
-        [{}, { outcome: 'error' }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
+        [{}, { outcome: 'error' }, 'not-started: None was sent, because the server hit an error right after the save.'],
         [{}, { outcome: 'save_unknown', saved: 'unknown', ...unread }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
         [{}, { outcome: 'error', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved.'],
         [{}, { outcome: 'daily_limit', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved. Its email address had reached the daily limit.']
@@ -528,10 +528,18 @@ test('what became of the email that staff sent again: from its record or the Aud
     const written = rows.map((r) => (r.id === 25 ? { ...r, email_sent_at: date(NOW - MIN) } : r));
     assert.match((await email([press(5, 'RESEND_VISITOR_EMAIL')], {}, {}, written))[1], /^The mail server last took one at 10:18 am\./);
     assert.deepEqual(await email([], {}, { resent: () => { throw new Error('down'); } }), ['failed', FAILED + ' Whether staff sent it again could not be read.', undefined, true]);
-    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None was sent, because the visitor was not told that the feedback is saved.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None was sent, because the server hit an error right after the save.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([], { email_state: null }), ['not-recorded', 'Nothing is recorded about it, so it is not known whether one was sent.', undefined, true]);
     for (const email_state of ['sent', 'none']) assert.equal((await email([press(2)], { email_state }))[3], false, 'nobody can send that one again from here');
     // a number that another sign off has now: its emails say nothing about this one
     assert.doesNotMatch((await email([press(2)], {}, {}, rows.map((r) => (r.id === 25 ? { ...r, created_at: date(NOW - 3 * MIN) } : r))))[1], /Staff/);
+});
+
+test('only a wall that is known to have stopped sends somebody to look at it', () => {
+    const look = (more) => { const { key, look: go } = leafNow(facts(more)); return key + ' ' + !!go; }, own = { loaded: null }, room = { place: 'made-room', roomAt: NOW - 5 * MIN };
+    const old = { savedAt: NOW - 9 * DAY, loaded: { kind: '3d', at: NOW - 8 * DAY } };
+    for (const state of ['silent', 'not-seen', 'unused']) assert.deepEqual([look({ ...old, ...wall(state, 30) }), look({ ...own, ...wall(state, 30) }), look({ ...own, ...room, ...wall(state, 30) })], ['wall-away true', 'wall-behind true', 'wall-missed true'], state);
+    for (const [state, min] of [['closed', 30], ['waiting', 30], ['no-hours', 30], ['brief', 30], ['running', 19]]) assert.deepEqual([look({ ...own, ...wall(state, min) }), look({ ...own, ...room, ...wall(state, min) })], ['wall-behind false', 'wall-missed false'], state);
 });
 
 test('Feedback Reports is only named when it has a row of this sign off with the word', async () => {
@@ -555,15 +563,14 @@ test('the line about the newest leaves: each thing it can say, and nothing when 
         [{ settings: settings({ treeStage: 0 }) }, 'The tree shows no leaves now, because its growth stage is 0.'],
         [at('unused', null), 'No wall page has loaded its leaves in the last 7 days.'],
         [at('silent', 20), 'The wall has not loaded its leaves since 9:59 am, so its page may be closed or frozen.'], [at('not-seen', 20), 'The wall has not loaded its leaves since 9:59 am, so its page may be closed or frozen.'],
-        [at('running', 5), 'The wall may have stopped. The last time it is known to have loaded its leaves was at 10:14 am.'],
-        // it is about the saved leaves, so it stays true while the kiosk is closed or the wall is not known
-        [at('closed', 20), NEWEST], [at('off', null), NEWEST], [at('unread', null), NEWEST],
+        // it is about the saved leaves, so it stays true while the kiosk is closed. Else it is only said while a wall is known to ask for them
+        [at('closed', 20), NEWEST], [at('running', 4), NEWEST], ...[at('running', 5), at('waiting', 20), at('no-hours', 20), at('brief', 20), at('off', null), at('unread', null)].map((one) => [one, null, 'whether a wall runs is not known']),
         [{ settings: settings({ leafFallThreshold: 2 }) }, null], [{ settings: settings({ leafFallThreshold: 3 }) }, 'The tree has room for the newest 3 leaves. The oldest of them now is from 10:15 am.'],
         [{ now: () => NOW - 2 * HOUR }, null, 'the clock of the server was put back']
     ];
     for (const [more, want, why] of cases) assert.equal(await say(more), want, why || want);
     assert.equal(await say({}, few), 'The tree still has room, so it keeps every leaf of this year.');
-    assert.equal(await say({}, { rows: [] }), 'The tree has no leaf of this year yet.');
+    assert.equal(await say({}, { rows: [] }), 'The tree has no leaf of this year.');
     // in Auto the stage comes from the number of leaves. Where only a count of the whole tree could tell it, nothing is said
     const auto = { settings: settings({ treeStageMode: 'auto', leafThresholds: { stage1: 10, stage2: 20, stage3: 30, stage4: 40 } }, () => { throw new Error('counted'); }) };
     assert.equal(await say(auto), NEWEST);

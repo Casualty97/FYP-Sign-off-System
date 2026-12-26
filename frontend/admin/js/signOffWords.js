@@ -18,8 +18,7 @@ const SO_AWAY = {
     'no-tree': ['the layout of the wall has no tree'],
     'wall-missed': ['the wall has not loaded the leaf', 'wall'],
     'wall-behind': ['the wall has not loaded the leaf yet', 'wall'],
-    'wall-away': ['the wall is not loading its leaves now', 'wall'],
-    'wall-late': ['the wall may have stopped', 'wall']
+    'wall-away': ['the wall is not loading its leaves now', 'wall']
 };
 // the end that every leaf comes to. It is told last, so it never hides a lost email
 const SO_END = {
@@ -40,7 +39,7 @@ const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown
 // cannot sign off. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
 function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
-    const near = 'near ' + miClock(t.received_at); // a name alone can be another sign off
+    const near = 'near ' + (soDay(miMs(t.received_at)) === soDay(now) ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
     const key = leaf ? leaf.key : { 'not-saved': 'not-saved', unknown: 'not-known' }[rfSaveState(t)] || '';
     if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (soDay(miMs(t.received_at)) === soDay(now) ? 'today' : 'that day'), soSearch('Look there for the sign off before this one, under the name of the visitor.'));
     if (key === 'not-saved') {
@@ -53,16 +52,18 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     if (key === 'gone') return say('Saved, but the record is gone');
     // what is known to be wrong comes before what could not be read
     if (key === 'unread' && !email.again) return say('Saved, but where its leaf is could not be read');
+    const again = email.again ? { label: 'Send the email again', to: 'resend' } : null, lost = email.ok === false;
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
-        if (act === 'word') return say('Saved, but ' + text, leaf.listed ? { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' there shows which word was found.' } : null);
-        return say('Saved, but ' + text, act !== 'wall' ? act : wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.closed ? null : SO_LOOK);
+        const help = act === 'word' ? leaf.listed && { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' shows which word was found. Older rows are under "Show all".' }
+            : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act;
+        return say('Saved, but ' + text + (lost ? ', and the email failed' : ''), help || (lost ? again : null)); // a lost email is never hidden
     }
     const tell = 'Tell the visitor that the sign off is saved.', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
     if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left", tell);
-    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome], tell);
-    const on = leaf.ok ? 'Saved and on the tree' : 'Saved', again = email.again ? { label: 'Send the email again', to: 'resend' } : null, total = rfTotal(t);
-    if (email.ok === false) return say(on + ', but the email failed', again);
+    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome], t.outcome === 'error' && again ? { ...again, label: 'Send the email' } : tell); // that answer said "saved", but no email went out
+    const on = leaf.ok ? 'Saved and on the tree' : 'Saved', total = rfTotal(t);
+    if (lost) return say(on + ', but the email failed', again);
     if (email.key === 'queued') return say(on + ', but the email may not have gone out', again);
     if (key === 'wall-soon' || key === 'landing') return say('Saved, and its leaf is on the way');
     if (email.key === 'on-its-way') return say(on + ', and the email is on its way');

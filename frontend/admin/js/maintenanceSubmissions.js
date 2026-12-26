@@ -262,6 +262,8 @@ function rfOpen(id, past) {
     rfAsk(link, 'quiet');
 }
 
+const rfAloud = (text) => { const say = document.getElementById('mt-journey-say'); if (say) say.textContent = text; };
+
 // opens the sheet, with t null while the row is still being read. The address holds the link of the open journey
 function rfShow(id, t, how, link) {
     const dialog = document.getElementById('mt-journey');
@@ -276,6 +278,7 @@ function rfShow(id, t, how, link) {
     rf.leaving = false;
     rf.replay = null;
     rf.steps = false;
+    rfAloud(''); // it was about the sign off before this one
     if (t) rfLoadUsual(id, t);
     rfPaintSheet();
     if (!dialog.open) dialog.showModal();
