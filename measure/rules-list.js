@@ -113,6 +113,8 @@ module.exports = [
     ['export of half an uninstall', 'Export-KioskData.ps1', "if (Test-Path -LiteralPath (Join-Path $root 'data\\kept\\app')) { Write-Bad", 'if ($false) { Write-Bad'],
     ['opened import stays after an uninstall', U, '    Remove-OpenedImport', ''],
     ['check after a cut swap', K, "'mysql.old', 'app.new', 'app.old') }", "'mysql.old') }"],
+    ['removes everything next to a server', U, 'if (-not $owner -or $RemoveData) { continue }', 'if (-not $owner) { continue }'],
+    ['kept data needs a record', K, "@(@('app', 'app.old', 'app.new') | Where-Object { Test-Path -LiteralPath (Join-Path $full", "@(@('app', 'app.old', 'app.new', 'data/kept/app') | Where-Object { Test-Path -LiteralPath (Join-Path $full"],
     ['uninstall next to an unseen server', U, '$owner = Get-PortOwner $port', '$owner = $null'],
     ['folder of somebody else is repaired', K, "$ours = (Get-InstallInfo $root) -or (Test-Path -LiteralPath (Join-Path $root 'data\\install-state.json'))", '$ours = $true'],
     ['kiosk without its record', K, 'if ($settings.Count -and', 'if ($false -and'],

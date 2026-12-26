@@ -150,7 +150,7 @@ function Invoke-Uninstall {
     # a server that the automatic update started runs as administrator, and Windows does not tell this window where it is from
     foreach ($port in @([int]$info.port, $KioskServerPort)) {
         $owner = Get-PortOwner $port
-        if (-not $owner) { continue }
+        if (-not $owner -or $RemoveData) { continue }
         Write-Bad "$($owner.Name) (process $($owner.ProcessId)) still uses port $port. It can be the kiosk, and then a visitor could sign off while the folders go. No data was moved or deleted. Close it, or restart the PC, and run uninstall.cmd again."
         return $ExitRefused
     }
