@@ -196,6 +196,7 @@
 
     <!-- Admin Dashboard (DONE BY PRETI)-->
     <div id="admin-dashboard" style="display: none;">
+        <button type="button" class="ui-btn ui-btn-primary nav-skip" id="nav-skip">Skip to the page</button> <!-- <Jun Kai/> past the menu by keyboard (sidebar.js); a button, because a link with # opens the Dashboard -->
         <!-- Header -->
         <header class="admin-header">
             <div class="header-left">
@@ -2901,7 +2902,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Style &amp; Theme</h2>
-                            <p>Colours for the admin page and every screen. They are kept for your account only.</p>
+                            <p>Colours for the admin page and every screen, for your account only. Changes are kept in this browser; a theme you save is there in every browser.</p>
                         </div>
                         <div class="ui-row">
                             <button type="button" class="ui-btn ui-btn-secondary" onclick="resetAllToDefaults()">Reset all to defaults</button>
@@ -4189,6 +4190,18 @@
                                         <span class="ui-switch"><input type="checkbox" id="incidents-fault-emails"><span class="ui-switch-track"></span></span>
                                         <span class="inc-toggle-text"><strong>Email every admin about faults</strong><small>Sends an email when the kiosk server goes down, when a step of the visitor path fails several checks in a row, or when the database stops answering, whatever sensitivity is set above. Every active admin with an email address gets it. A reminder follows after 30 minutes if it is still open, and one more email once the incident has stayed closed for at least 10 minutes, with what is recorded about the fix and the closing. The database gets no reminder, only an email once it has answered again for at least 10 minutes. A fault that comes back within an hour of that last email is emailed again at once, and the email about its end then waits until it has been over for an hour. Warnings are never emailed. The emails are sent by the server PC itself, with the account on the Email page, so no email comes while that PC is switched off or has no network.</small></span>
                                     </label>
+                                </section>
+                                <section class="inc-drawer-section">
+                                    <div class="inc-drawer-title">IT support</div>
+                                    <div class="ui-field inc-drawer-field">
+                                        <label class="ui-label" for="incidents-it-name">Who to call</label>
+                                        <input type="text" class="ui-input" id="incidents-it-name" maxlength="60" autocomplete="off" aria-describedby="incidents-it-hint">
+                                    </div>
+                                    <div class="ui-field inc-drawer-field">
+                                        <label class="ui-label" for="incidents-it-reach">Phone or how to reach them</label>
+                                        <input type="text" class="ui-input" id="incidents-it-reach" maxlength="80" autocomplete="off">
+                                    </div>
+                                    <span class="ui-fact-hint" id="incidents-it-hint">Shown where a page tells staff to ask IT, and in the fault emails. A team name is enough.</span>
                                 </section>
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Advice on incidents</div>

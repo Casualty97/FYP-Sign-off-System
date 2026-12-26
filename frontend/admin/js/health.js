@@ -132,7 +132,7 @@ function renderHealthCard(check) {
             </div>
             <div class="health-card-summary">${escapeHtmlSafe(check.summary || '')}${check.cached ? '<span class="health-cached">cached</span>' : ''}</div>
             ${healthWarnings(check).map((text) => `<p class="ui-note ui-note-warn health-card-warn">${escapeHtmlSafe(text)}</p>`).join('')}
-            ${lines ? `<div class="health-card-detail">${lines}</div>` : ''}
+            ${lines ? `<div class="health-card-detail">${typeof withItSupport === 'function' ? withItSupport(lines, healthLast ? healthLast.itSupport : null) : lines}</div>` : ''}
             ${healthHistoryStrip(check.key)}
         </div>`;
 }

@@ -310,9 +310,19 @@ function navCloseMenu(back = true) {
     if (back) button.focus({ preventScroll: true });
 }
 
+// The keyboard goes on from the heading of the open page, not from the top of the menu again
+function navToPage() {
+    const page = document.querySelector('.page.active');
+    if (!page) return;
+    const place = [...page.querySelectorAll('h1, h2')].find((heading) => heading.checkVisibility()) || page;
+    if (!place.hasAttribute('tabindex')) place.setAttribute('tabindex', '-1'); // can take the keyboard, is no stop of its own
+    place.focus();
+}
+
 function navInit() {
     const sidebar = navSidebar();
     if (!sidebar) return;
+    document.getElementById('nav-skip')?.addEventListener('click', navToPage);
     const saved = navSavedFolds();
     for (const group of navGroups()) {
         const id = group.dataset.group;
@@ -326,7 +336,13 @@ function navInit() {
     navNameMenu();
     sidebar.addEventListener('click', (event) => {
         if (event.target.closest('#nav-menu-btn')) { if (navMenuShows()) navCloseMenu(); else navSetMenu(true); return; }
-        if (event.target.closest('.nav-item')) { navCloseMenu(); return; }
+        const link = event.target.closest('.nav-item');
+        if (link) {
+            navCloseMenu();
+            // Enter on the link and the page search (detail 0); a mouse counts its clicks and changes nothing here
+            if (event.detail === 0 && link.classList.contains('active')) navToPage();
+            return;
+        }
         const toggle = event.target.closest('.nav-group-toggle');
         if (!toggle || sidebar.classList.contains('is-searching')) return;
         const group = toggle.closest('.nav-group');

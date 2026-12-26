@@ -419,7 +419,7 @@ function printServerInfo() {
   console.log('\n🌐 ============================================');
   console.log('   KIOSK SERVER (this PC only)');
   console.log('============================================');
-  console.log(`🔌 Port: ${PORT} on 127.0.0.1 and ::1, plain http`);
+  console.log(`🔌 Port: ${PORT} over plain http`);
   console.log(`📊 On this PC: http://localhost:${PORT}/feedback`);
   console.log(`📅 Started: ${new Date().toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })}`);
   console.log('💡 Visitors, tablets and phones use the main server on port 3000 (see FEEDBACK KIOSK SERVER)');
@@ -431,11 +431,13 @@ function printServerInfo() {
 
 function startServer() {
   // Local only, on both loopback addresses: 'localhost' alone resolved to ::1 on Windows, so http://127.0.0.1:3003 failed
+  // <Jun Kai/> A PC without IPv6 has no ::1, and 127.0.0.1 is enough then. Without 127.0.0.1 the server ends
+  const noIpv6 = ['EADDRNOTAVAIL', 'EAFNOSUPPORT'];
   let printed = false;
   ['127.0.0.1', '::1'].forEach((host) => {
     const server = http.createServer(app);
     server.on('error', (err) => {
-      if (err.code === 'EADDRNOTAVAIL') return console.warn(`⚠️ ${host} is not available on this machine, skipping`);
+      if (host === '::1' && noIpv6.includes(err.code)) return console.warn('⚠️ This PC has no ::1 (IPv6), so the kiosk server uses 127.0.0.1 only'); // <Jun Kai/>
       console.error(err.code === 'EADDRINUSE' ? `❌ Port ${PORT} on ${host} is already in use (another kioskServer.js running?)` : `❌ Kiosk server failed to start on ${host}: ${err.message}`);
       process.exit(1);
     });
