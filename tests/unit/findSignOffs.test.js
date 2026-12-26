@@ -216,6 +216,10 @@ test('damaged numbers, a time to come and a stretch of more than a day are refus
     assert.equal((await ask({ from: T(0, 0), to: T(24, 0) }, w)).to, NOW);
     const ahead = await ask({ from: NOW + 30000, to: NOW + MIN }, w);
     assert.deepEqual([ahead.from, ahead.to, ahead.around.closed], [NOW + 30000, NOW + 30000, null], 'nothing is known about a time that is not there yet');
+    // the newest ones: 'now' is the clock of the server, and nothing else is taken for a word
+    const newest = await ask({ at: 'now' }, { rows: [T(10, 40), T(9, 0)] });
+    assert.deepEqual([times(newest), newest.from, newest.to], [[T(10, 40), T(9, 0)], NOW - 15 * MIN, NOW]);
+    assert.deepEqual([await ask({ at: 'Now' }, w), await ask({ from: 'now', to: 'now' }, w)], [{ error: NOT }, { error: NOT }]);
     // 31 days ago nothing is kept any more, and just after midnight the evening before is still there
     const old = await ask({ at: NOW - 31 * DAY }, { rows: [NOW - 29 * DAY] });
     assert.deepEqual([old.count, old.before, old.after], [0, null, NOW - 29 * DAY]);

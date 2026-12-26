@@ -1,0 +1,345 @@
+// Owner: Role 3, Jun Kai.
+// "Find a sign off" in the sheet of Maintenance and Diagnostics (frontend/admin/js/maintenanceFind.js): the search, the list,
+// the pages, what it says when something could not be read, and the way to a journey and back. The real page scripts run
+// here with a small stand in for the browser, whose timers and answers the test holds. Run: npm run test:unit
+// <Jun Kai start>
+process.env.TZ = 'America/New_York'; // the fields and the times are Singapore time, wherever the browser is
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '../..');
+const SCRIPTS = ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff', 'maintenanceFind'].map((name) => new vm.Script(fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8'), { filename: name + '.js' }));
+const MIN = 60000, T = (h, m, s = 0) => Date.parse('2026-12-25T16:00:00Z') + (h * 3600 + m * 60 + s) * 1000, NOW = T(10, 50); // times of 26 Dec in Singapore
+const iso = (ms) => new Date(ms).toISOString();
+const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').replace(/ ([.,])/g, '$1').trim();
+const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+function browser() {
+    const p = { asks: [], timers: [], hears: {}, went: [], hash: '#maintenance', now: NOW };
+    const doc = p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {} };
+    // a button or a heading in the HTML that is drawn now
+    const child = (home, tag, key) => ({
+        home, dataset: { ...(/data-trace="([^"]*)"/.exec(tag) && { trace: /data-trace="([^"]*)"/.exec(tag)[1] }), ...(/data-rf="([^"]*)"/.exec(tag) && { rf: /data-rf="([^"]*)"/.exec(tag)[1] }), ...(/data-to="([^"]*)"/.exec(tag) && { to: /data-to="([^"]*)"/.exec(tag)[1] }) },
+        key, value: '', focus() { doc.activeElement = this; }, getAttribute: (name) => (tag.includes(` ${name}="true"`) ? 'true' : null),
+        closest(list) {
+            return list.split(', ').some((one) => {
+                const [, inFound, name, value] = /^(#rf-found )?(?:\[data-(\w+)(?:="(.*)")?\]|.*)$/.exec(one);
+                if (one === '.rf-find') return key.startsWith('input');
+                if (one === '#mt-journey') return true;
+                return !!name && name in this.dataset && (!value || this.dataset[name] === value) && (!inFound || home.id === 'rf-found');
+            }) ? this : null;
+        }
+    });
+    const part = (id) => {
+        let html = '', kids = new Map();
+        const own = (key, pattern) => { if (!kids.has(key)) { const tag = pattern.exec(html); kids.set(key, tag ? child(e, tag[0], key) : null); } return kids.get(key); };
+        const e = {
+            id, scrollTop: 0, dataset: {}, hidden: false, said: {}, inside: null, setAttribute: (k, v) => { e.said[k] = v; }, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, focus() { doc.activeElement = e; },
+            get innerHTML() { return html; },
+            set innerHTML(v) {
+                if (e.contains(doc.activeElement)) doc.activeElement = null; // as in the browser: what is gone cannot have the keyboard
+                html = v; kids = new Map(); e.inside = v.includes('id="rf-found"') ? part('rf-found') : null;
+            },
+            contains: (x) => !!x && ([...kids.values()].includes(x) || !!(e.inside && e.inside.contains(x))),
+            querySelector(q) {
+                const after = /^\[data-trace="(.*)"\] ~ \[data-trace\]$/.exec(q);
+                if (after) { const next = html.split('data-trace="').slice(1).map((s) => s.split('"')[0]); return e.querySelector(`[data-trace="${next[next.indexOf(after[1]) + 1]}"]`); }
+                const found = own(q, q === 'h4' ? /<h4[^>]*>/ : q === '.mt-x' ? /<button[^>]*class="mt-x"[^>]*>/ : new RegExp(`<button[^>]*${q.slice(1, -1)}[^>]*>`));
+                return found || (e.inside ? e.inside.querySelector(q) : null);
+            },
+            querySelectorAll: () => [own('input day', /<input type="date"[^>]*>/), own('input time', /<input type="time"[^>]*>/)]
+        };
+        return e;
+    };
+    const heard = {}, inner = part('mt-journey-in'), say = part('mt-journey-say'), list = part('mt-sign-list'), openers = {};
+    for (const id of ['mt-find', 'mt-sign-all']) openers[id] = { id, focus() { doc.activeElement = this; }, addEventListener(type, run) { this.run = run; } };
+    const dialog = p.dialog = { open: false, classList: inner.classList, addEventListener: (type, run) => { (heard[type] ||= []).push(run); }, showModal() { this.open = true; }, close() { this.open = false; setImmediate(() => heard.close.forEach((run) => run())); }, getBoundingClientRect: () => ({ left: 0, right: 9, top: 0, bottom: 9 }) };
+    const ids = { 'mt-journey': dialog, 'mt-journey-in': inner, 'mt-journey-say': say, 'mt-sign-list': list, ...openers };
+    doc.getElementById = (id) => (id === 'rf-found' ? inner.inside : ids[id] || null);
+    doc.querySelectorAll = (q) => (q === '#mt-journey-in .rf-find input' ? inner.querySelectorAll() : []);
+    doc.querySelector = (q) => (q.startsWith('#mt-sign-list ') ? list.querySelector(q.slice(14)) : q === '#mt-journey .mt-x' ? inner.querySelector('.mt-x') : null);
+    const ctx = vm.createContext({
+        console, document: doc, AbortController, URLSearchParams, CSS: { escape: String }, setInterval() {}, matchMedia: () => ({ matches: true }), Date: class extends Date { static now() { return p.now; } },
+        setTimeout: (run, ms) => p.timers.push({ run, at: p.now + ms }), clearTimeout: (id) => { if (p.timers[id - 1]) p.timers[id - 1].run = null; },
+        location: { pathname: '/admin', search: '' }, history: { state: null, replaceState(state, title, url) { p.hash = url.slice(url.indexOf('#')); }, back() { p.went.push('back'); } },
+        sessionStorage: { getItem: () => 'staff' }, incidentsPageOpen: () => true, showPage: (name) => p.went.push(name), mtTwinCanReplay: () => true, mtTwinReplay: () => p.went.push('replay'), mtTwinRepaint() {},
+        maintenanceTwinPlan: { usual: () => null, signoffs: () => [], stages: () => ({ seen: new Map(), plays: [] }) }, MI_DAY: 1440 * MIN, uiIcon: () => '', miEsc: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: String,
+        incidentsFetch: (url, options) => new Promise((resolve, reject) => {
+            if (url.includes('/usual')) return;
+            options.signal.addEventListener('abort', () => reject(new Error('stopped')));
+            const ask = { url: decodeURIComponent(url), ok: async (data) => { resolve({ success: true, ...data }); await settle(); }, not: async (status, message = 'Request failed') => { reject(Object.assign(new Error(message), status && { status })); await settle(); } };
+            (url.includes('/twin/find?') ? p.asks : (p.journeys ||= [])).push(ask);
+        })
+    });
+    SCRIPTS.forEach((script) => script.runInContext(ctx));
+    p.run = (code) => vm.runInContext(code, ctx);
+    p.inner = inner;
+    p.found = () => words(inner.inside.innerHTML);
+    p.html = () => inner.inside.innerHTML;
+    p.say = () => say.textContent;
+    p.fields = () => inner.querySelectorAll();
+    p.focused = () => { const a = doc.activeElement; return a && (a.id || a.dataset.trace || a.dataset.rf || a.key); };
+    p.open = (id = 'mt-find') => { openers[id].run({ currentTarget: openers[id] }); return p.asks[0]; };
+    p.press = async (q) => { const target = inner.querySelector(q); assert.ok(target, 'there is no ' + q); target.focus(); heard.click.forEach((run) => run({ target })); await settle(); };
+    p.type = (day, time) => { const [d, t] = p.fields(); d.value = day; t.value = time; t.focus(); heard.input.forEach((run) => run({ target: t })); };
+    p.enter = () => heard.keydown.forEach((run) => run({ key: 'Enter', target: p.fields()[1] }));
+    p.escape = async () => { heard.cancel.forEach((run) => run({ preventDefault() {} })); await settle(); };
+    p.pass = async (ms) => { p.now += ms; for (const timer of p.timers) if (timer.run && timer.at <= p.now) { const { run } = timer; timer.run = null; run(); } await settle(); };
+    p.last = () => p.asks[p.asks.length - 1];
+    return p;
+}
+
+const row = (id, at, more) => ({ id, feedback_id: id + 1000, server: 'main', outcome: 'saved', received_at: iso(at), line_ms: 1, gate_ms: 0, save_ms: 46, reply_ms: 5, email_state: 'sent', wall2d_ms: null, wall3d_ms: 6000, ...more });
+const known = { recording: { known: true, holes: [] }, around: { closed: false, tablets: { online: 1, of: 2 } }, kept_days: 30, off: false };
+const near = (at, times, more) => ({ ...known, at: iso(NOW), from: at - 15 * MIN, to: Math.min(NOW, at + 15 * MIN), traces: times.map((t, i) => row(i + 1, t)), count: times.filter((t) => Math.abs(t - at) <= 15 * MIN).length, before: times.filter((t) => t < at)[0] ?? null, after: times.filter((t) => t >= at)[0] ?? null, ...more });
+const list = (n, one) => Array.from({ length: n }, (_, i) => one(i));
+async function searched(at, answer) { // the sheet, open, after a search for a time of 26 Dec
+    const p = browser();
+    await p.open().ok(near(NOW, [T(10, 40)]));
+    const { day, time } = p.run(`soFields(${at})`);
+    p.type(day, time);
+    await p.pass(500);
+    if (answer) await p.last().ok(answer);
+    return p;
+}
+
+test('the newest ones and their days go by the clock of the server, also when the one of this PC is wrong', async () => {
+    const p = browser();
+    p.now = NOW - 3 * 1440 * MIN;
+    await p.open().ok(near(NOW, [T(10, 40), T(-1, 0)], { recording: { known: true, holes: [{ from: T(10, 42), to: T(10, 46), why: 'database' }] } }));
+    assert.match(p.found(), /^The newest sign offs Read at 10:50 am 10:42 am to 10:46 am: the database was away\. .* 10:40:00 am Saved .* 25 Dec 11:00:00 pm Saved /);
+});
+
+test('it opens with the newest sign offs, and closing it gives the keyboard back to the button', async () => {
+    for (const button of ['mt-find', 'mt-sign-all']) {
+        const p = browser(), first = p.open(button);
+        assert.equal(first.url, '/api/admin/twin/find?at=now', 'by the clock of the server');
+        assert.deepEqual([p.dialog.open, p.found(), p.inner.inside.said['aria-busy'], p.focused()], [true, 'Looking for sign offs…', 'true', 'input time']);
+        assert.match(words(p.inner.innerHTML), /^Recent feedback Find a sign off When did the visitor sign off, about\? No name is shown here\. When the visitor gives a name, search for it on the Feedback page\.$/);
+        assert.deepEqual([p.fields()[0].value, p.fields()[1].value], ['2026-12-26', '']);
+        assert.match(p.inner.innerHTML, /min="2026-11-26" max="2026-12-26"/);
+        await first.ok(near(NOW, [T(10, 40), T(-1, 0)], { count: 1 }));
+        assert.equal(p.found(), 'The newest sign offs Read at 10:50 am 10:40:00 am Saved Loaded by the wall, emailed 52 ms 25 Dec 11:00:00 pm Saved Loaded by the wall, emailed 52 ms');
+        assert.deepEqual([p.say(), p.inner.inside.said['aria-busy']], ['The newest sign offs. Read at 10:50 am', 'false']);
+        await p.escape();
+        assert.deepEqual([p.dialog.open, p.focused(), p.run('rf.find'), p.hash], [false, button, null, '#maintenance']);
+        // the next time it starts from the beginning again
+        p.open(button);
+        assert.deepEqual([p.found(), p.fields()[1].value], ['Looking for sign offs…', '']);
+    }
+    const none = browser();
+    await none.open().ok(near(NOW, [], { off: true }));
+    assert.equal(none.found(), 'No sign off is recorded in the last 30 days New sign offs are not recorded now, because that is switched off on the server.');
+});
+
+test('a chosen time is asked half a second after the last change or at once with Enter, and only the newest question counts', async () => {
+    const p = browser();
+    await p.open().ok(near(NOW, [T(10, 40)]));
+    p.type('2026-12-26', '');
+    await p.pass(5000);
+    assert.equal(p.asks.length, 1, 'half a time is no question');
+    p.type('2026-12-26', '09:00');
+    await p.pass(400);
+    p.type('2026-12-26', '10:06');
+    await p.pass(499);
+    assert.equal(p.asks.length, 1);
+    await p.pass(1);
+    assert.deepEqual(p.asks.slice(1).map((a) => a.url), ['/api/admin/twin/find?at=' + T(10, 6)]);
+    p.type('2026-12-26', '00:05');
+    p.enter();
+    await p.pass(0);
+    assert.equal(p.asks[2].url, '/api/admin/twin/find?at=' + T(0, 5));
+    assert.match(p.found(), /^The newest sign offs/, 'the list that is there stays until the answer comes');
+    await p.asks[2].ok(near(T(0, 5), [T(0, 4), T(0, -3)], { at: iso(NOW) }));
+    await p.asks[1].ok(near(T(10, 6), [T(10, 6, 12)]));
+    assert.equal(p.found(), 'Nearest to 12:05 am 2 within 15 minutes 12:04:00 am Saved Loaded by the wall, emailed 52 ms 25 Dec 11:57:00 pm Saved Loaded by the wall, emailed 52 ms');
+    assert.deepEqual([p.focused(), p.fields()[1].value], ['input time', '00:05'], 'the keyboard and what was typed stay');
+    // the sheet is closed before the wait ends: nothing is asked any more, and a late answer changes nothing
+    p.type('2026-12-26', '08:00');
+    await p.escape();
+    await p.pass(500);
+    assert.deepEqual([p.asks.length, p.dialog.open], [3, false]);
+});
+
+test('how many of them are shown is always said, up to 200 rows', async () => {
+    const at = T(10, 30), step = (i) => at + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 1000;
+    for (const [n, note, button] of [[1, '1 within 15 minutes'], [20, '20 within 15 minutes'], [21, '20 of 21 within 15 minutes', 'Show all 21 from 10:15 am to 10:45 am'], [2340, '20 of 2,340 within 15 minutes', 'Show all 2,340 from 10:15 am to 10:45 am']]) {
+        const p = await searched(at, near(at, list(Math.min(n, 20), step), { count: n }));
+        assert.ok(p.found().startsWith('Nearest to 10:30 am ' + note + ' 10:30:00 am'), p.found().slice(0, 90));
+        assert.equal(/Show .*$/.exec(p.found())?.[0], button);
+        assert.equal(p.html().split('data-trace=').length - 1, Math.min(n, 20));
+    }
+    const far = await searched(at, near(at, [T(10, 31), T(9, 0)]));
+    assert.match(far.found(), /^Nearest to 10:30 am 1 within 15 minutes 10:31:00 am .* 9:00:00 am /);
+    // all of the 30 minutes: 20 more with each click, and the keyboard stays on the button or goes to the first new row
+    const all = async (n) => {
+        const p = await searched(at, near(at, list(20, step), { count: n })), page = (from, more) => ({ at: iso(NOW), traces: list(Math.min(20, n - from), (i) => row(from + i + 1, T(10, 15) + (from + i) * 700)), next: from + 20 < n ? 'n' + (from + 20) : null, ...more });
+        await p.press('[data-rf="all"]');
+        assert.equal(p.last().url, `/api/admin/twin/find?from=${T(10, 15)}&to=${T(10, 45)}`);
+        await p.last().ok(page(0, { ...known, from: T(10, 15), to: T(10, 45), count: n }));
+        assert.equal(p.focused(), 'h4');
+        const heads = [p.found().split(' 10:15:00 am')[0]];
+        for (let from = 20; p.html().includes('data-rf="more"'); from += 20) {
+            p.inner.scrollTop = 700;
+            await p.press('[data-rf="more"]');
+            assert.match(p.html(), /data-rf="more" aria-disabled="true">Reading…/);
+            assert.equal(p.last().url, `/api/admin/twin/find?from=${T(10, 15)}&to=${T(10, 45)}&after=n${from}`);
+            const asked = p.asks.length;
+            await p.press('[data-rf="more"]');
+            assert.equal(p.asks.length, asked, 'a second click asks nothing');
+            await p.last().ok(page(from));
+            assert.deepEqual([p.focused(), p.inner.scrollTop], [p.html().includes('data-rf="more"') ? 'more' : String(from + 1), 700]);
+            heads.push(p.found().split(' 10:15:00 am')[0]);
+        }
+        return [heads[0], heads[heads.length - 1], heads.length, /Only 200.*$/.exec(p.found())?.[0], p.say()];
+    };
+    const span = '10:15 am to 10:45 am ';
+    assert.deepEqual(await all(21), [span + '20 of 21 are shown', span + '21 sign offs', 2, undefined, '10:15 am to 10:45 am. 21 sign offs']);
+    assert.deepEqual(await all(200), [span + '20 of 200 are shown', span + '200 sign offs', 10, undefined, '10:15 am to 10:45 am. 200 sign offs']);
+    for (const [n, text] of [[201, '201'], [2340, '2,340']]) assert.deepEqual(await all(n), [span + `20 of ${text} are shown`, span + `200 of ${text} are shown`, 10, 'Only 200 are listed at once. Choose a time above to see the ones around it.', `10:15 am to 10:45 am. 200 of ${text} are shown`]);
+});
+
+test('closing a journey goes back to the same place in the list, and a second Escape closes the sheet', async () => {
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 28), T(10, 40)]));
+    p.inner.scrollTop = 340;
+    await p.press('[data-trace="2"]');
+    assert.deepEqual([p.journeys[0].url, p.hash], ['/api/admin/twin/signoff?of=1002', '#signoff=1002']);
+    await p.journeys[0].ok({ at: iso(NOW), trace: row(2, T(10, 28), { email_state: 'failed' }), now: null });
+    assert.match(words(p.inner.innerHTML), /^Back to the list /);
+    p.inner.scrollTop = 0;
+    await p.escape();
+    assert.deepEqual([p.dialog.open, p.hash, p.inner.scrollTop, p.focused(), p.fields()[1].value], [true, '#maintenance', 340, '2', '10:30']);
+    assert.match(p.found(), /^Nearest to 10:30 am 3 within 15 minutes .* 10:28:00 am Saved Loaded by the wall, email failed /, 'with what was read meanwhile');
+    for (const way of ['[data-rf="back"]', '[data-rf="close"]']) {
+        await p.press('[data-trace="3"]');
+        await p.press(way);
+        assert.deepEqual([p.dialog.open, p.focused()], [true, '3']);
+    }
+    await p.journeys[1].ok({ at: iso(NOW), trace: row(3, T(10, 40)), now: null });
+    assert.match(p.found(), /^Nearest to 10:30 am/, 'an answer for a journey that was closed opens nothing');
+    // another list came while the journey was open: the keyboard goes to its top
+    p.type('2026-12-26', '09:00');
+    await p.pass(500);
+    await p.press('[data-trace="1"]');
+    await p.last().ok(near(T(9, 0), [T(9, 1)], { traces: [row(77, T(9, 1))] }));
+    assert.match(words(p.inner.innerHTML), /^Back to the list /, 'the open journey stays');
+    await p.escape();
+    assert.deepEqual([p.focused(), p.found().slice(0, 18)], ['h4', 'Nearest to 9:00 am']);
+    await p.escape();
+    assert.deepEqual([p.dialog.open, p.focused(), p.run('rf.find')], [false, 'mt-find', null]);
+    // a journey that is opened from the card has no list to go back to
+    p.run(`rf.traces.set('9', ${JSON.stringify(row(9, T(10, 40)))}); rfOpen('9')`);
+    assert.match(words(p.inner.innerHTML), /^Feedback journey /);
+    await p.escape();
+    assert.equal(p.dialog.open, false);
+});
+
+test('a replay, and a link to another page, leave the sheet and the list behind', async () => {
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31)]));
+    await p.press('[data-trace="1"]');
+    await p.journeys[0].ok({ at: iso(NOW), trace: row(1, T(10, 31)), now: null });
+    await p.press('[data-rf="replay"]');
+    assert.deepEqual([p.dialog.open, p.went, p.run('rf.find')], [false, ['replay'], null]);
+    p.open();
+    await p.press('[data-rf="go"]');
+    assert.deepEqual([p.dialog.open, p.went, p.run('rf.find')], [false, ['replay', 'feedback-data'], null]);
+});
+
+test('what could not be read is said, with another try where one can help', async () => {
+    const p = browser(), first = p.open();
+    await first.not(0);
+    assert.equal(p.found(), 'The sign offs could not be read The server did not answer. Try again');
+    await p.press('[data-rf="retry"]');
+    assert.deepEqual([p.found(), p.focused(), p.last().url], ['The sign offs could not be read The server did not answer. Reading again…', 'retry', first.url]);
+    await p.pass(12000);
+    assert.equal(p.found(), 'The sign offs could not be read The server did not answer. Try again', 'after 12 seconds the page waits no longer');
+    await p.press('[data-rf="retry"]');
+    await p.last().not(500);
+    assert.equal(p.found(), 'The sign offs could not be read The server could not read them from the database. Try again');
+    await p.press('[data-rf="retry"]');
+    await p.last().ok(near(NOW, [T(10, 40)]));
+    assert.deepEqual([p.found().slice(0, 20), p.focused()], ['The newest sign offs', 'h4']);
+    p.type('2026-12-27', '10:00');
+    await p.pass(500);
+    await p.last().not(400, 'This time has not come yet.');
+    assert.deepEqual([p.found(), p.say()], ['This time has not come yet.', 'This time has not come yet.'], 'another try cannot help');
+    // the next page fails: the rows stay
+    const some = { ...known, at: iso(NOW), from: T(10, 15), to: T(10, 45), count: 40, next: 'n20', traces: list(20, (i) => row(i + 1, T(10, 15) + i)) };
+    p.run(`rfFindAsk('all', { from: ${T(10, 15)}, to: ${T(10, 45)} })`);
+    await p.last().ok(some);
+    await p.press('[data-rf="more"]');
+    await p.last().not(500);
+    assert.match(p.found(), /^10:15 am to 10:45 am 20 of 40 are shown .* The next ones could not be read\. The server could not read them from the database\. Try again$/);
+    assert.deepEqual([p.html().split('data-trace=').length - 1, p.focused()], [20, 'more']);
+    await p.press('[data-rf="more"]');
+    await p.last().ok({ at: iso(NOW), traces: list(20, (i) => row(i + 21, T(10, 16) + i)), next: null });
+    assert.match(p.found(), /^10:15 am to 10:45 am 40 sign offs /);
+    assert.doesNotMatch(p.found(), /could not be read/);
+    // the count or the rounds could not be read, or are not kept any more
+    const no = 'Whether the kiosk was recording at that time ';
+    for (const [more, head, foot] of [[{ count: null }, 'How many there were could not be counted', /52 ms$/], [{ recording: null }, '1 within 15 minutes', new RegExp(no + 'could not be read just now\\.$')], [{ recording: { known: false, holes: [] } }, '1 within 15 minutes', new RegExp(no + 'is not known\\.$')]]) {
+        const q = await searched(T(10, 30), near(T(10, 30), [T(10, 31)], more));
+        assert.ok(q.found().startsWith('Nearest to 10:30 am ' + head + ' 10:31:00 am'), q.found());
+        assert.match(q.found(), foot);
+    }
+    const uncounted = await searched(T(10, 30), near(T(10, 30), [T(10, 31)]));
+    uncounted.run(`rfFindAsk('all', { from: ${T(10, 15)}, to: ${T(10, 45)} })`);
+    await uncounted.last().ok({ ...some, count: null });
+    assert.match(uncounted.found(), /^10:15 am to 10:45 am 20 are shown /);
+});
+
+test('a time without a sign off: what is known about it, and the way to the nearest one', async () => {
+    const hole = { recording: { known: true, holes: [{ from: T(7, 10), to: T(7, 52), why: 'database' }] } };
+    const p = await searched(T(7, 30), near(T(7, 30), [T(7, 55, 20), T(7, 2)], hole));
+    assert.equal(p.found(), 'No sign off is recorded between 7:15 am and 7:45 am The nearest ones came at 7:02 am and at 7:55 am. 7:10 am to 7:52 am: the database was away. A form that could not be saved then left no record. Ask the visitor to sign off again. Show 7:55 am');
+    assert.equal(p.html().includes('data-trace'), false);
+    await p.press('[data-rf="near"]');
+    assert.deepEqual([p.last().url, p.fields()[0].value, p.fields()[1].value], ['/api/admin/twin/find?at=' + T(7, 55, 20), '2026-12-26', '07:55']);
+    await p.last().ok(near(T(7, 55, 20), [T(7, 55, 20)]));
+    assert.match(p.found(), /^Nearest to 7:55 am 1 within 15 minutes 7:55:20 am /);
+    const button = async (more) => /Show .*$/.exec((await searched(T(7, 30), near(T(7, 30), [], more))).found())?.[0];
+    assert.deepEqual([await button({ before: T(7, 10), after: T(7, 55) }), await button({ before: T(-6, 0) }), await button({ after: T(9, 12) }), await button({})], ['Show 7:10 am', 'Show 25 Dec, 6:00 pm', 'Show 9:12 am', undefined]);
+    // the edge of the 15 minutes belongs to them
+    for (const [at, from] of [[T(7, 45), 'Nearest'], [T(7, 15), 'Nearest'], [T(7, 45) + 1, 'No sign'], [T(7, 15) - 1, 'No sign']]) assert.ok((await searched(T(7, 30), near(T(7, 30), [at]))).found().startsWith(from), iso(at));
+    p.run(`rfFindAsk('all', { from: ${T(7, 15)}, to: ${T(7, 45)} })`);
+    await p.last().ok({ ...known, at: iso(NOW), from: T(7, 15), to: T(7, 45), count: 0, traces: [], next: null });
+    assert.match(p.found(), /^No sign off is recorded between 7:15 am and 7:45 am A form leaves no record when .* refused it\.$/);
+});
+
+test('a stretch without a record stands between the rows, at its place', async () => {
+    const holes = [{ from: T(9, 50), to: T(10, 5), why: 'nothing' }, { from: T(10, 34), to: T(10, 36), why: 'database' }, { from: T(10, 45), to: null, why: 'database' }], more = { recording: { known: true, holes } };
+    const order = (p) => p.html().match(/data-trace="\d+"|rf-hole">[^:]*:\d+\s[ap]m( to| on)?/g).map((s) => s.replace(/^data-trace="|"$|^rf-hole">/g, ''));
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 20), T(10, 44), T(9, 40)], more));
+    assert.deepEqual(order(p), ['1', '10:34\u00a0am to', '2', '3', 'From 10:45\u00a0am on', '9:50\u00a0am to', '4']);
+    // in the order of the day, and none behind the last row while there are more
+    const all = (next) => ({ ...known, ...more, at: iso(NOW), from: T(9, 30), to: NOW, count: 9, next, traces: [T(9, 40), T(10, 20), T(10, 31)].map((t, i) => row(i + 1, t)) });
+    for (const [next, want] of [['n3', ['1', '9:50\u00a0am to', '2', '3']], [null, ['1', '9:50\u00a0am to', '2', '3', '10:34\u00a0am to', 'From 10:45\u00a0am on']]]) {
+        p.run(`rfFindAsk('all', { from: ${T(9, 30)}, to: ${NOW} })`);
+        await p.last().ok(all(next));
+        assert.deepEqual(order(p), want);
+    }
+});
+
+test('a row whose late save comes with the next page is there once', async () => {
+    const p = browser(), gone = { outcome: 'client_gone', feedback_id: null, email_state: null, wall3d_ms: null };
+    await p.open().ok(near(NOW, [T(10, 40)]));
+    p.run(`rfFindAsk('all', { from: ${T(10, 0)}, to: ${NOW} })`);
+    await p.last().ok({ ...known, at: iso(NOW), from: T(10, 0), to: NOW, count: 5, next: 'n4', traces: [row(1, T(10, 5), gone), row(2, T(10, 6), gone), row(3, T(10, 6), { ...gone, server: 'kiosk' }), row(4, T(10, 6))] });
+    await p.press('[data-rf="more"]');
+    await p.last().ok({ at: iso(NOW), next: null, traces: [row(9, T(10, 6), { outcome: 'saved_late' }), row(10, T(10, 7))] });
+    assert.deepEqual(p.html().match(/data-trace="\d+"/g).map((s) => s.slice(12, -1)), ['1', '3', '4', '9', '10']);
+});
+
+test('nothing about the visitor is in the list, and the page has the two buttons and the script once', async () => {
+    const p = browser();
+    await p.open().ok(near(NOW, [], { traces: [row(1, T(10, 40), { full_name: 'Jane Tan', email: 'jane@x.sg', comment: '<b>hello</b>' })], count: 1 }));
+    assert.doesNotMatch(p.html(), /Jane|jane|hello/);
+    const html = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.html'), 'utf8');
+    for (const id of ['mt-find', 'mt-sign-all']) assert.match(html, new RegExp(`<button type="button" class="[^"]+" id="${id}" aria-haspopup="dialog">Find a sign off</button>`));
+    const at = ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff', 'maintenanceFind'].map((name) => html.indexOf(`/${name}.js"`));
+    assert.ok(at.every((i) => i > 0) && at.join() === [...at].sort((a, b) => a - b).join(), 'in the order they need each other');
+});
+// <Jun Kai end>

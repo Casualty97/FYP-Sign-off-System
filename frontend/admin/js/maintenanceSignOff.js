@@ -132,11 +132,14 @@ function rfAskSheet(a) {
         + (retry ? '<p><button type="button" class="mt-btn" data-rf="again"' + (a.again ? ' aria-disabled="true">Reading again…' : '>Try again') + '</button></p>' : '');
 }
 
+// why there is no answer
+const rfWhy = (status, what) => (status === 500 ? 'The server could not read ' + what + ' from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.');
+
 // the title, the line under it, and whether another try can help. A read that failed never says that something is gone
 function rfAskSays({ key, status, data }) {
     if (status === 400) return ['This link names no sign off', 'It was cut off or changed. Copy the whole link again, or open the sign off from the Feedback page, under the name of the visitor.'];
     if (status === 403) return ['You may not see this sign off', 'Your account has no right to open it. Ask a system admin.'];
-    if (!data) return ['This sign off could not be read', (status === 500 ? 'The server could not read it from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.') + ' It may still be kept.', true];
+    if (!data) return ['This sign off could not be read', rfWhy(status, 'it') + ' It may still be kept.', true];
     const kept = 'Journeys are kept for ' + data.kept_days + ' days.';
     if (data.saved_at) {
         const age = miMs(data.at) - miMs(data.saved_at), when = 'It was saved on ' + miStamp(data.saved_at);

@@ -1,0 +1,187 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Maintenance and Diagnostics: "Find a sign off". It opens the sheet of the journey (maintenanceSubmissions.js) with the
+// newest sign offs. Once a day and a time are chosen it shows the ones nearest to that moment, also those that were not saved,
+// or all of the 30 minutes around it. The answers come from GET /api/admin/twin/find, their words from signOffWords.js. A
+// click on a row opens its journey in the same sheet, and closing that goes back to the list. Only the arrival, the result
+// and the times are shown here, never a name, an address or an answer.
+
+const RF_TYPE_MS = 500; // the wait after a change of the day or the time, because an arrow key changes it step by step
+const RF_MOST = 200;    // rows that are listed at once
+
+const rfFindFields = () => document.querySelectorAll('#mt-journey-in .rf-find input');
+
+// opener: the button that gets the keyboard back when the sheet closes
+function rfFindOpen(opener) {
+    const dialog = document.getElementById('mt-journey'), now = rfNow(), today = soFields(now).day;
+    if (!dialog || dialog.open) return;
+    rf.html.delete(document.getElementById('mt-journey-in')); // the fields start empty again
+    // asked: the question that is out. list: the last answer. row and scroll: the place in the list while a journey is open
+    rf.find = {
+        opener, asked: null, list: null, timer: 0, row: null, scroll: 0, day: today, time: '',
+        frame: rfHead('Find a sign off', '', 'Recent feedback', 'Close the search') + '<fieldset class="rf-find"><legend>When did the visitor sign off, about?</legend>'
+            + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '" max="' + today + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><div class="rf-found" id="rf-found"></div>'
+            + '<p class="rf-foot">No name is shown here. When the visitor gives a name, <button type="button" class="ui-link" data-rf="go" data-to="feedback-data">search for it on the Feedback page</button>.</p>'
+    };
+    Object.assign(rf, { openId: null, openTrace: null, asked: null, leaving: false });
+    rfAloud('');
+    rfFindAsk('newest', { at: 'now' });
+    dialog.showModal();
+    rfFindFields()[1].focus(); // the day is today already
+}
+
+// Asks the server. Only the newest question counts, so an answer that comes after a newer question is dropped.
+// kind: 'newest' (nothing chosen yet), 'near' a moment, 'all' of a stretch, or 'more' for the next page of it
+async function rfFindAsk(kind, query) {
+    const f = rf.find, my = f.asked = { kind, query };
+    clearTimeout(f.timer);
+    rfPaintSheet();
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    let data = null, error = null;
+    try {
+        data = await incidentsFetch('/api/admin/twin/find?' + new URLSearchParams(query), { cache: 'no-store', signal: stop.signal });
+    } catch (err) {
+        error = err.status === 400 ? { title: err.message } : { title: 'The sign offs could not be read', why: rfWhy(err.status || 0, 'them') };
+    }
+    clearTimeout(timer);
+    if (rf.find !== f || f.asked !== my) return;
+    f.asked = null;
+    const last = kind === 'more' ? f.list.rows.at(-1).id : null;
+    if (kind !== 'more') f.list = { kind, query, data, error, rows: data ? data.traces : [], next: data && data.next };
+    else if (error) f.list.late = error.why || error.title;
+    else {
+        // the late save of a row that is listed already came in as a new row
+        const again = (row) => row.outcome === 'client_gone' && data.traces.some((t) => t.outcome === 'saved_late' && t.server === row.server && t.received_at === row.received_at);
+        Object.assign(f.list, { rows: [...f.list.rows.filter((row) => !again(row)), ...data.traces], next: data.next, late: '' });
+    }
+    const box = document.getElementById('rf-found'), had = !!box && box.contains(document.activeElement);
+    rfPaintSheet();
+    if (rf.openId) return; // a journey was opened from the list meanwhile
+    // the button that was pressed is gone: the keyboard goes on at the first new row, or at the top of the new list
+    if (had && !box.contains(document.activeElement)) ((last !== null && box.querySelector('[data-trace="' + CSS.escape(last) + '"] ~ [data-trace]')) || box.querySelector('h4'))?.focus({ preventScroll: true });
+    rfAloud(rfFoundHead(f.list).filter(Boolean).join('. '));
+}
+
+// the day and the time that stand in the fields now. While one of them is empty nothing is asked
+function rfFindTyped(wait) {
+    const f = rf.find, [day, time] = rfFindFields(), at = soMoment(day.value, time.value);
+    f.day = day.value;
+    f.time = time.value;
+    clearTimeout(f.timer);
+    if (at !== null) f.timer = setTimeout(() => rfFindAsk('near', { at }), wait);
+}
+
+function rfFindFill() {
+    const [day, time] = rfFindFields();
+    day.value = rf.find.day;
+    time.value = rf.find.time;
+}
+
+// the sheet with the search in it: the fields are only drawn once, so nothing that is typed gets lost
+function rfPaintFind() {
+    const f = rf.find, inner = document.getElementById('mt-journey-in');
+    if (rfSet(inner, f.frame)) rfFindFill();
+    const box = document.getElementById('rf-found');
+    box.setAttribute('aria-busy', String(!!f.asked));
+    rfSet(box, rfKeep(rfFound(f)));
+}
+
+// closing a journey that was opened from the list: back to the same place in it
+function rfFindBack() {
+    const f = rf.find, inner = document.getElementById('mt-journey-in'), row = f.list.rows.findIndex((t) => String(t.id) === f.row);
+    if (row >= 0 && rf.openTrace) { f.list.rows[row] = rf.openTrace; f.row = String(rf.openTrace.id); } // read again meanwhile
+    rf.openId = null;
+    rf.openTrace = null;
+    rf.asked = null;
+    rfAloud('');
+    rfAddress(null, 'maintenance');
+    rfPaintSheet();
+    inner.scrollTop = f.scroll;
+    (inner.querySelector('[data-trace="' + CSS.escape(f.row) + '"]') || inner.querySelector('h4'))?.focus({ preventScroll: true });
+}
+
+// ---- the list as HTML, from the last answer ----
+
+const rfNumber = (n) => n.toLocaleString('en-SG');
+const rfFindButton = (key, text, busy) => '<button type="button" class="mt-btn" data-rf="' + key + '"' + (busy ? ' aria-disabled="true"' : '') + '>' + miEsc(text) + '</button>';
+const rfWithin = ({ rows, data }) => rows.filter((t) => miMs(t.received_at) >= data.from && miMs(t.received_at) <= data.to).length;
+
+// nothing was found: near a moment that is so when even the nearest one came more than 15 minutes from it
+function rfNone(list) {
+    if (list.kind === 'newest') return list.rows.length ? null : { title: 'No sign off is recorded in the last ' + list.data.kept_days + ' days', lines: list.data.off ? [SO_OFF] : [] };
+    return rfWithin(list) ? null : noneText(list.data);
+}
+
+// what the list is, and how much of it is shown
+function rfFoundHead(list) {
+    const { kind, query, data, error, rows } = list, none = error || rfNone(list), now = data && miMs(data.at);
+    if (none) return [none.title, ''];
+    if (kind === 'newest') return ['The newest sign offs', 'Read at ' + soTime(now)];
+    const n = kind === 'near' ? rfWithin(list) : rows.length, of = data.count === null ? null : Math.max(data.count, n), part = of > n ? rfNumber(n) + ' of ' + rfNumber(of) : rfNumber(n);
+    if (kind === 'near') return ['Nearest to ' + soWhen(query.at, now), of === null ? 'How many there were could not be counted' : part + ' within 15 minutes'];
+    return [soWhen(data.from, now) + ' to ' + soWhen(data.to, data.from), of > n || of === null ? part + (n === 1 ? ' is shown' : ' are shown') : part + (n === 1 ? ' sign off' : ' sign offs')];
+}
+
+function rfFoundRow(t, ref) {
+    const row = soRow(t, ref);
+    return '<button type="button" class="rf-row" data-kind="' + row.kind + '" data-trace="' + miEsc(t.id) + '" title="Open the journey of this feedback">'
+        + '<i></i><time>' + (row.day ? '<small>' + miEsc(row.day) + '</small> ' : '') + miEsc(row.time) + '</time><b>' + miEsc(row.title) + (row.missing ? ' <small>' + miEsc(row.missing) + '</small>' : '') + '</b>'
+        + '<span>' + miEsc(row.took) + '</span></button>';
+}
+
+// the rows, and between them each stretch in which the kiosk recorded nothing: the nearest first, or in the order of the day
+function rfFoundRows({ kind, query, data, rows, next }) {
+    const near = kind !== 'all', ref = kind === 'newest' ? miMs(data.at) : near ? query.at : data.from, last = next ? miMs(rows.at(-1).received_at) : Infinity;
+    const place = (from, to) => (near ? Math.max(0, from - ref, ref - to) : from), holes = data.recording ? data.recording.holes : [];
+    return [
+        ...rows.map((t) => [place(miMs(t.received_at), miMs(t.received_at)), rfFoundRow(t, ref)]),
+        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to ?? Infinity), '<p class="rf-hole">' + miEsc(holeText(h, ref)) + '</p>'])
+    ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('');
+}
+
+function rfFound({ asked, list }) {
+    if (!list) return '<p class="mt-soft">Looking for sign offs…</p>';
+    const { kind, data, error, next, rows, late } = list, [title, note] = rfFoundHead(list), says = (text) => '<p>' + miEsc(text) + '</p>', busy = !!asked && asked.kind === 'more';
+    const head = '<h4 tabindex="-1">' + miEsc(title) + (note ? ' <small>' + miEsc(note) + '</small>' : '') + '</h4>';
+    if (error) return head + (error.why ? says(error.why) + rfFindButton('retry', asked ? 'Reading again…' : 'Try again', !!asked) : '');
+    const none = rfNone(list), to = rfNearest(data);
+    if (none) return head + none.lines.map(says).join('') + (none.todo ? '<p><b>' + miEsc(none.todo) + '</b></p>' : '') + (kind === 'near' && to ? rfFindButton('near', 'Show ' + soWhen(to, data.from)) : '');
+    const more = kind === 'near' ? (data.count > rows.length ? rfFindButton('all', 'Show all ' + rfNumber(data.count) + ' from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to)) : '')
+        : !next ? '' : rows.length >= RF_MOST ? says('Only ' + RF_MOST + ' are listed at once. Choose a time above to see the ones around it.')
+            : (late ? says('The next ones could not be read. ' + late) : '') + rfFindButton('more', busy ? 'Reading…' : late ? 'Try again' : 'Show 20 more', busy);
+    return head + '<div class="rf-list">' + rfFoundRows(list) + '</div>' + more + (soRecording(data.recording) ? says(soRecording(data.recording)) : '');
+}
+
+// the nearest one on either side of a time without any
+const rfNearest = ({ before, after, from, to }) => (!before || !after ? before || after : after - to < from - before ? after : before);
+
+// what a button of the list does
+function rfFindDo(key) {
+    const f = rf.find, { kind, query, data, next } = f.list;
+    if (key === 'retry') rfFindAsk(kind, query);
+    else if (key === 'more') rfFindAsk('more', { from: data.from, to: data.to, after: next });
+    else if (key === 'all') rfFindAsk('all', { from: data.from, to: data.to });
+    else if (key === 'near') {
+        const at = rfNearest(data);
+        Object.assign(f, soFields(at));
+        rfFindFill();
+        rfFindAsk('near', { at });
+    }
+}
+
+(function rfFindBind() {
+    const dialog = document.getElementById('mt-journey');
+    if (!dialog) return;
+    for (const id of ['mt-find', 'mt-sign-all']) document.getElementById(id)?.addEventListener('click', (event) => rfFindOpen(event.currentTarget));
+    dialog.addEventListener('input', (event) => { if (event.target.closest('.rf-find')) rfFindTyped(RF_TYPE_MS); });
+    dialog.addEventListener('keydown', (event) => { if (event.key === 'Enter' && event.target.closest('.rf-find')) rfFindTyped(0); });
+    dialog.addEventListener('click', (event) => {
+        const target = event.target.closest('#rf-found [data-trace], #rf-found [data-rf]');
+        if (!target || target.getAttribute('aria-disabled')) return;
+        if (target.dataset.rf) { rfFindDo(target.dataset.rf); return; }
+        rf.find.row = target.dataset.trace;
+        rf.find.scroll = document.getElementById('mt-journey-in').scrollTop;
+        rfOpen(rf.find.row, rf.find.list.rows.find((t) => String(t.id) === rf.find.row));
+    });
+})();
+// <Jun Kai end>

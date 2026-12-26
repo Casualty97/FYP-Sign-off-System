@@ -7,7 +7,7 @@
 // and its leaf, and folded under them each step on the server with its real time. Every time comes from the server clock.
 
 const RF_LIMIT = 20;
-const RF_ROWS = 3;               // rows of the card before "See all"
+const RF_ROWS = 3;               // rows of the card. "Find a sign off" lists the others (maintenanceFind.js)
 const RF_NOW_MS = 30000;         // an open journey asks this often where its leaf is and what became of its email
 const RF_SOON = ['wall-soon', 'landing', 'room-soon', 'on-its-way', 'not-yet']; // the answers to that which change by themselves in a moment
 const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
@@ -24,8 +24,9 @@ const RF_STAGES = [
 const rf = {
     traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Map(), fresh: [], loaded: false, failed: false,
     stageSeen: new Map(), stagePlays: [],
-    all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
+    busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
+    find: null, // "Find a sign off" while its list is in the sheet, also under a journey that was opened from it (maintenanceFind.js)
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
@@ -216,10 +217,8 @@ function rfPaint() {
     } else if (!rf.order.length) {
         html = '<p class="mt-soft">No feedback in the past 7 days yet.</p>';
     } else {
-        html = (rf.all ? rf.order : rf.order.slice(0, RF_ROWS)).map((id) => rfRow(rf.traces.get(id))).join('');
+        html = rf.order.slice(0, RF_ROWS).map((id) => rfRow(rf.traces.get(id))).join('');
     }
-    const all = document.getElementById('mt-sign-all');
-    if (all) all.hidden = rf.all || rf.order.length <= RF_ROWS;
     rfSet(list, html);
     const tree = document.getElementById('mt-sign-tree');
     if (tree) { tree.hidden = !rf.tree || rf.failed; tree.textContent = tree.hidden ? '' : rfKeep(rf.tree); }
@@ -233,14 +232,6 @@ function rfPaint() {
     if (rf.stagePlays.length && typeof mtTwinStages === 'function') mtTwinStages(rf.stagePlays);
     rf.stagePlays = [];
     rfPaintSheet();
-}
-
-// "See all": the rest of the rows, and the keyboard goes on from the list, because the button leaves
-function rfAll() {
-    const list = document.getElementById('mt-sign-list');
-    rf.all = true;
-    rfPaint();
-    if (list) { list.tabIndex = -1; list.focus({ preventScroll: true }); }
 }
 
 function rfPaintLive() {
@@ -329,6 +320,7 @@ function rfUsualText(j) {
 function rfClose() {
     const dialog = document.getElementById('mt-journey');
     if (!dialog || !dialog.open) return;
+    if (rf.find && rf.openId && !rf.replay) { rfFindBack(); return; }
     clearTimeout(rf.closeTimer);
     const end = () => { dialog.close(); rfClosed(); };
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); return; }
@@ -348,19 +340,22 @@ function rfLeave() {
 // one stays. rfClose() does not wait for the event, which counts after rfLeave() and when Escape was pressed twice
 function rfClosed() {
     const dialog = document.getElementById('mt-journey');
-    if (!rf.openId || dialog.open) return;
+    if ((!rf.openId && !rf.find) || dialog.open) return;
     clearTimeout(rf.closeTimer);
     dialog.classList.remove('is-closing');
-    const id = rf.openId;
+    const id = rf.openId, find = rf.find;
     rf.openId = null;
     rf.openTrace = null;
     rf.asked = null;
+    rf.find = null;
+    if (find) clearTimeout(find.timer);
     const replay = rf.replay;
     rf.replay = null;
     // "Replay in the twin" closed the sheet: the page goes to the Live twin instead of back to the row
     if (replay && !rf.leaving && typeof mtTwinReplay === 'function') {
         mtTwinReplay(rfDotItem(replay), 'Replay · ' + miClock(replay.received_at));
-    } else if (!rf.leaving && id && rf.way !== 'link') {
+    } else if (!rf.leaving && find) find.opener.focus();
+    else if (!rf.leaving && id && rf.way !== 'link') {
         const row = document.querySelector(rf.way === 'past' ? '#maintenance-page .mt-play-range' : '#mt-sign-list [data-trace="' + CSS.escape(id) + '"]');
         if (row) row.focus();
     }
@@ -391,6 +386,7 @@ function rfOpenRow() {
 // repainted in place while open, from the newest list, or from the last copy once the row has left the list
 function rfPaintSheet() {
     const inner = document.getElementById('mt-journey-in');
+    if (inner && rf.find && !rf.openId) { rfPaintFind(); return; }
     if (!inner || !rf.openId) return;
     if (rf.asked && !rf.asked.quiet) { rfSet(inner, rfAskSheet(rf.asked)); return; }
     const t = rfOpenRow();
@@ -431,8 +427,9 @@ function rfMail(t) {
 
 const rfMailButton = (cls, label, mail) => '<button type="button" class="' + cls + '" data-rf="resend"' + (mail.state === 'sending' ? ' aria-disabled="true">Sending…' : '>' + miEsc(label)) + '</button>';
 
-const rfHead = (title, meta) => '<div class="mt-file-head"><span class="mt-file-kicker">Feedback journey</span>'
-    + '<button type="button" class="mt-x" data-rf="close" aria-label="Close the feedback journey">' + uiIcon('close', 14) + '</button>'
+const rfHead = (title, meta, kicker = 'Feedback journey', close = 'Close the feedback journey') => '<div class="mt-file-head">'
+    + (rf.find && rf.openId ? '<button type="button" class="ui-link rf-back" data-rf="back">Back to the list</button>' : '<span class="mt-file-kicker">' + kicker + '</span>')
+    + '<button type="button" class="mt-x" data-rf="close" aria-label="' + close + '">' + uiIcon('close', 14) + '</button>'
     + '<h3 id="mt-journey-title">' + miEsc(title) + '</h3><div class="mt-file-meta">' + meta + '</div></div>';
 
 // folded: the four steps on one time line, each bar starting where the step before it ended
@@ -581,8 +578,6 @@ function rfBind() {
         const row = event.target.closest('[data-trace]');
         if (row) rfOpen(row.dataset.trace);
     });
-    const all = document.getElementById('mt-sign-all');
-    if (all) all.addEventListener('click', rfAll);
     dialog.addEventListener('cancel', (event) => {
         event.preventDefault();
         rfClose();
@@ -596,7 +591,7 @@ function rfBind() {
     };
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
     dialog.addEventListener('click', (event) => {
-        if (event.target.closest('[data-rf="close"]')) rfClose();
+        if (event.target.closest('[data-rf="close"], [data-rf="back"]')) rfClose();
         else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
         else if (event.target.closest('[data-rf="steps"]')) rf.steps = !event.target.closest('details').open;
         else if (event.target.closest('[data-rf="resend"]')) rfResend();

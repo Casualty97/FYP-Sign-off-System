@@ -76,7 +76,8 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
 // ---- "Find a sign off" (maintenanceFind.js) ----
 
 const soFormat = (options) => { const format = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', ...options }); return (ms) => format.format(ms); };
-const soDate = soFormat({ day: 'numeric', month: 'short' }), soTime = soFormat({ hour: 'numeric', minute: '2-digit', hour12: true });
+const soDate = soFormat({ day: 'numeric', month: 'short' });
+const soTime = soFormat({ hour: 'numeric', minute: '2-digit', hour12: true });
 const soSeconds = soFormat({ hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
 // a time of the day that is looked at (ref) needs no date
 const soDateOf = (ms, ref) => (soDay(ms) === soDay(ref) ? '' : soDate(ms));
