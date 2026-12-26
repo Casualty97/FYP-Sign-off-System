@@ -191,7 +191,7 @@ function anomaly(detector, kind, subject, severity, title, explanation, evidence
     return {
         detector, kind, subject: id,
         fingerprint: `${detector}:${kind}:${id || '-'}`,
-        severity, title: cut(title, 80), explanation, evidence: evidence || {}
+        severity, title: cut(title, 90), explanation, evidence: evidence || {}
     };
 }
 

@@ -25,7 +25,7 @@ const detectors = require('../../backend/features/aiops/detectors');
 const { createAdvisor, ruleAdvice } = require('../../backend/features/aiops/advisor');
 
 const EVERY = 10 * 60 * 1000;
-const T0 = Date.parse('2026-12-17T00:00:00.000Z'); // 08:00 in Singapore
+const T0 = Date.parse('2026-12-17T00:00:00.000Z'); // 8:00 am in Singapore
 
 // calls the handler of a route the way express does, after the sign in check
 async function ask(path, request) {
@@ -70,17 +70,17 @@ test('the list and the card show the advice that fits the title of now, not the 
     const tick = kiosk();
     for (let n = 1; n <= 5; n++) await tick(n);
     const first = await shown();
-    assert.match(first.title, /^Memory went up from 82 % to 86 % between 08:00 and 08:50 on 17 Dec$/);
+    assert.match(first.title, /^Memory went up from 82 % to 86 % between 8:00 am and 8:50 am on 17 Dec$/);
     for (const advice of [first.list, first.card]) {
         assert.equal(advice.source, 'rules');
-        assert.equal(advice.summary, 'Memory use went up from about 82 % to 86 % between 08:00 and 08:50 on 17 Dec.');
+        assert.equal(advice.summary, 'Memory use went up from about 82 % to 86 % between 8:00 am and 8:50 am on 17 Dec.');
         assert.equal(advice.action, 'close-heavy-apps');
     }
     for (let n = 6; n <= 12; n++) await tick(n);
     const later = await shown();
     assert.match(later.title, /^Memory creeping up: 92 %, about 4\.8 % per hour for 2 hours$/);
     for (const [where, advice] of Object.entries({ list: later.list, card: later.card })) {
-        assert.equal(advice.summary, 'At 10:00 on 17 Dec, memory use had been rising for 2 hours.', where);
+        assert.equal(advice.summary, 'At 10:00 am on 17 Dec, memory use had been rising for 2 hours.', where);
         assert.equal(advice.action, 'restart-kiosk-server', where);
         assert.match(advice.actionText, /^Restart/, where);
         assert.doesNotMatch(JSON.stringify(advice.causes), /has started a large task/, where);
