@@ -14,21 +14,21 @@ const { readPages, scanPages, opens } = require('../../.github/scripts/scan-page
 
 const REPORT = path.join(__dirname, '..', '..', '.github', 'scripts', 'scan-report.js');
 const PAGES = ['one', 'two', 'three', 'four'].map((name, i) => `${name}=http://localhost:${4000 + i}/${name}`).join('\n');
-// The stand in: plan.json says for each start of a page [code, with a report], and calls.txt keeps what was asked of it
+// The stand in: plan.json says for each start of a page [code, with a report, its words], and calls.txt keeps what was asked of it
 const STAND_IN = `
 const fs = require('fs'), path = require('path');
 const [plan, calls, what, ...args] = process.argv.slice(2), box = args[args.indexOf('--name') + 1];
 const note = (text) => fs.appendFileSync(calls, text + '\\n');
 if (what === 'run') {
     const own = args[args.indexOf('-v') + 1].replace(/:\\/zap\\/wrk:rw$/, ''), url = args[args.indexOf('-t') + 1], file = args[args.indexOf('-J') + 1], name = file.replace('.json', '');
-    const all = fs.readFileSync(calls, 'utf8').split('\\n'), [code, report] = (JSON.parse(fs.readFileSync(plan, 'utf8'))[name] || [[0, true]])[all.filter((line) => line === 'run ' + name).length];
+    const all = fs.readFileSync(calls, 'utf8').split('\\n'), [code, report, words] = (JSON.parse(fs.readFileSync(plan, 'utf8'))[name] || [[0, true]])[all.filter((line) => line === 'run ' + name).length];
     const running = all.filter((line) => line.startsWith('run ')).length - all.filter((line) => line.startsWith('end ')).length;
-    note('run ' + name); note('with ' + running + ' others: ' + box);
+    note('run ' + name); note('all of ' + name + ': ' + args.join(' ').replace(own, 'OWN')); note('with ' + running + ' others: ' + box);
     const site = new URL(url).origin;
     setTimeout(() => {
-        if (report) fs.writeFileSync(path.join(own, file), JSON.stringify({ created: new Date().toISOString(), insights: [{ site, key: 'insight.endpoint.total', statistic: '5' }], site: [{ '@name': site, alerts: report === 'findings' ? [{ pluginid: '1', name: 'Header not set', riskcode: '2', instances: [{ uri: url }] }] : [] }], made: box }));
+        if (report && report !== 'html') fs.writeFileSync(path.join(own, file), JSON.stringify({ created: new Date().toISOString(), insights: [{ site, key: 'insight.endpoint.total', statistic: '5' }], site: [{ '@name': site, alerts: report === 'findings' ? [{ pluginid: '1', name: 'Header not set', riskcode: '2', instances: [{ uri: url }] }] : [] }], made: box }));
         if (report) fs.writeFileSync(path.join(own, name + '.html'), '<html>');
-        console.log(report ? 'Total of 5 URLs' : 'Failed to access summary file /home/zap/zap_out.json');
+        console.log(words || (report ? 'Total of 5 URLs' : 'Failed to access summary file /home/zap/zap_out.json'));
         note('end ' + name);
         process.exit(code);
     }, 150);
@@ -57,6 +57,8 @@ test('four pages that give an answer at once are scanned once each, at most thre
     assert.deepEqual(r.left, ['four', 'one', 'started', 'three', 'two'].flatMap((name) => (name === 'started' ? [name] : [`${name}.exit`, `${name}.html`, `${name}.json`])).sort());
     const others = r.calls.map((line) => /^with (\d+) others/.exec(line)).filter(Boolean).map(([, n]) => Number(n));
     assert.ok(others.length === 4 && Math.max(...others) <= 2, `${others}`);
+    // the scan itself: every word of this command decides what is looked at
+    assert.ok(r.calls.includes('all of two: --name zap-two --user root --network host -v OWN:/zap/wrk:rw ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://localhost:4001/two -m 2 -I -J two.json -r two.html'), r.calls.join('\n'));
     // every container is taken away again
     assert.equal(r.calls.filter((line) => line.startsWith('rm ')).length, 4);
 });
@@ -86,6 +88,22 @@ test('a page that gives no answer twice stays red, and nobody tries a third time
     // a container that was killed from outside gave no answer either
     assert.match(r.row('four'), /\| completed, nothing found \(second try\) \|/);
     assert.match(r.words, /4 page\(s\) expected, 3 scanned to the end/);
+});
+
+test('a page that did not open for ZAP is red and gets no second try, also when it opens again later', async () => {
+    const list = 'Automation plan failures:\n\tJob spider failed to access URL http://localhost:4001/two status code returned : 502 expected 200';
+    const r = await run({ two: [[3, false, list], [0, true]] });
+    assert.equal(r.code, 1);
+    assert.deepEqual(['one', 'two', 'three', 'four'].map(r.starts), [1, 1, 1, 1]);
+    assert.match(r.said, /two: ended with code 3 after \d+ s, without a report, and ZAP says itself what went wrong/);
+    assert.match(r.row('two'), /\| failed to run \| \| \|$/);
+});
+
+test('nothing of the first try passes for a result of the second one', async () => {
+    const r = await run({ two: [[3, 'html'], [3, false]] });
+    assert.equal(r.code, 1);
+    assert.equal(r.starts('two'), 2);
+    assert.deepEqual(r.left.filter((name) => name.startsWith('two.')), ['two.exit', 'two.first']);
 });
 
 test('a page that does not open any more is not scanned again, and stays red', async () => {

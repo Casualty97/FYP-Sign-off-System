@@ -124,6 +124,17 @@ test('the unit tests and the long install tests run in parts that together are t
     assert.equal(require('../../package.json').scripts['test:unit'], 'node tests/run-unit.js');
 });
 
+test('a download that stands still is given up only where the checkout step tries it again', () => {
+    let full = 0, sparse = 0;
+    for (const name of Object.keys(jobs)) for (const step of stepsOf(name).filter((lines) => /^uses: actions\/checkout@/.test(lines[0]))) {
+        const gives = step.some((line) => /^env: \{ GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' \}/.test(line)), part = step.some((line) => line.startsWith('sparse-checkout: '));
+        if (part) sparse++; else full++;
+        assert.equal(gives, !part, name);
+    }
+    assert.ok(full >= 6 && sparse >= 9, `${full} full, ${sparse} sparse`);
+    assert.equal(linesOf('ci.yml').join(' ').split('GIT_HTTP_LOW_SPEED_TIME:').length - 1, full, 'nowhere else, because a setting for a whole job reaches a sparse checkout too');
+});
+
 test('two runners of one job never upload their files under the same name, because GitHub refuses the second one', () => {
     let looked = 0;
     for (const [name, job] of Object.entries(jobs)) if (job.lines.some((line) => /^ {6}matrix:/.test(line))) for (const step of stepsOf(name).filter((lines) => /^uses: actions\/upload-artifact@/.test(lines[0]))) {
@@ -237,10 +248,10 @@ test('the workflow starts for every kind of change, and the two lists of paths a
 // if it fails, check that the job still does its whole work, and then write down the new fingerprint.
 const FINGERPRINTS = {
     'ci.yml': {
-        'head': 'c8c97129f636',
-        'changes': 'ab1aa15345a7',
+        'head': 'f5c32ec5a2d0',
+        'changes': 'd19c46cf1979',
         'pr-rules': 'c0b55568ab76',
-        'secret-scan': '1a1da995ec73',
+        'secret-scan': '097c3b5b069e',
         'static': 'cc4099492bb0',
         'unit': '58a1401bd08f',
         'unit-windows': 'd399499485f3',
@@ -248,10 +259,10 @@ const FINGERPRINTS = {
         'dependency-audit': 'a85d6434052f',
         'code-scan': '2c756f0f8aaa',
         'app-scan': 'a03cf3debc2d',
-        'installer-checks': '07d78bb4ce20',
-        'package': 'aeea21a8a91c',
-        'power-cut': '9800a9d08296',
-        'put-back': '852513c25594',
+        'installer-checks': 'a1b284f5462e',
+        'package': '4dd533905dd7',
+        'power-cut': 'a5ed518604b0',
+        'put-back': '4ecad66d2807',
         'ci-summary': '35843f109d90',
         'scan-summary': 'b08f647e51e7',
     },

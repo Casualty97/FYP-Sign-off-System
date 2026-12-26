@@ -79,11 +79,13 @@ How a job that did not run is kept from looking green:
 - The three long install tests are shared the same way. `tests/install/parts.ps1` counts their sections in every part, and
   `ci-summary` checks that the parts together did all of them, so a part that is red, was cancelled or did nothing shows.
 - Now and then the download of the code stands still for minutes (11 of about 6,400 from 23 to 26 December 2026, and three
-  runs turned red because of it). Two settings at the top of `ci.yml` make git give up such a download after 30 seconds, and
-  the checkout step tries it again.
-- Now and then the page scanner stops without a report (4 of about 1,480 scans from 23 to 26 December 2026). `.github/scripts/scan-pages.js` then
+  runs turned red because of it). In the jobs that load all files, two settings of the checkout step make git give up such a
+  download after 30 seconds, and the step tries it again. A job with a sparse checkout must not have these settings, because
+  the step that loads its files is not repeated. A unit test looks at both.
+- Now and then the page scanner stops without a report (4 of about 1,900 scans from 23 to 26 December 2026). `.github/scripts/scan-pages.js` then
   prints the end of the scanner's own log and scans that one page once more. The table says "second try". A scan that gave
-  an answer, good or bad, is never done again, and a page without an answer after two tries is red.
+  an answer, good or bad, is never done again, and neither is one of a page that did not open. A page without an answer after
+  two tries is red.
 - `.github/scripts/scan-report.js` only calls a scan done when its result is complete: for the page scan one new report
   for each of the five pages, for CodeQL one result file with rules in it, for `npm audit` and ESLint an answer that says
   how much was looked at. "Completed, nothing found", "completed with findings" and "not complete" are three answers.

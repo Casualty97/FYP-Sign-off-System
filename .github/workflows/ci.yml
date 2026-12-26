@@ -24,14 +24,13 @@ permissions:
 
 env:
   FORCE_COLOR: '0'
-  # <Jun Kai start>
-  # Now and then the download of the code stands still for minutes, and a job runs into its time limit because of it (three
-  # runs from 23 to 26 December 2026). With these two git gives up a download that brought less than 1000 bytes a second for
-  # 30 seconds, and actions/checkout tries it again.
-  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
-  GIT_HTTP_LOW_SPEED_TIME: '30'
-  # <Jun Kai end>
 
+# <Jun Kai start>
+# Now and then the download of the code stands still for minutes, and a job runs into its time limit because of it (three
+# runs from 23 to 26 December 2026). In the jobs that load all files, the two GIT_HTTP_LOW_SPEED settings make git give up
+# a download that brought less than 1000 bytes a second for 30 seconds, and actions/checkout tries it again. The jobs with a
+# sparse checkout must not have them: their files come in a second step that actions/checkout does not repeat.
+# <Jun Kai end>
 jobs:
   # ------------------------------------------------------------------ which areas changed
   changes:
@@ -45,6 +44,7 @@ jobs:
       install: ${{ steps.filter.outputs.install }} # <Jun Kai/>
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
       - id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4, pinned to the commit
         with:
@@ -114,6 +114,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
         with:
           fetch-depth: 0
       - name: Install gitleaks
@@ -516,6 +517,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
       - name: Passphrase lock and installer checks (no install)
         shell: powershell
         run: |
@@ -548,6 +550,7 @@ jobs:
       KIOSK_ADMIN_PASSWORD: ci-only-admin-password # gitleaks:allow
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
         with:
           fetch-depth: 0 # the build number is the number of commits
       - uses: actions/setup-node@v7
@@ -593,8 +596,8 @@ jobs:
           if-no-files-found: ignore
 
   # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. In one
-  # piece it takes about 17 minutes, so six runners share the work, and ci-summary proves that they did all of it. Six,
-  # because a runner can be less than half as fast as usual, and with three parts such a one ran into the limit of 15 minutes.
+  # piece it takes about 14 minutes, so six runners share the work, and ci-summary proves that they did all of it. With
+  # three, one part had so little room left that a slow download made it run into its limit of 15 minutes.
   power-cut:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
@@ -613,6 +616,7 @@ jobs:
       part6: ${{ steps.cuts.outputs.part6 }}
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
       - name: Every state a power cut can leave (no install)
         id: cuts
         shell: powershell
@@ -637,6 +641,7 @@ jobs:
       part3: ${{ steps.back.outputs.part3 }}
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
         with:
           fetch-depth: 0 # the build number is the number of commits
       - uses: actions/setup-node@v7
