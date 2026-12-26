@@ -104,7 +104,7 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 | Users | only the changed fields | the same field: refused with a sentence in the window |
 | Lost & Found | the new status and the status that the page showed | refused. The page says what the report is now, who marked it and when, and loads the list again |
 | Pledgeboard | the decision and the one that the page showed | another decision: refused with a sentence |
-| Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes and the AI adviser (its switch and its model) | the same setting: refused with a sentence |
+| Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes, the AI adviser (its switch and its model) and who to call (the name and the number) | the same setting: refused with a sentence |
 | Hardware settings | only the changed numbers and the lines of the changed parts | the same number or part: refused with a sentence |
 | Visitor Data Archive, Start Screen Text, Badge Emails | the whole form | any setting of that form: refused with a sentence |
 | Feedback QR Code | reads the saved texts again right before it saves its switch | the texts stay |
@@ -148,5 +148,11 @@ Tests: tests/unit/olderPage.test.js.
 Up to 1024 pixels wide the menu stands above the page instead of beside it. That is also the case in a wide window at a high zoom: a window of 1440 pixels has room for 960 at 150 %. There the menu is folded into one row: a button "Menu" that names the open page, and the page search. The button opens the list under it, in as many columns as fit. A page picked with the mouse or from the search folds the list again, and Escape does too. The keyboard then stands on the button. A page that is opened from somewhere else, for example with a button on another page, folds the list as well and leaves the keyboard where it is. A search shows its matches without opening the list, and the button then folds them. The button also shows how many incidents need a look, like the headings of the menu, so a folded menu does not hide it. A page without a link in the menu (Live Pulse) goes by its own heading there.
 
 When the window gets narrow, or somebody zooms in, while the keyboard is on a link of the menu, the list opens around that link. Without that the link would go away and take the keyboard with it.
+
+## The way of the keyboard (26 Dec 2026)
+
+The first stop of the Tab key is "Skip to the page", which only shows while the keyboard is on it. It leads past the menu to the heading of the open page. Enter on a menu link and Enter in the page search end on that heading as well, so the next Tab reaches the first control of the page. Before, it went on through the rest of the menu. A click with the mouse changes nothing (navToPage in sidebar.js tells them apart by the click count of the event, which is 0 for the keyboard).
+
+A field that gets the keyboard stops above the Save bar of its page: Kiosk Settings, Tree Settings and Visitor Data Archive have such a bar, and the policy form of Operating Hours has one in its window (scroll-padding-bottom in admin.css). A new bar at the lower edge needs a line there too, and tests/unit/keyboardWay.test.js fails without it.
 
 The code is `navSetMenu`, `navNameMenu`, `navCloseMenu` and `navMirrorBadges` in frontend/admin/js/sidebar.js, and the rule for 1024 pixels after `.nav-menu-btn` in admin.css. In a wide window the button is hidden and nothing changes. Tests: tests/unit/narrowMenu.test.js.

@@ -312,7 +312,15 @@ function mtLocalPaint() {
     const when = typeof miAt === 'function' ? (ms) => miAt(new Date(ms).toISOString()) : null;
     const panel = maintenanceLocal.view(mt.local, { mode: mt.localMode, unread: maintenanceLocal.unread(mtLocalSigns()), passedMs: mtNow() - mt.localAt, when });
     const html = maintenanceLocal.html(panel, escapeHtml);
-    if (mt.localHtml !== html) { mt.localHtml = html; box.innerHTML = html; }
+    // who to call comes with this answer, so it is there while the database is down
+    const shown = typeof withItSupport === 'function' ? withItSupport(html, mt.local ? mt.local.itSupport : null) : html;
+    if (mt.localHtml !== shown) {
+        const held = document.activeElement, onIt = held && held.dataset && held.dataset.act === 'call-it' && box.contains(held);
+        mt.localHtml = shown;
+        box.innerHTML = shown;
+        const again = onIt ? box.querySelector('[data-act="call-it"]') : null; // the number keeps the keyboard
+        if (again) again.focus({ preventScroll: true });
+    }
     if (panel && typeof box.setAttribute === 'function') box.setAttribute('aria-label', panel.title);
     box.hidden = !html;
 }

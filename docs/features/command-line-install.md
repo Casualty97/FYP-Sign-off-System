@@ -344,15 +344,16 @@ CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.
 build, which old backups an update deletes, and that every command the scripts call exists). They make their own small
 files, so they do not wait for the package.
 
-CI job `power-cut` (three runners that share the cuts, at the same time): `tests/install/power-cut.test.ps1` cuts an update, an
+CI job `power-cut` (six runners that share the work, at the same time): `tests/install/power-cut.test.ps1` cuts an update, an
 uninstall and an install over kept data off after every single file operation, on made up folders with stand ins for MySQL
 and the servers. After each cut it starts the kiosk, lets a visitor sign off, tries the uninstall, and runs the installer
 again, always through `Invoke-Install` and `Invoke-Uninstall`, the functions behind `install.cmd` and `uninstall.cmd`. With
-`-Twice` every repair is cut off once more, which takes much longer, so CI does not do it. `ci-summary` proves that the
-three parts together did every cut.
+`-Twice` every repair is cut off once more, which takes much longer, so CI does not do it. The cases without a cut
+run once, in one of the parts. `ci-summary` proves that the six parts together did every cut and those cases.
 
-CI job `package` (another Windows runner, at the same time): builds the package, then runs
-`tests/install/package-flow.ps1`: the one command install from a download, the MySQL service stopped and started
+CI job `package` (three more Windows runners, at the same time): each one builds the package, then runs its part of
+`tests/install/package-flow.ps1`. A part that needs an installed kiosk with a visitor and older backups makes one itself, so no runner
+waits for another one, and `-Part` left out runs all parts one after another. Together they do: the one command install from a download, the MySQL service stopped and started
 again, a repair through the package's `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
 a refused older package, the installed `update.cmd` with another source, an export, an uninstall that keeps the
@@ -362,7 +363,7 @@ that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`
 for the update check (the steps, the decision and the files it keeps), and `tests/unit/installClosedApp.test.js` for the
 stop sign and the newer sign offs.
 
-CI job `put-back` (another runner, at the same time): `tests/install/put-back.ps1` runs the real thing: the installer of
+CI job `put-back` (three more runners, shared in the same way): `tests/install/put-back.ps1` runs the real thing: the installer of
 an older release, which does not know the stop sign, updated by a package with a real database change. The change fails half way, the new version
 fails after it, the installer and MySQL are killed in the middle of it, a visitor signs off in between, and an older
 uninstaller runs in between. After each one every compared table, the structure and the photos must have the same

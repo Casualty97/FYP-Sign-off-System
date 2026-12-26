@@ -11,7 +11,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const { archiveDb, errorOf, lost, fasterClock } = require('./helpers/archiveDb');
-const wait = fasterClock(200);
+const FASTER = 50; // 15 seconds of asking are 0.3 here: room for several questions on a busy PC too
+const wait = fasterClock(FASTER);
 for (const name of ['log', 'debug', 'warn', 'error']) console[name] = () => {};
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
@@ -28,6 +29,7 @@ const WAYS = {
 async function deletion(action, { commit = null, look = () => [], fail = () => null } = {}) {
     const feedback = { id: 1, user_id: 7, name: 'Mei', is_active: 1, archive_status: 'archived', data_retention: 'longterm', photo_path: 'photos/Mei_1.png', processed_photo_path: null, comment: 'x', created_at: new Date('2020-01-01T00:00:00Z') };
     const looks = [];
+    let broke = null; // when the COMMIT lost its answer, in the time of the code
     const kiosk = create({ answer(sql) {
         const text = sql.replace(/\s+/g, ' ').trim();
         const error = fail(text);
@@ -46,16 +48,17 @@ async function deletion(action, { commit = null, look = () => [], fail = () => n
     fs.writeFileSync(path.join(kiosk.uploads, 'photos', 'Mei_1.png'), 'photo');
     const paths = require('../../backend/core/paths');
     paths.DATA = path.join(kiosk.folder, 'data');
-    if (commit) kiosk.onCommit = (answer) => { kiosk.onCommit = null; answer(commit); };
+    if (commit) kiosk.onCommit = (answer) => { kiosk.onCommit = null; broke = performance.now(); answer(commit); };
     kiosk.auth.loginUser = (username, typed, done) => done(null, { id: 1, username, role: 'system_admin' });
     kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
     const [method, url, body] = WAYS[action];
-    const answer = await request(kiosk, method, url, { session: structuredClone(STAFF), body, waitMs: 8000 * 200 });
+    const answer = await request(kiosk, method, url, { session: structuredClone(STAFF), body, waitMs: 8000 * FASTER });
+    const answered = performance.now();
     await settle();
     const notes = path.join(paths.DATA, 'photos-to-delete');
     const asked = kiosk.queries.map(({ sql }) => sql);
     const result = {
-        status: answer.status, success: answer.body.success, error: answer.body.error, looks,
+        status: answer.status, success: answer.body.success, error: answer.body.error, looks, askedFor: answered - broke,
         photo: fs.existsSync(path.join(kiosk.uploads, 'photos', 'Mei_1.png')), noted: fs.existsSync(notes) ? fs.readdirSync(notes).length : 0,
         audit: kiosk.queries.filter(({ sql }) => /^INSERT INTO audit_logs/.test(sql)).map(({ params }) => `${params[0]} ${params[2]} ${params[3]}`), asked
     };
@@ -89,7 +92,8 @@ for (const action of Object.keys(WAYS)) {
         const unread = await deletion(action, { commit: lost(), look: () => errorOf('ECONNREFUSED') });
         assert.deepEqual([unread.status, unread.success, unread.error, unread.audit], [500, false, UNKNOWN, [`${action} ${type}:not known if deleted 1`]]);
         assert.deepEqual([unread.photo, unread.noted], [true, 1], 'the photo stays until it is known, and the clean up looks again');
-        assert.ok(unread.looks.length > 5, `${unread.looks.length} looks`);
+        // how many questions fit in depends on how busy the PC is; how long it goes on asking does not
+        assert.ok(unread.looks.length > 1 && unread.askedFor > 15000, `${unread.looks.length} looks in ${Math.round(unread.askedFor)} ms`);
 
         // an answer of MySQL is known: nothing was deleted, and nobody has to look
         const refused = await deletion(action, { commit: errorOf('ER_ERROR_DURING_COMMIT', { sqlState: 'HY000' }) });
@@ -305,7 +309,7 @@ test('the copies of a file are counted by number and time, whatever the history 
     const writer = require('../../backend/features/archive/visitorWriter');
     const router = require('../../backend/features/archive/visitorRoutes');
     const app = require('express')().use((req, res, next) => { req.session = req.socket.testSession; next(); }).use('/api', router);
-    const ask = (session = structuredClone(STAFF)) => request({ app }, 'GET', '/api/runs/3/copies', { session, waitMs: 8000 * 200 });
+    const ask = (session = structuredClone(STAFF)) => request({ app }, 'GET', '/api/runs/3/copies', { session, waitMs: 8000 * FASTER });
     const when = '2020-06-10 03:00:00', iso = '2020-06-10T03:00:00.000Z';
     fs.writeFileSync(path.join(folder, 'a.zip'), 'zip');
     db.add('visitor_archives', { id: 3, status: 'done', delete_records: 1, folder, file_name: 'a.zip', file_state: 'present' });

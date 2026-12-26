@@ -5,7 +5,7 @@
 **Where the code is**
 
 - backend/features/feedback/ (routes.js, validationRules.js, pledgeSentiment.js)
-- frontend/feedback/ (feedback.html, feedback.css, js/*.js in load order: core, bear, lostFound, flowPages, faceDetect, faceFilters, init, inactivity, questions, submit, photo, overlays, navigation, backNavigation, events, config, language)
+- frontend/feedback/ (feedback.html, feedback.css, js/*.js in load order: core, bear, lostFound, flowPages, faceDetect, faceFilters, init, inactivity, questions, submit, photo, overlays, navigation, backNavigation, events, config, language, nextVisitor, heartbeat)
 
 **What has been done**
 - admin Pledge Step and Pledge Required checkboxes are removed and the pledge is always required.
@@ -42,6 +42,19 @@ What a boomerang may cost the server (backend/features/feedback/boomerangLimits.
 - A frame has to be a PNG or JPEG by its first bytes, whatever it is called. A JPEG may have 200 passes, far more than a real photo has (`tooManyParts` in backend/core/photoFiles.js, the small pictures of the Feedback list use it too).
 - Two boomerangs are made at a time, and the next one waits for its turn. Each one uses one of the four threads the server also needs to read files.
 - The GIF is made with effort 4 of 10. With 7, as before, it took five times as long and looked the same.
+
+Nothing of one visitor reaches the next one (frontend/feedback/js/nextVisitor.js, 26 Dec 2026):
+
+- Every way back to the start page ends in `showLandingPages()`: Submit another, Home, Back from the details page, and the page that goes back by itself. It calls `clearVisitor()` first, which empties the forms, the hidden inputs (the rating), the photo, the frame, the filters and every text that names the visitor. The language stays, because it belongs to the screen. A new field or variable that remembers something of a visitor has to be emptied there too.
+- Back inside the steps clears nothing: rating, answers, pledge, photo and frame are still there.
+- When the kiosk closes, the visit behind the closed screen ends too. The offline screen keeps the visit when only the network was away. After a restart of the server the page loads itself again, and a visit that was not sent yet is gone.
+- When the browser's Back button brings the page back from the pledge board, a thank you page that is still open is cleared, and a visit in the middle goes on.
+- The thank you page goes back to the start after 10 minutes without a touch, with the warning of the other pages 30 seconds before.
+- The camera belongs to the camera page. `leaveCamera()` runs when any other page opens: it stops the camera and the countdown. A camera that opens later is closed again. Every step that waits (the face check, the countdown, the pictures of a boomerang) ends with its visitor (`endsWith()`).
+- A photo that is ready late is nobody's: the framed picture (overlays.js), a saved file name (photo.js), and a photo that the camera app of a tablet hands over after the page went back to the start.
+- While a sign off is being sent there is no Back. One that gets no answer for 10 minutes ends like every other page, with the same warning. Its late answer then does nothing, and the next visitor's data is sent only when that visitor presses Submit.
+- When the questions could not be loaded, the page asks again after about 10 seconds. The pause doubles up to 2 minutes and has a random part, so many tablets do not ask at the same moment. The next visitor's details page asks too, unless the last try is less than 10 seconds old. A try without an answer ends after 30 seconds. Once questions are there, the page does not ask again.
+- The thank you page speaks of a photo only when the email has one, and says that it will be sent. The page cannot know whether the email arrives.
 
 Who gets the visitor passport of an email (backend/features/feedback/recentSignOff.js, 24 Dec 2026):
 
@@ -82,23 +95,27 @@ What a visitor is told when something goes wrong (the end of POST /submit-feedba
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
-- Hidden rating inputs survive form.reset(), so the next visitor can submit the previous visitor's rating (old feedback.js 2284, 2468-2473).
-- After a successful submit the kiosk never auto-resets: the idle warning appears over the thank-you page and hangs (old 4662, 4686-4717).
-- The upload page keeps the previous visitor's photo preview and an enabled Continue button after a reset (old 3108).
-- A theme reset leaves a stale overlay preview, so the previewed frame differs from the saved one (old 2268, 4057).
+- Fixed 26 Dec 2026: the next visitor could submit the previous visitor's rating, because hidden inputs survive form.reset().
+- Fixed 26 Dec 2026: after a successful submit the kiosk never went back to the start by itself.
+- Fixed 26 Dec 2026: the upload page kept the previous visitor's photo preview and an enabled Continue button.
+- Fixed 26 Dec 2026: the frame on the screen was the one of the previous visitor, and another one was saved.
 - The on-screen keepsake shows the raw unframed capture because processedPhoto is nulled before the thank-you page (old 3880, 5146).
 - Fixed 26 Dec 2026: an empty list of photo formats refused every upload from a phone, and an emptied text left the place on the page empty. The server answers with a usable list and with the built in text now, see "Settings that would stop visitors" in [parameters.md](parameters.md). The page itself (config.js, language.js) still shows whatever the server sends.
 - The photoRequired rule does not make a photo required: the page always offers to go on without one, and the server accepts photoSkipped (validationRules.js). It only matters while taking photos is switched off for the device: with the rule on, the button for a photo shows a message, with the rule off it goes on without a photo (startPhotoFlow in submit.js). The server follows the rule too, and only for a request that has no photo and does not say that it was skipped. The Photo step of Kiosk Settings says so.
-- Returning to the landing page depends on an async /form-ui fetch: blank kiosk when it fails (old 1018, 5864).
-- initializeCamera has no in-flight guard: double taps leak a MediaStream, Back during getUserMedia leaves the camera on (old 3648).
-- The capture countdown is never cancelled on navigation and fires on a hidden page (old 3740).
+- Fixed 26 Dec 2026: returning to the start page waited for the form-ui settings, so the kiosk was blank when they did not come.
+- Fixed 26 Dec 2026: Back while the camera opened left the camera on.
+- Fixed 26 Dec 2026: the capture countdown went on after its page was left and took a photo.
 - Android tablets are classified as "mobile", so the in-page camera, filters and boomerang are unreachable on the real hardware and the upload input opens the rear camera (old 2066; html 774).
 - "View Pledgeboards" on tablets redirects back to /feedback (server.js 150 gate).
-- The thank-you page always says the photo was emailed (html 1079).
+- Fixed 26 Dec 2026: the thank-you page always said the photo was emailed, also without a photo.
 - Overlay load failure silently produces an unframed keepsake; schema.sql seeds a wrong Tech mobile overlay path (old 4502; schema 289).
 - face-api script and model come from the internet; offline, every capture and upload fails with a camera error (old 1170, 3655).
 - Upload size is checked on the JPEG file but the server checks the re-encoded PNG (old 3331; routes 466).
-- One failed questions fetch permanently disables the feedback step until a reload (old 2557).
+- Fixed 26 Dec 2026: one failed questions fetch disabled the feedback step until a reload.
+- On a phone (390 wide) the bear stands on the right half of Submit on the last check, so a tap in the middle of the button does nothing (seen 26 Dec 2026).
+- The upload page always says "Upload a photo to run face detection.", also while it checks and after a photo is accepted: photo.js gives updateFaceDetectionStatus() the element, and it wants the id.
+- After the first return to the start page the capture button says "Capture Photo" in English in every language.
+- A thank you page that goes back by itself shows "Session timed out. Please start again.", although the sign off is saved.
 - form-ui background overrides the parameters background on every return to landing (old 5846).
 - Idle warning and timeout toast appear on the landing page itself (old 2165).
 - confirmStyle writes its error to an alert on a hidden page (old 4590).

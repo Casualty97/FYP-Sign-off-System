@@ -19,7 +19,9 @@ function applyStartScreenText() {
 }
 
 // the start page with the QR code beside the text, or the one without it
+let startPageWithQr = false; // what showLandingPages() shows until the settings are read again
 function showStartPage(qrEnabled) {
+  startPageWithQr = qrEnabled;
   const qrPage = document.getElementById('land-page-qrcode');
   const noQrPage = document.getElementById('land-page-no-qrcode');
   if (qrPage) qrPage.style.display = qrEnabled ? 'block' : 'none';
