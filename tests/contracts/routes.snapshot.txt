@@ -308,6 +308,7 @@ GET    /api/admin/visitor-archive/runs/:id/download  (backend/features/archive/v
 GET    /api/admin/visitor-archive/runs/:id/records  (backend/features/archive/visitorRoutes.js)
 GET    /api/admin/visitor-archive/runs/:id/photo  (backend/features/archive/visitorRoutes.js)
 POST   /api/admin/visitor-archive/runs/:id/decrypt  (backend/features/archive/visitorRoutes.js)
+GET    /api/admin/visitor-archive/runs/:id/copies  (backend/features/archive/visitorRoutes.js)
 DELETE /api/admin/visitor-archive/runs/:id/file  (backend/features/archive/visitorRoutes.js)
 GET    /api/admin/visitor-archive/unused-photos  (backend/features/archive/visitorRoutes.js)
 DELETE /api/admin/visitor-archive/unused-photos  (backend/features/archive/visitorRoutes.js)
