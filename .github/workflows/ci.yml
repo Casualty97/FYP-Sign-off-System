@@ -228,8 +228,14 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # the first start of Python on a new runner is slow, and the test of the asset scanner gives it 5 seconds
-      - run: python --version
+      # The test of the asset scanner gives Python 5 seconds to start, and the first real start on a new runner once needed
+      # more. It is slow because the library of Python is read for the first time (up to 2.8 s in 30 runs). Every later start
+      # took at most 0.2 s, also in the middle of the tests. So the command of that test and the modules of scanner.py run
+      # here once. "python --version" is no help, because it answers before the library is read
+      - name: The slow first start of Python
+        run: |
+          python -c "import sys; print(sys.executable)"
+          python -c "import asyncio, json, sys, threading"
       - name: Unit tests
         id: tests
         run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
