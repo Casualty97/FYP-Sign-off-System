@@ -74,9 +74,11 @@ const settingsNow = async () => (await send(routes, 'GET', '/parameters')).body.
 
 test('a save of one kiosk setting leaves every other one as it was, for every setting there is', async () => {
     clean();
-    await send(routes, 'PUT', '/parameters', { campaignSettings: { campaignTitle: 'Ours' }, feedbackMessages: { thankYouTitle: 'Bye' } });
+    const start = await settingsNow();
+    await send(routes, 'PUT', '/parameters', { campaignSettings: { title: 'Ours' }, feedbackMessages: { thankYouTitle: 'Bye' } });
     const before = await settingsNow();
-    assert.deepEqual([before.campaignSettings.campaignTitle, before.feedbackMessages.thankYouTitle], ['Ours', 'Bye']);
+    assert.deepEqual(before, { ...start, campaignSettings: { ...start.campaignSettings, title: 'Ours' }, feedbackMessages: { ...start.feedbackMessages, thankYouTitle: 'Bye' } });
+    assert.ok(before.campaignSettings.pledgeExamples.length, 'something that could get lost');
     let tried = 0;
     for (const group of Object.keys(before)) {
         for (const key of Object.keys(before[group])) {
@@ -183,6 +185,9 @@ test('the page sends only what was changed on it, and nothing when nothing was c
     await page.save();
     assert.deepEqual(page.sent, [], 'no change: nothing goes out');
     assert.match(page.says(), /Nothing was saved, because there is no change on this page\./);
+    page.set(TITLE, `  ${opened.feedbackMessages.thankYouTitle} `);
+    await page.save();
+    assert.deepEqual([page.sent, page.fields.get(TITLE).value], [[], opened.feedbackMessages.thankYouTitle], 'spaces are no change, and the page does not go on calling them one');
     page.set(TITLE, 'Bye');
     await page.save();
     assert.deepEqual(page.sent, [{ feedbackMessages: { thankYouTitle: 'Bye' }, seen: { 'feedbackMessages.thankYouTitle': opened.feedbackMessages.thankYouTitle } }]);
@@ -272,6 +277,12 @@ test('a damaged settings file is saved with every setting of the page, as before
     assert.equal(page.sent[0].seen, undefined);
     assert.ok(features('parameters/store').KIOSK_SETTINGS_PAGE.every((group) => page.sent[0][group]));
     assert.equal(read(PARAMS).feedbackMessages.thankYouTitle, 'Bye');
+});
+
+test('the list of what was changed has the values that the server gave, and null for one it did not give', () => {
+    const { ctx } = openSettings();
+    const list = ctx.uiOnlyChanged({ days: '60', title: 'A', on: true }, { days: '30', title: 'A', on: false, extra: 1 }, { days: 60, title: 'A', on: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(list)), { days: '30', on: false, extra: 1, seen: { days: 60, on: true, extra: null } });
 });
 
 test('the question shows the values as text, and what is saved stays picked', async () => {
@@ -498,6 +509,7 @@ test('Start Screen Text, Badge Emails and Visitor Data Archive: a save on an old
         assert.equal((await put(bens, now, now)).status, 200);
         assert.equal(saved(await get()), bens);
         fs.writeFileSync(at(name), '{"cut');
+        forget(name);
         await get();
         const rescue = await put(bens, now, now);
         assert.equal(rescue.status, 200, `${name}: a page from before the trouble can still save its settings, ${rescue.body.error}`);
@@ -577,6 +589,11 @@ test('Start Screen Text and Badge Emails can be saved twice in a row on one page
         document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, createElement: () => box('made') },
         fetch: async (url, options = {}) => { const answer = await send(routes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}); if (options.method) sent.push(answer); return { ok: answer.status < 400, status: answer.status, json: async () => answer.body }; } });
     for (const name of ['uiKit.js', 'formUi.js', 'email.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
+    await ctx.loadFormUISettings();
+    await send(routes, 'PUT', '/form-ui', { ...(await send(routes, 'GET', '/form-ui')).body, landingTitle: 'From Anna' });
+    box('fm-title').value = 'Zero';
+    await ctx.saveFormUISettings();
+    assert.deepEqual([sent.pop().status, read('form-ui.json').landingTitle], [409, 'From Anna'], 'somebody else was first');
     await ctx.loadFormUISettings();
     for (const title of [' One ', 'Two', 'Three']) {
         box('fm-title').value = title;
