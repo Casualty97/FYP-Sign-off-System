@@ -52,6 +52,10 @@ function bound(sql, params) {
     return [written, values];
 }
 
+// The few words that SQLite writes in another way. MySQL reads the digits at the start of a text as a number
+const inSqlite = (sql) => sql.replace(/GROUP_CONCAT\((\w+) SEPARATOR ' '\)/, "GROUP_CONCAT($1, ' ')").replace(/`(\w+)` = /g, '$1 = ')
+    .replace('qo.id = fa.answer_value', 'qo.id = CAST(fa.answer_value AS INTEGER)');
+
 function archiveDb(folder) {
     const file = path.join(folder, 'archive.sqlite');
     const main = new DatabaseSync(file);
@@ -84,8 +88,7 @@ function archiveDb(folder) {
         if (where === main && db.open && / FOR SHARE NOWAIT/.test(flat)) throw errorOf('ER_LOCK_NOWAIT');
         const list = /^INSERT .* VALUES \(\?/.test(flat);
         const [written, values] = list ? [flat, params.map(text)] : bound(flat, params);
-        const sqlite = written.replace(/GROUP_CONCAT\((\w+) SEPARATOR ' '\)/, "GROUP_CONCAT($1, ' ')").replace(/`(\w+)` = /g, '$1 = ');
-        const statement = where.prepare(sqlite);
+        const statement = where.prepare(inSqlite(written));
         if (/^SELECT/.test(flat)) {
             return statement.all(...values).map((row) => {
                 const plain = { ...row };
@@ -160,7 +163,7 @@ function archiveDb(folder) {
 
     // for the tests themselves
     db.add = (table, row) => Number(main.prepare(`INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row).map(text)).lastInsertRowid);
-    db.rows = (sql, ...values) => main.prepare(sql).all(...values).map((row) => ({ ...row }));
+    db.rows = (sql, ...values) => main.prepare(inSqlite(sql)).all(...values).map((row) => ({ ...row }));
     db.exec = (sql) => main.exec(sql);
     db.end = () => { main.close(); second.close(); fs.rmSync(folder, { recursive: true, force: true }); };
     return db;

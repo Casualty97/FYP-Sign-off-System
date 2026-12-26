@@ -60,7 +60,7 @@ function fresh(visitors = 2) {
 }
 const CRITERIA = { types: ['feedback'], feedbackBefore: new Date('2021-01-01T00:00:00Z'), lostFoundBefore: null, onlyResolved: false, includePhotos: true };
 const start = (more = {}) => runner.startRun({ trigger: 'manual', startedBy: 'staff', criteria: CRITERIA, deleteAfter: true, folder: ZIPS, ...more });
-const until = async (what, forMs = 20000) => { for (const end = Date.now() + forMs; !await what(); await wait(5)) if (Date.now() > end) throw new Error(`waited too long: ${what}`); };
+const until = async (what, forMs = 5000) => { for (const end = Date.now() + forMs; !await what(); await wait(5)) if (Date.now() > end) throw new Error(`waited too long: ${what}`); };
 const idle = async () => { await until(() => !runner.isBusy()); await wait(5); }; // the audit line is written on its own
 const row = (id) => db.rows('SELECT * FROM visitor_archives WHERE id = ?', id)[0];
 const left = () => ({ records: db.rows('SELECT id FROM feedback').length, visitors: db.rows('SELECT id FROM users').length, photos: [1, 2].filter((n) => fs.existsSync(photo(n))).length });
@@ -368,10 +368,10 @@ test('an option is looked up by its number only for an answer of digits, and onl
     fresh(1);
     db.exec(`DELETE FROM questions; DELETE FROM question_options;
         INSERT INTO questions VALUES (1, 'How old are you?', 'choice', 1), (2, 'How many?', 'choice', 2), (3, 'Why?', 'text', 3);
-        INSERT INTO question_options VALUES (5, 1, 'Under 18', 1), (12, 1, '18 to 25', 2), (13, 2, '12', 1), (14, 2, '5', 2), (15, 2, 'more', 3)`);
-    const answers = [[1, '18 to 25'], [1, '5'], [1, '5 and a half'], [1, '12'], [1, '13'], [1, '99'], [2, '5'], [2, '15'], [2, '14'], [3, '5']];
+        INSERT INTO question_options VALUES (5, 1, 'Under 18', 1), (12, 1, '18 to 25', 2), (13, 2, '12', 1), (14, 2, '5', 2), (15, 2, 'more', 3), (16, 2, '13', 4)`);
+    const answers = [[1, '18 to 25'], [1, '5'], [1, '5 and a half'], [1, '12'], [1, '13'], [1, '99'], [2, '5'], [2, '15'], [2, '14'], [2, '13'], [3, '5']];
     answers.forEach(([question, value], n) => db.add('feedback_answers', { id: n + 1, feedback_id: 1, question_id: question, answer_value: value }));
-    const shown = ['18 to 25', 'Under 18', '5 and a half', '18 to 25', '13', '99', '5', 'more', '5', '5'];
+    const shown = ['18 to 25', 'Under 18', '5 and a half', '18 to 25', '13', '99', '5', 'more', '5', '13', '5'];
     const { CHOICE_JOIN } = require('../../backend/features/admin/feedbackList');
     const rows = db.rows(`SELECT fa.id, COALESCE(qo.option_label, fa.answer_value) AS shown FROM feedback_answers fa LEFT JOIN questions q ON q.id = fa.question_id ${CHOICE_JOIN} ORDER BY fa.id`);
     assert.deepEqual(rows.map((one) => one.shown), shown);
