@@ -95,9 +95,11 @@ function signalTreeVipRefresh(name) {
 // The list takes a name with and without its accents for the same one. The tree compares the letters as they are, only capitals
 // do not matter (backend/features/tree/routes.js), so a golden leaf needs the exact spelling.
 const vipSameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
-const vipWithoutAccents = (name) => String(name || '').normalize('NFD').replace(/\p{M}/gu, '');
+const vipWithoutAccents = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); // not the vowel signs of Tamil or Hindi
 
-// the leaves that show this name, or null while the tree is not loaded
+// the leaves that show this name, or null while the tree is not loaded. The page reads the tree when it is opened and with
+// Refresh, so "none" is only said about that moment
+const VIP_NO_LEAF = 'when this page last read the tree';
 function vipLeaves(name) {
     return treeRowsKnown ? treeVisitorRows.filter((row) => row.hasPublicName && !row.archived && vipSameName(row.name, name)) : null;
 }
@@ -106,7 +108,7 @@ function vipAddedText(name) {
     const leaves = vipLeaves(name);
     if (!leaves || leaves.length) return ['ok', `${name} is now a VIP.`];
     const close = treeVisitorRows.find((row) => row.hasPublicName && !row.archived && vipSameName(vipWithoutAccents(row.name), vipWithoutAccents(name)));
-    return ['info', `${name} is on the VIP list, but no leaf on the tree shows this name yet.${close ? ` A leaf shows ${close.name}: press Make VIP on it to use that spelling.` : ''}`];
+    return ['info', `${name} is on the VIP list. No leaf showed this name ${VIP_NO_LEAF}.${close ? ` A leaf shows ${close.name}: press Make VIP on it to use that spelling.` : ''}`];
 }
 
 // The name, or another spelling of it, is on the list already. say(tone, text) is the status line of the place that was used
@@ -117,7 +119,11 @@ function vipAlready(name, existing, slotId, say) {
         loadVipData();
         return;
     }
-    const golden = (vipLeaves(existing) || []).length;
+    const golden = (vipLeaves(existing) || []).length, wanted = vipLeaves(name);
+    if (golden && !wanted.length) { // typed another way: a change would only take the gold away
+        say('info', `The VIP list has ${existing}, so nothing was changed. No leaf showed ${name} ${VIP_NO_LEAF}.`);
+        return;
+    }
     const text = `The VIP list has ${existing}. The tree goes by the exact letters, so a leaf of ${name} stays green.`
         + (golden ? ` The golden ${golden === 1 ? 'leaf' : 'leaves'} of ${existing} ${golden === 1 ? 'turns' : 'turn'} green if you change it.` : '');
     const slot = document.getElementById(slotId);
@@ -128,16 +134,17 @@ function vipAlready(name, existing, slotId, say) {
     });
 }
 
+// The old spelling goes, the new one comes. What is said then is read from the list, because an answer can be lost and somebody
+// else can have changed the list meanwhile
 async function vipUseSpelling(name, existing, say) {
-    const gone = await removeVipName(existing);
-    if (gone.error) { say('down', `The VIP list was not changed: ${gone.error}`); return; }
-    const added = await saveVipName(name);
-    markTreeVip(existing, false);
-    if (added.ok) markTreeVip(name, true);
-    if (added.ok) say('ok', `${name} is now a VIP, in place of ${existing}`);
-    else say('down', `${existing} is off the VIP list, but ${name} was not added: ${added.error || 'another spelling is on the list'}. Add the name again`);
+    const gone = await removeVipName(existing), added = await saveVipName(name);
     signalTreeVipRefresh(name);
-    loadVipData();
+    if (!(await loadVipData())) { say('down', 'The VIP list could not be read after the change. Press Refresh to see what is on it'); return; }
+    const has = (spelling) => vipData.some((vip) => vipSameName(vip.name, spelling));
+    for (const spelling of [existing, name]) markTreeVip(spelling, has(spelling));
+    if (has(name)) say('ok', `${name} is now a VIP, in place of ${existing}`);
+    else if (has(existing)) say('down', `The VIP list still has ${existing}: ${gone.error || added.error}`);
+    else say('down', `${existing} is off the VIP list, but ${name} is not on it: ${added.error || `the list has ${added.existing}`}`);
 }
 
 // POST /api/admin/vips; answers { ok }, { existing: the name on the list } or { error } instead of throwing
@@ -186,7 +193,7 @@ function renderVipList() {
 function vipRemovalText(name) {
     const leaves = vipLeaves(name);
     if (!leaves) return 'A golden leaf with this name turns green again.';
-    if (!leaves.length) return 'No leaf on the tree shows this name.';
+    if (!leaves.length) return `No leaf showed this name ${VIP_NO_LEAF}.`;
     return leaves.length === 1 ? 'The leaf turns green again.' : `The ${leaves.length} leaves turn green again.`;
 }
 
@@ -226,6 +233,7 @@ async function loadVipData() {
         // Support formats: [ ... ] OR { vips: [...] } OR { data: [...] }
         vipData = Array.isArray(res) ? res : (res.vips || res.data || []);
         renderVipList();
+        return true; // <Jun Kai/> the list was read
     } catch (err) {
         console.error('VIP load error:', err);
         vipCount.textContent = 'Error';
