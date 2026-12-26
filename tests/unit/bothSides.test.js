@@ -40,7 +40,8 @@ test('one saved feedback without a journey counts as saved, and the file says th
     const more = file([row(T0 + MIN), row(T0 + 2 * MIN), row(T0 + 3 * MIN, 'error', { committed_at: null })], [alone(T0 + 30 * MIN), alone(T0 + 31 * MIN)]);
     assert.equal(more.lead, '4 visitor sign offs were saved while this incident was open, of at least 5 that were sent.');
     assert.match(more.all, /How 2 of the saved ones went is not on record/);
-    assert.equal(file([], []).lead, 'The records show no saved or failed visitor sign off while this incident was open.');
+    // the read begins 10 minutes earlier and goes on for an hour, and those are not of this time
+    for (const saved of [[], [alone(T0 - MIN), alone(END + MIN)]]) assert.equal(file([], saved).lead, 'The records show no saved or failed visitor sign off while this incident was open.');
     // the emails and the slowest sign off are known of the ones on record only
     const rows = [row(T0 + MIN, 'saved', { email_state: 'sent' }), row(T0 + 2 * MIN, 'saved', { email_state: 'sent' })];
     assert.match(file(rows, [alone(T0 + 9 * MIN)]).all, /Thank you emails of the 2 saved ones on record: 2 sent\. The slowest of the 2 saved ones on record took 0\.1 s/);
@@ -162,7 +163,8 @@ test('an open incident: how a sign off of the last minutes went can still be wri
 test('one that came in shortly before the incident and was saved in it is told, and is not one of those sent in it', () => {
     const early = row(T0 - 20 * SEC, 'saved', { committed_at: new Date(T0 + 5 * SEC) });
     assert.equal(file([early], []).lead, '1 visitor sign off that came in shortly before was saved while this incident was open.');
-    assert.equal(file([early, row(T0 + MIN)], []).lead, '1 of 1 sign off sent while this incident was open was saved.');
+    const two = file([early, row(T0 + MIN)], []);
+    assert.deepEqual([two.lead, two.r.both.early], ['1 of 1 sign off sent while this incident was open was saved.', 1]);
     assert.match(file([row(T0 - 20 * SEC)], []).lead, /^The records show no saved or failed/);
 });
 
