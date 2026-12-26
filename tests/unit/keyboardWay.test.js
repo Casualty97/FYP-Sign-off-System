@@ -74,11 +74,12 @@ test('a page or a window with a bar at its lower edge keeps a focused field abov
     const css = read('admin.css').replace(/\/\*[\s\S]*?\*\//g, '');
     const bars = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => /position: sticky/.test(body) && /(?:^|[\s;])bottom: \d/.test(body)).map(([, name, body]) => [name.trim(), Number(/bottom: (\d+)/.exec(body)[1])]);
     assert.deepEqual(bars.map(([name]) => name), ['.pa-savebar', '.policy-modal-footer', '.va-savebar'], 'a new bar needs its room below');
-    const room = [...css.matchAll(/([^{}]+)\{ scroll-padding-bottom: (\d+)px; \}/g)].map(([, name, px]) => [name, Number(px)]);
-    for (const [bar, edge] of bars) assert.ok(room.some(([name, px]) => name.includes(bar) && px >= edge + 70), bar);
+    const narrow = /@media \(max-width: 640px\) \{ html:has\([^{]*\{ scroll-padding-bottom: (\d+)px; \} \}/.exec(css);
+    assert.ok(narrow, 'a narrow window has its own room');
+    const room = [...css.replace(narrow[0], '').matchAll(/([^{}]+)\{ scroll-padding-bottom: (\d+)px; \}/g)].map(([, name, px]) => [name, Number(px)]);
+    for (const [bar, edge] of bars) assert.ok(room.some(([name, px]) => name.includes(bar) && !name.includes('-confirm') && px >= edge + 70), bar);
     // what the bars were measured at, with 16 px under them
-    const narrow = /@media \(max-width: 640px\) \{ html:has\([^{]*\{ scroll-padding-bottom: (\d+)px/.exec(css);
-    assert.ok(narrow && Number(narrow[1]) > 168, 'a narrow window, where the buttons stand under the text');
+    assert.ok(Number(narrow[1]) > 168 && narrow[0].includes('.va-savebar'), 'a narrow window, where the buttons stand under the text');
     assert.ok(room.some(([name, px]) => name.includes('.va-savebar-confirm') && px > 225), 'the bar that asks for the password');
 });
 // <Jun Kai end>
