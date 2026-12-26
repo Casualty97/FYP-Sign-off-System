@@ -212,7 +212,7 @@ test('the server sends what the events said each time a fault was open, whether 
 
 test('an outage that began before the closing written before it has its own words', async () => {
     const [a, b, c, d] = [event('opened', 0, { title: 'Slow', severity: 'warn' }), event('resolved', 5, {}), event('reopened', 3, { title: 'Outage', severity: 'critical', past: true }), event('resolved', 10, { reason: 'database-back' })];
-    const { stretches } = (await loaded({ events: [a, c, b, d] })).incidents[0]; // in the order of their times, as the database sends them
+    const { stretches } = (await loaded({ events: [a, c, b, d, event('resolved', 12, {})] })).incidents[0]; // in the order of their times, as the database sends them
     assert.deepEqual(stretches.map((s) => [s.title, s.from - T, s.to - T]), [['Slow', 0, 5 * MIN], ['Outage', 3 * MIN, 10 * MIN]]);
 });
 
