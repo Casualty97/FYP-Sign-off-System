@@ -225,7 +225,7 @@ const FINGERPRINTS = {
         'secret-scan': '1a1da995ec73',
         'static': 'cc4099492bb0',
         'unit': '58a1401bd08f',
-        'unit-windows': '26478c224c35',
+        'unit-windows': 'd399499485f3',
         'smoke': '0fe0bc2ca4b8',
         'dependency-audit': 'a85d6434052f',
         'code-scan': '2c756f0f8aaa',

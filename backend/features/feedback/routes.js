@@ -133,7 +133,7 @@ function normalizePledgeTopics(userData = {}) {
 function parseFeedbackMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -910,7 +910,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
         try {
             let metadata = {};
             try {
-                metadata = feedback.metadata ? JSON.parse(feedback.metadata) : {};
+                metadata = feedback.metadata ? Object(JSON.parse(feedback.metadata)) : {}; // <Jun Kai/> a damaged one can hold the word null
             } catch {
                 metadata = {};
             }
