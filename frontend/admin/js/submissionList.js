@@ -108,7 +108,6 @@ function makeSubmissionList(cfg) {
         const mine = ++loads;
         const again = cfg.all().length > 0;
         waiting = true;
-        gone.clear();
         if (again) sayLoading('Loading the list again. The rows shown are from the last load.');
         else view.render();
         let rows = [], why = '';
@@ -125,8 +124,7 @@ function makeSubmissionList(cfg) {
         unread = why;
         sayLoading('');
         cfg.setAll(rows.filter((item) => !gone.has(Number(item.id))));
-        cfg.resetDecrypted();
-        cfg.refilter(); // draws page 1
+        cfg.refilter(); // draws page 1, with every email locked
     };
 
     view.pager = (totalItems, totalPages) => {
