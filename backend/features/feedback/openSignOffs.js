@@ -7,7 +7,7 @@
 // at every start. An entry ends when it is found not saved, after about 15 minutes of looking, or 15 minutes after it was
 // found saved. Each one needs a save that nobody could check for 5 s, and saves go one at a time, so in these 30 minutes
 // there are about 400 at most, a little over 1 MB. With an hour in which every commit breaks and no question gets an
-// answer the looking takes longer, because the questions wait for each other: 541 entries, about 1.5 MB.
+// answer the looking takes longer, because the questions wait for each other: about 540 entries, 1.5 MB.
 // <Jun Kai start>
 const crypto = require('crypto');
 const traceContext = require('../../core/traceContext');

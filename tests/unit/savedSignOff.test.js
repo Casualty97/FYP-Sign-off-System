@@ -300,7 +300,9 @@ test('a second tap asks MySQL itself: right after MySQL is back it gets the answ
     assert.match((await signOff(kiosk)).body.message, GONE);
     assert.match((await signOff(kiosk)).body.message, GONE, 'MySQL is still away');
     kiosk.look = HERE;
+    const asked = kiosk.looks.length;
     assert.equal((await signOff(kiosk)).status, 200);
+    assert.equal(kiosk.looks.length, asked + 1, 'one question, before the line of saves and not again in it');
     assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.told, rows(kiosk)], [1, 1, 1, [['error', kiosk.looks[0], 'sent']]]);
 
     const none = open();
