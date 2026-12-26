@@ -26,7 +26,8 @@ function watcher({ watching = true, tracingOn } = {}) {
     const clock = { at: Date.parse('2026-12-08T10:00:00.000Z') };
     const store = {
         wallSeen: (kind, id, createdAt) => { writes.push(['seen', kind, id, createdAt]); return Promise.resolve(); },
-        wallScreen: (kind, restarted) => { writes.push(['screen', kind, restarted]); return Promise.resolve(); }
+        wallScreen: (kind, restarted) => { writes.push(['screen', kind, restarted]); return Promise.resolve(); },
+        wallLost: (kind) => { writes.push(['lost', kind]); return Promise.resolve(); }
     };
     const watch = createWallWatch(store, { now: () => clock.at, ...(tracingOn ? { tracingOn } : {}) });
     if (watching) watch.watch();
@@ -190,6 +191,28 @@ test('a screen\'s last load is written at most every 10 seconds, for each kind',
     assert.deepEqual(screens, ['2d start', '3d start', '2d', '3d', '2d', '3d']);
 });
 
+test('a wall that got an error in place of its leaves starts again, and its next load still stamps what is new', () => {
+    const { watch, writes, clock } = watcher(), page = asked('/tree');
+    watch.failed(page);
+    assert.deepEqual(writes, [], 'a page that never had leaves lost none');
+    watch.saw(page, [leaf(1)], true);
+    for (const other of [page, page, asked('/tree?preview=1'), asked('/3dTree')]) watch.failed(other);
+    assert.deepEqual(writes.splice(0), [['screen', '2d', true], ['lost', '2d']], 'written once, and only for this wall');
+    for (const [leaves, want] of [[[leaf(1), leaf(2)], [['seen', '2d', 2, leaf(2).created_at], ['screen', '2d', true]]], [[leaf(1), leaf(2)], []]]) {
+        clock.at += 1000;
+        watch.saw(page, leaves, true);
+        assert.deepEqual(writes.splice(0), want);
+    }
+    watch.failed(page);
+    assert.deepEqual(writes, [['lost', '2d']], 'the next error counts again');
+    const off = watcher({ tracingOn: () => false }), broken = createWallWatch({ wallScreen: () => { throw new Error('x'); } }, { now: () => 5000 });
+    off.watch.failed(page);
+    broken.watch();
+    broken.saw(page, [leaf(1)], true);
+    for (const req of [page, null, { get headers() { throw new Error('x'); } }]) assert.doesNotThrow(() => broken.failed(req));
+    assert.deepEqual(off.writes, []);
+});
+
 test('saw() never throws and leaves no unhandled rejection, whatever goes wrong', async (t) => {
     const warn = t.mock.method(console, 'warn', () => {});
     const unhandled = [];
@@ -241,5 +264,14 @@ test('GET /api/tree tells the wall watch what it sent, after the reply, and whet
     assert.ok(calls.every((call) => call.replied), 'told once the reply was sent');
     assert.equal(calls[0].leaves[0].id, 11);
     assert.deepEqual(JSON.parse(JSON.stringify(calls[0].leaves)), sent[0], 'the same leaves the screen got');
+    // an answer without leaves: both questions of the route can fail, and the database may not be there yet
+    const failed = [], down = (part) => ({ all: (sql, params, callback) => callback(part.test(sql) ? new Error('down') : null, []) });
+    t.mock.method(wallWatch, 'failed', (req) => failed.push(req.headers.referer));
+    t.mock.method(console, 'error', () => {});
+    for (const db of [down(/vip/i), down(/FROM feedback/), null]) {
+        tree.setDatabase(db);
+        assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/tree`, { headers: { referer: `${WALL}/tree` } })).status, 500);
+    }
+    assert.deepEqual([failed, calls.length], [Array(3).fill(`${WALL}/tree`), 3]);
 });
 // <Jun Kai end>

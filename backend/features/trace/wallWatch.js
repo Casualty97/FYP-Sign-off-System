@@ -76,7 +76,7 @@ function createWallWatch(store = traceStore.store, { now = Date.now, tracingOn =
         // the first load since the server started, or since the screen came back: what it has now is where it starts,
         // apart from the fresh leaves. One that another load already showed keeps that first time (WALL_SEEN_SQL).
         if (!screen || at - screen.askedAt > AWAY_MS) {
-            screens[kind] = { shown, askedAt: at, writtenAt: at };
+            screens[kind] = { shown, askedAt: at, writtenAt: at, lost: false };
             traceStore.safely(() => store.wallScreen(kind, true));
             for (const leaf of shown.values()) {
                 const age = ageOf(leaf, at);
@@ -89,9 +89,10 @@ function createWallWatch(store = traceStore.store, { now = Date.now, tracingOn =
         }
         screen.shown = shown;
         screen.askedAt = at;
-        if (at - screen.writtenAt >= SCREEN_EVERY_MS) {
+        if (screen.lost || at - screen.writtenAt >= SCREEN_EVERY_MS) {
             screen.writtenAt = at;
-            traceStore.safely(() => store.wallScreen(kind, false));
+            traceStore.safely(() => store.wallScreen(kind, screen.lost));
+            screen.lost = false;
         }
     }
 
@@ -109,11 +110,23 @@ function createWallWatch(store = traceStore.store, { now = Date.now, tracingOn =
             } catch (error) {
                 traceStore.reportOnce(error);
             }
+        },
+        // Called when GET /api/tree answers with an error. The wall page then shows no leaves until it gets them again, and they
+        // come back one after the other like new ones, so it counts as a page that has just started. Never throws.
+        failed(req) {
+            try {
+                const kind = watching && tracingOn() && wallKind(req), screen = kind && screens[kind];
+                if (!screen || screen.lost) return;
+                screen.lost = true;
+                traceStore.safely(() => store.wallLost(kind));
+            } catch (error) {
+                traceStore.reportOnce(error);
+            }
         }
     };
 }
 
 const wallWatch = createWallWatch();
 
-module.exports = { watch: wallWatch.watch, saw: wallWatch.saw, createWallWatch, wallKind, AWAY_MS, FRESH_MS, SLACK_MS };
+module.exports = { watch: wallWatch.watch, saw: wallWatch.saw, failed: wallWatch.failed, createWallWatch, wallKind, AWAY_MS, FRESH_MS, SLACK_MS };
 // <Jun Kai end>
