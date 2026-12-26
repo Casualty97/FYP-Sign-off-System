@@ -31,7 +31,10 @@ const STEP_PAUSE_MS = 3000;              // pause between two steps
 const RECOVERY_PAUSE_MS = 10000;         // pause after the last step before the recovery step
 // the options of a run: visitors per tablet, repeats of the whole step list and warm up visitors. The address
 // limit is 1000 requests a minute and a visitor sends 4, so 50 visitors on one tablet address stay far below it.
-const PER_TABLET = { min: 1, max: 100, fallback: 10 }; // 100 lets the 1 tablet step reach a p95
+const PER_TABLET = { min: 1, max: 500, fallback: 10 }; // 100 lets the 1 tablet step reach a p95, more is for a steady run
+// The kiosk stops one device after 120 photos and sign offs in 10 minutes (backend/core/requestLimit.js), which are 40
+// visitors. A tablet of the lab makes no pause, so it is there within seconds: it goes on from a new address before that
+const VISITORS_PER_ADDRESS = 30;
 const REPEAT = { min: 1, max: 5, fallback: 1 };
 const WARM_UP = { min: 0, max: 20, fallback: 3 };
 const MAX_ROUNDS = 250;                  // each round gets its own 127.77.<round>.x addresses
@@ -295,6 +298,10 @@ function acrossRepeats(steps) {
     }));
 }
 
+// 127.<77 and up>.<round>.<tablet>: a new address for every tablet of every round, so no limit carries over between
+// rounds, and one more for every 30 visitors. visitor counts from 1
+const addressOf = ({ seq, index, visitor }) => `127.${77 + Math.floor((visitor - 1) / VISITORS_PER_ADDRESS)}.${seq}.${index + 1}`;
+
 // The run's options from the command line. A value that is given but not usable is refused, never quietly
 // changed, so the saved result always says what was really asked for.
 function runOptions(get) {
@@ -452,7 +459,7 @@ async function runHeader({ root, conn = null, run = require('child_process').exe
 
 module.exports = {
     runHeader, REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MIN_P95_SAMPLES, MIN_P50_SAMPLES, KIOSK_PORT_OFFSET, kioskPortOf, serverPlan, wallBook, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
-    REQUEST_TIMEOUT_MS, LEAF_WAIT_MS, STEP_PAUSE_MS, RECOVERY_PAUSE_MS, PER_TABLET, REPEAT, WARM_UP, MAX_ROUNDS, HASHED_SETTINGS,
+    REQUEST_TIMEOUT_MS, LEAF_WAIT_MS, STEP_PAUSE_MS, RECOVERY_PAUSE_MS, PER_TABLET, VISITORS_PER_ADDRESS, addressOf, REPEAT, WARM_UP, MAX_ROUNDS, HASHED_SETTINGS,
     isLoopbackHost, refusals, serverEnv, percentile, spread, failureKind, summariseStep, stopReason, verdict, recoveryLine, splitCopies,
     acrossRepeats, runOptions, runSchedule, runRounds, runSettings, fileHashes, MAX_VISITORS,
 };
