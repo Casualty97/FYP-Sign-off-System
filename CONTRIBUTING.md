@@ -34,7 +34,7 @@ starts at once                         starts when "changes" is done (about 15 s
   secret-scan                            installer-checks    only when the installer is touched
   static (ESLint, contracts)             package (3 parts)   only when the installer is touched
   unit (2 parts, Linux)                  put-back (3 parts)  only when the installer is touched
-  unit-windows (4 parts)                 power-cut (4 parts) only when the installer is touched
+  unit-windows (4 parts)                 power-cut (6 parts) only when the installer is touched
   dependency-audit                       app-scan            only when the servers are touched
   code-scan (CodeQL, 2 languages)
         |                                      |

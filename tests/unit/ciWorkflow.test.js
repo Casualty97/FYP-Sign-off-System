@@ -250,7 +250,7 @@ const FINGERPRINTS = {
         'app-scan': 'a03cf3debc2d',
         'installer-checks': '07d78bb4ce20',
         'package': 'aeea21a8a91c',
-        'power-cut': '7d621910449a',
+        'power-cut': '9800a9d08296',
         'put-back': '852513c25594',
         'ci-summary': '35843f109d90',
         'scan-summary': 'b08f647e51e7',

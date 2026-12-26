@@ -8,7 +8,7 @@
 # The folders are made up ones in the temp folder. MySQL, the setup program and the servers are stand ins (the "database"
 # is one text file), so nothing is installed or started. put-back.ps1 does the same with the real package on a runner.
 #   powershell -File tests\install\power-cut.test.ps1 [-Twice]      -Twice: a second cut in every repair, takes much longer
-#   ... -Part 1/4      a quarter of the work, the way CI runs it on four runners at the same time (parts.ps1)
+#   ... -Part 1/6      a sixth of the work, the way CI runs it on six runners at the same time (parts.ps1)
 # <Jun Kai start>
 param([switch]$Twice, [ValidatePattern('^[1-9]/[1-9]$')][string]$Part = '1/1')
 . (Join-Path $PSScriptRoot 'parts.ps1')

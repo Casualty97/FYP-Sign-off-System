@@ -344,12 +344,12 @@ CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.
 build, which old backups an update deletes, and that every command the scripts call exists). They make their own small
 files, so they do not wait for the package.
 
-CI job `power-cut` (four runners that share the work, at the same time): `tests/install/power-cut.test.ps1` cuts an update, an
+CI job `power-cut` (six runners that share the work, at the same time): `tests/install/power-cut.test.ps1` cuts an update, an
 uninstall and an install over kept data off after every single file operation, on made up folders with stand ins for MySQL
 and the servers. After each cut it starts the kiosk, lets a visitor sign off, tries the uninstall, and runs the installer
 again, always through `Invoke-Install` and `Invoke-Uninstall`, the functions behind `install.cmd` and `uninstall.cmd`. With
 `-Twice` every repair is cut off once more, which takes much longer, so CI does not do it. The cases without a cut
-run once, in one of the parts. `ci-summary` proves that the four parts together did every cut and those cases.
+run once, in one of the parts. `ci-summary` proves that the six parts together did every cut and those cases.
 
 CI job `package` (three more Windows runners, at the same time): each one builds the package, then runs its part of
 `tests/install/package-flow.ps1`. A part that needs an installed kiosk with a visitor installs one itself, so no runner

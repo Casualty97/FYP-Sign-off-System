@@ -586,14 +586,15 @@ jobs:
           if-no-files-found: ignore
 
   # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. In one
-  # piece it takes about 20 minutes, so four runners share the work, and ci-summary proves that they did all of it.
+  # piece it takes about 17 minutes, so six runners share the work, and ci-summary proves that they did all of it. Six,
+  # because a runner can be less than half as fast as usual, and with three parts such a one ran into the limit of 15 minutes.
   power-cut:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     timeout-minutes: 15
     outputs:
@@ -601,6 +602,8 @@ jobs:
       part2: ${{ steps.cuts.outputs.part2 }}
       part3: ${{ steps.cuts.outputs.part3 }}
       part4: ${{ steps.cuts.outputs.part4 }}
+      part5: ${{ steps.cuts.outputs.part5 }}
+      part6: ${{ steps.cuts.outputs.part6 }}
     steps:
       - uses: actions/checkout@v7
       - name: Every state a power cut can leave (no install)
