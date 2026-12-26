@@ -111,7 +111,7 @@ function Invoke-Setup($App, $SetupArgs, $StdIn) {
     Write-Db "001,002|$($p[1])|changed"; Tick 'changes'
     return 0
 }
-function Start-Kiosk { $script:starts++; Tick 'start'; if ($signOffInCheck) { $script:signOffInCheck = $false; Add-Person 'InCheck' } }
+function Start-Kiosk { $script:starts++; Tick 'start'; if ($signOffInCheck) { $script:signOffInCheck = $false; Add-Person 'InCheck'; $script:signedOff = @('InCheck') } }
 function Stop-KioskServers { return 0 }
 function Wait-KioskReady { return $true }
 function Test-TcpOpen { return $true }
@@ -334,9 +334,10 @@ function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
     # the next run: what its repair left, and what is there at its end. An update that has to fail puts everything back
     $fails = $TestFail -or $migration -eq 'fails half way'
     for ($try = 1; $try -le 3; $try++) {
-        $watch = $People; $end = Invoke-Update; $watch = $null; $was = $lost
-        # with a sign off in the check the failed version stays, and that is exit 3
-        $fault = Get-Fault $(if ($fails -and $end -eq $(if ((Read-Db) -like '*:InCheck*') { 'STOP:3' } else { 'STOP:1' })) { 'done' } else { $end }) $People
+        $script:signedOff = @(); $watch = $People; $end = Invoke-Update; $watch = $null; $was = $lost; $People += $script:signedOff
+        # with a sign off in the check of this run the failed version stays, and that is exit 3
+        $stays = $script:signedOff.Count -and (Test-Has 'visitors saved something after the backup')
+        $fault = Get-Fault $(if ($fails -and $end -eq $(if ($stays) { 'STOP:3' } else { 'STOP:1' })) { 'done' } else { $end }) $People
         if ($try -gt 1) { $script:lost = $was }
         if (-not $fault -and -not $mid) { break }
         if ($try -eq 1) { Add-Bad "$Where | at sign in: $boot | the next run, after its repair: $mid | at its end: $fault" }
@@ -719,7 +720,7 @@ try {
                 if ($stop -is [int]) { $n = 0; $cut = $stop } elseif ($stop -like 'No*') { $admin = 'no' } else { $hold = $stop }
                 Stop-Uninstall
                 $hold = ''; $admin = 'yes'
-                if ($stop -is [int]) { Use-Copy $frozen } 
+                if ($stop -is [int]) { Use-Copy $frozen }
                 Test-Cut "$name ($at)" @('Ann', 'Ben') 1
             }
             Write-Host "     $($name -replace ', stopped.*'): $($ends.Count) ways to stop, $($states - $before) different states"
