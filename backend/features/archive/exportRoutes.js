@@ -70,7 +70,7 @@ const { readPledgeTopics } = require('../pledgeboard/topics');
 const { formatPledgeRow } = require('../pledgeboard/routes'); // the status of a pledge as the pledge board shows it
 const { isFeedbackFlagged } = require('../analysis/flagged'); // the check that Pulse and the tree use
 const parametersConfigStore = require('../parameters/store');
-const { pdfLines } = require('./pdfText');
+const { pdfText, widthOf } = require('./pdfText');
 const { topicsOf, appendAndWait } = require('./visitorWriter');
 // <Jun Kai end>
 
@@ -381,14 +381,17 @@ function parseMetadata(metadata) {
     }
 }
 
-// <Jun Kai start> only a text can be a class, and one with a flagged word is not printed either
-const NO_CLASS = 'Not provided';
+const NO_CLASS = 'Not provided'; // <Jun Kai/>
 function getGroupFromMetadata(metadata) {
-    const group = ['classGroup', 'className', 'schoolClass', 'course', 'department', 'group'].map((name) => metadata[name])
-        .find((value) => typeof value === 'string' && value.trim());
-    return group && !isFeedbackFlagged([group]) ? group.trim() : NO_CLASS;
+    const group = // <Jun Kai/>
+        metadata.classGroup ||
+        metadata.className ||
+        metadata.schoolClass ||
+        metadata.course ||
+        metadata.department ||
+        metadata.group;
+    return typeof group === 'string' && group.trim() && !isFeedbackFlagged([group]) ? group.trim() : NO_CLASS; // <Jun Kai/> a damaged one can hold an object
 }
-// <Jun Kai end>
 
 function queryAll(sql, params = []) {
     return new Promise((resolve, reject) => {
@@ -522,7 +525,7 @@ async function buildSchoolImpactReport() {
         .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic));
     // <Jun Kai start> the kiosk pages ask for no class, so the part about classes is only there when somebody gave one. A list
     // that is cut says so in its title
-    const classes = classCounts.size === (classCounts.has(NO_CLASS) ? 1 : 0) ? [] : Array.from(classCounts.values());
+    const classes = [...classCounts.keys()].some((name) => name !== NO_CLASS) ? Array.from(classCounts.values()) : [];
     report.classParticipation = classes
         .sort((a, b) => b.pledgeCount - a.pledgeCount || a.group.localeCompare(b.group))
         .slice(0, 12);
@@ -598,7 +601,7 @@ function generateSchoolImpactPDF(report) {
         `Pending pledges: ${report.stats.pendingPledges}`,
         // <Jun Kai start>
         `Rejected pledges: ${report.stats.rejectedPledges}`,
-        `Flagged pledges: ${report.stats.flaggedPledges} of the approved ones have a flagged word, so they are never printed here`,
+        `Flagged pledges: ${report.stats.flaggedPledges} (approved ones with a flagged word, never printed here)`,
         `Photo submissions: ${report.stats.photoSubmissions}`,
         `Campaign progress this month: ${report.stats.pledgesThisMonth}/${report.campaignGoal} pledges (${report.stats.campaignProgressPercent}%)`
     ]);
@@ -619,12 +622,42 @@ function generateSchoolImpactPDF(report) {
     return createSimplePdf(lines);
 }
 
-// <Jun Kai/> value: the bytes of the text as pdfText.js gives them
 function escapePdfText(value) {
     return String(value || '')
         .replace(/\\/g, '\\\\')
         .replace(/\(/g, '\\(')
         .replace(/\)/g, '\\)');
+}
+
+// <Jun Kai/> by the width of the letters, so that no line runs off the page
+function wrapPdfLine(line, maxWidth = 487) {
+    const text = String(line || '');
+    if (widthOf(text) <= maxWidth) return [text];
+
+    const words = text.split(/\s+/);
+    const lines = [];
+    let current = '';
+
+    words.forEach((word) => {
+        const next = current ? `${current} ${word}` : word;
+        if (widthOf(next) > maxWidth && current) {
+            lines.push(current);
+            current = word;
+        } else {
+            current = next;
+        }
+        // <Jun Kai start> one word that is wider than the page
+        while (widthOf(current) > maxWidth) {
+            let end = 1;
+            while (widthOf(current.slice(0, end + 1)) <= maxWidth) end++;
+            lines.push(current.slice(0, end));
+            current = current.slice(end);
+        }
+        // <Jun Kai end>
+    });
+
+    if (current) lines.push(current);
+    return lines;
 }
 
 async function createSimplePdf(lines) { // <Jun Kai/>
@@ -638,20 +671,21 @@ async function createSimplePdf(lines) { // <Jun Kai/>
     let currentPage = [];
     let y = topY;
 
-    // <Jun Kai start> a part is a line of text, or a picture of a text that the font of the PDF does not have
-    for (const line of lines) {
-        for (const part of line === '' ? [{ text: '' }] : await pdfLines(line)) {
-            const below = part.picture ? part.height - 9 : 0; // y is the foot of the first line of letters
-            if (y - below < bottomY) {
+    const texts = []; // <Jun Kai/> the bytes of each line, or a picture of a text that the font of the PDF does not have
+    for (const line of lines) texts.push(await pdfText(line)); // <Jun Kai/>
+    texts.forEach((line) => {
+        const wrapped = line.picture ? [''] : wrapPdfLine(line.text); // <Jun Kai/>
+        const below = line.picture ? line.height - 9 : 0; // <Jun Kai/> how far a picture goes under the foot of its first line
+        wrapped.forEach((wrappedLine) => {
+            if (y - below < bottomY) { // <Jun Kai/>
                 pages.push(currentPage);
                 currentPage = [];
                 y = topY;
             }
-            currentPage.push({ ...part, x: marginX, y: y - below });
-            y -= line === '' ? 10 : lineHeight + Math.max(0, below - 3);
-        }
-    }
-    // <Jun Kai end>
+            currentPage.push({ ...line, text: wrappedLine, x: marginX, y: y - below }); // <Jun Kai/>
+            y -= line.text === '' ? 10 : lineHeight + Math.max(0, below - 3); // <Jun Kai/>
+        });
+    });
 
     if (currentPage.length) pages.push(currentPage);
 
@@ -670,9 +704,9 @@ async function createSimplePdf(lines) { // <Jun Kai/>
             'BT',
             '/F1 10 Tf',
             '14 TL',
-            ...pageLines.filter(line => !line.picture).map(line => `1 0 0 1 ${line.x} ${line.y} Tm (${escapePdfText(line.text)}) Tj`),
-            // <Jun Kai start>
+            ...pageLines.map(line => `1 0 0 1 ${line.x} ${line.y} Tm (${escapePdfText(line.text)}) Tj`),
             'ET',
+            // <Jun Kai start>
             ...pictures.map((line, i) => `q ${line.width} 0 0 ${line.height} ${line.x} ${line.y} cm /P${i} Do Q`)
         ].join('\n');
         const pictureIds = pictures.map((line) => addObject(`<< /Type /XObject /Subtype /Image /Width ${line.pixels[0]} /Height ${line.pixels[1]} /ColorSpace /DeviceGray /BitsPerComponent 8 /Decode [1 0] /Filter /FlateDecode /Length ${line.picture.length} >>\nstream\n${line.picture}\nendstream`));
@@ -979,7 +1013,7 @@ Notes:
             res.on('close', () => archive.destroy()); // a download that was stopped
             packPhotos(archive, feedbackRows).then((photos) => {
                 archive.append(readme(photos), { name: 'readme.txt' });
-                archive.finalize();
+                return archive.finalize();
             }).catch((error) => (res.destroyed ? resolve() : reject(error)));
             // <Jun Kai end>
         });

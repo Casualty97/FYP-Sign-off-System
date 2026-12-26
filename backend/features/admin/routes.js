@@ -564,21 +564,19 @@ const { logAudit } = require('../../core/audit');
 
 // Lost & Found reports for the admin Administration section - changes made by nick
 router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
-    const failed = (err) => {
-        console.error('Error loading Lost & Found reports:', err);
-        res.status(500).json({ success: false, error: err.message });
-    };
-    // <Jun Kai/> the database counts all reports, because the list does not hold every resolved one
-    lostFoundStore.countLostFoundReports((countErr, counts) => countErr ? failed(countErr) : lostFoundStore.listLostFoundReports((err, reports) => {
-        if (err) return failed(err);
+    lostFoundStore.listLostFoundReports((err, reports, counts) => { // <Jun Kai/> counts: of all reports, the list leaves out old resolved ones
+        if (err) {
+            console.error('Error loading Lost & Found reports:', err);
+            return res.status(500).json({ success: false, error: err.message });
+        }
 
         res.json({
             success: true,
-            counts,
+            counts, // <Jun Kai/>
             // <Jun Kai/> no contact (only through the password check below)
             reports: (reports || []).map(lostFoundContact.withoutContact)
         });
-    }));
+    });
 });
 
 // <Jun Kai start> the contact of one report, after the System Admin types their password again (like /decrypt-email)
@@ -661,7 +659,7 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
             return res.status(500).json({ success: false, error: feedbackErr.message });
         }
 
-        lostFoundStore.countLostFoundReports((lostFoundErr, counts) => { // <Jun Kai/>
+        lostFoundStore.countLostFoundReports((lostFoundErr, reports) => { // <Jun Kai/> one row for each status and type
             if (lostFoundErr) {
                 console.error('Error loading Lost & Found analytics:', lostFoundErr);
                 return res.status(500).json({ success: false, error: lostFoundErr.message });
@@ -707,17 +705,17 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
                 }
             });
 
-            counts.forEach(group => { // <Jun Kai/>
-                const status = String(group.status || 'new').toLowerCase();
-                const type = String(group.report_type || '').toLowerCase();
+            reports.forEach(report => {
+                const status = String(report.status || 'new').toLowerCase();
+                const type = String(report.report_type || '').toLowerCase();
                 if (analytics.lostFound.byStatus[status] !== undefined) {
-                    analytics.lostFound.byStatus[status] += Number(group.reports);
+                    analytics.lostFound.byStatus[status] += Number(report.reports); // <Jun Kai/>
                 }
                 if (analytics.lostFound.byType[type] !== undefined) {
-                    analytics.lostFound.byType[type] += Number(group.reports);
+                    analytics.lostFound.byType[type] += Number(report.reports); // <Jun Kai/>
                 }
-                analytics.lostFound.total += Number(group.reports);
-                analytics.lostFound.withPhotos += Number(group.photos);
+                analytics.lostFound.total += Number(report.reports); // <Jun Kai/>
+                analytics.lostFound.withPhotos += Number(report.photos); // <Jun Kai/>
             });
 
             res.json({ success: true, analytics });

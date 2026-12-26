@@ -154,8 +154,8 @@ function createLostFoundReport(payload, callback) {
 }
 
 // <Jun Kai/> the page gets every report that is not resolved, whatever its age, and the newest RESOLVED_LISTED resolved
-// ones: a plain limit dropped the oldest open reports first. The file gets every report. Neither reads feedback_progress, the
-// kiosk answers saved with a report, which can hold the name and email of the visitor
+// ones, with the numbers of all of them: a plain limit dropped the oldest open reports first. The file gets every report.
+// Neither reads feedback_progress, the kiosk answers saved with a report, which can hold the name and email of the visitor
 const RESOLVED_LISTED = 500;
 const ON_THE_PAGE = `status <> 'resolved' OR id IN (SELECT id FROM (SELECT id FROM lost_found_reports
     WHERE status = 'resolved' ORDER BY created_at DESC, id DESC LIMIT ${RESOLVED_LISTED}) AS newest)`;
@@ -184,7 +184,7 @@ function listLostFoundReports(callback, { every = false } = {}) {
             FROM lost_found_reports
             WHERE ${every ? '1 = 1' : ON_THE_PAGE}
             ORDER BY created_at DESC, id DESC
-        `, [], callback);
+        `, [], every ? callback : (err, rows) => (err ? callback(err) : countLostFoundReports((countErr, counts) => callback(countErr, rows, counts)))); // <Jun Kai/>
     });
 }
 
