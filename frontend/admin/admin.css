@@ -11088,6 +11088,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-usual-note { margin: 4px 0 0; font-size: 13px; line-height: 1.4; }
 /* "Replay in the twin" under the four steps: the button, with what it does beside it, or under it when the sheet is narrow */
 .rf-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; }
+.rf-sheet-in [data-rf="again"] { margin-top: 12px; }
 .rf-replay span { flex: 1 1 180px; font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */

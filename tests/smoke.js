@@ -611,6 +611,8 @@ async function archiveStep(cookie) {
       }, { headers: { cookie } });
       // the recent feedback of the live twin: the list query and the wall screens' state run on this database
       await expect('GET /api/admin/twin/traces?limit=5 with the session', `${BASE}/api/admin/twin/traces?limit=5`, (r) => r.body && r.body.success === true && Array.isArray(r.body.traces) && r.body.traces.length <= 5 && !!r.body.walls && '2d' in r.body.walls && '3d' in r.body.walls && [null, '2d', '3d'].includes(r.body.display) && !Number.isNaN(Date.parse(r.body.at)) || r.text.slice(0, 160), { headers: { cookie } });
+      // one sign off by the two kinds of link: both questions run on this database, and neither names one that is there
+      for (const of of ['4000000000', 't4000000000-1000000000000']) await expect(`GET /api/admin/twin/signoff?of=${of} with the session`, `${BASE}/api/admin/twin/signoff?of=${of}`, (r) => r.body && r.body.success === true && r.body.trace === null && r.body.saved_at === null && r.body.kept_days === 30 || `answer=${JSON.stringify(r.body).slice(0, 120)}`, { headers: { cookie } });
       // <Jun Kai end>
       // <Jun Kai end>
       await expect('GET /api/admin/server/automation with the session', `${BASE}/api/admin/server/automation`, (r) => r.body && r.body.success === true && r.body.automation && r.body.automation.enabled === false || `automation=${JSON.stringify(r.body && r.body.automation).slice(0, 120)}`, { headers: { cookie } });

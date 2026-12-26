@@ -1150,6 +1150,7 @@ function handleLogout() {
     let signedOutByItself = false;
     try { signedOutByItself = Boolean(localStorage.getItem(ADMIN_SIGNOUT_NOTE_KEY)); } catch { /* storage switched off */ }
     if (!signedOutByItself && location.hash && !/^#reset=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    history.replaceState(null, ''); // the way back from a journey (maintenanceSignOff.js) was this account's
     // <Jun Kai end>
 
     // Reload page to ensure clean state for next login
