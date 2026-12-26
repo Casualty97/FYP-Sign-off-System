@@ -1732,7 +1732,10 @@ function buildInsightCategories(items, categories, sentimentFilter) {
         .slice(0, 5);
 }
 
-function buildSuggestedActions(concerns, sentiment) {
+// <Jun Kai/> when the Dashboard asks for a review, the report by the rules never says that there is nothing to act on
+const asksForReview = (negative, opinions) => negative >= 3 && negative / opinions >= 0.3;
+
+function buildSuggestedActions(concerns, sentiment, byRules) {
     const total = sentiment.total || 0;
     const actions = concerns
         .filter(concern => concern.action)
@@ -1743,10 +1746,10 @@ function buildSuggestedActions(concerns, sentiment) {
             priority: concern.count >= 3 ? 'High' : 'Medium'
         }));
 
-    if (manyNegative(sentiment)) { // <Jun Kai/> says how many, there is no normal value to compare with
+    if (manyNegative(sentiment) || (byRules && asksForReview(sentiment.negative, total))) { // <Jun Kai/> says how many, there is no normal value to compare with
         actions.unshift({
             title: 'Many negative answers',
-            action: `${sentiment.negative} of ${total} responses are negative. Read the newest ones and repair what they name most often.`,
+            action: `${sentiment.negative} of ${total} counted responses are negative. Read the newest ones and repair what they name most often.`,
             priority: 'High'
         });
     }
@@ -1824,8 +1827,9 @@ function getInterventionAlerts(counts, health, campaign = null) {
     const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
     const thisWeek = texts.filter(item => item.thisWeek);
     // what needs a review is not archived yet; a topic is compared with all of last week, archived or not
-    const negativeThisWeek = sum(thisWeek.filter(item => judge(item.text, item.question).tone === 'negative'), 'open'); // the rule of Feedback Reports
-    const openThisWeek = sum(thisWeek, 'open'), negativeRate = negativeThisWeek > 0 ? negativeThisWeek / openThisWeek : 0;
+    const judged = thisWeek.map(item => ({ open: item.open, ...judge(item.text, item.question) })).filter(one => one.words.length > 0); // the rule of Feedback Reports
+    const answersThisWeek = sum(thisWeek, 'open'), opinionsThisWeek = sum(judged, 'open');
+    const negativeThisWeek = sum(judged.filter(one => one.tone === 'negative'), 'open');
     // <Jun Kai end>
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
@@ -1863,29 +1867,19 @@ function getInterventionAlerts(counts, health, campaign = null) {
         ));
     }
 
-    // <Jun Kai start> two alerts, each with its own title: negative answers, and pledges that wait on the Pledgeboard
-    if (negativeThisWeek >= 3 && negativeRate >= 0.3) {
+    const manyNegativeAnswers = asksForReview(negativeThisWeek, opinionsThisWeek); // <Jun Kai/>
+    if (manyNegativeAnswers || counts.waiting >= 2) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
-            negativeThisWeek >= 5 ? 'high' : 'medium',
-            'Negative feedback needs review',
-            `${negativeThisWeek} of the ${openThisWeek} answers of this week that are not archived are negative.`,
-            'Open Feedback Reports and resolve the repeated concern before the next kiosk session.',
-            `${negativeThisWeek} negative`
+            (manyNegativeAnswers && negativeThisWeek >= 5) || counts.waiting >= 4 ? 'high' : 'medium', // <Jun Kai/>
+            manyNegativeAnswers ? 'Negative feedback needs review' : 'Pledges wait for a decision', // <Jun Kai/>
+            `${negativeThisWeek} of ${opinionsThisWeek} opinions are negative this week (answers read: ${answersThisWeek}). Pledges waiting for a decision: ${counts.waiting}.`, // <Jun Kai/>
+            // <Jun Kai start>
+            manyNegativeAnswers ? 'Open the feedback insight summary and pledge moderation table, then resolve the repeated concern before the next kiosk session.' : 'Open the Pledgeboard page and approve or reject the pledges that wait.',
+            manyNegativeAnswers ? `${negativeThisWeek} negative` : `${counts.waiting} waiting`
+            // <Jun Kai end>
         ));
     }
-
-    if (counts.waiting >= 2) {
-        alerts.push(buildInterventionAlert(
-            'pledges-waiting',
-            counts.waiting >= 4 ? 'high' : 'medium',
-            'Pledges wait for a decision',
-            `${counts.waiting} pledges wait on the Pledgeboard until somebody approves or rejects them.`,
-            'Open Pledgeboard, show the pending ones and approve or reject each.',
-            `${counts.waiting} waiting`
-        ));
-    }
-    // <Jun Kai end>
 
     const storageIssue = health?.storage && health.storage.ok === false;
     // <Jun Kai/> with the camera switched off on Parameters a visitor at the kiosk has no photo step, so few photos say nothing
@@ -2033,7 +2027,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             }
             // <Jun Kai end>
 
-            const items = rawItems.map(item => {
+            const judged = rawItems.map(item => { // <Jun Kai/>
                 // <Jun Kai start>
                 if (!usesModel) {
                     const { tone, words, about } = judge(item.text, item.question);
@@ -2050,6 +2044,8 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             });
 
             throwIfAnalysisAborted(signal);
+            // <Jun Kai/> by the rules, "Climate Change" or "I learned about turtles" is read but judges nothing, so it is no opinion
+            const items = usesModel ? judged : judged.filter(item => item.words.length > 0);
 
             const sentiment = items.reduce((counts, item) => {
                 counts[item.sentiment]++;
@@ -2071,10 +2067,11 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 
             const suggestedActions = buildSuggestedActions(
                 topConcerns,
-                sentiment
+                sentiment,
+                !usesModel // <Jun Kai/>
             );
 
-            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments, pledgesLeftOut); // <Jun Kai/>
+            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments, pledgesLeftOut, rawItems); // <Jun Kai/>
 
             return res.json({
                 success: true,

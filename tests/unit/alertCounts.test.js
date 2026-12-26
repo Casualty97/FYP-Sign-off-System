@@ -45,7 +45,7 @@ const part = (from, to) => { const start = source.indexOf(from); assert.ok(start
 const { judge, names } = require('../../backend/features/analysis/wordRules');
 let health = null, campaign = {}, route = null;
 new Function('router', 'auth', 'require', 'resolveHealthDetails', 'parametersConfigStore', 'normalizeInsightText', 'judge', 'names',
-    part("\nrouter.get('/intervention-alerts'", '// RP Xperience Centre Journey Passport dashboard summary') + part('\nfunction isUsefulInsightText(', '\nfunction countKeywordHits(') + part('\nfunction buildInterventionAlert(', '// AI Insight Summary for admin feedback analysis'))(
+    part("\nrouter.get('/intervention-alerts'", '// RP Xperience Centre Journey Passport dashboard summary') + part('\nfunction isUsefulInsightText(', '\nfunction countKeywordHits(') + part('\nconst asksForReview = ', '\nfunction buildSuggestedActions(') + part('\nfunction buildInterventionAlert(', '// AI Insight Summary for admin feedback analysis'))(
     { get: (url, ...handlers) => { route = handlers.at(-1); } }, {}, () => alertCounts, () => health, { readParametersConfig: () => ({ campaignSettings: campaign }) },
     (value) => String(value || '').replace(/\s+/g, ' ').trim(), judge, names);
 const answer = () => new Promise((resolve) => { const res = { code: 200, status(code) { res.code = code; return res; }, json: (body) => resolve({ status: res.code, body }) }; route({ query: {} }, res); });
@@ -85,7 +85,7 @@ test('a topic that did grow is told with the numbers of both whole weeks', async
     assert.equal((await alerts())[0].title, 'Solar comments increased this week');
 });
 
-test('a pledge waits when the Pledgeboard says so, however old it is, and has its own alert', async () => {
+test('a pledge waits when the Pledgeboard says so, however old it is', async () => {
     const bad = (metadata, more) => add(1, '2026-09-01', { comment: 'I hate this', metadata: metadata && JSON.stringify(metadata), ...more });
     for (let i = 0; i < 5; i++) add(1, '2026-12-24', { metadata: '{"pledgeStatus":"pending"}' }); // friendly: the Pledgeboard shows these as approved
     bad({ pledgeSentiment: 'negative', pledgeStatus: 'approved' }); bad({ pledgeSentiment: 'negative', pledgeStatus: 'rejected' });
@@ -95,17 +95,17 @@ test('a pledge waits when the Pledgeboard says so, however old it is, and has it
     assert.deepEqual(await ids(), []);
     bad({ pledgeSentiment: 'negative' });
     const [alert, ...others] = await alerts();
-    assert.deepEqual([others.length, alert.severity, alert.title, alert.message], [0, 'medium', 'Pledges wait for a decision', '2 pledges wait on the Pledgeboard until somebody approves or rejects them.']);
+    assert.deepEqual([others.length, alert.severity, alert.title, alert.message], [0, 'medium', 'Pledges wait for a decision', '0 of 0 opinions are negative this week (answers read: 5). Pledges waiting for a decision: 2.']);
     bad({ pledgeSentiment: 'negative' }); bad({ pledgeSentiment: 'negative' });
-    assert.deepEqual(await ids(), ['high pledges-waiting']);
+    assert.deepEqual(await ids(), ['high negative-feedback-spike']);
 });
 
 test('negative answers of this week that are not archived ask for a review, and the question counts', async () => {
     add(3, '2026-12-22', { answers: ['The floor was dirty', 'ok'] }); add(4, '2026-12-19', { answers: ['The floor was dirty'] });
     const [alert, ...others] = await alerts();
-    assert.deepEqual([others.length, alert.id, alert.severity, alert.message], [0, 'negative-feedback-spike', 'medium', '3 of the 6 answers of this week that are not archived are negative.']);
+    assert.deepEqual([others.length, alert.id, alert.severity, alert.message], [0, 'negative-feedback-spike', 'medium', '3 of 6 opinions are negative this week (answers read: 6). Pledges waiting for a decision: 0.']);
     add(7, '2026-12-22', { answers: ['The floor was dirty'], comment: null, archive_status: 'archived' });
-    assert.equal((await alerts())[0].message, '3 of the 6 answers of this week that are not archived are negative.');
+    assert.match((await alerts())[0].message, /^3 of 6 opinions are negative this week \(answers read: 6\)/);
     add(5, '2026-12-23', { answers: ['ok'] });
     assert.deepEqual(await ids(), [], '3 of 11 are less than 30%');
     signOffs.splice(-5); signOffs[0].archive_status = 'archived';
@@ -114,6 +114,15 @@ test('negative answers of this week that are not archived ask for a review, and 
     assert.deepEqual(await ids(), [], 'a lesson, no complaint');
     signOffs.forEach((row) => { row.question = VISIT; });
     assert.deepEqual(await ids(), ['medium negative-feedback-spike']);
+});
+
+test('the share is taken from the opinions, and an archived answer is in none of the three numbers', async () => {
+    const say = (n, text, more) => add(n, '2026-12-22', { answers: [text], ...more });
+    say(4, 'The floor was dirty'); say(1, 'The staff were rude'); say(2, 'It was fun'); say(1, 'ok'); say(12, 'Solar panels follow the sun');
+    say(6, 'The floor was dirty', { archive_status: 'archived' }); say(5, 'It was fun', { archive_status: 'archived' }); say(9, 'Solar panels follow the sun', { archive_status: 'archived' });
+    const [alert, ...others] = await alerts();
+    assert.deepEqual([others.length, alert.severity, alert.title, alert.message, alert.metric],
+        [0, 'high', 'Negative feedback needs review', '5 of 8 opinions are negative this week (answers read: 20). Pledges waiting for a decision: 0.', '5 negative']);
 });
 
 test('with the photo step switched off nobody is asked to look at the camera', async () => {

@@ -7,7 +7,7 @@ const set = (words) => new Set(words.trim().split(/\s+/));
 
 // Every word stands with its usual endings and its common typing mistakes, so nothing is found inside another word.
 // good, bad: about the visit, whatever else the sentence speaks of. goodOf, badOf: only when the sentence does not speak of
-// the environment or of a lesson. needs: a complaint only after "not". hardOf, insult: "not" never takes them back.
+// the environment or of a lesson. so: an opinion that is neither good nor bad. needs: a complaint only after "not". hardOf, insult: "not" never takes them back.
 const WORDS = {
     good: `fun enjoy enjoys enjoyed enjoying enjoyable interesting intresting intersting excellent amazing amazin amazng awesome awsome wonderful
         fantastic superb outstanding brilliant impressed impressive informative insightful engaging entertaining cool cute lovely loved liked shiok inspiring
@@ -15,6 +15,7 @@ const WORDS = {
         👍 👏 😀 😃 😄 😁 😆 😊 🙂 😍 🥰 🤩 😎 🥳 🎉 💯 ❤ 💚 💙 💛`,
     goodOf: `good gud great nice best perfect beautiful happy glad love loves loving clean clear clearly easy helpful helpfull useful usefull friendly freindly
         smooth smoothly pleasant comfortable`,
+    so: 'ok okay okie alright fine average',
     bad: `boring borring bored annoying annoyed annoy confusing confussing disappoint disappoints disappointed disappointing
         disappointment dissapointed dissapointing disapointed disapointing frustrated frustrating frustration crash crashes crashed crashing useless lag lags
         lagged lagging laggy glitch glitches glitchy unfriendly unhelpful unclear unhappy uncomfortable uninteresting unpleasant unresponsive rude lousy
@@ -162,7 +163,7 @@ function read(raw, lesson) {
 
 /**
  * What the words of one text say. question: the question it answers, when it is known; only the tone uses it.
- * tone: positive, neutral or negative. words: the words that made the tone. about: the parts of the text they stand in.
+ * tone: positive, neutral or negative. words: the words that made the tone; without one no opinion was found. about: the parts of the text they stand in.
  * standing: the bad words that nothing in the text takes back, for the flagged list.
  */
 function judge(text, question = '') {
@@ -174,7 +175,7 @@ function judge(text, question = '') {
         const kind = phrase ? phrase.kind : tooMuch ? 'badOf' : PLAIN.get(words[at]);
         end = at + (phrase ? phrase.parts.length : tooMuch ? 2 : 1);
         if (!kind || kind === 'none') continue;
-        const good = /^good/.test(kind), not = phrase && NOT.has(words[at]) ? null : before(words, at, good), label = words.slice(at, end).join(' ');
+        const good = /^(good|so)/.test(kind), not = phrase && NOT.has(words[at]) ? null : before(words, at, good), label = words.slice(at, end).join(' ');
         // "cannot recommend it enough", "could not have enjoyed it more"
         const most = good && !!not && (/^c/.test(not.word) || /^c(an|ould)$/.test(words[not.at - 1])) && words.slice(end, end + 3).some((one) => /^(enough|more)$/.test(one));
         const near = !!not && !!not.near && !most;
@@ -182,8 +183,8 @@ function judge(text, question = '') {
         if ((hard || (/^bad/.test(kind) && !(near && takesBack(not.word, label, not.at === at - 1)))) && !ofTheWorld(words, at)) standing.push(label);
         // "I can't see any problem": the "not" belongs to the problem and no longer to "see"
         if (!good && near && hits.length && hits[hits.length - 1].not === not.at) hits.pop();
-        const value = kind === 'needs' ? (near && not.turns ? -1 : 0) : good ? (!not || most ? 1 : near && not.turns ? -1 : 0) : near || (not && not.wish) ? 0 : -1;
-        if (value) hits.push({ value, at, not: near ? not.at : -1, of: /Of$|needs/.test(kind), label: near ? words.slice(not.at, end).join(' ') : label });
+        const value = kind === 'needs' ? (near && not.turns ? -1 : 0) : good ? (!not || most ? Number(kind !== 'so') : near && not.turns ? -1 : 0) : near || (not && not.wish) ? 0 : -1;
+        if (value || (kind === 'so' && !not)) hits.push({ value, at, not: near ? not.at : -1, of: /Of$|needs|so/.test(kind), label: near ? words.slice(not.at, end).join(' ') : label });
     }
     // the words that speak of the visit; a question praises nothing, and only "why" complains
     const kept = hits.filter(({ at, value, of }) => {

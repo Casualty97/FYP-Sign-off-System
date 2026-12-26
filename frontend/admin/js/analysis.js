@@ -601,7 +601,8 @@ async function analyzeFeedbackData() {
         // <Jun Kai start> the same parts as before, styled by the page's classes (light and dark) instead of inline colours
         const modeLabel = document.getElementById('analysis-mode')?.selectedOptions[0]?.textContent || 'Rule-based';
         const sub = document.getElementById('fr-analysis-sub');
-        if (sub) sub.textContent = `${modeLabel} result, ${total} text response${total === 1 ? '' : 's'} analysed`;
+        const read = summary.answersRead || total;
+        if (sub) sub.textContent = `${modeLabel} result, ${read} text response${read === 1 ? '' : 's'} analysed`;
         output.innerHTML = `
             <div class="fr-result-top">
                 <div class="fr-chart">
@@ -635,7 +636,7 @@ async function analyzeFeedbackData() {
                         <div><strong class="is-negative">Negative</strong> ${negative} (${total > 0 ? ((negative / total) * 100).toFixed(1) : 0}%)</div>
                     </div>
                     <div class="fr-facts">
-                        <span><strong>Text responses analysed:</strong> ${total}</span>
+                        <span>${summary.answersRead > total ? `<strong>Answers read:</strong> ${Number(summary.answersRead)}, an opinion about the visit was found in ${total}` : `<strong>Text responses analysed:</strong> ${total}`}</span>
                         <span><strong>Period:</strong> ${escapeHtml(summary.period || '')}</span>
                         <span><strong>Pledges left out:</strong> ${Number(summary.pledgesLeftOut || 0)}, a pledge says nothing about the visit</span>
                     </div>

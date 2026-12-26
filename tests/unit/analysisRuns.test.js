@@ -38,7 +38,7 @@ new Function('router', ...Object.keys(stand), text)(router, ...Object.values(sta
 let server;
 test.before(() => new Promise((resolve) => { server = http.createServer(app).listen(0, '127.0.0.1', resolve); }));
 test.after(() => { server.closeAllConnections(); server.close(); });
-test.beforeEach(() => { rows = Array.from({ length: 10 }, (_, i) => ({ text: 'text ' + i })); dbMs = 40; modelMs = 20; broken = ''; save = async () => {}; asked = []; errors = []; fail = false; });
+test.beforeEach(() => { rows = Array.from({ length: 10 }, (_, i) => ({ text: 'It was fun ' + i })); dbMs = 40; modelMs = 20; broken = ''; save = async () => {}; asked = []; errors = []; fail = false; });
 
 // { answer, leave }: the answer is null when none came in time or the browser left
 function press(mode) {
@@ -105,7 +105,7 @@ test('a run whose page was closed stops its work', async () => {
 });
 
 test('a run that is replaced while its answers are saved, or while the database fails, gives one answer', async () => {
-    for (const at of ['', 'qwen text 5']) { // every text has its answer, or the model failed at the sixth
+    for (const at of ['', 'qwen It was fun 5']) { // every text has its answer, or the model failed at the sixth
         let saved;
         const saving = new Promise((resolve) => { save = () => { save = async () => {}; resolve(); return new Promise((done) => { saved = done; }); }; });
         broken = at;
