@@ -275,6 +275,7 @@ const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then
 });
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
 const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
+const crypto = require('crypto'); // <Jun Kai/> a name for an upload that is not checked yet
 const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
 // <Jun Kai end>
 const bcrypt = require('bcrypt');
@@ -812,21 +813,10 @@ const storage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const themeId = req.body.theme_id;
         // Preserve PNG/GIF extension for animated overlay uploads - changes made by nick
         const extension = path.extname(file.originalname).toLowerCase();
-        let filename;
-        
-        if (file.fieldname === 'desktop_file') {
-            filename = `${themeId}ThemeDesktop${extension}`;
-        } else if (file.fieldname === 'mobile_file') {
-            filename = `${themeId}ThemeMobile${extension}`;
-        } else {
-            return cb(new Error('Invalid file type'));
-        }
-        
-        console.debug('Saving file as:', filename); // Debug log
-        cb(null, filename);
+        // <Jun Kai/> a name of its own: under its theme name a refused upload replaced and then deleted the files of a frame in use
+        cb(null, `new-${crypto.randomUUID()}${extension}`);
     }
 });
 
@@ -4443,8 +4433,10 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                     }
                     
                     // Generate filenames from the saved upload names so PNG and GIF overlays are both supported.
-                    const desktop_filename = `/assets/overlays/DesktopOverlay/${req.files.desktop_file[0].filename}`;
-                    const mobile_filename = `/assets/overlays/MobileOverlay/${req.files.mobile_file[0].filename}`;
+                    // <Jun Kai start>
+                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop${path.extname(req.files.desktop_file[0].filename)}`;
+                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile${path.extname(req.files.mobile_file[0].filename)}`;
+                    // <Jun Kai end>
                     
                     // Get next display order
                     const maxOrderQuery = 'SELECT MAX(display_order) as max_order FROM overlays';
@@ -4487,11 +4479,30 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                             
                             console.debug(`✅ New overlay added with ID: ${this.lastID}`);
                             
+                            // <Jun Kai start>
+                            // The database takes each theme id once, so from here on these two names belong to this frame alone
+                            const id = this.lastID;
+                            const moves = [[req.files.desktop_file[0], desktop_filename], [req.files.mobile_file[0], mobile_filename]]
+                                .map(([file, name]) => [file.path, path.join(path.dirname(file.path), path.basename(name))]);
+                            try {
+                                moves.forEach(([from, to]) => fs.renameSync(from, to));
+                            } catch (moveError) {
+                                console.error('❌ Error saving the overlay files:', moveError.message);
+                                for (const file of moves.flat()) try { fs.rmSync(file, { force: true }); } catch (_) { /* in use: it stays, no frame points to it */ }
+                                return db.run('DELETE FROM overlays WHERE id = ?', [id], (deleteError) => {
+                                    if (deleteError) console.error('❌ Error taking the overlay back:', deleteError.message);
+                                    res.status(500).json({ error: deleteError
+                                        ? 'The pictures could not be saved, but the overlay stands in the list. Delete it there and add it again.'
+                                        : 'The pictures could not be saved, so the overlay was not added. Please try again.' });
+                                });
+                            }
+                            // <Jun Kai end>
+                            
                             res.json({
                                 success: true,
                                 message: 'Overlay added successfully',
                                 overlay: {
-                                    id: this.lastID,
+                                    id, // <Jun Kai/>
                                     display_name,
                                     theme_id,
                                     desktop_filename,
