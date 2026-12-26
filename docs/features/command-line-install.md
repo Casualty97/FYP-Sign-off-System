@@ -204,7 +204,7 @@ changes nothing: the next run does it again. One case is different: when somebod
 next run does then:
 
 - The package deleted `app.old`, or a part of it, and stopped: the new build stays, because the database still fits it. When
-  it stopped because the database is newer, `kiosk-status.cmd` shows the build from before until the next update.
+  it stopped because the database is newer, `data\install.json` names the build from before until the next update.
 - It opened the kiosk again: visitors may have signed off since then, so the run stops with exit code 3, changes nothing and
   names the backup. A developer decides which database counts. If it is the present one, delete
   `data\update-unfinished.json` and run `install.cmd` again: it goes on with every sign off in it. The installer does not load
@@ -277,7 +277,8 @@ kiosk: a database with changes that the package does not know is refused, and th
 
 When a program still uses one of the kiosk's two ports after its servers were stopped, `uninstall.cmd` stops there and names
 it. It can be a kiosk server that the automatic update started: that one runs as administrator, and Windows does not tell a
-normal window where it is from. Restart the PC and run `uninstall.cmd` again.
+normal window where it is from. Restart the PC and run `uninstall.cmd` again. With `-RemoveData` it goes on, because then
+there are no photos to keep.
 
 After a power cut in an update, run `install.cmd` first and never the `uninstall.cmd` of an older package. A package
 without the file `installer/app-closed.js` does not know the states above, and in the seconds of the swap its uninstaller can

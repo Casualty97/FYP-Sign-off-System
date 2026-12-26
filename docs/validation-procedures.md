@@ -896,8 +896,9 @@ a fresh install, and what a real power cut leaves behind.
 
 Every run of `install.cmd`, `update.cmd` and `uninstall.cmd` ends with an exit code. Print it right after the run
 with `$LASTEXITCODE`. The installer document lists them under
-[Safety features](features/command-line-install.md#safety-features): 0 done, 1 failed and undone, 2 an
-administrator step is missing, 3 refused. "Failed and undone" holds for `install.cmd` and `update.cmd`. For
+[Safety features](features/command-line-install.md#safety-features): 0 done, 1 failed, 2 an
+administrator step is missing, 3 refused or a developer has to decide. After a failed `install.cmd` or `update.cmd` the
+last lines on the screen say what was put back. For
 `uninstall.cmd`, exit code 1 means that the uninstall failed or that something of the kiosk is still there, and
 nothing is put back. It prints the error, or one line "still there: ..." for each thing that is left
 (`scripts/install/package/Uninstall-Kiosk.ps1`).
@@ -1046,9 +1047,9 @@ Steps and their order are in [Update, in order](features/command-line-install.md
 
 What you should see:
 
-- Step 2: exit code 1, which means failed and undone. Step 3: the older build.
-- Step 6: the update prints its steps, among them "Stop the kiosk and back up", a line of the form "Kiosk build X to
-  Y", "Database changes of the new version", "Switch to the new version" and the check of the new version
+- Step 2: exit code 1, and the lines before it say that the older build is back. Step 3: the older build.
+- Step 6: the update prints its steps, among them "Close the kiosk and back up", a line of the form "Kiosk build X to
+  Y", "Settings and database changes of the new version", "Switch to the new version" and the check of the new version
   (`scripts/install/package/Install-Kiosk.ps1`). Exit code 0.
 - Step 7: the newer build, and one more folder in `data\backups`.
 

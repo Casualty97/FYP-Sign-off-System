@@ -335,7 +335,7 @@ function Test-Before($Plan, $Pkg) {
         $allowed = @('data', 'mysql-data')
         if ($script:Resume -or (Get-InstallInfo $full)) { $allowed += @('mysql', 'mysql.new', 'mysql.old', 'app.new', 'app.old') }
         $other = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $allowed -notcontains $_.Name })
-        $settings = @(@('app', 'app.old', 'app.new', 'data\kept\app') | Where-Object { Test-Path -LiteralPath (Join-Path $full "$_\backend\.env") })
+        $settings = @(@('app', 'app.old', 'app.new') | Where-Object { Test-Path -LiteralPath (Join-Path $full "$_\backend\.env") })
         if ($settings.Count -and -not $script:Resume -and -not (Get-InstallInfo $full)) { Write-Bad "$full holds a kiosk with its data, but its record $(Get-InstallFile $full) is missing or cannot be read. A developer has to write that file again. Until then nothing in the folder is changed"; $problems++ }
         elseif ($other.Count) { Write-Bad "$full already exists and holds other files; choose an empty or new folder"; $problems++ }
         elseif ($script:Resume) { Write-Ok "$full holds the install that stopped half way: it is finished now" }

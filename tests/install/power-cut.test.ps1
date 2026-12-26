@@ -159,7 +159,7 @@ function Invoke-Machine($What) {
 }
 function Move-KioskLog { }
 function Confirm-Choice($Question, $Default) { if ($NonInteractive) { return $Default }; $script:asked++; if ($answer -eq 'default') { return $Default }; return ($answer -eq 'yes') }
-$DefaultRoot = Join-Path $work 'default'; $env:KIOSK_ROOT = '' # never the folder of a real kiosk on this PC
+$DefaultRoot = Join-Path $work 'default'; $env:KIOSK_ROOT = ''; $env:TEMP = $work # never the folder of a real kiosk on this PC
 $NoStart = $false; $PackageDir = Join-Path $work 'package'; $CheckRegressionExit = 4; $NonInteractive = $false; $DryRun = $false
 $Check = $false; $Update = $false; $AllowDowngrade = $false; $NoFirewall = $true; $Role = ''; $Port = 0; $MySqlPort = 0; $Bluetooth = ''
 
@@ -353,7 +353,7 @@ function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
 }
 
 try {
-    [void][IO.Directory]::CreateDirectory($work); $env:TEMP = $work
+    [void][IO.Directory]::CreateDirectory($work)
     [IO.File]::WriteAllText($driver, $driverJs)
 
     # ---- an update that fails by itself, and one that works
@@ -700,10 +700,14 @@ try {
         New-Root; $unseen = $taken; $was = Get-Print; $code = Invoke-Uninstall 6>$null; $unseen = 0
         Test-That "uninstall.cmd cannot see which program uses port $($taken): nothing is moved, because a visitor could still sign off" ($code -eq 3 -and (Test-Has 'No data was moved or deleted') -and (Get-Print) -ceq $was) "exit $code, $($said[-1])"
     }
+    $unseen = 3003; $RemoveData = $true; $ConfirmDelete = 'DELETE'
+    & { function Remove-OpenedImport { throw 'goes on' }; try { [void](Invoke-Uninstall 6>$null) } catch { $script:end = "$($_.Exception.Message)" } }
+    $unseen = 0; $RemoveData = $false
+    Test-That '   and an uninstall that removes everything goes on, because it keeps no photos' ($end -eq 'goes on') $end
     New-Root; [void][IO.Directory]::CreateDirectory("$work\rpk-import-1"); $code = Invoke-Uninstall 6>$null
     Test-That 'an uninstall also deletes the opened data file of an old PC, when loading it was cut off' ($code -eq 0 -and -not (Test-Path "$work\rpk-import-1")) "exit $code"
     Stop-UpdateAfter 'works' 'app to app.old'; $was = Get-Print; $Check = $true; $overKept = $true; $end = Invoke-Repair; $Check = $false; $overKept = $false
-    Test-That 'install.cmd -Check after a cut in the swap changes nothing and does not send anybody to another folder' ($end -eq 'done' -and -not (Test-Has 'holds other files') -and (Get-Print) -ceq $was) $end
+    Test-That 'install.cmd -Check after a cut in the swap changes nothing and does not send anybody to another folder' ($end -eq 'done' -and (Test-Has 'put back: run install.cmd of a package') -and -not (Test-Has 'holds other files') -and (Get-Print) -ceq $was) $end
     & { function Invoke-KioskQuery { return @("feedback`t1`t2026-12-26 10:00:00") }; $script:told = Get-NewerRows $root 'app' 'feedback 2 0;lost_found_reports 0 0' }
     Test-That 'one table cannot be read and another one has a newer sign off: that one counts' ($told -like '1 sign off(s)*') "$told"
     foreach ($case in @('the record of the kiosk is damaged', 'a folder that is not a kiosk')) {
@@ -712,6 +716,9 @@ try {
         $was = Get-Print; $overKept = $true; $end = Invoke-Repair; $overKept = $false
         Test-That "$($case): install.cmd changes nothing in it and says what it found" ($end -eq 'STOP:3' -and (Test-Has $says) -and (Get-Print) -ceq $was) "$end, $($said[-2])"
     }
+    New-Root; $migration = 'works'; [void](Invoke-Uninstall 6>$null); [IO.File]::WriteAllText((Get-InstallFile $root), '{"build":7,')
+    $overKept = $true; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben'); $overKept = $false
+    Test-That '   but kept data needs no record: the kiosk is installed again with it' (-not $fault) "build $(Get-Build) $fault"
     New-Root; $migration = 'works'; $TestFail = 'after-start'; [IO.File]::Move("$root\app\.shipped-assets.txt", "$root\app\other.txt"); $end = Invoke-Update
     Test-That 'the version from before lost its list of pictures, and the check fails: the new version stays with the database that fits it' ($end -eq 'STOP:1' -and (Get-Build) -eq 8 -and $loads -eq 0 -and (Read-Db) -like '001,002|*|changed' -and (Test-Has 'build 8 stays')) "$end, build $(Get-Build), $(Read-Db)"
     New-Root; [IO.File]::WriteAllText("$root\app\.shipped-assets.txt", "other.png`n"); [IO.File]::WriteAllText("$root\app\assets\logo.png", 'uploaded'); $end = Invoke-Update
