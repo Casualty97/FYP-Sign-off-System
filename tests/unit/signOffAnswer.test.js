@@ -49,7 +49,7 @@ function top(html) {
     return [part(/<h3 id="mt-journey-title"[^>]*>(.*?)<\/h3>/g), part(/<div class="rf-do">(.*?)<\/div>/g), part(/<button[^>]*class="ui-link"[^>]*>(.*?)<\/button>/g)].filter(Boolean).join(' | ');
 }
 
-const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page The sign off before this one is there, under the name of the visitor.';
+const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page Look there for the sign off before this one, under the name of the visitor.';
 const none = { state: null, ms: null, sentAt: null }, failed = { state: 'failed', ms: 9000, sentAt: null }, not = { saved: 'not-saved', loaded: null, email: none };
 
 test('thirteen sign offs that an earlier version of the answer got wrong', () => {
@@ -85,19 +85,19 @@ test('every other end: the worst thing that is true comes first, and there is ne
         [{ ...gone, email: failed }, 'Saved, but the email failed' + again], [gone, 'Saved, and newer leaves have taken its place | Tell the visitor that the wall had loaded the leaf, and that newer ones took its place.'], [{ ...gone, loaded: null }, 'Saved, and newer leaves have taken its place'],
         [{ ...gone, roomAt: NOW - SEC }, 'Saved, and newer leaves are about to take its place'], [{ year: 2025 }, 'Saved, and its leaf is on the tree of 2025'], [record('archived', { leafKept: false }), 'Saved, and archived without its leaf'],
         [{ ...record('deleted'), email: failed }, 'Saved, and deleted later by an admin'], [record('gone', { why: '' }), 'Saved, but the record is gone'], [record('unread'), 'Saved, but where its leaf is could not be read'], [{ ...record('unread'), email: failed }, 'Saved, but where its leaf is could not be read'],
-        [{ drawn: null, loaded: null, email: failed }, 'Saved, but the email failed' + again], [{ drawn: false }, 'Saved, but it gets no leaf on the tree | Open Feedback Reports'], [record('off'), 'Saved, but it gets no leaf on the tree'],
+        [{ drawn: null, loaded: null, email: failed }, 'Saved, but the email failed' + again], [{ drawn: false }, 'Saved, but it gets no leaf on the tree'], [{ drawn: false, listed: true }, 'Saved, but it gets no leaf on the tree | Open Feedback Reports Its row near now there shows which word was found.'], [record('off'), 'Saved, but it gets no leaf on the tree'],
         [{ bare: true }, 'Saved, but the tree shows no leaves now' + tree], [{ hidden: true, email: failed }, 'Saved, but the wall shows no leaves now' + tree + ' | Send it again'], [{ noTree: true }, 'Saved, but the layout of the wall has no tree'],
         [{ loaded: null, wall: wall('closed', 20) }, 'Saved, but the wall has not loaded the leaf yet'], [{ ...gone, loaded: null, wall: wall('silent', 20) }, 'Saved, but the wall has not loaded the leaf' + LOOK], [{ wall: wall('closed', 5) }, 'Saved and emailed'],
         [{ ...soon }, 'Saved, and its leaf is on the way'], [{ ...soon, loaded: null, wall: wall('running', 0.5), email: queued }, 'Saved, and its leaf is on the way'], [{ ...soon, restsAt: NOW - SEC, email: queued }, 'Saved and on the tree, and the email is on its way'],
         [{ ...soon, restsAt: NOW - SEC, email: none }, 'Saved and on the tree'], [{ row: { save_ms: 40994 } }, 'Saved and on the tree, but the answer took 41 s'], [{ row: { save_ms: 2992 } }, 'Saved, on the tree and emailed'], [{ row: { save_ms: 2993 } }, 'Saved and on the tree, but the answer took 3.0 s'],
-        [{ outcome: 'saved_late' }, "Saved late, after the visitor's screen had left" + TELL], [{ outcome: 'client_gone', from: NOW - 17 * MIN - 2999 }, "Saved, but the visitor's screen left first" + TELL], [{ ...not, outcome: 'client_gone' }, "Not saved, and the visitor's screen left first | Ask the visitor to sign off again, unless the name is on the Feedback page."],
-        [{ saved: 'unknown', outcome: 'client_gone', loaded: null, email: none }, 'It is not known whether this was saved | Look on the Feedback page If the name of the visitor is listed there, it was saved.'],
+        [{ outcome: 'saved_late' }, "Saved late, after the visitor's screen had left" + TELL], [{ outcome: 'client_gone', from: NOW - 17 * MIN - 2999 }, "Saved, but the visitor's screen left first" + TELL], [{ ...not, outcome: 'client_gone' }, "Not saved, and the visitor's screen left first | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now."],
+        [{ saved: 'unknown', outcome: 'client_gone', loaded: null, email: none }, 'It is not known whether this was saved | Look on the Feedback page If the name is listed there with a time near now, it was saved.'],
         // a second tap that belongs to this sign off got the thank you page: the first answer was an error, and nobody has to tell the visitor
         [{ outcome: 'error', row: { save_ms: 5200 } }, 'Saved, on the tree and emailed'], [{ outcome: 'error', email: failed }, 'Saved and on the tree, but the email failed' + again], [{ outcome: 'error', email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'],
         // staff sent the email of a sign off that nobody tapped again: that says nothing about what the visitor was told
         [{ outcome: 'error', email: { ...none, sentAt: NOW - MIN } }, 'Saved, but the server answered with an error' + TELL],
         // the two lines are still being read, or could not be
-        [{ read: { leaf: undefined, email: undefined } }, 'Saved'], [{ read: { leaf: undefined, email: undefined, failed: 'unread' } }, 'Saved, but its leaf and its email could not be read'], [{ ...not, outcome: 'error', read: { leaf: undefined, email: undefined } }, 'Not saved, because the server hit an error | Ask the visitor to sign off again, unless the name is on the Feedback page.']
+        [{ read: { leaf: undefined, email: undefined } }, 'Saved'], [{ read: { leaf: undefined, email: undefined, failed: 'unread' } }, 'Saved, but its leaf and its email could not be read'], [{ ...not, outcome: 'error', read: { leaf: undefined, email: undefined } }, 'Not saved, because the server hit an error | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now.']
     ];
     for (const [more, want] of cases) assert.equal(told(more), want, JSON.stringify(more));
     mt.overview.state = 'down';
@@ -159,7 +159,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     await press(200, { success: true, flagUpdated: true });
     assert.deepEqual([sheet(), line(), quiet, parts['mt-journey-say'].textContent], ['Saved, on the tree and emailed', 'The mail server took it at now.', ['7'], 'The mail server took it at now.']);
     await press(200, { success: true, flagUpdated: false });
-    assert.deepEqual([sheet(), line()], ['Saved, on the tree and emailed', 'The mail server took it at now. That could not be written down, so this line will not say it later.'], 'no button for a second one');
+    assert.deepEqual([sheet(), line()], ['Saved, on the tree and emailed', 'The mail server took it at now. That could not be written into its record.'], 'no button for a second one');
     // the words of the mail server can hold the address, so only a sentence of the kiosk itself is shown
     const cases = [[200, { success: false, refused: true, error: 'The limit.' }, 'The limit.'], [200, { success: false, error: '550 <siti@example.com> is unknown' }, 'The try at now did not work. Nothing confirmed that it was sent.'], [500, { success: false, error: 'siti@example.com' }, 'The try at now did not work. Nothing confirmed that it was sent.'],
         [0, null, 'The answer of the server did not arrive, so it is not known whether it was sent. Wait 2 minutes, then look here again.'], [412, { success: false, error: 'x' }, ''], [401, { success: false }, '']];
@@ -168,6 +168,19 @@ test('"Send the email again": one question, one email, and what became of it', a
         assert.deepEqual([sheet(), line()], [LEFT, (TRY + ' ' + want).trim()], String(status));
         assert.doesNotMatch(parts['mt-journey-in'].innerHTML, /siti@/);
     }
+    // what the server says by now comes first: the failed try is in the Audit Logs, also after the page was loaded again
+    const BACK = TRY + ' Staff tried to send it at 10:17 am, but nothing confirmed that it went out.', server = (tried) => { rf.now.email = emailNow(facts({ email: { ...failed, tried } })); page.rfPaintSheet(); return line(); };
+    await press(200, { success: false, refused: false, error: 'x' });
+    assert.deepEqual([server(NOW - 2 * MIN), sheet()], [BACK, LEFT]);
+    rf.mails.clear();
+    assert.equal(server(NOW - 2 * MIN), BACK);
+    page.rfResend(); say(true); await settle(); answer(200, { success: false, refused: false }); await settle();
+    assert.equal(line(), BACK + ' The try at now did not work. Nothing confirmed that it was sent.', 'the next try is not in it yet');
+    assert.equal(server(NOW), BACK.replace('10:17', '10:19'));
+    await press(200, { success: false, refused: true, error: 'The limit.' });
+    assert.equal(server(null), TRY + ' Whether staff sent it again could not be read. The limit.');
+    // a number and its unit stay on one line, in the title and in the lines
+    for (const text of ['9.0 s', '10:19 am', '52 ms']) assert.ok(server(NOW) && parts['mt-journey-in'].innerHTML.includes(text.replace(' ', String.fromCharCode(160))) && !parts['mt-journey-in'].innerHTML.includes(text), text);
 });
 
 test('the route that sends it again: what it refuses, one at a time, and never twice at once', async () => {

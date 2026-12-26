@@ -62,7 +62,8 @@ const ACTIONS = {
     'POST /api/admin/email-config/test': row('SEND_TEST_EMAIL', undefined, { again: true }),
     'POST /api/feedback/test-email': row('SEND_TEST_EMAIL', undefined, { again: true }),
     'POST /api/feedback/send-email': row('SEND_VISITOR_EMAIL', undefined, { again: true }),
-    'POST /api/feedback/feedback/:id/retry-email': row('RESEND_VISITOR_EMAIL', record('feedback'), { again: true }),
+    'POST /api/feedback/feedback/:id/retry-email': row(['RESEND_VISITOR_EMAIL', 'RESEND_VISITOR_EMAIL_FAILED'], ({ answer, params }) => ['feedback', number(params.id), answer.success ? 'RESEND_VISITOR_EMAIL' : 'RESEND_VISITOR_EMAIL_FAILED'],
+        { again: true, partly: (answer) => answer.refused === false }), // it was tried, and nothing confirmed that it went out
 
     'POST /api/admin/server-schedules': row('ADD_POLICY', ({ answer }) => [policyTarget(answer.schedule.schedule_name)]),
     'PUT /api/admin/server-schedules/:id': row('EDIT_POLICY', ({ answer }) => [policyTarget(answer.schedule.schedule_name)]),

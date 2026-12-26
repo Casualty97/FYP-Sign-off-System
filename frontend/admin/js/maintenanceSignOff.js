@@ -72,8 +72,8 @@ function rfGo({ to, id }) {
     else document.getElementById('mt-band')?.scrollIntoView({ block: 'center' });
 }
 
-// "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email,
-// and the server writes down only one that went out, so what became of this one is kept here, by the feedback number
+// "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email. What
+// became of this one is told here, by the feedback number, until the server has it: from the record, or from the Audit Logs
 async function rfResend() {
     const t = rf.openTrace, id = String(t.feedback_id), link = rfLink(t);
     if (rf.asksFirst || rf.mails.get(id)?.state === 'sending') return;
@@ -86,8 +86,9 @@ async function rfResend() {
     rf.asksFirst = false;
     rfHoldFocus();
     if (!go) return;
-    const put = (state, text) => {
-        rf.mails.set(id, { state, text });
+    const had = rf.now?.email?.tried || null; // the failed try before this one
+    const put = (state, text, more) => {
+        rf.mails.set(id, { state, text, ...more });
         rfPaintSheet();
         const say = document.getElementById('mt-journey-say');
         if (say && rf.openTrace && String(rf.openTrace.feedback_id) === id) say.textContent = text;
@@ -102,9 +103,10 @@ async function rfResend() {
     const at = miClock(new Date(rfNow()).toISOString());
     // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
     if (status === 401 || status === 412) { rf.mails.delete(id); rfPaintSheet(); }
-    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Wait 2 minutes, then look here again.');
-    else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written down, so this line will not say it later.'));
-    else put('not', answer.refused ? answer.error : 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.');
+    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Wait 2 minutes, then look here again.', { had });
+    else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
+    else if (answer.refused) put('not', answer.error);
+    else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
 }

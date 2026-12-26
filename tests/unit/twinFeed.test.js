@@ -428,11 +428,11 @@ test('sheets that stay open on several PCs while MySQL is slow: each question is
         queries.length = 0;
         answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : hang());
         for (const found of (await rounds('7341')).flat()) assert.match(found.now.leaf.text, /could not be read\.$/);
-        assert.equal(ends.length, 4, 'the record, its answers, the newest leaves and the kept ones');
+        assert.equal(ends.length, 5, 'the record, its answers, a second email, the newest leaves and the kept ones');
         // the journey hangs too, and a second sheet is open
         answer = hang;
         assert.deepEqual([...new Set((await rounds('7342')).flat())], ['ETIMEDOUT']);
-        assert.equal(ends.length, 6);
+        assert.equal(ends.length, 7);
         // MySQL answers again: the late answers are nobody's any more, and the next question is a new one
         ends.forEach((end) => end([]));
         await spin();

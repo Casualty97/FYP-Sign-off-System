@@ -48,6 +48,8 @@ function rfDur(ms) {
     const s = Math.round(ms / 1000);
     return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
 }
+// "9.0 s" and "10:02 am" stay on one line
+const rfKeep = (text) => text.replace(/(\d) (?=(?:ms|s|min|am|pm)\b)/g, '$1\u00a0');
 
 // the time on the server from arrival to the answer, only when all four steps were recorded
 function rfTotal(t) {
@@ -220,7 +222,7 @@ function rfPaint() {
     if (all) all.hidden = rf.all || rf.order.length <= RF_ROWS;
     rfSet(list, html);
     const tree = document.getElementById('mt-sign-tree');
-    if (tree) { tree.textContent = rf.tree || ''; tree.hidden = !rf.tree; }
+    if (tree) { tree.hidden = !rf.tree || rf.failed; tree.textContent = tree.hidden ? '' : rfKeep(rf.tree); }
     rf.fresh.forEach((id) => {
         const row = list.querySelector('[data-trace="' + CSS.escape(id) + '"]');
         if (row) row.classList.add('is-new');
@@ -392,7 +394,7 @@ function rfPaintSheet() {
     if (!t) return;
     rf.openTrace = t;
     if (rf.look && rf.look.at <= rf.at && rf.traces.has(rf.openId)) rf.look = null;
-    rfSet(inner, rfSheet(t));
+    rfSet(inner, rfKeep(rfSheet(t)));
 }
 
 function rfSheet(t) {
@@ -418,7 +420,8 @@ function rfSheet(t) {
 // the line of the email, with what this page knows and the server's line does not say yet: an email that was sent again
 function rfMail(t) {
     const { email } = rf.now || {}, mail = rf.mails.get(String(t.feedback_id));
-    if (!mail || !email || !email.again) return { email };
+    // what the server says by now comes first: it went out, or the failed try is written down
+    if (!mail || !email || !email.again || (mail.had !== undefined && (email.tried || null) !== mail.had)) return { email };
     return mail.state === 'took' ? { email: { key: 'later', ok: true, text: mail.text } } : { ...mail, email };
 }
 

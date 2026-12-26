@@ -188,6 +188,7 @@ const AUDIT_SENTENCES = {
     SEND_TEST_EMAIL: 'sent a test email',
     SEND_VISITOR_EMAIL: 'sent a visitor the kiosk email by hand',
     RESEND_VISITOR_EMAIL: 'sent the email of feedback {id} again',
+    RESEND_VISITOR_EMAIL_FAILED: 'tried to send the email of feedback {id} again, but nothing confirmed that it went out',
     ADD_POLICY: 'added the operating hours policy "{text}"',
     EDIT_POLICY: 'edited the operating hours policy "{text}"',
     DELETE_POLICY: 'deleted the operating hours policy "{text}"',

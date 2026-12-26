@@ -7,9 +7,10 @@
 const SO_LOOK = "Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.";
 const SO_SLOW_MS = 3000;
 const soSearch = (why) => ({ label: 'Look on the Feedback page', to: 'feedback-data', why }), SO_TREE = { label: 'Open Tree Settings', to: 'tree-adjustment' };
-// something keeps the leaf away: how the title goes on after "Saved, but", and the page that helps. wall: somebody has to look at the wall
+// something keeps the leaf away: how the title goes on after "Saved, but", and the page that helps. wall: somebody
+// has to look at the wall. word: the page that shows the word, when it has a row of this sign off
 const SO_AWAY = {
-    flagged: ['it gets no leaf on the tree', { label: 'Open Feedback Reports', to: 'feedback-report' }],
+    flagged: ['it gets no leaf on the tree', 'word'],
     off: ['it gets no leaf on the tree'],
     'no-date': ['it gets no leaf on the tree'],
     bare: ['the tree shows no leaves now', SO_TREE],
@@ -39,13 +40,14 @@ const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown
 // cannot sign off. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
 function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
+    const near = 'near ' + miClock(t.received_at); // a name alone can be another sign off
     const key = leaf ? leaf.key : { 'not-saved': 'not-saved', unknown: 'not-known' }[rfSaveState(t)] || '';
-    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (soDay(miMs(t.received_at)) === soDay(now) ? 'today' : 'that day'), soSearch('The sign off before this one is there, under the name of the visitor.'));
+    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (soDay(miMs(t.received_at)) === soDay(now) ? 'today' : 'that day'), soSearch('Look there for the sign off before this one, under the name of the visitor.'));
     if (key === 'not-saved') {
         return say(t.outcome === 'client_gone' ? "Not saved, and the visitor's screen left first" : 'Not saved, because the server hit an error',
-            noSignOffs ? { label: 'See why visitors may not be able to sign off', to: 'band' } : 'Ask the visitor to sign off again, unless the name is on the Feedback page.');
+            noSignOffs ? { label: 'See why visitors may not be able to sign off', to: 'band' } : 'Ask the visitor to sign off again, unless the name is on the Feedback page with a time ' + near + '.');
     }
-    if (key === 'not-known') return say('It is not known whether this was saved', soSearch('If the name of the visitor is listed there, it was saved.'));
+    if (key === 'not-known') return say('It is not known whether this was saved', soSearch('If the name is listed there with a time ' + near + ', it was saved.'));
     if (!leaf) return say(failed ? 'Saved, but its leaf and its email could not be read' : 'Saved');
     if (key === 'deleted') return say('Saved, and deleted later by an admin');
     if (key === 'gone') return say('Saved, but the record is gone');
@@ -53,6 +55,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     if (key === 'unread' && !email.again) return say('Saved, but where its leaf is could not be read');
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
+        if (act === 'word') return say('Saved, but ' + text, leaf.listed ? { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' there shows which word was found.' } : null);
         return say('Saved, but ' + text, act !== 'wall' ? act : wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.closed ? null : SO_LOOK);
     }
     const tell = 'Tell the visitor that the sign off is saved.', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
