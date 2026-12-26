@@ -31,7 +31,7 @@ A text of the visitor screens that is left empty is not refused: the kiosk shows
 
 **Settings that are saved and that nothing uses** (checked on 26 Dec 2026)
 
-- On the Kiosk Settings page, with a line there that says so: the GIF overlay speed, the pledge examples, and the cadence and the pledge examples of a campaign.
+- On the Kiosk Settings page, with a line there that says so: the GIF overlay speed, the pledge examples, and the cycle (cadence in the file) and the pledge examples of a campaign.
 - The thank you message and the subtitle are put on the thank you screen, but after a sign off the page writes the earned badge in their place at once (setupBadgeReward in navigation.js), so visitors do not see them. The page says so too.
 - Only in the file: featureFlags.pledgeEnabled, validationRules.pledgeRequired, photoSettings.maxPhotoFileSize and supportedFormats, and overlaySettings.
 
