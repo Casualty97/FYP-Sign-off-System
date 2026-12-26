@@ -1,5 +1,4 @@
 // Owner: Role 3, Jun Kai.
-// <Jun Kai start>
 // Measures a page of a running copy, so nobody has to believe a picture by eye. It changes nothing.
 //
 //   node measure.js <state> <shot> [<shot> ...] [--today] [--json <file>] [--pictures <folder>]     the shots are written
@@ -570,7 +569,7 @@ async function cost(only, keep) {
     const { execFileSync } = require('child_process'), LOOK = process.env.LOOK_DIR || __dirname;
     const file = (f) => [path.join(LOOK, f), path.join(__dirname, f)].find((p) => fs.existsSync(p)), lines = (t) => t.replace(/\n$/, '').split('\n').length;
     const out = { files: {}, pages: [] };
-    for (const f of ['look.css', 'look.js', 'scene.css', 'scene.js', 'maintenanceTwin.js']) if (file(f)) out.files[f] = { lines: lines(fs.readFileSync(file(f), 'utf8')) };
+    for (const f of ['look.css', 'look.js', 'maintenanceTwin.js']) if (file(f)) out.files[f] = { lines: lines(fs.readFileSync(file(f), 'utf8')) };
     if (out.files['maintenanceTwin.js']) {
         // this one is a copy of a file of the product, so only what differs is ours
         let text = '';
@@ -649,7 +648,6 @@ function showCost(r) {
     const seen = r.pages.filter((p) => !p.closed && !p.error);
     console.log(`  ${seen.filter((p) => p.reached).length} of ${seen.length} pages change with the shared part alone, ${seen.filter((p) => p.reached && !p.left.length).length} of them in every sheet, heading and button that was looked at.` + (r.pages.length > seen.length ? ` ${r.pages.length - seen.length} could not be looked at.` : '') + ` Not in the menu, left out: ${r.other.join(', ') || 'none'}.`);
 }
-// <Jun Kai end>
 
 module.exports = { WHERE, measure, show, cost };
 if (require.main === module) (async () => {

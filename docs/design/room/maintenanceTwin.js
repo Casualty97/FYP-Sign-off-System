@@ -1,5 +1,4 @@
 // Owner: Role 3, Jun Kai.
-// <Jun Kai start>
 // The live twin view of the Maintenance and Diagnostics page: the kiosk system as a small 3D scene. maintenance.js
 // builds the stage first, loads this file only when the view is opened, and passes the real states in with paint().
 // This is the copy for the look "room": the centre as one quiet, matt, dark green hall with the tree wall as the
@@ -94,11 +93,11 @@ function withEdges(mesh, thr = 25, wide = 0.02) {
     mesh.add(e);
     return mesh;
 }
-// The room has the measures of the flat picture (scene.js): 58 of its px are one unit here, its z goes to the back.
+// The room has the measures of the flat picture (roomScene in look.js): 58 of its px are one unit here, its z goes to the back.
 // So the map and the live twin show one place, seen from the same side
 const S = 58;
 const X = (x) => (x - 440) / S, Z = (z) => (215 - z) / S;
-// Where everything stands: the table of scene.js, copied. When the drawing moves a part, copy it again
+// Where everything stands: the table of roomScene, copied. When the drawing moves a part, copy it again
 const T = 16;    // the height of the server PC
 const PC = { x: 0, y: 0, z: 0, w: 606, h: T, d: 384 };
 const AT = {
@@ -2018,4 +2017,3 @@ export function paint(model) {
     refit();
 }
 export { setBars, refreshTheme, setAvoid, partRects };
-// <Jun Kai end>

@@ -30,9 +30,7 @@ async function open({ width, height, theme, scale = 1, three = false, look = tru
     page.on('pageerror', (e) => console.log('  page error:', e.message.slice(0, 200)));
     // the browser hands out the files of the look, so the server and the repository stay as they are
     const read = (file) => fs.readFileSync(fs.existsSync(path.join(LOOK, file)) ? path.join(LOOK, file) : path.join(HERE, file), 'utf8');
-    // while the look is made it lives in parts with one owner each: scene (the drawing), look (the page), pages (the rest)
-    const whole = (file) => ['scene', 'look', 'pages'].map((n) => file.replace('look', n)).filter((f) => fs.existsSync(path.join(HERE, f)) || fs.existsSync(path.join(LOOK, f))).map(read).join('\n');
-    const give = (url, file) => page.route(url, (r) => r.fulfill({ contentType: type[path.extname(file)], body: file.startsWith('look') ? whole(file) : read(file) }));
+    const give = (url, file) => page.route(url, (r) => r.fulfill({ contentType: type[path.extname(file)], body: read(file) }));
     if (look) {
         await give('**/admin/look/look.css*', 'look.css');
         await give('**/admin/look/look.js*', 'look.js');

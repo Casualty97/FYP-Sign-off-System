@@ -1,5 +1,4 @@
 // Owner: Role 3, Jun Kai.
-// <Jun Kai start>
 // The numbers in this file are EXAMPLES. They are for the pictures whose name ends in "-example" and for nothing else:
 // a test copy has almost no visitors, so its Dashboard would show empty charts. Nothing is saved, the browser changes
 // the answers on their way to the page. Everything else on the page is what the copy really answered.
@@ -29,4 +28,3 @@ module.exports = async function example(page) {
         if (b.data) Object.assign(b.data, { leafData: last(b.data.leafData, LEAVES.leafData), pledgeData: last(b.data.pledgeData, LEAVES.pledgeData), totalLeaves: LEAVES.totalLeaves, totalPledges: LEAVES.totalPledges });
     });
 };
-// <Jun Kai end>
