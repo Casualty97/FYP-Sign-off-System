@@ -255,6 +255,7 @@ const auth = require('../../core/auth');
 // <Jun Kai start>
 const rememberMe = require('../../core/rememberMe');
 const clockCheck = require('../../core/clockCheck'); // <Jun Kai/> nothing is archived by itself while the clock is not sure
+const { untilAnswered } = require('../../core/untilAnswered'); // <Jun Kai/>
 const adminSessions = require('../../core/adminSessions'); // <Jun Kai/> ends the sign-ins of a deleted or changed account
 const { forLog } = require('../../core/log'); // <Jun Kai/> request values are printed without line breaks
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
@@ -5500,7 +5501,7 @@ function runAutoArchiveIfEnabled(now = new Date()) {
     const config = parametersConfigStore.readParametersConfig();
     const archiveSettings = config.archiveSettings || {};
 
-    if (archiveSettings.autoArchiveEnabled !== true || clockCheck.waitMs() || Date.now() - autoArchiveCheck.startedAt < AUTO_ARCHIVE_STALE_MS) {
+    if (archiveSettings.autoArchiveEnabled !== true || Date.now() - autoArchiveCheck.startedAt < AUTO_ARCHIVE_STALE_MS) {
       return;
     }
     const today = toSgtDay(now);
@@ -5530,8 +5531,9 @@ function runAutoArchiveIfEnabled(now = new Date()) {
 }
 
 setTimeout(() => {
-  setInterval(() => runAutoArchiveIfEnabled(), 15 * 60 * 1000).unref();
-  runAutoArchiveIfEnabled();
+  const check = untilAnswered(() => runAutoArchiveIfEnabled(), undefined, clockCheck.waitMs); // every minute while the clock is not sure
+  setInterval(check, 15 * 60 * 1000).unref();
+  check();
 }, 2 * 60 * 1000).unref();
 // <Jun Kai end>
 

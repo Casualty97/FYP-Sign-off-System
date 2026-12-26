@@ -86,14 +86,16 @@ function nextScheduledAt(auto, now) {
 // switching it back on never fires at once. One of them that lies ahead was written while the clock of the PC was wrong,
 // and when it really was is not known: then the run counts from the moment the timer first saw that (countFrom, written
 // down once by visitorScheduler.js), and until it did from now. So it runs again after one normal period, never at once.
+// A time that was seen ahead stays a wrong one when its day has come.
 function countsFrom(auto, state, now) {
-    const times = [timeOf(state.lastAutomaticAt), timeOf(auto.enabledAt)].filter(Number.isFinite);
-    const past = Math.max(-Infinity, ...times.filter((time) => time <= now));
-    const ahead = Math.max(-Infinity, ...times.filter((time) => time > now));
-    if (ahead === -Infinity) return { base: past };
     const { at, from } = state.countFrom || {};
-    const seen = timeOf(from) === ahead && timeOf(at) <= now;
-    return { base: Math.max(past, seen ? timeOf(at) : now.getTime()), unseen: seen ? null : { at: now.toISOString(), from: new Date(ahead).toISOString() } };
+    const known = timeOf(at) <= now && Array.isArray(from) ? from.map(timeOf) : [];
+    const times = [timeOf(state.lastAutomaticAt), timeOf(auto.enabledAt)].filter(Number.isFinite);
+    const wrong = times.filter((time) => time > now || known.includes(time));
+    const base = Math.max(-Infinity, ...times.filter((time) => !wrong.includes(time)));
+    if (!wrong.length) return { base };
+    const seen = wrong.every((time) => known.includes(time));
+    return { base: Math.max(base, seen ? timeOf(at) : now.getTime()), unseen: seen ? null : { at: now.toISOString(), from: wrong.map((time) => new Date(time).toISOString()) } };
 }
 
 // Custom: everyDays after that moment, on that day at `time` when one is set

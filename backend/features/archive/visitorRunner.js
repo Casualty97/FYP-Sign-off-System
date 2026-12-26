@@ -705,6 +705,7 @@ async function overview() {
         automatic: {
             enabled: s.automatic.enabled,
             nextDueAt: isoOf(schedule.nextDueAt(s.automatic, automation, now)),
+            waitsForClock: Boolean(automation.waitsUntil), // the wait counts only while the PC runs, so nextDueAt is the earliest time
             lastAt: automation.lastAutomaticAt || null,
             lastResult: lastAuto.at ? { ...lastAuto, status, error } : null,
             failingSince: status === 'done' ? null : automation.failingSince || null

@@ -268,12 +268,19 @@ test('a last run or a switch-on that lies ahead is from a wrong clock: the archi
         assert.deepEqual(timer({ ...auto, enabledAt: AHEAD }, { lastAutomaticAt: PAST }, NOW, days), runs, `switched on ahead after an old run, ${auto.frequency}`);
     }
     // the clock went back once more after it was written down: that time lies ahead now too, and it counts from now again
-    assert.deepEqual(timer({ ...daily, enabledAt: ON }, { lastAutomaticAt: AHEAD, countFrom: { at: '2027-01-01T00:00:00.000Z', from: AHEAD } }, NOW, 2), ['2026-11-09T18:02:00.000Z', '2026-11-10T18:02:00.000Z']);
-    // the clock was only behind for a while: what was written down then changes nothing
-    const kept = { lastAutomaticAt: '2026-11-08T18:05:00.000Z', countFrom: { at: '2020-01-01T00:00:00.000Z', from: '2026-11-08T18:05:00.000Z' } };
-    assert.equal(iso(schedule.nextDueAt({ ...daily, enabledAt: ON }, kept, NOW)), '2026-11-09T18:00:00.000Z');
+    assert.deepEqual(timer({ ...daily, enabledAt: ON }, { lastAutomaticAt: AHEAD, countFrom: { at: '2027-01-01T00:00:00.000Z', from: [AHEAD] } }, NOW, 2), ['2026-11-09T18:02:00.000Z', '2026-11-10T18:02:00.000Z']);
+    // a time that lies only some days ahead does not become a real run when its day comes
+    for (const days of [3, 5, 6.9]) {
+        const soon = iso(new Date(NOW.getTime() + days * DAY)), runs = ['2026-11-16T06:32:00.000Z', '2026-11-23T06:32:00.000Z'];
+        assert.deepEqual(timer({ ...every7, enabledAt: ON }, { lastAutomaticAt: soon }, NOW, 15), runs, `a last run ${days} days ahead`);
+        assert.deepEqual(timer({ ...every7, enabledAt: soon }, {}, NOW, 15), runs, `switched on ${days} days ahead`);
+        assert.deepEqual(timer({ ...every7, enabledAt: soon }, { lastAutomaticAt: iso(new Date(NOW.getTime() + 2 * DAY)) }, NOW, 15), runs, `both, ${days} days ahead`);
+    }
+    // the clock was behind for so long that its time was believed, and the real last run looked ahead: one run more, no loop
+    const kept = { lastAutomaticAt: '2026-11-08T18:05:00.000Z', countFrom: { at: '2020-01-01T00:00:00.000Z', from: ['2026-11-08T18:05:00.000Z'] } };
+    assert.deepEqual(timer({ ...daily, enabledAt: ON }, kept, NOW, 2), [iso(NOW), '2026-11-09T18:02:00.000Z', '2026-11-10T18:02:00.000Z']);
     // and it belongs to the time it was written for, not to a later one
-    assert.equal(schedule.isDue({ ...every7, enabledAt: ON }, { lastAutomaticAt: AHEAD, countFrom: { at: '2020-01-01T00:00:00.000Z', from: PAST } }, NOW), false);
+    assert.equal(schedule.isDue({ ...every7, enabledAt: ON }, { lastAutomaticAt: AHEAD, countFrom: { at: '2020-01-01T00:00:00.000Z', from: [PAST] } }, NOW), false);
 });
 
 test('while the clock of the PC is not sure no run is due, and the page says when one can be', () => {

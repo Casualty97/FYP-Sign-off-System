@@ -69,6 +69,7 @@ async function tick(now = new Date()) {
     if (state.ticking) return;
     state.ticking = true;
     const clockSure = !clockCheck.waitMs(); // asked with now: the recovery can take minutes, and the clock can be put right meanwhile
+    state.held = !clockSure;
     try {
         await runner.ensureRecovered(); // tried again here when the database was not reachable at boot
         // nothing is deleted or archived by settings that nobody saved: the next tick reads the file again
@@ -101,6 +102,7 @@ function start() {
             const first = setTimeout(() => {
                 tick().catch(() => {});
                 setInterval(() => tick().catch(() => {}), TICK_MS).unref();
+                setInterval(() => state.held && tick().catch(() => {}), 60 * 1000).unref(); // it runs right after the wait for the clock
             }, FIRST_TICK_MS);
             first.unref();
         });
