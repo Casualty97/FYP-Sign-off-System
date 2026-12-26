@@ -119,7 +119,7 @@ function showWordingChoice() {
     if (choice.hidden) document.getElementById('edit-wording-new').checked = true; // the next new text starts at the first choice again
 }
 
-const questionIsSameButBetter = () => !document.getElementById('edit-question-wording').hidden && document.getElementById('edit-wording-same').checked;
+const questionIsSameButBetter = () => document.getElementById('edit-wording-same').checked;
 
 // what changed since this page read the question, in words. It can be the own Save whose answer was lost, so it names nobody
 const questionNews = (was, now) => 'This question was changed in the meantime: ' + [
