@@ -110,7 +110,9 @@ test('the line stands once, under the first sentence that tells to ask IT, and o
     for (const nobody of [null, {}, { name: '', reach: '' }]) assert.equal(withLine('<p>Ask IT.</p>', nobody), '<p>Ask IT.</p>');
     assert.equal(count(withLine(withLine('<p>Ask IT.</p>'))), 1);
     assert.match(words(withLine('<p>Ask IT.</p>', DESK, true)), /3000\. This is a test incident, so do not call\.$/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.css'), 'utf8'), /\.mt-it \{ display: block;/);
+    const css = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.css'), 'utf8');
+    assert.match(css, /\.mt-it \{ display: block;/);
+    assert.match(css, /#incidents-settings-help \{ min-width: 0; overflow-wrap: anywhere; \}/, 'a long word stays inside the drawer after a save');
 });
 
 test('a text is never taken for HTML, and only a number alone is a link', () => {
