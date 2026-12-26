@@ -32,7 +32,8 @@ Admins upload desktop and mobile frame images per theme; the kiosk draws the cho
 - The preview is a kit dialog with both pictures, the file of each and a Download button each; Escape and Close shut it.
 - Delete asks in the kit confirm, naming the overlay. A failed load says so on the page with Try again. No browser alert or confirm box is left in overlays.js.
 - Checked with build-check/check-overlay-popups.js (20 steps: empty form, used theme ID, wrong file type, a real add with test pictures, preview, delete, dropping a draft, dark mode, phone).
-- Still open (server side, not changed): deleting an overlay removes only its row, its two picture files stay in assets/overlays.
+- Deleting an overlay deletes its two picture files too.
+- A new overlay gets pictures with a name of their own (theme ID and the time). Under the plain theme ID an overlay that was deleted and added again had the names of the pictures that come with the kiosk, and an update put those back.
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
