@@ -1,0 +1,538 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for frontend/feedback/js/nextVisitor.js: nothing of one visitor of the kiosk page reaches the next one.
+// The page's own scripts run here on a small stand in for the page (no browser), with a clock that the test moves.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const JS = path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js');
+const SCRIPTS = ['core', 'flowPages', 'faceDetect', 'faceFilters', 'inactivity', 'questions', 'submit', 'photo', 'overlays', 'navigation', 'backNavigation', 'config', 'language', 'nextVisitor'];
+const settle = async () => { for (let i = 0; i < 30; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en' } = {}) {
+    const elements = new Map();
+    const listeners = {};
+    const makeElement = (id) => {
+        const classes = new Set();
+        const element = {
+            id, value: '', textContent: '', innerHTML: '', src: '', disabled: false, hidden: false, files: [], style: {}, dataset: {}, width: 640, height: 480, className: '',
+            classList: { add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), contains: (name) => classes.has(name),
+                toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); } },
+            addEventListener() {}, setAttribute() {}, scrollIntoView() {}, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, replaceWith: (other) => elements.set(id, other), cloneNode: () => Object.assign(makeElement(id), { src: element.src }),
+            getContext: () => ({ clearRect() {} }), removeAttribute: (name) => { element[name] = ''; }, replaceChildren: () => { element.textContent = ''; element.innerHTML = ''; }
+        };
+        return element;
+    };
+    const get = (id) => { if (!elements.has(id)) elements.set(id, makeElement(id)); return elements.get(id); };
+    // what the page looks up by a selector
+    const lists = { form: [], hidden: [get('q1'), get('pledge-topic')], texts: [], selected: [], frames: [], groups: [] };
+    const field = (id) => get(id);
+    lists.form.push(Object.assign(makeElement('details-form'), { reset() { field('user-name').value = ''; field('user-email').value = ''; } }));
+    const document = {
+        body: makeElement('body'), documentElement: Object.assign(makeElement('html'), { style: { setProperty() {} } }), addEventListener() {}, getElementById: get, createElement: (tag) => makeElement(tag),
+        querySelector: (selector) => (selector === '#questions-container .question-group' ? lists.groups[0] || null : get(selector)),
+        querySelectorAll: (selector) => {
+            if (selector.startsWith('form')) return lists.form;
+            if (selector.startsWith('#questions-container input')) return lists.hidden;
+            if (selector.startsWith('#confirm-pledge')) return selector.split(', ').map((part) => get(part.replace('#', '')));
+            if (selector === '.selected') return lists.selected.concat(lists.frames).filter((element) => element.classList.contains('selected'));
+            if (selector === '.theme-option') return lists.frames;
+            if (selector.includes('[data-text-target')) return [get(selector.slice(1, selector.indexOf(',')))]; // setText()
+            return [];
+        }
+    };
+    const timers = new Map();
+    const clock = { now: 1000000, next: 1 };
+    const later = (work, ms = 0, every = null) => { timers.set(clock.next, { at: clock.now + ms, work, every }); return clock.next++; };
+    const requests = [];
+    const page = { get, lists, clock, requests, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
+    const context = vm.createContext({
+        document, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortSignal: { timeout: (ms) => ({ ms }) },
+        navigator: { mediaDevices: { getUserMedia: (wanted) => page.camera(wanted) } }, location: { search: '' },
+        localStorage: { getItem: (key) => (key === 'kioskLanguage' ? language : null), setItem() {} },
+        Date: class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } },
+        Math: Object.assign(Object.create(Math), { random }),
+        setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+        fetch: (url, options) => { requests.push({ url, options, at: clock.now }); return page.answer(url, options); },
+        FileReader: class { readAsDataURL(file) { this.onload({ target: { result: file.data } }); } },
+        // the parts of the page that only draw
+        ...Object.fromEntries(['updateRpBearCompanion', 'updateLostFoundShortcut', 'closeLostFoundModal', 'loadLandingVisitorCount', 'cheerRpBear', 'nudgeRpBear', 'setRpBearSpeech', 'setRpBearMood', 'updateProgressIndicator', 'clearFlowSlideClasses',
+            'buildPledgeDropdown', 'resetBackgroundSelection', 'initializeProgressIndicators', 'updatePledgeCoach'].map((name) => [name, () => {}])), getPledgePresets: () => [],
+        waitForBackgroundIfNeeded: async () => {}, getBackgroundCompositeCanvas: () => null, getVisibleFlowPageId: () => null, shouldSkipFlowSlideTransition: () => true, getFlowPageOrderIndex: () => 0, BACKGROUND_IN_BOOMERANG: true
+    });
+    context.window = context;
+    context.self = context; context.top = context;
+    context.addEventListener = (type, work) => { listeners[type] = work; };
+    get('#feedback-page .consent-button').innerHTML = 'Continue to Pledge';
+    for (const name of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(JS, `${name}.js`), 'utf8'), context, { filename: `${name}.js` });
+    const run = (code) => vm.runInContext(code, context);
+    page.context = context;
+    page.run = run;
+    page.event = (type, event) => listeners[type](event);
+    context.given = page;
+    run(`kioskParameters = given.settings; applyTranslations = () => {}; faceDetectionReady = true;
+        detectFaceInCurrentFrameNow = async () => given.face; loadImageElement = async (src) => ({ src }); createBeautyFilteredPhotoDataUrl = (image) => image.src; captureVideoFrameDataUrl = () => 'a camera picture'; updatePreviewWithCutout = () => {};
+        faceapi = { TinyFaceDetectorOptions: class {}, detectSingleFace: async () => (typeof given.face === 'function' ? given.face() : given.face) };`);
+    page.settings = settings;
+    run('kioskParameters = given.settings');
+    Object.assign(get('video'), { readyState: 4, videoWidth: 640, videoHeight: 480, srcObject: null });
+    // the photo frames the way loadOverlayOptions() builds them
+    page.frames = Object.fromEntries(frames.map(([id, name]) => [id, { desktop_filename: `${id}.png`, mobile_filename: `${id}.png`, display_name: name }]));
+    run('overlayData = given.frames');
+    for (const [id, name] of frames) {
+        const frame = Object.assign(makeElement(id), { querySelector: () => ({ textContent: name }) });
+        frame.onclick = () => { context.given.picked = [id, frame]; run('selectTheme(given.picked[0], given.picked[1])'); };
+        lists.frames.push(frame);
+    }
+    // moves the clock and lets everything that is due run, in its order
+    page.pass = async (ms) => {
+        const until = clock.now + ms;
+        for (;;) {
+            await settle();
+            const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+            if (!due) break;
+            const [id, timer] = due;
+            clock.now = timer.at;
+            if (timer.every === null) timers.delete(id); else timer.at += timer.every;
+            timer.work();
+        }
+        clock.now = until;
+        await settle();
+    };
+    page.shown = () => run('activeFlowPageId') || 'start';
+    page.camera1 = () => { const track = { readyState: 'live', stop() { track.readyState = 'ended'; } }; return { track, getTracks: () => [track] }; };
+    return page;
+}
+
+// Visitor A does everything. Each value is one a visitor can really leave in the page.
+function visitorA(page) {
+    page.get('user-name').value = 'Visitor A'; page.get('user-email').value = 'a@example.com';
+    page.get('q1').value = '1'; page.get('pledge-topic').value = 'climate-change';
+    const rating = page.get('rating button'); rating.classList.add('selected'); page.lists.selected.push(rating);
+    page.run(`userData.name = 'Visitor A'; userData.email = 'a@example.com'; userData.answers = { 1: '1' }; userData.pledge = 'A pledge'; userData.photoId = 'a.png'; photoData = 'photo of A'; captureMode = 'boomerang';
+        boomerangFrames = ['1', '2']; selectedFaceAccessory = 'rp-tie'; userData.selectedFaceAccessory = 'rp-tie'; setBeautyFilterSetting('strong'); toggleMirror(); document.getElementById('video').srcObject = 'the last picture';`);
+    page.lists.frames[1].onclick();
+    page.get('photo-input').value = 'a.jpg'; page.get('photo-preview').style.display = 'block'; page.get('uploaded-photo-preview').src = 'photo of A'; page.get('upload-continue-btn').disabled = false;
+    page.get('preview-photo').src = 'photo of A'; page.get('celebration-photo').src = 'photo of A'; page.get('keepsake-download-btn').hidden = false; page.get('keepsake-download-btn').dataset.downloadUrl = '/uploads/a.png';
+    for (const id of ['confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary']) page.get(id).textContent = 'Visitor A';
+}
+
+// everything of visitor A that can still be found, by name
+function leftOf(page) {
+    const value = (code) => page.run(code);
+    const facts = {
+        name: page.get('user-name').value, email: page.get('user-email').value, rating: page.get('q1').value, topic: page.get('pledge-topic').value,
+        ratingButton: page.get('rating button').classList.contains('selected'), data: Object.keys(value('userData')).filter((key) => !['selectedFaceAccessory', 'beautyFilterStrength'].includes(key)).join(),
+        photo: value('photoData'), mode: value('captureMode') !== 'photo', frames: value('boomerangFrames.length'), filter: value('selectedFaceAccessory') !== 'none' || value('userData.selectedFaceAccessory') !== 'none',
+        beauty: value('beautyFilterStrength') !== 'medium' || value('userData.beautyFilterStrength') !== 'medium', mirror: value('isMirrored'), theme: value('selectedTheme') !== 'nature', frameLit: page.lists.frames[1].classList.contains('selected') || !page.lists.frames[0].classList.contains('selected'),
+        file: page.get('photo-input').value, preview: page.get('photo-preview').style.display !== 'none', previewPicture: page.get('uploaded-photo-preview').src, continueOn: !page.get('upload-continue-btn').disabled, stylePicture: page.get('preview-photo').src,
+        keepsake: page.get('celebration-photo').src, download: page.get('keepsake-download-btn').dataset.downloadUrl, video: page.get('video').srcObject, canvas: page.get('photo-canvas').width,
+        texts: ['confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary'].filter((id) => page.get(id).textContent).join()
+    };
+    return Object.fromEntries(Object.entries(facts).filter(([, fact]) => fact));
+}
+
+const WAYS_BACK = ['submitAnother()', 'goHomeFromFeedbackForm()', 'returnToLandingPage()', 'goBackToConsent()', 'goBackToLanding()'];
+for (const way of WAYS_BACK) {
+    test(`${way}: the next visitor finds nothing of the visitor before`, () => {
+        const page = openPage();
+        page.run("showFlowPage('thankyou-page')");
+        visitorA(page);
+        assert.ok(Object.keys(leftOf(page)).length >= 22, `visitor A left ${Object.keys(leftOf(page)).length} things: ${Object.keys(leftOf(page))}`);
+        page.run(way);
+        assert.deepEqual(leftOf(page), {});
+        assert.equal(page.shown(), 'start');
+    });
+}
+
+test('Back inside the steps keeps everything of the visitor who is still here', () => {
+    for (const [from, way, to] of [['feedback-page', 'goBackToDetails()', 'details-page'], ['pledge-page', 'goBackToFeedback()', 'feedback-page'], ['file-upload-page', 'goBackToPledge()', 'pledge-page'], ['confirmation-page', 'goBackToStyle()', 'style-page']]) {
+        const page = openPage();
+        page.run(`showFlowPage('${from}')`);
+        visitorA(page);
+        const before = JSON.stringify(leftOf(page));
+        page.run(way);
+        assert.equal(page.shown(), to);
+        assert.equal(JSON.stringify(leftOf(page)), before);
+    }
+});
+
+test('the next visitor starts with the photo frame and the beauty filter of the settings', () => {
+    const page = openPage({ settings: { visualAssets: { defaultOverlayTheme: 'ocean' }, photoSettings: { beautyFilterStrength: 'light' } } });
+    page.lists.frames[0].onclick();
+    page.run("setBeautyFilterSetting('strong'); submitAnother()");
+    assert.equal(page.run('selectedTheme'), 'ocean');
+    assert.equal(page.get('selected-overlay').src, 'ocean.png');
+    assert.equal(page.get('selected-overlay-name').textContent, 'Ocean Theme');
+    assert.equal(page.run('beautyFilterStrength'), 'light');
+});
+
+test('a frame named with a number is found too, although such a name moves to the front of the list', () => {
+    const page = openPage({ frames: [['nature', 'Nature Theme'], ['2026', 'Year Theme']], settings: { visualAssets: { defaultOverlayTheme: 'nature' } } });
+    page.lists.frames[1].onclick();
+    page.run('submitAnother()');
+    assert.equal(page.run('selectedTheme'), 'nature');
+});
+
+test('without any photo frame the page still goes back to the start', () => {
+    const page = openPage({ frames: [] });
+    page.run("showFlowPage('style-page'); submitAnother()");
+    assert.equal(page.shown(), 'start');
+    assert.equal(page.run('selectedTheme'), 'nature');
+});
+
+test('the browser is told not to fill in the forms again', () => {
+    assert.equal(openPage().lists.form[0].autocomplete, 'off');
+});
+
+test('Back from the pledge board: the thank you page of the visitor before does not come back', () => {
+    const page = openPage();
+    page.run("showFlowPage('thankyou-page')");
+    visitorA(page);
+    page.event('pageshow', { persisted: false });
+    assert.equal(page.shown(), 'thankyou-page');
+    page.event('pageshow', { persisted: true });
+    assert.equal(page.shown(), 'start');
+    assert.deepEqual(leftOf(page), {});
+});
+
+test('a page that comes back in the middle of a visit keeps the visit and starts its idle time again', async () => {
+    const page = openPage();
+    page.run("showFlowPage('pledge-page')");
+    visitorA(page);
+    const before = JSON.stringify(leftOf(page));
+    page.event('pageshow', { persisted: true });
+    assert.equal(JSON.stringify(leftOf(page)), before);
+    await page.pass(10 * 60000);
+    assert.equal(page.shown(), 'start');
+});
+
+// ---------------------------------------------------------------- the thank you page
+test('the thank you page warns after 9 and a half minutes and goes back to the start after 10', async () => {
+    const page = openPage();
+    page.run("showFlowPage('thankyou-page')");
+    visitorA(page);
+    page.run('signOffSent()');
+    await page.pass(9.5 * 60000 - 1);
+    assert.notEqual(page.get('idle-timeout-modal').style.display, 'flex');
+    await page.pass(1);
+    assert.equal(page.get('idle-timeout-modal').style.display, 'flex');
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(30000);
+    assert.equal(page.shown(), 'start');
+    assert.equal(page.get('idle-timeout-modal').style.display, 'none');
+    assert.deepEqual(leftOf(page), {});
+});
+
+test('a touch starts the idle time of the thank you page again', async () => {
+    const page = openPage();
+    page.run("showFlowPage('thankyou-page'); signOffSent()");
+    await page.pass(9 * 60000);
+    page.run('resetInactivityTimer()');
+    await page.pass(9 * 60000);
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(60000);
+    assert.equal(page.shown(), 'start');
+});
+
+test('the visitor passport that comes late is not shown to the next visitor', async () => {
+    const page = openPage();
+    page.answer = async () => ({ ok: true, json: async () => ({ success: true, passport: { holderName: 'Visitor A' } }) });
+    page.run("showFlowPage('thankyou-page'); userData.email = 'a@example.com'; refreshVisitorPassportHistory({})");
+    page.run('submitAnother()');
+    await page.pass(3000);
+    assert.equal(page.requests.filter((request) => request.url.endsWith('visitor-passport')).length, 1);
+    assert.equal(page.get('passport-title').textContent, '');
+    page.run("showFlowPage('thankyou-page'); userData.email = 'b@example.com'; refreshVisitorPassportHistory({})");
+    await page.pass(3000);
+    assert.match(page.get('passport-title').textContent, /Visitor A/); // the same answer is shown to the visitor who asked for it
+});
+
+// ---------------------------------------------------------------- photos that end late
+test('a photo that is still being saved does not end in the sign off of the next visitor', async () => {
+    for (const [save, key, before] of [['saveOriginalPhoto()', 'photoId', "photoData = 'photo of A'"], ['saveProcessedPhoto()', 'processedPhotoId', "userData.processedPhoto = 'photo of A'"]]) {
+        for (const leaves of [true, false]) {
+            const page = openPage();
+            let answer = null;
+            page.answer = () => new Promise((resolve) => { answer = () => resolve({ json: async () => ({ success: true, filename: 'a.png' }) }); });
+            page.run(`showFlowPage('confirmation-page'); ${before}; ${save}`);
+            const ask = answer;
+            if (leaves) page.run('goHomeFromFeedbackForm()');
+            ask();
+            await settle();
+            assert.equal(page.run(`userData.${key}`), leaves ? undefined : 'a.png', `${save} leaves ${leaves}`);
+        }
+    }
+});
+
+const picked = (name) => ({ name, type: 'image/jpeg', size: 1000, data: `photo ${name}` });
+function pick(page, file) {
+    const input = page.get('photo-input');
+    input.files = file ? [file] : [];
+    // an emptied file field has no file any more, like in a browser
+    Object.defineProperty(input, 'value', { configurable: true, get: () => (input.files[0] ? input.files[0].name : ''), set: () => { input.files = []; } });
+    page.context.given.change = { target: input };
+    page.run('handlePhotoUpload(given.change)');
+}
+// a face check that ends when the test says so
+function slowFace(page) {
+    const waiting = [];
+    page.face = () => new Promise((resolve) => waiting.push(() => resolve({ box: { x: 1, y: 1, width: 5, height: 5 } })));
+    return waiting;
+}
+
+test('an upload whose check ends after its visitor has left is not the photo of the next one', async () => {
+    const page = openPage();
+    const waiting = slowFace(page);
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run('goBackToPledge(); goHomeFromFeedbackForm()');
+    waiting.forEach((end) => end());
+    await settle();
+    assert.equal(waiting.length, 1);
+    assert.equal(page.run('photoData'), null);
+    assert.equal(page.get('upload-continue-btn').disabled, true);
+});
+
+test('an upload keeps its photo when its visitor only goes Back, and the last picked photo counts', async () => {
+    const page = openPage();
+    const waiting = slowFace(page);
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run("goBackToPledge(); showFlowPage('file-upload-page')");
+    waiting[0]();
+    await settle();
+    assert.equal(page.run('photoData'), 'photo a.jpg');
+    assert.equal(page.get('upload-continue-btn').disabled, false);
+    pick(page, picked('b.jpg'));
+    await settle();
+    pick(page, picked('c.jpg'));
+    await settle();
+    waiting[2]();
+    await settle();
+    waiting[1]();
+    await settle();
+    assert.equal(page.run('photoData'), 'photo c.jpg');
+});
+
+test('a visitor who leaves while the picked photo is being prepared leaves no photo', async () => {
+    const page = openPage();
+    let prepared = null;
+    page.context.given.prepare = (src) => new Promise((resolve) => { prepared = () => resolve({ src }); });
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page'); detectFaceInImageData = async () => given.face; loadImageElement = (src) => given.prepare(src)");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run('goHomeFromFeedbackForm()');
+    prepared();
+    await settle();
+    assert.equal(page.run('photoData'), null);
+});
+
+test('Continue Without a Photo sends no photo, also when the picked photo is still being checked', async () => {
+    const page = openPage();
+    const waiting = slowFace(page);
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run('goBackToPledge(); skipPhoto()');
+    waiting.forEach((end) => end());
+    await settle();
+    assert.equal(page.run('photoData'), null);
+    assert.equal(page.run('userData.photoSkipped'), true);
+    assert.equal(page.get('upload-continue-btn').disabled, true);
+});
+
+test('a framed picture that is ready after its visitor has left opens no page', async () => {
+    const page = openPage();
+    let ready = null;
+    page.context.given.make = () => new Promise((resolve) => { ready = resolve; });
+    page.run("processFinalPhotoFromStillFrame = () => given.make(); showFlowPage('style-page'); photoData = 'photo of A'; confirmStyle(); goHomeFromFeedbackForm(); showFlowPage('details-page')");
+    ready();
+    await settle();
+    assert.equal(page.shown(), 'details-page');
+    page.run("showFlowPage('style-page'); photoData = 'photo of B'; confirmStyle()");
+    ready();
+    await settle();
+    assert.equal(page.shown(), 'confirmation-page');
+});
+
+// ---------------------------------------------------------------- the camera
+async function atCamera(page) {
+    const camera = page.camera1();
+    page.camera = async () => camera;
+    page.run("showFlowPage('photo-page'); initializeCamera()");
+    await settle();
+    return camera;
+}
+
+test('the camera closes when its page is left, on every way', async () => {
+    for (const way of ['goBackToPledge()', 'submitAnother()', 'returnToLandingPage()', "showFlowPage('style-page')", 'showLandingPages()']) {
+        const page = openPage();
+        const camera = await atCamera(page);
+        assert.equal(camera.track.readyState, 'live');
+        page.run(way);
+        assert.equal(camera.track.readyState, 'ended', way);
+        assert.equal(page.run('stream'), null, way);
+    }
+});
+
+test('a camera that opens after its visitor has left is closed at once', async () => {
+    const page = openPage();
+    const waiting = [];
+    page.camera = () => new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+    page.run("showFlowPage('photo-page'); initializeCamera(); goBackToPledge(); showFlowPage('photo-page'); initializeCamera()");
+    const [first, second] = [page.camera1(), page.camera1()];
+    waiting[1].resolve(second);
+    await settle();
+    waiting[0].resolve(first); // the older one opens last
+    await settle();
+    assert.equal(first.track.readyState, 'ended');
+    assert.equal(second.track.readyState, 'live');
+    assert.equal(page.run('stream') === second, true);
+    assert.equal(page.get('video').srcObject === second, true);
+});
+
+test('a camera that is refused is only told to the visitor who waits for it', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage();
+        let refuse = null;
+        page.camera = () => new Promise((resolve, reject) => { refuse = () => reject(Object.assign(new Error('refused'), { name: 'NotAllowedError' })); });
+        page.run("showFlowPage('photo-page'); initializeCamera()");
+        if (leaves) page.run('goBackToPledge()');
+        refuse();
+        await settle();
+        assert.equal(/denied/.test(page.get('photo-form-alert').textContent), !leaves);
+    }
+});
+
+test('the countdown ends when the camera page is left, and it takes no photo of the next visitor', async () => {
+    const page = openPage();
+    await atCamera(page);
+    page.run('countdownSeconds = 5; capturePhoto()');
+    await page.pass(2000);
+    assert.equal(page.get('countdown-text').textContent, 3);
+    page.run('goBackToPledge(); goHomeFromFeedbackForm()');
+    assert.equal(page.get('countdown-overlay').style.display, 'none');
+    assert.equal(page.get('capture-btn').disabled, false);
+    await atCamera(page);
+    await page.pass(10000);
+    assert.equal(page.shown(), 'photo-page');
+    assert.equal(page.run('photoData'), null);
+    assert.equal(page.get('countdown-text').textContent, 3); // it did not go on either
+    page.run('capturePhoto()');
+    await page.pass(5000);
+    assert.equal(page.run('photoData'), 'a camera picture');
+    assert.equal(page.shown(), 'style-page');
+});
+
+test('a capture whose face check, filter or countdown setting comes late takes no photo either', async () => {
+    const slow = { face: slowFace, filter: (page) => wait1(page, 'getCurrentFaceAccessoryLandmarks'), background: (page) => wait1(page, 'waitForBackgroundIfNeeded'), countdown: (page) => { page.run('countdownSeconds = null'); return wait1(page, 'loadCountdownTimer'); } };
+    // the step of the page is put behind the one nextVisitor.js has made around it
+    function wait1(page, name) {
+        const waiting = [];
+        page.context.given[name] = () => new Promise((resolve) => waiting.push(resolve));
+        page.run(`${name} = () => given.${name}(); endsWith('${name}', () => stream)`);
+        return waiting;
+    }
+    for (const mode of ['photo', 'boomerang']) {
+        for (const [what, prepare] of Object.entries(slow)) {
+            for (const leaves of [true, false]) {
+                const page = openPage();
+                await atCamera(page);
+                page.run(`countdownSeconds = 0; captureMode = '${mode}'`);
+                const waiting = prepare(page);
+                page.run('capturePhoto()');
+                await page.pass(10);
+                assert.equal(waiting.length, 1, `${mode} ${what}`);
+                if (leaves) { page.run('goBackToPledge(); goHomeFromFeedbackForm()'); await atCamera(page); }
+                for (let i = 0; i < 40; i += 1) { waiting.splice(0).forEach((end) => end()); await page.pass(100); }
+                assert.equal(page.run('photoData'), leaves ? null : 'a camera picture', `${mode} ${what} leaves ${leaves}`);
+                assert.equal(page.get('camera-container').classList.contains('boomerang-capturing'), false);
+            }
+        }
+    }
+});
+
+// ---------------------------------------------------------------- questions that could not be loaded
+const QUESTIONS = { json: async () => ({ success: true, questions: [{ id: 1, is_active: true }] }) };
+function withQuestions(options) {
+    const page = openPage(options);
+    // questions.js draws a question group for every question
+    page.run("createQuestionElement = () => ({}); getDynamicLanguageText = () => ({ noQuestionsButton: 'No Questions' })");
+    page.get('questions-container').appendChild = (element) => page.lists.groups.push(element);
+    page.asked = () => page.requests.filter((request) => request.url === '/api/feedback/questions').map((request) => request.at);
+    return page;
+}
+
+test('questions that could not be loaded are asked for again, with a pause that grows to 2 minutes', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    const from = page.clock.now;
+    page.run('loadFeedbackQuestions()');
+    await page.pass(10 * 60000);
+    assert.deepEqual(page.asked().map((at) => (at - from) / 1000), [0, 10, 30, 70, 150, 270, 390, 510]);
+    assert.equal(page.requests[0].options.signal.ms, 10000); // a server that never answers counts as no answer
+    assert.equal(page.get('#feedback-page .consent-button').disabled, true);
+    page.answer = async () => QUESTIONS;
+    await page.pass(2 * 60000);
+    assert.equal(page.lists.groups.length, 1);
+    assert.equal(page.get('#feedback-page .consent-button').disabled, false);
+    assert.equal(page.get('#feedback-page .consent-button').innerHTML, 'Continue to Pledge');
+    const asked = page.asked().length;
+    await page.pass(60 * 60000);
+    assert.equal(page.asked().length, asked); // never again once they are there
+});
+
+test('the button is written in the language of the visitor when the questions are there', async () => {
+    const page = withQuestions({ language: 'ms' });
+    page.answer = async () => { throw new Error('no server'); };
+    page.run('loadFeedbackQuestions()');
+    await settle();
+    page.answer = async () => QUESTIONS;
+    await page.pass(10000);
+    assert.equal(page.get('continue-to-pledge-text').textContent, 'Teruskan ke Ikrar');
+});
+
+test('the next visitor does not wait for the pause, and two requests never run at once', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    page.run('loadFeedbackQuestions()');
+    await page.pass(85000); // the last request was at 70 s, the next one would come at 150 s
+    assert.equal(page.asked().length, 4);
+    let answer = null;
+    page.answer = (url) => new Promise((resolve) => { if (url.endsWith('/questions')) answer = () => resolve(QUESTIONS); });
+    page.run("showFlowPage('details-page')");
+    await settle();
+    assert.equal(page.asked().length, 5);
+    page.run("showLandingPages(); showFlowPage('details-page')"); // within 10 s of the last request
+    await page.pass(11000);
+    page.run("showFlowPage('details-page')");
+    await page.pass(200000);
+    assert.equal(page.asked().length, 5);
+    answer();
+    await settle();
+    assert.equal(page.lists.groups.length, 1);
+    assert.equal(page.asked().length, 5);
+});
+
+test('40 tablets do not ask at the same moment', async () => {
+    const times = [];
+    for (let i = 0; i < 40; i += 1) {
+        const page = withQuestions({ random: () => i / 40 });
+        page.answer = async () => { throw new Error('no server'); };
+        const from = page.clock.now;
+        page.run('loadFeedbackQuestions()');
+        await page.pass(13000);
+        times.push(page.asked()[1] - from);
+    }
+    assert.ok(Math.min(...times) >= 7500 && Math.max(...times) <= 12500, `${Math.min(...times)} to ${Math.max(...times)} ms`);
+    const busiest = Math.max(...times.map((at) => times.filter((other) => other >= at && other < at + 500).length));
+    assert.ok(busiest <= 5, `${busiest} requests within half a second`);
+});
+// <Jun Kai end>
