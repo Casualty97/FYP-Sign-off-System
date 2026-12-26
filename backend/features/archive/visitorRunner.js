@@ -335,7 +335,7 @@ async function writeAndCheck(job) {
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
         job.fileSize = written.size;
     } catch (error) {
-        if (!error.takenOver) for (const file of [partial, finalPath, sidecar]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
+        for (const file of error.takenOver ? [partial] : [partial, finalPath, sidecar]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
         throw error;
     }
 }

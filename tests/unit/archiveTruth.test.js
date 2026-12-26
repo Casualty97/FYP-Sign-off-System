@@ -126,6 +126,15 @@ test('the database stays away after the commit: neither kept nor deleted, and th
     }
 });
 
+test('the database answers the question with an error: that is not "kept" either', async () => {
+    fresh();
+    db.onCommit = 'lost after';
+    db.before = (sql) => (/SET stage = 'recovering'/.test(sql) ? errorOf('ER_TABLEACCESS_DENIED_ERROR') : null);
+    const id = await start();
+    await idle();
+    assert.deepEqual([row(id).status, row(id).error_message, (await told(id))[0], audits()], ['cleaning', null, 'interrupted', []]);
+});
+
 test('the database is away for a while: the run waits and goes on', async () => {
     for (const moment of [/SET `?stage`? = |SET \? WHERE id = \? AND status IN/, /^SELECT photo_path AS path/]) {
         fresh();
@@ -165,6 +174,13 @@ test('the clean up stays open while the database is away, and says when the pled
     assert.deepEqual([row(id).status, row(id).error_message], ['done', 'The records were deleted, but their pledge texts could not be removed from the analysis cache (ER_NO_SUCH_TABLE).']);
 
     fresh();
+    let tries = 0;
+    cacheStore.purgeTexts.mock.mockImplementation(async () => { if (++tries < 4) throw errorOf('PROTOCOL_CONNECTION_LOST'); });
+    id = await start();
+    await idle();
+    assert.deepEqual([tries, row(id).status, row(id).error_message], [4, 'done', null], 'it was away for three seconds only');
+
+    fresh();
     cacheStore.purgeTexts.mock.mockImplementation(async () => { throw errorOf('PROTOCOL_CONNECTION_LOST'); });
     id = await start();
     await idle();
@@ -189,6 +205,7 @@ test('a run that no server works on is ended without a restart, at the next look
     let id = await leftOver('running', { stage: 'writing', fileState: 'none' });
     assert.deepEqual(await told(id), ['interrupted', `The archive stopped before its end was saved. Nothing was deleted. ${AGAIN}`]);
     await runner.ensureRecovered();
+    await wait(5);
     assert.deepEqual([row(id).status, row(id).file_state, row(id).error_message, zips(), audits()], ['interrupted', 'none', 'The archive stopped before its file was finished. Nothing was deleted.', 0, []]);
     // the next run looks by itself first
     fresh();
@@ -264,9 +281,9 @@ test('a run of this server is not a left over, and it holds its name until its e
     assert.equal(db.names.has(nameOf(id)), false, 'let go for good');
 });
 
-test('a server whose run was taken over stops: it deletes nothing, changes nothing and leaves the files alone', async (t) => {
+test('a server whose run was taken over stops: it deletes nothing, changes nothing and leaves a finished file alone', async (t) => {
     const write = writer.writeArchive;
-    for (const moment of ['writing', 'deleting']) {
+    for (const moment of ['writing', 'the answer about the finished file is lost', 'deleting']) {
         fresh();
         const ends = [];
         t.mock.method(writer, 'writeArchive', async (selection, meta, ...rest) => {
@@ -275,11 +292,16 @@ test('a server whose run was taken over stops: it deletes nothing, changes nothi
             return result;
         });
         // taken over between "deleting" and the first line of the delete, while it asks the save gate
-        db.before = (sql) => { if (moment === 'deleting' && sql.startsWith('INSERT INTO visitor_save_gate')) db.exec("UPDATE visitor_archives SET stage = 'recovering'"); return null; };
+        db.before = (sql, params) => {
+            if (moment === 'deleting' && sql.startsWith('INSERT INTO visitor_save_gate')) db.exec("UPDATE visitor_archives SET stage = 'recovering'");
+            if (!moment.startsWith('the answer') || !/^UPDATE/.test(sql) || params[0].file_state !== 'present' || row(params[1]).stage === 'recovering') return null;
+            db.exec("UPDATE visitor_archives SET stage = 'recovering', file_state = 'present'");
+            return errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true });
+        };
         const id = await start({ onFinish: ({ status }) => ends.push(status) });
         await idle();
         assert.deepEqual([row(id).stage, row(id).error_message, left(), audits(), ends], ['recovering', null, ALL_LEFT, [], ['interrupted']], moment);
-        assert.ok(fs.readdirSync(ZIPS).some((name) => name.startsWith(row(id).file_name)), `${moment}: the file belongs to the other server now`);
+        assert.deepEqual([zips(), fs.readdirSync(ZIPS).filter((name) => name.endsWith('.partial'))], [moment === 'writing' ? 0 : 1, []], `${moment}: a finished file belongs to the other server now`);
         t.mock.restoreAll();
     }
 });
