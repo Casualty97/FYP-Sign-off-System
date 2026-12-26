@@ -45,11 +45,9 @@ test('a stretch without a record names its times, and never claims more than wha
         said.push(...got);
         assert.deepEqual(got, want, name);
     }
-    // a sign off that came in the middle of it proves that the kiosk was on
-    const gap = { from: T(10, 20), to: T(10, 35), why: 'nothing' }, LEFT = '10:20 am to 10:35 am: a regular check of the kiosk is missing, so a form sent then may have left no record.';
-    for (const [times, want] of [[[T(10, 30)], LEFT], [[null, T(10, 21)], LEFT], [[T(10, 20), T(10, 35), T(9, 0), null, undefined], '10:20 am to 10:35 am: ' + OFF]]) assert.equal(holeText(gap, NOW, times), want);
-    assert.equal(holeText({ ...gap, why: 'database' }, NOW, [T(10, 30)]), '10:20 am to 10:35 am: ' + AWAY);
-    said.push(LEFT);
+    // a sign off came in the middle of it, so the kiosk was on
+    said.push(holeText({ from: T(10, 20), to: T(10, 35), why: 'check' }, NOW));
+    assert.equal(said.at(-1), '10:20 am to 10:35 am: no check of the kiosk is recorded, so a form sent then may have left no record.');
     assert.match(holeText({ from: T(-6, 0), to: T(-5, 0), why: 'database' }, T(-6, 0)), /^6:00 pm to 7:00 pm: /, 'the day that is looked at needs no date');
 });
 
@@ -74,7 +72,7 @@ test('no sign off at that time: what is recorded about it, and never that nobody
         ['day 9 to 30: no snapshot is kept', { around: { closed: null, tablets: null } }, title, [NEAR, 'Whether the kiosk was open then is not recorded.', GENERIC], AGAIN],
         ['the recording is switched off now', { off: true }, title, [NEAR, OFF_NOW, GENERIC], AGAIN],
         ['switched off now, and a hole', { off: true, ...hole('database') }, title, [NEAR, '7:10 am to 7:50 am: ' + AWAY, OFF_NOW], AGAIN],
-        ['the nearest one came in the hole', { ...hole('nothing', T(7, 10), T(9, 15)) }, title, [NEAR, '7:10 am to 9:15 am: a regular check of the kiosk is missing, so a form sent then may have left no record.'], AGAIN],
+        ['the nearest one came in the hole', { ...hole('check', T(7, 10), T(9, 15)) }, title, [NEAR, '7:10 am to 9:15 am: no check of the kiosk is recorded, so a form sent then may have left no record.'], AGAIN],
         ['the table is empty', { before: null, after: null }, title, ['None is recorded in the last 30 days.', GENERIC], AGAIN],
         ['only one side', { before: null }, title, ['The nearest one came at 9:12 am.', GENERIC], AGAIN],
         ['a stretch does not ask for the nearest ones', { before: undefined, after: undefined }, title, [GENERIC], AGAIN],

@@ -29,6 +29,7 @@ const WITHIN = 'FROM submission_traces t WHERE t.received_at >= ? AND t.received
 const ONWARDS_SQL = `${COLUMNS}${WITHIN} AND (t.received_at > ? OR t.id > ?) ${ONCE} ORDER BY t.received_at, t.id LIMIT ?`;
 const BACK_SQL = `${COLUMNS}FROM submission_traces t WHERE t.received_at < ? ${ONCE} ORDER BY t.received_at DESC, t.id DESC LIMIT ?`;
 const COUNT_SQL = `SELECT COUNT(*) AS n ${WITHIN} ${ONCE}`;
+const INSIDE = 'EXISTS(SELECT 1 FROM submission_traces WHERE received_at > ? AND received_at < ?)';
 // The kiosk check marks a full round. A slow database is checked again a minute later, alone (aiops/healthRecorder.js). With the
 // rounds around the stretch, which tell how far apart they were
 const round = (which) => `SELECT * FROM (SELECT id, checked_at FROM health_check_results WHERE check_key = 'kiosk' AND checked_at ${which} LIMIT ?)`;
@@ -136,14 +137,25 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     const pageOf = (rows) => ({ at, email_try_ms: EMAIL_TRY_MS, traces: rows.slice(0, PAGE), next: rows.length > PAGE ? `${+rows[PAGE - 1].received_at}-${rows[PAGE - 1].id}` : null });
     if (q.last) return pageOf((await list)[0]);
 
+    const apart = (row) => Math.abs(row.received_at - q.at), nearest = (later, earlier) => [...later, ...earlier].sort((a, b) => apart(a) - apart(b)).slice(0, PAGE);
     const part = (work) => work().catch((error) => { twinFeed.reportOnce(error); return null; });
     const from = near ? q.at - WIDE_MS : q.from, to = near ? Math.min(nowMs, q.at + WIDE_MS) : q.to;
+    // the stretches without a record stand between the rows of the list, so none is told that lies outside of it. A sign off that
+    // came in the middle of one, listed or not, proves that the kiosk was on: then only the check of the kiosk is missing
+    const recorded = async ({ rounds, ...seen }) => {
+        const [later, earlier] = await list, times = near ? nearest(later, earlier).map((row) => +row.received_at) : [];
+        const holes = holesOf({ rounds, ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
+        const bare = holes.filter((h) => h.why === 'nothing');
+        const came = bare.length ? Object.values((await read(`SELECT ${bare.map((_, i) => `${INSIDE} AS h${i}`).join(', ')}`, ...bare.flatMap((h) => [date(h.from), date(h.to)])))[0]) : [];
+        bare.forEach((h, i) => { if (Number(came[i])) h.why = 'check'; });
+        return { known: rounds.some((t) => t <= q.from), holes };
+    };
     const parts = [
         part(async () => Number((await read(COUNT_SQL, date(q.from), date(q.to)))[0].n)),
         part(async () => {
             const [rounds, away] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(AWAY_SQL, ...Object.keys(WHY), date(from), date(from))]);
             if (rounds.length > MAX_ROUNDS) throw new Error('too many health rounds in one day');
-            return { rounds: rounds.sort((a, b) => a.id - b.id).map((r) => +r.checked_at), away: awayOf(away), every: every() };
+            return await recorded({ rounds: rounds.sort((a, b) => a.id - b.id).map((r) => +r.checked_at), away: awayOf(away), every: every() });
         }),
         part(async () => {
             const holdMs = 2 * Math.max(every(), 5 * MIN); // as long as one snapshot counts in the impact of an incident
@@ -151,14 +163,11 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
         })
     ];
     const [later, earlier] = await list, [count, seen, snaps] = await inTime(parts);
-    const apart = (row) => Math.abs(row.received_at - q.at), time = (row) => (row ? +row.received_at : null);
-    const page = near ? { ...pageOf([]), traces: [...later, ...earlier].sort((a, b) => apart(a) - apart(b)).slice(0, PAGE), before: time(earlier[0]), after: time(later[0]) } : pageOf(later);
-    // the stretches without a record stand between the rows of the list, so none is told that lies outside of it
-    const times = near ? page.traces.map(time) : [], known = seen && seen.rounds.some((t) => t <= q.from);
-    const holes = seen && holesOf({ ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
+    const time = (row) => (row ? +row.received_at : null);
+    const page = near ? { ...pageOf([]), traces: nearest(later, earlier), before: time(earlier[0]), after: time(later[0]) } : pageOf(later);
     return {
-        ...page, from: q.from, to: q.to, count, kept_days: KEEP_DAYS, off: !recording(), recording: seen && { known, holes },
-        around: seen && snaps && await part(async () => aroundOf(known ? snaps.rows : [], holes, q.from, q.to, snaps.holdMs))
+        ...page, from: q.from, to: q.to, count, kept_days: KEEP_DAYS, off: !recording(), recording: seen,
+        around: seen && snaps && await part(async () => aroundOf(seen.known ? snaps.rows : [], seen.holes, q.from, q.to, snaps.holdMs))
     };
 }
 

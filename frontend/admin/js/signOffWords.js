@@ -98,18 +98,18 @@ function soRow(t, ref, found) {
     };
 }
 
-// A stretch in which a form can have left no record (holesOf in backend/features/trace/findSignOffs.js). times: when the sign offs
-// beside it came. One that came in the middle proves that the kiosk was on, so the reasons are left out
+// A stretch in which a form can have left no record (holesOf in backend/features/trace/findSignOffs.js). check: a sign off came in
+// the middle of it, so the kiosk was on
 const SO_HOLE = {
     database: 'the database was away. A form that could not be saved then left no record.',
     restart: 'the kiosk was starting again, and the tablets could not reach it. A form sent then did not arrive.',
     update: 'an update ran and was put back. The kiosk was stopped for a part of it, and a form sent while it was stopped did not arrive.',
     nothing: 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.',
-    check: 'a regular check of the kiosk is missing, so a form sent then may have left no record.'
+    check: 'no check of the kiosk is recorded, so a form sent then may have left no record.'
 };
-function holeText(hole, ref, times = []) {
-    const from = soWhen(hole.from, ref), to = soWhen(hole.to, ref), on = hole.why === 'nothing' && times.some((ms) => ms > hole.from && ms < hole.to);
-    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + SO_HOLE[on ? 'check' : hole.why];
+function holeText(hole, ref) {
+    const from = soWhen(hole.from, ref), to = soWhen(hole.to, ref);
+    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + SO_HOLE[hole.why];
 }
 
 // what is not known about the stretches without a record
@@ -129,7 +129,7 @@ function noneText({ at, kept_days: days, from, to, before, after, recording, aro
         // the feedback can be saved without a journey: its row is written after it, into the same database
         todo: closed === true ? null : 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.',
         lines: [
-            ...nearest, ...holes.map((h) => holeText(h, from, [before, after])),
+            ...nearest, ...holes.map((h) => holeText(h, from)),
             soRecording(recording),
             !around ? 'Whether the kiosk was open then could not be read just now.' : closed === null ? 'Whether the kiosk was open then is not recorded.'
                 : closed ? 'The kiosk was closed ' + (closed === 'part' ? 'for a part of' : 'at') + ' that time.' : '',
