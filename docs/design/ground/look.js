@@ -30,13 +30,30 @@
     // a triangle says "Needs a look", the word "Fault" belongs to the stop sign. What was measured stays as it is
     const fair = (state, said) => (state === 'warn' && /^fault/i.test(said) ? WORD.warn : said);
 
-    // The header says the same as the answer of the page. Both get the same sentence from the product, so it is read there
+    // the strongest sign of a list. Only a fault and "Needs a look" outdo another state, "Not checked" is no alarm
+    const RANK = { warn: 1, fault: 2 };
+    const strongest = (first, ...rest) => rest.reduce((a, b) => ((RANK[b] || 0) > (RANK[a] || 0) ? b : a), first);
+
+    // The header says the same as the page under it: the state of its answer, or a stronger sign that stands on the page. On the
+    // other pages it says what the product says
     const isBack = (text) => /the kiosk server is back up/.test(text);
+    const signs = {}; // of the page that is open: [the state of its answer, or nothing, and the strongest sign on it]
     function headerState() {
-        const el = q('#mt-status'), tip = q('#mt-status-tip'), badge = q('#incidents-nav-badge'), back = el && tip && el.dataset.s === 'warn' && isBack(tip.textContent);
-        setAttr(el, 'data-gl', back ? 'back' : null);
+        const el = q('#mt-status'), tip = q('#mt-status-tip'), badge = q('#incidents-nav-badge');
+        if (!el || !tip) return;
+        const back = el.dataset.s === 'warn' && isBack(tip.textContent), own = back ? 'back' : { ok: 'ok', warn: 'warn', fault: 'fault', meant: 'closed' }[el.dataset.s] || 'idle';
+        const [answer, top] = signs.maintenance || signs.dashboard || signs.hardware || [], state = strongest(answer || own, top);
+        setAttr(el, 'data-gl', state);
+        // the checks passed and only no tablet reports: that is what is not known then
+        setAttr(q('#mt-status-word'), 'data-say', state === 'idle' && /no tablet/i.test(tip.textContent) ? 'No tablet' : WORD[state]);
         // the count in the menu stays, but it is no alarm while its only fault is not found any more
-        setAttr(q('#admin-dashboard'), 'data-calm', back && badge && badge.textContent === '1' ? '' : null);
+        setAttr(q('#admin-dashboard'), 'data-calm', state === 'back' && badge && badge.textContent === '1' ? '' : null);
+    }
+    function sign(page, answer, marks) {
+        const now = marks ? [answer, strongest('ok', ...marks)] : null;
+        if (String(signs[page] || '') === String(now || '')) return;
+        signs[page] = now;
+        headerState();
     }
     function followHeader() {
         const el = q('#mt-status'), tip = q('#mt-status-tip'), badge = q('#incidents-nav-badge');
@@ -48,17 +65,81 @@
         if (badge) watch.observe(badge, { childList: true, characterData: true, subtree: true });
     }
 
-    // The answer has up to two halves, and each gets its own mark: what works must not stand behind a stop sign. The letters
-    // stay the same, so the product sees no difference and does not write them again
-    function halves(el, whole) {
-        if (!q('.gl-half', el)) {
-            const text = el.textContent, cut = text.search(/, (but|and) /), can = /^(Visitors can sign off|The sign off checks)/.test(text);
+    // The answer is read out when it changes, so the product's own lines stay as they are, unseen. What the eye gets is a copy
+    // beside them that is not read out
+    function copyOf(el, cls) {
+        const p = make('<p class="' + cls + '" aria-hidden="true"></p>');
+        el.classList.add('gl-quiet');
+        el.after(p);
+        return p;
+    }
+    // It has up to two halves, and each gets its own mark: what works must not stand behind a stop sign
+    function halves(el, text) {
+        if (el.said !== text) {
+            el.said = text;
+            const cut = text.search(/, (but|and) /), two = cut > 0 && /^(Visitors can sign off|The sign off checks)/.test(text);
             const half = (t) => { const s = document.createElement('span'); s.className = 'gl-half'; s.textContent = t; return s; };
-            if (cut > 0 && can) el.replaceChildren(half(text.slice(0, cut + 1)), ' ', half(text.slice(cut + 2))); else if (whole) el.replaceChildren(half(text));
+            el.replaceChildren(...(two ? [half(text.slice(0, cut + 1)), ' ', half(text.slice(cut + 2))] : [half(text)]));
         }
         const list = el.querySelectorAll('.gl-half');
         if (list.length > 1) setAttr(list[0], 'data-gl', 'ok');
         return list;
+    }
+
+    // ---- the answers of the server ----
+
+    // The numbers come only from answers the pages get anyway: a copy of each is kept here
+    const OLD = 3 * 60000; // the same age at which the product stops to trust an answer
+    const got = {};        // name: { value, at, failed }
+    const heard = { at: 0, lost: 0, tell: new Set() }; // the last answer, and when the last question went out that got none
+    const WANT = {
+        '/api/admin/maintenance/status': ['status', (d) => d.status],
+        '/api/admin/maintenance/overview': ['status', (d) => d.overview],
+        '/api/admin/dashboard': ['stats', (d) => d.stats],
+        '/api/admin/leaf-pledge-trends': ['days', (d) => d.data],
+        '/api/admin/aiops/incidents?status=open': ['incidents', (d) => d.incidents],
+        '/api/admin/hardware/live': ['live', (d) => d.live],
+        '/api/admin/hardware/settings': ['lines', (d) => d.alerts],
+        '/api/admin/hardware/overview': ['lines', (d) => d.overview && d.overview.alerts]
+    };
+    function keep(name, value) {
+        if (value) got[name] = { value, at: Date.now(), failed: false };
+        else if (got[name]) got[name].failed = true;
+        else got[name] = { value: null, at: Date.now(), failed: true };
+        heard.tell.forEach((fn) => fn(name));
+    }
+    function listen() {
+        const ask = window.fetch;
+        window.fetch = function (input, init) {
+            const sent = ask.apply(this, arguments);
+            try {
+                const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href), open = url.searchParams.get('status') === 'open' ? '?status=open' : '', want = WANT[url.pathname + open], from = Date.now();
+                if (want && url.origin === location.origin && String((init && init.method) || input.method || 'GET').toUpperCase() === 'GET') {
+                    sent.then((r) => r.clone().json().then((d) => { heard.at = Date.now(); keep(want[0], r.ok && d.success ? want[1](d) : null); }))
+                        // no answer, or the page gave up waiting for it: what came before says nothing about now
+                        .catch(() => { heard.lost = Math.max(heard.lost, from); keep(want[0], null); });
+                }
+            } catch { /* an address that cannot be read is none of ours */ }
+            return sent;
+        };
+    }
+    const fresh = (name) => { const g = got[name], now = Date.now(); return g && !g.failed && now - g.at < OLD && (heard.at > heard.lost || g.at > heard.lost) ? g.value : null; };
+    // From where a reading needs a look or is a fault: the lines the staff set. 85 and 95 only while the page has not read them
+    function limits(key) {
+        const all = (got.lines && got.lines.value) || (typeof hardwareAlerts !== 'undefined' ? hardwareAlerts : null), own = all && all[key];
+        return own && Number.isFinite(own.warn) && Number.isFinite(own.critical) ? own : { warn: 85, critical: 95 };
+    }
+    // the newest check of the kiosk server, and not an old one, found it answering
+    const answers = (o) => !!o && !!o.kioskServer && !o.kioskServer.stale && o.kioskServer.answers === true;
+    const grade = (key, v) => { const line = limits(key); return v === null ? null : v >= line.critical ? 'fault' : v >= line.warn ? 'warn' : null; };
+
+    // What the newest check says about the fault of an open incident, by the rule of the Maintenance page (miLook) and with the
+    // status this page has: '' it is there, 'gone', or 'old' when nobody looked for it lately
+    function lookOf(inc, o) {
+        if (!['gone', 'old'].includes(inc.look)) return '';
+        const ks = miIsKiosk(inc) && o && o.kioskServer ? o.kioskServer.answers : null, steps = (inc.detector === 'path' && o && o.lastRun && o.lastRun.steps) || [];
+        if (ks === false || steps.some((x) => x.key === inc.subject && ['down', 'warn'].includes(x.state))) return '';
+        return inc.look === 'old' && ks === true ? 'gone' : inc.look;
     }
 
     // The places across, the same for the Maintenance page and the Dashboard at every width. In a narrow window the walls need
@@ -145,21 +226,23 @@
         if (folded) { ['tablets', ...PATH.slice(0, 4)].forEach((id) => { x[id] = left + 18; y[id] = ROW / 2; }); at = ROW; } else ['tablets', ...PATH.slice(0, 4)].forEach((id) => row(id, ROW));
         // the email and the walls hang at the side of the line. The walls stand right over the ground, because their server is next
         row('mail', ROW);
-        x.mail = x.tree = left + 52;
-        const half = Math.round((right - left - 38) / 2);
-        x.pledge = x.tree + half;
-        y.tree = y.pledge = at + 42;
-        const ground = at + 80, hurt = BLOCKS.filter((id) => ['fault', 'warn'].includes(S.state[id])), own = fault && miPartOf(fault), shown = fault && hurt.length ? [...hurt.filter((id) => id !== own), ...hurt.filter((id) => id === own)] : BLOCKS;
+        x.mail = x.tree = left + 48;
+        // side by side where the words of both have room, and in a narrower window one under the other
+        const thin = width < 388, half = Math.min(right - 144, Math.max(x.tree + 166, x.tree + Math.round((right - left - 38) / 2))) - x.tree;
+        x.pledge = thin ? x.tree : x.tree + half;
+        y.tree = at + 42;
+        y.pledge = y.tree + (thin ? 52 : 0);
+        const ground = y.pledge + 38, hurt = BLOCKS.filter((id) => ['fault', 'warn'].includes(S.state[id])), own = fault && miPartOf(fault), shown = fault && hurt.length ? [...hurt.filter((id) => id !== own), ...hurt.filter((id) => id === own)] : BLOCKS;
         const block = ground + (shown === BLOCKS ? 40 : 16), size = shown === BLOCKS ? 48 : 52, box = {}, one = (right - left - 12) / 3;
         BLOCKS.forEach((id, i) => { box[id] = { x: left + Math.round(i * (one + 6)), w: Math.round(one) }; });
         if (shown !== BLOCKS) shown.forEach((id, i) => { box[id] = { x: left, w: right - left, y: block + i * (size + 6) }; });
         const end = block + (shown === BLOCKS ? size : shown.length * (size + 6) - 6);
-        return { f: { ground, block, size, pc: end, high: end + (shown === BLOCKS ? 12 : 0) }, x, y, box, shown, folded, half, left, right, width, down: true };
+        return { f: { ground, block, size, pc: end, high: end + (shown === BLOCKS ? 12 : 0) }, x, y, box, shown, folded, thin, half: thin ? right - x.tree + 14 : half, left, right, width, down: true };
     }
     const canFold = () => ['tablets', ...PATH.slice(0, 4)].every((id) => S.state[id] === 'ok');
 
     // The live twin takes the place of the drawing. The line of the visitors stays over it as a small row
-    const HEAD = 60;
+    const HEAD = 60, TAB = 22; // TAB: the room over the help for the name of the broken part
     function planRow(width, fault) {
         const left = side(width), w = Math.min(width - 64, WIDEST), right = left + w, x = { tablets: left + 10 }, y = { tablets: 42 }, first = left + Math.round(w * 0.135), step = (right - 60 - first) / 6;
         [...PATH, ...WALLS].forEach((id, i) => { x[id] = Math.round(first + i * step); y[id] = 42; });
@@ -167,7 +250,7 @@
         // measured with its details closed. In a low window the scene keeps its size and only the next step stands in the window
         const E = S.el, top = 56 + E.scene.getBoundingClientRect().top - E.page.getBoundingClientRect().top, sheet = q('#mt-fault');
         if (fault && S.where === 'after' && !q('details[open]', sheet)) S.sheet = sheet.offsetHeight;
-        const rest = S.where === 'after' && fault ? S.sheet + 14 : 40, high = Math.round(Math.max(isTall() ? 424 : Math.min(400, innerHeight - top - 104), Math.min(innerHeight - top - rest, w * 0.75)));
+        const rest = S.where === 'after' && fault ? S.sheet + 14 + (fault.test ? 0 : TAB) : 40, high = Math.round(Math.max(isTall() ? 424 : Math.min(400, innerHeight - top - 104), Math.min(innerHeight - top - rest, w * 0.75)));
         return { f: { ground: HEAD, block: high, size: 0, pc: high, high }, x, y, left, right, width, row: true, tight: w < 850, narrow: w < 1000 };
     }
     // a phone has no room for the row, the answer stands over the twin anyway
@@ -175,6 +258,15 @@
     const isTwin = () => mt.el.view.twin.getAttribute('aria-pressed') === 'true';
 
     // ---- the lines ----
+
+    // A root is broken when its block is down and what it carries feels it: a fault, or the database that the page itself found
+    // not reachable. Quiet: no check watches what it carries, or nobody knows how it is
+    const dbDown = () => !!mt.band && !!mt.band.down && mt.localMode === 'down';
+    function rootState(id, by) {
+        const st = S.line, cut = (st[by] === 'fault' || (by === 'database' && dbDown())) && !['ok', 'back'].includes(st[id]);
+        return cut ? 'broken' : ['unwatched', 'expected', 'idle'].includes(st[id]) || st[by] === 'idle' ? 'quiet' : 'whole';
+    }
+    const rootClass = (s, by) => 'gl-root' + (s === 'quiet' ? ' is-quiet' : s === 'broken' && S.line[by] === 'warn' ? ' is-warn' : '');
 
     // the discs that work step back while something is broken
     const radius = (id) => { const s = S.state[id]; if (S.row) return s === 'fault' ? 13 : 10; if (S.phone) return id === 'tablets' ? 8 : s === 'fault' ? 17 : 13; return id === 'tablets' ? 10 : s === 'fault' ? 28.6 : S.hurt && !['warn', 'expected'].includes(s) ? 17 : 22; };
@@ -216,6 +308,15 @@
         return p;
     }
 
+    // Both ends of a gap in a line of the visitors get a short bar across, like the ends of a cut cable
+    function cutEnds(p, kind) {
+        const len = p.getTotalLength(), [a, g] = dashes(kind, len)[0];
+        return [[a, 1], [a + g, -1]].map(([at, way]) => {
+            const one = p.getPointAtLength(at), two = p.getPointAtLength(at - way), x = one.x - two.x, y = one.y - two.y, n = Math.hypot(x, y) || 1, dx = -y / n * 6, dy = x / n * 6, r = (v) => Math.round(v * 10) / 10;
+            return 'M' + r(one.x - dx) + ' ' + r(one.y - dy) + ' L' + r(one.x + dx) + ' ' + r(one.y + dy);
+        }).join(' ');
+    }
+
     // Whole and broken use the same list of dashes, so the gaps can open together and close one after the other, from the block up
     function dash(p, kind, cut, moves) {
         const len = p.getTotalLength();
@@ -232,7 +333,7 @@
 
     // ---- the drawing ----
 
-    const S = { built: false, el: {}, state: {}, closed: new Set(), from: null, hurt: false, phone: null, row: false, fold: true, where: '' };
+    const S = { built: false, el: {}, state: {}, line: {}, trunk: {}, closed: new Set(), from: null, hurt: false, phone: null, row: false, fold: true, where: '' };
 
     function build() {
         const page = q('#maintenance-page'), band = q('#mt-band'), steps = q('#mt-steps'), path = q('#mt-path');
@@ -275,8 +376,10 @@
         E.side = make('<div class="gl-side"></div>');
         q('.va-dialog-head', E.large).classList.add('gl-low');
         q('.va-dialog-head', E.large).after(E.row);
-        E.knot = make('<i class="gl-knot" aria-hidden="true" hidden></i>');
+        E.knot = make('<span class="gl-knot" aria-hidden="true" hidden><i class="gl-mark"></i><b></b></span>');
         scene.append(E.knot);
+        E.big = copyOf(q('#mt-verdict'), 'gl-big');
+        E.little = copyOf(q('#mt-verdict-sub'), 'gl-little');
         E.fold.firstElementChild.dataset.gl = 'ok';
         E.fold.addEventListener('click', () => { S.fold = !S.fold; sync(); });
         page.addEventListener('click', (event) => {
@@ -295,59 +398,69 @@
         S.built = true;
     }
 
+    // The state of a part or a step: what the product says, and what is known beside it. A fault and "Needs a look" keep their
+    // sign while a check runs. A tick turns into "Working again" or "Not checked" when an incident or the page itself says so
+    const signOf = (s, el, more) => (s === 'fault' || s === 'warn' ? s : el.classList.contains('is-busy') ? 'checking' : s === 'ok' && more ? more : s);
     // what a box of the map says, in one of the ten states
     function partState(id, over) {
         const n = mt.el.node[id];
         if (n.classList.contains('is-gone')) return null;
         if (n.dataset.k === 'expected') return 'expected';
-        const s = TONE[n.dataset.s] || 'idle';
-        if (s === 'fault') return s;
-        if (n.classList.contains('is-busy')) return 'checking';
-        if (n.dataset.k === 'unknown') return 'unwatched';
-        if (s === 'ok' && over.has(id)) return 'back';
-        return s;
+        return n.dataset.k === 'unknown' && !n.classList.contains('is-busy') ? 'unwatched' : signOf(TONE[n.dataset.s] || 'idle', n, over.get(id));
     }
 
-    // the parts and steps with an open incident that the newest check did not find any more
+    // What an open incident says about a part or a step whose own check passed. The newest check found it working: "Working
+    // again". Nobody has looked for the fault lately: not known. The weaker one counts when there are two
     function overNow() {
-        const parts = new Set(), steps = new Set();
-        if (typeof miOpen !== 'function') return { parts, steps };
-        const open = miOpen().filter((i) => !i.test);
-        open.filter(miOver).forEach((i) => { parts.add(miPartOf(i)); if (miStepOf(i)) steps.add(miStepOf(i)); });
-        return { parts, steps };
+        const parts = new Map(), steps = new Map(), add = (map, id, state) => { if (id && map.get(id) !== 'idle') map.set(id, state); };
+        const none = { parts, steps };
+        if (typeof miOpen !== 'function') return none;
+        miOpen().filter((i) => !i.test && miOver(i)).forEach((i) => {
+            const id = miPartOf(i), seen = miOver(i) !== 'old' && (id !== 'kiosk' || (!!mt.band && mt.band.v.kiosk === 'back') || answers(mt.overview));
+            add(parts, id, seen ? 'back' : 'idle');
+            add(steps, miStepOf(i), seen ? 'back' : 'idle');
+        });
+        // the five steps are not known all at once when the server does not answer or its last check is too old. The map keeps its
+        // ticks from before that, so they go too
+        const first = mt.el.stepLine.start.textContent, lost = PATH.every((key) => mt.el.step[key].dataset.s === 'idle') && /^Not (known|checked (yet|lately))$/.test(first);
+        if (lost) [...BLOCKS, ...(mt.failed ? ['tablets'] : [])].forEach((id) => { add(parts, id, 'idle'); none.words = first; });
+        if (mt.overview && mt.overview.kioskServer && mt.overview.kioskServer.stale) add(parts, 'kiosk', 'idle');
+        return none;
     }
 
-    function paintPart(id, state) {
+    function paintPart(id, state, words) {
         const el = S.el.part[id], n = mt.el.node[id], own = mt.el.line[id];
         el.hidden = state === null;
         if (state === null) return;
         S.state[id] = state;
         setAttr(el, 'data-gl', state);
-        const said = own ? fair(state, own.textContent) : '';
+        const said = !own ? '' : state === 'idle' && n.dataset.s !== 'idle' ? words || 'Not checked lately' : fair(state, own.textContent), busy = n.classList.contains('is-busy');
         // a part that works needs no word beside its tick, the others say what is wrong or not known
-        const say = state === 'ok' && BLOCKS.includes(id) ? '' : ['back', 'checking', 'unwatched', 'off'].includes(state) || !said ? WORD[state] : said;
+        const say = busy ? WORD.checking : state === 'ok' && BLOCKS.includes(id) ? '' : ['back', 'checking', 'unwatched', 'off'].includes(state) || !said ? WORD[state] : said;
         setText(q('.gl-say', el), id === 'pc' ? '' : say);
         setAttr(el, 'title', n.title || null);
-        const read = id === 'pc' ? MT_READ.map(([k, word]) => word + ' ' + mt.el.hw[k].b.textContent).join(', ') : said;
+        const read = id === 'pc' ? MT_READ.map(([k, word]) => word + ' ' + mt.el.hw[k].b.textContent).join(', ') : said + (busy && state !== 'checking' ? '. Checking' : '');
         setAttr(el, 'aria-label', q('strong', el).textContent + ': ' + WORD[state] + (read && read !== WORD[state] ? '. ' + read : '') + '. Show details');
         const inc = mi.faultId ? miIncident(mi.faultId) : null;
         setAttr(el, 'aria-expanded', String(!q('#mt-fault').hidden && (mi.part === id || (!!inc && miPartOf(inc) === id))));
     }
 
     function paintReadings(state) {
-        let worst = state;
+        let worst = state, some = false;
         MT_READ.forEach(([k]) => {
             const text = mt.el.hw[k].b.textContent, v = parseFloat(text), el = S.el.hw[k], known = Number.isFinite(v);
             setText(q('b span', el), text);
             setVar(el, '--v', known ? v + '%' : '0%');
             setAttr(el, 'data-none', known ? null : '');
-            const s = !known ? null : v >= 95 ? 'fault' : v >= 85 ? 'warn' : null, m = q('.gl-mark', el);
+            const s = grade(k === 'mem' ? 'memory' : k, known ? v : null), m = q('.gl-mark', el);
+            some = some || known;
             if (s && !m) q('b', el).append(make('<i class="gl-mark" aria-hidden="true"></i>'));
             if (!s && m) m.remove();
             setAttr(el, 'data-gl', s);
-            if (s === 'fault' || (s === 'warn' && worst !== 'fault')) worst = s;
+            worst = strongest(worst, s);
         });
-        return worst;
+        // a PC that nobody can read has no tick
+        return !some && (worst === 'ok' || worst === 'back') ? 'idle' : worst;
     }
 
     // the open help belongs to a fault that is still there
@@ -363,7 +476,7 @@
     // ---- the words ----
 
     function paintAnswer(state) {
-        const list = halves(q('#mt-verdict'), true);
+        const list = halves(S.el.big, q('#mt-verdict').textContent);
         setAttr(list[list.length - 1], 'data-gl', state === 'ok' ? null : state);
     }
 
@@ -382,34 +495,44 @@
         }
     }
 
-    // What the drawing says already is not said twice. It stays in the page for screen readers
+    // The small line, without the sentences that stand somewhere else on the screen already. Every other one stays, also while
+    // the help is open: that an alarm is off or a check is old is said nowhere else
     function paintSub(fault) {
-        const sub = q('#mt-verdict-sub'), says = (el, re) => el && re.test(el.textContent);
-        wrap(sub, /\d+ tablets? (is|are) online\. ?/, 'gl-same-a');
-        wrap(sub, /Email is not set up\. ?/, 'gl-same-b');
-        const a = q('.gl-same-a', sub), b = q('.gl-same-b', sub);
-        if (a) a.classList.toggle('gl-quiet', says(q('.gl-say', S.el.part.tablets), /online/));
-        if (b) b.classList.toggle('gl-quiet', says(mt.el.stepLine.mail, /Not set up/));
-        // the help under the drawing is about the same fault and says more
-        const v = mt.band && mt.band.v;
-        sub.classList.toggle('gl-quiet', !!fault && !!v && String(v.incidentId) === String(mi.faultId));
+        const sub = q('#mt-verdict-sub'), links = !!sub.firstElementChild, shows = (el) => !!el && el.getClientRects().length > 0;
+        const plain = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), help = fault ? plain(['#mt-f-title', '#mt-f-sub', '.mt-eff', '.mt-go'].map((sel) => (q(sel, q('#mt-fault')) || {}).textContent || '').join(' ')) : '';
+        const more = shows(S.el.more) ? S.el.more.textContent.match(/\d+/)[0] : '';
+        const twice = (t) => (/^\d+ tablets? (is|are) online\.$/.test(t) ? /online/.test(q('.gl-say', S.el.part.tablets).textContent)
+            : t === 'Email is not set up.' ? mt.el.stepLine.mail.textContent === 'Not set up'
+            : !fault ? false
+            : /^\d+ more incidents? (is|are) open\.$/.test(t) ? parseInt(t, 10) === Number(more)
+            : /^The fix ".*" waits for a System Admin/.test(t) ? /approval/.test(help)
+            : t === 'This one needs a person.' ? /a person has to/.test(help)
+            : help.includes(plain(t)));
+        // a sentence ends at a stop with a capital letter or a number behind it
+        setText(S.el.little, links ? '' : sub.textContent.split(/(?<=[.!?]) (?=[A-Z0-9])/).filter((t) => !twice(t.trim())).join(' '));
+        // a line with something to press stays the product's own
+        sub.classList.toggle('gl-quiet', !links);
     }
+
+    // whether a check saw the part work again before the incident closed. Closed by a person, by a switch or at a time nobody
+    // knows is only closed
+    const sawEnd = (inc) => miEnding(inc)[0] === 'itself' && (miIsRestart(inc) ? miRestartHeld(inc) : miFixEnded(inc) || (!miEndUnknown(inc) && ['quiet', 'database-back'].includes((inc.closing || {}).reason)));
 
     // Each row gets the mark of what it says. A full tick stands only for "all is well"
     function rowState(row) {
         const inc = row.dataset.inc ? miIncident(row.dataset.inc) : null;
         if (inc && inc.test) return null;
-        if (inc) return miDone(inc) || ['gone', 'fixed'].includes(miOver(inc)) ? 'back' : miOver(inc) ? 'idle' : inc.severity === 'critical' ? 'fault' : 'warn';
+        if (inc && miDone(inc)) return sawEnd(inc) ? 'back' : 'closed';
+        if (inc) return ['gone', 'fixed'].includes(miOver(inc)) ? 'back' : miOver(inc) ? 'idle' : inc.severity === 'critical' ? 'fault' : 'warn';
         if (/^\d+ of \d+ checks passed/.test(q('b', row).textContent)) return 'idle';
         return { ok: 'ok', look: 'warn', bad: 'fault' }[row.dataset.kind] || null;
     }
     function paintFeed() {
-        all('#mt-feed-list .mt-row').forEach((row) => setAttr(row, 'data-gl', rowState(row)));
-        // the step that could not be checked stands in the drawing with its reason
-        all('#mt-feed-list .mt-row-tx > span').forEach((el) => {
-            wrap(el, /\. The rest could not be checked/, 'gl-rest-said');
-            const said = q('.gl-rest-said', el);
-            if (said) said.classList.toggle('gl-quiet', S.state.mail === 'idle');
+        all('#mt-feed-list .mt-row').forEach((row) => {
+            const inc = row.dataset.inc ? miIncident(row.dataset.inc) : null;
+            setAttr(row, 'data-gl', rowState(row));
+            // what is over is quiet, so its title does not read like a new fault
+            setAttr(row, 'data-over', inc && miDone(inc) ? '' : null);
         });
     }
 
@@ -421,6 +544,8 @@
         // what a broken server does to the walls has the mark the walls have, so the one stop sign is the server
         const inc = mi.faultId ? miIncident(mi.faultId) : null;
         setAttr(box, 'data-of', inc ? miPartOf(inc) : null);
+        // a test says itself that nothing is wrong, so it gets no stop sign
+        setAttr(box, 'data-test', inc && inc.test ? '' : null);
         wrap(title, / \(\d+ checks in a row\)$/, 'gl-count');
         wrap(sub, /, seen \d+ times/, 'gl-count');
         const n = (el) => { const c = q('.gl-count', el), m = c && c.textContent.match(/\d+/); return m ? m[0] : null; };
@@ -456,17 +581,29 @@
         }
         const over = overNow(), E = S.el;
         PATH.forEach((key) => {
-            const el = mt.el.step[key], s = TONE[el.dataset.s] || 'idle';
-            S.state[key] = s === 'fault' ? s : el.classList.contains('is-busy') ? 'checking' : s === 'ok' && over.steps.has(key) ? 'back' : s;
+            const el = mt.el.step[key];
+            S.state[key] = signOf(TONE[el.dataset.s] || 'idle', el, over.steps.get(key));
             setAttr(el, 'data-gl', S.state[key]);
-            setText(mt.el.stepLine[key], fair(S.state[key], mt.el.stepLine[key].textContent));
+            // the product writes its line only when its own words change, so a line that says more stands over it
+            const line = mt.el.stepLine[key], says = S.state[key] === 'idle' && el.dataset.s !== 'idle' ? 'Not checked lately' : el.classList.contains('is-busy') && RANK[S.state[key]] ? WORD.checking : null;
+            setText(line, fair(S.state[key], line.textContent));
+            setAttr(line, 'data-say', says);
+            setAttr(el, 'aria-description', says);
         });
-        ['tablets', ...WALLS, ...BLOCKS, ...REST].forEach((id) => paintPart(id, partState(id, over.parts)));
+        ['tablets', ...WALLS, ...BLOCKS, ...REST].forEach((id) => paintPart(id, partState(id, over.parts), over.words));
         paintPart('pc', paintReadings(partState('pc', over.parts)));
+        // a line between two parts keeps what was known before a check began
+        // The line into Saving is not green while the database cannot be reached
+        S.line = Object.fromEntries(Object.entries(S.state).map(([id, s]) => [id, s === 'checking' ? TONE[(mt.el.step[id] || mt.el.node[id]).dataset.s] || 'idle' : s]));
+        S.trunk = { ...S.line, ...(dbDown() && S.line.db === 'warn' ? { db: 'idle' } : {}) };
         const band = q('#mt-band'), tone = { ok: 'ok', warn: 'warn', fault: 'fault', fixing: mt.band && mt.band.v.back ? 'back' : 'fault', meant: 'closed', checking: 'checking', off: 'idle' };
         const state = tone[band.dataset.s] || 'idle', fault = faultOpen();
         setAttr(band, 'data-gl', state);
-        paintAnswer(state);
+        // while a check runs the header keeps the state from before it
+        sign('maintenance', state === 'checking' ? null : state, E.scene.clientWidth ? Object.keys(S.state).filter((id) => !E.part[id] || !E.part[id].hidden).map((id) => S.state[id]) : null);
+        // the sentence names a fault: it gets the mark this fault has everywhere else
+        const v = mt.band && mt.band.v, named = v && v.incidentId ? miIncident(v.incidentId) : null;
+        paintAnswer(state === 'warn' && isLive(named) && named.severity === 'critical' ? 'fault' : state);
         paintSub(fault);
         paintHelp(fault);
         paintFeed();
@@ -519,10 +656,6 @@
         setAttr(E.scene, 'data-tall', isTall() ? '' : null);
         setAttr(E.scene, 'data-narrow', P.narrow ? '' : null);
         setAttr(E.scene, 'data-tight', P.tight ? '' : null);
-        // one word for both walls when both say the same
-        const same = !phone && !twin && WALLS.every((id) => S.state[id] === 'unwatched');
-        setAttr(E.walls, 'data-same', same ? '' : null);
-        if (!twin) setVar(E.walls, '--half', Math.round((P.x.pledge - P.x.tree) / 2) + 'px');
         [['--h', f.high], ['--ground', f.ground], ['--rock', f.pc], ['--size', f.size]].forEach(([k, v]) => setVar(E.scene, k, v + 'px'));
         E.clips[0].setAttribute('height', f.ground + 10);
         E.clips[1].setAttribute('y', f.ground);
@@ -564,48 +697,50 @@
 
     // the drawing of the phone: the line runs down the left side to its servers, the email and the walls hang at its side
     function artDown(P) {
-        const { over, under, up } = S.el, st = S.state, X = P.x.start, Y = P.y, all = ['tablets', ...PATH.slice(0, 4)], T = P.x.tree, W = P.x.pledge;
+        const { over, under, up } = S.el, st = S.line, X = P.x.start, Y = P.y, all = ['tablets', ...PATH.slice(0, 4)], T = P.x.tree, W = P.x.pledge;
         const seg = (a, b) => 'M' + X + ' ' + a + ' V' + b;
-        if (!P.folded) all.slice(1).forEach((id, i) => line(up, 'to-' + id, 'gl-stem', seg(Y[all[i]] + edge(all[i]), Y[id] - edge(id)), st[id], '', [9, 8, 7, 6][i]));
+        if (!P.folded) all.slice(1).forEach((id, i) => line(up, 'to-' + id, 'gl-stem', seg(Y[all[i]] + edge(all[i]), Y[id] - edge(id)), S.trunk[id], '', [9, 8, 7, 6][i]));
         // both walls hang on one twig that runs over their names. Where the line does not go on to a server, the twig is its end
         const foot = Y.db + edge('db'), hang = Y.tree - 34, trunk = P.shown.some((id) => id !== 'kiosk'), g = P.f.ground, b = P.f.block;
         const drop = (x) => ' H' + (x - 12) + ' C' + (x - 4) + ' ' + hang + ' ' + x + ' ' + (hang + 4) + ' ' + x + ' ' + (hang + 12) + ' V' + (Y.tree - edge('tree'));
         const near = P.x.mail - edge('mail') - X;
         line(up, 'mail', 'gl-stem', 'M' + X + ' ' + (Y.mail - 24) + ' C' + X + ' ' + (Y.mail - 8) + ' ' + (X + near * 0.3) + ' ' + Y.mail + ' ' + (X + near) + ' ' + Y.mail, st.mail, '', 4);
-        line(up, 'pledge', 'gl-twig', 'M' + (T - 12) + ' ' + hang + drop(W), st.pledge);
+        line(up, 'pledge', 'gl-twig', P.thin ? 'M' + T + ' ' + (Y.tree + edge('tree')) + ' V' + (Y.pledge - edge('pledge')) : 'M' + (T - 12) + ' ' + hang + drop(W), st.pledge);
         line(up, 'tree', 'gl-twig', 'M' + X + ' ' + (trunk ? hang - 14 : foot) + ' V' + (hang - 14) + ' C' + X + ' ' + (hang - 5) + ' ' + (X + 5) + ' ' + hang + ' ' + (X + 14) + ' ' + hang + drop(T), st.tree);
         const root = (key, d, state, cls) => { line(over, key, cls, d, state, state === 'broken' && 'dash'); line(under, key + '_', cls, d, state, state === 'broken' && 'dash'); };
-        const quiet = (id) => 'gl-root' + (['unwatched', 'expected'].includes(st[id]) ? ' is-quiet' : '');
         [...P.shown].reverse().forEach((id) => {
-            const top = P.box[id].y || b, x = P.box[id].x + 24, state = st[id] === 'fault' ? 'broken' : 'whole', r = g + 24, h = g + 9;
+            const top = P.box[id].y || b, x = P.box[id].x + 24, r = g + 24, h = g + 9;
             if (id !== 'kiosk') {
-                root('down-' + id, x - X < 30 || P.shown !== BLOCKS ? 'M' + X + ' ' + top + ' V' + foot : 'M' + x + ' ' + b + ' C' + x + ' ' + (r + 6) + ' ' + (x - 6) + ' ' + r + ' ' + (x - 18) + ' ' + r + ' H' + (X + 34) + ' C' + (X + 12) + ' ' + r + ' ' + X + ' ' + (r - 8) + ' ' + X + ' ' + (r - 24) + ' V' + foot, state, 'gl-root');
+                // the one root of a server stands for all the steps it carries: the worst of them counts
+                const all = PATH.filter((step) => step !== 'mail' && needs(step).includes(id)).map((step) => rootState(step, id)), state = all.includes('broken') ? 'broken' : all.every((s) => s === 'quiet') ? 'quiet' : 'whole';
+                root('down-' + id, x - X < 30 || P.shown !== BLOCKS ? 'M' + X + ' ' + top + ' V' + foot : 'M' + x + ' ' + b + ' C' + x + ' ' + (r + 6) + ' ' + (x - 6) + ' ' + r + ' ' + (x - 18) + ' ' + r + ' H' + (X + 34) + ' C' + (X + 12) + ' ' + r + ' ' + X + ' ' + (r - 8) + ' ' + X + ' ' + (r - 24) + ' V' + foot, state, rootClass(state, id));
                 return;
             }
             // alone under the walls it carries each of them straight. In the row of three its two roots run over the ones of the steps
             WALLS.forEach((w, i) => {
-                const end = P.x[w] + ' ' + (Y[w] + edge(w) + 4), from = i ? 'M' + x + ' ' + b + ' C' + x + ' ' + (h + 8) + ' ' + (x - 6) + ' ' + h + ' ' + (x - 20) + ' ' + h : 'M' + (W + 16) + ' ' + h, u = P.x[w];
-                root('down-' + w, P.shown !== BLOCKS ? 'M' + u + ' ' + top + ' V' + end.split(' ')[1] : from + ' H' + (u + 16) + ' C' + (u + 5) + ' ' + h + ' ' + u + ' ' + (h - 5) + ' ' + u + ' ' + (h - 16) + ' V' + end.split(' ')[1], state, state === 'broken' ? 'gl-root' : quiet(w));
+                // one under the other they share the root of the lower one
+                if (P.thin && w === 'tree') return;
+                const end = P.x[w] + ' ' + (Y[w] + edge(w) + 4), from = i ? 'M' + x + ' ' + b + ' C' + x + ' ' + (h + 8) + ' ' + (x - 6) + ' ' + h + ' ' + (x - 20) + ' ' + h : 'M' + (W + 16) + ' ' + h, u = P.x[w], state = rootState(w, 'kiosk');
+                root('down-' + w, P.shown !== BLOCKS ? 'M' + u + ' ' + top + ' V' + end.split(' ')[1] : from + ' H' + (u + 16) + ' C' + (u + 5) + ' ' + h + ' ' + u + ' ' + (h - 5) + ' ' + u + ' ' + (h - 16) + ' V' + end.split(' ')[1], state, rootClass(state));
             });
         });
     }
 
     // the small row over the live twin: only the line, its marks and names
     function artRow(P) {
-        const { up } = S.el, st = S.state;
-        ['tablets', ...PATH].forEach((id, i, all) => line(up, 'to-' + id, 'gl-stem', level(P, i ? all[i - 1] : null, id), st[id], '', [8, 7, 6, 5.5, 5, 4.5][i]));
+        const { up } = S.el, st = S.line;
+        ['tablets', ...PATH].forEach((id, i, all) => line(up, 'to-' + id, 'gl-stem', level(P, i ? all[i - 1] : null, id), S.trunk[id], '', [8, 7, 6, 5.5, 5, 4.5][i]));
         line(up, 'pledge', 'gl-twig', level(P, 'tree', 'pledge'), st.pledge);
     }
 
     function art(P) {
-        const { over, under, up } = S.el, st = S.state, box = P.box;
+        const { over, under, up } = S.el, st = S.line, box = P.box;
         const root = (id, by, d) => {
             if (!needs(id).includes(by)) return;
-            // broken: its block is down and what it carries feels it. Quiet: no check watches what it carries
-            const cut = st[by] === 'fault' && st[id] !== 'ok', cls = 'gl-root' + (!cut && ['unwatched', 'expected'].includes(st[id]) ? ' is-quiet' : ''), state = cut ? 'broken' : 'whole';
+            const s = rootState(id, by), cut = s === 'broken' && 'dash';
             // drawn once over and once under the ground, each half with the colour of its side
-            line(over, by + '-' + id, cls, d, state, cut && 'dash');
-            line(under, by + '_' + id, cls, d, state, cut && 'dash');
+            line(over, by + '-' + id, rootClass(s, by), d, s, cut);
+            line(under, by + '_' + id, rootClass(s, by), d, s, cut);
         };
         const end = box.database.x + box.database.w;
         root('start', 'admin', rise(P, 'start', 0));
@@ -619,9 +754,11 @@
 
         // the line of the visitors is a trunk: thick where they come in, thin at the twigs
         line(up, 'to-tablets', 'gl-stem', level(P, null, 'tablets'), st.tablets, '', 11);
-        PATH.slice(0, 4).forEach((id, i) => line(up, 'to-' + id, 'gl-stem', level(P, i ? PATH[i - 1] : 'tablets', id), st[id], st[id] === 'fault' && 'end', [10, 8.5, 7, 5.5][i]));
-        line(up, 'mail', 'gl-stem', twig(P, 'db', 'mail', 0.8, 0.55), st.mail, st.mail === 'fault' && 'end', 4.5);
-        line(up, 'tree', 'gl-twig', twig(P, 'db', 'tree', 0.6, 0.5), st.tree, st.tree === 'expected' && 'start');
+        const open = (id, cut, p) => { if (cut) line(up, 'ends-' + id, 'gl-ends', cutEnds(p, cut), st[id]); };
+        PATH.slice(0, 4).forEach((id, i) => { const cut = st[id] === 'fault' && 'end'; open(id, cut, line(up, 'to-' + id, 'gl-stem', level(P, i ? PATH[i - 1] : 'tablets', id), S.trunk[id], cut, [10, 8.5, 7, 5.5][i])); });
+        const post = st.mail === 'fault' && 'end', wall = st.tree === 'expected' && 'start';
+        open('mail', post, line(up, 'mail', 'gl-stem', twig(P, 'db', 'mail', 0.8, 0.55), st.mail, post, 4.5));
+        open('tree', wall, line(up, 'tree', 'gl-twig', twig(P, 'db', 'tree', 0.6, 0.5), st.tree, wall));
         line(up, 'pledge', 'gl-twig', level(P, 'tree', 'pledge'), st.pledge);
     }
 
@@ -631,32 +768,39 @@
         const E = S.el, st = S.state, id = fault ? miPartOf(fault) : null, sheet = q('#mt-fault');
         if (!P.row) S.spot = null;
         const knot = (on) => setAttr(E.knot, 'hidden', on ? null : '');
-        if (!fault || sheet.hidden || !sheet.offsetWidth) { knot(false); setAttr(E.lead, 'data-gl', 'none'); return; }
+        if (!fault || fault.test || sheet.hidden || !sheet.offsetWidth) { knot(false); setAttr(E.lead, 'data-gl', 'none'); return; }
         const zero = E.scene.getBoundingClientRect(), s = sheet.getBoundingClientRect(), aim = q('.mt-go .mt-btns .mt-btn:not(:disabled)', sheet) || q('.mt-go-k, .mt-todo h4', sheet);
         if (!aim) { knot(false); return; }
-        const a = aim.getBoundingClientRect(), L = Math.round(s.left - zero.left), T = Math.round(s.top - zero.top), r = 20, c = r * 0.45, y = Math.round(a.top - zero.top + a.height / 2), button = aim.matches('.mt-btn');
+        const a = aim.getBoundingClientRect(), L = Math.round(s.left - zero.left), T = Math.round(s.top - zero.top), y = Math.round(a.top - zero.top + a.height / 2), r = Math.min(20, (y - T) / 2), c = r * 0.45, button = aim.matches('.mt-btn');
         const to = Math.round(a.left - zero.left) - (button ? 0 : 8), step = miStepOf(fault);
         // along the upper edge of the help, round its corner and into the button
         const round = ' H' + (L + r) + ' C' + (L + c) + ' ' + T + ' ' + L + ' ' + (T + c) + ' ' + L + ' ' + (T + r) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to;
         const tone = sheet.dataset.tone === 'amber' ? 'warn' : 'fault', spot = P.row && !phoneRow(P) && S.where === 'after' ? spotOf(id) : null;
-        // over the live twin the line starts under the label of the broken part. Without one the edge of the sheet carries the colour
-        setAttr(E.slot, 'data-edge', P.row && spot === null ? '' : null);
-        knot(spot > 0);
-        if (S.where !== 'after' || (P.row && !spot)) { setAttr(E.lead, 'data-gl', 'none'); return; }
+        // Over the live twin the line starts at a small tab with the name of the broken part, under its label in the model. A part
+        // without a label has its tab right over the button. Where the help does not stand under the twin, its edge has the colour
+        const tab = P.row && !phoneRow(P) && S.where === 'after' && spot !== 0;
+        setAttr(E.slot, 'data-edge', P.row && !tab && spot !== 0 ? '' : null);
+        knot(tab);
+        if (S.where !== 'after' || (P.row && !tab)) { setAttr(E.lead, 'data-gl', 'none'); return; }
         if (P.row) {
-            const goal = L + Math.round(a.left - s.left + (button ? a.width / 2 : 12)), top = Math.round(a.top - zero.top), at = Math.abs(spot - zero.left - goal) < 48 ? goal : Math.round(Math.max(L + 40, Math.min(L + s.width - 72, spot - zero.left)));
-            const way = Math.sign(at - goal), b = Math.min(r, top - T), k = b * 0.45;
-            put(E.knot, at, T);
+            const goal = L + Math.round(a.left - s.left + (button ? a.width / 2 : 12)), top = Math.round(a.top - zero.top), name = q('b', E.knot);
+            setText(name, maintenanceDependencies.PARTS[id] ? maintenanceDependencies.PARTS[id].name : '');
             setAttr(E.knot, 'data-gl', tone);
+            const wide = E.knot.offsetWidth / 2, at = spot === null || Math.abs(spot - zero.left - goal) < wide + 24 ? goal : Math.round(Math.max(L + wide, Math.min(L + s.width - wide - 56, spot - zero.left)));
+            const way = Math.sign(at - goal), b = Math.min(r, top - T), k = b * 0.45, low = top - T > 60, out = low ? at - wide + 2 : at - way * (wide - 2);
+            put(E.knot, at, T);
             // the button stands under the words: the way of the drawing, else straight down into it
-            if (top - T > 60) draw('M' + at + ' ' + T + round); else draw('M' + at + ' ' + T + (way ? ' H' + (goal + way * b) + ' C' + (goal + way * k) + ' ' + T + ' ' + goal + ' ' + (T + k) + ' ' + goal + ' ' + (T + b) : '') + ' V' + top);
+            if (low) draw('M' + out + ' ' + T + round); else draw('M' + out + ' ' + T + (way ? ' H' + (goal + way * b) + ' C' + (goal + way * k) + ' ' + T + ' ' + goal + ' ' + (T + k) + ' ' + goal + ' ' + (T + b) : '') + ' V' + top);
             return;
         }
         const hurt = !P.down && ['fault', 'warn'].includes(st[id]) && P.lane[id], x = hurt ? P.lane[id] : Math.max(L + 70, P.x[step] || P.x[id] || P.right - 70);
-        const from = !hurt ? 'M' + x + ' ' + T : 'M' + x + ' ' + (id === 'pc' ? T - 12 : P.f.block + P.f.size) + ' V' + (T - r) + ' C' + x + ' ' + (T - c) + ' ' + (x - c) + ' ' + T + ' ' + (x - r) + ' ' + T;
+        const own1 = q('.gl-mark', E.pc).getBoundingClientRect(), pc = hurt && id === 'pc', x0 = pc ? Math.round(own1.left - zero.left + own1.width / 2) : x, y0 = pc ? Math.round(own1.bottom - zero.top) + 3 : P.f.block + P.f.size;
+        const from = !hurt ? 'M' + x + ' ' + T : 'M' + x + ' ' + y0 + ' V' + (T - r) + ' C' + x + ' ' + (T - c) + ' ' + (x - c) + ' ' + T + ' ' + (x - r) + ' ' + T;
+        // the Server PC stands right over the corner of its help, so its line goes straight down from the mark to the next step
+        const near = Math.max(4, Math.min(r, to - x0)), straight = 'M' + x0 + ' ' + y0 + ' V' + (y - near) + ' C' + x0 + ' ' + (y - near * 0.45) + ' ' + (x0 + near * 0.45) + ' ' + y + ' ' + (x0 + near) + ' ' + y + ' H' + to;
         // on a phone the block stands right over its sheet: the line leaves the mark and runs down their left edge
         const own = P.down && P.shown !== BLOCKS && P.shown.includes(id) ? P.box[id].y + P.f.size / 2 : 0, h = 11;
-        const d = P.down ? (own ? 'M' + (L + 14) + ' ' + own + ' H' + (L + h) + ' C' + (L + h * 0.45) + ' ' + own + ' ' + L + ' ' + (own + h * 0.45) + ' ' + L + ' ' + (own + h) : 'M' + L + ' ' + T) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to : from + round;
+        const d = P.down ? (own ? 'M' + (L + 14) + ' ' + own + ' H' + (L + h) + ' C' + (L + h * 0.45) + ' ' + own + ' ' + L + ' ' + (own + h * 0.45) + ' ' + L + ' ' + (own + h) : 'M' + L + ' ' + T) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to : pc ? straight : from + round;
         draw(d);
         function draw(path) {
             const fresh = E.lead.dataset.gl === undefined || E.lead.dataset.gl === 'none', p = line(E.lead, 'lead', 'gl-lead-line', path);
@@ -732,40 +876,8 @@
 
     // ============ Part 3: the Dashboard ============
 
-    // The numbers come only from answers the page gets anyway: this part reads a copy of them, draws them and writes a chart
-    // again as bars from its own values
+    // Today in the same drawing, and the charts of the widgets as bars of their own values
     function dashboardPage() {
-        // ---- the answers ----
-
-        const OLD = 3 * 60000; // the same age at which the product stops to trust an answer
-        const got = {};        // name: { value, at, failed }
-        const WANT = {
-            '/api/admin/maintenance/status': ['status', (d) => d.status],
-            '/api/admin/maintenance/overview': ['status', (d) => d.overview],
-            '/api/admin/dashboard': ['stats', (d) => d.stats],
-            '/api/admin/leaf-pledge-trends': ['days', (d) => d.data],
-            '/api/admin/hardware/live': ['live', (d) => d.live],
-            '/api/admin/hardware/settings': ['lines', (d) => d.alerts]
-        };
-        function keep(name, value) {
-            if (value) got[name] = { value, at: Date.now(), failed: false };
-            else if (got[name]) got[name].failed = true;
-            else got[name] = { value: null, at: Date.now(), failed: true };
-            soon();
-        }
-        const ask = window.fetch;
-        window.fetch = function (input, init) {
-            const sent = ask.apply(this, arguments);
-            try {
-                const url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href), want = WANT[url.pathname];
-                if (want && url.origin === location.origin && String((init && init.method) || input.method || 'GET').toUpperCase() === 'GET') {
-                    sent.then((r) => r.clone().json().then((d) => keep(want[0], r.ok && d.success ? want[1](d) : null)))
-                        .catch((err) => { if (!err || err.name !== 'AbortError') keep(want[0], null); });
-                }
-            } catch { /* an address that cannot be read is none of ours */ }
-            return sent;
-        };
-        const fresh = (name) => { const g = got[name]; return g && !g.failed && Date.now() - g.at < OLD ? g.value : null; };
         // the server counts its days in Singapore time
         const day = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
 
@@ -780,18 +892,18 @@
         function model() {
             const now = Date.now(), o = fresh('status'), list = maintenanceVerdict.cards(o, { now, failed: !o });
             const server = o && o.kioskServer && !o.kioskServer.stale && typeof o.kioskServer.answers === 'boolean' ? [{ key: 'kiosk', status: o.kioskServer.answers ? 'ok' : 'down' }] : [];
-            const nodes = maintenanceVerdict.nodes(o, server, now), out = { stop: {}, block: {} };
+            const nodes = maintenanceVerdict.nodes(o, server, now), out = { stop: {}, block: {}, old: [] };
             list.forEach((c) => { out.stop[c.key] = { state: TONE[c.s] || 'idle', name: c.name, say: fair(TONE[c.s], c.text), title: c.title }; });
 
             const ready = o && o.readiness && o.lastRun && o.readiness.runAt === o.lastRun.at ? o.readiness : {}, tab = ready.tablets || {}, start = out.stop.start;
             if (start.state === 'ok') {
                 if (tab.state === 'online' && tab.online > 0) start.num = amount(tab.online, 'tablet online', 'tablets online');
-                else if (['none-today', 'never', 'stopped'].includes(tab.state)) { start.say = 'No tablet online'; if (tab.gone && tab.expected) start.state = 'warn'; }
+                else if (['none-today', 'never', 'stopped'].includes(tab.state)) { start.say = 'No tablet online'; start.state = tab.gone && tab.expected ? 'warn' : 'idle'; }
             }
             const ask3 = /^(\d+) questions? (loads?)$/.exec(out.stop.questions.say);
             if (ask3) out.stop.questions.num = { n: Number(ask3[1]), word: ask3[2] };
             const stats = fresh('stats'), days = fresh('days'), today = day(now), last = days && Array.isArray(days.dates) ? days.dates.lastIndexOf(today) : -1;
-            const calm = (s) => !['warn', 'fault'].includes(s.state);
+            const calm = (s) => !['warn', 'fault', 'idle'].includes(s.state);
             if (stats && day(got.stats.at) === today && calm(out.stop.save) && typeof stats.feedbackToday === 'number') out.stop.save.num = amount(stats.feedbackToday, 'today', 'today');
 
             WALLS.forEach((id) => {
@@ -801,22 +913,44 @@
                 out.stop[id] = s;
             });
             // a server only stands in the ground when something is wrong with it
+            const block = (id, state, say) => { out.block[id] = { state, name: maintenanceDependencies.PARTS[id].name, say }; };
             BLOCKS.forEach((id) => {
-                const back = id === 'kiosk' && o && o.kioskDown && o.kioskDown.gone, state = back ? 'back' : TONE[nodes[id].s];
-                if (o && ['warn', 'fault', 'back'].includes(state)) out.block[id] = { state, name: maintenanceDependencies.PARTS[id].name, say: back ? WORD.back : fair(state, nodes[id].line) };
+                const back = id === 'kiosk' && o && o.kioskDown && o.kioskDown.gone, state = !back ? TONE[nodes[id].s] : answers(o) ? 'back' : 'idle';
+                if (o && ['warn', 'fault', 'back'].includes(back ? 'back' : state)) block(id, state, back ? WORD[state] : fair(state, nodes[id].line));
             });
 
-            out.hurt = [...Object.values(out.stop), ...Object.values(out.block)].some((s) => s.state === 'fault');
-            const live = fresh('live'), lines = fresh('lines') || {}, part = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+            const live = fresh('live'), part = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
             const value = live ? { cpu: part(live.cpu), mem: part(live.memory && live.memory.percent), gpu: part(live.gpu && live.gpu.percent), disk: part(live.disk && live.disk.percent) } : null;
             out.pc = { read: value, state: 'idle', level: {} };
             if (value) {
                 const known = READ.filter(([k]) => value[k] !== null);
-                known.forEach(([k, , key]) => { const line = lines[key] || { warn: 85, critical: 95 }; out.pc.level[k] = value[k] >= line.critical ? 'fault' : value[k] >= line.warn ? 'warn' : null; });
-                const levels = Object.values(out.pc.level);
-                out.pc.state = levels.includes('fault') ? 'fault' : levels.includes('warn') ? 'warn' : known.length ? 'ok' : 'idle';
+                known.forEach(([k, , key]) => { out.pc.level[k] = grade(key, value[k]); });
+                out.pc.state = strongest(known.length ? 'ok' : 'idle', ...Object.values(out.pc.level));
             }
+            incidents(out, o, block);
+            out.hurt = [...Object.values(out.stop), ...Object.values(out.block)].some((s) => s.state === 'fault');
+            out.sign = strongest('ok', out.pc.state, ...[...Object.values(out.stop), ...Object.values(out.block)].map((s) => s.state));
             return out;
+        }
+
+        // An open incident sets the sign of its step and of its server, like on the Maintenance page. The tablets stand at the
+        // start screen here. One that belongs to no part goes to the Server PC, so no fault is without a sign
+        function incidents(out, o, block) {
+            const list = (got.incidents && got.incidents.value) || [];
+            list.filter((i) => i && !i.test && i.status !== 'resolved').forEach((inc) => {
+                const now = lookOf(inc, o), look = now === 'gone' && miIsKiosk(inc) && !answers(o) ? 'old' : now, step = miStepOf(inc), part = miPartOf(inc), bad = inc.severity === 'critical', title = String(inc.title || '');
+                if (look === 'old') out.old.push(String(inc.id));
+                const mark = (s, state) => {
+                    if (look) { if (s.state === 'ok') Object.assign(s, look === 'old' ? { state: 'idle', say: 'Not checked lately', title, num: null } : { state: 'back', say: WORD.back, title, num: null }); return; }
+                    if (strongest(s.state, state) !== s.state) Object.assign(s, { state, say: WORD[state], title, num: null });
+                };
+                const at = out.stop[step] || (part === 'tablets' ? out.stop.start : out.stop[part]);
+                if (at) mark(at, bad && part !== 'tablets' ? 'fault' : 'warn');
+                if (BLOCKS.includes(part)) {
+                    if (!out.block[part] && (!look || o)) block(part, 'ok', '');
+                    if (out.block[part]) mark(out.block[part], bad && miPartDown(inc) ? 'fault' : 'warn');
+                } else if (!at) mark(out.pc, bad ? 'fault' : 'warn');
+            });
         }
 
         // Where everything stands, in px. The places across are the ones of the Maintenance page
@@ -846,10 +980,11 @@
             const path = (to, cls, d, state, cut, wide) => to.push('<path class="' + cls + '" d="' + d + '"' + (state ? ' data-gl="' + state + '"' : '') + (cut ? ' data-cut="' + cut + '"' : '') + (wide ? ' style="--w:' + wide + 'px"' : '') + '/>');
             const edge = (id) => radius(P, st[id].state, m.hurt) + AIR;
             const gap = (id) => (st[id].state === 'fault' ? 'end' : '');
-            const hurt = (id) => needs(id).find((by) => m.block[by]);
+            // the server in the ground that a station feels most
+            const hurt = (id) => needs(id).filter((by) => m.block[by]).sort((a, b) => (RANK[m.block[b].state] || 0) - (RANK[m.block[a].state] || 0))[0];
             const broken = (id) => (m.block[hurt(id)].state === 'fault' && st[id].state !== 'ok' ? 'broken' : null);
-            // no check watches the walls, so their roots are as thin and grey as their twig
-            const kind = (id) => 'gl-root' + (['unwatched', 'expected', 'idle'].includes(st[id].state) ? ' is-quiet' : '');
+            // no check watches the walls, so their roots are as thin and grey as their twig, and so is one nobody knows about
+            const kind = (id) => 'gl-root' + (['unwatched', 'expected', 'idle'].includes(st[id].state) || (hurt(id) && m.block[hurt(id)].state === 'idle') ? ' is-quiet' : '');
 
             if (P.tall) {
                 const X = P.x.start, top = (id) => f(P.y[id] - edge(id)), end = (id) => f(P.y[id] + edge(id));
@@ -888,34 +1023,35 @@
             return { low: low.join(''), up: up.join('') };
         }
 
-        const cutLine = (p) => { p.style.strokeDasharray = dashes(p.dataset.cut, p.getTotalLength()).map(([d, g]) => f(d) + ' ' + f(g)).join(' '); };
+        const cutLine = (p) => {
+            const kind = p.dataset.cut;
+            p.style.strokeDasharray = dashes(kind, p.getTotalLength()).map(([d, g]) => f(d) + ' ' + f(g)).join(' ');
+            if (kind === 'dash') return;
+            const ends = document.createElementNS(NS, 'path');
+            ends.setAttribute('class', 'gl-ends');
+            ends.setAttribute('d', cutEnds(p, kind));
+            ends.dataset.gl = p.dataset.gl;
+            p.after(ends);
+        };
 
-        // The large sentence is the one of the Maintenance page, and each half of it gets the mark of what it says. The incident
-        // with its time is the small line. The product writes its words only when they change, so they are changed here once
-        function answer() {
-            const box = q('#wg-answer'), big = q('strong', box), small = q('.wg-answer-sub', box), find = ' Open incident, opened ', at = small.textContent.indexOf(find);
-            if (at > 0 && !small.dataset.gl) {
-                const can = small.textContent.slice(0, at), when = small.textContent.slice(at);
-                setText(small, big.textContent + '.' + when);
-                big.textContent = can;
-                small.dataset.gl = 'turned';
-            }
-            const two = halves(big);
-            if (two.length) setAttr(two[1], 'data-gl', isBack(two[1].textContent) ? 'back' : { fault: 'fault', warn: 'warn' }[box.dataset.s] || 'idle');
-            setAttr(box, 'data-halves', two.length ? '' : null);
-        }
-        function followAnswer() {
-            const box = q('#wg-answer'), small = q('.wg-answer-sub', box);
-            const watch = new MutationObserver(() => { delete small.dataset.gl; answer(); watch.takeRecords(); });
-            watch.observe(q('strong', box), { childList: true });
-            watch.observe(small, { childList: true });
-            answer();
-            watch.takeRecords();
+        // The large sentence is the one of the Maintenance page when it names the fault, and the incident with its time is the small
+        // line. While that sentence does not know the fault yet, the title of the incident stays large, as the product has it
+        function answer(m) {
+            const E = S.el, box = q('#wg-answer'), title = q('strong', box).textContent, line = q('.wg-answer-sub', box).textContent;
+            const at = line.indexOf(' Open incident, opened '), can = at > 0 ? line.slice(0, at) : '', dot = q('#mt-status').dataset.s;
+            const known = ['warn', 'fault'].includes(dot) && (/, but /.test(can) || /may not be able/.test(can)), text = known ? can : title, back = isBack(text);
+            // an incident nobody looked for lately is not known, and a kiosk that is closed on purpose is only closed
+            const old = !known && m.old.includes(q('button', box).dataset.incident), state = back ? 'back' : old ? 'idle' : { ok: 'ok', warn: 'warn', fault: 'fault' }[box.dataset.s] || (dot === 'meant' ? 'closed' : 'idle'), two = halves(E.big, text);
+            setText(E.little, known ? title + '.' + line.slice(at) : line);
+            if (two.length > 1) setAttr(two[1], 'data-gl', state);
+            setAttr(box, 'data-halves', two.length > 1 ? '' : null);
+            setAttr(box, 'data-gl', state);
+            return /^Checking what needs you/.test(title) ? null : state;
         }
 
         function build() {
-            const answer = q('#wg-answer'), board = q('#wg-board');
-            if (!answer || !board || typeof maintenanceVerdict === 'undefined') return;
+            const box = q('#wg-answer'), board = q('#wg-board');
+            if (!box || !board || typeof maintenanceVerdict === 'undefined') return;
             const mark = '<i class="gl-mark" aria-hidden="true"></i>';
             const icon = Object.fromEntries(maintenanceVerdict.cards(null, { failed: true }).map((c) => [c.key, c.icon]).concat(WALLS.map((id) => [id, id === 'tree' ? 'tree' : 'heart'])));
             const stop = (id) => '<button type="button" class="gl-wall" data-part="' + id + '">' + uiIcon(icon[id], 17) + '<strong></strong><span class="gl-now"><b></b><span class="gl-say"></span></span>' + mark + '</button>';
@@ -926,10 +1062,12 @@
                 '<button type="button" class="gl-pc gl-part" data-part="pc">' + mark + '<strong>' + maintenanceDependencies.PARTS.pc.name + '</strong><span class="gl-say"></span>' +
                 READ.map(([k, word]) => '<span class="gl-hw" data-k="' + k + '"><em>' + word + '</em><b><span></span></b><i><u></u></i></span>').join('') + '</button>' +
                 '<button type="button" class="gl-way" data-part="way">Open Maintenance<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div></section>');
-            answer.after(scene);
+            box.after(scene);
             const part = {};
             all('[data-part]', scene).forEach((el) => { part[el.dataset.part] = el; });
-            S.el = { scene, part, art: all('.gl-art > g', scene), clips: all('clipPath rect', scene) };
+            S.el = { scene, part, art: all('.gl-art > g', scene), clips: all('clipPath rect', scene), big: copyOf(q('strong', box), 'gl-big'), little: copyOf(q('.wg-answer-sub', box), 'gl-little') };
+            const watch = new MutationObserver(soon);
+            [q('strong', box), q('.wg-answer-sub', box)].forEach((el) => watch.observe(el, { childList: true }));
             // every station is a way to the Maintenance page
             scene.addEventListener('click', (event) => { if (event.target.closest('[data-part]')) showPage('maintenance'); });
             new ResizeObserver(soon).observe(scene);
@@ -937,10 +1075,11 @@
 
         function paint() {
             const E = S.el, width = E ? E.scene.clientWidth : 0;
-            if (!width) return;
+            if (!width) { sign('dashboard'); return; }
             calls.paint++;
-            answer();
-            const m = model(), tall = width < 880, P = tall ? planTall(width, m) : plan(width, m);
+            // the server does not answer: the widgets keep their last numbers, but not the ticks
+            setAttr(q('#dashboard-page'), 'data-lost', heard.lost > heard.at ? '' : null);
+            const m = model(), said = answer(m), tall = width < 880, P = tall ? planTall(width, m) : plan(width, m);
             setAttr(E.scene, 'data-form', tall ? 'tall' : 'wide');
             setAttr(E.scene, 'data-hurt', m.hurt ? '' : null);
             setAttr(E.scene, 'data-narrow', P.narrow ? '' : null);
@@ -995,6 +1134,7 @@
                 setAttr(E.clips[1], 'y', P.ground);
                 all('[data-cut]', E.scene).forEach(cutLine);
             }
+            sign('dashboard', said, [m.sign]);
             // the moment the oldest answer is too old, the drawing has to say so, also when no new answer comes
             clearTimeout(S.timer);
             const next = Math.min(...Object.values(got).filter((g) => !g.failed).map((g) => g.at + OLD - Date.now()).filter((t) => t > 0));
@@ -1046,8 +1186,9 @@
                 if (COUNTS.includes(typeOf(chart))) bars(chart, vals); else if (vals.length > 1) readings(chart, vals);
             });
             all('.wg-bars', root).forEach((box) => setVar(box, '--n', box.children.length));
-            // closed, or not found any more: the same mark as in the activity of the Maintenance page
-            all('.wg-item', root).forEach((el) => { const mark = q('i', el), said = q('span', el); if (mark && said && /^(Closed|Not found any more)/.test(said.textContent)) setAttr(mark, 'data-gl', 'back'); });
+            // not found any more by the newest check: the same mark as in the activity of the Maintenance page. The ones that are
+            // closed keep the plain ring, because this list does not say how they ended
+            all('.wg-item', root).forEach((el) => { const mark = q('i', el), said = q('span', el); if (mark && said && /^Not found any more/.test(said.textContent)) setAttr(mark, 'data-gl', 'back'); });
             all(':is(.wg-hw-pill, .wg-hw-note, .wg-item em)', root).forEach((el) => { if (SAYS[el.textContent] !== undefined) el.textContent = SAYS[el.textContent]; });
             all('.wg-hw-tile :is([data-tip], [data-tips]), .wg-hw-tile:is([data-tip], [data-tips])', root).forEach((el) => ['data-tip', 'data-tips'].forEach((name) => {
                 if (el.hasAttribute(name)) setAttr(el, name, el.getAttribute(name).replace(/· (Normal|High|Critical)\b/g, (all, word) => '· ' + SAYS[word]));
@@ -1065,10 +1206,9 @@
         }
 
         build();
-        if (S.el) followAnswer();
         followBoard();
         if (S.el) paint();
-        return { got, paint };
+        return { got, paint, soon };
     }
 
     // ============ Part 4: the Hardware page ============
@@ -1263,8 +1403,41 @@
             });
         }
 
+        // Without a live answer for 30 seconds the cards show the last sample the server kept. That is a value and not a state of now
+        function followLive() {
+            const page = q('#hardware-page');
+            let timer = 0;
+            const wait = () => { clearTimeout(timer); setAttr(page, 'data-old', null); timer = setTimeout(() => setAttr(page, 'data-old', ''), 30000); };
+            heard.tell.add((name) => { if (name === 'live' && !got.live.failed) wait(); });
+            let open = page.classList.contains('active');
+            if (open) wait();
+            new MutationObserver(() => { const now = page.classList.contains('active'); if (now && !open) wait(); open = now; }).observe(page, { attributes: true, attributeFilter: ['class'] });
+        }
+
+        // The page's own sentence about its incidents is its answer, with the sign the incident has on the other pages. What is
+        // measured here stands small under it
+        function followAnswer() {
+            const page = q('#hardware-page'), box = q('#hardware-incidents-note'), about = q('.ui-page-header p', page);
+            if (!box || !about) return;
+            box.after(about);
+            const paint = () => {
+                const b = q('[data-open-incident]', box), id = b && b.dataset.openIncident, inc = id && typeof incidentsQuickData !== 'undefined' && incidentsQuickData ? incidentsQuickData.open.find((i) => String(i.id) === id) : null;
+                const own = !id ? null : box.classList.contains('is-critical') ? 'fault' : 'warn', look = inc ? lookOf(inc, null) : '';
+                const state = box.hidden ? null : inc && inc.test ? 'none' : id ? (look === 'gone' ? 'back' : look ? 'idle' : own) : /^No open/.test(box.textContent) ? null : 'idle';
+                setAttr(box, 'data-gl', state === 'none' ? null : state);
+                const shown = all('.hw-key .ui-pill', page).map((p) => (p.classList.contains('ui-pill-down') ? 'fault' : p.classList.contains('ui-pill-warn') ? 'warn' : 'ok'));
+                sign('hardware', null, page.classList.contains('active') ? [state, ...shown] : null);
+            };
+            const watch = new MutationObserver(paint);
+            watch.observe(box, { childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+            all('.hw-key .ui-pill', page).forEach((p) => watch.observe(p, { attributes: true, attributeFilter: ['class'] }));
+            watch.observe(page, { attributes: true, attributeFilter: ['class'] });
+            paint();
+        }
+
         hardwareLook();
         hardwareWords();
+        if (q('#hardware-page')) { followLive(); followAnswer(); }
     }
 
     // ============ start ============
@@ -1275,7 +1448,10 @@
         const wait = new MutationObserver(() => { if (start()) wait.disconnect(); });
         wait.observe(q('#mt-band'), { childList: true });
     }
-    window.groundLook = { calls, sync, ...dashboardPage() };
+    listen();
+    const day = dashboardPage();
+    heard.tell.add(day.soon);
+    window.groundLook = { calls, sync, got: day.got, paint: day.paint };
     hardwarePage();
     // on a page that is signed in already the first answers came before this file, so the page loads its own once more
     if (q('#admin-dashboard').style.display === 'block') {

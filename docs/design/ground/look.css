@@ -126,21 +126,11 @@ html[data-look="ground"][data-look] .admin-header .logout-btn { padding: 0 12px;
 /* the status of the visitor path: one shape and one word. The whole sentence is in the tip and for screen readers */
 html[data-look="ground"][data-look] .admin-header .mt-status { gap: 8px; padding: 0 12px; font-size: 15px; font-weight: 600; }
 html[data-look="ground"][data-look] .mt-status > i { --gl-k: 1; width: 18px; height: 18px; border-radius: 0; background: var(--gl-mc, var(--gl-c)); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
-html[data-look="ground"][data-look] .mt-status, html[data-look="ground"][data-look] .mt-status[data-s="off"] { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); }
-html[data-look="ground"][data-look] .mt-status[data-s="ok"] { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-ok); }
-html[data-look="ground"][data-look] .mt-status[data-s="warn"] { --gl-c: var(--gl-warn); --gl-mc: var(--gl-cut-warn); --gl-m: var(--gl-m-warn); }
-html[data-look="ground"][data-look] .mt-status[data-s="fault"] { --gl-c: var(--gl-bad); --gl-mc: var(--gl-cut); --gl-m: var(--gl-m-fault); }
-html[data-look="ground"][data-look] .mt-status[data-s="fault"] > i { width: 22px; height: 22px; margin: -2px; }
-html[data-look="ground"][data-look] .mt-status[data-s="meant"] { --gl-m: var(--gl-m-closed); }
-html[data-look="ground"][data-look] .mt-status[data-gl="back"] { --gl-c: var(--gl-ok); --gl-mc: initial; --gl-m: var(--gl-m-back); }
+html[data-look="ground"][data-look] .mt-status:not([data-gl]) { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); }
+html[data-look="ground"][data-look] .mt-status[data-gl="fault"] > i { width: 22px; height: 22px; margin: -2px; }
 html[data-look="ground"][data-look] .mt-status.is-new > i::after { content: none; }
 html[data-look="ground"][data-look] #mt-status-word { display: block; font-size: 0; white-space: nowrap; }
-html[data-look="ground"][data-look] #mt-status-word::after { content: "Not checked"; font-size: 15px; }
-html[data-look="ground"][data-look] .mt-status[data-s="ok"] #mt-status-word::after { content: "Working"; }
-html[data-look="ground"][data-look] .mt-status[data-s="warn"] #mt-status-word::after { content: "Needs a look"; }
-html[data-look="ground"][data-look] .mt-status[data-s="fault"] #mt-status-word::after { content: "Fault"; }
-html[data-look="ground"][data-look] .mt-status[data-s="meant"] #mt-status-word::after { content: "Closed"; }
-html[data-look="ground"][data-look] .mt-status[data-gl="back"] #mt-status-word::after { content: "Working again"; }
+html[data-look="ground"][data-look] #mt-status-word::after { content: attr(data-say); font-size: 15px; }
 html[data-look="ground"][data-look] .mt-status-tip { border-radius: 4px; padding: 8px 12px; font-size: 13px; font-weight: 400; line-height: 1.45; }
 
 /* menu: 232 px, flat, a thin line at its right over the whole height of the page */
@@ -229,20 +219,22 @@ html[data-look="ground"][data-look] #mt-check { min-width: 116px; }
 html[data-look="ground"][data-look] .mt-band { align-items: flex-start; gap: 16px; min-height: 0; margin-top: 22px; padding: 0; overflow: visible; background: none; }
 html[data-look="ground"][data-look] .mt-band-ic { display: none; }
 html[data-look="ground"][data-look] .mt-band .mt-band-text { flex: 0 1 auto; min-height: 74px; }
-html[data-look="ground"][data-look] .mt-band-text strong { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 34px; font-weight: 700; line-height: 44px; letter-spacing: -0.026em; color: var(--gl-ink); text-wrap: pretty; }
+html[data-look="ground"][data-look] .mt-band-text .gl-big { display: flex; margin: 0; flex-wrap: wrap; gap: 0 14px; font-size: 34px; font-weight: 700; line-height: 44px; letter-spacing: -0.026em; color: var(--gl-ink); text-wrap: pretty; }
 html[data-look="ground"][data-look] .mt-band-text .gl-half { display: block; margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }
 html[data-look="ground"][data-look] .mt-band-text .gl-half[data-gl] { position: relative; padding-left: 42px; }
 html[data-look="ground"][data-look] .gl-half[data-gl]::before { --d: calc(30px * var(--gl-k, 1)); content: ""; position: absolute; left: calc((30px - var(--d)) / 2); top: calc((45px - var(--d)) / 2); width: var(--d); height: var(--d); background: var(--gl-mc, var(--gl-c)); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
 html[data-look="ground"][data-look] .mt-band-text .gl-half[data-gl="fault"] { margin-left: 4px; padding-left: 46px; }
-html[data-look="ground"][data-look] .mt-band-text > span { margin-top: 4px; font-size: 15px; line-height: 24px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-band-text > .gl-little { margin: 4px 0 0; font-size: 15px; line-height: 24px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] .mt-band .mt-band-act { height: 36px; margin: 4px 0 0 8px; border-color: var(--gl-edge); font-size: 15px; }
-html[data-look="ground"][data-look] .mt-band .mt-pill { height: 36px; margin: 4px 0 0; padding: 0; border: 0; background: none; font-size: 15px; font-weight: 600; color: var(--gl-bad); }
+html[data-look="ground"][data-look] .mt-band .mt-pill { height: 36px; margin: 4px 0 0; padding: 0; border: 0; background: none; font-size: 15px; font-weight: 600; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-band .mt-pill[data-s="fault"] { color: var(--gl-bad); }
+html[data-look="ground"][data-look] .mt-band .mt-pill:is([data-s="warn"], [data-s="fixing"]) { color: var(--gl-warn); }
 
 /* the fault is over: the way to it is a link in the small line, not a button */
 html[data-look="ground"][data-look] .mt-band[data-gl="back"] { display: block; min-height: 74px; }
 html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-text { display: contents; }
-html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-text > span { display: inline; margin: 0 10px 0 0; }
-html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-text strong { margin-bottom: 4px; }
+html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-text > .gl-little { display: inline; margin: 0 10px 0 0; }
+html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-text .gl-big { margin-bottom: 4px; }
 html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-act { height: 24px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 2px; background: none; line-height: 24px; color: var(--gl-link); vertical-align: baseline; }
 html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-act:not([hidden]) { display: inline-flex; align-items: center; gap: 2px; }
 html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-act::after { content: ""; width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--gl-go) center / contain no-repeat; mask: var(--gl-go) center / contain no-repeat; }
@@ -275,6 +267,9 @@ html[data-look="ground"][data-look] .gl-twig[data-gl="expected"] { stroke: var(-
 html[data-look="ground"][data-look] .gl-root { stroke: var(--gl-line); stroke-width: 4px; }
 html[data-look="ground"][data-look] .gl-root.is-quiet { stroke: var(--gl-quiet); stroke-width: 2.5px; }
 html[data-look="ground"][data-look] .gl-root[data-gl="broken"] { stroke: var(--gl-cut); }
+html[data-look="ground"][data-look] .gl-root.is-warn[data-gl="broken"] { stroke: var(--gl-cut-warn); }
+html[data-look="ground"][data-look] .gl-ends { fill: none; stroke: var(--gl-cut); stroke-width: 4px; }
+html[data-look="ground"][data-look] .gl-ends[data-gl="expected"] { stroke: var(--gl-cut-warn); }
 html[data-look="ground"][data-look] .gl-lead-line { stroke: var(--gl-cut); stroke-width: 6px; }
 html[data-look="ground"][data-look] .gl-lead[data-gl="warn"] .gl-lead-line { stroke: var(--gl-cut-warn); }
 html[data-look="ground"][data-look] .gl-cap { position: absolute; left: var(--side, 32px); margin: 0; font-size: 13px; line-height: 18px; color: var(--gl-soft); }
@@ -292,17 +287,18 @@ html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall, .gl-entry)
 html[data-look="ground"][data-look] :is(.gl-scene .mt-step-line, .gl-say) { grid-area: 2 / 1 / auto / -1; font-size: 14px; font-weight: 400; line-height: 19px; color: var(--gl-soft); white-space: nowrap; }
 html[data-look="ground"][data-look] .gl-scene .mt-step-ic i { position: static; inset: auto; border: 0; border-radius: 0; animation: none; }
 html[data-look="ground"][data-look] .gl-scene .mt-step-ic i > * { display: none; }
-html[data-look="ground"][data-look] :is(.gl-scene .mt-step-ic i, .gl-wall .gl-mark, .gl-entry .gl-mark) { grid-area: 3 / 1 / auto / -1; justify-self: center; transform: translateY(7px); transition: width 600ms var(--gl-ease), height 600ms var(--gl-ease); }
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step-ic i, .gl-wall .gl-mark, .gl-entry .gl-mark) { grid-area: 3 / 1 / auto / -1; justify-self: center; translate: 0 7px; transition: width 600ms var(--gl-ease), height 600ms var(--gl-ease); }
 html[data-look="ground"][data-look] .gl-scene .mt-step-ic i { --d: calc(var(--gl-d) * var(--gl-k, 1)); width: var(--d); height: var(--d); margin: calc((var(--gl-d) - var(--d)) / 2); background: var(--gl-mc, var(--gl-c)); font-size: 0; -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
 /* while something is broken, what works steps back */
 html[data-look="ground"][data-look] .gl-scene[data-form="fault"] :is(.mt-step, .gl-wall):not([data-gl="fault"], [data-gl="warn"], [data-gl="expected"]) { --gl-d: 34px; }
+/* a line that says more than the product's own: a check from before, or a check that runs */
+html[data-look="ground"][data-look] .gl-scene .mt-step .mt-step-line[data-say] { font-size: 0; }
+html[data-look="ground"][data-look] .gl-scene .mt-step .mt-step-line[data-say]::after { content: attr(data-say); display: block; font-size: 13px; }
 html[data-look="ground"][data-look] :is(.mt-step, .gl-wall, .gl-part, .gl-entry):is([data-gl="warn"], [data-gl="fault"], [data-gl="expected"]) :is(.mt-step-line, .gl-say) { font-weight: 600; color: var(--gl-c); }
 html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall, .gl-entry, .gl-pc, .gl-rest button):is(:hover, :focus-visible) strong { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 /* the larger mark of a fault needs a little more room under the words */
 html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall)[data-gl="fault"] :is(svg, strong, .mt-step-line, .gl-say) { transform: translateY(-7px); }
 /* the two walls say one thing: their word stands once, between them */
-html[data-look="ground"][data-look] .gl-walls[data-same] [data-part="tree"] .gl-say { visibility: hidden; }
-html[data-look="ground"][data-look] .gl-walls[data-same] [data-part="pledge"] .gl-say { transform: translateX(calc(var(--half) * -1)); }
 /* the tablets: where visitors come in, a small stop at the start of the line */
 html[data-look="ground"][data-look] .gl-scene .gl-entry { --gl-d: 20px; grid-template-columns: auto auto 1fr; width: auto; margin: 0; text-align: left; }
 html[data-look="ground"][data-look] .gl-scene .gl-entry strong { grid-area: 1 / 2; }
@@ -376,6 +372,8 @@ html[data-look="ground"][data-look] .mt-eff li.is-ok { --gl-c: var(--gl-ok); --g
 html[data-look="ground"][data-look] .mt-eff li.is-bad { --gl-c: var(--gl-bad); --gl-mc: var(--gl-cut); --gl-m: var(--gl-m-fault); }
 html[data-look="ground"][data-look] .mt-fault[data-tone="amber"] .mt-eff li.is-bad { --gl-c: var(--gl-warn); --gl-mc: var(--gl-cut-warn); --gl-m: var(--gl-m-warn); }
 html[data-look="ground"][data-look] .mt-fault[data-of="kiosk"] .mt-eff li.is-bad { --gl-c: var(--gl-warn); --gl-mc: var(--gl-cut-warn); --gl-m: var(--gl-m-expected); }
+html[data-look="ground"][data-look] .mt-fault[data-test] .mt-eff li.is-bad { grid-template-columns: minmax(0, 1fr); }
+html[data-look="ground"][data-look] .mt-fault[data-test] .mt-eff li.is-bad::before { content: none; }
 html[data-look="ground"][data-look] .mt-eff li.is-bad::before { width: 20px; height: 20px; margin: 2px 0 0; }
 html[data-look="ground"][data-look] .mt-eff svg { display: none; }
 html[data-look="ground"][data-look] .mt-todo { grid-column: 1; grid-row: 2 / span 3; margin-top: 12px; font-size: 15px; line-height: 1.55; }
@@ -398,6 +396,7 @@ html[data-look="ground"][data-look] .mt-go .mt-go-later .mt-btns .mt-btn { heigh
 /* the step at the left, its fault at the right. The line of the fault comes down the left edge to the button */
 html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) .mt-fault[data-fix] { padding-left: 52px; }
 html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) .mt-fault[data-fix][data-live] { border-top-left-radius: 20px; }
+html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) .mt-fault[data-fix][data-test] { border-top-left-radius: 4px; }
 html[data-look="ground"][data-look] .mt-fault[data-fix] .mt-fault-head { grid-column: 2; }
 html[data-look="ground"][data-look] .mt-fault[data-fix] .mt-fault-sub { flex: 1 0 100%; }
 html[data-look="ground"][data-look] .mt-fault[data-fix][data-live]:has(.mt-todo .mt-proc:not([open]))::after { content: ""; position: absolute; left: 52px; right: 28px; bottom: 56px; border-top: 1px solid var(--gl-hair); }
@@ -427,16 +426,16 @@ html[data-look="ground"][data-look] .mt-fault-foot { grid-column: 2; grid-row: 4
 html[data-look="ground"][data-look] .mt-foot-links { gap: 24px; }
 html[data-look="ground"][data-look] :is(.mt-fault-foot > .ui-link, .mt-foot-links .ui-link) { min-height: 28px; font-size: 15px; line-height: 28px; }
 html[data-look="ground"][data-look] .mt-foot-links .mt-false { margin-left: 0; font-size: 14px; font-weight: 400; }
-/* a step without a fix to explain: the links stand under its button, so the longer right side does not push them down */
+/* the links have one place in every state: how it works at the left foot, the incident file at the right one */
 @media (min-width: 761px) {
+    html[data-look="ground"][data-look] .mt-fault[data-fix] .mt-all { grid-column: 1; grid-row: 4; align-self: end; margin-top: 28px; padding-top: 0; }
+    html[data-look="ground"][data-look] .mt-fault[data-fix]:has(.mt-all) .mt-todo { grid-row: 1 / span 3; }
+    /* with more found the right side is the long one. It stands closer, so the links still fit in the window */
     html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) { padding-top: 18px; padding-bottom: 12px; }
-    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-todo { grid-row: 1 / span 3; }
     html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-eff { margin-top: 6px; }
     html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-known { margin-top: 8px; }
     html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-known-list li:last-child { padding-bottom: 0; }
-    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc, .mt-all)) .mt-known { grid-row: 3 / span 2; }
-    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-fault-foot { grid-column: 1; grid-row: 4; align-self: start; margin-top: 10px; }
-    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-all { grid-column: 2; grid-row: 4; align-self: start; margin-top: 10px; padding-top: 0; }
+    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) :is(.mt-all, .mt-fault-foot) { margin-top: 10px; }
 }
 
 /* the first screen ends with the activity: the timeline begins under it */
@@ -457,6 +456,7 @@ html[data-look="ground"][data-look] .mt-row[data-gl] > i svg { display: none; }
 html[data-look="ground"][data-look] .mt-row[data-inc]::after { margin-top: 9px; }
 html[data-look="ground"][data-look] .mt-row-tx { font-size: 13px; line-height: 20px; }
 html[data-look="ground"][data-look] .mt-row-tx b { font-size: 15px; line-height: 24px; }
+html[data-look="ground"][data-look] .mt-row[data-over] .mt-row-tx b { font-weight: 400; color: var(--gl-soft); }
 html[data-look="ground"][data-look] .mt-fc-disk { padding-bottom: 8px; }
 html[data-look="ground"][data-look] .mt-fc-disk .mt-fc-say { font-size: 15px; line-height: 24px; margin-top: 8px; }
 html[data-look="ground"][data-look] .mt-out-tog strong { font-size: 15px; }
@@ -482,7 +482,7 @@ html[data-look="ground"][data-look] .gl-scene[data-view="twin"] > :is(.gl-low, .
 html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step, .gl-wall, .gl-entry), html[data-look="ground"][data-look] .gl-scene[data-view="twin"][data-form="fault"] :is(.mt-step, .gl-wall, .gl-entry) { --gl-d: 20px; grid-template-rows: 22px 32px; width: 120px; margin-left: -60px; }
 html[data-look="ground"][data-look] .gl-scene[data-view="twin"][data-form] .gl-entry { width: auto; margin-left: 0; }
 html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step-line, .gl-say) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step-ic i, .gl-wall .gl-mark, .gl-entry .gl-mark) { grid-row: 2; transform: none; }
+html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step-ic i, .gl-wall .gl-mark, .gl-entry .gl-mark) { grid-row: 2; translate: none; }
 html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step, .gl-wall)[data-gl="fault"] :is(svg, strong) { transform: none; }
 html[data-look="ground"][data-look] #mt-path { position: absolute; inset: var(--head, 0) 0 0; z-index: 1; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 html[data-look="ground"][data-look] #mt-path.gl-hidden { display: none; }
@@ -524,10 +524,12 @@ html[data-look="ground"][data-look] .mt-play-inc button[aria-pressed="true"] { b
 html[data-look="ground"][data-look] #mt-fault-slot[data-edge]:not([data-first]) .mt-fault[data-live] { border-radius: 0 4px 4px 4px; box-shadow: inset 6px 0 0 var(--gl-cut); }
 html[data-look="ground"][data-look] #mt-fault-slot[data-edge]:not([data-first]) .mt-fault[data-tone="amber"][data-live] { box-shadow: inset 6px 0 0 var(--gl-cut-warn); }
 
-/* the line starts with the mark of the broken part, right on the upper edge of the help */
-html[data-look="ground"][data-look] .gl-knot { position: absolute; left: var(--x); top: var(--y); z-index: 4; width: 28px; height: 28px; margin: -14px 0 0 -14px; background: radial-gradient(var(--gl-paper) 48%, transparent 50%); }
+/* the line starts at a small tab on the upper edge of the help, in the look of a broken block: its sign and its name */
+html[data-look="ground"][data-look] .gl-knot { --gl-d: 20px; position: absolute; left: var(--x); top: var(--y); z-index: 4; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 8px; border-radius: 4px 4px 0 0; background: var(--gl-paper); color: var(--gl-bad); translate: -50% -100%; }
+html[data-look="ground"][data-look] .gl-knot[data-gl="warn"] { color: var(--gl-warn); }
 html[data-look="ground"][data-look] .gl-knot[hidden] { display: none; }
-html[data-look="ground"][data-look] .gl-knot::before { content: ""; position: absolute; inset: 0; background: var(--gl-mc, var(--gl-c)); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] .gl-knot b { font-family: var(--gl-sign); font-size: 16px; font-weight: 600; line-height: 20px; white-space: nowrap; color: var(--gl-ink); }
+html[data-look="ground"][data-look] #mt-fault-slot[data-twin]:not([data-edge]) .mt-fault[data-live]:not([data-test]) { margin-top: 22px; }
 /* the model gets the height, so the help is as low as it can be. In a row the button stands beside its
    words, and in a wide window a step with more to say has a third column for what was found so far */
 html[data-look="ground"][data-look] .gl-scene[data-view="twin"][data-form="calm"] ~ .mt-grid { margin-top: 44px; }
@@ -549,8 +551,8 @@ html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin
 html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin="tall"] .mt-fault[data-fix][data-live][data-tone] .mt-btns { margin-top: 10px; }
 html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin="tall"] .mt-fault[data-fix][data-live][data-tone] .mt-fault-head { padding: 0; }
 html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin="tall"] .mt-fault[data-fix][data-live][data-tone] .mt-known { grid-column: 3; grid-row: 1 / span 3; margin: 0; padding-right: 20px; }
-html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin="tall"] .mt-fault[data-fix][data-live][data-tone] .mt-fault-foot { grid-column: 2; grid-row: 4; align-self: end; margin-top: 6px; }
-html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin="tall"] .mt-fault[data-fix][data-live][data-tone] .mt-all { grid-column: 3; grid-row: 4; align-self: end; margin-top: 6px; }
+html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin="tall"] .mt-fault[data-fix][data-live][data-tone] .mt-fault-foot { grid-column: 3; grid-row: 4; align-self: end; margin-top: 6px; }
+html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot[data-twin="tall"] .mt-fault[data-fix][data-live][data-tone] .mt-all { grid-column: 2; grid-row: 4; align-self: end; margin-top: 6px; }
 
 /* the larger view: the line on top, the twin at the left, the help at the right, the legend at the foot */
 html[data-look="ground"][data-look] .va-dialog.mt-twin-large { border: 0; border-radius: 6px; background: var(--gl-deep); box-shadow: none; }
@@ -643,12 +645,12 @@ html[data-look="ground"][data-look] .mt-file-foot > span { font-size: 13px; colo
 }
 /* the answer stays on one line as long as its two halves fit */
 @media (max-width: 1360px), (max-height: 859px) {
-    html[data-look="ground"][data-look] .mt-band-text strong { font-size: 28px; line-height: 36px; }
+    html[data-look="ground"][data-look] .mt-band-text .gl-big { font-size: 28px; line-height: 36px; }
     html[data-look="ground"][data-look] .mt-band-text .gl-half[data-gl] { padding-left: 40px; }
     html[data-look="ground"][data-look] .mt-band-text .gl-half[data-gl]::before { --d: calc(26px * var(--gl-k, 1)); left: calc((26px - var(--d)) / 2); top: calc((37px - var(--d)) / 2); }
 }
 @media (max-width: 1200px) and (min-width: 1025px), (max-width: 980px) {
-    html[data-look="ground"][data-look] .mt-band-text strong { font-size: 26px; gap: 0 10px; }
+    html[data-look="ground"][data-look] .mt-band-text .gl-big { font-size: 26px; gap: 0 10px; }
 }
 /* a low window gives its height to the drawing and the next step. The switch of the picture stands in the free corner over it */
 @media (max-height: 859px) and (min-width: 761px) {
@@ -666,9 +668,6 @@ html[data-look="ground"][data-look] .mt-file-foot > span { font-size: 13px; colo
     html[data-look="ground"][data-look] .gl-tail-low { display: block; }
     /* the links right under the button, whatever the length of the other side */
     html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) { padding-top: 14px; }
-    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-known { grid-row: 3 / span 2; }
-    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-fault-foot { margin-top: 6px; }
-    html[data-look="ground"][data-look] #maintenance-page > #mt-fault-slot .mt-fault[data-fix]:not(:has(.mt-todo .mt-proc)) .mt-all { grid-row: 5; }
 }
 /* the button of the answer leads to the help, which stands right under it here */
 html[data-look="ground"][data-look] #maintenance-page:is([data-way="down"], :has(#mt-fault-slot[data-first])):has(.mt-fault[data-live]:not([hidden])) .mt-band-act { display: none; }
@@ -725,10 +724,10 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
     html[data-look="ground"][data-look] #mt-check { min-width: 0; padding: 0 12px; }
     html[data-look="ground"][data-look] .mt-band { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     html[data-look="ground"][data-look] .mt-band .mt-band-text { flex: 1 1 100%; min-height: 0; }
-    html[data-look="ground"][data-look] .mt-band-text strong { gap: 0; font-size: 24px; line-height: 30px; letter-spacing: -0.02em; }
+    html[data-look="ground"][data-look] .mt-band-text .gl-big { gap: 0; font-size: 24px; line-height: 30px; letter-spacing: -0.02em; }
     html[data-look="ground"][data-look] .mt-band-text .gl-half[data-gl], html[data-look="ground"][data-look] .mt-band-text .gl-half[data-gl="fault"] { flex: 1 0 100%; margin: 0; padding-left: 36px; }
     html[data-look="ground"][data-look] .mt-band-text .gl-half[data-gl]::before { --d: calc(22px * var(--gl-k, 1)); left: calc((26px - var(--d)) / 2); top: calc((31px - var(--d)) / 2); }
-    html[data-look="ground"][data-look] .mt-band-text > span { margin-top: 2px; }
+    html[data-look="ground"][data-look] .mt-band-text > .gl-little { margin-top: 2px; }
     html[data-look="ground"][data-look] .mt-band .mt-band-act { flex: 0 1 auto; margin: 0; }
 
     html[data-look="ground"][data-look] .gl-scene { margin: 10px -16px 0; }
@@ -740,7 +739,7 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
     /* folded, the word of a state stands right behind its name */
     html[data-look="ground"][data-look] :is(.gl-fold[aria-expanded="false"], .gl-fold[aria-expanded="false"]:not([hidden]) html[data-look="ground"][data-look] .mt-steps [data-step="mail"]) { grid-template-columns: 36px max-content minmax(0, 1fr); }
     html[data-look="ground"][data-look] :is(.gl-scene .mt-step-ic, .gl-scene .gl-entry) > svg { display: none; }
-    html[data-look="ground"][data-look] :is(.gl-scene .mt-step-ic i, .gl-scene .gl-entry .gl-mark, .gl-fold .gl-mark) { grid-area: 1 / 1; justify-self: center; transform: none; }
+    html[data-look="ground"][data-look] :is(.gl-scene .mt-step-ic i, .gl-scene .gl-entry .gl-mark, .gl-fold .gl-mark) { grid-area: 1 / 1; justify-self: center; translate: none; }
     html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-scene .gl-entry, .gl-fold) strong { grid-area: 1 / 2; }
     html[data-look="ground"][data-look] :is(.gl-scene .mt-step-line, .gl-scene .gl-entry .gl-say, .gl-fold .gl-say) { grid-area: 1 / 3; position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
     html[data-look="ground"][data-look] :is(.gl-scene .mt-step)[data-gl="fault"] :is(svg, strong, .mt-step-line) { transform: none; }
@@ -760,7 +759,7 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
     html[data-look="ground"][data-look] .gl-scene .gl-wall > svg { display: none; }
     html[data-look="ground"][data-look] .gl-scene .gl-wall strong { grid-area: 1 / 2; align-self: end; line-height: 20px; transform: none; }
     html[data-look="ground"][data-look] .gl-scene .gl-wall .gl-say { grid-area: 2 / 2; align-self: start; font-size: 13px; line-height: 18px; transform: none; }
-    html[data-look="ground"][data-look] .gl-scene .gl-wall .gl-mark { grid-area: 1 / 1 / 3 / 2; transform: none; }
+    html[data-look="ground"][data-look] .gl-scene .gl-wall .gl-mark { grid-area: 1 / 1 / 3 / 2; translate: none; }
 
     /* three servers in one row, a broken one alone over the whole width */
     html[data-look="ground"][data-look] .gl-block { --gl-d: 18px; gap: 6px; padding: 0 0 0 6px; border-radius: 4px; }
@@ -811,6 +810,13 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
 
     html[data-look="ground"][data-look] .mt-side { grid-template-columns: minmax(0, 1fr); gap: 20px 0; }
 }
+/* the narrowest phones: longer names take a second line */
+@media (max-width: 359px) {
+    html[data-look="ground"][data-look] .admin-header .header-left::before { content: none; }
+    html[data-look="ground"][data-look] .admin-header .header-left h1 { font-size: 12px; }
+    html[data-look="ground"][data-look] .gl-foot .gl-block strong, html[data-look="ground"][data-look] .gl-scene:not([data-few]) .gl-block strong { font-size: 13px; line-height: 15px; white-space: normal; }
+    html[data-look="ground"][data-look] .mt-foot-links { flex-wrap: wrap; gap: 0 24px; }
+}
 
 /* ============ Part 3: the Dashboard ============ */
 
@@ -825,19 +831,18 @@ html[data-look="ground"][data-look] .wg-head-actions { gap: 8px; }
 html[data-look="ground"][data-look] .wg-head-actions .ui-btn-secondary { border-color: transparent; }
 html[data-look="ground"][data-look] .wg-head-actions .ui-btn-secondary:last-child { margin-right: -16px; }
 html[data-look="ground"][data-look] .wg-head-actions .ui-btn-secondary svg { color: var(--gl-soft); }
-html[data-look="ground"][data-look] .wg-answer { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); align-items: flex-start; gap: 16px; min-height: 0; margin: 16px 0 0; padding: 0; border: 0; background: none; }
-html[data-look="ground"][data-look] .wg-answer[data-s="warn"] { --gl-c: var(--gl-cut-warn); --gl-m: var(--gl-m-warn); }
-html[data-look="ground"][data-look] .wg-answer[data-s="fault"] { --gl-c: var(--gl-cut); --gl-m: var(--gl-m-fault); }
+html[data-look="ground"][data-look] .wg-answer { align-items: flex-start; gap: 16px; min-height: 0; margin: 16px 0 0; padding: 0; border: 0; background: none; }
 html[data-look="ground"][data-look] .wg-answer > div { flex: 0 1 auto; }
-html[data-look="ground"][data-look] .wg-answer strong { font-size: 28px; font-weight: 700; line-height: 36px; letter-spacing: -0.022em; color: var(--gl-ink); text-wrap: pretty; }
-html[data-look="ground"][data-look] .wg-answer[data-halves] strong { display: flex; flex-wrap: wrap; gap: 0 12px; }
-html[data-look="ground"][data-look] .wg-answer .gl-half { display: block; position: relative; padding-left: 36px; }
+html[data-look="ground"][data-look] .wg-answer .gl-big { margin: 0; font-size: 28px; font-weight: 700; line-height: 36px; letter-spacing: -0.022em; color: var(--gl-ink); text-wrap: pretty; }
+html[data-look="ground"][data-look] .wg-answer[data-halves] .gl-big { display: flex; flex-wrap: wrap; gap: 0 12px; }
+html[data-look="ground"][data-look] .wg-answer .gl-half { display: block; }
+html[data-look="ground"][data-look] .wg-answer .gl-half[data-gl] { position: relative; padding-left: 36px; }
 html[data-look="ground"][data-look] .wg-answer .gl-half[data-gl="fault"] { margin-left: 4px; padding-left: 40px; }
 html[data-look="ground"][data-look] .wg-answer .gl-half[data-gl]::before { --d: calc(26px * var(--gl-k, 1)); left: calc((26px - var(--d)) / 2); top: calc((38px - var(--d)) / 2); }
-html[data-look="ground"][data-look] .wg-answer-sub { margin-top: 4px; font-size: 15px; line-height: 24px; color: var(--gl-soft); }
-html[data-look="ground"][data-look] .wg-answer-ic { width: 28px; height: 28px; margin-top: 4px; border-radius: 0; background: var(--gl-c); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
-html[data-look="ground"][data-look] .wg-answer[data-s="fault"] .wg-answer-ic { width: 36px; height: 36px; margin-top: 0; }
-html[data-look="ground"][data-look] .wg-answer:is([data-s="ok"], [data-halves]) .wg-answer-ic, html[data-look="ground"][data-look] .wg-answer-ic svg { display: none; }
+html[data-look="ground"][data-look] .wg-answer .gl-little { margin: 4px 0 0; font-size: 15px; line-height: 24px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .wg-answer-ic { width: 28px; height: 28px; margin-top: 4px; border-radius: 0; background: var(--gl-mc, var(--gl-c)); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] .wg-answer[data-gl="fault"] .wg-answer-ic { width: 36px; height: 36px; margin-top: 0; }
+html[data-look="ground"][data-look] .wg-answer:is([data-gl="ok"], [data-halves]) .wg-answer-ic, html[data-look="ground"][data-look] .wg-answer-ic svg { display: none; }
 /* its button is the next step, so it is the main one */
 html[data-look="ground"][data-look] .wg-answer .ui-btn { height: 44px; margin: 6px 0 0 auto; padding: 0 20px; border-color: var(--gl-main); background: var(--gl-main); color: var(--gl-on-main); }
 html[data-look="ground"][data-look] .wg-answer .ui-btn:hover:not(:disabled) { border-color: var(--gl-main-over); background: var(--gl-main-over); color: var(--gl-on-main); }
@@ -917,8 +922,9 @@ html[data-look="ground"][data-look] .wg-count { border-radius: 4px; background: 
 /* a state is a shape here too, not only a coloured dot */
 html[data-look="ground"][data-look] :is(.wg-dot, .wg-item > i, .wg[data-type="kiosk"] .wg-legend i, .wg[data-type="status"] .wg-legend i, .wg-tile[data-type="kiosk"] .wg-legend i, .wg-tile[data-type="status"] .wg-legend i, .wg-hw-dot), html[data-look="ground"][data-look] .wg-state.is-ok::before { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-closed); width: 16px; height: 16px; border-radius: 0; background: var(--gl-c); box-shadow: none; animation: none; -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
 html[data-look="ground"][data-look] :is(.wg-dot.is-on, .wg-item > i.is-green, .wg .wg-legend .is-green i), html[data-look="ground"][data-look] .wg-state.is-ok::before { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-ok); }
+html[data-look="ground"][data-look] #dashboard-page[data-lost] :is(.wg-dot.is-on, .wg-item > i.is-green, .wg .wg-legend .is-green i), html[data-look="ground"][data-look] #dashboard-page[data-lost] .wg-state.is-ok::before { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); }
 html[data-look="ground"][data-look] .wg .wg-item > i[data-gl="back"] { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-back); }
-html[data-look="ground"][data-look] :is(.wg-item > i.is-amber, .wg-hw-tile[data-s="warn"] .wg-hw-dot) { --gl-c: var(--gl-cut-warn); --gl-m: var(--gl-m-warn); }
+html[data-look="ground"][data-look] :is(.wg-item.wg-item > i.is-amber.is-amber, .wg-hw-tile[data-s="warn"] .wg-hw-dot) { --gl-c: var(--gl-cut-warn); --gl-m: var(--gl-m-warn); }
 html[data-look="ground"][data-look] :is(.wg-dot.is-down, .wg-item > i.is-red, .wg .wg-legend .is-red i, .wg-hw-tile[data-s="down"] .wg-hw-dot) { --gl-c: var(--gl-cut); --gl-m: var(--gl-m-fault); }
 html[data-look="ground"][data-look] .wg-value.is-word > .wg-dot.wg-dot { width: 22px; height: 22px; margin-right: 10px; vertical-align: -1px; }
 html[data-look="ground"][data-look] .wg-state.is-ok { display: flex; align-items: center; gap: 10px; margin: 6px 0 0; font-size: 15px; line-height: 24px; color: var(--gl-ink); }
@@ -1061,10 +1067,11 @@ html[data-look="ground"][data-look] .gl-day[data-form="tall"] .gl-hw { display: 
     html[data-look="ground"][data-look] .wg-head-actions :is(#dashboard-refresh-btn, #wg-edit) { flex: 0 0 44px; justify-content: flex-start; gap: 24px; width: 44px; height: 44px; margin: 0; padding: 0 13px; overflow: hidden; white-space: nowrap; }
     html[data-look="ground"][data-look] .wg-head-actions .ui-btn svg { flex: 0 0 auto; }
     html[data-look="ground"][data-look] .wg-answer { flex-wrap: wrap; }
-    html[data-look="ground"][data-look] #hardware-page > .ui-page-header { gap: 4px; }
+    html[data-look="ground"][data-look] #hardware-page > .ui-page-header { gap: 4px; align-items: flex-start; }
     html[data-look="ground"][data-look] #hardware-page .ui-page-header .ui-btn-secondary { padding: 0 12px; }
     html[data-look="ground"][data-look] #hardware-page .ui-page-header .ui-row { gap: 0; }
-    html[data-look="ground"][data-look] .wg-answer strong { font-size: 26px; line-height: 32px; }
+    html[data-look="ground"][data-look] .wg-answer .gl-big { font-size: 26px; line-height: 32px; }
+    html[data-look="ground"][data-look] .wg-answer .gl-half[data-gl="fault"] { margin-left: 0; padding-left: 36px; }
     html[data-look="ground"][data-look] .wg-answer > div { flex: 1 1 0; min-width: 0; }
     html[data-look="ground"][data-look] .wg-answer .ui-btn { flex: 1 1 100%; justify-content: center; margin: 4px 0 0; }
     html[data-look="ground"][data-look] .wg-answer:has(.gl-half[data-gl="back"]) > div { flex: 1 1 100%; }
@@ -1083,9 +1090,28 @@ html[data-look="ground"][data-look] #hardware-page .ui-page-header .ui-btn-secon
 html[data-look="ground"][data-look] #hardware-page .ui-page-header .ui-btn-secondary svg { color: var(--gl-soft); }
 html[data-look="ground"][data-look] #hardware-page .ui-page-header .ui-btn-secondary:last-child { margin-right: -16px; }
 html[data-look="ground"][data-look] #hardware-page #hardware-sampler-pill { min-width: 0; margin-right: 8px; font-size: 13px; }
-html[data-look="ground"][data-look] #hardware-page .hw-inc, html[data-look="ground"][data-look] #hardware-page .hw-inc.is-quiet { margin: 6px 0 0; font-size: 14px; line-height: 20px; color: var(--gl-soft); }
-html[data-look="ground"][data-look] #hardware-page .hw-inc:is(.is-warn, .is-critical, .is-info) { padding: 0; border: 0; background: none; font-size: 15px; color: var(--gl-ink); }
+/* the sentence about the incidents is the answer of this page, with its link small behind it */
+html[data-look="ground"][data-look] #hardware-page .hw-inc, html[data-look="ground"][data-look] #hardware-page .hw-inc.is-quiet { position: relative; margin: 12px 0 0; font-size: 15px; line-height: 24px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] #hardware-page .hw-inc.is-quiet > span, html[data-look="ground"][data-look] #hardware-page .hw-inc .hw-inc-title { font-size: 28px; font-weight: 700; line-height: 36px; letter-spacing: -0.022em; color: var(--gl-ink); text-wrap: pretty; }
+html[data-look="ground"][data-look] #hardware-page .hw-inc + p { margin: 4px 0 0; font-size: 14px; line-height: 20px; color: var(--gl-soft) !important; }
+html[data-look="ground"][data-look] #hardware-page .hw-inc:is(.is-warn, .is-critical, .is-info) { display: grid; grid-template-columns: repeat(4, auto) 1fr; align-items: baseline; gap: 4px 12px; padding: 0; border: 0; background: none; color: var(--gl-soft); }
+html[data-look="ground"][data-look] #hardware-page .hw-inc > * { grid-row: 2; }
+html[data-look="ground"][data-look] #hardware-page .hw-inc .hw-inc-title { grid-row: 1; grid-column: 1 / -1; }
+html[data-look="ground"][data-look] #hardware-page .hw-inc .inc-dot { display: none; }
+html[data-look="ground"][data-look] #hardware-page .hw-inc strong { font-weight: 400; }
+html[data-look="ground"][data-look] #hardware-page .hw-inc[data-gl] { padding-left: 42px; }
+html[data-look="ground"][data-look] #hardware-page .hw-inc[data-gl]::before { --d: calc(28px * var(--gl-k, 1)); content: ""; position: absolute; left: calc((28px - var(--d)) / 2); top: calc((38px - var(--d)) / 2); width: var(--d); height: var(--d); background: var(--gl-mc, var(--gl-c)); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+/* nobody answers any more: the sentence is from before that */
+html[data-look="ground"][data-look] #hardware-page[data-old] .hw-inc.is-quiet { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); padding-left: 42px; }
+html[data-look="ground"][data-look] #hardware-page[data-old] .hw-inc.is-quiet::before { content: ""; position: absolute; left: 0; top: 5px; width: 28px; height: 28px; background: var(--gl-c); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
 html[data-look="ground"][data-look] #hardware-page .hw-inc a, html[data-look="ground"][data-look] #hardware-page .hw-inc .health-card-link { font-weight: 600; color: var(--gl-link); }
+html[data-look="ground"][data-look] #hardware-page .hw-inc[data-gl] + p, html[data-look="ground"][data-look] #hardware-page[data-old] .hw-inc.is-quiet + p { padding-left: 42px; }
+@media (max-width: 760px) {
+    html[data-look="ground"][data-look] #hardware-page .hw-inc.is-quiet > span, html[data-look="ground"][data-look] #hardware-page .hw-inc .hw-inc-title { font-size: 26px; line-height: 32px; }
+    html[data-look="ground"][data-look] #hardware-page .hw-inc.is-quiet > button { display: block; }
+    html[data-look="ground"][data-look] #hardware-page .hw-inc:is(.is-warn, .is-critical, .is-info) { grid-template-columns: auto auto 1fr; gap: 0 10px; }
+    html[data-look="ground"][data-look] #hardware-page .hw-inc .hw-inc-open { grid-row: 3; grid-column: 1 / -1; justify-self: start; }
+}
 /* the pill is a shape and a word */
 html[data-look="ground"][data-look] #hardware-page .ui-pill { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); display: inline-flex; align-items: center; gap: 8px; height: 24px; padding: 0; border: 0; border-radius: 0; background: none; font-size: 14px; font-weight: 400; color: var(--gl-soft); }
 html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill { min-width: 0; justify-self: end; }
@@ -1100,6 +1126,7 @@ html[data-look="ground"][data-look] #hardware-page :is(.hw-live, .hw-key-all) { 
 html[data-look="ground"][data-look] #hardware-page .hw-live { min-height: 24px; margin: 0; padding: 12px 24px 4px var(--pad); font-size: 13px; line-height: 24px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] #hardware-page .hw-live-dot { width: 8px; height: 8px; border-radius: 0; background: var(--gl-soft); }
 html[data-look="ground"][data-look] #hardware-page .hw-live.is-live .hw-live-dot { background: var(--gl-ok); box-shadow: none; }
+html[data-look="ground"][data-look] #hardware-page[data-old] .hw-live.is-live .hw-live-dot { background: var(--gl-soft); }
 html[data-look="ground"][data-look] #hardware-page .hw-live.is-error { color: var(--gl-bad); }
 html[data-look="ground"][data-look] #hardware-page .hw-live.is-error .hw-live-dot { background: var(--gl-bad); }
 html[data-look="ground"][data-look] #hardware-page .hw-keys { gap: 0; }
@@ -1139,6 +1166,8 @@ html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill:is(.ui-pill-
 html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill:is(.ui-pill-ok, .ui-pill-warn, .ui-pill-down)::after { content: "Working"; margin-left: 8px; font-size: 14px; line-height: 24px; }
 html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill.ui-pill-warn::after { content: "Needs a look"; }
 html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill.ui-pill-down::after { content: "Fault"; }
+html[data-look="ground"][data-look] #hardware-page[data-old] .hw-key .ui-pill.ui-pill { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); font-weight: 400; color: var(--gl-soft); }
+html[data-look="ground"][data-look] #hardware-page[data-old] .hw-key .ui-pill:is(.ui-pill-ok, .ui-pill-warn, .ui-pill-down)::after { content: "Not known"; }
 /* the bar lies between the value and its remark */
 html[data-look="ground"][data-look] #hardware-page .hw-key:not(.hw-key-all)::after { content: ""; position: absolute; left: var(--pad); right: 24px; top: 84px; height: 4px; background: linear-gradient(var(--c), var(--c)) 0 0 / var(--v, 0%) 100% no-repeat, #3f7561; }
 
