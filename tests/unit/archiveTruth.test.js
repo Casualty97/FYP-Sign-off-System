@@ -267,10 +267,12 @@ test('a run that another server works on is never touched, whatever its clock sa
     fresh();
     const id = await leftOver('running', { stage: 'writing' });
     db.exec("UPDATE visitor_archives SET started_at = '2001-01-01 00:00:00'"); // years old by the clock of this PC
-    const other = {};
+    const other = {}, before = performance.now();
     db.names.set(nameOf(id), other);
     await runner.ensureRecovered();
+    assert.ok(performance.now() - before < 5000, 'and nobody waits the 5 seconds of a second look for it');
     assert.deepEqual([row(id).status, row(id).stage, zips(), (await told(id))[0]], ['running', 'writing', 1, 'running']);
+    assert.equal((await runner.describeRun({ ...await runner.getRunRow(id), status: 'deleting', stage: 'recovering' })).stage, 'cleaning', 'the page knows no other word for it');
     await assert.rejects(start(), { status: 409, message: 'An archive is already running.' });
     // MySQL was away for a moment: the name is free at the first look and taken again at the second
     db.names.clear();
@@ -281,6 +283,7 @@ test('a run that another server works on is never touched, whatever its clock sa
     db.names.clear();
     await runner.ensureRecovered();
     assert.equal(row(id).status, 'saved', 'nobody works on it any more');
+    assert.equal(db.names.size, 0, 'and its name is given back');
 });
 
 test('a run of this server is not a left over, and it holds its name until its end', async (t) => {
@@ -298,6 +301,7 @@ test('a run of this server is not a left over, and it holds its name until its e
     // its connection breaks, so the name is free, and it is taken again
     first.destroy();
     assert.equal(db.names.has(nameOf(id)), false);
+    assert.equal((await runner.describeRun(await runner.getRunRow(id))).status, 'running', 'not cut off, although the name is free');
     await until(() => db.names.has(nameOf(id)), 2000);
     go();
     await idle();
