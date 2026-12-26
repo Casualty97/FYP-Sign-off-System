@@ -44,7 +44,6 @@
 //     async function exportPhotos()   - Export photos as ZIP archive (DONE BY PRETI)
 //
 // 11. UTILITY FUNCTIONS
-//     function convertToCSV()         - Convert array of objects to CSV format (DONE BY PRETI)
 //     function getTimestamp()         - Get current timestamp for filenames (DONE BY PRETI)
 //
 // 12. MODULE EXPORTS
@@ -55,7 +54,7 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../../core/auth');
-const { csvCell } = require('../../core/csv'); // <Jun Kai/> one CSV cell: 0 is kept, dates in Singapore time, no formulas
+const { toCsv, listToCsv } = require('../../core/csv'); // <Jun Kai/> 0 is kept, dates in Singapore time, no formulas, opens right in Excel
 const db = require('../../core/db');
 const { logAudit } = require('../../core/audit'); // <Jun Kai/> the row waits on this PC while the database is down
 const fs = require('fs');
@@ -66,7 +65,11 @@ const { toSgtDay, toSgtDateTime } = require('./visitorSchedule'); // <Jun Kai/> 
 const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { createZipArchive } = require('../../core/zip');
 
-const { readPledgeTopics } = require('../pledgeboard/topics'); // <Jun Kai/>
+// <Jun Kai start>
+const { readPledgeTopics } = require('../pledgeboard/topics');
+const { formatPledgeRow } = require('../pledgeboard/routes'); // the status of a pledge as the pledge board shows it
+const { topicsOf, appendAndWait } = require('./visitorWriter');
+// <Jun Kai end>
 
 // ==================== 2. MIDDLEWARE FUNCTIONS ====================
 
@@ -314,7 +317,7 @@ router.get('/audit-log', requireDataExportUnlocked, requestLimit.heavyWork, asyn
                 return res.status(500).json({ error: 'Failed to export audit logs' });
             }
             
-            const csv = convertToCSV(rows);
+            const csv = listToCsv(rows); // <Jun Kai/>
             
             res.setHeader('Content-Type', 'text/csv');
             res.setHeader('Content-Disposition', 'attachment; filename=audit_log_' + getTimestamp() + '.csv');
@@ -545,7 +548,7 @@ function generateSchoolImpactCSV(report) {
         ...report.samplePledges.map(item => [item.pledge, item.topic, item.submittedAt || 'N/A', item.likeCount])
     ];
 
-    return convertToCSV(rows);
+    return toCsv(rows[0], rows.slice(1)); // <Jun Kai/>
 }
 
 function formatReportDate(value) {
@@ -827,6 +830,7 @@ async function generateFeedbackExcel(data, title) {
         'Email',
         'Visit Count',
         'Comment/Pledge',
+        'Pledge Topics', 'Pledge Status', // <Jun Kai/>
         'Data Retention',
         'Photo Path',
         'Processed Photo Path',
@@ -852,6 +856,7 @@ async function generateFeedbackExcel(data, title) {
             f.email_encrypted || 'No email provided', 
             f.visit_count,
             f.comment || 'N/A',
+            topicsOf(f.metadata).join('; ') || 'N/A', f.comment ? formatPledgeRow({ ...f, pledge: f.comment }).moderation_status : 'N/A', // <Jun Kai/>
             f.data_retention,
             f.photo_path || 'N/A',
             f.processed_photo_path || 'N/A',
@@ -872,7 +877,7 @@ async function generateFeedbackExcel(data, title) {
         rows.push(row);
     });
     
-    return convertToCSV(rows);
+    return toCsv(rows[0], rows.slice(1)); // <Jun Kai/>
 }
 
 // Export photos as ZIP
@@ -965,30 +970,6 @@ Notes:
             archive.finalize();
         });
     });
-}
-
-// Convert array of objects to CSV
-function convertToCSV(data) {
-    if (!data || data.length === 0) return '';
-    
-    // If first row is array, treat as headers + data
-    if (Array.isArray(data[0])) {
-        return data.map(row => 
-            row.map(cell => 
-                csvCell(cell) // <Jun Kai/> backend/core/csv.js
-            ).join(',')
-        ).join('\n');
-    }
-    
-    // Otherwise treat as array of objects
-    const headers = Object.keys(data[0]);
-    const rows = data.map(row => 
-        headers.map(header => 
-            csvCell(row[header]) // <Jun Kai/>
-        ).join(',')
-    );
-    
-    return [headers.join(','), ...rows].join('\n');
 }
 
 // <Jun Kai start>

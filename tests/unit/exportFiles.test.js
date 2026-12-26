@@ -1,0 +1,234 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what leaves the admin page as a file: every CSV opens in Excel with its letters right, the zip of the
+// photos counts what is in it, and the school impact report prints no pledge with a flagged word, is readable in the
+// languages of the kiosk and never stops on a damaged row. The real routes run in a small app. MySQL and the password
+// check are stand ins. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const zlib = require('node:zlib');
+const express = require('express');
+
+for (const say of ['log', 'debug', 'warn', 'error']) console[say] = () => {}; // the routes print a line for each step
+
+const paths = require('../../backend/core/paths');
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-export-files-'));
+test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
+paths.UPLOADS = path.join(HOME, 'uploads');
+paths.dataFile = (name) => path.join(HOME, name);
+for (const folder of ['photos', 'processed']) fs.mkdirSync(path.join(paths.UPLOADS, folder), { recursive: true });
+
+const standIn = (name, exports) => {
+    const file = require.resolve(name);
+    require.cache[file] = { id: file, filename: file, loaded: true, exports };
+};
+let feedback = [], answers = [], questions = [], audit = [], lostFound = [];
+const answer = (sql) => {
+    if (/FROM audit_logs/.test(sql)) return audit;
+    if (/FROM lost_found_reports/.test(sql)) return lostFound;
+    if (/FROM feedback_answers/.test(sql)) return answers;
+    if (/FROM questions/.test(sql)) return questions;
+    return /FROM feedback f/.test(sql) ? feedback : [];
+};
+const ask = (sql, params, callback) => setImmediate(() => typeof callback === 'function' && callback.call({ lastID: 1, changes: 1 }, null, answer(sql)));
+const pool = { on() {}, query: ask, promise: () => ({ query: async () => [[]] }), getConnection() {} };
+standIn('../../backend/core/db', { pool, get: ask, all: ask, run: ask, query: ask, withTransaction() {}, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {} });
+require('../../backend/core/auth').loginUser = (name, typed, done) => done(null, { username: name, role: 'system_admin' });
+
+const app = express();
+app.use(express.json());
+app.use((req, res, next) => {
+    req.session = { user: { id: 1, username: 'staff', role: 'system_admin' }, data_export_unlocked: true, data_export_unlock_time: new Date() };
+    next();
+});
+app.use('/api/admin/data-export', require('../../backend/features/archive/exportRoutes'));
+app.use('/api/admin', require('../../backend/features/admin/routes'));
+const server = http.createServer(app);
+test.before(() => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve)));
+test.after(() => new Promise((resolve) => server.close(resolve)));
+
+const get = async (route, password) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/${route}`, password ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) } : undefined);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, bytes, text: bytes.toString('utf8') };
+};
+let id = 1000;
+const signOff = (comment, metadata = {}, more = {}) => {
+    id--;
+    return {
+        id, feedback_id: id, user_id: id, name: 'Made Up', user_name: 'Made Up', email_encrypted: '', visit_count: 1, comment, metadata: typeof metadata === 'string' ? metadata : JSON.stringify(metadata),
+        photo_path: null, processed_photo_path: null, data_retention: 'longterm', archive_status: 'not_archived', created_at: new Date('2026-12-20T02:00:00Z'), feedback_created: new Date('2026-12-20T02:00:00Z'), like_count: 0, ...more
+    };
+};
+
+test('every CSV file starts with the mark that tells Excel the text is UTF-8, also with no row', async () => {
+    const files = [['data-export/feedback/full'], ['data-export/feedback/not-archived'], ['data-export/feedback/archived'], ['data-export/audit-log'], ['data-export/school-impact/csv'],
+        ['lost-found-reports/export.csv', 'made up'], ['download-excel', 'made up'], ['download-archive-excel', 'made up']];
+    for (const full of [true, false]) {
+        feedback = full ? [signOff('我承诺节约用水')] : [];
+        audit = full ? [{ id: 1, admin_username: '李老师' }] : [];
+        lostFound = full ? [{ id: 1, item_description: '钱包' }] : [];
+        for (const [route, password] of files) {
+            const got = await get(route, password);
+            assert.deepEqual([got.status, got.bytes.toString('hex', 0, 3), got.bytes.toString('hex', 3, 6) === 'efbbbf'], [200, 'efbbbf', false], `${route} ${full}`);
+            if (full) assert.match(got.text, /我承诺节约用水|李老师|钱包/, route);
+        }
+        assert.match((await get('lost-found-reports/export.csv', 'made up')).text, /^\uFEFF"TrackingCode","Type","Item","Location","Contact"/);
+    }
+});
+
+test('the feedback file has the topics and the status of each pledge', async () => {
+    questions = [{ id: 7, question_text: 'How often?' }];
+    feedback = [signOff('I pledge to walk', { pledgeTopics: ['climate-change', 'ocean-conservation'] }), signOff('I hate this', { pledgeStatus: 'rejected', pledgeSentiment: 'negative' }), signOff('', {})];
+    answers = [{ feedback_id: feedback[0].id, question_id: 7, answer_value: '1-2' }];
+    const lines = (await get('data-export/feedback/full')).text.split('\r\n').map((line) => line.slice(1, -1).split('","'));
+    const at = (name) => lines[0].indexOf(name);
+    assert.deepEqual(lines.slice(1, 4).map((line) => [line[at('Pledge Topics')], line[at('Pledge Status')], line[at('Q: How often?')]]),
+        [['climate-change; ocean-conservation', 'approved', "'1-2"], ['N/A', 'rejected', 'N/A'], ['N/A', 'N/A', 'N/A']]);
+    questions = []; answers = [];
+});
+
+// name -> text of every file in a zip (the sizes stand in the list at its end, because the file is written as a stream)
+function unzip(zip) {
+    const files = {};
+    for (let at = zip.indexOf('PK\x01\x02', 0, 'latin1'); at !== -1; at = zip.indexOf('PK\x01\x02', at + 4, 'latin1')) {
+        const name = zip.toString('utf8', at + 46, at + 46 + zip.readUInt16LE(at + 28));
+        const from = zip.readUInt32LE(at + 42), begin = from + 30 + zip.readUInt16LE(from + 26) + zip.readUInt16LE(from + 28);
+        const packed = zip.subarray(begin, begin + zip.readUInt32LE(at + 20));
+        files[files[name] === undefined ? name : `${name} again`] = (zip.readUInt16LE(at + 10) ? zlib.inflateRawSync(packed) : packed).toString('utf8');
+    }
+    return files;
+}
+
+test('the readme of the photo zip counts the photos in the zip and names the ones that are missing', async () => {
+    for (const name of ['photos/a.png', 'photos/b.png', 'processed/a.png']) fs.writeFileSync(path.join(paths.UPLOADS, name), `picture ${name}`);
+    fs.mkdirSync(path.join(paths.UPLOADS, 'photos', 'folder.png'));
+    fs.writeFileSync(path.join(HOME, 'outside.png'), 'not a photo');
+    const photo = (raw, processed) => signOff('I pledge', {}, { photo_path: raw, processed_photo_path: processed });
+    feedback = [photo('photos/a.png', 'processed/a.png'), photo('photos/gone.png', null), photo('photos/a.png', 'processed/gone.png'), photo('photos/folder.png', null), photo('../outside.png', null), photo('photos/b.png', null), photo(null, null)];
+    const files = unzip((await get('data-export/photos/all')).bytes);
+    assert.deepEqual(Object.keys(files).sort(), ['photos/processed/a.png', 'photos/raw/a.png', 'photos/raw/b.png', 'readme.txt']);
+    assert.equal(files['photos/raw/b.png'], 'picture photos/b.png');
+    const readme = files['readme.txt'];
+    assert.match(readme, /^Number of feedback records: 7$/m);
+    assert.match(readme, /^Number of photo files \(raw\): 2$/m);
+    assert.match(readme, /^Number of photo files \(processed\): 1$/m);
+    const missing = [...readme.matchAll(/^- feedback (\d+), (raw|processed) photo ([^:]+): (.+)$/gm)].map((m) => m.slice(1, 5));
+    assert.deepEqual(missing.map(([number, kind, name]) => [Number(number), kind, name]),
+        [[feedback[1].id, 'raw', 'gone.png'], [feedback[2].id, 'processed', 'gone.png'], [feedback[3].id, 'raw', 'folder.png'], [feedback[4].id, 'raw', 'outside.png']]);
+    // "gone" is only said of a file that is gone
+    assert.deepEqual(missing.map(([, , , why]) => /gone/.test(why)), [true, true, false, false]);
+    assert.match(readme, /^Missing photos: 4$/m);
+
+    feedback = [photo('photos/a.png', null)];
+    assert.match(unzip((await get('data-export/photos/all')).bytes)['readme.txt'], /^Missing photos: 0$/m);
+});
+
+const csvReport = async () => { const got = await get('data-export/school-impact/csv'); assert.equal(got.status, 200, got.text); return got.text; };
+const numberOf = (csv, label) => { const m = new RegExp(`^"${label}[^"]*","([^"]*)"\r?$`, 'm').exec(csv); return m && Number(m[1]); };
+// what stands in the PDF: the texts, where each line ends (measured by the letters of the font) and the pictures
+const pdfReport = async () => {
+    const got = await get('data-export/school-impact/pdf');
+    assert.equal(got.status, 200, got.text.slice(0, 200));
+    const raw = got.bytes.toString('latin1');
+    const texts = [...raw.matchAll(/ Tm \(((?:\\.|[^\\)])*)\) Tj/g)].map((m) => new TextDecoder('windows-1252').decode(Buffer.from(m[1].replace(/\\(.)/g, '$1'), 'latin1')));
+    return { raw, texts, all: texts.join('\n'), pictures: (raw.match(/\/Subtype \/Image/g) || []).length };
+};
+
+test('the school report never prints a pledge with a flagged word and says how many were left out', async () => {
+    const swear = ['fuck plastic', 'I will punch the stupid idiot who litters', 'my moron classmates should recycle'];
+    feedback = [...swear.map((text) => signOff(text, { pledgeStatus: 'approved' })), signOff('I pledge to walk'), signOff('I hate it', { pledgeStatus: 'rejected', pledgeSentiment: 'negative' }), signOff('This is horrible and I hate it', {})];
+    const csv = await csvReport(), pdf = await pdfReport();
+    for (const text of swear) for (const report of [csv, pdf.all]) assert.equal(report.includes(text), false, text);
+    assert.match(csv, /I pledge to walk/);
+    assert.match(pdf.all, /I pledge to walk/);
+    // the statuses are the ones of the pledge board: a harsh pledge that staff has not seen yet waits there
+    assert.deepEqual(['Feedback With Pledge Added', 'Approved Pledges', 'Pending Pledges', 'Rejected Pledges', 'Flagged Pledges'].map((label) => numberOf(csv, label)), [6, 4, 1, 1, 3]);
+    for (const line of [/^Approved pledges: 4$/m, /^Pending pledges: 1$/m, /^Rejected pledges: 1$/m, /^Flagged pledges: 3 /m]) assert.match(pdf.all, line);
+});
+
+test('the pledges of the school report are pledges that Pulse may show', async () => {
+    const { formatPledgeRow } = require('../../backend/features/pledgeboard/routes'), { isFeedbackFlagged } = require('../../backend/features/analysis/flagged');
+    const may = (row) => formatPledgeRow({ ...row, pledge: row.comment }).moderation_status === 'approved' && !isFeedbackFlagged([row.comment]); // mayBeShown of pulse/routes.js
+    feedback = ['I pledge to walk', 'fuck plastic', 'I hate this', 'not bad at all', 'I pledge to pick up rubbish', 'you are all useless'].flatMap((text) => [undefined, 'approved', 'pending', 'rejected'].map((status, i) => signOff(`${text} ${i}`, status ? { pledgeStatus: status } : {}))).slice(0, 24);
+    const shown = feedback.filter(may).slice(0, 10).map((row) => row.comment);
+    const csv = await csvReport();
+    assert.ok(shown.length > 4 && shown.length < feedback.length);
+    assert.deepEqual(feedback.filter((row) => csv.includes(`"${row.comment}"`)).map((row) => row.comment), shown);
+});
+
+test('one damaged row never stops the school report', async () => {
+    const values = [null, 5, true, '', 'text', [], ['a', 1, null], {}, { a: 1 }, { toString: null }, { toString: 'x', valueOf: 3 }, '__proto__', 'constructor'];
+    const fields = ['pledgeTopic', 'pledgeTopics', 'classGroup', 'className', 'group', 'pledgeStatus', 'pledgeSentiment', 'pledgeSkipped'];
+    const damaged = [...fields.flatMap((field) => values.map((value) => ({ [field]: value }))), ...['null', '5', '"text"', '[]', '{"pledgeTopic":', '', '{"__proto__":{"a":1}}']];
+    const dates = [null, undefined, 'damaged', new Date('nonsense'), 0, {}];
+    feedback = [...damaged.map((metadata) => signOff('I pledge to walk', metadata)), ...dates.map((created_at) => signOff('I pledge to walk', {}, { created_at })), signOff(null), signOff('\u0000\u0007 \ud800 & <b>', {}), signOff('The good one 水', { pledgeTopic: 'climate-change' })].reverse();
+    feedback.push(signOff('a'.repeat(60000), {}));
+    const csv = await csvReport(), pdf = await pdfReport();
+    assert.equal(numberOf(csv, 'Feedback Submissions'), feedback.length);
+    assert.match(csv, /"The good one 水","Climate Change"/);
+    assert.doesNotMatch(csv + pdf.all, /\[object|undefined|NaN|function/);
+    // nobody is left out of the sums
+    const [pledges, ...parts] = ['Feedback With Pledge Added', 'Approved Pledges', 'Pending Pledges', 'Rejected Pledges'].map((label) => numberOf(csv, label));
+    assert.equal(parts.reduce((sum, n) => sum + n, 0), pledges);
+    assert.equal(pledges + numberOf(csv, 'Feedback Without Pledge'), feedback.length);
+});
+
+const { widthOf } = (() => { try { return require('../../backend/features/archive/pdfText'); } catch { return {}; } })();
+test('every line of the PDF stays inside the page and its letters are right', async () => {
+    const wide = [`${'W'.repeat(300)} end`, 'WWWWWWWWWW '.repeat(20), 'I’ll bring my own bottle – every day, “promise” € (100%) \\ café', 'Line one\nLine two\tof it'];
+    feedback = wide.map((text) => signOff(text));
+    const pdf = await pdfReport();
+    assert.match(pdf.all, /I’ll bring my own bottle – every day, “promise” € \(100%\) \\ café/);
+    assert.match(pdf.all, /Line one Line two of it/);
+    assert.match(pdf.raw, /\/WinAnsiEncoding/);
+    const ends = pdf.texts.map((text) => 54 + widthOf(text));
+    assert.ok(Math.max(...ends) <= 595 - 54, `the widest line ends at ${Math.max(...ends)}`);
+    assert.equal((pdf.all.replace(/\s/g, '').match(/W/g) || []).length, 500); // no letter is lost
+    // the places of the parts, which a reader needs to open the file
+    const at = Number(/startxref\n(\d+)/.exec(pdf.raw)[1]);
+    assert.equal(pdf.raw.slice(at, at + 4), 'xref');
+    [...pdf.raw.slice(at).matchAll(/^(\d{10}) 00000 n/gm)].forEach((m, i) => assert.equal(pdf.raw.slice(Number(m[1]), Number(m[1]) + `${i + 1} 0 obj`.length), `${i + 1} 0 obj`));
+});
+
+test('a pledge in Chinese or Tamil is drawn, and a text this PC has no letters for is named as one', async () => {
+    const pdfText = require('../../backend/features/archive/pdfText');
+    const here = pdfText.canDraw('我承诺节约用水');
+    feedback = [signOff('我承诺节约用水和用电'), signOff('நான் தண்ணீரை சேமிப்பேன்'), signOff('Save water 🌱'), signOff('שלום to all')];
+    const pdf = await pdfReport(), sentences = pdf.texts.filter((text) => /read it in the CSV file/.test(text));
+    if (here && pdfText.canDraw('நான்')) assert.equal(pdf.pictures, 3);
+    assert.equal(pdf.pictures + sentences.length, 4, pdf.all);
+    assert.equal(pdfText.canDraw('שלום'), false);
+    assert.match(sentences.at(-1), /^Visitor 4 \(Not Selected\): .*read it in the CSV file.* to all$/);
+    assert.match(await csvReport(), /"我承诺节约用水和用电"[^]*"שלום to all"/);
+});
+
+test('the school report says what it counts, every topic of a pledge, and a class only when somebody gave one', async () => {
+    feedback = [signOff('I pledge to walk', { pledgeTopics: ['climate-change', 'ocean-conservation'], pledgeTopic: 'climate-change' }), signOff('I pledge to swim', { pledgeTopic: 'ocean-conservation' })];
+    let csv = await csvReport(), pdf = await pdfReport();
+    assert.deepEqual(['Ocean Conservation', 'Climate Change'].map((label) => numberOf(csv, label)), [2, 1]);
+    assert.doesNotMatch(csv + pdf.all, /Class|Not provided/);
+    for (const text of [csv, pdf.all]) assert.match(text, /Archived and deleted ones are not counted/);
+    const classes = Array.from({ length: 14 }, (_, i) => signOff('I pledge', { classGroup: `Class ${i}` }));
+    feedback = [...classes, signOff('I pledge', { classGroup: 'you stupid idiots' })];
+    csv = await csvReport(); pdf = await pdfReport();
+    assert.doesNotMatch(csv + pdf.all, /stupid/);
+    for (const text of [csv, pdf.all]) assert.match(text, /the 12 with the most pledges of 15/);
+    for (const text of [csv, pdf.all]) assert.match(text, /the newest 10 of 15/);
+});
+
+test('the goal in the school report is the goal that Pulse shows', async () => {
+    const store = require('../../backend/features/parameters/store'), read = store.readParametersConfig;
+    feedback = [];
+    try {
+        for (const [campaign, goal] of [[{ enabled: true, pulseGoal: 250 }, 250], [{ enabled: false, pulseGoal: 250 }, 100], [{ enabled: true, pulseGoal: 'none' }, 100], [undefined, 100]]) {
+            store.readParametersConfig = () => ({ campaignSettings: campaign });
+            assert.equal(numberOf(await csvReport(), 'Campaign Goal'), goal, JSON.stringify(campaign));
+        }
+    } finally { store.readParametersConfig = read; }
+});
+// <Jun Kai end>

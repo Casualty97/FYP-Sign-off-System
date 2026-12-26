@@ -276,7 +276,7 @@ const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
 const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const crypto = require('crypto'); // <Jun Kai/> a name for an upload that is not checked yet
-const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
+const { listToCsv: convertToCSV } = require('../../core/csv'); // 0 is kept, dates in Singapore time, no formulas, opens right in Excel
 // <Jun Kai end>
 const bcrypt = require('bcrypt');
 const lostFoundStore = require('../lostFound/store'); // changes made by nick
@@ -4583,20 +4583,6 @@ Backup includes all files in the uploads directory.`;
             reject(error);
         }
     });
-}
-
-// Helper function to convert data to CSV
-function convertToCSV(data) {
-    if (!data.length) return '';
-    
-    const headers = Object.keys(data[0]).join(',');
-    const rows = data.map(row => 
-        Object.values(row).map(field => 
-            csvCell(field) // <Jun Kai/> backend/core/csv.js
-        ).join(',')
-    );
-    
-    return [headers, ...rows].join('\n');
 }
 
 // ==================== 18. SAVED THEMES ROUTES ====================
