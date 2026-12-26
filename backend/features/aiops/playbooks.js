@@ -228,7 +228,7 @@ const KIOSK_LOG = [
     step('Look at the wall screen: does it show the tree? The tablets do not use the kiosk server.'),
     step('Call IT support and read them what this incident says about the start and its checks. What they need is under **For the technical team**.'),
     { ...step(`Open the **logs** folder in the project folder and open **app-events-kiosk.jsonl** with Notepad. ${key('Ctrl')} + ${key('End')} jumps to the newest lines: what the kiosk server wrote last, for example why it stopped or what it could not read.`), team: true },
-    { ...step('A kiosk server that starts while the database does not answer ends by itself after 5 minutes, so look at the card **MySQL database** in **System Health** first.'), team: true }
+    { ...step('A kiosk server that starts while the database does not answer runs and waits for it, and shows no leaves until then. Look at the card **MySQL database** in **System Health** first.'), team: true }
 ];
 
 const WAIT_IS_FINE = ['spike', 'timeOfDay', 'drift', 'test'];

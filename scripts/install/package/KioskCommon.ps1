@@ -226,8 +226,9 @@ function Get-UnfinishedUpdate([string]$Root) {
     $note = Read-UnfinishedNote $Root
     if (-not $note) { return "an update did not finish, and its note $file cannot be read" }
     $half = "the update to build $($note.to) stopped half way (was the PC turned off?)"
-    # Next to the note the kiosk is always closed. Only an older package, which does not know the note, can have opened it
-    if (Test-AppOpen (Join-Path $Root 'app')) { return "$half, and then an older package opened the kiosk again. A developer has to decide which database counts: the one of now or the backup $($note.backup)" }
+    # Next to the note the kiosk is always closed. Only an older package, which does not know the note, can have opened it.
+    # When that update did not touch the database, there is only one that can count
+    if ($note.database -and (Test-AppOpen (Join-Path $Root 'app'))) { return "$half, and then an older package opened the kiosk again. A developer has to decide which database counts: the one of now or the backup $($note.backup)" }
     return "$half, and the version and database from before it still have to be put back: run update.cmd, or install.cmd of a package of build $($note.to) or newer"
 }
 

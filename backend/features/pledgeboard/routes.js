@@ -35,7 +35,7 @@ const { readPledgeTopics, savePledgeTopics } = require('./topics'); // <Jun Kai/
 function parseMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -438,3 +438,4 @@ router.get('/', (req, res) => {
 });
 
 module.exports = router;
+module.exports.formatPledgeRow = formatPledgeRow; // <Jun Kai/> the alerts of the Dashboard count the waiting pledges with it

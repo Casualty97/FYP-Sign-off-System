@@ -13,7 +13,7 @@ const { withReadiness } = require('./helpers/readiness');
 const ROOT = path.join(__dirname, '..', '..');
 // in the order of admin.html; the server hands out dependencies.js under the name maintenanceDependencies.js
 const SCRIPTS = ['uiKit', 'incidents', 'maintenanceDependencies', 'maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'maintenanceLanes', 'maintenanceLocal',
-    'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'maintenanceSubmissions']
+    'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'maintenanceSubmissions', 'maintenanceSignOff']
     .map((name) => (name === 'maintenanceDependencies' ? path.join(ROOT, 'backend', 'features', 'maintenance', 'dependencies.js') : path.join(ROOT, 'frontend', 'admin', 'js', name + '.js')))
     .map((file) => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: path.basename(file) }));
 // showPage() of navigation.js
