@@ -6,10 +6,10 @@
 // Tests: tests/unit/visitorPageSettings.test.js.
 // <Jun Kai start>
 const { isNumber } = require('../../core/settingsFile');
-const { NAME_MAX } = require('../feedback/formInput');
 
 const PHOTO_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
 const PHOTO_MB = 5; // a photo in its frame, as the page makes it (PNG, 1920 x 1080), had up to 4.2 MB with the grain of a camera
+const NAME_MIN = 2; // many names have two letters (Li, Ng), and the page and the server count only the letters
 const isText = (value) => typeof value === 'string';
 const formats = (value) => [...new Set((Array.isArray(value) ? value.filter(isText) : isText(value) ? value.split(',') : [])
     .map((ending) => ending.trim().toLowerCase().replace(/^\.+/, '')).filter(Boolean))];
@@ -29,8 +29,12 @@ const CHECKS = [
         why: () => `the largest photo size (step 6, Photo) is below ${PHOTO_MB} MB. A photo that the kiosk takes can have more than 4 MB, so it would refuse its own photos. Enter ${PHOTO_MB} or more.`
     },
     {
-        keys: ['nameMinLength', 'nameMaxLength'], wrong: (rules) => Math.max(1, number(rules.nameMinLength, 0)) > Math.min(NAME_MAX, number(rules.nameMaxLength, NAME_MAX)),
-        why: () => `the shortest name allowed (step 3, Details) is longer than the longest one, so no name would be accepted. A name has ${NAME_MAX} characters at most.`
+        keys: ['nameMinLength'], wrong: (rules) => number(rules.nameMinLength, 0) > NAME_MIN,
+        why: () => `the shortest name allowed (step 3, Details) is above ${NAME_MIN} characters, so a visitor with a short name, like Li or Ng, could not finish. Enter ${NAME_MIN} or less.`
+    },
+    {
+        keys: ['nameMinLength', 'nameMaxLength'], wrong: (rules) => Math.max(1, number(rules.nameMinLength, 0)) > number(rules.nameMaxLength, Infinity),
+        why: () => 'the shortest name allowed (step 3, Details) is longer than the longest one, so no name would be accepted.'
     },
     {
         keys: ['pledgeMinLength', 'pledgeMaxLength'], wrong: (rules, lengths) => misfits(rules, lengths) > 0,

@@ -47,11 +47,11 @@ const STOPS = [
     [{ allowedPhotoFormats: [{ toString: 1 }] }, /photo formats/, ['allowedPhotoFormats']],
     [{ maxPhotoFileSizeMb: -1 }, /largest photo size .*would refuse its own photos/, ['maxPhotoFileSizeMb']],
     [{ maxPhotoFileSizeMb: 4 }, /Enter 5 or more/, ['maxPhotoFileSizeMb']],
-    [{ nameMinLength: 90 }, /shortest name allowed .*no name would be accepted/, ['nameMinLength', 'nameMaxLength']],
-    // the server takes no name above 255 characters, whatever the settings say
-    [{ nameMinLength: 256, nameMaxLength: 300 }, /255 characters at most/, ['nameMinLength', 'nameMaxLength']],
-    [{ nameMinLength: 256, nameMaxLength: 0 }, /255 characters at most/, ['nameMinLength', 'nameMaxLength']],
-    [{ nameMinLength: -10, nameMaxLength: -5 }, /shortest name allowed/, ['nameMinLength', 'nameMaxLength']],
+    [{ nameMinLength: 3 }, /shortest name allowed .*above 2 characters.*Li or Ng.*Enter 2 or less/, ['nameMinLength']],
+    [{ nameMinLength: '10' }, /Enter 2 or less/, ['nameMinLength']],
+    [{ nameMinLength: 90 }, /Enter 2 or less/, ['nameMinLength', 'nameMaxLength']],
+    [{ nameMinLength: 2, nameMaxLength: 1 }, /shortest name allowed .*no name would be accepted/, ['nameMinLength', 'nameMaxLength']],
+    [{ nameMinLength: -10, nameMaxLength: -5 }, /no name would be accepted/, ['nameMinLength', 'nameMaxLength']],
     [{ pledgeMinLength: 200 }, /15 of the 15 listed pledges .*could not finish\. The listed pledges have \d+ to \d+ characters/, ['pledgeMinLength', 'pledgeMaxLength']],
     [{ pledgeMinLength: SHORTEST + 1 }, /[1-9]\d* of the 15 listed pledges/, ['pledgeMinLength', 'pledgeMaxLength']],
     [{ pledgeMaxLength: LONGEST - 1 }, /[1-9]\d* of the 15 listed pledges/, ['pledgeMinLength', 'pledgeMaxLength']]
@@ -71,7 +71,7 @@ test('a setting that would stop visitors is refused with a sentence, and nothing
 
 test('a file that already holds such a setting gives visitors, the server and the admin page the built in one', () => {
     const [{ text, topic }] = builtIn.contentSettings.pledgePresets;
-    const signOff = { userData: { name: 'Ann', email: 'ann@example.test', pledge: text, pledgeTopic: topic, photoSkipped: true }, retention: 'longterm' };
+    const signOff = { userData: { name: 'Li', email: 'ann@example.test', pledge: text, pledgeTopic: topic, photoSkipped: true }, retention: 'longterm' };
     for (const [rules, , back] of STOPS) {
         fs.writeFileSync(SAVED, JSON.stringify({ validationRules: { dailySubmissionLimitPerEmail: 3, ...rules } }));
         const now = visitors().validationRules;
@@ -112,8 +112,8 @@ test('rules that let visitors through are saved as they are', async () => {
     for (const save of WAYS) {
         for (const rules of [
             // 0 is no limit for a length, and the usual 5 MB for a photo
-            { allowedPhotoFormats: ['png'] }, { maxPhotoFileSizeMb: 5 }, { maxPhotoFileSizeMb: 0 }, { nameMinLength: 3, nameMaxLength: 3 },
-            { nameMinLength: 3, nameMaxLength: 0 }, { nameMinLength: 255, nameMaxLength: 300 }, { pledgeMinLength: SHORTEST, pledgeMaxLength: LONGEST }, { pledgeMinLength: 0, pledgeMaxLength: 0 }
+            { allowedPhotoFormats: ['png'] }, { maxPhotoFileSizeMb: 5 }, { maxPhotoFileSizeMb: 0 }, { nameMinLength: 2, nameMaxLength: 2 },
+            { nameMinLength: 0, nameMaxLength: 0 }, { nameMinLength: 1, nameMaxLength: 1 }, { pledgeMinLength: SHORTEST, pledgeMaxLength: LONGEST }, { pledgeMinLength: 0, pledgeMaxLength: 0 }
         ]) {
             assert.deepEqual(await save(rules), [200, undefined], JSON.stringify(rules));
             for (const [key, value] of Object.entries(rules)) assert.deepEqual([saved().validationRules[key], visitors().validationRules[key]], [value, value]);
