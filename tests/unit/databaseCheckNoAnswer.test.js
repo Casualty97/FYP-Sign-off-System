@@ -20,7 +20,7 @@ require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: s
 const checks = require('../../backend/features/health/checks');
 const detectors = require('../../backend/features/aiops/detectors');
 
-const START = Date.parse('2026-12-23T01:00:00Z'); // 09:00 in Singapore
+const START = Date.parse('2026-12-23T01:00:00Z'); // 9:00 am in Singapore
 const MINUTE = 60 * 1000;
 
 test('a database that gives no answer for 5 seconds is "No answer within 5 seconds", not "Not reachable"', async (t) => {
@@ -159,6 +159,6 @@ test('two rounds with no answer in time open "Database not answering", with the 
     t.mock.timers.reset();
     const [found] = detectors.detectServices({ runs, now: START + 6 * MINUTE, sensitivity: 3, quiet: false, everySeconds: 300 });
     assert.equal(found.title, 'Database not answering (2 checks in a row)');
-    assert.equal(found.explanation, 'The health check got no answer from the MySQL database in the last 2 runs, since 09:00 Singapore time: each time no answer came in time. Last message: No answer within 5 seconds');
+    assert.equal(found.explanation, 'The health check got no answer from the MySQL database in the last 2 runs, since 9:00 am Singapore time: each time no answer came in time. Last message: No answer within 5 seconds');
 });
 // <Jun Kai end>

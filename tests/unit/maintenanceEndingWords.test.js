@@ -268,7 +268,7 @@ test('a database outage with a pause of the checks in the middle never says that
     assert.ok(said.panel.includes('Flagged: database did not answer at 9:03 am, and answered again at 9:35 am'), said.panel);
     for (const text of [said.file, said.feed, said.tip, said.band]) assert.ok(text.includes('orking again at 9:35 am.'), text);
     assert.doesNotMatch([said.file, said.feed, said.tip, said.band, said.panel].join(' '), /went down again|came back|15 min|did not answer for/);
-    assert.ok(said.feed.startsWith('Database down until 09:35'), said.feed);
+    assert.ok(said.feed.startsWith('Database down until 9:35 am'), said.feed);
     // the second part went on after it was saved, and comes again with a later end
     const [longer] = await saved([outage(35, 3, 12, false), outage(35, 20, 35), outage(50, 20, 50)]);
     assert.deepEqual([longer.title, longer.sentence], ['Working again at 9:50 am', PAUSE + 'It answered again at 9:50 am, so the incident closed by itself. No fix was run.']);
@@ -298,13 +298,13 @@ test('a database outage with a pause of the checks in the middle never says that
 });
 
 test('no place calls the last failed check of a database outage its end, also when its closing is not recorded', async () => {
-    const OUTAGE = { fingerprint: 'services:down:database', subject: 'database', title: 'Database down (last failed check 10:02)', opened_at: at(3), last_seen_at: at(62), closed: 62, now: 700, evidence: { since: at(3), until: at(62), runs: 60, endKnown: false } };
+    const OUTAGE = { fingerprint: 'services:down:database', subject: 'database', title: 'Database down (last failed check 10:02 am)', opened_at: at(3), last_seen_at: at(62), closed: 62, now: 700, evidence: { since: at(3), until: at(62), runs: 60, endKnown: false } };
     const CLOSED = [62, 'resolved', { auto: true, reason: 'database-back', endKnown: false }];
     for (const events of [[[3, 'opened', { past: true }], CLOSED], [[3, 'opened', { past: true }]]]) {
         const said = await shown(events, OUTAGE);
         assert.deepEqual([said.title, said.last, said.stop], ['Closed, end time not known', 'when it ended is not known', '5 minutes after the last failed check. ']);
         assert.ok(said.panel.includes('Last failed check at 10:02 am.') && said.panel.includes('Flagged: database did not answer, 60 failed checks in a row, the last at 10:02 am'), said.panel);
-        assert.ok(said.part.includes('Last fault: Database down (last failed check 10:02), last failed check 10:02 am, when it ended is not known.'), said.part);
+        assert.ok(said.part.includes('Last fault: Database down (last failed check 10:02 am), last failed check 10:02 am, when it ended is not known.'), said.part);
         assert.doesNotMatch(Object.values(said).join(' '), /Closed (at|after)|incident closed|59 min|not recorded/);
     }
     // an admin or a quiet alarm closed it, so the closing time is a real one

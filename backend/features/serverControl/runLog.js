@@ -47,7 +47,7 @@ const SOFT_NOTES = ['window-closed', 'terminated', 'exit', 'child-exit'];
 
 const ms = (value) => new Date(value).getTime();
 const valid = (value) => value !== null && value !== undefined && !Number.isNaN(ms(value));
-const clock = (value) => new Date(value).toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+const clock = (value) => new Date(value).toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 function duration(millis) {
     const minutes = Math.max(1, Math.round(millis / 60000));
