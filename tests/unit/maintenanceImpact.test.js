@@ -405,6 +405,71 @@ test('the incident file reads the snapshot period from the health round setting'
     assert.equal((await impact.forIncident(inc, { ...opts, snapEvery: () => 5 * MIN })).opening.unknownMs, HOUR);
 });
 
+// a read of the stretch that keeps the 5 oldest sign offs only, the way playback.load keeps the 2000 oldest
+const keepsFive = (all, calls = []) => async (from, to) => {
+    calls.push([from, to]);
+    const found = all.filter((r) => r.t >= from && r.t <= to).sort((a, b) => a.t - b.t), journeys = found.slice(0, 5);
+    const health = [{ t: T0 + 3 * HOUR - MIN, key: 'mysql', status: 'ok' }].filter((h) => h.t >= from && h.t <= to);
+    return { journeys, journeysCut: journeys.length === 5 ? journeys[4].t : null, walks: [], health, snaps: [], incidents: [] };
+};
+let timed;
+const busy = (all, calls) => impact.forIncident({ detector: 'hardware', kind: 'cpu', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 3 * HOUR).toISOString() },
+    { load: keepsFive(all, calls), oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, snapEvery: () => 10 * MIN, now: T0 + 5 * HOUR, timing: async (...told) => { timed = told; return null; } });
+const many = (count, from, every, extra) => Array.from({ length: count }, (_, i) => row(from + i * every, 'saved', { id: from + i, feedback_id: i + 1, committed_at: new Date(from + i * every).toISOString(), ...extra }));
+
+test('a busy incident fills the read before its end: the hour after is read apart, so its sign offs count', async () => {
+    const calls = [], out = await busy([...many(9, T0, 10 * MIN), ...many(2, T0 + 3 * HOUR - 5 * MIN, MIN), ...many(1, T0 + 3 * HOUR + 4 * MIN, MIN)], calls);
+    assert.equal(calls.length, 2);
+    assert.equal(out.after.signOffsKnown, true);
+    assert.equal(out.after.firstSignOff.afterMs, 4 * MIN);
+    // the count during the incident stays "at least" what the first read kept
+    assert.equal(out.journeysCut, true);
+    assert.equal(out.during.saved, 5);
+    // and the step times get the same rows once: no gap in the middle, no health round twice
+    const [, , data, win] = timed;
+    assert.equal(data.journeys.filter((r) => r.t <= win.to).length, 5);
+    assert.equal(data.health.length, 1);
+});
+test('a sign off that both reads hold counts once, and a quiet incident is read once', async () => {
+    const end = T0 + 3 * HOUR, calls = [];
+    const failed = [1, 2, 3].map((i) => row(end + i * MIN, 'error', { id: 100 + i }));
+    const out = await busy([...many(3, end - 60 * MIN, 10 * MIN), ...failed, ...many(1, end + 9 * MIN, MIN)], calls);
+    assert.equal(calls.length, 2);
+    assert.equal(out.after.failedBefore, 3);
+    assert.equal(out.after.firstSignOff.afterMs, 9 * MIN);
+    assert.equal(out.during.saved, 3);
+    const quiet = [];
+    assert.equal((await busy(many(4, T0, MIN), quiet)).after.signOffsKnown, true);
+    assert.equal(quiet.length, 1);
+});
+test('a sign off that came in before the end and was saved after it is the proof, also after a full read', async () => {
+    const end = T0 + 3 * HOUR;
+    const hung = row(end - 2 * MIN, 'saved', { id: 7, committed_at: new Date(end + MIN).toISOString() });
+    const out = await busy([...many(9, T0, 10 * MIN), hung]);
+    assert.equal(out.after.firstSignOff.afterMs, MIN);
+});
+test('an hour after that is itself too busy to be read whole never says that nobody was saved', async () => {
+    const end = T0 + 3 * HOUR;
+    const errors = Array.from({ length: 8 }, (_, i) => row(end + (i + 1) * MIN, 'error', { id: 200 + i }));
+    const out = await busy([...many(9, T0, 10 * MIN), ...errors, ...many(1, end + 20 * MIN, MIN)]);
+    assert.equal(out.after.signOffsKnown, false);
+    assert.equal(out.after.firstSignOff, null);
+    assert.equal(out.after.failedBefore, null);
+});
+
+test('a busy hour after the end still names its first saved sign off', async () => {
+    const out = await busy([...many(9, T0, 10 * MIN), ...many(9, T0 + 3 * HOUR + 2 * MIN, MIN)]);
+    assert.equal(out.after.signOffsKnown, true);
+    assert.equal(out.after.firstSignOff.afterMs, 2 * MIN);
+});
+test('an incident of two days takes the checks of the hour after from the second read', async () => {
+    const end = T0 + 2 * DAY, checks = [passed(end + 5 * MIN, end + 5 * MIN)];
+    const load = async (from, to) => ({ journeys: [], journeysCut: null, health: [], snaps: [], incidents: [], walks: checks.filter((w) => w.t >= from && w.t <= to) });
+    const out = await impact.forIncident({ detector: 'hardware', kind: 'cpu', opened_at: new Date(T0).toISOString(), resolved_at: new Date(end).toISOString() },
+        { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, snapEvery: () => 10 * MIN, now: end + 2 * HOUR, timing: null });
+    assert.equal(out.after.firstPassedCheck.afterMs, 5 * MIN);
+});
+
 test('a passed check counts as proof only when its save test ran after the end', () => {
     const now = T0 + 3 * HOUR;
     const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };

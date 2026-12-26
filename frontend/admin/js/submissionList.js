@@ -223,6 +223,7 @@ function makeSubmissionList(cfg) {
             <div>
                 <h3 id="${p}-title" tabindex="-1">${escapeHtmlSafe(name)}</h3>
                 <p>Submitted ${escapeHtmlSafe(submissionDateText(feedback))}</p>
+                <a class="ui-link fb-journey" href="#signoff=${id}">What happened to this sign off</a>
             </div>
             <button type="button" class="ui-btn ui-btn-icon" onclick="${cfg.name}.close()" title="Close" aria-label="Close this submission">${uiIcon('close', 16)}</button>
         </header>
@@ -315,7 +316,9 @@ function makeSubmissionList(cfg) {
         if (!feedback) return view.close();
         if (!side || side.hidden) return;
         const scroll = side.querySelector('.ui-sidepanel-body')?.scrollTop || 0;
+        const onLink = document.activeElement && document.activeElement === side.querySelector('.fb-journey');
         side.innerHTML = panelHtml(feedback);
+        if (onLink) side.querySelector('.fb-journey').focus({ preventScroll: true });
         const body = side.querySelector('.ui-sidepanel-body');
         if (body) body.scrollTop = scroll;
     };

@@ -13,6 +13,13 @@ Live sentiment wall: today / week / month counts, newest pledges, badge earners 
 
 <!-- <Jun Kai start> -->
 Role 3 hook (Visitor Data Archive, marked in routes.js and pulse.html): All-Time Pledges counts every pledge ever made, archived and deleted ones included (backend/features/archive/deletedCounts.js); its note says so. The today, week and month counts and the lists still show only what is on show. See docs/features/archive.md.
+
+What this screen and the cards on the wall show to everybody (since 26 Dec 2026, tests/unit/pulseSummary.test.js):
+
+- Newest pledges: the newest 8 that the pledge board shows. A pledge that waits for staff or was rejected is left out, and so is one whose words keep its leaf off the tree, also when staff approved it.
+- Digital Leaves: the number of leaves that the 2D and 3D trees load for this year. The preview below it still draws the newest 80 visitors.
+- Badge earners: only visitors whose name may be kept.
+- When one of these cannot be read, the answer is an error and the screen keeps its last numbers.
 <!-- <Jun Kai end> -->
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
@@ -28,9 +35,8 @@ Role 3 hook (Visitor Data Archive, marked in routes.js and pulse.html): All-Time
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
-- "Digital Leaves" is the length of a LIMIT 80 query, so it caps at 80 and counts a different set than the tree (pulseRoutes 226, 247).
-- Shows pledges that moderation rejected (pulseRoutes 193).
-- Badge earners print names regardless of consent (low priority: every visitor is stored as long-term).
+- Two visitors with the same name are one badge earner.
+- The newest pledges look at the newest 200 records. With more than 192 hidden ones among them, fewer than 8 are shown.
 
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.

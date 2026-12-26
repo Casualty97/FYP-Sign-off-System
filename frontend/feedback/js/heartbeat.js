@@ -4,6 +4,8 @@
 //    - the server has not answered for 30 seconds -> an "offline" screen. When the server answers again the kiosk
 //      comes back by itself: the page is loaded again when the server was started in between (a power cut, a restart),
 //      and only uncovered when just the network was away, so a visitor's answers stay;
+//    - a server that has not reached its database since it started counts as no answer: the questions and the settings of
+//      a page that was loaded meanwhile could not be read, so that page is loaded again when the server is ready;
 //    - the policies have the kiosk closed (off hours in Automatic mode) -> a "closed" screen with the time it opens
 //      again. It comes back by itself when the kiosk opens.
 //    On the start page nobody has begun a visit, so the closed screen and a reload come at once. A visitor in the
@@ -88,10 +90,11 @@
 
     let known = null;             // when the server started, from its first answer
     let restarted = false;        // the server was started again since this page was loaded
-    let lastAnswer = Date.now();  // when the server last answered
+    // both times count from the load of the page (performance.now), so a clock of the tablet that is set changes nothing
+    let lastAnswer = performance.now(); // when the server last answered
     let goodInARow = 0;           // answers in a row: a reload waits for two, so it never lands on a server that is half up
     let closed = null;            // { opensAt } while the policies have the kiosk closed
-    let lastTouch = 0;            // 0: not touched since the page was loaded
+    let lastTouch = -Infinity;    // not touched since the page was loaded
     let shown = null;             // 'offline' | 'closed' | null
     let cover = null;             // the screen that covers the page (kept here, never looked up)
     let scrollBefore = '';        // the page's own scroll setting, put back when the cover goes
@@ -99,7 +102,7 @@
 
     // everything the kiosk page's own timer counts as "someone is here" (events.js), and a few more
     ['pointerdown', 'pointermove', 'touchstart', 'touchmove', 'mousemove', 'click', 'keydown', 'keypress', 'input', 'change', 'wheel'].forEach((type) => {
-        window.addEventListener(type, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
+        window.addEventListener(type, () => { lastTouch = performance.now(); }, { capture: true, passive: true });
     });
     // the page stops its own timer while a visit is being sent: that visitor is still here
     // (named submitting, not sending: the heartbeat above keeps its own flag called sending)
@@ -162,7 +165,7 @@
     }
 
     function decide() {
-        const now = Date.now();
+        const now = performance.now();
         const idle = (atStart() || now - lastTouch >= IDLE_MS) && !submitting();
         let next = ASK_MS;
 
@@ -208,9 +211,13 @@
             if (response.ok) answer = await response.json();
         } catch { /* no answer */ }
         clearTimeout(tooLong);
+        if (answer && answer.ready === false && answer.open !== false) { // a closed kiosk stays the closed screen
+            answer = null;
+            restarted = true;
+        }
 
         if (answer && answer.online) {
-            lastAnswer = Date.now();
+            lastAnswer = performance.now();
             goodInARow += 1;
             const started = answer.startedAt || '';
             if (known === null) known = started;

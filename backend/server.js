@@ -581,6 +581,7 @@ app.get('/api/status', (req, res) => {
         // <Jun Kai start> for the kiosk page (frontend/feedback/js/heartbeat.js): when this server started, and whether
         // the policies have the kiosk open now ({ open, opensAt, closedBy })
         startedAt: STARTED_AT,
+        ready: db.reached(), // false: the database has not answered since this server started
         ...kioskOpenState.current()
         // <Jun Kai end>
     });

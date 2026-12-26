@@ -288,6 +288,19 @@ test('after the PC was off: the kiosk server is waited for, then the History is 
     assert.equal(s.calls.record[0].detail, `The PC was off and the policy "Always on" says the kiosk runs now. The kiosk server is running. The History was opened in the default browser (${URL}).`);
 });
 
+test('after the PC was off: a sleep or a set clock does not end the wait for the kiosk server early', async (t) => {
+    const real = Date.now, steady = performance.now;
+    let moved = 0;
+    t.mock.method(Date, 'now', () => real.call(Date) + (moved += 11 * MIN));
+    t.mock.method(performance, 'now', () => steady.call(performance) + (moved += 11 * MIN));
+    const s = standIns({ probe: [false, false, false, true] });
+    await recover(s);
+    assert.deepEqual([s.calls.probes, s.calls.kioskStarts], [4, 0], 'no second kiosk server beside the one that is still starting');
+    const none = standIns({ probe: [false], waitMs: 5 });
+    await recover(none);
+    assert.deepEqual([none.calls.probes, none.calls.kioskStarts], [6, 1], 'one that never answers is started after the wait');
+});
+
 test('after the PC was off: the browser gets the page with its link, and the History line never holds the link', async () => {
     const s = standIns();
     let made = 0;
