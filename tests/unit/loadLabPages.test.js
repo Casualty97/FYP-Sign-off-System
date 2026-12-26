@@ -102,14 +102,51 @@ test('a 3D page draws only while the lab wants to see it, and each call it leave
     assert.equal(window.__lab.skipped, 2);
 });
 
-test('only the leak on purpose adds listeners', (t) => {
-    const clean = madeUpWindow(t);
+test('live connections, observers and 3D objects are counted while they are there, those of a frame too', (t) => {
+    const { window } = madeUpWindow(t);
+    const live = new Set();
+    const had = globalThis.WeakRef;
+    globalThis.WeakRef = class { constructor(object) { this.object = object; live.add(object); } deref() { return live.has(this.object) ? this.object : undefined; } };
+    t.after(() => { globalThis.WeakRef = had; });
+    class Source { constructor(route) { this.route = route; } }
+    const kinds = () => ({ EventSource: Source, ResizeObserver: class {}, WebGL2RenderingContext: class { createTexture() { return {}; } createBuffer() { return null; } } });
+    Object.assign(window, kinds(), { length: 1 });
+    window.top = window;
+    const frame = { ...window, ...kinds(), length: 0 };
     inPage(false, 100);
-    clean.go(5000);
-    assert.equal(clean.listeners.length, 0);
-    const leaking = madeUpWindow(t);
-    inPage(true, 100);
-    leaking.go(5000);
-    assert.equal(leaking.listeners.length, 5);
+    // a frame of the same address, and next to it one that is closed to us
+    globalThis.window = frame;
+    inPage(false, 100);
+    globalThis.window = window;
+    window[0] = frame;
+    window.length = 2;
+    Object.defineProperty(window, 1, { get() { throw new Error('closed'); } });
+
+    const stream = new window.EventSource('/events');
+    assert.ok(stream instanceof Source && stream.route === '/events');
+    const inFrame = [new frame.EventSource('/own'), new frame.ResizeObserver(), new frame.WebGL2RenderingContext().createTexture()];
+    new frame.WebGL2RenderingContext().createBuffer(); // the browser had no room for it
+    frame.setInterval(() => {}, 1000);
+    window.setTimeout(() => {}, 1000);
+    assert.deepEqual(window.__lab.count(), { windows: 2, intervals: 1, timeouts: 1, skipped: 0, eventSources: 2, observers: 1, textures: 1, buffers: 0, programs: 0 });
+    // the browser lets go of what nobody holds
+    live.delete(stream);
+    live.delete(inFrame[2]);
+    const { eventSources, observers, textures } = window.__lab.count();
+    assert.deepEqual({ eventSources, observers, textures }, { eventSources: 1, observers: 1, textures: 0 });
+});
+
+test('only the leak on purpose adds listeners, elements, observers and timers', (t) => {
+    const after5Seconds = (leak) => {
+        const { window, listeners, go } = madeUpWindow(t);
+        const made = [];
+        Object.assign(window, { document: { createElement: (tag) => { made.push(tag); return {}; } }, MutationObserver: class { observe() {} } });
+        inPage(leak, 100);
+        go(5000);
+        const { observers, intervals } = window.__lab.count();
+        return { listeners: listeners.length, elements: made.length, observers, intervals };
+    };
+    assert.deepEqual(after5Seconds(false), { listeners: 0, elements: 0, observers: 0, intervals: 0 });
+    assert.deepEqual(after5Seconds(true), { listeners: 5, elements: 5, observers: 5, intervals: 5 });
 });
 // <Jun Kai end>

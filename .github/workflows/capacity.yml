@@ -156,9 +156,11 @@ jobs:
       - name: Wait for the first rows
         run: node scripts/long-run.js "--leg=$env:LEG" --wait=12
       - &keep
+        name: Keep the rows so far
         uses: actions/upload-artifact@v7
         if: ${{ always() }}
-        with:
+        continue-on-error: true # one upload that fails must not end the waiting for hours that still run
+        with: &files
           name: long-run-${{ matrix.leg }}
           path: backend/data/load-lab/long-*
           overwrite: true
@@ -176,7 +178,8 @@ jobs:
       - *keep
       - *wait
       - *keep
-      - *wait
+      - name: Wait for the end
+        run: node scripts/long-run.js "--leg=$env:LEG" --wait=43
       - name: What grew
         if: ${{ always() }}
         run: |
@@ -185,5 +188,8 @@ jobs:
           $code = $LASTEXITCODE
           $table >> $env:GITHUB_STEP_SUMMARY
           exit $code
-      - *keep
+      - name: Keep everything
+        uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with: *files
 # <Jun Kai end>

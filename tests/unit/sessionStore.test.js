@@ -38,13 +38,13 @@ test('the store of express-session keeps the session of a browser that never com
 
 test('our store drops the sessions that ran out, and only those', async (t) => {
     const store = sessionStore.create({ every: 30 });
-    const phones = await serve(t, store, 40);
+    const phones = await serve(t, store, 1500); // long enough for five answers on a slow computer
     for (let i = 0; i < 5; i++) await phones.ask();
     assert.equal(phones.held(), 5);
     // a tablet of the same store, whose session lasts longer
     const tablet = await serve(t, store, 60000);
     const { cookie } = await tablet.ask();
-    await sleep(150);
+    for (let i = 0; i < 100 && Object.keys(store.sessions).length > 1; i++) await sleep(50);
     assert.equal(store.sessions && Object.keys(store.sessions).length, 1);
     assert.equal((await tablet.ask(cookie)).photos, 2, 'the tablet kept its session');
 });

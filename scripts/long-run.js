@@ -58,10 +58,12 @@ const LOADS = {
 // what an admin page asks for, without the downloads
 const ADMIN_READS = ['dashboard', 'feedback-stats', 'visitor-trends', 'feedback', 'archive', 'archive/stats', 'users', 'overlays', 'questions', 'audit-logs', 'saved-themes',
     'vips', 'form-ui', 'countdown-management', 'server-schedules', 'server/mode', 'server/status', 'server/automation', 'kiosk-status', 'parameters', 'lost-found-reports',
-    'flagged-feedback', 'feedback-insight-summary', 'feedback-sentiment-analysis', 'leaf-pledge-trends', 'ai-settings', 'aiops/status', 'aiops/incidents', 'aiops/processes', 'aiops/reliability',
+    'flagged-feedback', 'feedback-insight-summary', 'leaf-pledge-trends', 'ai-settings', 'aiops/status', 'aiops/incidents', 'aiops/processes', 'aiops/reliability',
     'visitor-archive/overview', 'visitor-archive/runs', 'visitor-archive/unused-photos', 'assets', 'dashboard/layout', 'email/status', 'hardware/overview', 'hardware/live', 'hardware/series',
-    'health', 'health/history', 'health/layout', 'maintenance/status', 'maintenance/overview', 'maintenance/local', 'maintenance/windows', 'maintenance/playback', 'maintenance/resources',
-    'recovery-view', 'twin/traces', 'twin/usual'].map((one) => `/api/admin/${one}`);
+    'health', 'health/history', 'health/layout', 'maintenance/status', 'maintenance/overview', 'maintenance/local', 'maintenance/windows', 'maintenance/resources',
+    'twin/traces', 'twin/usual'].map((one) => `/api/admin/${one}`);
+// what the live twin asks for when somebody plays back the last ten minutes
+const playback = () => `/api/admin/maintenance/playback?from=${Date.now() - 10 * MINUTE}&to=${Date.now()}`;
 
 const arg = (name, fallback) => {
     const found = process.argv.slice(2).find((a) => a.startsWith(`--${name}=`));
@@ -71,8 +73,8 @@ const legName = arg('leg', 'proof');
 const minutes = Number(arg('minutes', 10));
 const everyMs = Number(arg('every', minutes >= 60 ? 60 : 15)) * 1000;
 const warmUp = Number(arg('warm-up', minutes >= 120 ? 45 : 3));
-const leg = LEGS[legName];
-const outFile = (end) => path.join(OUT, `long-${legName}${end}`);
+const leg = Object.hasOwn(LEGS, legName) ? LEGS[legName] : null;
+const outFile = (end) => path.join(OUT, `long-${leg ? legName : 'unknown'}${end}`);
 // the time on a clock that never jumps: the newyear leg sets the runner's own clock
 const now = () => performance.timeOrigin + performance.now();
 const say = (text) => console.log(`${new Date(now()).toISOString().slice(11, 19)} ${text}`);
@@ -93,8 +95,7 @@ async function waitForRun(waitMinutes) {
     const silent = () => { const times = ['.jsonl', '-output.log'].map((f) => { try { return fs.statSync(outFile(f)).mtimeMs; } catch { return 0; } }); return Date.now() - Math.max(...times) > 25 * MINUTE; };
     while (!done && now() < end && !silent()) { await sleep(5000); done = readOrNull(outFile('-done.json'), true); }
     const rows = parts.readLines(outFile('.jsonl'));
-    say(`${legName}: ${rows.length} rows${done ? `, finished${done.error ? ` with an error: ${done.error}` : ''}` : ', still running'}`);
-    if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `running=${done ? 'no' : 'yes'}\n`);
+    say(`${legName}: ${rows.length} rows, ${done ? `finished${done.error ? ` with an error: ${done.error}` : ''}` : silent() ? 'but it wrote nothing for 25 minutes: it is gone' : 'still running'}`);
     process.exit(0);
 }
 
@@ -123,12 +124,7 @@ function fromWindows(pids) {
         + "Get-Process mysqld -ErrorAction SilentlyContinue | ForEach-Object { 'mysqld {0} {1} {2} {3}' -f $_.HandleCount, $_.Threads.Count, $_.PrivateMemorySize64, $_.WorkingSet64 }";
     return new Promise((resolve) => {
         execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 40000 }, (error, stdout) => {
-            const out = {};
-            for (const line of String(stdout || '').split(/\r?\n/)) {
-                const [id, handles, threads, own, rss] = line.trim().split(' ');
-                if (rss) out[id] = { handles: Number(handles), threads: Number(threads), privateMb: Math.round(own / 104857.6) / 10, rssMb: Math.round(rss / 104857.6) / 10 };
-            }
-            resolve(out);
+            resolve(lab.processList(stdout));
         });
     });
 }
@@ -195,6 +191,9 @@ async function makeAdmin(conn) {
 async function openAdminPage(page, name, account) {
     await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE });
     keepToHalf(await page.processes());
+    await enterAdminPage(page, name, account);
+}
+async function enterAdminPage(page, name, account) {
     if (!await page.until("!!document.getElementById('login-form') && typeof handleLogin === 'function'", 60000)) throw new Error('the sign in card did not show');
     await sleep(1500);
     await page.evaluate(`(() => { document.getElementById('username').value = ${JSON.stringify(account.username)}; document.getElementById('password').value = ${JSON.stringify(account.word)};
@@ -228,9 +227,9 @@ function visitors(ctx, load, isQuiet) {
     let stop = false;
     const going = new Set();
     const send = async (n) => {
-        // one in three signs off on a phone: another address and a browser that never comes back
+        // one in three signs off on a phone: another address and a browser that never comes back. The others take turns at the tablets
         const phone = n % 3 === 2;
-        const device = phone ? { localAddress: `127.0.${1 + (Math.floor(n / 250) % 250)}.${1 + (n % 250)}`, jar: {} } : tablets[n % tablets.length];
+        const device = phone ? { localAddress: `127.0.${1 + (Math.floor(n / 250) % 250)}.${1 + (n % 250)}`, jar: {} } : tablets[(n - Math.floor(n / 3)) % tablets.length];
         const agent = new ctx.lib.Agent({ keepAlive: true, maxSockets: 1, ca: ctx.ca });
         counts.sent++;
         const result = await parts.visitor(ctx, { name: `${lab.NAME_PREFIX} ${ctx.run} ${n}`, email: `${ctx.run}.${n}@${lab.MAIL_DOMAIN}`, ...device, agent });
@@ -275,11 +274,12 @@ function busyAdmin(main, kiosk, account) {
             const jar = {}, localAddress = '127.0.0.99', until = now() + 10 * MINUTE;
             await main.call('POST', '/api/admin/login', { body: { username: account.username, password: account.word }, jar, localAddress });
             while (!stop && now() < until) {
-                for (const route of ADMIN_READS) {
+                for (const route of [...ADMIN_READS, playback()]) {
                     if (stop) break;
                     const r = await main.call('GET', route, { jar, localAddress, raw: true, timeoutMs: 20000 });
                     counts.asked++;
-                    if (r.status !== 200) counts.refused[`${route} ${r.status}`] = (counts.refused[`${route} ${r.status}`] || 0) + 1;
+                    const refused = `${route.split('?')[0]} ${r.status}`;
+                    if (r.status !== 200) counts.refused[refused] = (counts.refused[refused] || 0) + 1;
                     await sleep(400);
                 }
                 await Promise.all([stream(kiosk, '/api/tree/events', {}), stream(main, '/api/admin/twin/events', jar), kiosk.call('GET', '/api/tree', { raw: true }), kiosk.call('GET', '/api/pulse/summary', { raw: true })]);
@@ -313,7 +313,8 @@ async function main() {
         const parameters = JSON.parse(fs.readFileSync(defaults, 'utf8'));
         parameters.treeParameters.treeDisplayMode = leg.wall || '3d';
         const policies = leg.policies && { 'kiosk-schedules.json': { schedules: leg.policies, last_updated: null }, 'server-control-mode.json': { mode: 'auto', updated_by: 'long run lab', last_updated: null } };
-        // a mail account that exists nowhere: a letter is made for every visitor, and the guard writes it down instead of sending it
+        // a mail account that exists nowhere: a letter is made for each visitor until the kiosk's own limit for a day, and the guard
+        // writes it down instead of sending it
         const mail = { provider: 'custom', senderEmail: `long-run@${lab.MAIL_DOMAIN}`, custom: { host: '127.0.0.1', port: 2525, secure: false, user: 'long-run', pass: crypto.randomBytes(12).toString('hex') } };
         const copy = parts.makeCopy({ pages: true, settings: { 'parametersConfig.json': parameters, 'emailConfig.json': mail, ...policies } });
         const clock = (leg.clock || []).map(([at, to]) => ({ at: startedAt + at * MINUTE, to }));
@@ -350,6 +351,8 @@ async function main() {
 
         const measureFrom = now() + warmUp * MINUTE;
         meta.measureFrom = new Date(measureFrom).toISOString();
+        // a snapshot itself takes memory in the process it looks into: the first ones come well before the measuring, so that is over
+        const snapFrom = measureFrom - Math.min(12, warmUp / 2) * MINUTE;
         saveMeta();
         const share = () => (now() - measureFrom) / Math.max(1, endAt - measureFrom);
         const isQuiet = () => !!load.quiet && share() >= load.quiet[0] && share() < load.quiet[1];
@@ -357,7 +360,7 @@ async function main() {
         if (load.everyMs) load1 = visitors(ctx, load, isQuiet);
         if (load.admin) admin = busyAdmin(mainServer, kiosk, account);
 
-        // two snapshots of every process, one after the warm up and one at the end
+        // two snapshots of every process, one near the end of the warm up and one at the end
         const processes = () => [...servers.map((s) => ['server', s.name, s]), ...[...pages].filter(([, p]) => !p.gone).map(([name, p]) => ['page', name, p])];
         const snapshots = async (when) => {
             for (const [kind, name, one] of processes()) {
@@ -375,17 +378,19 @@ async function main() {
             if (next > now()) await sleep(next - now());
             await moveClock();
             if (servers.every((s) => s.exited !== null)) throw new Error('both servers ended');
-            if (!snapped && now() >= measureFrom) { snapped = true; await snapshots('first'); say('warm up over, first snapshots taken'); next = now(); }
+            if (!snapped && now() >= snapFrom) { snapped = true; await snapshots('first'); say('first snapshots taken'); next = now(); }
             const began = now();
             const row = { t: Math.round(began), ...(leg.clock ? { clock: new Date().toISOString() } : {}), minute: Math.round((began - startedAt) / 6000) / 10, warm: began < measureFrom, quiet: isQuiet(), server: {}, page: {}, os: {} };
             for (const [name, page] of pages) {
                 if (page.gone) { row.page[name] = { gone: page.gone }; continue; }
                 try {
                     row.page[name] = await within(50000, (async () => {
+                        if (page.signedOut) await enterAdminPage(page, name, account);
                         if (ADMIN_PAGES.includes(name)) await page.stir();
                         if (name === 'walk') await walkOn(page, walk);
                         return page.reading();
                     })());
+                    page.signedOut = ADMIN_PAGES.includes(name) && !row.page[name].signedIn;
                     if (name === 'walk') row.page[name].rounds = walk.rounds;
                 } catch (e) { row.page[name] = { late: e.message.slice(0, 120) }; }
             }
@@ -400,14 +405,15 @@ async function main() {
             for (const server of servers) row.os[server.name] = seen[server.child.pid] || null;
             row.os.mysqld = seen.mysqld || null;
             for (const [name, byKind] of Object.entries(kinds)) {
-                const sum = (list, key) => (list || []).reduce((n, pid) => n + ((seen[pid] || {})[key] || 0), 0);
+                const sum = (list, key) => lab.sumOver(seen, list, key);
                 const all = Object.values(byKind).flat();
-                Object.assign(row.page[name] || {}, { privateMb: Math.round(sum(all, 'privateMb')), rendererMb: Math.round(sum(byKind.renderer, 'privateMb')), gpuMb: Math.round(sum(byKind.GPU, 'privateMb')), handles: sum(all, 'handles'), processes: all.length, cpuSeconds: pages.get(name).cpuSeconds });
+                Object.assign(row.page[name] || {}, { privateMb: sum(all, 'privateMb'), rendererMb: sum(byKind.renderer, 'privateMb'), gpuMb: sum(byKind.GPU, 'privateMb'), handles: sum(all, 'handles'), processes: all.length, cpuSeconds: pages.get(name).cpuSeconds });
             }
             try { row.db = await databaseReading(conn, number % 10 === 0); } catch (e) { row.db = { late: e.message.slice(0, 120) }; }
             row.files = { logs: folder(path.join(copy, 'logs')), data: folder(path.join(copy, 'backend', 'data')), cache: folder(path.join(copy, 'backend', 'cache')), uploads: folder(path.join(copy, 'uploads')),
                 output: { mb: Math.round(servers.reduce((n, s) => n + (fs.statSync(s.log).size || 0), 0) / 10485.76) / 100 } };
             if (load1) row.signOff = load1.take();
+            row.letters = parts.readLines(plan[0].files.mail).length; // the kiosk itself stops after 450 in 24 hours
             if (admin) row.adminAsked = admin.counts.asked;
             const cpusNow = os.cpus();
             row.pc = { cpu: steady.cpuShare(cpus, cpusNow), freeMb: Math.round(os.freemem() / 1048576) };

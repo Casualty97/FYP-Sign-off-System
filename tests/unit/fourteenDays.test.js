@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Fourteen days of the server's own clocks with a made up clock, in a few seconds: the opening hours, the measurements of
-// the PC, and the clean up of old sign offs and audit lines. Each daily job must run once for each day, and nothing may
-// pile up from day to day. The database answers "nothing there", the files lie in a temporary folder, and no program is
+// the PC, and the clean up of old sign offs and audit lines. Each daily job must run once for each day, and no timer and no
+// file may pile up from day to day. The database answers "nothing there", the files lie in a temporary folder, and no program is
 // started. Run: npm run test:unit
 // <Jun Kai start>
 process.env.TZ = 'Asia/Singapore'; // the opening hours count in the time of the PC
@@ -33,7 +33,7 @@ const START = Date.parse('2026-12-24T12:00:30+08:00'); // over a month and a yea
 const DAYS = 14;
 const settle = async () => { for (let i = 0; i < 2; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
-test('fourteen days: every daily job runs once a day, and no timer or event is left over', async (t) => {
+test('fourteen days: every daily job runs once a day, and no timer, event or file is left over', async (t) => {
     const printed = [];
     for (const name of ['log', 'warn', 'error', 'debug']) t.mock.method(console, name, (...parts) => { printed.push(parts.map(String).join(' ')); });
     t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
@@ -73,11 +73,12 @@ test('fourteen days: every daily job runs once a day, and no timer or event is l
     require('../../backend/features/hardware/sampler').start();
     require('../../backend/features/archive/retention').initializeCleanup();
 
-    let timersAfterADay = 0;
+    const files = () => fs.readdirSync(folder, { recursive: true }).sort();
+    let timersAfterADay = 0, filesAfterADay = null;
     for (let minute = 1; minute <= DAYS * 24 * 60; minute += 5) {
         t.mock.timers.tick(5 * MINUTE);
         await settle();
-        if (minute === 24 * 60 + 1) timersAfterADay = open.size;
+        if (minute === 24 * 60 + 1) [timersAfterADay, filesAfterADay] = [open.size, files()];
     }
     const until = START + DAYS * DAY;
     const clock = (at) => new Date(at).toLocaleTimeString('en-GB', { timeZone: 'Asia/Singapore', hour: '2-digit', minute: '2-digit' });
@@ -94,6 +95,7 @@ test('fourteen days: every daily job runs once a day, and no timer or event is l
     assert.equal(new Set(summed).size, summed.length);
 
     // old sign offs four times a day and old audit lines once a day, and one time more each after the start
+    assert.equal(Math.round(perDay("LOWER(f.data_retention) IN ('temporary'") * DAYS), 4 * DAYS + 1);
     assert.equal(Math.round(perDay('FROM audit_logs') * DAYS), DAYS + 1, asked.map((a) => a.sql).filter((s) => /audit/.test(s)).slice(0, 2).join(' | '));
     assert.ok(perDay('hardware_samples WHERE') > 20 && perDay('hardware_samples WHERE') <= 25, `${perDay('hardware_samples WHERE')} clean ups of the measurements a day`);
 
@@ -102,6 +104,9 @@ test('fourteen days: every daily job runs once a day, and no timer or event is l
     // as many timers as after the first day
     assert.ok(timersAfterADay > 0);
     assert.equal(open.size, timersAfterADay);
+    // and the same files
+    assert.deepEqual(files(), filesAfterADay);
+    assert.ok(filesAfterADay.length > 0, 'the history of the automation is written');
     assert.deepEqual(printed.filter((line) => /could not|failed|error/i.test(line)), []);
 });
 // <Jun Kai end>

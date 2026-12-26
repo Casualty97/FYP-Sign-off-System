@@ -462,7 +462,25 @@ async function runHeader({ root, conn = null, run = require('child_process').exe
     };
 }
 
-module.exports = {
+// the lines "id handles threads own-bytes all-bytes" of Get-Process: { id: { handles, threads, privateMb, rssMb } }.
+// A name can come twice (mysqld is a small process that watches and the server itself): the bigger one counts
+function processList(text) {
+    const out = {};
+    for (const one of String(text || '').split('\n')) {
+        const [id, handles, threads, own, rss] = one.trim().split(' ');
+        if (!rss) continue;
+        const mb = (bytes) => Math.round(bytes / 104857.6) / 10;
+        if (!out[id] || out[id].privateMb < mb(own)) out[id] = { handles: Number(handles), threads: Number(threads), privateMb: mb(own), rssMb: mb(rss) };
+    }
+    return out;
+}
+// one number of all these processes together, or null when one of them was not seen: half a sum would read as a fall
+function sumOver(seen, pids, key) {
+    const all = (pids || []).map((pid) => seen[pid] && seen[pid][key]);
+    return all.length && all.every(Number.isFinite) ? Math.round(all.reduce((n, v) => n + v, 0)) : null;
+}
+
+module.exports = { processList, sumOver,
     runHeader, REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MIN_P95_SAMPLES, MIN_P50_SAMPLES, KIOSK_PORT_OFFSET, kioskPortOf, serverPlan, wallBook, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
     REQUEST_TIMEOUT_MS, LEAF_WAIT_MS, STEP_PAUSE_MS, RECOVERY_PAUSE_MS, PER_TABLET, VISITORS_PER_ADDRESS, addressOf, REPEAT, WARM_UP, MAX_ROUNDS, HASHED_SETTINGS,
     isLoopbackHost, onHostedRunner, refusals, serverEnv, percentile, spread, failureKind, summariseStep, stopReason, verdict, recoveryLine, splitCopies,

@@ -25,7 +25,7 @@ function findChrome() {
 
 // Runs in the page before its own scripts: counts what the browser does not count by itself. The page's own calls go
 // through, but a page that draws itself gets ten frames a second instead of sixty, or the pages would take the whole
-// processor of a runner from the servers. LEAK adds a listener every second, to prove that the lab sees it.
+// processor of a runner from the servers. LEAK keeps a listener, an element, an observer and a timer every second, to prove that the lab sees them.
 function inPage(LEAK, GAP) {
     const frame = window.requestAnimationFrame.bind(window), stopFrame = window.cancelAnimationFrame.bind(window);
     const { setInterval: every, clearInterval: stopEvery, setTimeout: later, clearTimeout: stopLater } = window;
@@ -65,18 +65,48 @@ function inPage(LEAK, GAP) {
         plain.replaceSync('*, *::before, *::after { backdrop-filter: none !important; }');
         window.document.adoptedStyleSheets = [...window.document.adoptedStyleSheets, plain];
     } catch { /* a page that takes no style sheet keeps its blur */ }
+    // Live connections, observers and the objects of a 3D page: each one is noted when it is made, by a reference that does not
+    // keep it, and counted later when it is still there. A frame of the same address notes its own in the page around it, in
+    // the page's own realm, so that a frame that was taken out can still be let go
+    lab.alive = { eventSources: [], observers: [], textures: [], buffers: [], programs: [] };
+    lab.note = (kind, object) => { if (object) lab.alive[kind].push(new WeakRef(object)); return object; };
+    lab.windows = () => {
+        const all = [], look = (one) => { try { if (!one.__lab) return; all.push(one); for (let i = 0; i < one.length; i++) look(one[i]); } catch { /* a frame of another address */ } };
+        look(window);
+        return all;
+    };
+    lab.count = () => {
+        const out = { intervals: 0, timeouts: 0, skipped: 0, windows: 0 };
+        for (const one of lab.windows()) { out.windows++; out.intervals += one.__lab.intervals.size; out.timeouts += one.__lab.timeouts.size; out.skipped += one.__lab.skipped; }
+        for (const kind of Object.keys(lab.alive)) { lab.alive[kind] = lab.alive[kind].filter((ref) => ref.deref()); out[kind] = lab.alive[kind].length; }
+        return out;
+    };
+    let home = lab;
+    try { home = window.top.__lab || lab; } catch { /* inside a page of another address */ }
+    for (const [name, kind] of [['EventSource', 'eventSources'], ['MutationObserver', 'observers'], ['ResizeObserver', 'observers'], ['IntersectionObserver', 'observers']]) {
+        if (window[name]) window[name] = new Proxy(window[name], { construct: (type, args, as) => home.note(kind, Reflect.construct(type, args, as)) });
+    }
     // A 3D page does all of its own work for every frame, but the picture itself is only drawn when the lab wants to see it:
     // without a graphics card one frame of the 3D tree takes most of a minute, and a page that stands still shows no growth
     lab.draw = false;
     lab.skipped = 0;
     for (const kind of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
         const type = window[kind] && window[kind].prototype;
+        for (const [name, kindOf] of [['createTexture', 'textures'], ['createBuffer', 'buffers'], ['createProgram', 'programs']]) {
+            const own = type && type[name];
+            if (own) type[name] = function made(...args) { return home.note(kindOf, own.apply(this, args)); };
+        }
         for (const name of ['drawArrays', 'drawElements', 'drawRangeElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
             const own = type && type[name];
             if (own) type[name] = function drawn(...args) { if (lab.draw) return own.apply(this, args); lab.skipped++; return undefined; };
         }
     }
-    if (LEAK) every(() => { const rows = new Array(2000).fill(performance.now()); window.addEventListener('resize', () => rows.length); }, 1000);
+    if (LEAK) every(() => {
+        const rows = new Array(2000).fill(performance.now()), node = window.document.createElement('i');
+        window.addEventListener('resize', () => [rows, node]);
+        new window.MutationObserver(() => {}).observe(node, { childList: true });
+        window.setInterval(() => {}, 3600000);
+    }, 1000);
 }
 
 // One Chrome with one page. onGone is called once when the page or its browser ends by itself.
@@ -186,7 +216,7 @@ class Page {
         return false;
     }
 
-    // how many objects of these kinds are alive in the page (a forced collection comes first)
+    // how many objects of these kinds are alive in the page itself, without its frames (a forced collection comes first)
     async living(names) {
         const out = {};
         for (const name of names) {
@@ -213,19 +243,12 @@ class Page {
         out.documents = metric('Documents');
         out.scriptSeconds = Math.round(metric('ScriptDuration') * 10) / 10;
         out.layouts = metric('LayoutCount');
-        Object.assign(out, await this.evaluate(`({ at: location.pathname + location.hash, started: Math.round(performance.timeOrigin), frames: __lab.frames, skipped: __lab.skipped,
-            intervals: __lab.intervals.size, timeouts: __lab.timeouts.size, elements: document.getElementsByTagName('*').length,
+        Object.assign(out, await this.evaluate(`({ at: location.pathname + location.hash, started: Math.round(performance.timeOrigin), frames: __lab.frames, ...__lab.count(), elements: document.getElementsByTagName('*').length,
             inside: [...document.querySelectorAll('iframe')].map((f) => { try { return f.contentWindow.location.pathname; } catch { return 'closed to us'; } }).filter((at) => at !== 'blank'),
             signedIn: typeof sessionStorage === 'object' && !!sessionStorage.getItem('loggedUser') })`));
-        const alive = await this.living(['EventSource', 'MutationObserver', 'ResizeObserver', 'IntersectionObserver', 'WebGLTexture', 'WebGLBuffer', 'WebGLProgram', 'HTMLCanvasElement', 'HTMLImageElement', 'AbortController']);
-        out.eventSources = alive.EventSource;
-        out.observers = alive.MutationObserver + alive.ResizeObserver + alive.IntersectionObserver;
-        out.textures = alive.WebGLTexture;
-        out.buffers = alive.WebGLBuffer;
-        out.programs = alive.WebGLProgram;
+        const alive = await this.living(['HTMLCanvasElement', 'HTMLImageElement']);
         out.canvases = alive.HTMLCanvasElement;
         out.images = alive.HTMLImageElement;
-        out.aborters = alive.AbortController;
         return out;
     }
 
