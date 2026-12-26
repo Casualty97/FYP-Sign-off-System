@@ -5,6 +5,8 @@
 //     one JSON line into LOAD_LAB_MAIL and never sent, whatever the copied email settings say.
 //  2. Network: a connection to anything that is not this PC (127.x, localhost, ::1) is refused and noted, so
 //     nothing in the lab server can reach the internet or the school network. Starting a programme is refused too.
+//     Only on a hosted GitHub runner, where no real kiosk can be, the long run lab lets its servers use the ports 3000 and
+//     3003 and start the few programmes that only read (PowerShell, nvidia-smi), as they do on the kiosk PC.
 //  3. Samples: every 250 ms one JSON line into LOAD_LAB_SAMPLES with the server's CPU, memory, event loop delay
 //     and how many database connections are busy or waited for.
 // It writes LOAD_LAB_MARKER once all three are in place; the lab refuses to send a visitor until it sees it.
@@ -14,9 +16,12 @@ const net = require('net');
 const path = require('path');
 const childProcess = require('child_process');
 const { monitorEventLoopDelay } = require('perf_hooks');
+const { onHostedRunner } = require('./lab');
 
 const MARKER = process.env.LOAD_LAB_MARKER;
 const SAMPLES = process.env.LOAD_LAB_SAMPLES;
+const SAMPLE_MS = Number(process.env.LOAD_LAB_SAMPLE_MS) || 250;
+const HOSTED = onHostedRunner(process.env); // the lab passes the two names on only when it wants this
 const MAIL = process.env.LOAD_LAB_MAIL;
 if (!MARKER || !SAMPLES || !MAIL) {
     console.error('The load lab guard needs LOAD_LAB_MARKER, LOAD_LAB_SAMPLES and LOAD_LAB_MAIL. Stopping.');
@@ -58,7 +63,7 @@ const originalConnect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function guardedConnect(...args) {
     const first = Array.isArray(args[0]) ? args[0][0] : args[0];
     const options = first && typeof first === 'object' ? first : { port: first, host: typeof args[1] === 'string' ? args[1] : undefined };
-    const realKiosk = REAL_PORTS.includes(Number(options.port));
+    const realKiosk = !HOSTED && REAL_PORTS.includes(Number(options.port));
     if (!options.path && (realKiosk || !isLoopback(options.host))) {
         note({ blocked: String(options.host || 'localhost').slice(0, 80), port: options.port });
         const why = realKiosk ? `the real kiosk's port ${options.port} is blocked` : `connections that leave this PC are blocked (${options.host})`;
@@ -103,8 +108,11 @@ const deadChild = (error, callback) => {
     });
     return child;
 };
+const READERS = ['powershell.exe', 'nvidia-smi', 'nvidia-smi.exe'];
 for (const name of ['spawn', 'exec', 'execFile', 'fork']) {
+    const original = childProcess[name];
     childProcess[name] = function blockedRun(command, ...rest) {
+        if (HOSTED && name === 'execFile' && READERS.includes(path.basename(String(command)).toLowerCase())) return original.call(this, command, ...rest);
         return deadChild(refuse(name, command), rest.reverse().find((arg) => typeof arg === 'function'));
     };
 }
@@ -147,8 +155,8 @@ const timer = setInterval(() => {
         dbLimit: p && p.config && Number.isFinite(p.config.connectionLimit) ? p.config.connectionLimit : null,
     });
     loop.reset();
-}, 250);
+}, SAMPLE_MS);
 timer.unref();
 
-fs.writeFileSync(MARKER, JSON.stringify({ pid: process.pid, mail: 'recorder', network: 'this PC only, not ports 3000 and 3003', nodemailer: nodemailerPath, at: new Date().toISOString() }));
+fs.writeFileSync(MARKER, JSON.stringify({ pid: process.pid, mail: 'recorder', network: HOSTED ? 'this runner only' : 'this PC only, not ports 3000 and 3003', nodemailer: nodemailerPath, at: new Date().toISOString() }));
 // <Jun Kai end>

@@ -1,0 +1,230 @@
+// Owner: Role 3, Jun Kai.
+// The pages of the long run lab (scripts/long-run.js): the screens that stay open at the centre, each in its own headless
+// Chrome, driven through the DevTools protocol with the WebSocket that Node has. One browser for each page, because the
+// memory is counted for each process and a page that dies must not take the others with it.
+// What is read once a minute: the page's memory after a forced collection, its DOM nodes and listeners, its timers and live
+// connections, the graphics objects of a 3D page, the frames it drew, its requests, and the memory of its processes.
+// <Jun Kai start>
+/* global window */ // inPage runs in the browser
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const PROFILE_PREFIX = 'kiosk-long-run-';
+const CALL_MS = 45000; // a 3D page without a graphics card answers only between two frames
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const mb = (bytes) => Math.round(bytes / 10485.76) / 100;
+
+function findChrome() {
+    const found = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+        'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((file) => file && fs.existsSync(file));
+    if (!found) throw new Error('Chrome was not found; set CHROME_PATH.');
+    return found;
+}
+
+// Runs in the page before its own scripts: counts what the browser does not count by itself. The page's own calls go
+// through unchanged. LEAK is replaced by the lab: true adds a listener on every repaint, to prove that the lab sees it.
+function inPage(LEAK) {
+    const frame = window.requestAnimationFrame.bind(window);
+    const lab = { frames: 0, last: 0, intervals: new Set(), timeouts: new Set() };
+    Object.defineProperty(window, '__lab', { value: lab });
+    window.requestAnimationFrame = (callback) => frame((time) => {
+        if (time !== lab.last) { lab.last = time; lab.frames++; }
+        callback(time);
+    });
+    const { setInterval: every, clearInterval: stopEvery, setTimeout: later, clearTimeout: stopLater } = window;
+    window.setInterval = (...args) => { const id = every(...args); lab.intervals.add(id); return id; };
+    window.setTimeout = (callback, ...rest) => {
+        if (typeof callback !== 'function') return later(callback, ...rest);
+        const id = later((...args) => { lab.timeouts.delete(id); callback(...args); }, ...rest);
+        lab.timeouts.add(id);
+        return id;
+    };
+    // the two clear calls stop either kind
+    window.clearInterval = (id) => { lab.intervals.delete(id); lab.timeouts.delete(id); stopEvery(id); };
+    window.clearTimeout = (id) => { lab.intervals.delete(id); lab.timeouts.delete(id); stopLater(id); };
+    if (LEAK) every(() => { const rows = new Array(2000).fill(performance.now()); window.addEventListener('resize', () => rows.length); }, 1000);
+}
+
+// One Chrome with one page. onGone is called once when the page or its browser ends by itself.
+class Page {
+    constructor(name) {
+        this.name = name;
+        this.next = 0;
+        this.waiting = new Map();
+        this.requests = 0;
+        this.failed = 0;
+        this.loads = 0;
+        this.gone = null;
+        this.trouble = [];
+    }
+
+    async start({ url, width, height, leak = false }) {
+        this.profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
+        this.chrome = spawn(findChrome(), [
+            '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
+            '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-component-update', '--disable-background-networking',
+            '--disable-sync', '--mute-audio', '--hide-scrollbars',
+            // the page is always the one in front, as on a real screen
+            '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+            // a runner has no graphics card: 3D is drawn by the processor
+            '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
+            '--ignore-certificate-errors', // the kiosk makes its own certificate
+            'about:blank',
+        ], { stdio: 'ignore', windowsHide: true });
+        this.chrome.on('exit', (code) => { this.gone = this.gone || `its browser ended (code ${code})`; this.fail('the browser ended'); });
+        const file = path.join(this.profile, 'DevToolsActivePort');
+        let address = null;
+        for (let i = 0; i < 150 && !address && !this.gone; i++) {
+            await sleep(200);
+            try { const [port, route] = fs.readFileSync(file, 'utf8').trim().split('\n'); if (route) address = `ws://127.0.0.1:${port}${route.trim()}`; } catch { /* starting */ }
+        }
+        if (!address) throw new Error(`Chrome for ${this.name} did not start (${this.gone || 'no port'})`);
+        this.socket = new WebSocket(address);
+        await new Promise((resolve, reject) => { this.socket.addEventListener('open', resolve); this.socket.addEventListener('error', () => reject(new Error('no DevTools connection'))); });
+        this.socket.addEventListener('message', (event) => this.heard(JSON.parse(event.data)));
+        const { targetInfos } = await this.browser('Target.getTargets');
+        const { targetId } = targetInfos.find((t) => t.type === 'page');
+        this.session = (await this.browser('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+        await this.send('Page.enable');
+        await this.send('Inspector.enable');
+        // only the count of requests is wanted: nothing of them is kept
+        await this.send('Network.enable', { maxTotalBufferSize: 1, maxResourceBufferSize: 1 });
+        await this.send('Performance.enable');
+        await this.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${inPage})(${leak ? 'true' : 'false'});` });
+        await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await this.send('Page.navigate', { url });
+    }
+
+    heard(message) {
+        if (message.id) {
+            const wait = this.waiting.get(message.id);
+            this.waiting.delete(message.id);
+            if (wait) wait(message);
+            return;
+        }
+        const { method, params } = message;
+        if (method === 'Network.requestWillBeSent') this.requests++;
+        if (method === 'Network.loadingFailed' && !params.canceled) this.failed++;
+        if (method === 'Page.frameNavigated' && !params.frame.parentId) this.loads++;
+        if (method === 'Inspector.targetCrashed') this.gone = this.gone || 'the page crashed';
+        if (method === 'HeapProfiler.addHeapSnapshotChunk' && this.chunks) fs.writeSync(this.chunks, params.chunk);
+        if (method === 'Page.javascriptDialogOpening') this.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+    }
+
+    fail(why) {
+        for (const wait of this.waiting.values()) wait({ error: { message: why } });
+        this.waiting.clear();
+    }
+
+    call(method, params, sessionId, waitMs = CALL_MS) {
+        return new Promise((resolve, reject) => {
+            if (!this.socket || this.socket.readyState !== 1) return reject(new Error(this.gone || 'no connection to the page'));
+            const id = ++this.next;
+            const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error(`${method} had no answer in ${waitMs / 1000} s`)); }, waitMs);
+            this.waiting.set(id, (message) => {
+                clearTimeout(timer);
+                if (message.error) reject(new Error(`${method}: ${message.error.message}`)); else resolve(message.result);
+            });
+            this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+        });
+    }
+    browser(method, params = {}) { return this.call(method, params); }
+    send(method, params = {}, waitMs) { return this.call(method, params, this.session, waitMs); }
+
+    async evaluate(expression) {
+        const answer = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true });
+        if (answer.exceptionDetails) throw new Error((answer.exceptionDetails.exception && answer.exceptionDetails.exception.description) || 'page error');
+        return answer.result.value;
+    }
+    async until(expression, waitMs) {
+        const end = Date.now() + waitMs;
+        while (Date.now() < end) {
+            try { if (await this.evaluate(expression)) return true; } catch { /* loading */ }
+            await sleep(500);
+        }
+        return false;
+    }
+
+    // how many objects of these kinds are alive in the page (a forced collection comes first)
+    async living(names) {
+        const out = {};
+        for (const name of names) {
+            const { result } = await this.send('Runtime.evaluate', { expression: `typeof ${name} === 'function' ? ${name}.prototype : null`, objectGroup: 'lab' });
+            if (!result.objectId) { out[name] = 0; continue; }
+            const { objects } = await this.send('Runtime.queryObjects', { prototypeObjectId: result.objectId, objectGroup: 'lab' });
+            const { result: size } = await this.send('Runtime.callFunctionOn', { objectId: objects.objectId, functionDeclaration: 'function () { return this.length; }', returnByValue: true });
+            out[name] = size.value;
+        }
+        await this.send('Runtime.releaseObjectGroup', { objectGroup: 'lab' });
+        return out;
+    }
+
+    async reading() {
+        if (this.gone) return { gone: this.gone };
+        const out = { loads: this.loads, requests: this.requests, failedRequests: this.failed };
+        await this.send('HeapProfiler.collectGarbage');
+        const { metrics } = await this.send('Performance.getMetrics');
+        const metric = (name) => (metrics.find((m) => m.name === name) || {}).value;
+        out.heapMb = mb(metric('JSHeapUsedSize'));
+        out.nodes = metric('Nodes');
+        out.listeners = metric('JSEventListeners');
+        out.documents = metric('Documents');
+        out.scriptSeconds = Math.round(metric('ScriptDuration') * 10) / 10;
+        out.layouts = metric('LayoutCount');
+        Object.assign(out, await this.evaluate(`({ at: location.pathname + location.hash, started: Math.round(performance.timeOrigin), frames: __lab.frames,
+            intervals: __lab.intervals.size, timeouts: __lab.timeouts.size, elements: document.getElementsByTagName('*').length,
+            signedIn: typeof sessionStorage === 'object' && !!sessionStorage.getItem('loggedUser') })`));
+        const alive = await this.living(['EventSource', 'MutationObserver', 'ResizeObserver', 'IntersectionObserver', 'WebGLTexture', 'WebGLBuffer', 'WebGLProgram', 'HTMLCanvasElement', 'HTMLImageElement', 'AbortController']);
+        out.eventSources = alive.EventSource;
+        out.observers = alive.MutationObserver + alive.ResizeObserver + alive.IntersectionObserver;
+        out.textures = alive.WebGLTexture;
+        out.buffers = alive.WebGLBuffer;
+        out.programs = alive.WebGLProgram;
+        out.canvases = alive.HTMLCanvasElement;
+        out.images = alive.HTMLImageElement;
+        out.aborters = alive.AbortController;
+        return out;
+    }
+
+    // the ids of the browser's processes by kind: { browser: [1], renderer: [2], GPU: [3], ... }
+    async processes() {
+        const { processInfo } = await this.browser('SystemInfo.getProcessInfo');
+        const out = {};
+        for (const p of processInfo) (out[p.type] = out[p.type] || []).push(p.id);
+        return out;
+    }
+
+    async snapshot(file) {
+        this.chunks = fs.openSync(file, 'w');
+        try {
+            await this.send('HeapProfiler.collectGarbage');
+            await this.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }, 180000);
+        } finally { fs.closeSync(this.chunks); this.chunks = null; }
+        return file;
+    }
+
+    // a press of the mouse on nothing, so an admin page is not signed out for being left alone
+    stir() { return this.evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))"); }
+
+    async picture(file) {
+        const { data } = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 });
+        fs.writeFileSync(file, Buffer.from(data, 'base64'));
+    }
+
+    async close() {
+        const wasGone = this.gone;
+        this.gone = this.gone || 'closed by the lab';
+        try { await this.call('Browser.close', {}, undefined, 5000); } catch { /* it ends below */ }
+        await sleep(500);
+        if (this.chrome && this.chrome.exitCode === null) this.chrome.kill();
+        for (let i = 0; i < 20; i++) {
+            try { fs.rmSync(this.profile, { recursive: true, force: true }); break; } catch { await sleep(500); }
+        }
+        return wasGone;
+    }
+}
+
+module.exports = { Page, inPage, PROFILE_PREFIX };
+// <Jun Kai end>

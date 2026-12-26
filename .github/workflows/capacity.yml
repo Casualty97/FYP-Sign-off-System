@@ -4,6 +4,9 @@
 # empty test database, so no PC that runs a real kiosk is put under load.
 # The numbers describe this runner. They are not a promise for the kiosk PC at the centre. The job fails only when the
 # lab could not run or when accepted sign offs and rows in the database do not match, never because a number is slow.
+# With "long_legs" filled in it runs the long run lab instead (scripts/long-run.js, docs/benchmarks/long-run.md): each leg is
+# a job of its own that stays on for hours and writes one row a minute. A computer of GitHub ends after 6 hours, so the rows
+# are kept every hour and a run that is cut off is not lost.
 # <Jun Kai start>
 name: Capacity
 
@@ -19,9 +22,15 @@ on:
       steady_tablets:
         description: 'Steady run: tablets, with 400 visitors each (a slowest 1% needs 500 sign offs)'
         default: '5'
+      long_legs:
+        description: 'Long run instead: a list like ["servers","day","idle","wall2d"], or ["proof","proof-leak"] with 10 minutes'
+        default: ''
+      long_minutes:
+        description: 'Long run: minutes for each leg (325 is the most that fits)'
+        default: '325'
 
 concurrency:
-  group: capacity
+  group: capacity${{ inputs.long_legs && format('-long-{0}', github.run_id) || '' }} # a long run never keeps the others waiting
   cancel-in-progress: false
 
 permissions:
@@ -32,6 +41,7 @@ env:
 
 jobs:
   capacity:
+    if: inputs.long_legs == ''
     runs-on: windows-latest
     timeout-minutes: 22
     env:
@@ -53,7 +63,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       # the MySQL 8.4 that the runner image ships, started the way ci.yml does it. The kiosk's own MySQL is 8.4 on Windows too
-      - name: Start MySQL and make a login for this run only
+      - &start-mysql
+        name: Start MySQL and make a login for this run only
         shell: pwsh
         run: |
           $bin = Join-Path $env:ProgramFiles 'MySQL\MySQL Server 8.4\bin'
@@ -73,7 +84,8 @@ jobs:
           if ($i -ge 60) { Get-Content "$tmp/mysql.err"; throw 'MySQL did not answer within 60 s' }
           "DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" >> $env:GITHUB_ENV
       - run: npm ci
-      - name: Empty test database with every migration
+      - &empty-database
+        name: Empty test database with every migration
         run: |
           node tests/ci-db-setup.js
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -111,4 +123,65 @@ jobs:
             docs/benchmarks/load-lab.md
           retention-days: 90
           if-no-files-found: warn
+
+  long-run:
+    if: inputs.long_legs != ''
+    runs-on: windows-latest
+    timeout-minutes: 358
+    strategy:
+      fail-fast: false # a leg that dies takes no other one with it
+      matrix:
+        leg: ${{ fromJSON(inputs.long_legs || '[]') }}
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USER: kiosk_user
+      DB_NAME: kiosk_loadlab
+      LEG: ${{ matrix.leg }}
+      MINUTES: ${{ inputs.long_minutes }}
+    steps:
+      - name: The clock of the centre, so midnight and the schedules fall where they fall there
+        run: tzutil /s "Singapore Standard Time"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - *start-mysql
+      - run: npm ci
+      - *empty-database
+      - name: Start the run in the background
+        run: |
+          New-Item -ItemType Directory -Force backend/data/load-lab | Out-Null
+          Start-Process node -ArgumentList 'scripts/long-run.js', "--leg=$env:LEG", "--minutes=$env:MINUTES" -RedirectStandardOutput "backend/data/load-lab/long-$env:LEG-output.log" -RedirectStandardError "backend/data/load-lab/long-$env:LEG-errors.log"
+      - &wait
+        name: Wait up to an hour
+        run: node scripts/long-run.js "--leg=$env:LEG" --wait=58
+      - &keep
+        uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: long-run-${{ matrix.leg }}
+          path: backend/data/load-lab/long-*
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: warn
+      - *wait
+      - *keep
+      - *wait
+      - *keep
+      - *wait
+      - *keep
+      - *wait
+      - *keep
+      - *wait
+      - name: What grew
+        if: ${{ always() }}
+        run: |
+          Get-Content "backend/data/load-lab/long-$env:LEG-output.log", "backend/data/load-lab/long-$env:LEG-errors.log"
+          node scripts/load-lab/growth.js "backend/data/load-lab/long-$env:LEG.jsonl" | Tee-Object -Variable table
+          $code = $LASTEXITCODE
+          $table >> $env:GITHUB_STEP_SUMMARY
+          exit $code
+      - *keep
 # <Jun Kai end>

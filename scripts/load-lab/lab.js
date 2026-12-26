@@ -47,12 +47,17 @@ const isLoopbackHost = (host) => {
     return h === 'localhost' || h === '::1' || (net.isIPv4(h) && h.startsWith('127.'));
 };
 
+// A computer that GitHub starts for one job and throws away afterwards. No real kiosk can run there, so the ports 3000 and
+// 3003 are free to use. A self hosted runner says "self-hosted" and is no such computer
+const onHostedRunner = (env) => env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted';
+
 // Every reason the run must not start. An empty list means it may.
 function refusals({ port, env }) {
     const out = [];
     const top = 65535 - KIOSK_PORT_OFFSET;
     if (!Number.isInteger(port) || port < 1024 || port > top) out.push(`Port ${port} is not a usable port (1024 to ${top}).`);
-    if (REAL_PORTS.includes(port)) out.push(`Port ${port} belongs to the real kiosk. Pick another one with --port.`);
+    if (onHostedRunner(env)) { /* no real kiosk here */ }
+    else if (REAL_PORTS.includes(port)) out.push(`Port ${port} belongs to the real kiosk. Pick another one with --port.`);
     else if (REAL_PORTS.includes(kioskPortOf(port))) out.push(`With port ${port} the lab's kiosk server would use port ${kioskPortOf(port)}, which belongs to the real kiosk. Pick another one with --port.`);
     const name = String(env.DB_NAME || '');
     if (!name) out.push('DB_NAME is not set. Set it to the test database, for example dp_kiosk_db_citest.');
@@ -460,7 +465,7 @@ async function runHeader({ root, conn = null, run = require('child_process').exe
 module.exports = {
     runHeader, REAL_PORTS, DEFAULT_PORT, NAME_PREFIX, MIN_P95_SAMPLES, MIN_P50_SAMPLES, KIOSK_PORT_OFFSET, kioskPortOf, serverPlan, wallBook, MAIL_DOMAIN, STEPS_QUICK, STEPS_FULL, STOP_FAIL_SHARE, STOP_P95_MS, LIVE_COPY_MS,
     REQUEST_TIMEOUT_MS, LEAF_WAIT_MS, STEP_PAUSE_MS, RECOVERY_PAUSE_MS, PER_TABLET, VISITORS_PER_ADDRESS, addressOf, REPEAT, WARM_UP, MAX_ROUNDS, HASHED_SETTINGS,
-    isLoopbackHost, refusals, serverEnv, percentile, spread, failureKind, summariseStep, stopReason, verdict, recoveryLine, splitCopies,
+    isLoopbackHost, onHostedRunner, refusals, serverEnv, percentile, spread, failureKind, summariseStep, stopReason, verdict, recoveryLine, splitCopies,
     acrossRepeats, runOptions, runSchedule, runRounds, runSettings, fileHashes, MAX_VISITORS,
 };
 // <Jun Kai end>
