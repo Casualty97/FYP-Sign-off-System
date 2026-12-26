@@ -7,7 +7,7 @@
 // and a pasted address all come through here.
 
 const RF_ASK_MS = 12000;      // the server gives up on its database after 11 s (8 for the journey, 3 for its leaf and email), so after this nobody answers
-const RF_MAIL_MS = 180000;   // so long the page waits for the answer about an email. The server refuses another try of it until its own one ended
+const RF_MAIL_MS = 270000;   // so long the page waits for the answer about an email. The server ends every try before that (EMAIL_TRY_MS, email/service.js)
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
@@ -100,7 +100,10 @@ async function rfResend() {
     put('sending', 'Sending it. This can take a few minutes when the mail server is slow.');
     let answer = null, status = 0;
     try {
-        const response = await fetch(`/api/feedback/feedback/${encodeURIComponent(id)}/retry-email`, { method: 'POST', signal: AbortSignal.timeout(RF_MAIL_MS) });
+        const response = await fetch(`/api/feedback/feedback/${encodeURIComponent(id)}/retry-email`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(RF_MAIL_MS),
+            body: JSON.stringify({ noneKnown: true }) // the button is only there while no email is known to have gone out
+        });
         status = response.status;
         answer = await response.json();
     } catch { /* told below */ }

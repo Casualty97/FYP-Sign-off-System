@@ -99,8 +99,12 @@ test('every other end: the worst thing that is true comes first, and there is ne
         [{ saved: 'unknown', outcome: 'client_gone', loaded: null, email: { ...none, stored: false } }, 'It is not known whether this was saved | Look on the Feedback page If the name is listed there with a time near now, it was saved.'],
         // a second tap that belongs to this sign off got the thank you page: the first answer was an error, and nobody has to tell the visitor
         [{ outcome: 'error', row: { save_ms: 5200 } }, 'Saved, on the tree and emailed'], [{ outcome: 'error', email: failed }, 'Saved and on the tree, but the email failed' + again], [{ outcome: 'error', email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'],
-        // staff sent the email of a sign off that nobody tapped again: that says nothing about what the visitor was told
-        [{ outcome: 'error', email: { ...none, sentAt: NOW - MIN } }, 'Saved, but the server answered with an error' + TELL],
+        // staff sent the email of a sign off that nobody tapped again: the title says so, and nobody has to do it any more
+        ...[['error', 'Saved, but the server answered with an error'], ['save_unknown', 'Saved, but the visitor was told that it is not known'], ['client_gone', "Saved, but the visitor's screen left first"], ['saved_late', "Saved late, after the visitor's screen had left"]]
+            .map(([outcome, title]) => [{ outcome, email: { ...none, sentAt: NOW - MIN } }, title + ', and an email went out later']),
+        // who has left can only be reached by email, so a lost one is named and can be sent again
+        ...[['client_gone', "Saved, but the visitor's screen left first"], ['saved_late', "Saved late, after the visitor's screen had left"]].flatMap(([outcome, title]) => [
+            [{ outcome, email: failed }, title + ', and the email failed' + again + ' So the visitor knows that the sign off is saved.'], [{ outcome, email: { ...failed, stored: false } }, title + ', and the email failed' + TELL], [{ outcome, email: queued }, title + TELL + ' | Send it again']]),
         // the two lines are still being read, or could not be
         [{ read: { leaf: undefined, email: undefined } }, 'Saved'], [{ read: { leaf: undefined, email: undefined, failed: 'unread' } }, 'Saved, but its leaf and its email could not be read'], [{ ...not, outcome: 'error', read: { leaf: undefined, email: undefined } }, 'Not saved, because the server hit an error | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now.']
     ];
@@ -128,6 +132,8 @@ test('every key that the server can send has a title that says no more than its 
         if (/emailed/.test(title)) assert.equal(email.ok, true, where);
         if (leaf.ok === false) assert.match(title, /^Saved, but /, where);
         if (leaf.ok === false) assert.equal(/, and the email failed$/.test(title), email.ok === false, where);
+        if (/email went out later/.test(title)) assert.ok(email.key === 'later' && !act && !todo, where);
+        if (leaf.ok !== false && email.ok === false && ['client_gone', 'saved_late'].includes(outcome) && /^Saved.*visitor's screen/.test(title)) assert.match(title, /, and the email failed$/, where);
         if (leaf.ok !== false && email.ok === false && ['saved', null].includes(outcome) && !/not saved|not known|gone|deleted|could not be read/i.test(title)) assert.match(title, /but the email failed$/, where);
         assert.ok(!(act && todo), where);
         assert.ok(!(act && act.to === 'resend') || again, where);
@@ -139,7 +145,7 @@ test('every key that the server can send has a title that says no more than its 
 test('"Send the email again": one question, one email, and what became of it', async () => {
     const asked = [], posts = [], quiet = [];
     let say, answer;
-    Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal }) => { posts.push(method + ' ' + url); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
+    Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal, headers, body }) => { posts.push(method + ' ' + url); assert.deepEqual([headers['Content-Type'], body], ['application/json', '{"noneKnown":true}'], 'the server hears that this page knew of no email'); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
     const sheet = () => top(parts['mt-journey-in'].innerHTML), line = () => / Email (.*?) Leaf /.exec(words(parts['mt-journey-in'].innerHTML))[1];
     const LEFT = 'Saved and on the tree, but the email failed | Send the email again', TRY = 'Nothing confirmed that it was sent. The try ended after 9.0 s.';
     const press = async (status, body) => { rf.mails.clear(); told({ email: failed }); page.rfResend(); say(true); await settle(); answer(status, body); await settle(); };
@@ -157,6 +163,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     page.rfResend();
     assert.deepEqual([asked.length, posts, sheet(), line()], [2, ['POST /api/feedback/feedback/7/retry-email'], 'Saved and on the tree, but the email failed | Sending…', TRY + ' Sending it. This can take a few minutes when the mail server is slow.']);
     assert.match(parts['mt-journey-in'].innerHTML, /data-rf="resend" aria-disabled="true">Sending/);
+    assert.ok(vm.runInContext('RF_MAIL_MS', page) >= require('../../backend/features/email/service').EMAIL_TRY_MS, 'the page waits until the try of the server is over');
     // the answer comes while another sign off is open: that sheet says nothing about it, and the own one still knows
     const other = told({ row: { feedback_id: 8 }, email: failed }), mine = { email: failed };
     parts['mt-journey-say'].textContent = '';
@@ -226,10 +233,10 @@ test('the line about the newest leaves is shown with the list, and goes when the
 
 test('the route that sends it again: what it refuses, one at a time, and never twice at once', async (t) => {
     const { create, request, settle: rest } = require('./helpers/kioskRoutes');
-    let rows = [{ id: 7, name: 'Siti', email_encrypted: 'stored', comment: 'I pledge to walk.', metadata: null, created_at: iso(NOW) }], sent = 0, written;
-    const kiosk = create({ answer: (sql) => (/u\.email_encrypted/.test(sql) ? rows : /SELECT COUNT/.test(sql) ? [{ n: sent }] : /UPDATE feedback SET email_sent/.test(sql) ? written : undefined) }), mails = kiosk.mails;
+    let rows = [{ id: 7, name: 'Siti', email_encrypted: 'stored', comment: 'I pledge to walk.', metadata: null, created_at: iso(NOW) }], sent = 0, written, journey = [];
+    const kiosk = create({ answer: (sql) => (/FROM submission_traces WHERE/.test(sql) ? journey : /RESEND_/.test(sql) ? [] : /u\.email_encrypted/.test(sql) ? rows : /SELECT COUNT/.test(sql) ? [{ n: sent }] : /UPDATE feedback SET email_sent/.test(sql) ? written : undefined) }), mails = kiosk.mails;
     kiosk.auth.decryptEmail = () => 'siti@example.com';
-    const press = async () => { const { status, body } = await request(kiosk, 'POST', '/api/feedback/feedback/7/retry-email', { body: {}, session: { user: { id: 1, username: 'staff', role: 'admin' } } }); return [status, body.success, body.refused, body.error ?? body.flagUpdated]; };
+    const press = async (body7 = {}) => { const { status, body } = await request(kiosk, 'POST', '/api/feedback/feedback/7/retry-email', { body: body7, session: { user: { id: 1, username: 'staff', role: 'admin' } } }); return [status, body.success, body.refused, body.error ?? body.flagUpdated]; };
     const errors = console.error, logs = console.log;
     const printed = [];
     console.error = console.log = (...all) => { printed.push(all.join(' ')); };
@@ -251,6 +258,21 @@ test('the route that sends it again: what it refuses, one at a time, and never t
         t.mock.timers.tick(1);
         written = new Error('no space');
         assert.deepEqual([await press(), mails.length], [[200, true, undefined, false], 1], 'and after 2 minutes it can be sent again');
+        t.mock.timers.tick(120000);
+        // the first email can run in the other server, and somebody else can have sent one long ago: only the database knows both
+        const knew = { noneKnown: true }, saved = new Date(Date.now() - 200 * SEC), had = rows;
+        rows = [{ ...rows[0], created_at: saved, email_sent_at: new Date(NOW) }];
+        journey = [{ email_state: 'queued', received_at: saved, committed_at: saved }];
+        assert.deepEqual(await press(), [409, false, true, 'The first try may still be running, so nothing was sent.']);
+        journey = [];
+        const [status, , refused, why] = await press(knew);
+        assert.deepEqual([status, refused, why.replace(/(at|on) .*,/, 'then,')], [409, true, 'The mail server already took one then, so nothing was sent.']);
+        journey = new Error('down');
+        assert.deepEqual(await press(), [500, false, true, 'Whether an email went out already could not be read, so nothing was sent.']);
+        assert.equal(mails.length, 1);
+        [journey, rows] = [[], [{ ...rows[0], email_sent_at: null }]];
+        assert.deepEqual([(await press(knew)).slice(0, 2), mails.length], [[200, true], 2], 'a refusal does not keep the next try away');
+        [rows, mails.length] = [had, 1];
         t.mock.timers.tick(120000);
         t.mock.timers.reset();
         sent = 450;
