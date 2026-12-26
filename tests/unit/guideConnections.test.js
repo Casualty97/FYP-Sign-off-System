@@ -70,11 +70,13 @@ test('a press right after the box was opened uses the connections that are on th
         await until(() => s.open === 0);
         await wait(20);
         [s.made, s.statements.length] = [0, 0];
+        const looked = performance.now();
         c.prepare();
         await wait(later);
+        const waited = performance.now() - looked; // a busy PC waits longer than it was told
         const all = await Promise.all([took('SELECT a'), took('SELECT b'), took('SELECT c')]);
         assert.deepEqual([all.map(([said]) => said), s.made, s.selects()], [['a', 'b', 'c'], 3, 3], `${later} ms after the look`);
-        for (const [, ms] of all) assert.ok(ms >= 290 - later && ms < 440 - later, `${ms} ms`);
+        for (const [, ms] of all) assert.ok(ms >= 290 - waited && ms < 440 - waited, `${ms} ms after ${waited} ms`);
     }
     // one is free and two are on their way: a question takes the free one and waits for nothing
     s.kill();
