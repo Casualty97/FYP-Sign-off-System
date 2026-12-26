@@ -4202,10 +4202,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
                 insertNext();
             });
         }, (err, questionId) => {
-            if (err) {
-                console.error('❌ Error adding question:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
+            if (err) return require('./questionChange').answerNo(res, err, 'added'); // <Jun Kai/> it can be saved all the same
             console.debug(`✅ Question added with ID: ${questionId}`);
             res.json({
                 success: true,

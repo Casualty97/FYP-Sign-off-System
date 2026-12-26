@@ -351,6 +351,7 @@ function showAddQuestionModal() {
 
 // Close add question modal
 function closeAddQuestionModal() {
+    questionLost = null; // <Jun Kai/>
     const slot = document.getElementById('questions-new-slot'); // <Jun Kai/> the new question card above the list
     if (slot) slot.innerHTML = ''; // <Jun Kai/>
     renderQuestionPreview(); // <Jun Kai/>
@@ -402,9 +403,23 @@ function removeOptionField(button) {
     renderQuestionPreview(); // <Jun Kai/>
 }
 
+// <Jun Kai start>
+// A new question whose answer got lost can be saved all the same. The next press looks at the list first, so one question
+// never stands there twice. questionLost: { known: the ids of the list before it was sent, text, type }
+const QUESTION_LOST = 'It is not known whether the question was added, because no answer came back. Press Add question again: the page looks at the list first, so it does not stand there twice.';
+let questionLost = null, questionAdding = false;
+// true: it is in the list, false: it is not, null: the list could not be read
+async function lostQuestionIsThere() {
+    if (!await loadQuestionManagementData()) return null;
+    const { known, text, type } = questionLost;
+    return [...window.questionsDataMap.values()].some((q) => !known.has(q.id) && q.question_text === text && q.question_type === type);
+}
+// <Jun Kai end>
+
 // Handle add question
 async function handleAddQuestion(event) {
     event.preventDefault();
+    if (questionAdding) return; // <Jun Kai/> a double click is one question
     
     const questionText = document.getElementById('question-text').value;
     const questionType = document.getElementById('question-type').value;
@@ -474,7 +489,19 @@ async function handleAddQuestion(event) {
         return;
     }
     
+    questionAdding = true; // <Jun Kai/>
     try {
+        // <Jun Kai start>
+        if (questionLost) {
+            const there = await lostQuestionIsThere(), { text } = questionLost;
+            if (there) {
+                if (await closeAddQuestionModal()) setQuestionStatus('success', `The question "${text}" was added at the first press.`);
+                return;
+            }
+            if (there === null) throw new Error('the list could not be read');
+        }
+        questionLost = { known: new Set(window.questionsDataMap.keys()), text: questionText, type: questionType };
+        // <Jun Kai end>
         const response = await fetch('/api/admin/questions', {
             method: 'POST',
             headers: {
@@ -492,17 +519,20 @@ async function handleAddQuestion(event) {
         });
         
         const data = await response.json();
+        if (!data.unknown) questionLost = null; // <Jun Kai/> the server knows what became of it
         
         if (data.success) {
             if (await closeAddQuestionModal()) setQuestionStatus('success', 'Question added.'); // <Jun Kai/> after the reload
         } else {
-            errorDiv.textContent = data.error || 'Failed to add question';
+            errorDiv.textContent = data.unknown ? QUESTION_LOST : data.error || 'Failed to add question'; // <Jun Kai/>
             errorDiv.style.display = 'block';
         }
     } catch (error) {
         console.error('Error adding question:', error);
-        errorDiv.textContent = 'Error adding question: ' + error.message;
+        errorDiv.textContent = QUESTION_LOST; // <Jun Kai/>
         errorDiv.style.display = 'block';
+    } finally {
+        questionAdding = false; // <Jun Kai/>
     }
 }
 

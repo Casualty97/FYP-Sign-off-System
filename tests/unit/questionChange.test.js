@@ -203,6 +203,8 @@ test('only a fault of the database is printed, and a save or a Delete that may h
     t.mock.method(require('../../backend/core/db'), 'withTransaction', (work, done) => done(Object.assign(new Error('Connection lost'), { commitUnknown: true })));
     const { body } = await remove(7, seenOf(7));
     assert.deepEqual([body.error, body.unknown], ['It is not known whether this was deleted. Load the page again to see.', true]);
+    const added = await request(kiosk, 'POST', '/api/admin/questions', { body: { question_text: 'New?', question_type: 'text' }, session: ADMIN });
+    assert.deepEqual([added.status, added.body.error, added.body.unknown], [500, 'It is not known whether this was added. Load the page again to see.', true]);
 });
 
 test('a form that was open during the change signs off, and its answers stand under the question on its screen', async () => {
@@ -457,6 +459,64 @@ test('a list that is loaded again keeps what was typed and still knows what the 
     page.reply = { status: 409, success: false, now: { ...page.values(), question_text: OLD, is_required: true } };
     await page.save();
     assert.equal(page.sent[0].seen.is_required, false, 'the save says what the card was opened with, so the server can refuse it');
+});
+
+test('a new question whose answer got lost is looked for in the list before it is sent again', async () => {
+    const page = editCard(SAVED), text = (value) => { page.part('question-text').value = value; }, press = () => page.handleAddQuestion({ preventDefault() {} });
+    vm.runInContext([one('QUESTION_LOST'), /let questionLost = null, questionAdding = false;/.exec(source)[0], pick('lostQuestionIsThere'), pick('closeAddQuestionModal'), pick('handleAddQuestion')].join('\n'), page);
+    page.part('questions-page').classList = { contains: () => true };
+    page.part('question-type').value = 'text';
+    const added = { id: 8, question_text: 'New?', question_type: 'text' }, list = (...rows) => { page.window.questionsDataMap = new Map([SAVED, ...rows].map((q) => [q.id, q])); };
+    const error = page.part('question-error'), LOST = 'It is not known whether the question was added, because no answer came back. Press Add question again: the page looks at the list first, so it does not stand there twice.';
+    const news = () => [page.sent.splice(0).map((q) => q.question_text), page.loads, page.told.splice(0), error.style.display === 'none' ? '' : error.textContent];
+    for (const reply of [null, { status: 500, success: false, error: 'It is not known.', unknown: true }]) {
+        page.loads = 0;
+        list();
+        text('New?');
+        page.reply = reply;
+        await press();
+        assert.deepEqual(news(), [['New?'], 0, [], LOST]);
+        page.unread = true;
+        await press();
+        assert.deepEqual(news(), [[], 1, [], LOST], 'nothing is sent while the list cannot be read');
+        page.unread = false;
+        page.during = () => list(added);
+        text('New words?');
+        await press();
+        assert.deepEqual(news(), [[], 3, [['success', 'The question "New?" was added at the first press.']], ''], 'it was saved: found, not sent again');
+        page.during = null;
+    }
+    list({ ...added, id: 6, question_type: 'rating' });
+    text('New?');
+    page.reply = null;
+    await press();
+    page.during = () => list({ ...added, id: 6, question_type: 'rating' }, { ...added, id: 9, question_type: 'rating' }); // the same words with another type
+    page.reply = { success: true };
+    page.sent.length = 0;
+    await press();
+    assert.deepEqual([page.sent.length, page.told.pop()], [1, ['success', 'Question added.']], 'it was not saved: sent again');
+    list(added); // the same question stood in the list before: only one that is new counts
+    page.during = null;
+    page.reply = null;
+    await press();
+    page.reply = { success: false, error: 'Option 1 has no label' };
+    await press();
+    page.loads = 0;
+    page.sent.length = 0;
+    await press();
+    assert.deepEqual([page.sent.length, page.loads, error.textContent], [1, 0, 'Option 1 has no label'], 'the server said what became of it: nothing to look for');
+    page.reply = null;
+    await press();
+    await page.closeAddQuestionModal();
+    page.loads = 0;
+    page.sent.length = 0;
+    page.reply = { success: true };
+    let open;
+    page.wait = new Promise((resolve) => { open = resolve; });
+    const both = [press(), press()]; // a double click, on a card that was closed and opened again
+    open();
+    await Promise.all(both);
+    assert.deepEqual([page.sent.length, page.loads], [1, 1], 'one question, and only the load after it');
 });
 
 test('Delete sends what the list showed, and a refused one says why under the new list', async () => {
