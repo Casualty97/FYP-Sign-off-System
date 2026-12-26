@@ -457,6 +457,19 @@ test('an hour after that is itself too busy to be read whole never says that nob
     assert.equal(out.after.failedBefore, null);
 });
 
+test('a busy hour after the end still names its first saved sign off', async () => {
+    const out = await busy([...many(9, T0, 10 * MIN), ...many(9, T0 + 3 * HOUR + 2 * MIN, MIN)]);
+    assert.equal(out.after.signOffsKnown, true);
+    assert.equal(out.after.firstSignOff.afterMs, 2 * MIN);
+});
+test('an incident of two days takes the checks of the hour after from the second read', async () => {
+    const end = T0 + 2 * DAY, checks = [passed(end + 5 * MIN, end + 5 * MIN)];
+    const load = async (from, to) => ({ journeys: [], journeysCut: null, health: [], snaps: [], incidents: [], walks: checks.filter((w) => w.t >= from && w.t <= to) });
+    const out = await impact.forIncident({ detector: 'hardware', kind: 'cpu', opened_at: new Date(T0).toISOString(), resolved_at: new Date(end).toISOString() },
+        { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, snapEvery: () => 10 * MIN, now: end + 2 * HOUR, timing: null });
+    assert.equal(out.after.firstPassedCheck.afterMs, 5 * MIN);
+});
+
 test('a passed check counts as proof only when its save test ran after the end', () => {
     const now = T0 + 3 * HOUR;
     const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() };
