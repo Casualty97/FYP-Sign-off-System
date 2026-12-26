@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 
 const ROOT = path.join(__dirname, '../..');
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'it-support-'));
@@ -173,6 +174,23 @@ test('no line for a closed incident or for the words of the AI, and a test says 
     // the card of a silent tablet has it under its folds, in the panel and in the incident file
     const card = panelOf({ detector: 'tablets', kind: 'offline', subject: 'dev-1', evidence: { test: true } });
     for (const html of [card, page.parts['mt-file'].innerHTML]) assert.match(html, /<\/details><p><span class="mt-it">.*?This is a test incident, so do not call\.<\/span><\/p><p>It works again/);
+});
+
+test('the panel of a dead database, the MySQL card and the disk forecast carry the line of their own answer', () => {
+    const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name), 'utf8'), cut = (name, start) => new RegExp(`${start}[\\s\\S]*?\\n\\}`).exec(read(name))[0];
+    const box = { setAttribute() {} }, blank = () => '', other = { name: 'Old', reach: '' };
+    const ctx = vm.createContext({ document: { getElementById: () => box }, escapeHtml: String, escapeHtmlSafe: String, uiIcon: blank, uiPill: blank, healthNote: blank, healthHistoryStrip: blank, HEALTH_STATUS_TONE: {}, HEALTH_ICON_NAME: {}, HEALTH_STATUS_LABEL: {},
+        healthDetailLines: () => ['Service stopped.', 'Ask IT how it is started.'], maintenanceLocal: { view: () => null, unread: () => null, html: () => '<p>Ask IT to look at it.</p>' }, mt: { local: { itSupport: DESK }, localAt: 0 }, mtNow: () => 0, mtLocalSigns: blank,
+        healthLast: { itSupport: DESK }, incidentsStatus: { itSupport: other }, sessionStorage: { getItem: () => 'system_admin' }, mtClamp: (v) => v, INCIDENTS_LIST_LIMIT: 500 });
+    vm.runInContext(`${/const IT_ASKED[\s\S]*?\nfunction withItSupport[\s\S]*?\n\}/.exec(read('incidents.js'))[0]}\n${cut('maintenance.js', 'function mtLocalPaint')}\n${/const healthWarnings = .*/.exec(read('health.js'))[0]}\n${cut('health.js', 'function renderHealthCard')}\n${read('maintenanceTimeline.js')}`, ctx);
+    vm.runInContext('mtLocalPaint()', ctx);
+    assert.equal(words(box.innerHTML), `Ask IT to look at it.${LINE}`);
+    vm.runInContext('mt.local = null; mtLocalPaint()', ctx);
+    assert.equal(box.innerHTML, '<p>Ask IT to look at it.</p>');
+    assert.match(words(vm.runInContext("renderHealthCard({ key: 'mysql', label: 'MySQL', status: 'fail' })", ctx)), new RegExp(`stopped\\.Ask IT how it is started\\.${LINE.replace('+', '\\+')}`));
+    const disk = (state) => { ctx.state = state; return words(vm.runInContext("mtlRoomState.data = { state }; mtlDisk({ state: 'filling', days: 10, daysLow: 8, daysHigh: 13, fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z', spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, aheadDays: 14 })", ctx)); };
+    assert.match(disk('none'), /Ask IT to free space on the server PC\.IT support: Old/);
+    assert.doesNotMatch(disk('off'), /IT support/);
 });
 
 test('the emails about a fault name who to call, and the ones about its end do not', async () => {
