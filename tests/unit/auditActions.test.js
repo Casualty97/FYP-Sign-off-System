@@ -40,7 +40,7 @@ function rowsOf(sql, params) {
     if (/information_schema/.test(sql)) return [{ TABLE_NAME: 'overlays', table_name: 'overlays' }];
     if (/FROM questions (q WHERE q\.id|WHERE id)/.test(sql)) return world.changes ? [{ ...QUESTION, id: Number(params[0]) }] : [];
     if (/FROM overlays WHERE id/.test(sql)) return [{ id: 5, display_name: 'Frame' }];
-    if (/JOIN users u/.test(sql)) return [{ id: 7, name: 'Mei Lin', email_encrypted: 'x', metadata: '{}' }];
+    if (/JOIN users u/.test(sql)) return [{ id: Number(params[0]), name: 'Mei Lin', email_encrypted: 'x', metadata: '{}' }];
     return /FROM feedback WHERE id/.test(sql) ? [{ id: 7, metadata: '{}' }] : [];
 }
 const asks = (one) => (sql, params, callback) => {
@@ -173,7 +173,7 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('POST /api/feedback/send-email', { name: 'Mei Lin', email: 'mei@example.test' }, 'SEND_VISITOR_EMAIL');
     await leaves('POST /api/feedback/feedback/7/retry-email', {}, 'RESEND_VISITOR_EMAIL feedback 7');
     world.mail = false;
-    await leaves('POST /api/feedback/feedback/7/retry-email', {}, 'RESEND_VISITOR_EMAIL_FAILED feedback 7');
+    await leaves('POST /api/feedback/feedback/8/retry-email', {}, 'RESEND_VISITOR_EMAIL_FAILED feedback 8'); // another record: 7 has just had its email
     world.mail = true;
 
     await leaves('POST /api/admin/server-schedules', DAILY, 'ADD_POLICY policy:Weekend closed');
@@ -269,7 +269,7 @@ test('a request that is refused, finds no record or changes nothing leaves no ro
         assert.deepEqual(rows(), [], route);
     }
     world.mail = false; // these two answer 200 with success false. Only the second one is an email of a visitor, and the try is written down
-    for (const [route, want] of [['POST /api/feedback/test-email', []], ['POST /api/feedback/feedback/7/retry-email', ['RESEND_VISITOR_EMAIL_FAILED feedback 7 by staff']]]) {
+    for (const [route, want] of [['POST /api/feedback/test-email', []], ['POST /api/feedback/feedback/8/retry-email', ['RESEND_VISITOR_EMAIL_FAILED feedback 8 by staff']]]) {
         const { status, answer } = await send(route, { email: 'mei@example.test' });
         assert.deepEqual([status, answer.success, rows()], [200, false, want], route);
     }
