@@ -173,6 +173,7 @@ test('a wall that would be said to have stopped is looked at once more first', a
     w.last = w.t; // somebody opens the page again
     const reads = w.reads;
     assert.deepEqual([w.state(), (await w.watch.sure()).state, w.reads], ['silent', 'running', reads + 2]);
+    w.pass(5000);
     await w.watch.sure();
     assert.equal(w.reads, reads + 2, 'one that runs is not asked again');
     // it still does not run: many pages ask once in 5 seconds, and nothing that the looks have proved is lost
