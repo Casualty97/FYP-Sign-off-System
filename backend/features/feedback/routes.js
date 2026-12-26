@@ -878,7 +878,8 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
 // <Jun Kai start> signed-in admins only. "Send the email again" on the journey sheet (frontend/admin/js/maintenanceSignOff.js)
 // refused: nothing was sent, and error is a sentence for staff. Without it nobody knows whether it was sent, and error is what
 // the mail server said, which can hold the address of the visitor
-const sendingAgain = new Set(); // the records whose email is on its way now, so a second press or page does not send another one
+const sendingAgain = new Set(); // the records whose email is on its way or went out in the last 2 minutes, so a second press or a second PC does not send another one
+const AGAIN_MS = 2 * 60 * 1000;
 router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     const refuse = (status, why) => res.status(status).json({ success: false, refused: true, error: `${why}, so nothing was sent.` });
     // <Jun Kai end>
@@ -907,8 +908,9 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             return refuse(500, 'The stored address could not be read'); // <Jun Kai/>
         }
         // <Jun Kai start>
-        if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'This email is being sent right now, so it was not sent a second time.' });
+        if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'Another try is running, or one went out in the last 2 minutes, so it was not sent a second time.' });
         sendingAgain.add(feedback.id);
+        let wentOut = false;
         // <Jun Kai end>
         
         const photoFilename = feedback.processed_photo_path 
@@ -960,6 +962,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 }
             );
             
+            wentOut = emailResult.success; // <Jun Kai/>
             if (emailResult.success) {
                 db.run(
                     'UPDATE feedback SET email_sent = 1, email_sent_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -985,7 +988,10 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 error: error.message
             });
         } finally {
-            sendingAgain.delete(feedback.id); // <Jun Kai/>
+            // <Jun Kai start>
+            if (wentOut) setTimeout(() => sendingAgain.delete(feedback.id), AGAIN_MS).unref();
+            else sendingAgain.delete(feedback.id);
+            // <Jun Kai end>
         }
     });
 });

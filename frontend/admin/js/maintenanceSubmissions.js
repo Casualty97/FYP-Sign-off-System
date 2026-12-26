@@ -420,8 +420,9 @@ function rfSheet(t) {
 // the line of the email, with what this page knows and the server's line does not say yet: an email that was sent again
 function rfMail(t) {
     const { email } = rf.now || {}, mail = rf.mails.get(String(t.feedback_id));
-    // what the server says by now comes first: it went out, or the failed try is written down
-    if (!mail || !email || !email.again || (mail.had !== undefined && (email.tried || null) !== mail.had)) return { email };
+    // what the server says by now comes first: it went out, or the failed try is written down. Why nothing was sent stays, also
+    // when it cannot be sent again now
+    if (!mail || !email || email.ok || (mail.had !== undefined && (email.tried || null) !== mail.had)) return { email };
     return mail.state === 'took' ? { email: { key: 'later', ok: true, text: mail.text } } : { ...mail, email };
 }
 

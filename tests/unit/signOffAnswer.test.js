@@ -179,11 +179,16 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.equal(server(NOW), BACK.replace('10:17', '10:19'));
     await press(200, { success: false, refused: true, error: 'The limit.' });
     assert.equal(server(null), TRY + ' Whether staff sent it again could not be read. The limit.');
+    // the address is gone: the button goes, and why nothing was sent stays
+    rf.now.email = emailNow(facts({ email: { ...failed, stored: false } })); page.rfPaintSheet();
+    assert.deepEqual([sheet(), line()], ['Saved and on the tree, but the email failed', TRY + ' The limit.']);
+    rf.now.email = emailNow(facts({ email: { ...failed, sentAt: NOW } })); page.rfPaintSheet();
+    assert.doesNotMatch(line(), /The limit/, 'and it goes once the mail server took one');
     // a number and its unit stay on one line, in the title and in the lines
     for (const text of ['9.0 s', '10:19 am', '52 ms']) assert.ok(server(NOW) && parts['mt-journey-in'].innerHTML.includes(text.replace(' ', String.fromCharCode(160))) && !parts['mt-journey-in'].innerHTML.includes(text), text);
 });
 
-test('the route that sends it again: what it refuses, one at a time, and never twice at once', async () => {
+test('the route that sends it again: what it refuses, one at a time, and never twice at once', async (t) => {
     const { create, request, settle: rest } = require('./helpers/kioskRoutes');
     let rows = [{ id: 7, name: 'Siti', email_encrypted: 'stored', comment: 'I pledge to walk.', metadata: null, created_at: iso(NOW) }], sent = 0;
     const kiosk = create({ answer: (sql) => (/u\.email_encrypted/.test(sql) ? rows : /SELECT COUNT/.test(sql) ? [{ n: sent }] : undefined) }), mails = kiosk.mails;
@@ -197,11 +202,19 @@ test('the route that sends it again: what it refuses, one at a time, and never t
         service.sendThankYouEmail = () => new Promise((resolve) => { end = resolve; });
         const first = press();
         while (!end) await settle();
-        assert.deepEqual(await press(), [409, false, true, 'This email is being sent right now, so it was not sent a second time.']);
+        const TWICE = [409, false, true, 'Another try is running, or one went out in the last 2 minutes, so it was not sent a second time.'];
+        assert.deepEqual(await press(), TWICE);
+        t.mock.timers.enable({ apis: ['setTimeout'] });
         end({ success: true });
         assert.deepEqual((await first).slice(0, 2), [200, true]);
         service.sendThankYouEmail = real;
-        assert.deepEqual([(await press())[1], mails.length], [true, 1], 'and after that it can be sent again');
+        assert.deepEqual([await press(), mails.length], [TWICE, 0], 'a second PC whose question was still open');
+        t.mock.timers.tick(119999);
+        assert.deepEqual(await press(), TWICE);
+        t.mock.timers.tick(1);
+        assert.deepEqual([(await press())[1], mails.length], [true, 1], 'and after 2 minutes it can be sent again');
+        t.mock.timers.tick(120000);
+        t.mock.timers.reset();
         sent = 450;
         assert.deepEqual(await press(), [200, false, true, 'The kiosk reached its own limit for visitor emails (450 in 24 hours), so this email was not sent']);
         sent = 0;
