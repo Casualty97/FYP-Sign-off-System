@@ -1870,10 +1870,7 @@ async function resetAllToDefaults() {
                              sessionStorage.getItem('loggedUser');
         if (currentUserId) {
             localStorage.removeItem(`individualPageSettings_user_${currentUserId}`);
-            // <Jun Kai start>
-            localStorage.removeItem(`adminThemeSettings_user_${currentUserId}`);
-            themeNote({ theme: null, own: true });
-            // <Jun Kai end>
+            localStorage.removeItem(`adminThemeSettings_user_${currentUserId}`); // <Jun Kai/>
         }
         
         // Step 4: Save the reset state

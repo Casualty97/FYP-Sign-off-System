@@ -39,9 +39,15 @@ test('changes on top of a theme stay, and its card puts the theme itself back', 
     const again = await open(here, themes);
     assert.deepEqual([again.colour('button-color'), again.colour('page-background')], [TEAL, '#ECFDF5']);
     await again.run('loadSavedThemes()');
-    assert.equal(again.run('themeHasOwnOnTop(savedThemesCache[0])'), true);
+    const onTop = () => again.run('themeHasOwnOnTop(savedThemesCache[0])');
+    assert.equal(onTop(), true);
+    again.pick('button-color', EMERALD);
+    await again.save();
+    assert.equal(onTop(), false, 'picked back to the colour of the theme by hand');
+    again.pick('button-color', LEAF);
+    await again.save();
     await again.run('activateSavedTheme(1)');
-    assert.equal(again.run('themeHasOwnOnTop(savedThemesCache[0])'), false);
+    assert.equal(onTop(), false);
     assert.equal(await button(here, themes), EMERALD);
 });
 
@@ -51,7 +57,10 @@ test('a theme picked in another browser comes here too, and goes when it is give
     const other = await open(new Map(), themes);
     await other.run('loadSavedThemes()');
     await other.run('activateSavedTheme(2)');
-    const moved = await open(here, themes);
+    const moved = await open(here, themes, { signIn: false });
+    await moved.run('loadSavedThemes()');
+    assert.equal(moved.run('themeHasOwnOnTop(savedThemesCache[1])'), false, 'the changes sit on Emerald, not on Amber');
+    await moved.run('loadActiveThemeOnLogin()');
     assert.deepEqual([moved.colour('button-color'), moved.colour('page-background')], [AMBER, '#F3F6FA'], 'and nothing of Emerald is left');
     await other.run('resetAllToDefaults()');
     assert.equal(await button(here, themes), DEFAULT);
@@ -113,6 +122,36 @@ test('the own colours of one page outlive a sign in with a theme in use and a vi
     await again.save();
     const last = await open(here, themes);
     assert.deepEqual([last.colour('button-color', 'users-page'), last.colour('button-color')], [LEAF, AMBER]);
+});
+
+test('Apply drops the changes that were not saved, on every page', async () => {
+    const { here, themes, tab } = await onTopOfEmerald();
+    tab.run("themeSettings['users-page'].useGlobal = false");
+    tab.pick('button-color', LEAF, 'users-page');
+    await tab.run('loadSavedThemes()');
+    await tab.run('activateSavedTheme(1)');
+    const again = await open(here, themes);
+    assert.deepEqual([again.colour('button-color', 'users-page'), again.colour('button-color')], [EMERALD, EMERALD]);
+});
+
+test('a page that goes back to the overall colours keeps its own ones for later', async () => {
+    const [here, themes] = [new Map(), server()], tab = await open(here, themes);
+    tab.run("themeSettings['users-page'].useGlobal = false");
+    tab.pick('button-color', LEAF, 'users-page');
+    tab.run("themeSettings['users-page'].useGlobal = true");
+    await tab.save();
+    const again = await open(here, themes);
+    assert.equal(again.colour('button-color', 'users-page'), DEFAULT);
+    again.run("themeSettings['users-page'].useGlobal = false");
+    assert.equal(again.colour('button-color', 'users-page'), LEAF);
+});
+
+test('stored colours that are cut off give the default colours, and the next save works', async () => {
+    const here = new Map([['adminThemeSettings_user_kai', '{"global":{"col']]), themes = server(), tab = await open(here, themes);
+    assert.equal(tab.colour('button-color'), DEFAULT);
+    tab.pick('button-color', TEAL);
+    await tab.save();
+    assert.equal(await button(here, themes), TEAL);
 });
 
 test('a colour that was picked while the sign in still loads is not thrown away', async () => {
