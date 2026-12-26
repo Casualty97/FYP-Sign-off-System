@@ -30,7 +30,7 @@ const maintenanceLocal = (() => {
     // the database pools of the admin server, in the words of the page
     const POOL_WORDS = { main: 'main', maintenance: 'maintenance', outlook: 'disk forecast', 'twin-feed': 'live twin',
         'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check', 'maintenance-overview': 'overview reads',
-        'pending-audit': 'audit entries' };
+        'pending-audit': 'audit entries', 'twin-sheet': 'sign off sheets' };
     const MAY_CHANGE = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
     // The words of each state of the panel. 'unreachable' and 'error' are the two kinds of a database that does not work:
     // no answer came, or it answered with a MySQL error
