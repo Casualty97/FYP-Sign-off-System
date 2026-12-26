@@ -629,7 +629,7 @@ test('page: the three switches say what happens now, when the next change comes,
     assert.deepEqual(a.seen.windows.map((w) => w.message), Array(4).fill('What this does to the kiosk now could not be checked.'));
     // without the permission or the sign in the server refuses the change itself, so nothing is asked
     const asked = async (status) => { a.seen.windows.length = 0; a.page.policyRequest = async () => { throw Object.assign(new Error('x'), { status }); }; await a.page.policyConfirmClose({ kind: 'disable-all' }, { title: 'x' }); return a.seen.windows.length; };
-    assert.deepEqual([await asked(401), await asked(403), await asked(503)], [0, 0, 1]);
+    assert.deepEqual([await asked(400), await asked(401), await asked(403), await asked(503)], [0, 0, 0, 1]);
 });
 
 test('page: a window whose words are not true any more when its button is pressed asks again', async (t) => {
@@ -655,8 +655,8 @@ test('page: a quick second change is made on the list that the first one gave, a
     await settle(await Promise.all([a.page.policySwitch(2, false), a.page.policySwitch(2, true), a.page.savePolicyOrder(['2', '1'], ['1', '2'], null), a.page.policySwitch(2, false)]));
     assert.deepEqual([data(POLICIES).schedules.map((p) => [p.id, p.is_active]), a.seen.windows], [[[2, false], [1, true]], []]);
     const refused = () => a.seen.windows.splice(0).filter((w) => w.title.startsWith('Nothing was changed')).length;
-    for (const act of ['enableAllSchedules', 'resetPolicyOrder', 'disableAllSchedules']) {
-        const quick = a.page.policySwitch(2, true);
+    for (const [act, id] of [['enableAllSchedules', 2], ['resetPolicyOrder', 2], ['disableAllSchedules', 2], ['enableAllSchedules', 1]]) {
+        const quick = a.page.policySwitch(id, true);
         await a.page[act]();
         await settle(await Promise.all([quick, a.page.policySwitch(2, false)]));
         assert.equal(refused(), 0, act);
