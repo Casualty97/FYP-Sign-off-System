@@ -1111,7 +1111,7 @@ function getActiveFeedbackCountForVisitorNumber() {
     return new Promise((resolve) => {
         // <Jun Kai start>
         // live feedback plus the feedback that archives and deletes removed, read in one statement (deletedCounts.js), so a
-        // visitor number is never handed out twice; without the deleted_record_counts table it falls back to the count below
+        // delete never hands a visitor number out twice; without the deleted_record_counts table it falls back to the count below
         db.get(deletedCounts.VISITOR_NUMBER_SQL, [], (totalErr, totalRow) => {
             const total = Number(totalRow?.count);
             if (!totalErr && Number.isFinite(total)) return resolve(total + 1);
