@@ -75,7 +75,6 @@ test('the place on the tree: the newest leaves only, and not known while it depe
     assert.equal(placeOf(leaf(2), all.slice(0, 15), 15, until), 'made-room', 'enough of them have one');
     // it made room when the 15th newer one came
     assert.deepEqual([leaf(25), leaf(10), leaf(26)].map((one) => roomSince(one, all, 15)), [leaf(40).createdAt, leaf(25).createdAt, null]);
-    assert.equal(roomSince(leaf(24), all.map((l) => leaf(l.id, l.id !== 30)), 15), leaf(40).createdAt);
 });
 
 test('a new leaf hangs on the tree when the ones before it had their turn at the bottom of the wall, for as long as the staff set', () => {

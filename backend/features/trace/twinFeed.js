@@ -30,14 +30,11 @@ const query = on('twin-feed');
 const READ_MS = 8000;
 const MAX_OUT = 100;
 const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
-function sender(ask) {
-    let out = 0;
-    return async (sql, params) => {
-        if (out >= MAX_OUT) throw noAnswer();
-        out += 1;
-        try { return await ask(sql, params); } finally { out -= 1; }
-    };
-}
+const sender = (ask, out = 0) => async (sql, params) => {
+    if (out >= MAX_OUT) throw noAnswer();
+    out += 1;
+    try { return await ask(sql, params); } finally { out -= 1; }
+};
 const send = sender(query), sendSheet = sender(on('twin-sheet'));
 async function pageQuery(sql, params) {
     const answer = send(sql, params);

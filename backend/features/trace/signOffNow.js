@@ -16,14 +16,12 @@ const SLACK_MS = 2000;               // created_at has whole seconds, and a list
 const LATE_MS = ASK_MS + 65 * 1000;
 const EMAIL_SOON_MS = 30 * 1000;
 const EMAIL_TRY_MS = 150 * 1000;     // a mail server that does not answer keeps a try open for 2 minutes
-const EMAIL_QUICK_MS = 1000;
 const AGAIN_MS = 60 * 1000;          // email_sent_at is written right after the first email, so a later time is another one
 const LATE_WALL_MS = 60 * 60 * 1000; // a wall that was off loads the leaf when it is on again: then only the time is told
 const PART_MS = 3000;                // the wait for all parts together. The page gives up after 12 s, the journey may take 8
 const SPARE = 100;                   // so many of the newest sign offs may have no leaf before the count gives up
-// How the walls show new leaves (planLeafLandingFlight in frontend/tree/tree.js, startFlight in frontend/3dTree/feedback-leaves.js):
-// each stands at the bottom for "Time at the bottom middle" and then flies to the tree. free: from when it leaves until the next
-// one may stand there, at most, fly: the longest flight, both in ms
+// A new leaf stands at the bottom of the wall for "Time at the bottom middle" and then flies to the tree (frontend/tree/tree.js and
+// 3dTree/feedback-leaves.js). free: from when it leaves until the next one stands there, fly: the longest flight, in ms
 const WALLS = { '2d': { free: 2500, fly: () => 6500 }, '3d': { free: 5500, fly: (floatMs) => floatMs * 1.17 } };
 
 const DAY_MS = 86400000;
@@ -72,24 +70,22 @@ function drawn(pledge, texts) {
     return word(read) || word(all) ? null : true;
 }
 
-// The tree shows the newest leaves only ("Maximum Visible Leaves"). leaves: newest first. The oldest one that is still shown, or
-// null while there is room for all
-const oldestShown = (leaves, max) => (leaves.length >= max ? leaves[max - 1] : null);
-const madeRoom = (leaf, edge) => !!edge && (leaf.createdAt < edge.createdAt || (leaf.createdAt === edge.createdAt && leaf.id < edge.id));
+// The tree shows the newest leaves only ("Maximum Visible Leaves"). leaves: newest first. Since when there are enough newer ones
+// that a leaf makes room, null while there are too few
+const older = (a, b) => a.createdAt < b.createdAt || (a.createdAt === b.createdAt && a.id < b.id);
+const roomSince = (leaf, leaves, max) => leaves.filter((l) => older(leaf, l)).at(-max)?.createdAt ?? null;
 // sure: false for a leaf that the tree may leave out ('unsure' when it depends on such a one). until: the time of the last leaf
 // that was read, 0 when all were
 function placeOf(leaf, leaves, max, until = 0) {
-    if (madeRoom(leaf, oldestShown(leaves.filter((l) => l.sure), max))) return 'made-room';
-    return leaf.createdAt <= until || madeRoom(leaf, oldestShown(leaves, max)) ? 'unsure' : 'shown';
+    if (roomSince(leaf, leaves.filter((l) => l.sure), max) !== null) return 'made-room';
+    return leaf.createdAt <= until || roomSince(leaf, leaves, max) !== null ? 'unsure' : 'shown';
 }
-// since when enough newer leaves are there that it makes room, null while there are too few
-const roomSince = (leaf, leaves, max) => leaves.filter((l) => l.sure && madeRoom(leaf, l)).at(-max)?.createdAt ?? null;
 // When a leaf that a wall loaded hangs on the tree at the latest: the ones before it take their turn first. A wall loads a leaf
 // at most ASK_MS after its save, and never later than one that came after it. holdMs, floatMs: the settings of the staff
 function restAt(leaf, load, leaves, { holdMs, floatMs }) {
     const { free, fly } = WALLS[load.kind], turn = holdMs + free;
     let turns = 1, end = load.at + turn;
-    for (const l of leaves) if (madeRoom(l, leaf)) { turns += 1; end = Math.max(end, Math.min(load.at, l.createdAt + ASK_MS) + turns * turn); }
+    for (const l of leaves) if (older(l, leaf)) { turns += 1; end = Math.max(end, Math.min(load.at, l.createdAt + ASK_MS) + turns * turn); }
     return end + fly(floatMs);
 }
 
@@ -180,7 +176,7 @@ function emailNow(f) {
     const known = ['here', 'off'].includes(f.record.state) || f.saved !== 'saved';
     const later = known ? '' : f.record.state === 'unread' ? ' Whether one was sent later could not be read.' : ' Whether one was sent later is not known.';
     // it did not leave, the mail server did not answer in time, or the limit of the kiosk held it back (visitorLimit.js)
-    if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ms > 0 ? ` The try ended after ${dur(ms)}.` : ''}${ms !== null && ms < EMAIL_QUICK_MS ? ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.' : ''}${later}`);
+    if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ms > 0 ? ` The try ended after ${dur(ms)}.` : ''}${ms !== null && ms < 1000 ? ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.' : ''}${later}`);
     // the email starts only after the answer that the feedback is saved (feedback/routes.js)
     if (!state && (f.outcome === 'error' || f.outcome === 'save_unknown')) return say('not-started', null, `None was sent, because the visitor was not told that the feedback is saved.${later}`);
     if (state === 'queued' && age >= -SLACK_MS && age < EMAIL_TRY_MS) return say('on-its-way', null, `On its way to the mail server.${age < EMAIL_SOON_MS ? '' : ' The end of the try is not recorded yet.'}`);
@@ -283,7 +279,7 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = () => 
         facts.drawn = state === 'archived' ? true : is === null ? 'cut' : is === undefined ? null : is; // only a leaf that was drawn is kept
         if (createdAt) Object.assign(facts, { from: Math.min(arrived, createdAt), year: year(createdAt) });
         // both walls can have loaded it, the second one later
-        if (createdAt && leaves) Object.assign(facts, { place: placeOf(leaf, leaves.list, max, leaves.until), roomAt: roomSince(leaf, leaves.list, max), restsAt: Math.max(...loads.map((load) => restAt(leaf, load, leaves.list, arrival(tree)))) });
+        if (createdAt && leaves) Object.assign(facts, { place: placeOf(leaf, leaves.list, max, leaves.until), roomAt: roomSince(leaf, leaves.list.filter((l) => l.sure), max), restsAt: Math.max(...loads.map((load) => restAt(leaf, load, leaves.list, arrival(tree)))) });
         if (there && row.email_sent_at) facts.email.sentAt = +row.email_sent_at;
         return { leaf: leafNow(facts), email: emailNow(facts), row };
     } finally {

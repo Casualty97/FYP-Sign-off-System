@@ -462,7 +462,6 @@ test('the lists of all pages come through while many sheets of different sign of
     } finally {
         answer = () => [];
         ends.forEach((end) => end([]));
-        for (let i = 0; i < 12; i += 1) await settle();
     }
 });
 
