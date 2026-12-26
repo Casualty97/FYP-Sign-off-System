@@ -59,7 +59,7 @@
 //
 // 2. ADMIN INTERVENTION ALERTS
 //    GET /intervention-alerts         - Return dashboard alerts for food waste, low pledge rate, negative feedback and upload risk (DONE BY CAEDEN)
-//    getInterventionAlertsFromRows    - Build severity-ranked staff action alerts from recent feedback, pledges and health checks (DONE BY CAEDEN)
+//    getInterventionAlerts            - Build severity-ranked staff action alerts from the counts of alertCounts.js and the health checks (DONE BY CAEDEN, <Jun Kai/>)
 //    resolveHealthDetails fallback    - Keep alerts route available even when camera/storage health checks fail (DONE BY CAEDEN)
 //
 // FIND COMMAND
@@ -361,7 +361,7 @@ const PASSPORT_MAX_STAMPS = Object.keys(PASSPORT_STAMP_LABELS).length + Object.k
 function parsePassportMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -489,62 +489,23 @@ function buildJourneyPassport(rows) {
     };
 }
 
-// Dashboard intervention alerts for staff action.
-router.get('/intervention-alerts', auth.requireAuth, (req, res) => {
-    const activeCampaign = getActiveCampaignSettings();
-    const feedbackQuery = `
-        SELECT id, comment, metadata, photo_path, processed_photo_path, created_at
-        FROM feedback
-        WHERE is_active = 1
-          AND archive_status = 'not_archived'
-          AND created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
-        ORDER BY created_at DESC
-        LIMIT 800
-    `;
-
-    const answersQuery = `
-        SELECT fa.answer_value AS text, q.question_text AS question, fa.created_at
-        FROM feedback_answers fa
-        JOIN feedback f ON fa.feedback_id = f.id
-        LEFT JOIN questions q ON fa.question_id = q.id
-        WHERE fa.answer_value IS NOT NULL
-          AND TRIM(fa.answer_value) != ''
-          AND f.is_active = 1
-          AND f.archive_status = 'not_archived'
-          AND fa.created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
-        ORDER BY fa.created_at DESC
-        LIMIT 800
-    `;
-
-    db.all(feedbackQuery, [], (feedbackErr, feedbackRows) => {
-        if (feedbackErr) {
-            console.error('Error loading intervention feedback data:', feedbackErr);
-            return res.status(500).json({ success: false, error: feedbackErr.message });
+// Dashboard intervention alerts for staff action. <Jun Kai start> The database counts, see alertCounts.js
+router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
+    try {
+        const activeCampaign = getActiveCampaignSettings(), counts = await require('./alertCounts').read();
+        let health = null;
+        try {
+            health = resolveHealthDetails();
+        } catch (healthError) {
+            console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-
-        db.all(answersQuery, [], async (answersErr, answerRows) => {
-            if (answersErr) {
-                console.error('Error loading intervention answer data:', answersErr);
-                return res.status(500).json({ success: false, error: answersErr.message });
-            }
-
-            let health = null;
-            try {
-                health = resolveHealthDetails();
-            } catch (healthError) {
-                console.warn('Intervention alert health check unavailable:', healthError.message);
-            }
-
-            const alerts = await getInterventionAlertsFromRows(feedbackRows || [], answerRows || [], health, activeCampaign);
-            res.json({
-                success: true,
-                generatedAt: new Date().toISOString(),
-                activeCampaign,
-                alerts
-            });
-        });
-    });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign) });
+    } catch (error) {
+        console.error('Error loading the numbers for the alerts:', error);
+        res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
+    }
 });
+// <Jun Kai end>
 
 // RP Xperience Centre Journey Passport dashboard summary for repeat engagement tracking.
 router.get('/journey-passport', auth.requireAuth, (req, res) => {
@@ -1108,99 +1069,24 @@ router.post('/keep-alive', auth.requireAuth, (req, res) => {
 // ==================== 5. DASHBOARD ROUTES ====================
 
 // <Jun Kai start>
-// A count that could not be read because the database does not answer is an error, not a 0: the Dashboard then keeps the
-// numbers it has, or says that they could not be loaded
-const notRead = (err) => require('../../core/dbErrors').NOT_ANSWERING.includes(err.code);
-const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The database does not answer, so the feedback numbers could not be read' });
+// A count that could not be read is an error, not a 0, whatever the reason was: the Dashboard then keeps the numbers it
+// has and says from when they are, or says that they could not be loaded
+const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The feedback numbers could not be read from the database' });
 // <Jun Kai end>
 
-// Dashboard data endpoint - FEEDBACK ONLY (matches Feedback Data page filters)
-router.get('/dashboard', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    console.debug('📊 Fetching dashboard data (feedback only, SGT timezone)...');
-    
-    // ── All queries now use DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) for consistency ──
-    // This ensures all date comparisons happen in Singapore timezone
-    
-    // ── Queries (FEEDBACK ONLY) ──────────────────────────────────────────
-    // Feedback submitted today (SGT) - matches "Today" filter
-    const feedbackTodayQuery = `
-        SELECT COUNT(*) as count 
-        FROM feedback 
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) = DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND is_active = 1 
-          AND archive_status = 'not_archived'
-    `;
-    
-    // Feedback submitted this week (SGT) - matches "This Week" filter (Mon-Today)
-    // WEEKDAY() returns 0=Monday, 6=Sunday
-    const feedbackThisWeekQuery = `
-        SELECT COUNT(*) as count 
-        FROM feedback 
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) >= DATE_SUB(DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00')), INTERVAL WEEKDAY(CONVERT_TZ(NOW(), '+00:00', '+08:00')) DAY)
-          AND DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) <= DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND is_active = 1 
-          AND archive_status = 'not_archived'
-    `;
-    
-    // Feedback submitted this month (SGT) - matches "This Month" filter (1st-Today)
-    const feedbackThisMonthQuery = `
-        SELECT COUNT(*) as count 
-        FROM feedback 
-        WHERE YEAR(CONVERT_TZ(created_at, '+00:00', '+08:00')) = YEAR(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND MONTH(CONVERT_TZ(created_at, '+00:00', '+08:00')) = MONTH(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) <= DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
-          AND is_active = 1 
-          AND archive_status = 'not_archived'
-    `;
-    // ─────────────────────────────────────────────────────────────────────
-
-    // Execute queries
-    db.get(feedbackTodayQuery, [], (err, feedbackToday) => {
-        if (err) {
-            console.error('❌ Error fetching today\'s feedback:', err);
-            if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
-            feedbackToday = { count: 0 };
-        }
-        
-        db.get(feedbackThisWeekQuery, [], (err, feedbackThisWeek) => {
-            if (err) {
-                console.error('❌ Error fetching this week\'s feedback:', err);
-                if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
-                feedbackThisWeek = { count: 0 };
-            }
-            
-            db.get(feedbackThisMonthQuery, [], (err, feedbackThisMonth) => {
-                if (err) {
-                    console.error('❌ Error fetching this month\'s feedback:', err);
-                    if (notRead(err)) return sayNotRead(res); // <Jun Kai/>
-                    feedbackThisMonth = { count: 0 };
-                }
-                
-                // Compile stats - FEEDBACK ONLY
-                const stats = {
-                    feedbackToday: feedbackToday?.count || 0,
-                    feedbackThisWeek: feedbackThisWeek?.count || 0,
-                    feedbackThisMonth: feedbackThisMonth?.count || 0,
-                    // Keep feedbackSubmissions for backward compatibility
-                    feedbackSubmissions: feedbackThisMonth?.count || 0,
-                    // Timezone info for debugging
-                    timezone: 'Asia/Singapore (UTC+8) - using DATE(CONVERT_TZ) for all queries'
-                };
-                
-                console.debug('📊 Dashboard stats (feedback only, SGT DATE filtering):', {
-                    feedbackToday: stats.feedbackToday,
-                    feedbackThisWeek: stats.feedbackThisWeek,
-                    feedbackThisMonth: stats.feedbackThisMonth
-                });
-                
-                res.json({
-                    success: true,
-                    stats: stats
-                });
-            });
-        });
-    });
+// <Jun Kai start>
+// The sign offs of today, this week and this month (signOffDays.js says what counts)
+const signOffDays = require('./signOffDays');
+router.get('/dashboard', auth.requireAuth, async (req, res) => {
+    try {
+        const { today, week, month } = await signOffDays.totals();
+        res.json({ success: true, stats: { feedbackToday: today, feedbackThisWeek: week, feedbackThisMonth: month, feedbackSubmissions: month, timezone: 'Asia/Singapore (UTC+8)' } });
+    } catch (error) {
+        console.error('❌ Error fetching the feedback numbers:', error);
+        sayNotRead(res);
+    }
 });
+// <Jun Kai end>
 
 // Staff-facing sustainability summary for school reporting.
 router.get('/school-summary', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
@@ -1233,7 +1119,7 @@ router.get('/school-summary', auth.requireAuth, auth.requireAdmin, (req, res) =>
         rows.forEach(row => {
             let metadata = {};
             try {
-                metadata = row.metadata ? JSON.parse(row.metadata) : {};
+                metadata = row.metadata ? Object(JSON.parse(row.metadata)) : {}; // <Jun Kai/> a damaged one can hold the word null
             } catch {
                 metadata = {};
             }
@@ -1330,9 +1216,8 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
     queryKeys.forEach(key => {
         db.get(queries[key], [], (err, result) => {
             if (err) {
-                console.error(`❌ Error fetching ${key}:`, err);
-                if (notRead(err)) unread = true; // <Jun Kai/>
-                results[key] = 0;
+                if (!unread) console.error(`❌ Error fetching ${key}:`, err); // <Jun Kai/> one line for one failed answer
+                unread = true; // <Jun Kai/>
             } else {
                 results[key] = result.count || 0;
             }
@@ -1351,186 +1236,34 @@ router.get('/feedback-stats', auth.requireAuth, (req, res) => { // <Jun Kai/> si
     });
 });
 
-// Get real feedback trends for line chart (FEEDBACK ONLY)
-router.get('/visitor-trends', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    const range = req.query.range || 'week';
-    let days = 7;
-    
-    if (range === 'month') days = 30;
-    if (range === 'year') days = 365;
-    
-    console.debug(`📈 Fetching REAL feedback trends for last ${days} days (SGT)...`);
-    
-    // SGT offset
-    const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;
-    
-    // Query feedback data grouped by date (in SGT)
-    // CONVERT_TZ converts from UTC to SGT for proper day grouping
-    // Use SGT-based date filtering to match chart iteration
-    const feedbackQuery = `
-        SELECT 
-            DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d') as date,
-            COUNT(*) as feedback
-        FROM feedback
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) >= DATE(DATE_SUB(CONVERT_TZ(NOW(), '+00:00', '+08:00'), INTERVAL ? DAY))
-        AND is_active = 1
-        AND archive_status = 'not_archived'
-        GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d')
-        ORDER BY date ASC
-    `;
-    
-    db.pool.query(feedbackQuery, [days], (err, feedbackResults) => {
-        if (err) {
-            console.error('❌ Error fetching feedback trends:', err);
-            return res.status(500).json({ 
-                success: false, 
-                error: err.message 
-            });
-        }
-        
-        console.debug(`📊 Raw feedback results: ${feedbackResults ? feedbackResults.length : 0} rows`);
-        if (feedbackResults && feedbackResults.length > 0) {
-            console.debug('   Sample:', feedbackResults[0]);
-        }
-        
-        // Build feedback map
-        const feedbackMap = {};
-        if (feedbackResults && feedbackResults.length > 0) {
-            feedbackResults.forEach(r => {
-                let dateStr;
-                if (r.date instanceof Date) {
-                    const year = r.date.getUTCFullYear();
-                    const month = String(r.date.getUTCMonth() + 1).padStart(2, '0');
-                    const day = String(r.date.getUTCDate()).padStart(2, '0');
-                    dateStr = `${year}-${month}-${day}`;
-                } else if (typeof r.date === 'string') {
-                    dateStr = r.date.split(' ')[0];
-                } else {
-                    console.warn('⚠️  Unexpected date format:', typeof r.date, r.date);
-                    return;
-                }
-                feedbackMap[dateStr] = parseInt(r.feedback) || 0;
-            });
-        }
-        
-        console.debug('📊 Feedback map keys:', Object.keys(feedbackMap));
-        console.debug('📊 Feedback map FULL:', feedbackMap);
-
-        // Build labels and data arrays using SGT dates
-        const labels = [];
-        const feedbackData = [];
-        
-        // Use SGT for date iteration
-        const sgtNow = new Date(Date.now() + SGT_OFFSET_MS);
-        
-        for (let i = days - 1; i >= 0; i--) {
-            // Calculate date in SGT
-            const sgtDate = new Date(sgtNow);
-            sgtDate.setUTCDate(sgtDate.getUTCDate() - i);
-            
-            const dateStr = sgtDate.getUTCFullYear() + '-' +
-                           String(sgtDate.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                           String(sgtDate.getUTCDate()).padStart(2, '0');
-            
-            // Format label
-            const dayName = new Date(dateStr + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'short' });
-            const dateLabel = new Date(dateStr + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            labels.push(`${dayName}\n${dateLabel}`);
-            
-            const feedback = feedbackMap[dateStr] || 0;
-            feedbackData.push(feedback);
-        }
-        
-        // Calculate total for debugging
-        const totalFeedback = feedbackData.reduce((a, b) => a + b, 0);
-        
-        console.debug(`✅ Found REAL feedback trends: ${feedbackResults.length} days with data`);
-        console.debug(`📈 Total feedback in range: ${totalFeedback}`);
-        console.debug('📊 Final feedback data:', feedbackData);
-        
-        res.json({
-            success: true,
-            data: {
-                labels,
-                feedbackData
-                // No visitorData - feedback only
-            }
-        });
-    });
+// <Jun Kai start>
+// Feedback per day of the last week, 30 days or year
+router.get('/visitor-trends', auth.requireAuth, async (req, res) => {
+    try {
+        const { range } = req.query, days = await signOffDays.lastDays(range === 'year' ? 365 : range === 'month' ? 30 : 7);
+        res.json({ success: true, data: { labels: days.map((day) => signOffDays.label(day.date)), feedbackData: days.map((day) => day.feedback) } });
+    } catch (error) {
+        console.error('❌ Error fetching feedback trends:', error);
+        sayNotRead(res);
+    }
 });
 
-// Get daily digital tree leaf and pledge counts for admin handover/reporting.
-router.get('/leaf-pledge-trends', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    const days = Math.min(30, Math.max(1, Number(req.query.days) || 6));
-    console.debug(`🌿 Fetching leaf and pledge trends for last ${days} days (SGT)...`);
-
-    const trendQuery = `
-        SELECT
-            DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d') AS date,
-            COUNT(*) AS leaves,
-            SUM(CASE WHEN comment IS NOT NULL AND TRIM(comment) != '' THEN 1 ELSE 0 END) AS pledges
-        FROM feedback
-        WHERE DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) >= DATE(DATE_SUB(CONVERT_TZ(NOW(), '+00:00', '+08:00'), INTERVAL ? DAY))
-          AND is_active = 1
-          AND archive_status = 'not_archived'
-        GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+08:00'), '%Y-%m-%d')
-        ORDER BY date ASC
-    `;
-
-    db.pool.query(trendQuery, [days - 1], (err, rows) => {
-        if (err) {
-            console.error('❌ Error fetching leaf and pledge trends:', err);
-            return res.status(500).json({ success: false, error: err.message });
-        }
-
-        const rowMap = {};
-        (rows || []).forEach(row => {
-            const dateStr = row.date instanceof Date
-                ? `${row.date.getUTCFullYear()}-${String(row.date.getUTCMonth() + 1).padStart(2, '0')}-${String(row.date.getUTCDate()).padStart(2, '0')}`
-                : String(row.date || '').split(' ')[0];
-
-            rowMap[dateStr] = {
-                leaves: Number(row.leaves) || 0,
-                pledges: Number(row.pledges) || 0
-            };
-        });
-
-        const labels = [];
-        const dates = [];
-        const leafData = [];
-        const pledgeData = [];
-        const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;
-        const sgtNow = new Date(Date.now() + SGT_OFFSET_MS);
-
-        for (let i = days - 1; i >= 0; i--) {
-            const sgtDate = new Date(sgtNow);
-            sgtDate.setUTCDate(sgtDate.getUTCDate() - i);
-
-            const dateStr = `${sgtDate.getUTCFullYear()}-${String(sgtDate.getUTCMonth() + 1).padStart(2, '0')}-${String(sgtDate.getUTCDate()).padStart(2, '0')}`;
-            const labelDate = new Date(`${dateStr}T00:00:00Z`);
-            const dayName = labelDate.toLocaleDateString('en-US', { weekday: 'short' });
-            const dateLabel = labelDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-            const counts = rowMap[dateStr] || { leaves: 0, pledges: 0 };
-
-            dates.push(dateStr);
-            labels.push(`${dayName}\n${dateLabel}`);
-            leafData.push(counts.leaves);
-            pledgeData.push(counts.pledges);
-        }
-
+// Daily digital tree leaf and pledge counts: a sign off grows a leaf on its day
+router.get('/leaf-pledge-trends', auth.requireAuth, async (req, res) => {
+    try {
+        const days = await signOffDays.lastDays(Math.min(30, Math.max(1, Math.floor(Number(req.query.days)) || 6)));
+        const leafData = days.map((day) => day.feedback), pledgeData = days.map((day) => day.pledges);
+        const total = (list) => list.reduce((sum, value) => sum + value, 0);
         res.json({
             success: true,
-            data: {
-                labels,
-                dates,
-                leafData,
-                pledgeData,
-                totalLeaves: leafData.reduce((sum, value) => sum + value, 0),
-                totalPledges: pledgeData.reduce((sum, value) => sum + value, 0)
-            }
+            data: { labels: days.map((day) => signOffDays.label(day.date)), dates: days.map((day) => day.date), leafData, pledgeData, totalLeaves: total(leafData), totalPledges: total(pledgeData) }
         });
-    });
+    } catch (error) {
+        console.error('❌ Error fetching leaf and pledge trends:', error);
+        sayNotRead(res);
+    }
 });
+// <Jun Kai end>
 
 
 // Database test endpoint
@@ -1580,102 +1313,7 @@ router.get('/test-db', auth.requireAuth, auth.requireAdmin, (req, res) => { // <
 router.get('/feedback/:id/thumb/:kind', auth.requireAuth, require('./photoThumb').handler);
 // <Jun Kai end>
 
-router.get('/feedback', auth.requireAuth, (req, res) => { // <Jun Kai/> signed-in admins only
-    console.debug('🔍 Fetching ALL feedback data (pagination handled by frontend)...');
-    
-    // Get ALL feedback data (no LIMIT/OFFSET - frontend handles pagination like archive page)
-    // DATE_FORMAT returns SGT datetime as string for consistent display
-    const query = `
-        SELECT 
-            f.id,
-            u.name,
-            u.email_encrypted,
-            u.visit_count as visits,
-            f.comment as pledge,
-            f.data_retention,
-            f.photo_path,
-            f.processed_photo_path,
-            DATE_FORMAT(CONVERT_TZ(f.created_at, '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s') as date,
-            f.admin_notes
-        FROM feedback f
-        JOIN users u ON f.user_id = u.id
-        WHERE f.is_active = 1 AND f.archive_status = 'not_archived'
-        ORDER BY f.created_at DESC
-    `;
-    
-    db.all(query, [], (err, feedbackRows) => {
-        if (err) {
-            console.error('❌ Error fetching feedback data:', err);
-            return res.status(500).json({ 
-                success: false,
-                error: 'Database error: ' + err.message 
-            });
-        }
-        
-        // Now get question answers for each feedback
-        const feedbackWithAnswers = [];
-        let processed = 0;
-        
-        if (feedbackRows.length === 0) {
-            console.debug('✅ No feedback data found');
-            return res.json({
-                success: true,
-                feedback: []
-            });
-        }
-        
-        feedbackRows.forEach(feedback => {
-            // Get question answers for this feedback
-            const answersQuery = `
-                SELECT 
-                    q.question_text,
-                    q.question_type,
-                    fa.answer_value,
-                    qo.option_label
-                FROM feedback_answers fa
-                JOIN questions q ON fa.question_id = q.id
-                LEFT JOIN question_options qo ON (
-                    q.question_type = 'choice' 
-                    AND fa.answer_value = qo.id
-                )
-                WHERE fa.feedback_id = ?
-                ORDER BY q.display_order ASC
-            `;
-            
-            db.all(answersQuery, [feedback.id], (err, answers) => {
-                if (err) {
-                    console.error('❌ Error fetching answers for feedback:', feedback.id, err);
-                    // Continue without answers
-                    feedbackWithAnswers.push({
-                        ...feedback,
-                        question_answers: []
-                    });
-                } else {
-                    feedbackWithAnswers.push({
-                        ...feedback,
-                        question_answers: answers
-                    });
-                }
-                
-                processed++;
-                
-                if (processed === feedbackRows.length) {
-                    console.debug(`✅ Found ${feedbackWithAnswers.length} feedback entries with answers`);
-                    // <Jun Kai start> back into the order of the first query (newest first): the rows were added as each
-                    // row's answers query finished, so the list reached the page in a different order on every load
-                    const place = new Map(feedbackRows.map((row, index) => [row.id, index]));
-                    feedbackWithAnswers.sort((a, b) => place.get(a.id) - place.get(b.id));
-                    // <Jun Kai end>
-                    
-                    res.json({
-                        success: true,
-                        feedback: feedbackWithAnswers
-                    });
-                }
-            });
-        });
-    });
-});
+router.get('/feedback', auth.requireAuth, require('./feedbackList').list(false)); // <Jun Kai/> signed-in admins only
 
 router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
     console.debug('Fetching flagged feedback using keyword analysis...');
@@ -1923,9 +1561,6 @@ function getAnalysisModelName(mode) {
     }
 }
 
-let activeFeedbackAnalysisController = null;
-let activeFeedbackAnalysisRunId = 0;
-
 function createAbortError(message = 'Feedback analysis was cancelled') {
     const abortError = new Error(message);
     abortError.name = 'AbortError';
@@ -2146,42 +1781,6 @@ function buildTimelineFromItems(items) {
 }
 
 
-function formatSgtDateKey(date) {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Asia/Singapore',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    }).formatToParts(date);
-    const lookup = Object.fromEntries(parts.map(part => [part.type, part.value]));
-    return `${lookup.year}-${lookup.month}-${lookup.day}`;
-}
-
-function getSgtDateKey(value) {
-    const date = value ? new Date(value) : new Date();
-    if (Number.isNaN(date.getTime())) return '';
-    return formatSgtDateKey(date);
-}
-
-function getSgtWeekStartKey(daysAgo = 0) {
-    const now = new Date();
-    const sgtNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Singapore' }));
-    sgtNow.setDate(sgtNow.getDate() - daysAgo);
-    const day = sgtNow.getDay();
-    const mondayOffset = day === 0 ? 6 : day - 1;
-    sgtNow.setDate(sgtNow.getDate() - mondayOffset);
-    return formatSgtDateKey(sgtNow);
-}
-
-function parseAlertMetadata(metadata) {
-    if (!metadata || typeof metadata !== 'string') return {};
-    try {
-        return JSON.parse(metadata);
-    } catch {
-        return {};
-    }
-}
-
 function buildInterventionAlert(id, severity, title, message, suggestedAction, metric) {
     return {
         id,
@@ -2208,77 +1807,49 @@ function getCampaignKeywordList(campaign) {
     return keywords.map(keyword => normalizeInsightText(keyword).toLowerCase()).filter(Boolean);
 }
 
-async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, campaign = null) {
-    const todayKey = getSgtDateKey();
-    const thisWeekStart = getSgtWeekStartKey(0);
-    const previousWeekStart = getSgtWeekStartKey(7);
-    const textItems = [];
+// <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
+function getInterventionAlerts(counts, health, campaign = null) {
+    const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
+    const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
+    const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
 
-    (feedbackRows || []).forEach(row => {
-        const metadata = parseAlertMetadata(row.metadata);
-        const dateKey = getSgtDateKey(row.created_at);
-        // <Jun Kai/> a pledge says nothing about the visit, so only the answers are read below
-        row._alertMetadata = metadata;
-        row._alertDateKey = dateKey;
-    });
-
-    (answerRows || []).forEach(row => {
-        const text = normalizeInsightText(row.text);
-        if (rulesCanRead(text)) { // <Jun Kai/>
-            textItems.push({
-                text,
-                question: row.question, // <Jun Kai/>
-                dateKey: getSgtDateKey(row.created_at),
-                created_at: row.created_at,
-                source: 'Answer'
-            });
-        }
-    });
-
-    const todayFeedback = (feedbackRows || []).filter(row => row._alertDateKey === todayKey);
-    const todayPledges = todayFeedback.filter(row => normalizeInsightText(row.comment).length > 0);
-    const todayPhotos = todayFeedback.filter(row => row.photo_path || row.processed_photo_path);
-    const pledgeRate = todayFeedback.length > 0 ? todayPledges.length / todayFeedback.length : 1;
-    const photoRate = todayFeedback.length > 0 ? todayPhotos.length / todayFeedback.length : 1;
-
-    const thisWeekItems = textItems.filter(item => item.dateKey >= thisWeekStart);
-    const previousWeekItems = textItems.filter(item => item.dateKey >= previousWeekStart && item.dateKey < thisWeekStart);
-    const opinionsThisWeek = thisWeekItems.map(item => judge(item.text, item.question)).filter(one => one.words.length > 0); // <Jun Kai/> the rule of Feedback Reports
-    const negativeThisWeek = opinionsThisWeek.filter(one => one.tone === 'negative'); // <Jun Kai/>
-
+    const texts = counts.texts.map(item => ({ ...item, text: normalizeInsightText(item.text) })).filter(item => rulesCanRead(item.text));
+    const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
+    const thisWeek = texts.filter(item => item.thisWeek);
+    // what needs a review is not archived yet; a topic is compared with all of last week, archived or not
+    const judged = thisWeek.map(item => ({ open: item.open, ...judge(item.text, item.question) })).filter(one => one.words.length > 0); // the rule of Feedback Reports
+    const answersThisWeek = sum(thisWeek, 'open'), opinionsThisWeek = sum(judged, 'open');
+    const negativeThisWeek = sum(judged.filter(one => one.tone === 'negative'), 'open');
+    // <Jun Kai end>
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
     const focusKeywords = campaignKeywords.length > 0 ? campaignKeywords : foodWasteKeywords;
-    const focusThisWeek = thisWeekItems.filter(item => names(item.text, focusKeywords)); // <Jun Kai/> whole words
-    const focusPreviousWeek = previousWeekItems.filter(item => names(item.text, focusKeywords)); // <Jun Kai/>
-    const pendingPledges = (feedbackRows || []).filter(row => {
-        const metadata = row._alertMetadata || {};
-        return normalizeInsightText(row.comment) && metadata.pledgeStatus === 'pending';
-    });
+    const about = (items) => sum(items.filter(item => names(item.text, focusKeywords)), 'n'); // <Jun Kai/> whole words
+    const focusThisWeek = about(thisWeek), focusPreviousWeek = about(texts.filter(item => !item.thisWeek)); // <Jun Kai/>
 
     const alerts = [];
 
-    if (focusThisWeek.length >= 2 && focusThisWeek.length >= Math.max(2, Math.ceil(focusPreviousWeek.length * 1.5))) {
+    if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
         const focusTitle = campaign?.title ? `${campaign.title} comments increased this week` : 'Food waste comments increased this week';
         alerts.push(buildInterventionAlert(
             campaign?.title ? 'campaign-focus-comments' : 'food-waste-complaints',
-            focusThisWeek.length >= 4 ? 'high' : 'medium',
+            focusThisWeek >= 4 ? 'high' : 'medium',
             focusTitle,
-            `${focusThisWeek.length} campaign-related concern(s) were detected this week, compared with ${focusPreviousWeek.length} last week.`,
+            `${focusThisWeek} campaign-related concern(s) were detected this week, compared with ${focusPreviousWeek} last week.`,
             campaign?.title
                 ? 'Review recent feedback against the active campaign focus and update pledge examples if the same issue repeats.'
                 : 'Review recent free-text feedback for food waste patterns and share the repeated issue with the sustainability or operations lead.',
-            `${focusThisWeek.length} this week`
+            `${focusThisWeek} this week`
         ));
     }
 
-    if (todayFeedback.length >= 3 && pledgeRate < 0.4) {
+    if (todayFeedback >= 3 && pledgeRate < 0.4) {
         alerts.push(buildInterventionAlert(
             'low-pledge-rate-today',
             pledgeRate < 0.2 ? 'high' : 'medium',
             'Low pledge rate today',
-            `${todayPledges.length} of ${todayFeedback.length} visitor(s) submitted a pledge today.`,
+            `${todayPledges} of ${todayFeedback} visitor(s) submitted a pledge today.`,
             campaign?.title
                 ? `Check whether the pledge step is visible and whether the ${campaign.title} examples are clear enough for visitors.`
                 : 'Check whether the pledge step is enabled, visible, and easy to complete. Consider refreshing the pledge examples for the current campaign.',
@@ -2286,44 +1857,45 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
         ));
     }
 
-    const manyNegativeAnswers = asksForReview(negativeThisWeek.length, opinionsThisWeek.length); // <Jun Kai/>
-    if (manyNegativeAnswers || pendingPledges.length >= 2) {
+    const manyNegativeAnswers = asksForReview(negativeThisWeek, opinionsThisWeek); // <Jun Kai/>
+    if (manyNegativeAnswers || counts.waiting >= 2) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
-            (manyNegativeAnswers && negativeThisWeek.length >= 5) || pendingPledges.length >= 4 ? 'high' : 'medium', // <Jun Kai/>
+            (manyNegativeAnswers && negativeThisWeek >= 5) || counts.waiting >= 4 ? 'high' : 'medium', // <Jun Kai/>
             manyNegativeAnswers ? 'Negative feedback needs review' : 'Pledges wait for a decision', // <Jun Kai/>
-            `${negativeThisWeek.length} of ${opinionsThisWeek.length} opinions are negative this week (answers read: ${thisWeekItems.length}). Pledges waiting for a decision: ${pendingPledges.length}.`, // <Jun Kai/>
+            `${negativeThisWeek} of ${opinionsThisWeek} opinions are negative this week (answers read: ${answersThisWeek}). Pledges waiting for a decision: ${counts.waiting}.`, // <Jun Kai/>
             // <Jun Kai start>
             manyNegativeAnswers ? 'Open the feedback insight summary and pledge moderation table, then resolve the repeated concern before the next kiosk session.' : 'Open the Pledgeboard page and approve or reject the pledges that wait.',
-            manyNegativeAnswers ? `${negativeThisWeek.length} negative` : `${pendingPledges.length} waiting`
+            manyNegativeAnswers ? `${negativeThisWeek} negative` : `${counts.waiting} waiting`
             // <Jun Kai end>
         ));
     }
 
     const storageIssue = health?.storage && health.storage.ok === false;
-    const cameraIssue = health?.camera && health.camera.ok === false;
-    if (storageIssue || cameraIssue || (todayFeedback.length >= 3 && photoRate < 0.25)) {
-        const severity = storageIssue || cameraIssue ? 'high' : 'medium';
+    // <Jun Kai/> with the camera switched off on Parameters a visitor at the kiosk has no photo step, so few photos say nothing
+    const fewPhotos = health?.camera?.cameraCaptureEnabled !== false && todayFeedback >= 3 && photoRate < 0.25;
+    if (storageIssue || fewPhotos) {
+        const severity = storageIssue ? 'high' : 'medium';
         alerts.push(buildInterventionAlert(
             'camera-upload-risk',
             severity,
             'Camera or upload flow may need attention',
             storageIssue
                 ? health.storage.message
-                : (cameraIssue ? health.camera.message : `${todayPhotos.length} of ${todayFeedback.length} visitor(s) submitted a photo today.`),
+                : `${todayPhotos} of ${todayFeedback} visitor(s) submitted a photo today.`,
             'Check kiosk camera permissions, upload folders, and the photo feature flags before the next visitor group arrives.',
             storageIssue ? `${health.storage.failing} folder issue(s)` : `${Math.round(photoRate * 100)}% photo rate`
         ));
     }
 
-    if (alerts.length === 0 && todayFeedback.length > 0) {
+    if (alerts.length === 0 && todayFeedback > 0) {
         alerts.push(buildInterventionAlert(
             'monitoring-normal',
             'low',
             'No urgent intervention detected',
             'Today\'s kiosk activity does not show repeated concerns, low pledge engagement, or upload risk.',
             'Continue monitoring the dashboard after the next visitor group.',
-            `${todayFeedback.length} feedback today`
+            `${todayFeedback} feedback today`
         ));
     }
 
@@ -2340,26 +1912,14 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
     // <Jun Kai start> refused here, before a running analysis is stopped and before anything is cached: the engines
     // turn every failure into "neutral", which would be cached as a real answer
     const modelModes = [analysis_modes.XENOVA, analysis_modes.LOCALGPT, analysis_modes.QWEN, analysis_modes.GEMMA];
+    if (mode !== analysis_modes.RULE_BASED && !modelModes.includes(mode)) return res.status(400).json({ success: false, error: 'That analysis mode is not on the list' });
     if (modelModes.includes(mode) && !aiSettings.on('reportModels')) { // <Jun Kai/> AI Settings page
         return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true });
     }
     // <Jun Kai end>
     console.debug(`🧠 Generating feedback insights using mode: ${forLog(mode)}`); // <Jun Kai/>
 
-    if (activeFeedbackAnalysisController) {
-        activeFeedbackAnalysisController.abort();
-    }
-
-    const analysisController = new AbortController();
-    const analysisRunId = ++activeFeedbackAnalysisRunId;
-    activeFeedbackAnalysisController = analysisController;
-    const { signal } = analysisController;
-
-    req.on('close', () => {
-        if (activeFeedbackAnalysisController === analysisController) {
-            analysisController.abort();
-        }
-    });
+    const signal = require('./analysisRuns').begin(res, modelModes.includes(mode)); // <Jun Kai/> who may run beside whom
 
     const query = `
         SELECT
@@ -2389,14 +1949,9 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
     `;
 
     db.all(query, [], async (err, rows) => {
-        if (signal.aborted || activeFeedbackAnalysisRunId !== analysisRunId) {
-            return;
-        }
+        if (signal.aborted) return; // <Jun Kai/>
 
         if (err) {
-            if (activeFeedbackAnalysisController === analysisController) {
-                activeFeedbackAnalysisController = null;
-            }
             console.error('Error loading feedback insight data:', err);
             return res.status(500).json({ success: false, error: err.message });
         }
@@ -2452,6 +2007,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             if (cacheWrites.length > 0) {
                 await feedbackAnalysisCacheStore.saveMany(cacheWrites);
             }
+            throwIfAnalysisAborted(signal);
             if (run.switchedOff) {
                 return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true });
             }
@@ -2530,10 +2086,6 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             if (!res.headersSent) {
                 return res.status(500).json({ success: false, error: error.message });
             }
-        } finally {
-            if (activeFeedbackAnalysisController === analysisController) {
-                activeFeedbackAnalysisController = null;
-            }
         }
     });
 });
@@ -2592,84 +2144,7 @@ router.get('/feedback-sentiment-analysis', auth.requireAuth, auth.requireAdmin, 
 // ==================== 8. ARCHIVE MANAGEMENT ROUTES ====================
 
 // Get archived feedback (older than 3 months)
-router.get('/archive', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
-    console.debug('📂 Fetching archived feedback data...');
-    
-    // DATE_FORMAT returns SGT datetime as string for consistent display
-    const query = `
-        SELECT 
-            f.id,
-            u.name,
-            u.email_encrypted,
-            u.visit_count as visits,
-            f.comment as pledge,
-            f.data_retention,
-            f.photo_path,
-            f.processed_photo_path,
-            DATE_FORMAT(CONVERT_TZ(f.created_at, '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s') as date
-        FROM feedback f
-        JOIN users u ON f.user_id = u.id
-        WHERE f.is_active = 1 AND f.archive_status = 'archived'
-        ORDER BY f.created_at DESC
-    `;
-    
-    db.all(query, [], (err, rows) => {
-        if (err) {
-            console.error('❌ Error fetching archived feedback:', err);
-            return res.status(500).json({ 
-                success: false,
-                error: 'Database error: ' + err.message 
-            });
-        }
-        
-        if (rows.length === 0) {
-            console.debug('📂 No archived feedback found');
-            return res.json({
-                success: true,
-                feedback: []
-            });
-        }
-        
-        // Fetch question answers for each archived feedback (same as /feedback route)
-        const archiveWithAnswers = [];
-        let processed = 0;
-        
-        rows.forEach(feedback => {
-            const answersQuery = `
-                SELECT 
-                    q.question_text,
-                    q.question_type,
-                    fa.answer_value,
-                    qo.option_label
-                FROM feedback_answers fa
-                JOIN questions q ON fa.question_id = q.id
-                LEFT JOIN question_options qo ON (
-                    q.question_type = 'choice' 
-                    AND fa.answer_value = qo.id
-                )
-                WHERE fa.feedback_id = ?
-                ORDER BY q.display_order ASC
-            `;
-            
-            db.all(answersQuery, [feedback.id], (err, answers) => {
-                archiveWithAnswers.push({
-                    ...feedback,
-                    question_answers: err ? [] : answers
-                });
-                
-                processed++;
-                
-                if (processed === rows.length) {
-                    console.debug(`📂 Found ${archiveWithAnswers.length} archived feedback entries with answers`);
-                    res.json({
-                        success: true,
-                        feedback: archiveWithAnswers
-                    });
-                }
-            });
-        });
-    });
-});
+router.get('/archive', auth.requireAuth, auth.requireAdmin, require('./feedbackList').list(true)); // <Jun Kai/> system admins only
 
 // Manually trigger archive status update using configurable archive timing (Done by Caeden)
 // <Jun Kai start>
@@ -4940,37 +4415,7 @@ router.put('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => 
 // ==================== 16. AUDIT LOGS ROUTES ====================
 
 // Get audit logs
-router.get('/audit-logs', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
-    const { limit = 100, offset = 0 } = req.query;
-    
-    const query = `
-        SELECT * FROM audit_logs 
-        ORDER BY created_at DESC, id DESC 
-        LIMIT ? OFFSET ?
-    `; // <Jun Kai/> by id too: a delete can start and end in the same second
-    
-    db.all(query, [parseInt(limit), parseInt(offset)], (err, logs) => {
-        if (err) {
-            console.error('❌ Error fetching audit logs:', err);
-            return res.status(500).json({ error: 'Database error' });
-        }
-        
-        // Get total count
-        db.get('SELECT COUNT(*) as total FROM audit_logs', [], (err, countResult) => {
-            if (err) {
-                return res.json({ success: true, logs: logs, total: logs.length });
-            }
-            
-            res.json({
-                success: true,
-                logs: logs,
-                total: countResult.total,
-                limit: parseInt(limit),
-                offset: parseInt(offset)
-            });
-        });
-    });
-});
+router.get('/audit-logs', auth.requireAuth, auth.requireAdmin, require('./auditList').handler); // <Jun Kai/> system admins only
 
 // ==================== 17. HELPER FUNCTIONS ====================
 

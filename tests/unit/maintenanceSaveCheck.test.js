@@ -83,7 +83,7 @@ test('a pass saves through the real save signature, keeps nothing, and is used a
     assert.equal(calls.save, 1, 'the timer does not save again within the hour');
     assert.equal(reused.state, 'ok');
     assert.equal(reused.ms, null);
-    assert.equal(reused.summary, 'A test sign off was saved and undone at 14:00');
+    assert.equal(reused.summary, 'A test sign off was saved and undone at 2:00 pm');
     assert.equal(reused.detail.reused, true);
     assert.equal(reused.detail.testedAt, new Date(START).toISOString(), 'a reused pass keeps the time its test save ran');
     tick(2000);

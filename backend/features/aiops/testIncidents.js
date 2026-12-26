@@ -6,13 +6,9 @@
 // history. It replaced the seven Example incidents on 17 Nov 2026. Pure functions.
 // <Jun Kai start>
 const { TEST_PREFIX } = require('./fixes');
+const { clock } = require('../../core/clock');
 
 const MINUTE = 60 * 1000;
-
-function sgtClock(ms) {
-    const d = new Date(ms + 8 * 60 * MINUTE);
-    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-}
 
 // n evenly spaced points ending now, stepMinutes apart, with values from f(i)
 function points(nowMs, n, stepMinutes, f) {
@@ -37,7 +33,7 @@ const TEST_KINDS = {
             return {
                 detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical',
                 title: 'Kiosk server down (3 checks in a row)',
-                explanation: `The health check could not reach the kiosk server in the last 3 runs, since ${sgtClock(since)} Singapore time. Last message: Not reachable`,
+                explanation: `The health check could not reach the kiosk server in the last 3 runs, since ${clock(since)} Singapore time. Last message: Not reachable`,
                 evidence: { metric: 'kiosk', status: 'down', runs: 3, since: new Date(since).toISOString(), summary: 'Not reachable' }
             };
         }

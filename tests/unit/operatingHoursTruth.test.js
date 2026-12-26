@@ -304,6 +304,57 @@ test('a policy that is switched, saved or deleted leaves a line when the kiosk o
     assert.deepEqual([openState.work().open, history()], [true, []]);
 });
 
+test('off hours that nobody saw begin are noticed later, without a cause that nobody knows', async (t) => {
+    const lines = () => history().map((line) => line.replace(' (the kiosk page shows the closed screen; the kiosk server keeps running)', ''));
+    const tick = (scheduler, now) => { t.mock.timers.setTime(now.getTime()); control.noteStartAttempt(); scheduler.tick(now); };
+    const NOTICED = 'off: off hours noticed now, at the first check after a pause: by the policies of now they began on Mon, 28 Dec, 6:00 pm';
+    // the PC slept from 17:59 to 18:30, or this server was started again in that time, twice
+    for (const restarts of [0, 2]) {
+        scene(t, { list: [DAY], now: moment(28, 17, 59) });
+        let scheduler = start();
+        tick(scheduler, moment(28, 17, 59));
+        for (const now of [moment(28, 18, 30), moment(28, 18, 31), moment(28, 19)]) {
+            if (restarts) scheduler = start();
+            tick(scheduler, now);
+            assert.deepEqual(lines(), [NOTICED], `${restarts} ${now}`);
+        }
+    }
+    // a policy file that nobody could read until somebody put the old one back by hand is a pause too
+    scene(t, { now: moment(28, 17) });
+    put(POLICIES, '{"cut');
+    const lost = start();
+    for (let minute = 0; minute < 3; minute++) tick(lost, moment(28, 18, 28 + minute));
+    put(POLICIES, { schedules: [DAY] });
+    tick(lost, moment(28, 18, 31));
+    assert.deepEqual(lines(), [NOTICED]);
+    // a gap that ends in a few minutes is no off hours, like without a pause
+    scene(t, { list: [DAY, policy(2, 'Evening', { start_time: '18:04', end_time: '21:00' })], now: moment(28, 17, 58) });
+    tick(start(), moment(28, 18, 2));
+    assert.deepEqual(lines(), []);
+    // other hours after the pause: when they were changed, and by whom, is not known
+    scene(t, { list: [DAY] });
+    let scheduler = start();
+    tick(scheduler, moment(28, 10));
+    put(POLICIES, { schedules: [{ ...DAY, end_time: '09:00' }] });
+    tick(scheduler, moment(28, 12));
+    assert.deepEqual(lines(), ['off: off hours noticed now, at the first check after a pause: they began some time after Mon, 28 Dec, 10:00 am']);
+    // without a pause the cause is known, and what the History has already is not told again
+    for (const [now, over, why] of [[moment(28, 18), {}, '"Day" ends'], [moment(28, 17, 59), { end_time: '09:00' }, 'a policy change, no policy keeps it on']]) {
+        scene(t, { list: [DAY], now: moment(28, 17, 58) });
+        scheduler = start();
+        for (const minute of [58, 59]) if (moment(28, 17, minute) < now) tick(scheduler, moment(28, 17, minute));
+        put(POLICIES, { schedules: [{ ...DAY, ...over }] });
+        tick(scheduler, now);
+        assert.deepEqual(lines(), [`off: off hours started: ${why}`]);
+        tick(start(), moment(28, 20));
+        assert.equal(lines().length, 1);
+    }
+    scene(t, { mode: 'manual', now: moment(28, 22) });
+    await send('POST', '/server/mode', { mode: 'auto' }, 'Bob');
+    tick(start(), moment(28, 22, 30));
+    assert.deepEqual(history().map((line) => line.split(':')[0]), ['mode', 'closed']);
+});
+
 test('the check knows both directions, the three switches, and whether a next change exists at all', async (t) => {
     const ask = async (body) => (await send('POST', `${P}/check`, body)).body;
     const pick = ({ open, closesNow, opensNow, opensAt, closesAt, newlyEndless, why }) => ({ open, closesNow, opensNow, opensAt, closesAt, newlyEndless, why });
@@ -389,7 +440,7 @@ function pageOf(who) {
         wait: async (ms) => { timers.filter(([every]) => every <= ms).forEach(([, work]) => work()); await settle(); },
         colour: (key) => inputs['policy-color'].forEach((input) => { input.checked = input.value === key; }),
         // everything on the page that says which mode it is, what the kiosk does and which hours count
-        says: () => ({ tile: text('policy-mode'), switch: text('mode-status'), buttons: [!get('now-controls').hidden, !get('manual-controls').hidden], now: text('policy-now'), stop: text('automation-next-stop'), list: /8:00 am to (\S+ \S+)/.exec(text('policy-list'))?.[1], calendar: /08:00 to (\d+:\d+)/.exec(text('policy-calendar'))?.[1] })
+        says: () => ({ tile: text('policy-mode'), switch: text('mode-status'), buttons: [!get('now-controls').hidden, !get('manual-controls').hidden], now: text('policy-now'), stop: text('automation-next-stop'), list: /8:00 am to (\S+ \S+)/.exec(text('policy-list'))?.[1], calendar: /8:00 am to (\S+ [ap]m)/.exec(text('policy-calendar'))?.[1] })
     };
 }
 const opened = async (who, t, over) => { if (t) scene(t, over); const page = pageOf(who); await page.open(); return page; };
@@ -405,7 +456,7 @@ test('page: another admin changes the mode and the hours, and every part follows
     a.get('schedule-name').value = 'Late, half typed';
     a.page.document.activeElement = { inside: 'policy-calendar', dataset: { slot: '2026-12-30' } };
     await a.wait(10000);
-    assert.deepEqual(a.says(), { tile: 'Automatic', switch: 'Automatic mode: on', buttons: [false, false], now: 'Closed (off hours)', stop: 'Today 9:00 pm', list: '9:30 am', calendar: '09:30' });
+    assert.deepEqual(a.says(), { tile: 'Automatic', switch: 'Automatic mode: on', buttons: [false, false], now: 'Closed (off hours)', stop: 'Today 9:00 pm', list: '9:30 am', calendar: '9:30 am' });
     assert.deepEqual([a.get('schedule-name').value, a.get('schedule-modal').style.display, copy(a.get('policy-calendar').focused)], ['Late, half typed', 'block', ['2026-12-30', { preventScroll: true }]]);
     const drawn = ['policy-list', 'policy-calendar'].map((id) => a.get(id).drawn);
     await a.wait(60000);
@@ -441,7 +492,7 @@ test('page: a slow answer from before a newer one, and an answer during a drag, 
     assert.equal(a.says().list, '4:30 pm');
     late.forEach((go) => go());
     await settle();
-    assert.deepEqual([a.says().list, a.says().calendar], ['4:30 pm', '16:30']);
+    assert.deepEqual([a.says().list, a.says().calendar], ['4:30 pm', '4:30 pm']);
     a.seen.gone = '/server/automation';
     await settle(a.page.setPolicyView('week'));
     a.page.shiftPolicyView(1);
@@ -597,7 +648,7 @@ test('page: the three switches say what happens now, when the next change comes,
     const DAYS = '\n\nOpen hours in the next 7 days with this change:\n';
     assert.equal(await asks(auto, { mode: 'manual', closed }), 'The kiosk was closed by Ann on Sun, 27 Dec 8:20 pm. The policies take over. This opens the kiosk now. It closes again Today 6:00 pm.');
     assert.match(await asks(auto, { mode: 'manual', closed: {} }), /^The kiosk was closed by an admin\. The policies/, 'who and when are not known');
-    assert.ok((await asks(auto, { mode: 'manual', now: night })).startsWith(`The policies take over. This closes the kiosk now. No Active policy covers this moment. It opens again Tomorrow 8:00 am.${DAYS}Mon, 28 Dec: 08:00 to 18:00, 20:00 to 21:00`));
+    assert.ok((await asks(auto, { mode: 'manual', now: night })).startsWith(`The policies take over. This closes the kiosk now. No Active policy covers this moment. It opens again Tomorrow 8:00 am.${DAYS}Mon, 28 Dec: 8:00 am to 6:00 pm, 8:00 pm to 9:00 pm`));
     assert.equal(await asks(auto, { mode: 'manual' }), 'The policies take over. The kiosk stays open now. It closes again Today 6:00 pm.');
     assert.equal(await asks(auto, { mode: 'manual', list: [] }), 'The policies take over. The kiosk stays open now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.equal(await asks(disable, { now: night }), 'This opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night.');
@@ -696,13 +747,21 @@ test('page: a switch that was refused or not confirmed goes back to what the ser
     }
 });
 
+test('page: the calendar writes its times like the list under it, and a period up to the end of the day ends at midnight', async (t) => {
+    const a = await opened('Ann', t, { list: [policy(1, 'Day', { start_time: '09:30', end_time: '18:30' }), policy(2, 'Late', { start_time: '20:15', end_time: '00:00' })] });
+    assert.match(plain(a.get('policy-calendar').innerHTML), /28 Day Late 9:30 am to 6:30 pm, 8:15 pm to midnight/);
+    await settle(a.page.setPolicyView('week'));
+    assert.match(a.get('policy-preview').innerHTML, /aria-label="Today, 8:15 pm to midnight: Late, kiosk runs, priority 2"/);
+    assert.match(plain(a.get('policy-preview').innerHTML), /midnight ?6 am ?noon ?6 pm ?midnight/);
+});
+
 test('page: the calendar claims nothing about past days, in the month and in the week', async (t) => {
     const a = await opened('Ann', t);
     const days = () => a.get('policy-calendar').innerHTML.split('<button').slice(1).map((day) => [/is-past/.test(day), plain(`<${day}`), /aria-label="([^"]*)"/.exec(day)[1]]);
     const SAYS = 'The policies of now, from today on. ';
     assert.equal(days().length, 31);
     for (const [i, [past, words, label]] of days().entries()) {
-        assert.deepEqual([past, words], i < 27 ? [true, String(i + 1)] : [false, `${i + 1} Day Late 08:00 to 18:00, 20:00 to 21:00`], `day ${i + 1}`);
+        assert.deepEqual([past, words], i < 27 ? [true, String(i + 1)] : [false, `${i + 1} Day Late 8:00 am to 6:00 pm, 8:00 pm to 9:00 pm`], `day ${i + 1}`);
         if (i < 27) assert.match(label, /^\S+, \d+ December: a past day\. Open this week\.$/);
     }
     assert.ok(a.text('policy-preview-text').startsWith(SAYS));

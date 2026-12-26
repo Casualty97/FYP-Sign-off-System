@@ -432,7 +432,8 @@ const dashboardWidgets = (function () {
                 const holders = (got('passport').value.summary || {}).passportHolders;
                 if (it.size === 'S') return stat('S', value(holders), 'who left feedback');
                 const stats = got('feedback').value;
-                return '<div class="wg-stats">' + [[holders, 'Visitors'], [stats.withEmail, 'Left an email'], [stats.withPhoto, 'Took a photo'], [stats.longterm, 'Kept long term']]
+                // the first number counts people, the others sign offs: somebody who came twice is one visitor with two sign offs
+                return '<div class="wg-stats">' + [[holders, 'Visitors with feedback'], [stats.withEmail, 'Sign offs with an email'], [stats.withPhoto, 'Sign offs with a photo'], [stats.longterm, 'Sign offs kept long term']]
                     .map((s) => '<div><strong data-count="' + count(s[0]) + '">' + num(s[0]) + '</strong><span>' + s[1] + '</span></div>').join('') + '</div>';
             }
         },
