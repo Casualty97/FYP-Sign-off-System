@@ -314,6 +314,7 @@ const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings
 const { saveRoute } = require('../aiSettings/saveRoute'); // <Jun Kai/> saving the AI Settings page
 const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
 const { feedbackSummary, manyNegative } = require('../analysis/summary'); // <Jun Kai/> its summary in plain sentences
+const { judge, names } = require('../analysis/wordRules'); // <Jun Kai/> what the visitors' words say
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -497,7 +498,7 @@ router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
         } catch (healthError) {
             console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: await getInterventionAlerts(counts, health, activeCampaign) });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign) });
     } catch (error) {
         console.error('Error loading the numbers for the alerts:', error);
         res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
@@ -1357,8 +1358,12 @@ router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
           AND TRIM(fa.answer_value) != ''
           AND f.is_active = 1
           AND f.archive_status = 'not_archived'
+        UNION ALL
+        SELECT f.id, u.name, DATE_FORMAT(CONVERT_TZ(f.created_at, '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s'), u.name, 'Name', 'Visitor name'
+        FROM feedback f JOIN users u ON f.user_id = u.id
+        WHERE f.is_active = 1 AND f.archive_status = 'not_archived'
         ORDER BY date DESC
-    `;
+    `; // <Jun Kai/> the names too: a name stands on the tree and on the pledge board
 
     db.all(query, [], (err, rows) => {
         if (err) {
@@ -1383,12 +1388,15 @@ router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
             })
             .filter(Boolean);
 
-        const flaggedFeedbackIds = [...new Set(flagged.map(item => item.feedback_id))];
+        // <Jun Kai start> a word in the name hides nothing from the tree, so it is on the list but not in these numbers
+        const texts = flagged.filter(item => item.source !== 'Name');
+        const flaggedFeedbackIds = [...new Set(texts.map(item => item.feedback_id))];
+        // <Jun Kai end>
 
         return res.json({
             success: true,
             keywords: FLAGGED_FEEDBACK_KEYWORDS,
-            flaggedCount: flagged.length,
+            flaggedCount: texts.length,
             flaggedFeedbackIds,
             feedbackCount: flaggedFeedbackIds.length,
             flagged
@@ -1575,21 +1583,6 @@ function throwIfAnalysisAborted(signal) {
     }
 }
 
-const INSIGHT_POSITIVE_KEYWORDS = [
-    'good', 'great', 'excellent', 'amazing', 'awesome', 'wonderful', 'fantastic',
-    'love', 'best', 'perfect', 'beautiful', 'happy', 'enjoy', 'impressed',
-    'satisfied', 'recommend', 'superb', 'outstanding', 'brilliant', 'nice',
-    'helpful', 'clear', 'easy', 'friendly', 'interesting', 'fun', 'smooth'
-];
-
-const INSIGHT_NEGATIVE_KEYWORDS = [
-    'bad', 'terrible', 'awful', 'horrible', 'worst', 'hate', 'poor',
-    'disappointing', 'disappointed', 'useless', 'waste', 'angry', 'frustrated',
-    'annoyed', 'unhappy', 'dislike', 'rubbish', 'pathetic', 'mediocre',
-    'negative', 'concerning', 'problem', 'issue', 'difficult', 'confusing',
-    'slow', 'broken', 'error', 'unclear', 'boring', 'hard', 'cannot', "can't"
-];
-
 const INSIGHT_CONCERN_CATEGORIES = [
     {
         label: 'Usability or navigation confusion',
@@ -1636,18 +1629,12 @@ function isUsefulInsightText(text) {
     return true;
 }
 
+// <Jun Kai/> the rules also read "fun", "bad" and "ok". All of them count, or five times "bad" beside twenty "ok" looks like nothing but complaints
+const rulesCanRead = (text) => isUsefulInsightText(text) || (!!text && text.length < 4 && !/^([0-9.\-/]+|yes|no|n\/a)$/i.test(text));
+
 function countKeywordHits(text, keywords) {
     const lower = text.toLowerCase();
     return keywords.reduce((count, keyword) => count + (lower.includes(keyword) ? 1 : 0), 0);
-}
-
-function classifyRuleBasedSentiment(text) {
-    const positiveScore = countKeywordHits(text, INSIGHT_POSITIVE_KEYWORDS);
-    const negativeScore = countKeywordHits(text, INSIGHT_NEGATIVE_KEYWORDS);
-
-    if (positiveScore > negativeScore) return 'positive';
-    if (negativeScore > positiveScore) return 'negative';
-    return 'neutral';
 }
 
 // Xenova Analysis Engine
@@ -1709,7 +1696,7 @@ async function classifySentiment(text, mode, signal) {
         case analysis_modes.GEMMA: return await analyzeWithGemma(text, signal);
 
         case analysis_modes.RULE_BASED:
-        default: return classifyRuleBasedSentiment(text);
+        default: return judge(text).tone; // <Jun Kai/>
     }
 }
 
@@ -1719,6 +1706,9 @@ function buildInsightCategories(items, categories, sentimentFilter) {
     return categories.map(category => {
         const matches = items.filter(item => {
             if (sentimentFilter && item.sentiment !== sentimentFilter) return false;
+            // <Jun Kai start> by the rules: the parts of the text that made its tone. An engine's answers as before
+            if (item.about !== undefined) return names(item.about, category.keywords);
+            // <Jun Kai end>
             return countKeywordHits(item.text, category.keywords) > 0;
         });
 
@@ -1764,7 +1754,7 @@ function buildSuggestedActions(concerns, sentiment) {
     if (actions.length === 0) {
         actions.push({
             title: 'Nothing to act on yet',
-            action: 'No common concern was found in the negative responses.',
+            action: 'No common concern was found in the negative responses. The ratings are not read for this.', // <Jun Kai/>
             priority: 'Low'
         });
     }
@@ -1825,25 +1815,23 @@ function getCampaignKeywordList(campaign) {
 }
 
 // <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
-async function getInterventionAlerts(counts, health, campaign = null) {
+function getInterventionAlerts(counts, health, campaign = null) {
     const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
     const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
     const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
 
-    const texts = counts.texts.map(item => ({ ...item, text: normalizeInsightText(item.text) })).filter(item => isUsefulInsightText(item.text));
+    const texts = counts.texts.map(item => ({ ...item, text: normalizeInsightText(item.text) })).filter(item => rulesCanRead(item.text));
     const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
     const thisWeek = texts.filter(item => item.thisWeek);
     // what needs a review is not archived yet; a topic is compared with all of last week, archived or not
-    const negativeItems = [];
-    for (const item of thisWeek) if (await classifySentiment(item.text, analysis_modes.RULE_BASED) === 'negative') negativeItems.push(item);
-    const negativeThisWeek = sum(negativeItems, 'open');
+    const negativeThisWeek = sum(thisWeek.filter(item => judge(item.text, item.question).tone === 'negative'), 'open'); // the rule of Feedback Reports
     const openThisWeek = sum(thisWeek, 'open'), negativeRate = negativeThisWeek > 0 ? negativeThisWeek / openThisWeek : 0;
     // <Jun Kai end>
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
     const focusKeywords = campaignKeywords.length > 0 ? campaignKeywords : foodWasteKeywords;
-    const about = (items) => sum(items.filter(item => countKeywordHits(item.text, focusKeywords) > 0), 'n'); // <Jun Kai/>
+    const about = (items) => sum(items.filter(item => names(item.text, focusKeywords)), 'n'); // <Jun Kai/> whole words
     const focusThisWeek = about(thisWeek), focusPreviousWeek = about(texts.filter(item => !item.thisWeek)); // <Jun Kai/>
 
     const alerts = [];
@@ -1875,13 +1863,13 @@ async function getInterventionAlerts(counts, health, campaign = null) {
         ));
     }
 
-    // <Jun Kai start> two alerts, each with its own title: negative texts, and pledges that wait on the Pledgeboard
+    // <Jun Kai start> two alerts, each with its own title: negative answers, and pledges that wait on the Pledgeboard
     if (negativeThisWeek >= 3 && negativeRate >= 0.3) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
             negativeThisWeek >= 5 ? 'high' : 'medium',
             'Negative feedback needs review',
-            `${negativeThisWeek} of the ${openThisWeek} texts of this week that are not archived are negative.`,
+            `${negativeThisWeek} of the ${openThisWeek} answers of this week that are not archived are negative.`,
             'Open Feedback Reports and resolve the repeated concern before the next kiosk session.',
             `${negativeThisWeek} negative`
         ));
@@ -1987,12 +1975,15 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
         try {
             throwIfAnalysisAborted(signal);
             const modelName = getAnalysisModelName(mode);
-            const rawItems = (rows || []).map(row => ({
+            // <Jun Kai start> a pledge says nothing about the visit: it is only counted
+            const answers = (rows || []).filter(row => row.source !== 'Pledge'), pledgesLeftOut = (rows || []).length - answers.length;
+            // <Jun Kai end>
+            const rawItems = answers.map(row => ({
                 text: normalizeInsightText(row.text),
                 question: row.question || row.source || 'Feedback',
                 source: row.source || 'Feedback',
                 date: row.created_at
-            })).filter(item => isUsefulInsightText(item.text));
+            })).filter(item => (modelModes.includes(mode) ? isUsefulInsightText(item.text) : rulesCanRead(item.text))); // <Jun Kai/>
 
             const cacheableMode = mode !== analysis_modes.RULE_BASED;
             const uniqueItems = [];
@@ -2019,7 +2010,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             // cached), and switching the model modes off on the AI Settings page stops a running analysis
             const usesModel = modelModes.includes(mode);
             const run = await feedbackModels.analyseAll({
-                items: uniqueItems,
+                items: usesModel ? uniqueItems : [], // the rules read each answer below, together with its question
                 cached: cachedItems,
                 classify: (text) => classifySentiment(text, mode, signal),
                 signal,
@@ -2043,6 +2034,12 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             // <Jun Kai end>
 
             const items = rawItems.map(item => {
+                // <Jun Kai start>
+                if (!usesModel) {
+                    const { tone, words, about } = judge(item.text, item.question);
+                    return { ...item, sentiment: tone, words, about, cached: false };
+                }
+                // <Jun Kai end>
                 const normalizedText = feedbackAnalysisCacheStore.normalizeAnalysisText(item.text);
 
                 return {
@@ -2077,12 +2074,12 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
                 sentiment
             );
 
-            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments); // <Jun Kai/>
+            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments, pledgesLeftOut); // <Jun Kai/>
 
             return res.json({
                 success: true,
                 sentiment,
-                analyzedItems: items,
+                analyzedItems: items.map(({ about, ...item }) => item), // <Jun Kai/>
                 insights: {
                     summary,
                     topConcerns,

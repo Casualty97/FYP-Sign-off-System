@@ -4,6 +4,7 @@
 
 **Where the code is**
 
+- backend/features/analysis/wordRules.js (what the words of a text say: the tone, the reason for it, the flagged words)
 - backend/features/analysis/cacheStore.js, flagged.js
 - backend/features/analysis/summary.js (the sentences on top of Feedback Reports)
 - analysis routes still inside backend/features/admin/routes.js (analysis_modes, classifySentiment, feedback-insight-summary)
@@ -15,13 +16,24 @@ Classifies feedback as positive, neutral or negative with rules, the BERT model 
 
 The summary above the result comes from `summary.js`, with fixed rules and without AI: fewer than 5 responses have no overall tone, a tone needs more than half of all responses (neutral ones count too), everything else is called mixed with its three numbers. A concern or a compliment is named when at least two responses mention it. It covers all feedback that is not archived or deleted, and the period shows the day of the first and of the last response.
 
-The chart "Text responses over time" counts texts, not visitors: one visitor can give several answers and a pledge. It holds the feedback that is not archived, so it begins at the oldest text that was read, or later when a shorter range is chosen. From there to today every day stands in it, a day without feedback as 0, and the first day of a range is whole (rangeStart and buildTimelineFromItems in frontend/admin/js/analysis.js, tests in tests/unit/monthsAgo.test.js). "Feedback trends" on the Dashboard counts sign offs, those with archived or deleted feedback too, so the two charts show different numbers.
+The chart "Text responses over time" counts texts, not visitors: one visitor can give several answers. Pledges are not in it. It holds the feedback that is not archived, so it begins at the oldest text that was read, or later when a shorter range is chosen. From there to today every day stands in it, a day without feedback as 0, and the first day of a range is whole (rangeStart and buildTimelineFromItems in frontend/admin/js/analysis.js, tests in tests/unit/monthsAgo.test.js). "Feedback trends" on the Dashboard counts sign offs, those with archived or deleted feedback too, so the two charts show different numbers.
 
 The flagged list on Feedback Reports has one row per submission, the newest first. It shows five rows, and "Show all ... submissions" under the list opens the rest, so the analysis below stays within reach (25 Dec 2026). The number beside the title counts all of them.
 
 The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of the incident settings (`localAi` in backend/data/aiops-settings.json, 17 Nov 2026). Off, or when the page could not read the switch: the page leaves these modes and the AI cache storage button out, so only the rule-based analysis stands there (refreshAnalysisModes in frontend/admin/js/analysis.js, run when Feedback Reports opens), and GET /feedback-insight-summary and GET /feedback-sentiment-analysis answer 409 before any analysis starts or any result is cached. Rule-Based Analysis always works. A mode that is not one of these gets 400.
 
-Flagged words (backend/features/analysis/flagged.js): a submission is on the flagged list of Feedback Reports, and gets no leaf on the tree, when its pledge or one of its answers holds a word of the list. In a pledge the word "rubbish" does not count (25 Dec 2026): one of the pledges that the kiosk suggests is to pick up rubbish, and before this change everybody who chose it got no leaf. In an answer the word still counts. A test checks every suggested pledge of the default settings.
+**How the rules read a text** (backend/features/analysis/wordRules.js, 26 Dec 2026)
+
+- One function, judge(text, question), is behind Feedback Reports, the Dashboard notice "Negative feedback needs review" and the flagged list. Before this change the pages looked for pieces of text, so "tissue" held "issue".
+- A word counts whole, with its usual endings. "Not", "never" and "without" reach the next few words of the same part of the sentence. Fixed phrases such as "not bad" and "waste of time" are read first.
+- A sentence about the environment, a lesson and most questions say nothing about the visit, so "plastic is bad for turtles" is neutral. With praise and a complaint in one text, one side needs two words more than the other.
+- Neutral also means that the rules do not know. They read English, some Singlish, a few Malay words and emoji, but no Chinese or Tamil, and they do not see irony ("nice try" counts as praise). "Because of" under a response shows the words that decided.
+- The concerns, compliments, examples and suggested actions come from the parts of the text that made its tone. The ratings from 1 to 5 are not read.
+- The rules were built and tested with made up sentences (tests/unit/helpers/visitorSentences.js). They are no measurement of real feedback, so the page gives no accuracy figure.
+
+A pledge says nothing about the visit. In every mode the pledges are left out of the tone, the categories and the Dashboard notice, and the summary shows how many were left out.
+
+Flagged words (backend/features/analysis/flagged.js): a submission is on the flagged list of Feedback Reports, and gets no leaf on the tree, when its pledge or one of its answers holds a word of the list. Since 26 Dec 2026 a mild word such as "bad", "problem" or "error" does not count when "not" takes it back ("not bad", "no problem") or when the words next to it speak of the environment ("climate change is a big problem"). Insults always count, also after "not". The rules never look at the question, because the tree gets the answers of a visitor as one text without the questions. In that one text the end of an answer can meet the start of the next ("No" and "bad service"), so in rare cases the list flags a submission that still has its leaf. The list leaves out archived submissions, the tree still hides them. A flagged word in the name is shown as "In the name" and hides nothing. In a pledge the word "rubbish" does not count (25 Dec 2026): one of the pledges that the kiosk suggests is to pick up rubbish, and before this change everybody who chose it got no leaf. In an answer the word still counts. A test checks every suggested pledge of the default settings.
 
 **Two analyses at the same time** (backend/features/admin/analysisRuns.js, tests in tests/unit/analysisRuns.test.js)
 

@@ -11,68 +11,38 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 // 1 Dec 2026, 10 am in Singapore
 const T0 = Date.parse('2026-12-01T02:00:00.000Z');
-// a saved sign off whose four steps add up to ms
-const row = (t, ms) => ({ received_at: new Date(t), line_ms: 2, gate_ms: 1, save_ms: ms - 13, reply_ms: 10 });
-// n sign offs a day for the given days, each day's times from dayMs(d) with a small fixed wobble
-const days = (count, n, dayMs) => Array.from({ length: count }, (_, d) =>
-    Array.from({ length: n }, (_, i) => row(T0 + d * DAY + i * 60000, dayMs(d) + [0, 8, -8, 4, -4][i % 5]))).flat();
+// a saved sign off that took ms from the tablet's request to the save
+const row = (t, ms) => ({ received_at: new Date(t), outcome: 'saved', feedback_id: 1, line_ms: 2, gate_ms: 1, save_ms: ms - 3, reply_ms: 10 });
+// 20 days of 10 sign offs; from the 13th day on more and more saves take 20 seconds, 1 of 10 on that day and then one
+// more each day up to 8. Their visitors had left, or got an error although the save had gone through
+const lateSaves = () => Array.from({ length: 20 }, (_, d) => Array.from({ length: 10 }, (__, i) => (d >= 12 && i < Math.min(8, d - 11)
+    ? { ...row(T0 + d * DAY + i * 60000, 20000), outcome: ['saved_late', 'error', 'client_gone'][i % 3], reply_ms: null }
+    : row(T0 + d * DAY + i * 60000, 60 + i)))).flat();
 
-test('a sign off time is the four steps added up, and a missing step gives nothing', () => {
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: 40, reply_ms: 7 }), 50);
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: null, save_ms: 40, reply_ms: 7 }), null);
-    assert.equal(o.signoffMs({ line_ms: 2, gate_ms: 1, save_ms: -1, reply_ms: 7 }), null);
+test('sign off time: the slowest saves are the ones whose visitor had left, and they are counted', async () => {
+    // through load(), with a database that keeps to the outcome the question asks for
+    const rows = lateSaves();
+    const run = async (sql) => (!/submission_traces/.test(sql) ? [] : /outcome = 'saved'/.test(sql) ? rows.filter((r) => r.outcome === 'saved') : rows);
+    const { signoff } = await o.load({ run, now: T0 + 20 * DAY });
+    assert.deepEqual([signoff.state, signoff.n, signoff.leftOut, signoff.newTime, signoff.slower], ['changed', 200, 0, 20000, true]);
 });
 
-test('sign off time: not ready below 20 sign offs or 3 days', () => {
-    const none = o.signoffOutlook([]);
-    assert.deepEqual([none.state, none.n, none.need, none.days], ['learning', 0, 20, 0]);
-    assert.equal(o.signoffOutlook(days(2, 15, () => 100)).state, 'learning', '30 sign offs on 2 days are not enough');
-    assert.equal(o.signoffOutlook(days(3, 6, () => 100)).state, 'learning', '18 sign offs on 3 days are not enough');
-    assert.equal(o.signoffOutlook(days(3, 7, () => 100)).state, 'steady');
-});
-
-test('sign off time: a flat history is steady, with its median and 9 in 10 time', () => {
-    const out = o.signoffOutlook(days(8, 5, () => 100));
-    assert.equal(out.state, 'steady');
-    assert.equal(out.median, 100);
-    assert.equal(out.p90, 108);
-});
-
-test('sign off time: a steady rise is shown, with a range that holds the true rise', () => {
-    const out = o.signoffOutlook(days(10, 5, (d) => 100 + 20 * d));
-    assert.equal(out.state, 'rising');
-    assert.equal(out.msPerDay, 20);
-    assert.ok(out.lowPerDay > 0 && out.lowPerDay <= 20 && out.highPerDay >= 20, `range ${out.lowPerDay} to ${out.highPerDay}`);
-    assert.equal(out.inAhead, 100 + 20 * 9 + 20 * 14, 'the line 14 days after the last day');
-    assert.ok(out.lineMiss < out.flatMiss, `line ${out.lineMiss} beats flat ${out.flatMiss}`);
-    assert.equal(out.tried, 7);
-});
-
-test('sign off time: a clean rise over too few replayed days is not called a rise yet', () => {
-    // 9 days: 3 to fit the line and only 6 replayed, one short of the 7 needed
-    const out = o.signoffOutlook(days(9, 5, (d) => 100 + 20 * d));
-    assert.equal(out.state, 'steady');
-    assert.equal(o.TREND_MIN_REPLAYED, 7);
-});
-
-test('sign off time: one slow day at the end is not called a rise', () => {
-    // flat for 9 days, then one bad day: the line guesses the past no better than the median
-    const out = o.signoffOutlook(days(10, 5, (d) => (d === 9 ? 400 : 100)));
-    assert.equal(out.state, 'steady');
-});
-
-test('sign off time: a rise that swings up and down too much is not called a rise', () => {
-    const out = o.signoffOutlook(days(8, 5, (d) => 100 + 3 * d + (d % 2 ? 150 : -150)));
-    assert.equal(out.state, 'steady');
-});
-
-test('sign off time: days with under 3 sign offs do not count toward the trend', () => {
-    // 3 flat days of 5 sign offs pass the gate, then 8 days of only 2 sign offs that rise fast: counted, they would
-    // be a clear rise
-    const flat = days(3, 5, () => 100);
-    const thin = days(8, 2, (d) => 150 + 60 * d).map((r) => ({ ...r, received_at: new Date(r.received_at.getTime() + 3 * DAY) }));
-    const out = o.signoffOutlook([...flat, ...thin]);
-    assert.deepEqual([out.state, out.n, out.days], ['steady', 31, 11]);
+test('sign off time: a day full of failed saves or of blocked repeats does not push the saved ones out of the read', async () => {
+    const { DatabaseSync } = require('node:sqlite');
+    const lite = new DatabaseSync(':memory:');
+    lite.function('CONVERT_TZ', { varargs: true }, (ms) => new Date(Number(ms) + 8 * HOUR).toISOString());
+    lite.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, received_at INTEGER, outcome TEXT, feedback_id INTEGER, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER)');
+    const put = lite.prepare('INSERT INTO submission_traces (received_at, outcome, feedback_id, line_ms, gate_ms, save_ms) VALUES (?, ?, ?, 1, 1, ?)');
+    const noon = T0 - 2 * DAY;
+    for (let i = 0; i < 30; i++) put.run(noon + i * 1000, ['saved', 'saved_late', 'client_gone'][i % 3], i % 3 === 1 ? null : i + 1, 20000);
+    for (let i = 0; i < 250; i++) put.run(noon + 1800000 + i * 1000, 'daily_limit', null, null);
+    for (let i = 0; i < 250; i++) put.run(noon + 900000 + i * 1000, i % 2 ? 'error' : null, null, null);
+    const run = async (sql, params) => {
+        if (!sql.includes('submission_traces') || sql.includes('FROM feedback')) return []; // the sign offs of the visitors part
+        return lite.prepare(sql.replace(/INTERVAL (\d+) DAY/g, (_, n) => String(n * DAY))).all(...params.map(Number));
+    };
+    const { signoff } = await o.load({ run, now: T0 });
+    assert.deepEqual([signoff.n, signoff.leftOut], [30, 200], 'all 30 saved ones, and the 200 newest of the ones that were not saved');
 });
 
 // sign offs at the given Singapore hours on each of count days, from 1 Dec 2026
@@ -155,6 +125,16 @@ test('visitors: an hour the health rounds did not watch, with down time or under
     assert.deepEqual([fifty.state, fifty.watchedDays], ['ready', 7]);
 });
 
+test('visitors: one afternoon of a load test does not name the busiest hour, and no more days are counted than the row names', () => {
+    const usualDays = arrivals(7, [10, 10, 11, 11, 11, 11, 11, 14, 14]);
+    const loaded = [...usualDays, ...Array.from({ length: 200 }, (_, i) => new Date(at(4, 14) + i * 1000))];
+    const out = o.visitorOutlook(loaded, NOW, seven.rounds, seven.snaps);
+    assert.deepEqual([out.busiestHour, out.busiestUsual, out.usual], [11, 5, 2]);
+    // the snapshots of a ninth day are still there when the cleaning has not run for a day
+    const late = o.visitorOutlook(arrivals(9, [10, 10, 11, 11]), at(9, 10, 30), rounds(9), snaps(9));
+    assert.deepEqual([late.watchedDays, late.spanDays], [8, 8]);
+});
+
 test('visitors: the busiest hour only counts hours with 5 open, watched days', () => {
     // 6 days: two at 10 am, six at 3 pm
     const times = arrivals(6, [10, 10, 15, 15, 15, 15, 15, 15]);
@@ -201,6 +181,29 @@ test('answer times: the range of the hourly medians, and how often the range hel
     assert.equal(o.serviceOutlook(odd, T0).checks.database.usual, 20);
 });
 
+test('answer times: newest hours that are all slow are told, although the range of the week has not moved', () => {
+    // 14 days at 10 to 19 ms, and the newest hours at 200 ms
+    const lately = (slow, now = T0, ms = 200) => o.serviceOutlook(checks(14 * 24, (i) => (i < slow ? ms : 10 + (i % 10))), now).checks.database;
+    const six = lately(6);
+    assert.equal(six.high, 19, 'the range of the week hardly notices 6 hours');
+    assert.deepEqual(six.lately, { hours: 6, since: new Date(T0 - 6 * HOUR).toISOString(), ms: 200, high: 19 });
+    assert.deepEqual([0, 2, 3, 60, 7 * 24, 11 * 24].map((slow) => (lately(slow).lately || {}).hours), [undefined, undefined, 3, 60, 168, 264], 'three hours in a row, not two, and also after a week of it');
+    assert.equal(lately(6, T0, 40).lately, null, 'only 21 ms over the range');
+    assert.equal(lately(6, T0 + 3 * HOUR).lately, null, 'the checks stopped three hours ago: nothing is said about now');
+    // one normal hour ends it, and a check that is usually slow is not slow lately
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 6 && i !== 1 ? 200 : 10)), T0).checks.database.lately, null);
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i % 4 ? 10 : 200)), T0).checks.database.lately, null);
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 6 ? 260 : i % 4 ? 180 : 200)), T0).checks.database.lately, null, 'not one and a half times the range');
+    // fewer than 48 hours before them: there is no usual range to hold them against
+    assert.equal(o.serviceOutlook(checks(50, (i) => (i < 3 ? 200 : 10)), T0).checks.database.lately, null);
+    assert.equal(o.serviceOutlook(checks(52, (i) => (i < 3 ? 200 : 10)), T0).checks.database.lately.hours, 3);
+    // a PC that runs on weekdays from 8 to 6 is told on the same day too
+    const noon = T0 + 2 * HOUR, office = checks(14 * 24, (i) => (i < 3 ? 200 : 10), noon).filter((r) => { const d = new Date(r.checked_at.getTime() + 8 * HOUR); return d.getUTCDay() % 6 && d.getUTCHours() >= 8 && d.getUTCHours() < 18; });
+    assert.equal(o.serviceOutlook(office, noon).checks.database.lately.hours, 3);
+    // two of these three hours are slow every night: that is how this night always is
+    assert.equal(o.serviceOutlook(checks(14 * 24, (i) => (i < 3 || [0, 1].includes(i % 24) ? 200 : 10)), T0).checks.database.lately, null);
+});
+
 test('answer times: the replay counts held and tried for each check, and beats the hour before only when it guessed closer', () => {
     // 14 days of hourly rows. The database is a flat 20 ms with one 50 ms hour at the end; the kiosk swings 10, 30, 10, 30
     const rows = Array.from({ length: 14 * 24 }, (_, i) => [
@@ -244,8 +247,8 @@ test('load reads the four tables and the snapshots with the time asked for', asy
     const seen = [];
     const run = async (sql, params) => {
         seen.push([sql.split(/\s+/).slice(0, 8).join(' '), params[0].getTime()]);
-        if (/submission_traces/.test(sql)) return [];
         if (/FROM feedback/.test(sql)) return [{ created_at: new Date(T0) }];
+        if (/submission_traces/.test(sql)) return [];
         if (/checked_at AS at/.test(sql)) return [];
         if (/maintenance_snapshots/.test(sql)) return [];
         return checks(48, () => 20);
@@ -256,6 +259,71 @@ test('load reads the four tables and the snapshots with the time asked for', asy
     assert.ok(seen.some(([sql]) => /maintenance_snapshots/.test(sql)), 'the snapshots are read for the visitors part');
     assert.ok(seen.every(([, t]) => t === T0));
     assert.deepEqual([out.signoff.state, out.visitors.n, out.service.state], ['learning', 1, 'ready']);
+});
+
+// the real questions about the sign offs, asked of a small SQLite database; every other table answers with no rows
+function signOffDb({ traces = true } = {}) {
+    const { DatabaseSync } = require('node:sqlite');
+    const lite = new DatabaseSync(':memory:');
+    lite.exec('CREATE TABLE feedback (id INTEGER PRIMARY KEY, created_at INTEGER)');
+    if (traces) lite.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER UNIQUE, received_at INTEGER, outcome TEXT)');
+    const run = async (sql, params) => {
+        if (!/FROM feedback/.test(sql)) return [];
+        if (!traces && /submission_traces/.test(sql)) throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' });
+        const plain = sql.replace(/[?] - INTERVAL ([0-9]+) DAY/g, (_, days) => '? - ' + days * DAY);
+        return lite.prepare(plain).all(...params.map(Number)).map((r) => ({ created_at: new Date(r.created_at) }));
+    };
+    return { lite, run };
+}
+
+test('a sign off that was deleted since still counts for the usual visitors, once, from its trace', async () => {
+    const windows = require('../../backend/features/maintenance/windows');
+    const times = arrivals(6, [10, 10, 10, 10, 15]).map(Number);
+    const { lite, run } = signOffDb();
+    times.forEach((t, i) => {
+        lite.prepare('INSERT INTO feedback VALUES (?, ?)').run(i + 1, t + 400);
+        lite.prepare('INSERT INTO submission_traces VALUES (?, ?, ?, ?)').run(i + 1, i + 1, t, 'saved');
+    });
+    // three rows that are no sign off of these days: not saved, seen by a wall screen only, and from before the 9 days
+    lite.exec("INSERT INTO submission_traces VALUES (9001, NULL, " + (NOW - HOUR) + ", 'error'), (9002, 9002, NULL, NULL), (9003, 9003, " + (NOW - 12 * DAY) + ", 'saved')");
+    const read = async () => [(await o.load({ run, now: NOW })).visitors.n, (await windows.loadRows({ run, now: NOW })).times.length];
+    assert.deepEqual(await read(), [times.length, times.length], 'nothing deleted: each one counts once');
+    lite.exec('DELETE FROM feedback WHERE id % 2 = 0');
+    assert.equal(lite.prepare('SELECT COUNT(*) AS n FROM feedback').get().n, times.length / 2, 'half of the rows are gone');
+    assert.deepEqual(await read(), [times.length, times.length], 'half of them deleted: the usual numbers stay');
+    lite.exec('DELETE FROM feedback');
+    assert.deepEqual(await read(), [times.length, times.length], 'all of them deleted');
+});
+
+test('without the traces table the sign offs that are left are counted, any other failure fails the read', async () => {
+    const windows = require('../../backend/features/maintenance/windows');
+    const { lite, run } = signOffDb({ traces: false });
+    lite.exec('INSERT INTO feedback VALUES (1, ' + (NOW - HOUR) + '), (2, ' + (NOW - DAY) + ')');
+    assert.equal((await windows.loadRows({ run, now: NOW })).times.length, 2);
+    const gone = async (sql, params) => {
+        if (/FROM feedback/.test(sql)) throw Object.assign(new Error('gone'), { code: 'PROTOCOL_CONNECTION_LOST' });
+        return run(sql, params);
+    };
+    await assert.rejects(windows.loadRows({ run: gone, now: NOW }), /gone/);
+    // the deleted ones could not be read, and the others could: a number without them would be too low and not say so
+    const half = async (sql, params) => (/submission_traces/.test(sql) ? gone(sql, params) : run(sql, params));
+    await assert.rejects(windows.loadRows({ run: half, now: NOW }), /gone/);
+    await assert.rejects(o.load({ run: gone, now: NOW }), /gone/);
+});
+
+test('a check that found the service down has no answer time', async () => {
+    const { DatabaseSync } = require('node:sqlite');
+    const lite = new DatabaseSync(':memory:');
+    lite.exec('CREATE TABLE health_check_results (check_key TEXT, checked_at INTEGER, latency_ms INTEGER, status TEXT)');
+    const put = lite.prepare('INSERT INTO health_check_results VALUES (?, ?, ?, ?)');
+    // 5 days of 20 ms, and in the last 4 hours the database is down: its checks give up after 5 seconds
+    for (let i = 0; i < 120; i++) for (const key of ['database', 'kiosk']) put.run(key, NOW - (i + 0.5) * HOUR, i < 4 && key === 'database' ? 5000 : 20, i < 4 && key === 'database' ? 'down' : 'ok');
+    const run = async (sql, params) => {
+        if (!/latency_ms IS NOT NULL/.test(sql)) return [];
+        return lite.prepare(sql.replace(/[?] - INTERVAL ([0-9]+) DAY/g, (_, n) => '? - ' + n * DAY)).all(...params.map(Number)).map((r) => ({ ...r, checked_at: new Date(r.checked_at) }));
+    };
+    const { database, kiosk } = (await o.load({ run, now: NOW })).service.checks;
+    assert.deepEqual([database.hours, kiosk.hours, database.lately], [116, 120, null]);
 });
 
 test('load: a snapshots table that is not there yet leaves the hours unknown, any other snapshots failure fails the read', async () => {

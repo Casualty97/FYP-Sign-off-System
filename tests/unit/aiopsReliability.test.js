@@ -22,15 +22,15 @@ const roundsRows = (fromMin, toMin, downAt = []) => {
     return rows;
 };
 
-test('a round counts until the next one, at most 15 minutes, and a gap is not watched', () => {
+test('a round counts until the next one, at most two checks long, and a gap is not watched', () => {
     const segments = rel.timeline([{ t: 0, down: false }, { t: 5 * MIN, down: true }, { t: 100 * MIN, down: false }]);
     assert.deepEqual(segments, [
         { from: 0, to: 5 * MIN, down: false, open: null },
-        { from: 5 * MIN, to: 20 * MIN, down: true, open: null },
-        { from: 100 * MIN, to: 115 * MIN, down: false, open: null }
+        { from: 5 * MIN, to: 15 * MIN, down: true, open: null },
+        { from: 100 * MIN, to: 110 * MIN, down: false, open: null }
     ]);
-    assert.deepEqual(rel.sumIn(segments, 0, 200 * MIN), { watched: 35 * MIN, down: 15 * MIN });
-    assert.deepEqual(rel.sumIn(segments, 10 * MIN, 105 * MIN), { watched: 15 * MIN, down: 10 * MIN }, 'cut at both ends');
+    assert.deepEqual(rel.sumIn(segments, 0, 200 * MIN), { watched: 25 * MIN, down: 10 * MIN });
+    assert.deepEqual(rel.sumIn(segments, 10 * MIN, 105 * MIN), { watched: 10 * MIN, down: 5 * MIN }, 'cut at both ends');
 });
 
 test('a round needs a kiosk row and is down when the kiosk or the database check said down', () => {
@@ -83,7 +83,7 @@ test('detect and recover are watched time, and past or false alarm episodes have
     const incident = { id: 7, detector: 'services', kind: 'down', severity: 'warn' };
     const ep = { eventId: 70, openedAt: T0 + 610 * MIN, resolvedAt: T0 + 640 * MIN, past: false, falseAlarm: false, startedAt: T0 + 10 * MIN };
     const row = rel.episodeRow(incident, ep, segments);
-    assert.equal(row.detect_seconds, (30 + 10) * 60, '30 minutes before the PC went off (the last round counts 15) plus 10 after it came back');
+    assert.equal(row.detect_seconds, (25 + 10) * 60, '25 minutes before the PC went off (the last round counts 10) plus 10 after it came back');
     assert.equal(row.recover_seconds, 30 * 60);
     assert.equal(row.fault, 1);
     assert.equal(row.day, '2026-12-01');
@@ -110,9 +110,9 @@ test('a whole pass: uptime, path uptime and the fault times of one day, test inc
     assert.deepEqual(out.episodes.map((e) => e.event_id), [1, 3], 'the test incident is left out');
     const day = out.days.find((d) => d.day === '2026-12-01');
     assert.equal(day.health_rounds, 120);
-    assert.equal(day.watched_seconds, 600 * 60 + 10 * 60, 'the last round counts 15 minutes');
+    assert.equal(day.watched_seconds, 600 * 60 + 5 * 60, 'the last round counts 10 minutes');
     assert.equal(day.down_seconds, 10 * 60);
-    assert.equal(day.uptime_pct, 98.361, '600 of 610 minutes');
+    assert.equal(day.uptime_pct, 98.347, '595 of 605 minutes');
     assert.deepEqual([day.path_checks, day.path_down, day.path_uptime_pct], [4, 1, 75]);
     assert.deepEqual([day.faults_opened, day.warnings_opened], [1, 1]);
     assert.deepEqual([day.detect_n, day.detect_sum_seconds, day.recover_n, day.recover_max_seconds], [1, 300, 1, 1800]);
@@ -269,15 +269,28 @@ test('the spacing of the rounds around a round decides how long it counts, not t
     // a round every minute, then the PC is off for two hours
     const mins = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 130, 131, 132];
     const segments = rel.timeline(mins.map((m) => ({ t: m * MIN })));
-    assert.deepEqual(rel.sumIn(segments, 9 * MIN, 130 * MIN), { watched: 15 * MIN, down: 0 }, 'the two hours are not bridged');
-    assert.deepEqual(rel.roundCaps(mins.map((m) => m * MIN)).slice(0, 3), [15 * MIN, 15 * MIN, 15 * MIN], 'never less than 15 minutes');
-    // five minute rounds of the past keep their 15 minutes after the interval is set to an hour
+    assert.deepEqual(rel.sumIn(segments, 9 * MIN, 130 * MIN), { watched: 2 * MIN, down: 0 }, 'the two hours are not bridged');
+    assert.deepEqual(rel.roundCaps(mins.map((m) => m * MIN)).slice(0, 3), [2 * MIN, 2 * MIN, 2 * MIN], 'two checks');
+    // a few checks started by hand within seconds do not shrink a round to seconds
+    assert.deepEqual(rel.roundCaps([0, 2000, 4000, 6000]), [2 * MIN, 2 * MIN, 2 * MIN, 2 * MIN]);
+    // five minute rounds of the past keep their 10 minutes after the interval is set to an hour
     const mixed = [0, 5, 10, 15, 20, 25, 30, 90, 150, 210, 270, 330, 390];
     const caps = rel.roundCaps(mixed.map((m) => m * MIN));
-    assert.equal(caps[1], 15 * MIN);
+    assert.equal(caps[1], 10 * MIN);
     assert.equal(caps[mixed.length - 1], 120 * MIN, 'the hourly rounds count two hours');
-    assert.equal(rel.roundCaps([0])[0], 15 * MIN, 'a lone round');
+    assert.equal(rel.roundCaps([0])[0], 10 * MIN, 'a lone round');
     assert.equal(rel.roundCaps([0, 5 * DAY, 10 * DAY])[1], rel.MAX_ROUND_GAP_MS, 'never more than two hours');
+});
+
+test('a stop is never counted as up for longer than two checks', () => {
+    // the admin server stops for some minutes and comes back; nobody knows whether the kiosk was up in between
+    const upIn = (every, stop) => {
+        const before = Array.from({ length: 30 }, (_, i) => i * every), back = before[29] + stop;
+        const segments = rel.timeline([...before, ...Array.from({ length: 30 }, (_, i) => back + i * every)].map((m) => ({ t: m * MIN })));
+        return rel.sumIn(segments, before[29] * MIN, back * MIN).watched / MIN;
+    };
+    assert.deepEqual([upIn(1, 14), upIn(5, 14), upIn(5, 30), upIn(15, 40)], [2, 10, 10, 30]);
+    assert.deepEqual([upIn(1, 2), upIn(5, 10)], [2, 10], 'one missed check is still bridged');
 });
 
 test('a false alarm verdict marks only the last episode of an incident', () => {
@@ -302,10 +315,10 @@ test('closed time comes from the snapshot saved with each round, and an unknown 
     const run = (snapRows, healthRows = roundsRows(0, 600, [100, 400])) => rel.compute({ nowMs: T0 + 1.5 * DAY, keep, healthRows,
         incidents: [], events: [], paths: [], snaps: snapRows, saved: [], storedDays: new Set() }).days.find((d) => d.day === '2026-12-01');
     const day = run(snaps);
-    assert.deepEqual([day.watched_seconds, day.down_seconds, day.closed_watched_seconds, day.closed_down_seconds], [610 * 60, 600, 300 * 60, 300]);
+    assert.deepEqual([day.watched_seconds, day.down_seconds, day.closed_watched_seconds, day.closed_down_seconds], [605 * 60, 600, 300 * 60, 300]);
     const shown = rel.dayOut({ ...day, rules_version: rel.RULES_VERSION });
-    assert.equal(shown.open_uptime_pct, 98.387, '305 of 310 open minutes');
-    assert.equal(shown.uptime_pct, 98.361, 'all of the day: 600 of 610 minutes');
+    assert.equal(shown.open_uptime_pct, 98.361, '300 of 305 open minutes');
+    assert.equal(shown.uptime_pct, 98.347, 'all of the day: 595 of 605 minutes');
     assert.equal(run(snaps.filter((_, i) => i !== 10)).closed_watched_seconds, null, 'one round without a snapshot');
     assert.equal(run(snaps.map((s, i) => (i === 10 ? { ...s, meant_open: null } : s))).closed_down_seconds, null, 'opening state not read then');
     assert.equal(run([]).closed_watched_seconds, null, 'snapshots pruned');
@@ -324,7 +337,7 @@ test('a database outage takes the opening state of the rounds around it only whe
     assert.deepEqual(matched.map((r) => r.open), [null, true], 'matched within 1.5 s of its round');
 });
 
-test('rules version 2: stored rows of older rules are kept as facts, marked, and never half counted again', () => {
+test('rules version 3: stored rows of older rules are kept as facts, marked, and never half counted again', () => {
     const nowMs = Date.parse('2026-12-20T10:00:00Z');
     const open = dayMin('2026-12-15') + 240;
     const incident = { id: 1, fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', severity: 'critical', evidence: '{}' };
@@ -339,20 +352,19 @@ test('rules version 2: stored rows of older rules are kept as facts, marked, and
         paths: [], saved, storedDays: new Set() });
     assert.deepEqual(out.episodes.map((e) => e.event_id), [], 'the version 1 episode is not measured again on missing rounds');
     assert.equal(out.days.find((d) => d.day === '2026-12-15').faults_opened, 1, 'but it is still counted on its day');
-    assert.equal(out.days[0].rules_version, 2);
+    assert.equal(out.days[0].rules_version, 3);
 
-    // a frozen day stored by version 1 is not recounted with version 2 episode counts
+    // a frozen day stored by an older version is not recounted with the episode counts of this one
     const day = '2026-12-05';
     const at5 = dayMin(day) + 60;
     const ev5 = [{ id: 1, incident_id: 1, at: at(at5), type: 'opened', detail: '{}' }, { id: 2, incident_id: 1, at: at(at5 + 30), type: 'resolved', detail: '{}' }];
     const saved5 = [{ ...saved[0], day, opened_at: at(at5), resolved_at: at(at5 + 30), rules_version: rel.RULES_VERSION }];
     const pass = (versions) => rel.compute({ nowMs, keep, healthRows: roundsRows(at5 - 60, at5 + 120), incidents: [{ ...incident, verdict: 'false-alarm' }],
         events: ev5, paths: [], saved: saved5, storedDays: new Set([day]), storedVersions: versions });
-    assert.equal(pass(new Map([[day, 2]])).recount.length, 1, 'a version 2 day is recounted');
-    assert.deepEqual(pass(new Map([[day, 1]])).recount, [], 'a version 1 day stays as stored');
+    assert.equal(pass(new Map([[day, 3]])).recount.length, 1, 'a version 3 day is recounted');
+    for (const old of [1, 2]) assert.deepEqual(pass(new Map([[day, old]])).recount, [], `a version ${old} day stays as stored`);
 
-    assert.equal(rel.dayOut({ day, rules_version: 1, watched_seconds: 100 }).older_rules, true);
-    assert.equal(rel.dayOut({ day, rules_version: 2, watched_seconds: 100 }).older_rules, false);
+    assert.deepEqual([1, 2, 3].map((version) => rel.dayOut({ day, rules_version: version, watched_seconds: 100 }).older_rules), [true, true, false]);
 });
 
 test('each day in the API says how much of it was watched, so a day with missing rounds shows as such', () => {
@@ -385,9 +397,9 @@ test('a round whose result is not known stays a round, but never counts as up', 
 test('the time of a not known round is neither watched nor closed, and the round before it is not stretched over it', () => {
     const segments = rel.timeline([{ t: 0, down: false, open: false }, { t: 5 * MIN, down: false, open: false, known: false },
         { t: 10 * MIN, down: false, open: false }]);
-    assert.deepEqual(rel.sumIn(segments, 0, 60 * MIN), { watched: 20 * MIN, down: 0 }, 'minutes 0 to 5 and 10 to 25');
+    assert.deepEqual(rel.sumIn(segments, 0, 60 * MIN), { watched: 15 * MIN, down: 0 }, 'minutes 0 to 5 and 10 to 20');
     assert.equal(rel.unknownIn(segments, 0, 60 * MIN), 5 * MIN);
-    assert.deepEqual(rel.closedIn(segments, 0, 60 * MIN), { watched: 20 * MIN, down: 0, unknown: 0 });
+    assert.deepEqual(rel.closedIn(segments, 0, 60 * MIN), { watched: 15 * MIN, down: 0, unknown: 0 });
 });
 
 test('a day stores its not known time and the path checks that needed a look or had a step not known', () => {
@@ -406,7 +418,7 @@ test('a day stores its not known time and the path checks that needed a look or 
         .days.find((d) => d.day === '2026-12-01');
     assert.equal(day.health_rounds, 120, 'the not known rounds still count as rounds');
     assert.equal(day.unknown_seconds, 10 * 60, 'two rounds of 5 minutes');
-    assert.equal(day.watched_seconds, 610 * 60 - 10 * 60, 'their time is not watched');
+    assert.equal(day.watched_seconds, 605 * 60 - 10 * 60, 'their time is not watched');
     assert.equal(day.uptime_pct, 100, 'and not counted as up either');
     assert.deepEqual([day.path_checks, day.path_down, day.path_warn, day.path_unknown, day.path_uptime_pct], [11, 1, 1, 1, 90.909]);
     assert.equal(rel.dayOut({ ...day, rules_version: rel.RULES_VERSION }).path_full_pass, 8);

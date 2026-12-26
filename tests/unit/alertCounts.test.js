@@ -11,10 +11,11 @@ const path = require('path');
 const Module = require('module');
 
 let signOffs = [], asked = [], fail = () => null; // { at, comment, metadata, photo_path, archive_status, answers }
-function counted(texts, monday) { // what GROUP BY gives: each text of a week once
+const VISIT = 'How was your visit?', LEARN = 'What did you learn today?';
+function counted(texts, monday) { // what GROUP BY gives: each answer to a question once a week
     const groups = new Map();
-    for (const { text, row } of texts) {
-        const key = `${row.at >= monday} ${text}`, group = groups.get(key) || { text, thisWeek: row.at >= monday ? 1 : 0, n: 0, open: 0 };
+    for (const { text, question, row } of texts) {
+        const key = `${row.at >= monday} ${question} ${text}`, group = groups.get(key) || { text, question, thisWeek: row.at >= monday ? 1 : 0, n: 0, open: 0 };
         group.n += 1;
         group.open += row.archive_status === 'archived' ? 0 : 1;
         groups.set(key, group);
@@ -30,8 +31,7 @@ const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql,
         const today = since(params[0]), sum = (rule) => (today.length ? String(today.filter(rule).length) : null);
         return [[{ feedback: today.length, pledges: sum(pledge), photos: sum((row) => row.photo_path || (/f\.processed_photo_path IS NOT NULL/.test(sql) && row.processed_photo_path)) }]];
     }
-    if (/MD5\(f\.comment\)/.test(sql)) return [counted(since(params[1]).filter(pledge).map((row) => ({ text: row.comment, row })), params[0])];
-    if (/MD5\(fa\.answer_value\)/.test(sql)) return [counted(since(params[1]).flatMap((row) => (row.answers || []).map((text) => ({ text, row }))), params[0])];
+    if (/MD5\(fa\.answer_value\)/.test(sql)) return [counted(since(params[1]).flatMap((row) => (row.answers || []).map((text) => ({ text, question: row.question || VISIT, row }))), params[0])];
     assert.match(sql, /archive_status = 'not_archived'/);
     return [active.filter((row) => row.archive_status !== 'archived' && pledge(row) && !(row.metadata || '').includes('"pledgeStatus":"approved"')).map((row) => ({ pledge: row.comment, metadata: row.metadata || null }))];
 } }) };
@@ -42,12 +42,12 @@ Module._load = load;
 
 const source = fs.readFileSync(path.resolve(__dirname, '../../backend/features/admin/routes.js'), 'utf8').replace(/\r\n/g, '\n');
 const part = (from, to) => { const start = source.indexOf(from); assert.ok(start > 0, from); return source.slice(start, source.indexOf(to, start)); };
+const { judge, names } = require('../../backend/features/analysis/wordRules');
 let health = null, campaign = {}, route = null;
-new Function('router', 'auth', 'require', 'resolveHealthDetails', 'parametersConfigStore', 'normalizeInsightText', 'isUsefulInsightText', 'countKeywordHits', 'classifySentiment', 'analysis_modes',
-    part("\nrouter.get('/intervention-alerts'", '// RP Xperience Centre Journey Passport dashboard summary') + part('\nfunction buildInterventionAlert(', '// AI Insight Summary for admin feedback analysis'))(
+new Function('router', 'auth', 'require', 'resolveHealthDetails', 'parametersConfigStore', 'normalizeInsightText', 'judge', 'names',
+    part("\nrouter.get('/intervention-alerts'", '// RP Xperience Centre Journey Passport dashboard summary') + part('\nfunction isUsefulInsightText(', '\nfunction countKeywordHits(') + part('\nfunction buildInterventionAlert(', '// AI Insight Summary for admin feedback analysis'))(
     { get: (url, ...handlers) => { route = handlers.at(-1); } }, {}, () => alertCounts, () => health, { readParametersConfig: () => ({ campaignSettings: campaign }) },
-    (value) => String(value || '').replace(/\s+/g, ' ').trim(), (text) => text.length >= 4, (text, words) => words.filter((word) => text.toLowerCase().includes(word)).length,
-    async (text) => (/hate|dirty/.test(text) ? 'negative' : 'neutral'), { RULE_BASED: 'rule-based' });
+    (value) => String(value || '').replace(/\s+/g, ' ').trim(), judge, names);
 const answer = () => new Promise((resolve) => { const res = { code: 200, status(code) { res.code = code; return res; }, json: (body) => resolve({ status: res.code, body }) }; route({ query: {} }, res); });
 const alerts = async () => { const { status, body } = await answer(); assert.equal(status, 200); return body.alerts; };
 const ids = async () => (await alerts()).map((alert) => `${alert.severity} ${alert.id}`);
@@ -100,16 +100,20 @@ test('a pledge waits when the Pledgeboard says so, however old it is, and has it
     assert.deepEqual(await ids(), ['high pledges-waiting']);
 });
 
-test('negative texts of this week that are not archived ask for a review, without a word about pledges', async () => {
-    add(3, '2026-12-22', { answers: ['The floor was dirty'] }); add(4, '2026-12-19', { answers: ['The floor was dirty'] });
+test('negative answers of this week that are not archived ask for a review, and the question counts', async () => {
+    add(3, '2026-12-22', { answers: ['The floor was dirty', 'ok'] }); add(4, '2026-12-19', { answers: ['The floor was dirty'] });
     const [alert, ...others] = await alerts();
-    assert.deepEqual([others.length, alert.id, alert.severity, alert.message], [0, 'negative-feedback-spike', 'medium', '3 of the 6 texts of this week that are not archived are negative.']);
+    assert.deepEqual([others.length, alert.id, alert.severity, alert.message], [0, 'negative-feedback-spike', 'medium', '3 of the 6 answers of this week that are not archived are negative.']);
     add(7, '2026-12-22', { answers: ['The floor was dirty'], comment: null, archive_status: 'archived' });
-    assert.equal((await alerts())[0].message, '3 of the 6 texts of this week that are not archived are negative.');
-    add(5, '2026-12-23', { answers: [] });
+    assert.equal((await alerts())[0].message, '3 of the 6 answers of this week that are not archived are negative.');
+    add(5, '2026-12-23', { answers: ['ok'] });
     assert.deepEqual(await ids(), [], '3 of 11 are less than 30%');
     signOffs.splice(-5); signOffs[0].archive_status = 'archived';
     assert.deepEqual(await ids(), []);
+    signOffs = []; add(4, '2026-12-22', { answers: ['It is difficult to be honest every day'], question: LEARN });
+    assert.deepEqual(await ids(), [], 'a lesson, no complaint');
+    signOffs.forEach((row) => { row.question = VISIT; });
+    assert.deepEqual(await ids(), ['medium negative-feedback-spike']);
 });
 
 test('with the photo step switched off nobody is asked to look at the camera', async () => {
@@ -139,9 +143,9 @@ test('spaces are no pledge and no answer, what was deleted counts nowhere, and a
     const { today, texts, waiting } = await alertCounts.read();
     assert.deepEqual([today, texts.map(({ text, n }) => [text, n]), waiting], [{ feedback: 1, pledges: 0, photos: 1 }, [['5', 1], ['Solar panels follow the sun', 1]], 0]);
     const sql = asked.map((question) => question.replace(/\s+/g, ' '));
-    assert.match(sql[2], /fa\.answer_value IS NOT NULL AND TRIM\(fa\.answer_value\) != ''/);
-    assert.ok(sql.slice(1, 3).every((question) => /SUM\(f\.archive_status = 'not_archived'\) AS open/.test(question)));
-    assert.match(sql[3], /\(f\.metadata IS NULL OR f\.metadata NOT LIKE '%"pledgeStatus":"approved"%'\)/);
+    assert.match(sql[1], /fa\.answer_value IS NOT NULL AND TRIM\(fa\.answer_value\) != '' GROUP BY thisWeek, fa\.question_id, MD5\(fa\.answer_value\)$/);
+    assert.match(sql[1], /SUM\(f\.archive_status = 'not_archived'\) AS open/);
+    assert.match(sql[2], /\(f\.metadata IS NULL OR f\.metadata NOT LIKE '%"pledgeStatus":"approved"%'\)/);
 });
 
 test('today begins at midnight in Singapore', async () => {
@@ -152,12 +156,12 @@ test('today begins at midnight in Singapore', async () => {
 
 test('a question that fails is an error with one line in the log, never "nothing needs you"', async (t) => {
     const log = t.mock.method(console, 'error', () => {});
-    for (let bad = 1; bad <= 4; bad++) {
+    for (let bad = 1; bad <= 3; bad++) {
         asked = []; fail = (number) => number === bad && 'ER_LOCK_WAIT_TIMEOUT'; log.mock.resetCalls();
         const { status, body } = await answer();
         assert.deepEqual([status, body.success, 'alerts' in body, log.mock.callCount()], [500, false, false, 1], `question ${bad}`);
     }
     asked = []; fail = () => null; await answer();
-    assert.equal(asked.length, 4, 'every question was tried');
+    assert.equal(asked.length, 3, 'every question was tried');
 });
 // <Jun Kai end>

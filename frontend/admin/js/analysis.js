@@ -105,10 +105,10 @@ function renderFlaggedFeedback(items, feedbackCount) {
     const count = document.getElementById('flagged-count');
     const summary = document.getElementById('flagged-feedback-summary');
     if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="fr-empty">No flagged feedback. Nothing is hidden from the tree page.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="fr-empty">No flagged feedback. Archived submissions are not checked here.</td></tr>';
         if (count) count.hidden = true;
         foldFlagged();
-        if (summary) summary.textContent = 'Keyword analysis checks feedback answers and visitor comments. Flagged submissions are hidden from the tree page.';
+        if (summary) summary.textContent = 'The answers, the pledges and the names are checked. A flagged answer or pledge normally hides the submission from the tree page, also after it is archived. A name hides nothing.';
         return;
     }
     // <Jun Kai end>
@@ -124,7 +124,8 @@ function renderFlaggedFeedback(items, feedbackCount) {
                 date: item.date || '-',
                 matchedKeywords: [],
                 answers: [],
-                comment: ''
+                comment: '',
+                inName: false // <Jun Kai/>
             };
         }
 
@@ -136,6 +137,8 @@ function renderFlaggedFeedback(items, feedbackCount) {
         // distinguish answer vs comment
         if ((item.source || '').toLowerCase() === 'answer') {
             if (item.text) grouped[id].answers.push(item.text);
+        } else if (item.source === 'Name') { // <Jun Kai/> the name has its own column
+            grouped[id].inName = true;
         } else {
             // treat other sources (including Comment) as pledge/comment text
             if (item.text) grouped[id].comment = grouped[id].comment ? grouped[id].comment + ' ' + item.text : item.text;
@@ -151,7 +154,8 @@ function renderFlaggedFeedback(items, feedbackCount) {
         const keywordBadges = uniqueKeywords.map(k => `<span class="ui-tag is-amber">${escapeHtmlSafe(k)}</span>`).join('');
         const feedbackText = (entry.answers || []).join('; ');
         const pledgeText = entry.comment || '';
-        const source = feedbackText && pledgeText ? 'Feedback and pledge' : pledgeText ? 'Pledge' : 'Feedback';
+        const texts = [feedbackText && 'feedback', pledgeText && 'pledge'].filter(Boolean);
+        const source = !texts.length ? 'In the name' : [...texts, ...(entry.inName ? ['name'] : [])].join(' and ').replace(/^./, (first) => first.toUpperCase());
 
         return `
             <tr data-feedback-id="${escapeHtmlSafe(entry.feedback_id)}">
@@ -174,8 +178,13 @@ function renderFlaggedFeedback(items, feedbackCount) {
         count.hidden = false;
     }
     if (summary) {
-        const texts = items.length;
-        summary.textContent = `${texts} flagged text${texts === 1 ? '' : 's'} in ${submissions} submission${submissions === 1 ? '' : 's'}. These submissions are hidden from the tree page.`;
+        // a name stands on the tree, so it is never said to be hidden
+        const hidden = Object.values(grouped).filter((entry) => entry.answers.length || entry.comment).length;
+        const named = Object.values(grouped).filter((entry) => entry.inName).length, texts = items.length - named;
+        summary.textContent = [
+            texts && `${texts} flagged text${texts === 1 ? '' : 's'} in ${hidden} submission${hidden === 1 ? '' : 's'}. A flagged answer or pledge normally hides the submission from the tree page.`,
+            named && `In ${named} submission${named === 1 ? '' : 's'} the name holds a flagged word. A name hides nothing from the tree page.`
+        ].filter(Boolean).join(' ');
     }
     // <Jun Kai end>
 }
@@ -506,6 +515,12 @@ function openFeedbackInsightsModal(sentiment) {
             text.className = 'kit-insight-text';
             text.textContent = item.text || '';
             row.appendChild(text);
+            if (item.words && item.words.length) { // the rules say why, an AI engine does not
+                const why = document.createElement('div');
+                why.className = 'kit-insight-date';
+                why.textContent = `Because of: ${item.words.join(', ')}`;
+                row.appendChild(why);
+            }
             list.appendChild(row);
         });
         showCount(shown.length);
@@ -622,7 +637,7 @@ async function analyzeFeedbackData() {
                     <div class="fr-facts">
                         <span><strong>Text responses analysed:</strong> ${total}</span>
                         <span><strong>Period:</strong> ${escapeHtml(summary.period || '')}</span>
-                        <span><strong>Pledge mentions:</strong> ${Number(summary.pledgeMentions || 0)}</span>
+                        <span><strong>Pledges left out:</strong> ${Number(summary.pledgesLeftOut || 0)}, a pledge says nothing about the visit</span>
                     </div>
                 </div>
             </div>

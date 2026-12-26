@@ -51,11 +51,11 @@ These count something else on purpose: the Feedback page lists what is not archi
 **The intervention alerts** (getInterventionAlerts in backend/features/admin/routes.js, numbers from backend/features/admin/alertCounts.js, tests in tests/unit/alertCounts.test.js)
 
 - The database counts every sign off of today, of this week and of last week that was not deleted. Weeks begin on Monday in Singapore. Before 26 Dec 2026 the alerts read the newest 800 answers, so from about 27 visitors a day on last week was cut short and a topic seemed to grow although the same number of visitors wrote about it.
-- A topic grew when at least 2 texts of this week are about it and at least half as many again as in all of last week. Archived feedback counts for this. Negative texts count until they are archived.
+- A topic grew when at least 2 answers of this week are about it and at least half as many again as in all of last week. Archived feedback counts for this. Negative answers count until they are archived. The words are read by the rules of Feedback Reports (docs/features/analysis.md), and pledges are not read.
 - Pledges wait for a decision: as many as the Pledgeboard lists as pending, however old they are (formatPledgeRow in backend/features/pledgeboard/routes.js decides).
 - The photo alert stays silent while the camera is switched off on Parameters, because a visitor at the kiosk has no photo step then, even when phones may still upload a photo. A folder that cannot be written is told all the same.
 - A question that fails gives an error, and the widget keeps its last alerts with the time they are from.
-- With 20,000 sign offs in two weeks the four questions took about 1.4 seconds on the test PC, with 60 sign offs a day under 0.1 seconds.
+- With 20,000 sign offs in two weeks the questions took about 1.4 seconds on the test PC, with 60 sign offs a day under 0.1 seconds.
 
 **Roles**
 

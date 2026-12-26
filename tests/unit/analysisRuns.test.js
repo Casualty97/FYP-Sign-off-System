@@ -24,7 +24,7 @@ const stand = {
     auth: {}, require: Module.createRequire(FILE), analysis_modes: modes, aiSettings: { on: () => true }, LOCAL_AI_OFF_TEXT: 'off', forLog: String,
     db: { all: (sql, params, done) => setTimeout(done, dbMs, fail ? new Error('gone') : null, rows) },
     throwIfAnalysisAborted: (signal) => { if (signal.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' }); },
-    getAnalysisModelName: (mode) => mode, normalizeInsightText: (value) => String(value), isUsefulInsightText: () => true,
+    getAnalysisModelName: (mode) => mode, normalizeInsightText: (value) => String(value), isUsefulInsightText: () => true, rulesCanRead: () => true, judge: require('../../backend/features/analysis/wordRules').judge,
     feedbackAnalysisCacheStore: { normalizeAnalysisText: (value) => value, getMany: async () => new Map(), saveMany: () => save() },
     feedbackModels: require('../../backend/features/admin/feedbackModels'),
     classifySentiment: async (value, mode) => { asked.push(mode + ' ' + value); if (mode + ' ' + value === broken) throw new Error('the model is gone'); if (mode !== 'rule-based') await sleep(modelMs); return 'neutral'; },
