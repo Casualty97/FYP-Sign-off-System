@@ -75,7 +75,7 @@ function placeOf(leaf, leaves, max) {
 
 // ok: true on the tree now, false something keeps it away, null an ordinary end or not known
 // f: { now, saved (saveState.js), outcome, from, savedAt, record (recordNow), drawn (true, false, 'cut'), place (placeOf), year,
-//      treeYear, max, bare, loaded: { kind, at } (the first recorded load of this leaf by a wall), wall (wallPresence.state()) }.
+//      treeYear, max, bare, hidden (the 3D tree is shown without leaves), loaded: { kind, at } (the first recorded load of this leaf by a wall), wall (wallPresence.state()) }.
 // drawn, place, max and bare are null when they could not be read
 function leafNow(f) {
     const say = (key, ok, text, more) => ({ key, ok, text, ...more });
@@ -98,6 +98,7 @@ function leafNow(f) {
     if (f.drawn === null && !own) return unread();
     if (f.year !== f.treeYear) return say('last-year', null, `Not on the wall, which shows the leaves of ${f.treeYear}. It is on the tree of ${f.year}, which the Year Review of the wall can show.`);
     if (f.bare) return say('bare', false, 'Not on the tree, because the growth stage of the tree is 0. That is a bare trunk without leaves.');
+    if (f.hidden) return say('hidden', false, 'Not on the wall, because "Show a leaf for each feedback on the 3D tree" is switched off in the tree settings.');
     if (w.state === 'no-tree') return say('no-tree', false, 'Not on the wall, because the saved layout of the wall has no tree.');
 
     const kept = r.state === 'archived' ? ` Its record was archived on ${day(r.at)}, and its leaf was kept.` : '';
@@ -179,7 +180,10 @@ async function newestLeaves(run, treeYear, max) {
 // count reads the whole tree over the connections that the saves use, so only one of it is out at a time
 const oneRead = createOneRead({ waitMs: PART_MS });
 const treeSettings = {
-    read: () => require('../parameters/store').readParametersConfig().treeParameters || {},
+    read: () => {
+        const { treeParameters: tree, tree3dParameters: tree3d } = require('../parameters/store').readParametersConfig();
+        return { ...tree, hidden: require('../parameters/treeDisplay').activeTreeDisplayMode() === '3d' && !!tree3d && tree3d.showFeedbackLeaves === false };
+    },
     count: async () => {
         const leaves = await oneRead('leaves', async () => require('../tree/routes').countLiveTreeLeaves());
         if (leaves === null) throw new Error('The leaves could not be counted');
@@ -222,7 +226,7 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = () => 
         const is = there && texts ? drawn(row.comment, texts[0]) : there && drawn(row.comment, null) === false ? false : undefined;
         Object.assign(facts, {
             record: recordNow(trace, { row: rows && row, kept: kept && kept[0], deletions: times(true), bulk: times(false), runs: runs && runs.map((r) => ({ finishedAt: +r.finished_at, before: +r.feedback_before })) }),
-            bare, max, treeYear, wall: await part(async () => wall()) || { state: 'unread', lastAt: null },
+            bare, max, treeYear, hidden: !!tree && !!tree.hidden, wall: await part(async () => wall()) || { state: 'unread', lastAt: null },
             loaded: ['2d', '3d'].filter((kind) => trace[`wall${kind}_at`]).map((kind) => ({ kind, at: +trace[`wall${kind}_at`] })).sort((a, b) => a.at - b.at)[0] || null
         });
         const { createdAt, state } = facts.record;

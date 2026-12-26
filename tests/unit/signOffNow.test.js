@@ -90,6 +90,7 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         [{ drawn: false }, 'flagged: Not on the tree. Its text has a word from the word list of the kiosk, and the tree leaves such sign offs out.'],
         [{ drawn: 'cut', loaded: own }, 'text-cut: Not known. Its answers hold a word from the word list of the kiosk. They are so long that the tree may not read as far as that word.'],
         [{ bare: true }, 'bare: Not on the tree, because the growth stage of the tree is 0. That is a bare trunk without leaves.'],
+        [{ hidden: true }, 'hidden: Not on the wall, because "Show a leaf for each feedback on the 3D tree" is switched off in the tree settings.'],
         [wall('no-tree', 12), 'no-tree: Not on the wall, because the saved layout of the wall has no tree.'],
         [{ year: 2025 }, 'last-year: Not on the wall, which shows the leaves of 2026. It is on the tree of 2025, which the Year Review of the wall can show.'],
         // a wall that stopped comes before the newer leaves, because none of them reaches it
@@ -298,6 +299,23 @@ test('the growth stage: the saved one, or in Auto the one that the number of lea
     assert.equal((await key(auto(async () => 5))).key, 'on-tree');
     // the count fails: the saved stage is not told as the present one
     assert.match((await key(auto(async () => { throw new Error('down'); }))).text, /Whether it is still on the tree could not be read\.$/);
+});
+
+test('the 3D tree without leaves is only a reason while the walls show the 3D tree', async () => {
+    const at = (file) => require.resolve('../../backend/features/parameters/' + file), files = [at('store'), at('treeDisplay')], was = files.map((file) => require.cache[file]);
+    let config = {};
+    delete require.cache[files[1]];
+    require.cache[files[0]] = { id: files[0], filename: files[0], loaded: true, exports: { readParametersConfig: () => config } };
+    try {
+        for (const [mode, leaves, key] of [['3d', false, 'hidden'], ['3d', true, 'on-tree'], ['3d', undefined, 'on-tree'], ['2d', false, 'on-tree']]) {
+            config = { treeParameters: { treeDisplayMode: mode, treeStage: 4 }, tree3dParameters: { showFeedbackLeaves: leaves } };
+            assert.equal((await ask(answers({ rows: rowsOf(39) }), { settings: { ...signOffNow.treeSettings, count: async () => 40 } })).leaf.key, key, mode + ' ' + leaves);
+        }
+        config = {};
+        assert.deepEqual(signOffNow.treeSettings.read(), { hidden: false });
+    } finally {
+        files.forEach((file, i) => { if (was[i]) require.cache[file] = was[i]; else delete require.cache[file]; });
+    }
 });
 
 test('the leaves are counted over the connections of the saves: only one count is out, however many sheets ask', async (t) => {
