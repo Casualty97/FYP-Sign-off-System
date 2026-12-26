@@ -614,8 +614,8 @@ document.addEventListener('click', (event) => {
 // The page named in the address, when the signed in role may open it; otherwise null. A page only a System Admin
 // may open is shown in the sidebar with data-admin-only, and showPage refuses ADMIN_ONLY_PAGES.
 function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
-    // #incidents is an old address: the incidents are part of Maintenance & Diagnostics now
-    const key = location.hash === '#incidents' ? 'maintenance' : location.hash.slice(1);
+    // #incidents is an old address: the incidents are part of Maintenance & Diagnostics now. The history is a drawer
+    const key = { '#incidents': 'maintenance', '#schedule-history': 'server-schedule' }[location.hash] || location.hash.slice(1);
     if (!/^[A-Za-z0-9-]{1,60}$/.test(key) || key === 'dashboard') return null;
     const page = document.getElementById(`${key}-page`);
     if (!page || !page.classList.contains('page')) return null;
@@ -632,12 +632,45 @@ function reopenAdminPageFromAddress() {
     // a copied incident link (#incident=12) opens Maintenance & Diagnostics at that incident
     const incident = /^#incident=(\d{1,10})$/.exec(location.hash);
     if (incident && typeof openIncidentsPage === 'function') { openIncidentsPage(incident[1]); return; }
+    // a link to one sign off (#signoff=7341) opens its journey on the same page (maintenanceSignOff.js)
+    if (/^#signoff=/.test(location.hash)) { openSignOff(location.hash.slice(9)); return; }
     const key = adminPageFromAddress();
     // an old #incidents address opens the open incident on Maintenance & Diagnostics (incidents.js)
     if (key && location.hash === '#incidents' && typeof openIncidentsPage === 'function') openIncidentsPage();
     else if (key) showPage(key);
     else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');
 }
+
+// the window or drawer that is open on the screen
+const adminWindow = () => [...document.querySelectorAll('dialog[open], .modal')].filter((box) => box.getClientRects().length).pop();
+
+// Back, Forward and a link inside the page only change the part after "#", so the page or the sign off that it names is
+// opened here. showPage writes the address without this event.
+window.addEventListener('hashchange', (event) => {
+    if (!sessionStorage.getItem('loggedUser')) return;
+    const signOff = /^#signoff=/.test(location.hash), incident = /^#incident=/.test(location.hash);
+    if (!signOff) rfLeave();
+    if (/^#reset=/.test(location.hash)) return;
+    const key = signOff || incident ? 'maintenance' : ['', '#dashboard'].includes(location.hash) ? 'dashboard' : adminPageFromAddress();
+    const page = key && document.getElementById(`${key}-page`), open = document.querySelector('.page.active');
+    // An open window keeps its page: the text in it is not saved yet, and a window of a page that is hidden would still
+    // block the whole screen. pushState: Back was pressed, and once the window is closed it leads to that page again
+    const box = adminWindow();
+    if (!page || (page !== open && box)) {
+        if (page) history.pushState(null, '');
+        rememberAdminPage(open.id.slice(0, -5));
+        showNotification(page ? 'Close the open window first.' : 'This address names no page that your account can open.', 'warning');
+        if (box) box.append(document.querySelector('.notification')); // under a window nobody sees it
+        return;
+    }
+    if (signOff) { openSignOff(location.hash.slice(9), page !== open); return; }
+    if (incident) return; // maintenanceIncidents.js hears this event after this one and opens it
+    if (/^#(incidents|schedule-history)$/.test(location.hash)) { openAdminLinkTarget(); return; }
+    if (page !== open) showPage(key);
+    // back from a journey: the keyboard goes on from the link that opened it
+    const came = [...page.querySelectorAll('a[href^="#signoff="]')].find((link) => event.oldURL.endsWith(link.hash));
+    if (came) came.focus({ preventScroll: true });
+});
 // <Jun Kai end>
 
 // Show page with role-based access control
