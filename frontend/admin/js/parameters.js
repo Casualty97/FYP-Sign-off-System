@@ -137,6 +137,9 @@ function showPreviewPart(preview, key, on) {
     preview.querySelectorAll(`[data-pa-show="${key}"]`).forEach((el) => { el.hidden = !on; });
 }
 
+// an emptied text is the kiosk's own one again (backend/features/parameters/visitorPage.js), which the box shows in grey
+const textOrOwn = (id) => getInputValue(id) || document.getElementById(id)?.placeholder || '';
+
 function updateParameterPreview() {
     const page = document.getElementById('parameter-adjustment-page');
     const preview = document.getElementById('pa-preview');
@@ -168,19 +171,19 @@ function updateParameterPreview() {
 
     const nameMin = getInputValue('rule-nameMinLength') || '0';
     const nameMax = getInputValue('rule-nameMaxLength') || '80';
-    setPreviewText(preview, 'details', getInputValue('param-detailsPrompt'));
+    setPreviewText(preview, 'details', textOrOwn('param-detailsPrompt'));
     setPreviewText(preview, 'name-need', getCheckedValue('rule-nameRequired') ? '(required)' : '(optional)');
     setPreviewText(preview, 'name-rule', `${nameMin} to ${nameMax} letters`);
     setPreviewText(preview, 'email-need', getCheckedValue('rule-emailRequired') ? '(required)' : '(optional)');
 
-    setPreviewText(preview, 'questions', getInputValue('param-feedbackPrompt'));
+    setPreviewText(preview, 'questions', textOrOwn('param-feedbackPrompt'));
     showPreviewPart(preview, 'questions-required', getCheckedValue('rule-requiredQuestionsEnabled'));
 
     const campaignTitle = getInputValue('campaign-title');
     // <Jun Kai start> Zihan's work takes the pledge switch out of Kiosk Settings, so the pledge step is always on
     const pledgeOn = true;
     // <Jun Kai end>
-    setPreviewText(preview, 'pledge', getInputValue('param-pledgePrompt'));
+    setPreviewText(preview, 'pledge', textOrOwn('param-pledgePrompt'));
     setPreviewText(preview, 'coach', getCheckedValue('campaign-enabled') && campaignTitle ? `${campaignTitle}: Smart Pledge Coach` : 'Smart Pledge Coach');
     setPreviewText(preview, 'pledge-need', '(required)'); // <Jun Kai/> a pledge is always required with Zihan's work
     setPreviewText(preview, 'pledge-rule', `${getInputValue('rule-pledgeMinLength') || '0'} to ${getInputValue('rule-pledgeMaxLength') || '500'} characters`);
@@ -201,9 +204,9 @@ function updateParameterPreview() {
 
     const message = getInputValue('param-thankYouMessage');
     const subtitle = getInputValue('param-thankYouSubtitle');
-    setPreviewText(preview, 'thanks-title', getInputValue('param-thankYouTitle'));
-    setPreviewText(preview, 'thanks-message', message || subtitle);
-    setPreviewText(preview, 'thanks-footer', getInputValue('param-thankYouFooter'));
+    setPreviewText(preview, 'thanks-title', textOrOwn('param-thankYouTitle'));
+    setPreviewText(preview, 'thanks-message', message || subtitle || textOrOwn('param-thankYouMessage'));
+    setPreviewText(preview, 'thanks-footer', textOrOwn('param-thankYouFooter'));
     showPreviewPart(preview, 'thanks-subtitle', !message && Boolean(subtitle));
 
     const name = 'Alex';

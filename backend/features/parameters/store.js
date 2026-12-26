@@ -52,6 +52,7 @@
 const { contentSettings: defaultContentSettings } = require('../../config/defaults/parametersConfig.json');
 const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d');
 const { safeScreenSize } = require('./screenSize');
+const { forVisitors } = require('./visitorPage'); // <Jun Kai/>
 
 // <Jun Kai/> reads backend/data/parametersConfig.json, and keeps a copy of a damaged file before it is saved over
 const { open: openSettings, wrongSwitches, isNumber } = require('../../core/settingsFile');
@@ -307,7 +308,7 @@ function mergeWithDefaults(config) {
  * @returns {Object} Parameters configuration object
  */
 function readParametersConfig() {
-  return mergeWithDefaults(settingsFile.lastGood() || {}); // <Jun Kai/> a broken file: the settings read last, or the built in ones
+  return forVisitors(mergeWithDefaults(settingsFile.lastGood() || {}), DEFAULT_CONFIG); // <Jun Kai/> a broken file: the settings read last, or the built in ones
 }
 
 /**
