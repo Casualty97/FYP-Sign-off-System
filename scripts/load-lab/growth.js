@@ -141,7 +141,8 @@ function look(readings, smallest) {
     }
     // what lies behind a step, or else the second half, has a line of its own
     const part = step ? points.slice(step.at) : points.slice(Math.floor(points.length / 2)), behind = line(part);
-    const climbs = behind.slope - behind.within > 0 && behind.slope * (part.at(-1)[0] - part[0][0]) > smallest;    // it changed in the beginning and the second half is level: then the second half says what could still be hidden
+    const climbs = behind.slope - behind.within > 0 && behind.slope * (part.at(-1)[0] - part[0][0]) > smallest;
+    // it changed in the beginning and the second half is level: then the second half says what could still be hidden
     const change = out.lastThird - points[0][1], noise = Math.sqrt(late.sse / Math.max(1, points.length / 2 - 2));
     const settled = !step && Math.abs(change) > Math.max(smallest, 3 * noise) && Math.abs(late.slope) * out.hours / 2 < 0.25 * Math.abs(change);
     if (climbs && (step || Math.abs(change) > Math.max(smallest, 3 * noise)))
