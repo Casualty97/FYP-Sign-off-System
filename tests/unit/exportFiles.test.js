@@ -27,14 +27,19 @@ const standIn = (name, exports) => {
     require.cache[file] = { id: file, filename: file, loaded: true, exports };
 };
 let feedback = [], answers = [], questions = [], audit = [], lostFound = [];
+const ofKind = (sql, rows) => rows.filter((row) => { const kind = /archive_status = '(\w+)'/.exec(sql); return !kind || row.archive_status === kind[1]; });
 const answer = (sql) => {
     if (/FROM audit_logs/.test(sql)) return audit;
     if (/FROM lost_found_reports/.test(sql)) return lostFound;
     if (/FROM feedback_answers/.test(sql)) return answers;
     if (/FROM questions/.test(sql)) return questions;
-    return /FROM feedback f/.test(sql) ? feedback : [];
+    return /FROM feedback f/.test(sql) ? ofKind(sql, feedback) : [];
 };
-const ask = (sql, params, callback) => setImmediate(() => typeof callback === 'function' && callback.call({ lastID: 1, changes: 1 }, null, answer(sql)));
+let late = null; // set: the question for the photos waits until the test lets it go on
+const ask = (sql, params, callback) => {
+    const reply = () => typeof callback === 'function' && callback.call({ lastID: 1, changes: 1 }, null, answer(sql));
+    return late && /FROM feedback f/.test(sql) ? late(reply) : setImmediate(reply);
+};
 const pool = { on() {}, query: ask, promise: () => ({ query: async () => [[]] }), getConnection() {} };
 standIn('../../backend/core/db', { pool, get: ask, all: ask, run: ask, query: ask, withTransaction() {}, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {} });
 require('../../backend/core/requestLimit').heavyWork = (req, res, next) => next(); // more downloads than one admin may start in a few minutes
@@ -72,7 +77,7 @@ test('every CSV file starts with the mark that tells Excel the text is UTF-8, al
     const files = [['data-export/feedback/full'], ['data-export/feedback/not-archived'], ['data-export/feedback/archived'], ['data-export/audit-log'], ['data-export/school-impact/csv'],
         ['lost-found-reports/export.csv', 'made up'], ['download-excel', 'made up'], ['download-archive-excel', 'made up']];
     for (const full of [true, false]) {
-        feedback = full ? [signOff('我承诺节约用水')] : [];
+        feedback = full ? [signOff('我承诺节约用水'), signOff('我承诺节约用水', {}, { archive_status: 'archived' })] : [];
         audit = full ? [{ id: 1, admin_username: '李老师' }] : [];
         lostFound = full ? [{ id: 1, item_description: '钱包' }] : [];
         for (const [route, password] of files) {
@@ -135,8 +140,9 @@ test('the readme of the photo zip counts the photos in the zip and names the one
 test('a photo download that is stopped, or that fails, ends at once and never looks like a whole one', async (t) => {
     for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(paths.UPLOADS, 'photos', `big${i}.png`), require('crypto').randomBytes(1e6));
     feedback = Array.from({ length: 20 }, (_, i) => signOff('I pledge', {}, { photo_path: `photos/big${i}.png` }));
-    const readFile = fs.promises.readFile;
-    t.after(() => { fs.promises.readFile = readFile; });
+    const readFile = fs.promises.readFile, error = console.error, errors = [];
+    console.error = (...words) => errors.push(words.join(' '));
+    t.after(() => { fs.promises.readFile = readFile; console.error = error; });
     let reads = 0, fail = false;
     fs.promises.readFile = (file, ...more) => {
         if (/big\d+\.png$/.test(String(file)) && ++reads > 5 && fail) return Promise.resolve({ get code() { throw new Error('made up fault'); } });
@@ -154,6 +160,7 @@ test('a photo download that is stopped, or that fails, ends at once and never lo
     assert.equal(await download(2e6), 'cut off');
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(zips.at(-1).destroyed, true, 'the zip is closed');
+    assert.deepEqual(errors, [], 'a stopped download is no error');
     assert.ok(reads < 20, `${reads} of 20 photos were read for a download that was stopped after two`);
     reads = 0; fail = true;
     assert.equal(await Promise.race([download(Infinity), new Promise((resolve) => setTimeout(resolve, 5000, 'no end').unref())]), 'cut off');
@@ -184,13 +191,13 @@ test('the school report never prints a pledge with a flagged word and says how m
     for (const line of [/^Approved pledges: 4$/m, /^Pending pledges: 1$/m, /^Rejected pledges: 1$/m, /^Flagged pledges: 3 /m]) assert.match(pdf.all, line);
 });
 
-test('the pledges of the school report are pledges that Pulse may show', async () => {
+test('the pledges of the school report are pledges that Pulse may show and that staff did not reject or still have to judge', async () => {
     const { formatPledgeRow } = require('../../backend/features/pledgeboard/routes'), { isFeedbackFlagged } = require('../../backend/features/analysis/flagged');
-    const may = (row) => formatPledgeRow({ ...row, pledge: row.comment }).moderation_status === 'approved' && !isFeedbackFlagged([row.comment]); // mayBeShown of pulse/routes.js
+    const may = (row) => !/"(rejected|pending)"/.test(row.metadata) && formatPledgeRow({ ...row, pledge: row.comment }).moderation_status === 'approved' && !isFeedbackFlagged([row.comment]); // mayBeShown of pulse/routes.js
     feedback = ['I pledge to walk', 'fuck plastic', 'I hate this', 'not bad at all', 'I pledge to pick up rubbish', 'you are all useless'].flatMap((text) => [undefined, 'approved', 'pending', 'rejected'].map((status, i) => signOff(`${text} ${i}`, status ? { pledgeStatus: status } : {}))).slice(0, 24);
     const shown = feedback.filter(may).slice(0, 10).map((row) => row.comment);
     const csv = await csvReport();
-    assert.ok(shown.length > 4 && shown.length < feedback.length);
+    assert.ok(shown.length > 3 && shown.length < feedback.length);
     assert.deepEqual(feedback.filter((row) => csv.includes(`"${row.comment}"`)).map((row) => row.comment), shown);
 });
 
@@ -282,6 +289,48 @@ test('a text is only drawn with a font that is here, and a picture stays on its 
     }
 });
 
+test('what staff rejected or still has to judge is not printed, whatever its words or the saved tone say', async () => {
+    const tones = [undefined, 'positive', 'neutral', 'negative', 'needs_review'];
+    feedback = ['rejected', 'pending'].flatMap((pledgeStatus) => tones.map((pledgeSentiment) => signOff(`${pledgeStatus} ${pledgeSentiment}`, { pledgeStatus, pledgeSentiment }))).concat(signOff('I pledge to walk', { pledgeStatus: 'approved' }));
+    const csv = await csvReport(), pdf = await pdfReport();
+    assert.doesNotMatch(csv + pdf.all, /rejected (undefined|positive|neutral|negative|needs)|pending (undefined|positive|neutral|negative|needs)/);
+    assert.deepEqual(['Approved Pledges', 'Pending Pledges', 'Rejected Pledges'].map((label) => numberOf(csv, label)), [1, 5, 5]);
+    const status = (await get('data-export/feedback/full')).text.match(/"(approved|pending|rejected)"/g);
+    assert.deepEqual(['approved', 'pending', 'rejected'].map((name) => status.filter((s) => s === `"${name}"`).length), [1, 5, 5]);
+});
+
+test('a flagged word with a letter in it that nobody sees is still a flagged word', async () => {
+    feedback = ['st\u200bupid', 'stu\u200dpid', 'st\u00adupid', '\uff53\uff54\uff55\uff50\uff49\uff44', 'st\0upid'].map((word, i) => signOff(`my friend ${i} is ${word}`)).concat(signOff('I pledge to walk 我走路 நான் 🌱👨‍👩‍👧'));
+    const csv = await csvReport(), pdf = await pdfReport();
+    assert.doesNotMatch(csv + pdf.all, /my friend/);
+    assert.deepEqual([numberOf(csv, 'Flagged Pledges'), /I pledge to walk/.test(csv)], [5, true]);
+});
+
+test('the school report counts what is in Feedback now, and the month begins at midnight in Singapore', async () => {
+    const day = new Date(Date.now() + 8 * 3600e3), first = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1) - 8 * 3600e3;
+    feedback = [signOff('in the first minute', {}, { created_at: new Date(first + 1000) }), signOff('the second before', {}, { created_at: new Date(first - 1000) }), signOff('in the archive', {}, { archive_status: 'archived' })];
+    const csv = await csvReport();
+    assert.deepEqual(['Feedback Submissions', 'Pledges This Month'].map((label) => numberOf(csv, label)), [2, 1]);
+    feedback = [signOff('a', {}, { photo_path: 'photos/a.png' }), signOff('b', {}, { photo_path: 'photos/b.png', archive_status: 'archived' })];
+    for (const [route, names] of [['not-archived', ['a']], ['archived', ['b']], ['all', ['a', 'b']]]) assert.deepEqual(Object.keys(unzip((await get(`data-export/photos/${route}`)).bytes)).sort(), [...names.map((name) => `photos/raw/${name}.png`), 'readme.txt'], route);
+});
+
+test('a browser that leaves while the database is asked gets no zip made', async (t) => {
+    const errors = [], error = console.error, before = zips.length;
+    console.error = (...words) => errors.push(words.join(' '));
+    t.after(() => { console.error = error; late = null; });
+    feedback = [signOff('a', {}, { photo_path: 'photos/a.png' })];
+    const asked = new Promise((resolve) => { late = resolve; });
+    const request = http.get({ host: '127.0.0.1', port: server.address().port, path: '/api/admin/data-export/photos/all' });
+    request.on('error', () => {});
+    const goOn = await asked;
+    request.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    goOn();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual([zips.length, errors], [before, []]);
+});
+
 test('the school report says what it counts, every topic of a pledge, and a class only when somebody gave one', async () => {
     feedback = [signOff('I pledge to walk', { pledgeTopics: ['climate-change', 'ocean-conservation'], pledgeTopic: 'climate-change' }), signOff('I pledge to swim', { pledgeTopic: 'ocean-conservation' })];
     let csv = await csvReport(), pdf = await pdfReport();
@@ -298,16 +347,9 @@ test('the school report says what it counts, every topic of a pledge, and a clas
     csv = await csvReport(); pdf = await pdfReport();
     assert.doesNotMatch(csv + pdf.all, /stupid/);
     for (const text of [csv, pdf.all]) assert.match(text, /Class 1[^]*Not provided/);
+    // but the name that staff gave a topic stays, whatever words it has
+    fs.writeFileSync(path.join(HOME, 'pledge-topics.json'), JSON.stringify([{ value: 'climate-change', label: 'Help the poor' }]));
+    try { assert.equal(numberOf(await csvReport(), 'Help the poor'), 1); } finally { fs.rmSync(path.join(HOME, 'pledge-topics.json')); }
 });
 
-test('the goal in the school report is the goal that Pulse shows', async () => {
-    const store = require('../../backend/features/parameters/store'), read = store.readParametersConfig;
-    feedback = [];
-    try {
-        for (const [campaign, goal] of [[{ enabled: true, pulseGoal: 250 }, 250], [{ enabled: false, pulseGoal: 250 }, 100], [{ enabled: true, pulseGoal: 'none' }, 100], [undefined, 100]]) {
-            store.readParametersConfig = () => ({ campaignSettings: campaign });
-            assert.equal(numberOf(await csvReport(), 'Campaign Goal'), goal, JSON.stringify(campaign));
-        }
-    } finally { store.readParametersConfig = read; }
-});
 // <Jun Kai end>

@@ -3,13 +3,14 @@
 // The lines of the school impact report as the PDF needs them (exportRoutes.js, createSimplePdf). The built in font of a PDF,
 // Helvetica, only has the letters of Western Europe. A line with other letters, such as a pledge in Chinese or Tamil or with
 // an emoji, is drawn as a small picture with the fonts of Windows. When this PC does not have the font, the line says that
-// the text stands in the CSV file. A pledge of the kiosk has at most 500 letters, a line that is much longer is cut and says so.
+// the text stands in the CSV file. A line of more than LONGEST letters is cut and says so (the kiosk takes
+// pledges of 500 letters, and staff can allow up to 2,000).
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
 const ROOM = 487; // points between the two margins of the page
-const LONGEST = 600; // letters in one line of the report
+const LONGEST = 800; // letters in one line of the report, with the topics in front of a pledge
 const HIGHEST = 400; // points: a letter with hundreds of accents gives a picture that is higher than the page
 const DPI = 200;
 const LETTERS = new Map([...new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 224 }, (_, i) => i + 32))].map((letter, i) => [letter, String.fromCharCode(i + 32)]));

@@ -7,13 +7,17 @@
 //  - a date is written as YYYY-MM-DD HH:mm:ss in Singapore time, not the way JavaScript prints a Date;
 //  - text that a spreadsheet would run as a formula (it starts with = + - @, a tab or a return) gets a ' in front, so
 //    a visitor cannot put a formula into the file through a name or a pledge. A plain number such as -5 is left alone;
-//  - so does text that Excel would change into something else. Each kind below was opened in Excel.
+//  - so does text that Excel would turn into another value. Each kind below was opened in Excel. A number that only looks
+//    different afterwards (5.5% becomes 5.50%) is left alone;
+//  - the letter with the number 0 is taken out: Excel drops it, and the formula behind it would run.
+const DAY = '(0?[1-9]|[12]\\d|3[01])', MONTH = '(0?[1-9]|1[0-2])', YEAR = '(\\d\\d|[1-9]|19\\d\\d|[2-9]\\d{3})', TO = ' *[-/] *';
 const EXCEL_CHANGES = [
-    /^\d{1,4} *[-/] *\d{1,4}( *[-/] *\d{1,4})?$/, // the answer 1-2 became 1 February
-    /^(?=.*\d)(\d{1,2}[ -]*)?(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)([ -]*\d{1,4})?$/i, // May 5 became May 2005
-    /^\d+(\.\d+)?e\d+$/i, // the class 3E5 became 300000
-    /^(\+\d{7,}|\d{10,}|0\d+)$/, // the phone number +6591234567 became 6.59E+09, and 0123 lost its 0
-    /^(\d+\.\d*0|\(\d+\))$/ // 7.30 became 7.3, and (5) became -5
+    new RegExp(`^(${MONTH}${TO}${YEAR}|${DAY}${TO}${MONTH}(${TO}${YEAR})?|${MONTH}${TO}${DAY}${TO}${YEAR}|\\d{4}${TO}${MONTH}${TO}${DAY})$`), // the answer 1-2 became 1 February
+    /^(?=.*\d)(\d{1,2}[ /-]*)?(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)([ ,/-]*\d{1,4})?$/i, // May 5 became May 2005
+    /^(\d{1,2} +[ap]m?|\d{1,2}:\d(:\d{1,2})?)$/i, // the class 5 A became 5:00 am, and 3:0 became 3:00
+    /^\d+(\.\d+)?e[-+]?\d+$/i, // the class 3E5 became 300000
+    /^(\+\d{7,}|\d{10,}|[-+]?0\d+)$/, // the phone number +6591234567 became 6.59E+09, and 0123 lost its 0
+    /^([-+]?\d*\.\d*0|\([\d.,]+\))$/ // 7.30 became 7.3, and (5) became -5
 ];
 const SGT = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -24,7 +28,7 @@ function csvCell(value) {
     if (value === null || value === undefined) return '""';
     let text;
     if (value instanceof Date) text = Number.isNaN(value.getTime()) ? '' : SGT.format(value);
-    else text = String(value);
+    else text = String(value).replace(/\0/g, '');
     if (typeof value !== 'number' && ((/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d+(\.\d+)?$/.test(text)) || EXCEL_CHANGES.some((kind) => kind.test(text.trim())))) text = `'${text}`;
     return `"${text.replace(/"/g, '""')}"`;
 }

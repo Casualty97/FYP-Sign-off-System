@@ -45,11 +45,11 @@ Marks feedback as archived, previews and deletes by selection or date, exports E
 
 ## What each file and list holds (26 Dec 2026)
 
-Every CSV file is made by `backend/core/csv.js` (`toCsv` and `listToCsv`), so all of them open in Excel with their Chinese, Tamil, curly quotes and emoji right. The file starts with the mark for UTF-8 (U+FEFF). A text that a spreadsheet would run as a formula, or that Excel would change (1-2 became 1 February, the class 3E5 became 300000, 0123 lost its 0), gets a ' in front.
+Every CSV file is made by `backend/core/csv.js` (`toCsv` and `listToCsv`), so all of them open in Excel with their Chinese, Tamil, curly quotes and emoji right. The file starts with the mark for UTF-8 (U+FEFF). A text that a spreadsheet would run as a formula, or that Excel would turn into another value (1-2 became 1 February, the class 3E5 became 300000, 0123 lost its 0), gets a ' in front. A number that only looks different afterwards, such as 5.5% that is shown as 5.50%, is left alone.
 
 | File or list | What it holds | What it says about a limit |
 |---|---|---|
-| School impact report, PDF and CSV | the sign offs that are in Feedback now | says that archived and deleted ones are not counted. Pledges with a flagged word are counted and never printed, and their number is given. Lists that are cut say so: the newest 10 pledges and the 12 classes with the most pledges |
+| School impact report, PDF and CSV | the sign offs that are in Feedback now | says that archived and deleted ones are not counted. Pledges with a flagged word are counted and never printed, and their number is given. A pledge that staff rejected or still has to judge is not printed either, also when the pledge board and Pulse show it again because its words read well. Lists that are cut say so: the newest 10 pledges and the 12 classes with the most pledges |
 | Full feedback data | every sign off, archived or not | no limit. Records the Visitor Data Archive deleted stand in its zip files |
 | Feedback, not archived and archived | the sign offs of that kind | no limit |
 | Photos: all, not archived, archived | the photos that are on the disk | readme.txt counts what is in the zip and names each missing photo with the reason |

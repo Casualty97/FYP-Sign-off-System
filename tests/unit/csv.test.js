@@ -30,6 +30,9 @@ test('text that a spreadsheet would run as a formula gets a quote mark in front'
     assert.equal(csvCell('@name'), '"\'@name"');
     assert.equal(csvCell('-cmd'), '"\'-cmd"');
     assert.equal(csvCell('\tcell'), '"\'\tcell"');
+    // Excel drops the letter with the number 0 and runs what stands behind it
+    assert.equal(csvCell('\0=1+1'), '"\'=1+1"');
+    assert.equal(csvCell('1\0-2'), '"\'1-2"');
 });
 
 test('a plain number stays a number, also as text and when negative', () => {
@@ -40,10 +43,12 @@ test('a plain number stays a number, also as text and when negative', () => {
 });
 
 test('text that Excel would change into a date or another number gets a quote mark in front', () => {
-    for (const text of ['1-2', '3/5', '10-12-2026', '2026-12', '+6591234567', '0123', '007', '123456789012', '6591234567',
-        '1 - 2', '1 / 2', ' 3-4 ', '5 May', 'may 5', 'Mar 2026', '5 Jun 2026', 'Sept-5', 'JAN1', '3E5', '2e1', '3.5E5', '7.30', '100.00', '(5)']) assert.equal(csvCell(text), `"'${text}"`);
+    for (const text of ['1-2', '3/5', '10-12-2026', '+6591234567', '0123', '007', '123456789012', '6591234567',
+        '1 - 2', '1 / 2', ' 3-4 ', '5 May', 'may 5', 'Mar 2026', '5 Jun 2026', 'Sept-5', 'JAN1', '3E5', '2e1', '3.5E5', '7.30', '100.00', '(5)',
+        '13-1', '1-13', '1-50', '31-12-2026', '12/31/2026', '2026-12-31', '1-1900', '25/Dec', 'May/5', '5 May, 2026', '5 A', '10 am', '7 pm', '3:0', '16:9', '1E-5', '(5.5)', '(1,000)', '-5.50', '-007']) assert.equal(csvCell(text), `"'${text}"`);
     for (const text of ['5', '0', '-5', '0.5', '91234567', '2 to 5 times', '1-2 times', '2026-12-26 12:00:00', 'LF-00001', '10.0.0.1',
-        'May', 'April Tan', 'Junction 8', 'Marina 5', 'Sec 3E5', '3E', 'E5', '1.5', '1-2-3-4', '(5) times']) assert.equal(csvCell(text), `"${text}"`);
+        'May', 'April Tan', 'Junction 8', 'Marina 5', 'Sec 3E5', '3E', 'E5', '1.5', '1-2-3-4', '(5) times',
+        '9123-4567', '50/50', '100/100', '2026-2027', '2026/27', '2026-12', '13-14', '5-0', '0-5', '1-100', '32-12-2026', '5A', '10:30', '7:30 pm', '5.5%', '$5.50', '-5.5']) assert.equal(csvCell(text), `"${text}"`);
     assert.equal(csvCell(123456789012), '"123456789012"', 'a number of the database stays a number');
 });
 

@@ -64,15 +64,14 @@ const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request l
 const { toSgtDay, toSgtDateTime } = require('./visitorSchedule'); // <Jun Kai/> the day and the time in Singapore
 const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { createZipArchive } = require('../../core/zip');
-
 // <Jun Kai start>
-const { readPledgeTopics } = require('../pledgeboard/topics');
 const { formatPledgeRow } = require('../pledgeboard/routes'); // the status of a pledge as the pledge board shows it
 const { isFeedbackFlagged } = require('../analysis/flagged'); // the check that Pulse and the tree use
-const parametersConfigStore = require('../parameters/store');
 const { pdfText, widthOf } = require('./pdfText');
 const { topicsOf, appendAndWait } = require('./visitorWriter');
 // <Jun Kai end>
+
+const { readPledgeTopics } = require('../pledgeboard/topics'); // <Jun Kai/>
 
 // ==================== 2. MIDDLEWARE FUNCTIONS ====================
 
@@ -381,6 +380,15 @@ function parseMetadata(metadata) {
     }
 }
 
+// <Jun Kai start>
+// What staff decided about a pledge stands, and so does "waits for staff". The pledge board and Pulse show such a pledge again
+// when its words read well, but a file that goes to a school does not print it
+function pledgeStatusOf(row, pledge) {
+    const saved = parseMetadata(row.metadata).pledgeStatus;
+    return saved === 'rejected' || saved === 'pending' ? saved : formatPledgeRow({ ...row, pledge }).moderation_status;
+}
+// <Jun Kai end>
+
 const NO_CLASS = 'Not provided'; // <Jun Kai/>
 function getGroupFromMetadata(metadata) {
     const group = // <Jun Kai/>
@@ -405,9 +413,8 @@ function queryAll(sql, params = []) {
 async function buildSchoolImpactReport() {
     const topics = readPledgeTopics();
     const topicLabels = new Map(topics.map(topic => [topic.value, topic.label]));
-    // <Jun Kai/> the goal that Pulse shows: first the one of the running campaign
-    const campaign = parametersConfigStore.readParametersConfig().campaignSettings || {};
-    const safeGoal = [campaign.enabled === true && campaign.pulseGoal, process.env.PULSE_CAMPAIGN_GOAL, 100].map(Number).find((goal) => Number.isFinite(goal) && goal > 0);
+    const campaignGoal = Number(process.env.PULSE_CAMPAIGN_GOAL || 100);
+    const safeGoal = Number.isFinite(campaignGoal) && campaignGoal > 0 ? campaignGoal : 100;
 
     const rows = await queryAll(`
         SELECT
@@ -489,8 +496,8 @@ async function buildSchoolImpactReport() {
         }
 
         report.stats.pledgeCount++;
-        // <Jun Kai start> the status of the pledge board. A flagged pledge counts like on Pulse, but its text is never printed
-        const status = formatPledgeRow({ ...row, pledge }).moderation_status;
+        // <Jun Kai start> a flagged pledge counts like on Pulse, but its text is never printed
+        const status = pledgeStatusOf(row, pledge);
         const flagged = isFeedbackFlagged([pledge]);
         report.stats[status === 'approved' ? 'approvedPledges' : status === 'rejected' ? 'rejectedPledges' : 'pendingPledges']++;
         if (status === 'approved' && flagged) report.stats.flaggedPledges++;
@@ -501,7 +508,7 @@ async function buildSchoolImpactReport() {
         }
 
         // <Jun Kai start> every topic of the pledge, not only the first one
-        const topicNames = [...new Set(topicsOf(row.metadata).map((topic) => String(topicLabels.get(topic) || topic)).filter((topic) => !isFeedbackFlagged([topic])))];
+        const topicNames = [...new Set(topicsOf(row.metadata).filter((topic) => topicLabels.has(topic) || !isFeedbackFlagged([topic])).map((topic) => String(topicLabels.get(topic) || topic)))];
         if (!topicNames.length) topicNames.push('Not Selected');
         for (const topic of topicNames) topicCounts.set(topic, (topicCounts.get(topic) || 0) + 1);
         // <Jun Kai end>
@@ -598,18 +605,20 @@ function generateSchoolImpactPDF(report) {
         `Feedback with pledge added: ${report.stats.pledgeCount}`,
         `Feedback without pledge: ${report.stats.feedbackOnlyCount}`,
         `Approved pledges: ${report.stats.approvedPledges}`,
-        `Pending pledges: ${report.stats.pendingPledges}`,
         // <Jun Kai start>
-        `Rejected pledges: ${report.stats.rejectedPledges}`,
         `Flagged pledges: ${report.stats.flaggedPledges} (approved ones with a flagged word, never printed here)`,
+        `Rejected pledges: ${report.stats.rejectedPledges}`,
+        // <Jun Kai end>
+        `Pending pledges: ${report.stats.pendingPledges}`,
         `Photo submissions: ${report.stats.photoSubmissions}`,
-        `Campaign progress this month: ${report.stats.pledgesThisMonth}/${report.campaignGoal} pledges (${report.stats.campaignProgressPercent}%)`
+        `Campaign progress: ${report.stats.pledgesThisMonth}/${report.campaignGoal} pledges (${report.stats.campaignProgressPercent}%)`
     ]);
 
     addSectionLines(lines, report.titles.topics, report.topicBreakdown.length
         ? report.topicBreakdown.map(item => `${item.topic}: ${item.count}`)
         : ['No pledge topics recorded yet.']);
 
+    // <Jun Kai start>
     if (report.classParticipation.length) addSectionLines(lines, report.titles.classes,
         report.classParticipation.map(item => `${item.group}: ${item.pledgeCount} pledges, latest ${formatReportDate(item.latestSubmission)}`));
 
@@ -899,7 +908,7 @@ async function generateFeedbackExcel(data, title) {
             f.email_encrypted || 'No email provided', 
             f.visit_count,
             f.comment || 'N/A',
-            topicsOf(f.metadata).join('; ') || 'N/A', f.comment ? formatPledgeRow({ ...f, pledge: f.comment }).moderation_status : 'N/A', // <Jun Kai/>
+            topicsOf(f.metadata).join('; ') || 'N/A', f.comment ? pledgeStatusOf(f, f.comment) : 'N/A', // <Jun Kai/>
             f.data_retention,
             f.photo_path || 'N/A',
             f.processed_photo_path || 'N/A',
@@ -973,6 +982,7 @@ async function exportPhotos(res, archiveFilter, exportName, username) {
                 return reject(err);
             }
             
+            if (res.destroyed) return resolve(); // <Jun Kai/> the browser left while the database was asked
             // Create readme content
             const readme = ({ packed, missing }) => `Data Export: ${exportName}
 Exported at: ${toSgtDateTime(new Date())} (Singapore time)

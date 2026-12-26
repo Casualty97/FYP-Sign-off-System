@@ -15,11 +15,11 @@ for (const name of ['log', 'warn', 'debug', 'error']) console[name] = () => {};
 // a table that answers the three questions of the store: 30 open reports that are older than 700 resolved ones
 const TABLE = Array.from({ length: 730 }, (_, i) => ({
     id: i + 1, tracking_code: `LF-${String(i + 1).padStart(5, '0')}`, report_type: i % 2 ? 'found' : 'lost', item_description: i ? `Item ${i + 1}` : 'red umbrella', location_text: 'Hall', details: '', current_page: '',
-    contact_info: '', contact_info_encrypted: 'stored', item_photo_path: i % 5 ? null : 'lost-found/x.png', status: i < 20 ? 'new' : i < 30 ? 'reviewed' : 'resolved', created_at: new Date(Date.UTC(2026, 0, 1, i)), updated_at: null
+    contact_info: '', contact_info_encrypted: 'stored', item_photo_path: ['lost-found/x.png', '', null, null, null][i % 5], status: i < 20 ? 'new' : i < 30 ? 'reviewed' : 'resolved', created_at: new Date(Date.UTC(2026, 0, 1, i)), updated_at: null
 }));
-let broken = null;
+let broken = null, between = () => {};
 const signOffs = Array.from({ length: 1200 }, () => ({ metadata: '{"captureMode":"photo"}', photo_path: null, processed_photo_path: null }));
-const kiosk = create({ answer: (sql) => {
+const answer = (sql) => {
     if (/SELECT metadata, photo_path/.test(sql)) return signOffs.slice(0, Number((/LIMIT (\d+)/.exec(sql) || [])[1] || Infinity));
     if (!/^\s*SELECT[^]*FROM lost_found_reports/.test(sql)) return undefined;
     if (broken && broken.test(sql)) return new Error('the database is away');
@@ -27,16 +27,19 @@ const kiosk = create({ answer: (sql) => {
         const groups = new Map();
         for (const row of TABLE) {
             const key = `${row.status} ${row.report_type}`, group = groups.get(key) || { status: row.status, report_type: row.report_type, reports: 0, photos: 0 };
-            group.reports++; if (row.item_photo_path) group.photos++;
+            group.reports++; if (row.item_photo_path || !/COUNT\(NULLIF\(item_photo_path, ''\)\) AS photos/.test(sql)) group.photos++;
             groups.set(key, group);
         }
         return [...groups.values()];
     }
     const newest = [...TABLE].reverse(), limit = Number((/LIMIT (\d+)/.exec(sql) || [])[1] || Infinity);
     if (!/status <> 'resolved' OR id IN/.test(sql)) return newest.slice(0, limit);
-    let left = limit;
-    return newest.filter((row) => row.status !== 'resolved' || left-- > 0);
-} });
+    const resolved = newest.filter((row) => row.status === 'resolved');
+    if (!/status = 'resolved' ORDER BY created_at DESC, id DESC LIMIT/.test(sql)) resolved.reverse();
+    const listed = new Set(resolved.slice(0, limit));
+    return newest.filter((row) => row.status !== 'resolved' || listed.has(row)).map((row) => ({ ...row }));
+};
+const kiosk = create({ answer: (sql) => { const rows = answer(sql); if (/^\s*SELECT[^]*FROM lost_found_reports/.test(sql)) between(); return rows; } });
 kiosk.auth.decryptEmail = () => 'made up';
 kiosk.auth.loginUser = (name, typed, done) => done(null, { username: name, role: 'system_admin' });
 kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
@@ -52,6 +55,7 @@ async function page({ counts = true } = {}) {
         document: { getElementById: (id) => (elements[id] ||= element()), querySelectorAll: () => [], querySelector: () => ({ value: chosen.status }) },
         escapeHtml: String, uiIcon: () => '', nickUsageAnalytics: null, allLostFoundReports: [], filteredLostFoundReports: [],
         fetch: async (url) => {
+            await (context.wait || (() => {}))(url);
             const got = await ask('GET', url.replace('/api/admin/', ''));
             if (!counts && got.body) delete got.body.counts;
             return { ok: got.status === 200, status: got.status, json: async () => got.body };
@@ -66,7 +70,7 @@ async function page({ counts = true } = {}) {
             chips: ['all', 'new', 'reviewed', 'resolved'].map((key) => elements[`lost-found-count-${key}`].textContent) };
     };
     context.document.getElementById('lost-found-search-input'); context.document.getElementById('lost-found-type-filter');
-    return { show, look, elements };
+    return { show, look, elements, context };
 }
 const CUT = '200 older resolved reports are not listed here and not searched. Export CSV has every report.';
 
@@ -74,6 +78,7 @@ test('every open report is in the list, also when it is older than 700 resolved 
     const { body, text } = await ask('GET', 'lost-found-reports');
     assert.deepEqual(['new', 'reviewed', 'resolved'].map((status) => body.reports.filter((report) => report.status === status).length), [20, 10, 500]);
     assert.equal(body.reports.at(-1).tracking_code, 'LF-00001');
+    assert.deepEqual([body.reports[0].tracking_code, body.reports[499].tracking_code, body.reports[500].tracking_code], ['LF-00730', 'LF-00231', 'LF-00030'], 'the newest 500 resolved ones');
     assert.equal(/feedback_progress|contact_info|stored/.test(text), false);
     assert.equal(kiosk.queries.some((q) => /feedback_progress/.test(q.sql) && /^SELECT/.test(q.sql)), false, 'the kiosk answers of a report are not even read');
 });
@@ -128,6 +133,32 @@ test('reports that could not be read are never shown as 0', async () => {
     } finally { broken = null; }
     await show();
     assert.deepEqual([look().rows, look().chips[0], elements['nick-analytics-captures'].textContent], [530, '730', '1200']);
+});
+
+test('a report that is resolved between the two questions to the database is not named as left out', async () => {
+    const all = TABLE.splice(0, TABLE.length, ...TABLE.slice(0, 40));
+    between = () => { TABLE[0].status = 'resolved'; };
+    try {
+        const { counts, reports } = (await ask('GET', 'lost-found-reports')).body;
+        const listed = reports.filter((report) => report.status === 'resolved').length, counted = counts.filter((group) => group.status === 'resolved').reduce((sum, group) => sum + group.reports, 0);
+        assert.deepEqual([listed, counted], [11, 10]);
+    } finally { between = () => {}; all[0].status = 'new'; TABLE.splice(0, TABLE.length, ...all); }
+});
+
+test('a search during the first load shows no 0, and an older load that answers last changes nothing', async () => {
+    const { show, look, elements, context } = await page();
+    elements['lost-found-summary'] = { textContent: 'Loading' };
+    elements['lost-found-search-input'].value = 'umbrella';
+    context.filterLostFoundReports();
+    assert.deepEqual([elements['lost-found-summary'].textContent, elements['lost-found-count-all']], ['Loading', undefined]);
+    let open, held = false;
+    context.wait = (url) => (/lost-found-reports$/.test(url) && !held ? (held = true, new Promise((resolve) => { open = resolve; })) : undefined);
+    const first = context.loadLostFoundReports();
+    await show();
+    assert.equal(look().chips[0], '730');
+    const all = TABLE.splice(0, TABLE.length, TABLE[0]);
+    try { open(); await first; await settle(); } finally { TABLE.splice(0, TABLE.length, ...all); }
+    assert.equal(look().chips[0], '730', 'the answer of the older load is not used');
 });
 
 test('an answer without counts still shows the list and counts its rows', async () => {

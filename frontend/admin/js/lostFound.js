@@ -53,9 +53,11 @@ async function loadLostFoundReports() {
 
     loadNickUsageAnalytics();
 
+    const turn = ++lostFoundTurn; // <Jun Kai/>
     try {
         const response = await fetch('/api/admin/lost-found-reports');
         const data = await response.json().catch(() => ({}));
+        if (turn !== lostFoundTurn) return; // <Jun Kai/> a newer load answers, this one holds the status of before
 
         if (!response.ok || !data.success) {
             throw new Error(data.error || 'Unable to load Lost & Found reports.');
@@ -64,8 +66,10 @@ async function loadLostFoundReports() {
         allLostFoundReports = data.reports || [];
         lostFoundCounts = data.counts || null; // <Jun Kai/>
         lostFoundLoadError = ''; // <Jun Kai/>
+        lostFoundLoaded = true; // <Jun Kai/>
         filterLostFoundReports();
     } catch (error) {
+        if (turn !== lostFoundTurn) return; // <Jun Kai/>
         console.error('Error loading Lost & Found reports:', error);
         allLostFoundReports = [];
         filteredLostFoundReports = [];
@@ -75,6 +79,7 @@ async function loadLostFoundReports() {
 }
 
 function filterLostFoundReports() { // changes made by nick
+    if (!lostFoundLoaded && !lostFoundLoadError) return; // <Jun Kai/> before the first answer there is nothing to count, also not 0
     const searchTerm = document.getElementById('lost-found-search-input')?.value.toLowerCase() || '';
     const typeFilter = document.getElementById('lost-found-type-filter')?.value || '';
     const statusFilter = document.querySelector('input[name="lost-found-status"]:checked')?.value || ''; // <Jun Kai/> the status chips
@@ -314,6 +319,8 @@ function lostFoundNotListed() {
     const all = (lostFoundCounts || []).filter((group) => group.status === 'resolved').reduce((sum, group) => sum + Number(group.reports), 0);
     return Math.max(0, all - listed);
 }
+let lostFoundTurn = 0; // the number of the newest load
+let lostFoundLoaded = false; // the first good answer is here
 let lostFoundLoadError = ''; // the reason the last load failed, empty after a good load
 let lostFoundPageReady = false;
 let lostFoundSayTimer = null;

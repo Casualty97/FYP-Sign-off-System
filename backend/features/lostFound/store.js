@@ -165,7 +165,8 @@ function listLostFoundReports(callback, { every = false } = {}) {
     ensureLostFoundTable((tableErr) => {
         if (tableErr) return callback(tableErr);
 
-        db.all(`
+        // <Jun Kai/>
+        const list = (counts) => db.all(`
             SELECT
                 id,
                 COALESCE(tracking_code, CONCAT('LF-', LPAD(id, 5, '0'))) AS tracking_code,
@@ -184,7 +185,9 @@ function listLostFoundReports(callback, { every = false } = {}) {
             FROM lost_found_reports
             WHERE ${every ? '1 = 1' : ON_THE_PAGE}
             ORDER BY created_at DESC, id DESC
-        `, [], every ? callback : (err, rows) => (err ? callback(err) : countLostFoundReports((countErr, counts) => callback(countErr, rows, counts)))); // <Jun Kai/>
+        `, [], (err, rows) => callback(err, rows, counts)); // <Jun Kai/>
+        // <Jun Kai/> counted first: a report that is resolved between the two questions is then never named as left out
+        return every ? list() : countLostFoundReports((err, counts) => (err ? callback(err) : list(counts)));
     });
 }
 
