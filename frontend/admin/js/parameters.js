@@ -208,15 +208,20 @@ function updateParameterPreview() {
 
     const name = 'Alex';
     const personal = (value, fallback) => (value || fallback).replace(/\{name\}/g, name);
-    const mailOn = getCheckedValue('flag-thankYouEmailEnabled');
+    // the rule of the email itself (sendThankYouEmail in backend/features/email/service.js)
+    const mailPhoto = getCheckedValue('flag-thankYouEmailEnabled');
+    const mailOn = mailPhoto || getCheckedValue('flag-badgeEmailEnabled');
+    const intro = personal(getInputValue('param-thankYouIntro'), PARAMETER_EMAIL_DEFAULTS.intro);
     setPreviewText(preview, 'mail-subject', personal(getInputValue('param-thankYouSubject'), PARAMETER_EMAIL_DEFAULTS.subject));
     setPreviewText(preview, 'mail-from', personal(getInputValue('param-senderName'), PARAMETER_EMAIL_DEFAULTS.sender));
     setPreviewText(preview, 'mail-greeting', `Dear ${name},`);
-    setPreviewText(preview, 'mail-intro', personal(getInputValue('param-thankYouIntro'), PARAMETER_EMAIL_DEFAULTS.intro));
+    setPreviewText(preview, 'mail-intro', mailPhoto ? intro : intro.replace(/\s*Attached below is your commemorative photo from your visit\./i, ''));
     setPreviewText(preview, 'mail-closing', personal(getInputValue('param-thankYouClosing'), PARAMETER_EMAIL_DEFAULTS.closing));
     setPreviewText(preview, 'mail-footer', personal(getInputValue('param-footerNote'), PARAMETER_EMAIL_DEFAULTS.footer));
     showPreviewPart(preview, 'mail-badge', getCheckedValue('flag-badgeEmailEnabled'));
+    showPreviewPart(preview, 'mail-photo', mailPhoto);
     showPreviewPart(preview, 'mail-off', !mailOn);
+    showPreviewPart(preview, 'mail-no-photo', mailOn && !mailPhoto);
     showPreviewPart(preview, 'mail-on', mailOn);
     preview.querySelector('[data-pa-preview="email"] .pa-device')?.classList.toggle('is-off', !mailOn);
 }

@@ -30,7 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
-const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
+const { forLog, emailForLog, onPurpose } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const { getEmailConfig, emailConfigProblem, emailConfigMark } = require('./configStore');
 const { mailFault } = require('./mailFault'); // <Jun Kai/>
 const { getBadgeEmailTemplates } = require('./templateStore');
@@ -1125,10 +1125,20 @@ function initEmailService() {
 }
 // <Jun Kai end>
 
+// <Jun Kai/> no fault: somebody switched both parts of the visitor email off, so this is no error in the log
+const SWITCHED_OFF = 'Both visitor emails are switched off in Kiosk Settings (step 8, Email), so this email was not sent';
+onPurpose.add(SWITCHED_OFF); // <Jun Kai/>
+
 // Send thank you email with photo attachment
 async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOptions = {}) {
     try {
         const parameterConfig = parametersConfigStore.readParametersConfig();
+        // <Jun Kai start> "Photo thank you email" and "Badge details in the email" are looked at here, so every email follows
+        // them: from both servers, one that waited in the queue, and one that staff send again
+        const { thankYouEmailEnabled, badgeEmailEnabled } = parameterConfig.featureFlags || {};
+        if (thankYouEmailEnabled === false && badgeEmailEnabled === false && !visitOptions.previewTransport) return { success: false, switchedOff: true, error: SWITCHED_OFF };
+        if (thankYouEmailEnabled === false) photoFilename = null;
+        // <Jun Kai end>
         const emailContent = parameterConfig.emailContent || {};
         const retentionDays = parameterConfig.contentSettings?.temporaryRetentionDays;
         const personalize = (value, fallback = '') => String(value || fallback).replace(/\{name\}/g, name || 'Visitor');
@@ -1146,7 +1156,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
                 pledgeTopic: visitOptions.pledgeTopic,
                 pledgeTopics: visitOptions.pledgeTopics
             });
-        const includedBadges = visitOptions.includeBadge === false ? [] : badgeSummaries;
+        const includedBadges = visitOptions.includeBadge === false || badgeEmailEnabled === false ? [] : badgeSummaries; // <Jun Kai/>
         const badgeNames = includedBadges.map(badge => badge.badgeName).filter(Boolean).join(', ');
         const badgeSectionHtml = buildCombinedBadgeSectionHtml(includedBadges);
         const badgeSectionText = buildCombinedBadgeSectionText(includedBadges);
@@ -1690,7 +1700,7 @@ async function sendThankYouEmailTraced(...args) {
     const isPreview = Boolean(args[4] && args[4].previewTransport);
     try {
         const result = isPreview ? await sendThankYouEmail(...args) : await visitorLimit.send(() => sendThankYouEmail(...args));
-        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success) });
+        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success), ...(result && result.switchedOff ? { none: true } : {}) });
         return result;
     } catch (error) {
         traceContext.note(trace, 'email_done', { success: false });

@@ -3578,10 +3578,10 @@
 
                             <!-- Step 8: Email (was the Email Content tab, with the two email switches) -->
                             <section class="ui-card pa-group" id="pa-group-email" data-pa-group="email" data-pa-name="Email" hidden>
-                                <div class="ui-card-header"><div><h3>Step 8 of 8: Email</h3><p>The photo email a visitor gets after finishing.</p></div></div>
+                                <div class="ui-card-header"><div><h3>Step 8 of 8: Email</h3><p>The email a visitor gets after finishing.</p></div></div>
                                 <div class="ui-card-body" id="email-tab">
                                     <div class="pa-settings">
-                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Photo thank you email</strong><small>Send the visitor photo email after the feedback is saved</small></span><span class="ui-switch"><input type="checkbox" id="flag-thankYouEmailEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Photo thank you email</strong><small>Put the visitor's photo into the email. Off: the email goes out without the photo, or not at all when the badge details are off too</small></span><span class="ui-switch"><input type="checkbox" id="flag-thankYouEmailEnabled"><span class="ui-switch-track"></span></span></label>
                                         <label class="pa-setting"><span class="pa-setting-text"><strong>Badge details in the email</strong><small>Include the earned badge in the combined thank you email</small></span><span class="ui-switch"><input type="checkbox" id="flag-badgeEmailEnabled"><span class="ui-switch-track"></span></span></label>
                                     </div>
                                     <div class="ui-form-grid pa-form">
@@ -3832,12 +3832,13 @@
                                         <p class="pa-mail-from">From <span data-pa-text="mail-from"></span></p>
                                         <p data-pa-text="mail-greeting"></p>
                                         <p data-pa-text="mail-intro"></p>
-                                        <div class="pa-mail-photo">Your photo</div>
+                                        <div class="pa-mail-photo" data-pa-show="mail-photo">Your photo</div>
                                         <p class="pa-mail-badge" data-pa-show="mail-badge">Badge earned: Feedback Contributor</p>
                                         <p data-pa-text="mail-closing"></p>
                                         <p class="pa-mail-footer" data-pa-text="mail-footer"></p>
                                     </div></div>
-                                    <p class="pa-preview-note" data-pa-show="mail-off">The photo thank you email is off, so visitors do not get this email.</p>
+                                    <p class="pa-preview-note" data-pa-show="mail-off">The photo thank you email and the badge details are off, so visitors get no email.</p>
+                                    <p class="pa-preview-note" data-pa-show="mail-no-photo">The photo thank you email is off, so the email goes out without the visitor's photo.</p>
                                     <p class="pa-preview-note" data-pa-show="mail-on">Shown for a sample visitor called Alex. Empty boxes use the kiosk's default text.</p>
                                 </div>
 
