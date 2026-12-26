@@ -82,10 +82,23 @@ function nextScheduledAt(auto, now) {
     return thisMonth > now ? thisMonth : sgtInstant(y, m + 1, auto.dayOfMonth, hh, mm);
 }
 
-// Custom: everyDays after the last automatic run or after it was switched on, whichever is later (like the other
-// frequencies, switching it back on never fires at once); on that day at `time` when one is set
-function customDueAt(auto, state) {
-    const base = Math.max(timeOf(state.lastAutomaticAt) || -Infinity, timeOf(auto.enabledAt) || -Infinity);
+// The last automatic run, or the moment it was switched on when that came later: the next run counts from there, so
+// switching it back on never fires at once. One of them that lies ahead was written while the clock of the PC was wrong,
+// and when it really was is not known: then the run counts from the moment the timer first saw that (countFrom, written
+// down once by visitorScheduler.js), and until it did from now. So it runs again after one normal period, never at once.
+function countsFrom(auto, state, now) {
+    const times = [timeOf(state.lastAutomaticAt), timeOf(auto.enabledAt)].filter(Number.isFinite);
+    const past = Math.max(-Infinity, ...times.filter((time) => time <= now));
+    const ahead = Math.max(-Infinity, ...times.filter((time) => time > now));
+    if (ahead === -Infinity) return { base: past };
+    const { at, from } = state.countFrom || {};
+    const seen = timeOf(from) === ahead && timeOf(at) <= now;
+    return { base: Math.max(past, seen ? timeOf(at) : now.getTime()), unseen: seen ? null : { at: now.toISOString(), from: new Date(ahead).toISOString() } };
+}
+
+// Custom: everyDays after that moment, on that day at `time` when one is set
+function customDueAt(auto, state, now) {
+    const { base } = countsFrom(auto, state, now);
     if (!Number.isFinite(base)) return null;
     const due = new Date(base + auto.everyDays * DAY_MS);
     if (!auto.time) return due;
@@ -96,26 +109,29 @@ function customDueAt(auto, state) {
 
 // Identifies the scheduled period a run belongs to (used to count failed attempts per period)
 function periodKey(auto, state = {}, now = new Date()) {
-    const at = auto.frequency === 'custom' ? customDueAt(auto, state) : lastScheduledAt(auto, now);
+    const at = auto.frequency === 'custom' ? customDueAt(auto, state, now) : lastScheduledAt(auto, now);
     return at ? at.toISOString() : 'first';
 }
 
+// A failed run is tried again an hour later. A time further ahead was written while the clock was wrong
+const waitsForRetry = (failures, now) => new Date(failures.retryAt) > now && new Date(failures.retryAt) - now <= RETRY_AFTER_MS;
+
+// state.waitsUntil: until then the clock of the PC is not sure (core/clockCheck.js), and a run deletes records
 function isDue(auto, state = {}, now = new Date()) {
-    if (!auto || !auto.enabled) return false;
+    if (!auto || !auto.enabled || state.waitsUntil > now) return false;
     let due;
     if (auto.frequency === 'custom') {
-        const at = customDueAt(auto, state);
+        const at = customDueAt(auto, state, now);
         due = !at || now >= at;
     } else {
         // a moment that passed before it was switched on, or that already ran, is not due
-        const baseline = Math.max(timeOf(state.lastAutomaticAt) || -Infinity, timeOf(auto.enabledAt) || -Infinity);
-        due = lastScheduledAt(auto, now).getTime() > baseline;
+        due = lastScheduledAt(auto, now).getTime() > countsFrom(auto, state, now).base;
     }
     if (!due) return false;
     const failures = state.failures;
     if (failures && failures.period === periodKey(auto, state, now)) {
         if (failures.count >= MAX_ATTEMPTS) return false;
-        if (failures.retryAt && now < new Date(failures.retryAt)) return false;
+        if (waitsForRetry(failures, now)) return false;
     }
     return true;
 }
@@ -123,12 +139,13 @@ function isDue(auto, state = {}, now = new Date()) {
 // When the next automatic run should happen (for display), or null when switched off
 function nextDueAt(auto, state = {}, now = new Date()) {
     if (!auto || !auto.enabled) return null;
+    if (state.waitsUntil > now) return nextDueAt(auto, state, state.waitsUntil);
     if (isDue(auto, state, now)) return now;
     const failures = state.failures;
-    if (failures && failures.period === periodKey(auto, state, now) && failures.count < MAX_ATTEMPTS && failures.retryAt && new Date(failures.retryAt) > now) {
+    if (failures && failures.period === periodKey(auto, state, now) && failures.count < MAX_ATTEMPTS && waitsForRetry(failures, now)) {
         return new Date(failures.retryAt);
     }
-    if (auto.frequency === 'custom') return customDueAt(auto, state) || now;
+    if (auto.frequency === 'custom') return customDueAt(auto, state, now) || now;
     return nextScheduledAt(auto, now);
 }
 
@@ -157,7 +174,7 @@ function filesExpired(keepFiles, finishedAt, now = new Date()) {
 }
 
 module.exports = {
-    toSgtDay, toSgtDateTime, sgtDayStart, cutoffFor, lastScheduledAt, nextScheduledAt,
+    toSgtDay, toSgtDateTime, sgtDayStart, cutoffFor, lastScheduledAt, nextScheduledAt, countsFrom,
     periodKey, isDue, nextDueAt, afterFailure, filesExpired, RETRY_AFTER_MS, MAX_ATTEMPTS
 };
 // <Jun Kai end>

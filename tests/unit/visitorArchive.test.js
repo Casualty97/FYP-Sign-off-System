@@ -242,6 +242,56 @@ test('custom: switched off and on again, it counts from the switch-on, not from 
     assert.equal(iso(schedule.nextDueAt(custom, { lastAutomaticAt: '2026-11-09T01:00:00.000Z' }, NOW)), '2026-11-16T01:00:00.000Z', 'a run after the switch-on counts from that run');
 });
 
+test('a last run or a switch-on that lies ahead is from a wrong clock: the archive runs again after one normal period, once', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const AHEAD = '2027-11-09T06:00:00.000Z', PAST = '2026-10-20T00:00:00.000Z', ON = '2026-01-01T00:00:00.000Z';
+    // the timer: writes down when it saw this first, and a run that is due is the new last run
+    const timer = (auto, state, from, days) => {
+        const runs = [];
+        for (let now = from; now < new Date(from.getTime() + days * DAY); now = new Date(now.getTime() + 15 * 60 * 1000)) {
+            const next = schedule.nextDueAt(auto, state, now);
+            const { unseen } = schedule.countsFrom(auto, state, now);
+            if (unseen) state = { ...state, countFrom: unseen };
+            assert.equal(iso(schedule.nextDueAt(auto, state, now)), iso(next), 'the page says the same before and after the timer saw it');
+            if (!schedule.isDue(auto, state, now)) { assert.ok(next > now); continue; }
+            assert.equal(iso(next), iso(now));
+            runs.push(iso(now));
+            state = { ...state, lastAutomaticAt: iso(now) };
+        }
+        return runs;
+    };
+    const daily = { ...MONTHLY, frequency: 'daily', time: '02:00' }, every7 = { ...MONTHLY, frequency: 'custom', everyDays: 7 };
+    for (const [auto, days, runs] of [[daily, 2, ['2026-11-09T18:02:00.000Z', '2026-11-10T18:02:00.000Z']], [{ ...daily, frequency: 'weekly', weekday: 3 }, 8, ['2026-11-10T18:02:00.000Z']],
+        [MONTHLY, 25, ['2026-11-30T16:02:00.000Z']], [every7, 15, ['2026-11-16T06:32:00.000Z', '2026-11-23T06:32:00.000Z']]]) {
+        assert.deepEqual(timer({ ...auto, enabledAt: ON }, { lastAutomaticAt: AHEAD }, NOW, days), runs, `the last run lies ahead, ${auto.frequency}`);
+        assert.deepEqual(timer({ ...auto, enabledAt: AHEAD }, {}, NOW, days), runs, `the switch-on lies ahead, ${auto.frequency}`);
+        assert.deepEqual(timer({ ...auto, enabledAt: AHEAD }, { lastAutomaticAt: PAST }, NOW, days), runs, `switched on ahead after an old run, ${auto.frequency}`);
+    }
+    // the clock was only behind for a while: what was written down then changes nothing
+    const kept = { lastAutomaticAt: '2026-11-08T18:05:00.000Z', countFrom: { at: '2020-01-01T00:00:00.000Z', from: '2026-11-08T18:05:00.000Z' } };
+    assert.equal(iso(schedule.nextDueAt({ ...daily, enabledAt: ON }, kept, NOW)), '2026-11-09T18:00:00.000Z');
+    // and it belongs to the time it was written for, not to a later one
+    assert.equal(schedule.isDue({ ...every7, enabledAt: ON }, { lastAutomaticAt: AHEAD, countFrom: { at: '2020-01-01T00:00:00.000Z', from: PAST } }, NOW), false);
+});
+
+test('while the clock of the PC is not sure no run is due, and the page says when one can be', () => {
+    const daily = { ...MONTHLY, frequency: 'daily', time: '02:00', enabledAt: '2026-01-01T00:00:00.000Z' };
+    const missed = { lastAutomaticAt: '2026-11-07T18:05:00.000Z' };
+    const waitsUntil = new Date('2026-11-09T07:00:00.000Z');
+    assert.equal(schedule.isDue(daily, missed, NOW), true);
+    assert.equal(schedule.isDue(daily, { ...missed, waitsUntil }, NOW), false);
+    assert.equal(iso(schedule.nextDueAt(daily, { ...missed, waitsUntil }, NOW)), iso(waitsUntil));
+    assert.equal(schedule.isDue(daily, { ...missed, waitsUntil }, waitsUntil), true);
+    assert.equal(iso(schedule.nextDueAt(daily, { lastAutomaticAt: '2026-11-08T18:05:00.000Z', waitsUntil }, NOW)), '2026-11-09T18:00:00.000Z', 'the wait is over before the next run');
+});
+
+test('a next try that lies further ahead than an hour is from a wrong clock', () => {
+    const failed = (retryAt) => ({ failures: { period: schedule.periodKey(MONTHLY, {}, NOW), count: 1, retryAt } });
+    assert.equal(schedule.isDue(MONTHLY, failed('2026-11-09T07:32:00.000Z'), NOW), false, 'exactly an hour');
+    assert.equal(schedule.isDue(MONTHLY, failed('2026-11-09T07:32:00.001Z'), NOW), true);
+    assert.equal(iso(schedule.nextDueAt(MONTHLY, failed('2027-11-09T07:32:00.000Z'), NOW)), iso(NOW));
+});
+
 test('a failed automatic run is tried again after an hour, at most 3 tries per period', () => {
     const key = schedule.periodKey(MONTHLY, {}, NOW);
     let state = schedule.afterFailure({}, key, NOW);

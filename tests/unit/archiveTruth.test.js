@@ -33,6 +33,7 @@ const runner = require('../../backend/features/archive/visitorRunner');
 const writer = require('../../backend/features/archive/visitorWriter');
 const runLock = require('../../backend/features/archive/runLock');
 const scheduler = require('../../backend/features/archive/visitorScheduler');
+const clockCheck = require('../../backend/core/clockCheck');
 
 cacheStore.purgeTexts = async () => 0;
 test.after(() => db.end());
@@ -559,6 +560,44 @@ test('the page knows why and since when the automatic archive does not work', as
     await scheduler.tick(at(11));
     db.before = () => null;
     assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.error, auto().failures], [at(11).toISOString(), 'The database did not answer.', null]);
+});
+
+test('a last automatic archive that lies ahead does not stop the next one, and one that was not due is not started by a clock far ahead', async (t) => {
+    const STATE = paths.dataFile('visitor-archive-state.json'), CLOCK = paths.dataFile('run-state.json');
+    t.after(() => { fs.rmSync(CLOCK, { force: true }); clockCheck.reset(); });
+    const DAY = 24 * 60 * 60 * 1000, ahead = '2030-01-01T00:00:00.000Z';
+    fresh();
+    settle({ ...AUTO, automatic: { ...AUTO.automatic, time: '12:00' } }); // 04:00 UTC
+    fs.writeFileSync(STATE, JSON.stringify({ lastAutomaticAt: ahead, failingSince: ahead }));
+    assert.equal(auto().failingSince, null, 'a time ahead is no time since when it fails');
+    await scheduler.tick(at(5));
+    assert.deepEqual([left(), auto().countFrom], [ALL_LEFT, { at: at(5).toISOString(), from: ahead }], 'not at once');
+    await scheduler.tick(at(27));
+    assert.deepEqual([left(), auto().countFrom.at], [ALL_LEFT, at(5).toISOString()], 'and the time it counts from does not move');
+    // the clock is a year ahead by the uptime: nothing is deleted, and the page says when it can be
+    const saveClock = (more) => { clockCheck.reset(); fs.writeFileSync(CLOCK, JSON.stringify({ aliveAt: new Date().toISOString(), up: Math.round(os.uptime() * 1000), clock: { expected: Date.now() - 365 * DAY, ranMs: 0, ...more } })); };
+    for (const state of [undefined, 'null']) {
+        saveClock();
+        if (state) fs.writeFileSync(STATE, state);
+        const days = (auto().waitsUntil - Date.now()) / DAY;
+        assert.ok(days > 6.9 && days <= 7, String(days));
+        await scheduler.tick(at(28));
+        assert.deepEqual([left(), runner.isBusy()], [ALL_LEFT, false]);
+    }
+    assert.ok(Date.parse((await overview()).nextDueAt) >= Date.now() + 6.9 * DAY);
+    // sure again: it runs, once
+    saveClock({ expected: Date.now() });
+    fs.writeFileSync(STATE, JSON.stringify({ lastAutomaticAt: ahead, countFrom: { at: at(5).toISOString(), from: ahead } }));
+    await scheduler.tick(at(28));
+    await idle();
+    assert.deepEqual([left().records, auto().lastAutomaticAt, auto().lastAutomaticResult.status], [0, at(28).toISOString(), 'done']);
+    db.asked.length = 0;
+    await scheduler.tick(at(28, 15));
+    assert.deepEqual([auto().lastAutomaticAt, runner.isBusy()], [at(28).toISOString(), false]);
+    // a switch-on that lies ahead does not hide that it fails
+    settle({ ...AUTO, automatic: { ...AUTO.automatic, enabledAt: ahead } });
+    fs.writeFileSync(STATE, JSON.stringify({ failingSince: at(4).toISOString() }));
+    assert.equal(auto().failingSince, at(4).toISOString());
 });
 
 test('an automatic archive that takes longer than a tick is not called a failure', async () => {

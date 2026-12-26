@@ -25,6 +25,8 @@ async function automaticArchive(settings, now) {
     const auto = settings.automatic;
     if (!auto.enabled || runner.isBusy()) return;
     const saved = runner.readAutomationState();
+    const { unseen } = schedule.countsFrom(auto, saved, now);
+    if (unseen) runner.writeAutomationState({ ...saved, countFrom: unseen });
     if (!schedule.isDue(auto, saved, now)) return;
     const key = schedule.periodKey(auto, saved, now);
     const at = now.toISOString();

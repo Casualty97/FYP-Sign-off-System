@@ -10,6 +10,7 @@ const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { logAudit } = require('../../core/audit');
 const { withoutVisitor } = require('../../core/log');
 const { comesBack } = require('../../core/dbErrors');
+const clockCheck = require('../../core/clockCheck');
 const cacheStore = require('../analysis/cacheStore');
 const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
@@ -71,13 +72,18 @@ function updateRun(id, fields) {
 }
 
 function readAutomationState() {
-    const saved = readJson(paths.dataFile(STATE_FILE), {});
-    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
-    return { ...saved, failingSince: saved.failingSince > settingsStore.read().automatic.enabledAt ? saved.failingSince : null }; // an older one is over: it was switched off and on
+    const read = readJson(paths.dataFile(STATE_FILE), {});
+    const saved = read && typeof read === 'object' && !Array.isArray(read) ? read : {};
+    const waitMs = clockCheck.waitMs();
+    const now = new Date().toISOString();
+    const { enabledAt } = settingsStore.read().automatic;
+    // one from before it was switched on is over, and a time ahead is from a clock that was wrong
+    const failingSince = saved.failingSince <= now && saved.failingSince > (enabledAt > now ? '' : enabledAt) ? saved.failingSince : null;
+    return { ...saved, failingSince, ...(waitMs ? { waitsUntil: new Date(Date.now() + waitMs) } : {}) };
 }
 
 function writeAutomationState(next) {
-    writeJsonAtomic(paths.dataFile(STATE_FILE), { lastAutomaticAt: next.lastAutomaticAt || null, lastAutomaticResult: next.lastAutomaticResult || null, failures: next.failures || null, failingSince: next.failingSince || null });
+    writeJsonAtomic(paths.dataFile(STATE_FILE), { lastAutomaticAt: next.lastAutomaticAt || null, lastAutomaticResult: next.lastAutomaticResult || null, failures: next.failures || null, failingSince: next.failingSince || null, countFrom: next.countFrom || null });
 }
 
 // A visitor seen in the minute before the records were collected, or later, is never deleted (a kiosk save takes
