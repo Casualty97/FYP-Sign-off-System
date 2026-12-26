@@ -73,7 +73,7 @@ function browser() {
         setTimeout: timer(false), setInterval: timer(true), clearTimeout: (x) => p.timers.delete(x), clearInterval: (x) => p.timers.delete(x), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
         matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ position: 'static', getPropertyValue: () => '' }), addEventListener() {}, removeEventListener() {}, innerHeight: 900, innerWidth: 1400,
         escapeHtml: (s) => String(s), showNotification: (text) => p.notes.push(text),
-        ADMIN_ONLY_PAGES: [], event: undefined, stopAssetPolling() {}, rememberAdminPage() {},
+        ADMIN_ONLY_PAGES: [], event: undefined, stopAssetPolling() {}, rememberAdminPage() {}, unsavedHold: () => false, unsavedOpened() {}, // nothing is typed here
         fetch: (url, options) => {
             const ask = { url, options: options || {}, from: p.mono, done: false };
             p.asked.push(ask);
