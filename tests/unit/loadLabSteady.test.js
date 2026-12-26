@@ -4,6 +4,9 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const lab = require('../../scripts/load-lab/lab');
 const steady = require('../../scripts/load-lab/steady');
 const { buildReport } = require('../../scripts/load-lab/report');
 
@@ -106,5 +109,19 @@ test('the report shows the rows, the slowest 1%, both thirds and the whole PC, a
     assert.match(text, /500 sign offs were accepted and 500 feedback rows/);
     step.tail = { n: 104, p99: null, max: 4000 };
     assert.match(buildReport([run], { generatedAt: 'fixed' }), /too few sign offs \(104\) for a slowest 1%, the slowest one took 4\.0 s/);
+});
+
+test('a tablet of the lab changes its address before the kiosk stops that device, and no two tablets share one', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'core', 'requestLimit.js'), 'utf8');
+    const limit = Number(/const kioskForms = rateLimit\(\{[\s\S]*?limit: (\d+)/.exec(source)[1]);
+    assert.ok(lab.VISITORS_PER_ADDRESS * 3 < limit, `three saves for each visitor (two photos, the sign off) stay under the ${limit} of one device`);
+    const count = new Map();
+    for (const seq of [1, 2]) for (let index = 0; index < 60; index++) for (let visitor = 1; visitor <= lab.PER_TABLET.max; visitor++) {
+        const address = lab.addressOf({ seq, index, visitor });
+        assert.match(address, /^127\.(7[7-9]|[89]\d|1\d\d)\.\d+\.\d+$/);
+        count.set(address, (count.get(address) || 0) + 1);
+    }
+    assert.equal(Math.max(...count.values()), lab.VISITORS_PER_ADDRESS);
+    assert.equal(count.size, 2 * 60 * Math.ceil(lab.PER_TABLET.max / lab.VISITORS_PER_ADDRESS), 'nobody shares an address');
 });
 // <Jun Kai end>

@@ -4,7 +4,7 @@
 // and which part slows down first (the save line, the database save, the photo uploads or the tree update).
 //   npm run load:lab                      1, 2 and 4 tablets at once, 10 visitors each
 //   npm run load:lab -- --full            1, 2, 4, 8, 16, 32 and 40 tablets (stops early when it gets too slow)
-//   npm run load:lab -- --steps=1,8,40    your own steps;  --per-tablet=25  visitors per tablet (1 to 100);  --port=3191
+//   npm run load:lab -- --steps=1,8,40    your own steps;  --per-tablet=25  visitors per tablet (1 to 500);  --port=3191
 //   --repeat=3      run the whole list of steps 3 times (1 to 5), to see how much the numbers change between runs
 //   --warm-up=5     visitors sent on one tablet before the first step and left out of the result (0 to 20, default 3)
 //   --no-recovery   skip the recovery step (the first step's load again, 10 s after the last step)
@@ -198,15 +198,13 @@ async function visitor(ctx, { name, email, localAddress, agent }) {
 }
 
 async function tablet(ctx, { seq, index, count }) {
-    // 127.77.<round>.<tablet>: a new address for every tablet of every round, so no limit carries over between rounds
-    const localAddress = `127.77.${seq}.${index + 1}`;
     const agent = new ctx.lib.Agent({ keepAlive: true, maxSockets: 1, ca: ctx.ca });
     const out = [];
     try {
         for (let v = 1; v <= count && !stopping; v++) {
             const name = `${lab.NAME_PREFIX} ${ctx.run} s${seq}t${index + 1}v${v}`;
             const email = `${ctx.run}.s${seq}t${index + 1}v${v}@${lab.MAIL_DOMAIN}`;
-            out.push(await visitor(ctx, { name, email, localAddress, agent }));
+            out.push(await visitor(ctx, { name, email, localAddress: lab.addressOf({ seq, index, visitor: v }), agent }));
         }
     } finally {
         agent.destroy();

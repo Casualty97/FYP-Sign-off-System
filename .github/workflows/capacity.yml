@@ -19,7 +19,7 @@ on:
         description: 'Climb: visitors for each tablet (8 tablets with 13 visitors give the 100 a slowest 5% needs)'
         default: '13'
       steady_tablets:
-        description: 'Steady run: tablets, with 100 visitors each (5 tablets give the 500 a slowest 1% needs)'
+        description: 'Steady run: tablets, with 400 visitors each (a slowest 1% needs 500 sign offs)'
         default: '5'
 
 concurrency:
@@ -94,7 +94,7 @@ jobs:
         timeout-minutes: 12
         env:
           TABLETS: ${{ inputs.steady_tablets || '5' }}
-        run: node scripts/load-lab.js "--steps=$env:TABLETS" --per-tablet=100 --no-recovery
+        run: node scripts/load-lab.js "--steps=$env:TABLETS" --per-tablet=400 --no-recovery
       - name: Results on the summary page
         if: ${{ !cancelled() }}
         shell: pwsh
