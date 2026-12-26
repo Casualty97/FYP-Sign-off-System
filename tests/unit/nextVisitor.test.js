@@ -415,8 +415,26 @@ test('a sign off that gets no answer leaves the screen like every other page, wi
     assert.equal(page.shown(), 'confirmation-page');
     await page.pass(40000);
     assert.equal(page.get('idle-timeout-modal').style.display, 'flex');
-    await page.pass(20000);
+    page.run('stayOnForm()'); // "Keep Going"
+    assert.equal(page.get('idle-timeout-modal').style.display, 'none');
+    await page.pass(9 * 60000);
+    assert.deepEqual([page.shown(), page.run('userData.name')], ['confirmation-page', 'Visitor A']);
+    await page.pass(60000);
     assert.deepEqual([page.shown(), page.run('userData.name')], ['start', undefined]);
+});
+
+test('a thank you page that cannot be drawn to its end still ends the sending and goes back by itself', async () => {
+    const page = openPage();
+    page.answer = async () => ({ ok: true, json: async () => ({ success: true, data: {} }) });
+    page.run("setupBadgeReward = () => { throw new Error('odd answer'); }; showFlowPage('confirmation-page'); finalSubmit()");
+    await settle();
+    assert.deepEqual([page.shown(), page.run("document.body.classList.contains('submitting-feedback')"), page.get('#confirmation-page .consent-button').disabled], ['thankyou-page', false, false]);
+    await page.pass(5 * 60000);
+    page.run('resetInactivityTimer()'); // a touch
+    await page.pass(9 * 60000);
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(60000);
+    assert.equal(page.shown(), 'start');
 });
 
 test('the start page is there at once, also when the server does not answer, with or without the QR code as before', async () => {
