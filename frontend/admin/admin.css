@@ -8948,6 +8948,7 @@ html[data-theme="dark"] .dx-unlock-error { color: #fca5a5; }
 @media (max-width: 640px) { #badge-email-templates-page { padding: 20px; } }
 .be-actions { display: flex; gap: 10px; align-items: center; }
 .be-status { margin: 0 0 12px; }
+.be-status .ui-pill { white-space: normal; }
 .be-grid { display: grid; grid-template-columns: minmax(240px, 280px) minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .be-grid > .ui-card + .ui-card { margin-top: 0; }
 .be-card { overflow: hidden; }
@@ -9168,7 +9169,7 @@ html[data-theme="dark"] { --l3-link: #60a5fa; }
 .users-root-role { padding: 12px 14px; border: 1px solid var(--theme-border-color); border-radius: 12px; }
 .users-root-role p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--color-dark-gray); }
 .users-root-role strong { color: var(--theme-text-color); }
-.users-dialog-error { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #fef2f2; font-size: 13px; line-height: 1.5; color: #b91c1c; }
+.users-dialog-error { position: sticky; bottom: 0; margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #fef2f2; font-size: 13px; line-height: 1.5; color: #b91c1c; }
 @media (max-width: 560px) { .users-dialog-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .users-role-card { transition: none; } }
 /* <Jun Kai end> */
@@ -9197,6 +9198,12 @@ html[data-theme="dark"] { --l3-link: #60a5fa; }
 .va-dialog.ui-dialog .va-dialog-body { padding-top: 8px; }
 .va-dialog.ui-dialog .va-dialog-foot { border-top: 0; padding-top: 10px; padding-bottom: 18px; }
 .ui-dialog-error { margin: 8px 0 0; color: #b91c1c; }
+.ui-clash { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; } /* uiKeepWhich: long texts stay in the window */
+.ui-clash fieldset { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
+.ui-clash legend { padding: 0; font-weight: 700; }
+.ui-clash p { margin: 2px 0 6px; color: var(--color-dark-gray); }
+.ui-clash label { display: flex; gap: 10px; padding: 6px 0; cursor: pointer; }
+.ui-clash input { flex-shrink: 0; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--theme-btn-primary-bg); }
 /* <Jun Kai end> */
 
 /* <Jun Kai start> Photo Overlays pop-ups (overlays.js): Add overlay in the side panel, the preview as a kit dialog */
@@ -11104,26 +11111,40 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* the four steps on one time line: each bar starts where the step before it ended, so a long wait stands out at once */
 .rf-fall { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) max-content; gap: 8px 12px; margin: 2px 0 9px; padding: 0; list-style: none; }
 .rf-fall li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
-.rf-fall-name { min-width: 0; font-size: 13px; font-weight: 650; line-height: 1.3; }
-.rf-fall-name small { display: block; font-size: 13px; font-weight: 400; line-height: 1.3; color: var(--wg-soft); }
+.rf-fall-name { min-width: 0; font-size: 14px; font-weight: 650; line-height: 1.3; }
+.rf-fall-name small { display: block; font-size: 14px; font-weight: 400; line-height: 1.3; color: var(--wg-soft); }
 .rf-fall-name em { display: inline-block; margin-left: 6px; padding: 0 6px; white-space: nowrap; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 12px; font-style: normal; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
 .rf-fall-track { position: relative; height: 8px; border-radius: 4px; background: var(--wg-well); }
 .rf-fall-track u { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 4px; background: var(--k); }
-.rf-fall b { font-size: 13px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rf-fall b { font-size: 14px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rf-fall b.is-none { font-weight: 400; color: var(--wg-soft); }
 .mt-log.rf-next, .rf-next small, .rf-next .rf-usual { font-size: 14px; }
 .rf-next em { font-size: 14px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
-.rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
+.rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 14px; line-height: 1.4; color: var(--wg-soft); }
 /* a step against its usual time: the line under the step, and the amber tag when it was slower than usual */
 .rf-fall-name em.rf-slow, .rf-next .rf-slow { --k: var(--wg-amber); }
 .rf-next .rf-slow { display: inline-block; white-space: nowrap; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--k) 15%, transparent); color: var(--k); font-size: 12px; font-weight: 750; line-height: 1.6; letter-spacing: 0.05em; text-transform: uppercase; vertical-align: 1px; }
-.rf-usual { display: block; margin-top: 1px; font-size: 13px; font-weight: 400; line-height: 1.35; color: var(--wg-soft); }
+.rf-usual { display: block; margin-top: 1px; font-size: 14px; font-weight: 400; line-height: 1.35; color: var(--wg-soft); }
 [data-usual="slow"] .rf-usual { color: var(--wg-ink, inherit); }
-.rf-usual-note { margin: 4px 0 0; font-size: 13px; line-height: 1.4; }
+.rf-usual-note { margin: 4px 0 0; }
 /* "Replay in the twin" under the four steps: the button, with what it does beside it, or under it when the sheet is narrow */
-.rf-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; }
+.rf-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 12px 0 0; }
+/* the answer on top: the next action under the title, then the lines of the email and the leaf, then the folded steps */
+.rf-do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.rf-do p { flex: 1 1 200px; margin: 0; font-size: 14px; line-height: 1.45; text-wrap: pretty; }
+.rf-do > p:only-child { padding: 9px 13px; border-radius: 10px; background: color-mix(in srgb, var(--wg-blue) 9%, transparent); font-weight: 600; }
+.mt-log.rf-next { grid-template-columns: 13px max-content minmax(0, 1fr); text-wrap: pretty; }
+.rf-sheet-in .mt-btn { height: 36px; font-size: 14px; }
+.rf-sheet-in .mt-file-meta, .rf-sheet-in .mt-soft, .rf-tree, .rf-next .ui-link { font-size: 14px; }
+.rf-sheet-in [data-rf][aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+.rf-steps { margin-top: 12px; border-block: 1px solid var(--wg-line); }
+.rf-steps > summary { padding: 9px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
+.rf-steps > summary:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; border-radius: 4px; }
+.rf-steps > p { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
+.rf-steps > ul { margin: 8px 0; }
+.rf-tree { margin: 8px 0 0; line-height: 1.4; }
 .rf-sheet-in [data-rf="again"] { margin-top: 12px; }
-.rf-replay span { flex: 1 1 180px; font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
+.rf-replay span { flex: 1 1 180px; font-size: 14px; line-height: 1.4; color: var(--wg-soft); }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
 .mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }

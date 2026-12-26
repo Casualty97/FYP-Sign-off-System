@@ -124,7 +124,7 @@ test('a valid account is still signed back in with a new session, and its token 
     const { session, cleared } = await visit('token-a');
     assert.deepEqual(session.user, { id: 7, username: 'staff', role: 'admin' });
     assert.equal(session.fresh, true, 'a new session id');
-    assert.equal(typeof session.signedInAt, 'number');
+    assert.equal(typeof session.signInPlace, 'number');
     assert.equal(session.rememberUntil, record.expiresAt);
     assert.deepEqual(saved(), [record]);
     assert.deepEqual(cleared, []);

@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const paths = require('./paths');
+const clockCheck = require('./clockCheck');
 const { writeJsonAtomic } = require('./jsonFile');
 
 const DIR = path.join(paths.DATA, 'pending-audit');
@@ -141,8 +142,9 @@ function createPendingAudit(given = {}) {
     // Old set aside files. Each on its own, so a file that is held never stops the rest
     function tidy() {
         const { damaged } = list();
+        const clockSure = !clockCheck.waitMs();
         damaged.forEach((file, i) => {
-            if (damaged.length - i <= d.damaged && d.now() - timeOf(file) <= d.damagedMs) return;
+            if (damaged.length - i <= d.damaged && !(clockSure && d.now() - timeOf(file) > d.damagedMs)) return;
             attempt(() => {
                 fs.unlinkSync(fileOf(file));
                 d.log.warn('⚠️ An old file that had been set aside was deleted from backend/data/pending-audit');
