@@ -536,6 +536,67 @@ try {
     Test-That '   and when that update is cut off, it is not taken for a kiosk that somebody opened' ($noted -and $end -eq 'done' -and (Read-Db) -eq '001|1:Ann,2:Ben|plain') "note: $noted, $end, $(Read-Db)"
     $migration = 'works'
 
+    # ---- a cut on the way back, and then an older package, an uninstall or another run before the repair
+    function Stop-OnTheWayBack([string]$Changes) { New-Root; $script:migration = $Changes; $script:TestFail = 'after-start'; & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }; $script:TestFail = ''; $script:loads = 0 }
+
+    Stop-OnTheWayBack 'works'; $end = Invoke-Repair; $up = $false; $asks = @()
+    & { function Test-TcpOpen { return $up }; function Start-Kiosk { $script:up = $true }; function Invoke-UpdateCheck { $script:asks += $args[1][0]; return 0 }; [void](Invoke-Update) }
+    Test-That 'the update that follows a repair starts the kiosk first, so the new version is compared with it' ($end -eq 'done' -and "$asks" -eq 'before after') "$end, checks: $asks"
+
+    foreach ($rest in @('nothing', 'the version that failed')) {
+        Stop-OnTheWayBack 'none'; [IO.Directory]::Delete("$root\app.old", $true); [IO.File]::WriteAllText("$root\app\version.json", '{"build":7,"commit":"c7"}')
+        if ($rest -ne 'nothing') { New-Version "$root\app.old" 8; [IO.File]::WriteAllText("$root\app.old\backend\.env", 'own') }
+        Open-App "$root\app"; Add-Person 'Late'; $stops = 0
+        & { function Stop-KioskServers { $script:stops++; return 0 }; $script:end = Invoke-Repair }; $fault = Get-Fault $end @('Ann', 'Ben', 'Late')
+        Test-That "an older package put its own version in after an update without a database change, and left $($rest): its version stays" (-not $fault -and (Get-Build) -eq 7 -and ($rest -ne 'nothing' -or $stops -eq 0)) "$end, build $(Get-Build), stopped $stops times $fault"
+    }
+
+    foreach ($changes in @('works', 'none')) {
+        Stop-OnTheWayBack $changes; [IO.Directory]::Delete("$root\app.old\backend", $true)
+        $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
+        Test-That "an older package deleted half of the version from before, database changes: $($changes). The whole one stays" (-not $fault -and (Get-Build) -eq 8 -and $loads -eq 0) "build $(Get-Build), $(Read-Db) $fault"
+    }
+
+    foreach ($night in @($false, $true)) {
+        foreach ($late in @($true, $false)) {
+            Stop-OnTheWayBack 'works'; $ready = @(Get-ChildItem "$root\data\backups\*\put-back.json").Count
+            if ($late) { Open-App "$root\app"; Add-Person 'Late' }
+            [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root); [IO.Directory]::Delete("$root\app.old", $true)
+            $was = Read-Db; $overKept = $true; $NonInteractive = $night; $end = Invoke-Repair; $overKept = $false
+            $fine = if ($late) { $end -eq 'STOP:3' -and (Read-Db) -ceq $was -and $loads -eq 0 -and (Test-Own "$root\data\kept\app") -and (Test-Path (Get-UnfinishedFile $root)) } else { -not (Get-Fault $end @('Ann', 'Ben')) }
+            Test-That "the way back had begun, an older uninstall.cmd removed the kiosk, night: $night, signed off in between: $late" ($ready -eq 1 -and $fine) "$end, $(Read-Db), loaded $loads time(s), begun $ready"
+        }
+    }
+
+    foreach ($folder in @('app.old', 'app.new')) {
+        foreach ($emptied in @($true, $false)) {
+            New-Root; $migration = 'none'
+            Move-AppData "$root\app" "$root\data\kept\app" $root; New-Version "$root\$folder" 7; [IO.File]::WriteAllText("$root\$folder\backend\.env", 'own')
+            if (-not $emptied) { [IO.Directory]::Delete("$root\app", $true) }
+            $overKept = $true; $end = Invoke-Repair; $overKept = $false
+            Test-That "an uninstall after a cut update was stopped, $folder is left, app is there: $($emptied). The kept photos and settings are in the kiosk again" ($end -eq 'done' -and (Test-Own "$root\app") -and -not (Test-Path "$root\data\kept") -and -not (Test-Path "$root\$folder") -and -not $StartAfter) "$end, own data in app: $(Test-Own "$root\app"), started twice: $StartAfter"
+        }
+    }
+
+    New-Root; $migration = 'none'; [IO.Directory]::Move("$root\app", "$root\app.old"); New-Version "$root\app.new" 8; [IO.File]::WriteAllText("$root\app.new\backend\.env", 'own')
+    Copy-Folder $root $state; $cut = 200; $n = 0; [void](Invoke-Repair); $count = $n; $wrong = @()
+    for ($c = 1; $c -le $count; $c++) {
+        Use-Copy $state; $n = 0; $cut = $c; [void](Invoke-Repair); $first = $at; Use-Copy $frozen
+        if ((Test-Path "$root\app") -and -not (Test-Own "$root\app")) { $wrong += $first }
+    }
+    Test-That 'a swap that is finished by the next run: the new version is never in place without its photos' ($count -gt 3 -and -not $wrong.Count) "$count cuts, without them after: $($wrong -join ' / ')"
+
+    New-Root; [IO.File]::WriteAllText("$root\app\version.json", '{"build":8,"commit":"c8"}'); New-Version "$root\app.old" 7
+    $save = (Get-Item 'function:Save-InstallInfo').ScriptBlock
+    & { function Save-InstallInfo { if (Test-Path "$root\app.old") { throw 'there is not enough space on the disk' }; & $save @args }; $script:end = Invoke-Repair }
+    $fault = Get-Fault $end @('Ann', 'Ben')
+    Test-That 'a full disk does not keep the leftovers that fill it, and the record follows after them' (-not $fault) "$end $fault"
+
+    New-Root; $flags = @(); [IO.Directory]::Delete("$root\app", $true); $Resume = [pscustomobject]@{ import = $true; dbPassword = 'x' }
+    & { function Write-InstallState { $script:flags += [bool]$args[3] }; try { [void](Install-Fresh ([pscustomobject]@{ Root = $root; Action = 'fresh'; Role = 'Laptop'; Port = 3000; MySqlPort = 3307; Mode = 'process' }) (Get-Package) $null ([pscustomobject]@{ Content = $root })) } catch { } }
+    Test-That 'an import that is tried again never forgets that it is one' ($flags.Count -and $flags -notcontains $false) "written down as an import: $flags"
+    $Resume = $null; $migration = 'works'
+
     New-Root; $during = 0
     & { function Invoke-UpdateCheck { $script:during = [int](Get-InstallInfo $root).build; return 0 }; [void](Invoke-Update) }
     Test-That 'install.json names the new build only once it passed its check, so after a cut in the check the nightly update comes back' ($during -eq 7 -and [int](Get-InstallInfo $root).build -eq 8) "during the check: build $during"

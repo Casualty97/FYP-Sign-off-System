@@ -103,10 +103,17 @@ function Confirm-PutBack([string]$Root, $Note, [bool]$Closed) {
     }
     $login = Get-LoginApp $Root
     if (-not (Start-KioskMySql $Root (Get-AppDbLogin $login).Port "$((Get-InstallInfo $Root).mode)")) { Stop-Here "the kiosk's MySQL does not answer, so the database could not be put back yet. Its backup is safe in $folder. Run install.cmd again." $ExitFailed }
-    # this file is there: an earlier run did all of the below and was cut off while it loaded the backup
+    # this file is there: an earlier run did all of the below and was cut off while it loaded the backup. Other sign offs
+    # than it wrote down mean that an older package opened the kiosk after that
     $done = Join-Path $folder 'put-back.json'
-    if (Test-Path -LiteralPath $done) { return $true }
     $rows = Join-Path $folder 'newer-sign-offs.json'
+    if (Test-Path -LiteralPath $done) {
+        $code = Invoke-SignOffs $login @('newer', '--since', (Join-Path $folder 'last.json'), '--out', "$rows.part", '--summary', "$done.part")
+        $now = $(if ($code -eq 10) { "$((Read-JsonFile "$done.part").text)" })
+        Remove-Item -LiteralPath "$rows.part", "$done.part" -Force -ErrorAction SilentlyContinue
+        if ($now -and $now -ne "$((Read-JsonFile $done).text)") { Stop-Here "an older package opened the kiosk after the update to build $($Note.to) stopped half way, and the database holds $now. Nothing was changed. A developer has to decide which database counts: the one of now or the backup $($Note.backup). Only to go on with the database as it is, delete $(Get-UnfinishedFile $Root) and run install.cmd again." $ExitRefused }
+        return $true
+    }
     $code = Invoke-SignOffs $login @('newer', '--since', (Join-Path $folder 'last.json'), '--out', $rows, '--summary', "$done.part")
     $counted = ($code -eq 0 -or $code -eq 10)
     # counted also when the kiosk was closed: a server started with another Node.js (npm start) is not found and stopped.
@@ -172,7 +179,7 @@ function Undo-Update([string]$Root, $Note) {
     $new = Join-Path $Root 'app.new'
     $old = Join-Path $Root 'app.old'
     [void](Stop-KioskServers $Root)
-    if (Test-Path -LiteralPath $old) {
+    if (Test-Path -LiteralPath (Join-Path $old 'backend\.env')) {
         if (Test-Path -LiteralPath $app) { Move-App $Root $app $new }
         if (Test-Path -LiteralPath $new) { Move-AppData $new $old $Root }
         Move-App $Root $old $app
@@ -266,14 +273,13 @@ function Repair-Leftovers([string]$Root) {
         $script:Resume = $state
         return
     }
-    # kept data next to an app: an uninstall, or a new install over kept data, was cut off. The folder with the settings
-    # file gets everything. Without an app the data is installed again.
-    if ((Test-Path -LiteralPath $kept) -and (Test-Path -LiteralPath $app)) {
+    # kept data next to an app folder: an uninstall, or a new install over kept data, was cut off. An app with its settings
+    # file gets everything. Otherwise data\kept does, also from app.new and app.old, and the kiosk is installed again
+    if ((Test-Path -LiteralPath $kept) -and @(@($app, $new, $old) | Where-Object { Test-Path -LiteralPath $_ }).Count) {
         Write-Note 'an uninstall or install stopped half way: the visitor data is put together again'
         [void](Stop-KioskServers $Root)
-        $script:StartAfter = $true
-        if (Test-Path -LiteralPath (Join-Path $app 'backend\.env')) { [void](Remove-AppFolder $kept $app $Root) }
-        elseif (-not (Remove-AppFolder $app $kept $Root)) { Stop-Here "$app could not be deleted. Close every window that shows it, or restart the PC, and run install.cmd again" $ExitFailed }
+        if (Test-Path -LiteralPath (Join-Path $app 'backend\.env')) { [void](Remove-AppFolder $kept $app $Root); $script:StartAfter = $true }
+        else { foreach ($folder in @($app, $new, $old)) { if (-not (Remove-AppFolder $folder $kept $Root)) { Stop-Here "$folder could not be deleted. Close every window that shows it, or restart the PC, and run install.cmd again" $ExitFailed } } }
     }
     # empty by now, also when the PC went off before it was deleted
     if (-not (Test-Path -LiteralPath $kept) -and (Test-Path -LiteralPath (Join-Path $app 'backend\.env'))) { [void](Remove-Tree (Join-Path $Root 'data\kept')) }
@@ -285,10 +291,14 @@ function Repair-Leftovers([string]$Root) {
     $noteFile = Get-UnfinishedFile $Root
     if ((Test-Path -LiteralPath $noteFile) -and ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $old))) {
         $note = Read-UnfinishedNote $Root
-        if (-not $note -or ($note.database -and (Test-AppOpen $app))) { Stop-Here "$(Get-UnfinishedUpdate $Root). Nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete $noteFile and run install.cmd again." $ExitRefused }
-        # an older package that is started now deletes app.old and stops. The database still fits the version in app then
-        if (-not (Test-Path -LiteralPath $old) -and $note.from -ne $note.to -and "$((Read-JsonFile (Join-Path $app 'version.json')).build)" -eq "$($note.to)") {
-            Write-Note "build $($note.to) stays, because the version from before it is not there any more"
+        $open = Test-AppOpen $app
+        if (-not $note -or ($note.database -and $open)) { Stop-Here "$(Get-UnfinishedUpdate $Root). Nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete $noteFile and run install.cmd again." $ExitRefused }
+        # an older package that is started now deletes app.old (or a part of it) and stops, or it puts its own version in. The
+        # database fits the version in app then
+        $build = "$((Read-JsonFile (Join-Path $app 'version.json')).build)"
+        $failed = $build -eq "$($note.to)"
+        if (($open -and -not $failed) -or ($failed -and $note.from -ne $note.to -and -not (Test-Path -LiteralPath (Join-Path $old 'backend\.env')))) {
+            Write-Note "build $build stays, because the version from before the update is not there any more"
             Remove-File $noteFile
         } else {
             Write-Step "The update to build $($note.to) stopped half way (was the PC turned off?): the version and database from before it are put back"
@@ -302,6 +312,7 @@ function Repair-Leftovers([string]$Root) {
     if (-not (Test-Path -LiteralPath $app)) {
         if ((Test-WholeApp $new) -and -not (Test-Path -LiteralPath $noteFile)) {
             Write-Note 'an update stopped at its last step: it is finished now'
+            if (Test-Path -LiteralPath $old) { Move-AppData $old $new $Root } # first, so it never runs without its photos
             Move-App $Root $new $app
         } elseif (Test-Path -LiteralPath $old) {
             Write-Note 'an update stopped half way: the previous version is put back first'
@@ -313,16 +324,18 @@ function Repair-Leftovers([string]$Root) {
         # look at the record again
         $info = Get-InstallInfo $Root
         $version = Read-JsonFile (Join-Path $app 'version.json')
+        $again = $false
         if ($left -and $info -and $version -and "$($info.build)" -ne "$($version.build)") {
             $info.build = $version.build
             $info.commit = $version.commit
             $info.port = [int](Get-EnvValue (Read-EnvLines (Join-Path $app 'backend\.env')) 'PORT' "$($info.port)")
-            Save-InstallInfo $Root $info
+            try { Save-InstallInfo $Root $info } catch { $again = $true } # a full disk: once more after the folders are gone
         }
         # own data that is still in one of them goes into app first (Remove-AppFolder)
         foreach ($folder in @($new, $old)) {
             if (-not (Remove-AppFolder $folder $app $Root)) { Write-Note "$folder could not be deleted, the next run tries again" }
         }
+        if ($again) { Save-InstallInfo $Root $info }
         Open-App $app
     }
     if (Test-Path -LiteralPath $stateFile) {
@@ -643,7 +656,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
                 foreach ($it in @($r.items)) { Add-Record $info $it.type $it.id $it.text }
                 if ($r.mysqlVersion) { $info.mysqlVersion = $r.mysqlVersion }
                 Save-InstallInfo $root $info
-                Write-InstallState $root $appPassword $false
+                Write-InstallState $root $appPassword $false ([bool]$Import)
             }
         }
         if ($Plan.Mode -eq 'process') {
@@ -654,7 +667,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
             Set-PrivateAcl $root $userSid
             Write-Ok "folder $root, readable only by $env:USERNAME, SYSTEM and administrators"
             Save-InstallInfo $root $info
-            Write-InstallState $root $appPassword $false
+            Write-InstallState $root $appPassword $false ([bool]$Import)
             $m = Get-MySqlPaths $root
             if (-not (Test-Path -LiteralPath $m.Mysqld)) {
                 $next = Expand-MySql $root (Join-Path $PackageDir 'payload\mysql.zip')
@@ -678,7 +691,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
                 if ($r.ok) { foreach ($it in @($r.items)) { Add-Record $info $it.type $it.id $it.text } } else { $script:AdminMissing = $true; Write-Note 'the firewall rule is skipped (no administrator rights)' }
             }
         }
-        if ($Import -or -not (Test-Path -LiteralPath (Join-Path $root 'data\install-state.json'))) { Write-InstallState $root $appPassword $false ([bool]$Import) }
+        if (-not (Test-Path -LiteralPath (Join-Path $root 'data\install-state.json'))) { Write-InstallState $root $appPassword $false ([bool]$Import) }
         Move-KioskLog $root
         Save-InstallInfo $root $info
 
@@ -882,6 +895,8 @@ function Install-Update($Plan, $Pkg, $Info) {
         Remove-Item -LiteralPath $checkWork -Force -ErrorAction SilentlyContinue
         if (-not $NoStart) {
             Write-Step 'Check the running version (start screen, database, feedback questions)'
+            # a repair has just stopped it, and a version that does not run cannot be compared with
+            if ($script:StartAfter) { $script:StartAfter = $false; Start-Kiosk $app; [void](Wait-KioskReady $app ([int]$Info.port)) }
             if (Test-TcpOpen ([int]$Info.port)) { [void](Invoke-UpdateCheck $app @('before', '--app', $app, '--port', "$($Info.port)", '--work', $checkWork, '--from', "$checkFrom", '--to', "$($Pkg.build)")) }
             else { Write-Note "the running version does not answer on port $($Info.port), so the new version will not be compared with it" }
         }
