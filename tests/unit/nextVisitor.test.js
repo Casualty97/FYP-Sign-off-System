@@ -617,7 +617,7 @@ test('the second reading corrects the first one, up and down, and one that fails
 });
 
 test('numbers that were read for the visitor before never come up on the thank you page of the next one', async () => {
-    for (const [late, fault] of [['first', null], ['second', null], ['first', 'gone'], ['second', 'gone']]) {
+    for (const [late, fault] of [['first', null], ['second', null], ['first', 'gone'], ['second', 'gone'], ['first', { pledges: [null] }], ['second', { pledges: [null] }]]) {
         const page = countingKiosk();
         const held = [];
         let hold = late === 'first';
