@@ -6,7 +6,7 @@
 // goes by "t", the journey number, "-" and the arrival in ms. The link on the Feedback page, a past dot of the live twin
 // and a pasted address all come through here.
 
-const RF_ASK_MS = 12000;      // the server gives up on its database after 8 s, so after this nobody answers
+const RF_ASK_MS = 12000;      // the server gives up on its database after 11 s (8 for the journey, 3 for its leaf and email), so after this nobody answers
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
@@ -40,6 +40,7 @@ async function rfAsk(key, how) {
     if (rf.asked !== my) return;
     if (!data || !data.trace) {
         rf.asked = my.quiet ? null : { key, done: true, status, data };
+        if (my.quiet) rf.now = { ...rf.now, read: Date.now(), failed: data ? 'gone' : 'unread' };
     } else {
         const t = data.trace, id = String(t.id);
         rf.asked = null;
@@ -47,7 +48,8 @@ async function rfAsk(key, how) {
         rf.openTrace = t;
         rf.seen.set(id, t.received_at);
         if (rf.traces.has(id) && miMs(data.at) >= rf.at) rf.traces.set(id, t); // a list that was read later knows more
-        rf.look = { at: miMs(data.at), walls: data.walls, display: data.display };
+        rf.look = { at: miMs(data.at) };
+        rf.now = { failed: data.now ? '' : 'unread', ...data.now, read: Date.now(), at: rf.look.at };
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
@@ -58,10 +60,11 @@ async function rfAsk(key, how) {
 // at its last reading this journey could still change
 const rfYoung = (t) => (rf.look || rf).at - miMs(t.received_at) < RF_YOUNG_MS;
 
-// an open journey that newer ones pushed out of the list, or that never was in it, is read by itself while it is young
+// the open journey is read again by itself: with each list while it is young or after a reading that failed, and later now
+// and then, because its leaf can leave the tree and a wall can stop
 function rfFollow() {
-    const t = rf.openTrace;
-    if (rf.look && t && !rf.asked && rfYoung(t)) rfAsk(rfLink(t), 'quiet');
+    const t = rf.openTrace, now = rf.now;
+    if (t && !rf.asked && (rfYoung(t) || !now || now.failed === 'unread' || Math.abs(Date.now() - now.read) >= RF_NOW_MS)) rfAsk(rfLink(t), 'quiet');
 }
 
 // the sheet while there is no journey in it: still reading, not read, or not there

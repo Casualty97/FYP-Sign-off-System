@@ -5,10 +5,20 @@ const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const runner = require('./visitorRunner');
 const saveGate = require('./saveGate');
+const { comesBack } = require('../../core/dbErrors');
 
 const FIRST_TICK_MS = 2 * 60 * 1000;
 const TICK_MS = 15 * 60 * 1000;
 const state = { started: false, ticking: false };
+
+// Due but not started, because the database is away or another server archives: no failed attempt, the next tick tries again
+function notStarted(now, error) {
+    const { settings, problem } = settingsStore.forRun();
+    const saved = runner.readAutomationState();
+    if (problem || runner.isBusy() || !schedule.isDue(settings.automatic, saved, now)) return;
+    const at = now.toISOString();
+    runner.writeAutomationState({ ...saved, failingSince: saved.failingSince || at, lastAutomaticResult: { at, status: 'failed', runId: null, error: comesBack(error) ? 'The database did not answer.' : error.message } });
+}
 
 async function automaticArchive(settings, now) {
     const auto = settings.automatic;
@@ -28,7 +38,7 @@ async function automaticArchive(settings, now) {
     try {
         const { counts } = await runner.preview(criteria);
         if (!counts.feedback && !counts.lostFound && !counts.visitors) {
-            runner.writeAutomationState({ ...saved, lastAutomaticAt: at, lastAutomaticResult: { at, status: 'nothing-due' }, failures: null });
+            runner.writeAutomationState({ ...saved, lastAutomaticAt: at, lastAutomaticResult: { at, status: 'nothing-due' }, failures: null, failingSince: null });
             return;
         }
         await runner.startRun({
@@ -40,12 +50,12 @@ async function automaticArchive(settings, now) {
                 // 'saved' means the records are still there (the delete failed or they changed): try again later
                 const ok = status === 'done';
                 const current = runner.readAutomationState();
-                const next = ok ? { ...current, lastAutomaticAt: at, failures: null } : schedule.afterFailure(current, key, new Date());
+                const next = ok ? { ...current, lastAutomaticAt: at, failures: null, failingSince: null } : schedule.afterFailure(current, key, new Date());
                 runner.writeAutomationState({ ...next, lastAutomaticResult: { at, status, runId, error: error || null } });
             }
         });
     } catch (error) {
-        if (error.status === 409) return; // an admin started one: try again at the next tick
+        if (error.status === 409 || comesBack(error)) return notStarted(now, error);
         const next = schedule.afterFailure(runner.readAutomationState(), key, now);
         runner.writeAutomationState({ ...next, lastAutomaticResult: { at, status: 'failed', runId: null, error: error.message } });
         console.log(`Automatic visitor archive did not start: ${error.message}`);
@@ -68,6 +78,7 @@ async function tick(now = new Date()) {
         await automaticArchive(settings, now);
     } catch (error) {
         console.debug(`Visitor archive: tick failed (${error.message})`);
+        notStarted(now, error);
     } finally {
         state.ticking = false;
     }

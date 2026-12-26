@@ -113,7 +113,7 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
                     if (await store.active('save')) throw Object.assign(new Error('a kiosk save started'), { saveGateBackoff: true });
                 });
             } catch (error) {
-                if (!error || !error.saveGateBackoff) throw error;
+                if (!error || !(error.saveGateBackoff || (error.code === 'ER_LOCK_DEADLOCK' && attempt < maxTries))) throw error; // MySQL rolled it back for another delete
             } finally {
                 stopRenewing();
                 await Promise.resolve().then(() => store.remove(id)).catch(reportOnce);

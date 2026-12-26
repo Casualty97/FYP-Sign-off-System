@@ -7,6 +7,7 @@
 const { isFeedbackFlagged } = require('../analysis/flagged');
 const { toSgtDay } = require('./visitorSchedule');
 const saveGate = require('./saveGate');
+const { patient } = require('./runLock');
 
 const TABLE = 'deleted_record_counts';
 const KINDS = Object.freeze({
@@ -112,9 +113,18 @@ async function deleteCounted(tx, table, ids, { keepLeaves = null } = {}) {
     return deleted;
 }
 
+// Whether these rows, deleted in one transaction, are still there. Fails while that transaction is still open
+async function stillThere(table, ids) {
+    const sql = `SELECT id FROM ${table} WHERE id IN (?) LIMIT 1 FOR SHARE NOWAIT`;
+    return ids.length > 0 && (await db().pool.promise().query({ sql, timeout: 5000 }, [ids.slice(0, CHUNK_SIZE)]))[0].length > 0;
+}
+
 // For the admin routes: one transaction that locks the rows of `table` matching `where`, counts and deletes them,
 // taking turns with kiosk saves like the archive does (a save goes first). callback(error, deletedCount, deletedIds)
-function deleteWhere(table, where, params, callback) {
+// visitors: the condition on users for the visitors of these rows that go with them, so that none is left behind.
+// When the commit gets no answer, the database is asked what happened. error.commitUnknown: it could not be read either
+function deleteWhere(table, where, params, callback, visitors = null) {
+    const sent = { count: 0, ids: [] };
     saveGate.deleteStep((checkpoint) => new Promise((resolve, reject) => {
         db().withTransaction((tx, finish) => {
             const all = async (sql, values) => {
@@ -126,13 +136,22 @@ function deleteWhere(table, where, params, callback) {
                 return new Promise((ok, fail) => tx.run(sql, values, function (error) { if (error) fail(error); else ok(this.changes); }));
             };
             (async () => {
-                const ids = (await all(`SELECT id FROM ${table} WHERE ${where} FOR UPDATE`, params)).map((row) => row.id);
+                const rows = await all(`SELECT id${visitors ? ', user_id' : ''} FROM ${table} WHERE ${where} FOR UPDATE`, params);
+                const ids = rows.map((row) => row.id);
                 const count = await deleteCounted({ all, run }, table, ids);
+                for (const part of visitors ? chunks([...new Set(rows.map((row) => row.user_id))]) : []) {
+                    const left = await all(`SELECT id FROM users WHERE id IN (?) AND ${visitors} FOR UPDATE`, [part]);
+                    await deleteCounted({ all, run }, 'users', left.map((user) => user.id));
+                }
                 await checkpoint();
-                return { count, ids };
+                return Object.assign(sent, { count, ids });
             })().then((result) => { finish(null, result); }, (error) => { finish(error); });
         }, (error, result) => (error ? reject(error) : resolve(result)));
-    }), { maxTries: 3, waitMs: 20 * 1000 }).then((result) => callback(null, result.count, result.ids), (error) => callback(error))
+    }), { maxTries: 3, waitMs: 20 * 1000 }).catch(async (error) => {
+        if (!error.commitUnknown) throw error;
+        if (await patient(() => stillThere(table, sent.ids), 15 * 1000, 500).catch(() => { throw error; })) throw Object.assign(new Error(error.message), { nothingDeleted: true });
+        return sent;
+    }).then((result) => callback(null, result.count, result.ids), (error) => callback(error))
         .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));
 }
 
@@ -140,6 +159,8 @@ function deleteWhere(table, where, params, callback) {
 function deleteFailure(error) {
     if (error && error.kioskBusy) return { status: 409, message: 'Visitors are saving at the kiosk right now, so nothing was deleted. Try again in a minute.' };
     if (error && error.code === 'ER_NO_SUCH_TABLE') return { status: 503, message: 'The database needs an update before records can be deleted: run npm run db:migrate, then try again.' };
+    if (error && error.nothingDeleted) return { status: 503, message: 'The connection to the database broke, so nothing was deleted. Try again.' };
+    if (error && error.commitUnknown) return { status: 500, unknown: true, message: 'It is not known whether the records were deleted, because the database did not answer. Load the page again to see whether they are still there.' };
     return null;
 }
 
