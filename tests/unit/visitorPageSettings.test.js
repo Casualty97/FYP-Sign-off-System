@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('node:vm');
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'visitor-page-'));
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
@@ -76,13 +77,17 @@ test('a file that already holds such a setting gives visitors, the server and th
 test('rules that let visitors through are saved as they are', async () => {
     for (const save of WAYS) {
         for (const rules of [
-            { allowedPhotoFormats: ['png'] }, { maxPhotoFileSizeMb: 1 }, { nameMinLength: 3, nameMaxLength: 3 },
-            { nameMinLength: 0, nameMaxLength: 0 }, { pledgeMinLength: 100, pledgeMaxLength: 200 }, { pledgeMinLength: 0, pledgeMaxLength: 0 }
+            // 0 is no limit for a length, and the usual 5 MB for a photo
+            { allowedPhotoFormats: ['png'] }, { maxPhotoFileSizeMb: 1 }, { maxPhotoFileSizeMb: 0 }, { nameMinLength: 3, nameMaxLength: 3 },
+            { nameMinLength: 3, nameMaxLength: 0 }, { pledgeMinLength: 100, pledgeMaxLength: 200 }, { pledgeMinLength: 0, pledgeMaxLength: 0 }
         ]) {
             assert.deepEqual(await save(rules), [200, undefined], JSON.stringify(rules));
             for (const [key, value] of Object.entries(rules)) assert.deepEqual([saved().validationRules[key], visitors().validationRules[key]], [value, value]);
         }
     }
+    // without a listed pledge the visitor writes one, so any length can be met
+    fs.writeFileSync(SAVED, JSON.stringify({ contentSettings: { pledgePresets: [] } }));
+    assert.deepEqual(await put('/parameters/validationRules', { pledgeMinLength: 200 }), [200, undefined]);
     // the page compares the ending of the file name, in small letters and without the dot
     assert.deepEqual(await put('/parameters/validationRules', { allowedPhotoFormats: ['.JPG', ' png ', 'jpg'] }), [200, undefined]);
     assert.deepEqual(visitors().validationRules.allowedPhotoFormats, ['jpg', 'png']);
@@ -112,5 +117,22 @@ test('the boxes of Kiosk Settings show the built in text in grey, the one an emp
         const [, grey] = new RegExp(`id="param-${key}"[^>]* placeholder="([^"]*)"`).exec(html);
         assert.equal(grey, text, key);
     }
+});
+
+test('the sketch of a screen shows the text a visitor gets, also for an emptied box', () => {
+    const js = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/parameters.js'), 'utf8').replace(/\r\n/g, '\n');
+    const typed = {};
+    const shown = {};
+    const element = (id) => ({ placeholder: `own ${id}`, dataset: {}, style: { setProperty() {}, removeProperty() {} }, classList: { toggle() {} }, querySelector: element, querySelectorAll: () => [] });
+    const sketch = { ...element(), querySelectorAll: (selector) => { const [, key] = /^\[data-pa-text="(.*)"\]$/.exec(selector) || []; return key ? [{ set textContent(value) { shown[key] = value; } }] : []; } };
+    const page = vm.createContext({
+        document: { getElementById: (id) => (id === 'pa-preview' ? sketch : element(id)) },
+        getInputValue: (id) => typed[id] || '', getCheckedValue: () => false, getRadioBoolean: () => false, normalizeHexColor: (value, other) => other, clampNumber: (value, a, b, other) => other
+    });
+    vm.runInContext(js.slice(js.indexOf('const PARAMETER_EMAIL_DEFAULTS'), js.indexOf('\nfunction bindParameterPreview')), page);
+    const look = () => { vm.runInContext('updateParameterPreview()', page); return ['details', 'questions', 'pledge', 'thanks-title', 'thanks-message', 'thanks-footer'].map((key) => shown[key]); };
+    assert.deepEqual(look(), ['own param-detailsPrompt', 'own param-feedbackPrompt', 'own param-pledgePrompt', 'own param-thankYouTitle', 'own param-thankYouMessage', 'own param-thankYouFooter']);
+    Object.assign(typed, { 'param-detailsPrompt': 'Hello', 'param-thankYouSubtitle': 'See you again' });
+    assert.deepEqual(look().filter((text) => !text.startsWith('own')), ['Hello', 'See you again']);
 });
 // <Jun Kai end>
