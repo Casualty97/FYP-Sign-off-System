@@ -833,7 +833,7 @@ test('a file read before its incident was on the list stays on screen while it i
 test('a closed incident whose visitor count was not read, was made while it was open or has not covered the hour after it, is read again on the next open', async () => {
     const count = { from: iso(OPENED), to: iso(ENDED), open: false, cut: false, reopenedAt: null, visitors: 'before' };
     for (const [impact, reads] of [[null, 2], [{ ...count, open: true }, 2], [{ ...count, after: { lookedMs: 50 * MIN } }, 2], [{ ...count, after: { lookedMs: 60 * MIN } }, 1], [count, 1],
-        [{ ...count, both: null }, 2], [{ ...count, both: {}, after: { lookedMs: 60 * MIN, alone: null } }, 2], [{ ...count, both: {}, after: { lookedMs: 60 * MIN, alone: 0 } }, 1]]) {
+        [{ ...count, both: null }, 2], [{ ...count, both: {}, visitors: 'unread' }, 2], [{ ...count, both: {}, after: { lookedMs: 60 * MIN, alone: null } }, 2], [{ ...count, both: {}, after: { lookedMs: 60 * MIN, alone: 0 } }, 1]]) {
         const row = closedRow();
         const page = filePage(row);
         page.story = story(row, [ev(1, 'opened', OPENED), ev(2, 'resolved', ENDED)]);

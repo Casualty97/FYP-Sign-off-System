@@ -236,8 +236,10 @@ test('a read that reached its limit says "At least", and one that did not get to
     assert.match(file(rows, one, { cut: T0 + MIN }).all, /^At least 2 visitor.* Not all records of this time could be read/);
     assert.match(file(rows, one, { savedCut: T0 + 30 * MIN }).lead, /^At least 2 visitor/, 'the saved side is read from its newest end');
     assert.match(file(rows, [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 of 1/);
-    assert.equal(file([row(T0 + MIN, 'error')], [], { savedCut: T0 + 30 * MIN }).lead, 'No visitor sign off is known to be saved while this incident was open, of at least 1 that was sent.');
-    assert.equal(file([row(T0 + MIN, 'error')], []).lead, '0 of 1 sign off sent while this incident was open were saved.', 'both sides were read');
+    const failed = [row(T0 + MIN, 'error')], unsaved = 'o visitor sign off is known to be saved while this incident was open, of at least 1 that was sent.';
+    assert.equal(file(failed, [], { savedCut: T0 + 30 * MIN }).lead, 'N' + unsaved);
+    assert.ok(file(failed, null, { cut: T0 + MIN }).lead.endsWith('are counted: n' + unsaved), 'both sides at once');
+    assert.equal(file(failed, []).lead, '0 of 1 sign off sent while this incident was open were saved.', 'both sides were read');
     const early = row(T0 - 20 * SEC, 'saved', { committed_at: new Date(T0 + 5 * SEC) });
     assert.match(file([early], [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 visitor sign off that came in shortly before/);
     assert.match(file(rows, one, { savedCut: T0 - MIN }).lead, /^2 visitor/);
@@ -264,6 +266,7 @@ test('when the oldest record cannot be read, the file does not say how far the r
     const load = async () => ({ journeys: [row(T0 + MIN)], saved: { rows: [], cut: null }, journeysCut: null, walks: [], health: [], snaps: [], incidents: [] });
     const r = await impact.forIncident(inc, { load, oldest: async () => { throw new Error('gone'); }, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null });
     const met = words.during(r, ctx), all = [met.lead, ...met.lines].join(' ');
+    assert.equal(r.visitors, 'unread', 'the page reads such a file again at the next opening');
     assert.match(all, /^At least 1 visitor sign off was saved .* can be missing in the records\. Whether/);
     assert.doesNotMatch(all, /go back/);
 });

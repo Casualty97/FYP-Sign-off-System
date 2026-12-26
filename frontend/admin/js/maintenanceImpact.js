@@ -71,11 +71,11 @@ const maintenanceImpact = (() => {
                 if (known && r.open) out.soft.push('A sign off that is still being saved is only recorded once it ends.');
                 out.soft.push(QUIET);
             } else if (s && !s.sent) out.lead = (cut || !known ? 'At least ' : '') + plural(s.early, 'visitor sign off') + ' that came in shortly before' + be(s.early) + ' saved ' + span + '.';
-            else if (alone || !known || (s && cut && !d.saved)) {
+            else if (alone || !known || (cut && !d.saved)) {
                 // a feedback that was deleted since is in no record
-                const sent = s.sent + s.early;
-                out.lead = (s.saved ? (cut || !known || d.unknown || s.pairs ? 'At least ' : '') + plural(s.saved, 'visitor sign off') + be(s.saved) + ' saved ' : 'No visitor sign off is known to be saved ') + span +
-                    (sent > s.saved ? ', of at least ' + sent + ' that' + be(sent) + ' sent.' : '.');
+                const saved = s ? s.saved : 0, sent = s ? s.sent + s.early : all;
+                out.lead = (saved ? (cut || !known || d.unknown || s.pairs ? 'At least ' : '') + plural(saved, 'visitor sign off') + be(saved) + ' saved ' : 'No visitor sign off is known to be saved ') + span +
+                    (sent > saved ? ', of at least ' + sent + ' that' + be(sent) + ' sent.' : '.');
             } else {
                 // a sign off that nobody could check is not counted as lost
                 if ((d.unknown || n || half) && !d.saved && !cut) out.lead = (all === 1 ? 'The one sign off' : 'None of the ' + all + ' sign offs') + ' sent ' + span + (all === 1 ? ' is not known to be saved.' : ' is known to be saved.');
