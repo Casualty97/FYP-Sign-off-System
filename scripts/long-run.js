@@ -45,7 +45,8 @@ const LEGS = {
     proof: { load: 'brisk', wall: '2d', pages: ['pulse', 'dashboard'] },
     'proof-leak': { load: 'brisk', wall: '2d', pages: ['pulse', 'dashboard'], leak: 'requests,connections,timers', pageLeak: ['pulse'] },
 };
-const SIZES = { wall: [960, 540], tablet: [1280, 800], pulse: [1920, 1080] };
+const SIZES = { wall: [1920, 1080], tablet: [1280, 800], pulse: [1920, 1080] };
+const SCALE = 0.25, ADMIN_SCALE = 0.5; // painted with a sixteenth and a quarter of the pixels: a runner has no graphics card
 const LOADS = {
     none: { everyMs: 0 },
     day: { everyMs: MINUTE, burst: true, quiet: [0.45, 0.6], devices: 3 },
@@ -108,6 +109,12 @@ function ask(server, message, waitMs = 60000) {
     });
 }
 
+// one slow page must not keep the row of all the others
+function within(ms, work) {
+    let timer;
+    return Promise.race([work, new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${ms / 1000} s`)), ms); })]).finally(() => clearTimeout(timer));
+}
+
 // memory, handles and threads the way Windows counts them, for all processes at once: { pid: { handles, threads, privateMb, rssMb } }
 function fromWindows(pids) {
     const script = `Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1} {2} {3} {4}' -f $_.Id, $_.HandleCount, $_.Threads.Count, $_.PrivateMemorySize64, $_.WorkingSet64 }; `
@@ -167,7 +174,7 @@ async function makeAdmin(conn) {
 }
 
 async function openAdminPage(page, name, account) {
-    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900 });
+    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE });
     if (!await page.until("!!document.getElementById('login-form') && typeof handleLogin === 'function'", 60000)) throw new Error('the sign in card did not show');
     await sleep(1500);
     await page.evaluate(`(() => { document.getElementById('username').value = ${JSON.stringify(account.username)}; document.getElementById('password').value = ${JSON.stringify(account.word)};
@@ -312,10 +319,8 @@ async function main() {
                 else {
                     const [width, height] = SIZES[name];
                     const url = { wall: leg.wall === '2d' ? `${kiosk.base}/tree` : `${kiosk.base}/3dTree`, tablet: `${mainServer.base}/feedback`, pulse: `${kiosk.base}/pulse` }[name];
-                    await page.start({ url, width, height, leak: (leg.pageLeak || []).includes(name) });
+                    await page.start({ url, width, height, scale: SCALE, leak: (leg.pageLeak || []).includes(name) });
                 }
-                // the 3D wall would take the whole processor of a runner without a graphics card from everybody else
-                if (name === 'wall' || name === 'twin') for (const pid of Object.values(await page.processes()).flat()) { try { os.setPriority(pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it went away */ } }
                 say(`page ${name} is open`);
             } catch (e) { page.gone = page.gone || `it did not open: ${e.message}`; meta.notes.push(`${name}: ${page.gone}`); say(`page ${name}: ${page.gone}`); }
         }
@@ -353,9 +358,11 @@ async function main() {
             for (const [name, page] of pages) {
                 if (page.gone) { row.page[name] = { gone: page.gone }; continue; }
                 try {
-                    if (ADMIN_PAGES.includes(name)) await page.stir();
-                    if (name === 'walk') await walkOn(page, walk);
-                    row.page[name] = await page.reading();
+                    row.page[name] = await within(50000, (async () => {
+                        if (ADMIN_PAGES.includes(name)) await page.stir();
+                        if (name === 'walk') await walkOn(page, walk);
+                        return page.reading();
+                    })());
                     if (name === 'walk') row.page[name].rounds = walk.rounds;
                 } catch (e) { row.page[name] = { late: e.message.slice(0, 120) }; }
             }
@@ -372,7 +379,7 @@ async function main() {
             for (const [name, byKind] of Object.entries(kinds)) {
                 const sum = (list, key) => (list || []).reduce((n, pid) => n + ((seen[pid] || {})[key] || 0), 0);
                 const all = Object.values(byKind).flat();
-                Object.assign(row.page[name] || {}, { privateMb: Math.round(sum(all, 'privateMb')), rendererMb: Math.round(sum(byKind.renderer, 'privateMb')), gpuMb: Math.round(sum(byKind.GPU, 'privateMb')), handles: sum(all, 'handles'), processes: all.length });
+                Object.assign(row.page[name] || {}, { privateMb: Math.round(sum(all, 'privateMb')), rendererMb: Math.round(sum(byKind.renderer, 'privateMb')), gpuMb: Math.round(sum(byKind.GPU, 'privateMb')), handles: sum(all, 'handles'), processes: all.length, cpuSeconds: pages.get(name).cpuSeconds });
             }
             try { row.db = await databaseReading(conn, number % 10 === 0); } catch (e) { row.db = { late: e.message.slice(0, 120) }; }
             row.files = { logs: folder(path.join(copy, 'logs')), data: folder(path.join(copy, 'backend', 'data')), cache: folder(path.join(copy, 'backend', 'cache')), uploads: folder(path.join(copy, 'uploads')),

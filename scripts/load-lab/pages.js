@@ -24,16 +24,30 @@ function findChrome() {
 }
 
 // Runs in the page before its own scripts: counts what the browser does not count by itself. The page's own calls go
-// through unchanged. LEAK is replaced by the lab: true adds a listener on every repaint, to prove that the lab sees it.
-function inPage(LEAK) {
-    const frame = window.requestAnimationFrame.bind(window);
-    const lab = { frames: 0, last: 0, intervals: new Set(), timeouts: new Set() };
-    Object.defineProperty(window, '__lab', { value: lab });
-    window.requestAnimationFrame = (callback) => frame((time) => {
-        if (time !== lab.last) { lab.last = time; lab.frames++; }
-        callback(time);
-    });
+// through, but a page that draws itself gets ten frames a second instead of sixty, or the pages would take the whole
+// processor of a runner from the servers. LEAK adds a listener every second, to prove that the lab sees it.
+function inPage(LEAK, GAP) {
+    const frame = window.requestAnimationFrame.bind(window), stopFrame = window.cancelAnimationFrame.bind(window);
     const { setInterval: every, clearInterval: stopEvery, setTimeout: later, clearTimeout: stopLater } = window;
+    const lab = { frames: 0, last: 0, drawn: -GAP, asked: 0, intervals: new Set(), timeouts: new Set() };
+    const waiting = new Map(); // the number the page got -> what stops it now
+    Object.defineProperty(window, '__lab', { value: lab });
+    window.requestAnimationFrame = (callback) => {
+        const id = ++lab.asked;
+        const draw = () => {
+            const real = frame((time) => {
+                waiting.delete(id);
+                if (time !== lab.last) { lab.last = time; lab.frames++; lab.drawn = window.performance.now(); }
+                callback(time);
+            });
+            waiting.set(id, () => stopFrame(real));
+        };
+        const wait = lab.drawn + GAP - window.performance.now();
+        if (wait <= 0) draw();
+        else { const timer = later(draw, wait); waiting.set(id, () => stopLater(timer)); }
+        return id;
+    };
+    window.cancelAnimationFrame = (id) => { if (waiting.has(id)) waiting.get(id)(); waiting.delete(id); };
     window.setInterval = (...args) => { const id = every(...args); lab.intervals.add(id); return id; };
     window.setTimeout = (callback, ...rest) => {
         if (typeof callback !== 'function') return later(callback, ...rest);
@@ -60,7 +74,8 @@ class Page {
         this.trouble = [];
     }
 
-    async start({ url, width, height, leak = false }) {
+    // scale: the page is laid out for its real size and painted with fewer pixels
+    async start({ url, width, height, scale = 1, gapMs = 100, leak = false }) {
         this.profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
         this.chrome = spawn(findChrome(), [
             '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
@@ -73,6 +88,8 @@ class Page {
             '--ignore-certificate-errors', // the kiosk makes its own certificate
             'about:blank',
         ], { stdio: 'ignore', windowsHide: true });
+        // before it starts its own processes, which take this over: a page never keeps the servers waiting
+        try { os.setPriority(this.chrome.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it ended already */ }
         this.chrome.on('exit', (code) => { this.gone = this.gone || `its browser ended (code ${code})`; this.fail('the browser ended'); });
         const file = path.join(this.profile, 'DevToolsActivePort');
         let address = null;
@@ -92,8 +109,8 @@ class Page {
         // only the count of requests is wanted: nothing of them is kept
         await this.send('Network.enable', { maxTotalBufferSize: 1, maxResourceBufferSize: 1 });
         await this.send('Performance.enable');
-        await this.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${inPage})(${leak ? 'true' : 'false'});` });
-        await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await this.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${inPage})(${leak ? 'true' : 'false'}, ${Number(gapMs)});` });
+        await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
         await this.send('Page.navigate', { url });
     }
 
@@ -188,11 +205,12 @@ class Page {
         return out;
     }
 
-    // the ids of the browser's processes by kind: { browser: [1], renderer: [2], GPU: [3], ... }
+    // the ids of the browser's processes by kind: { browser: [1], renderer: [2], GPU: [3], ... }, and their processor time
     async processes() {
         const { processInfo } = await this.browser('SystemInfo.getProcessInfo');
         const out = {};
         for (const p of processInfo) (out[p.type] = out[p.type] || []).push(p.id);
+        this.cpuSeconds = Math.round(processInfo.reduce((n, p) => n + p.cpuTime, 0));
         return out;
     }
 

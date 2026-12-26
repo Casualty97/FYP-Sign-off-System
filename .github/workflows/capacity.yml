@@ -152,9 +152,9 @@ jobs:
       - *empty-database
       - name: Start the run in the background
         run: node scripts/long-run.js "--leg=$env:LEG" "--minutes=$env:MINUTES" --background
-      - &wait
-        name: Wait up to an hour
-        run: node scripts/long-run.js "--leg=$env:LEG" --wait=58
+      # the first rows early, so a page that does not open is seen after minutes and not after an hour
+      - name: Wait for the first rows
+        run: node scripts/long-run.js "--leg=$env:LEG" --wait=12
       - &keep
         uses: actions/upload-artifact@v7
         if: ${{ always() }}
@@ -164,6 +164,10 @@ jobs:
           overwrite: true
           retention-days: 30
           if-no-files-found: warn
+      - &wait
+        name: Wait up to an hour
+        run: node scripts/long-run.js "--leg=$env:LEG" --wait=58
+      - *keep
       - *wait
       - *keep
       - *wait

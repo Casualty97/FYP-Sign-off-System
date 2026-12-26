@@ -6,7 +6,7 @@
 //
 // LOAD_LAB_LEAK puts a leak in on purpose, so a run can prove that the lab would see one:
 //   requests     every request leaves 20 KB in an array that nothing empties
-//   connections  every fourth reading takes a database connection out of the pool and never gives it back
+//   connections  every eighth reading takes a database connection out of the pool and never gives it back
 //   timers       every reading starts a timer that is never stopped
 // <Jun Kai start>
 const path = require('path');
@@ -60,7 +60,7 @@ function pools() {
 let readings = 0;
 function leakOnPurpose() {
     if (LEAKS.includes('timers')) setInterval(() => {}, 60000).unref();
-    if (LEAKS.includes('connections') && db && readings % 4 === 0) db.pool.getConnection((error, connection) => { if (connection) kept.push(connection); });
+    if (LEAKS.includes('connections') && db && readings % 8 === 0) db.pool.getConnection((error, connection) => { if (connection) kept.push(connection); });
 }
 
 function reading() {

@@ -242,7 +242,7 @@ const FINGERPRINTS = {
     'capacity.yml': {
         'head': '7ec54b35f18b',
         'capacity': '8dfdbd8b5723',
-        'long-run': '196bc60d4c31',
+        'long-run': '8823566b5860',
     },
     'maintenance.yml': {
         'head': 'cd1211cea2ef',
