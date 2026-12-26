@@ -181,10 +181,10 @@ function rfDotItems(ids) {
 }
 
 // at: when each part had ended, null when that was not recorded, so that a past moment leaves out what came after it
-// (maintenanceTwinPlan.past). The email starts after the answer, and a wall time counts from the save, below 0 before it
+// (maintenanceTwinPlan.past). The email starts after the answer, or after the save when nobody got one
 function rfDotItem(t) {
     const o = rfOutcome(t), total = rfTotal(t), id = String(t.id), savedAt = miMs(t.committed_at), left = rfLeft(t);
-    const after = (at, ms) => (at === null || ms === null || ms === undefined ? null : at + Number(ms));
+    const after = (at, ms) => (at === null || ms === null ? null : at + ms);
     const slow = (key, ms) => { const j = rfUsual(id, t, key, ms); return !!j && j.state === 'slow'; };
     const timed = (text, ms) => (ms === null ? text : text + ' · ' + rfDur(ms));
     const emailMs = rfMs(t.email_ms);
@@ -200,7 +200,7 @@ function rfDotItem(t) {
     const walls = ['2d', '3d'].map((kind) => {
         const ms = rfMs(t['wall' + kind + '_ms']);
         // 0: the wall had it before the server knew that the save went through, so there is no time after the save
-        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms === 0 || ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms), at: after(savedAt, t['wall' + kind + '_ms']) };
+        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms === 0 || ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms), at: after(savedAt, ms) };
     }).filter(Boolean);
     return {
         id, server: t.server, receivedAt: miMs(t.received_at), stages, savedAt, left,

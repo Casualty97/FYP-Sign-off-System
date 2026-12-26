@@ -13,7 +13,7 @@ const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js'
 const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
 const page = vm.createContext({ console, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), miMs: ms, setInterval() {}, addEventListener() {}, incidentsPageOpen: () => false,
     document: { addEventListener() {}, getElementById: () => null, querySelector: () => null } });
-vm.runInContext(`${['maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'maintenanceSubmissions'].map(read).join('\n;\n')}
+vm.runInContext(`${['maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'signOffWords', 'maintenanceSubmissions'].map(read).join('\n;\n')}
     ;globalThis.out = { pb: maintenancePlayback, plan: maintenanceTwinPlan, rfDotItem };`, page);
 const { pb, plan, rfDotItem } = page.out;
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -93,6 +93,7 @@ test('a visitor whose screen left, and a row without its times, say less and nev
     // the late save replaces the row of the screen that left, and the stop before it reads as it did
     assert.deepEqual([chip(gone), chip(late(T + 70 * SEC)), chip(late(T - SEC))], ['No answer by then', 'No answer by then', 'Saved late']);
     assert.equal(chip({ ...left, outcome: 'client_gone' }), 'Saved');
+    assert.equal(chip({ ...left, outcome: 'error' }), 'Saved', 'and an error at a time that nobody knows');
     assert.equal(chip({ ...left, outcome: 'client_gone', committed_at: iso(T + SEC), save_ms: 21 * SEC }), 'No answer by then');
     assert.equal(chip({ ...left, outcome: 'daily_limit', feedback_id: null, committed_at: null }), 'Daily limit');
     assert.equal(chip({ ...left, outcome: 'error', feedback_id: null, line_ms: null, gate_ms: null, save_ms: null, committed_at: null }), 'When it ended is not recorded');
@@ -125,6 +126,9 @@ test('a fault has the title of its opening and was as bad as it had become by th
     assert.deepEqual([T, T + 2 * MIN, T + 8 * MIN - 1, T + 8 * MIN, T + 61 * MIN].map((t) => told(inc, t)[0].join()),
         ['Database slow: 640 ms,info', 'Database slow: 640 ms,warn', 'Database slow: 640 ms,warn', 'Database slow: 640 ms,critical', 'Database slow: 900 ms,warn']);
     assert.deepEqual(told(inc, T + 45 * MIN), [], 'closed between the two');
+    // an outage that could only be written down after the next opening stands last in the list
+    const late = fault({ spans: [[T - 60 * MIN, T - 50 * MIN], [T - 4 * MIN, null]], stretches: [{ from: T - 4 * MIN, to: null, title: 'Now open', severity: 'warn' }, { from: T - 60 * MIN, to: T - 50 * MIN, title: 'Outage', severity: 'critical', past: true, foundAt: null }] });
+    assert.deepEqual([told(late, T), told(late, T - 55 * MIN)], [[['Now open', 'warn']], [['Outage', 'critical']]]);
     // the fault of a step of the visitor path as well
     const step = fault({ detector: 'path', kind: 'fault', subject: 'db', stretches: [{ from: T - 4 * MIN, to: null, title: 'Database step slow', severity: 'warn' }] });
     assert.deepEqual(plain(pb.stateAt({ incidents: [step] }, T).o.faults.map((f) => [f.title, f.severity])), [['Database step slow', 'warn']]);
@@ -132,7 +136,7 @@ test('a fault has the title of its opening and was as bad as it had become by th
 
 test('without the words of then a fault stays on the twin and its entry says that the title is the one of today', () => {
     const name = (inc) => pb.faultName(pb.stateAt({ incidents: [inc] }, T).incidents[0]);
-    for (const more of [{}, { stretches: [] }, { stretches: [{ from: T - 4 * MIN, to: null, title: null, severity: null }] }]) {
+    for (const more of [{}, { stretches: [] }, { stretches: [{ from: T - 4 * MIN, to: null, title: null, severity: 'warn' }] }, { stretches: [{ from: T - 4 * MIN, to: null, title: 'Database slow', severity: null }] }]) {
         assert.deepEqual(told(fault(more), T), [['Database slow: 4200 ms', 'critical']]);
         assert.equal(name(fault(more)), "Today's title: Database slow: 4200 ms");
     }
@@ -197,13 +201,19 @@ let nextId = 1;
 const event = (type, m, detail) => ({ id: nextId++, incident_id: 5, t: T + m * MIN, type, detail });
 
 test('the server sends what the events said each time a fault was open, whether the column comes as text or as an object', async () => {
-    const events = [event('opened', 0, { title: 'Database slow: 640 ms', severity: 'warn' }), event('severity', 8, { from: 'warn', to: 'critical' }), event('resolved', 10, { auto: true }), event('reopened', 20, { title: 'Database slow: 900 ms', severity: 'warn' })];
-    const want = [{ from: T, to: T + 10 * MIN, title: 'Database slow: 640 ms', severity: 'warn', worse: [{ at: T + 8 * MIN, severity: 'critical' }] }, { from: T + 20 * MIN, to: null, title: 'Database slow: 900 ms', severity: 'warn' }];
+    const events = [event('opened', 0, { title: 'Database slow: 640 ms', severity: 'warn' }), event('severity', 6, null), event('severity', 7, { to: 'high' }), event('severity', 8, { from: 'high', to: 'critical' }), event('resolved', 10, { auto: true }), event('reopened', 20, { title: 'Database slow: 900 ms', severity: 'warn' })];
+    const want = [{ from: T, to: T + 10 * MIN, title: 'Database slow: 640 ms', severity: 'warn', worse: [{ at: T + 7 * MIN, severity: 'high' }, { at: T + 8 * MIN, severity: 'critical' }] }, { from: T + 20 * MIN, to: null, title: 'Database slow: 900 ms', severity: 'warn' }];
     for (const rows of [events, events.map((e) => ({ ...e, detail: JSON.stringify(e.detail) }))]) {
         const { incidents: [inc], asked } = await loaded({ events: rows });
         assert.deepEqual([inc.stretches, inc.spans], [want, [[T, T + 10 * MIN], [T + 20 * MIN, null]]]);
         assert.match(asked[0][0], /JSON_REMOVE\(detail, '\$\.by', '\$\.note'\)/, 'who closed it and what they wrote is not read');
     }
+});
+
+test('an outage that began before the closing written before it has its own words', async () => {
+    const [a, b, c, d] = [event('opened', 0, { title: 'Slow', severity: 'warn' }), event('resolved', 5, {}), event('reopened', 3, { title: 'Outage', severity: 'critical', past: true }), event('resolved', 10, { reason: 'database-back' })];
+    const { stretches } = (await loaded({ events: [a, c, b, d] })).incidents[0]; // in the order of their times, as the database sends them
+    assert.deepEqual(stretches.map((s) => [s.title, s.from - T, s.to - T]), [['Slow', 0, 5 * MIN], ['Outage', 3 * MIN, 10 * MIN]]);
 });
 
 test('events that cannot be read, that reach the limit or that hold no title leave a fault its row', async () => {

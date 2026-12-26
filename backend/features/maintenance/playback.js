@@ -123,10 +123,10 @@ function stretchesOf(events) {
         const d = e.detail || {};
         if (open && e.type === 'severity' && d.to) open.worse = (open.worse || []).concat({ at: e.t, severity: d.to });
         else if (open && e.type === 'resolved') {
-            open.to = Math.max(open.from, e.t);
+            open.to = e.t;
             if (open.past) open.foundAt = d.reason !== 'database-back' ? null : d.endKnown === false ? timeOf(d.answeredBy) : open.to;
             open = null;
-        } else if (!open && (e.type === 'opened' || e.type === 'reopened')) {
+        } else if (e.type === 'opened' || e.type === 'reopened') {
             open = { from: e.t, to: null, title: d.title || null, severity: d.severity || null, ...(d.past === true ? { past: true, foundAt: null } : {}) };
             out.push(open);
         }
