@@ -58,6 +58,6 @@ test('the school impact report counts every pledge', async () => {
 });
 
 test('the thank you email can be sent again', async () => {
-    for (const { id } of ROWS) { const again = await ask('POST', `/api/feedback/feedback/${id}/retry-email`); assert.equal(again.text.slice(0, 300), 'x', ROWS[id - 1].metadata); }
+    for (const { id } of ROWS) { const again = await ask('POST', `/api/feedback/feedback/${id}/retry-email`); assert.deepEqual([again.status, again.body.emailSent], [200, true], ROWS[id - 1].metadata); }
 });
 // <Jun Kai end>
