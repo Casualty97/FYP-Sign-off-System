@@ -66,6 +66,23 @@ Two servers send emails, the main server (server.js) and the kiosk server (kiosk
 - An email that is on its way ends with the login it started with.
 - The line in the log at the start of a server says whether a mail account is loaded. Whether the mail server accepts it is shown on System Health and on the Mail Account page.
 
+**A kiosk without a mail account** (27 Dec 2026)
+
+The email is an extra, so a kiosk that nobody gave a mail account is a normal kiosk. `ofFile()` in backend/features/email/state.js says how the account stands. It looks at the settings file only, and it never gives out a value of it.
+
+| Code | When |
+|---|---|
+| `not-set-up` | there is no file, or it holds no user, no password and no server address under any provider |
+| `gone` | this server read the file before, and now it is not there |
+| `unreadable` | the file is there and cannot be opened, is cut off, or names a provider the kiosk does not know |
+| `incomplete` | something is typed in, but not all that the chosen provider needs |
+| `set` | everything a login needs is there |
+
+- While the code is `not-set-up`, no email is due. The sign off is saved as always, the tablet promises no email and the log gets no error line. Every other code is tried, because a running server can still hold the login that worked last.
+- `GET /api/parameters` then says that both email switches are off, so the page of the visitors shows "Disabled" and "Visitor email disabled". The saved switches stay as they are. The page reads them once, when it is opened. **After a mail account is entered, load the page on every open tablet again.** The emails go out before that too, only the words on the tablet are old.
+- "Send the email again" and the email about a Lost & Found report answer that no mail account is set up.
+- A server that starts without the file makes a new one with nothing in it, so a lost account looks like none. The mail check then asks the database whether an email went out or a mail login worked in the last 30 days. When one did, the check fails with "The saved mail account is gone", and the second failed check opens an incident. When the database does not answer within 2 seconds, the check says that it is not known, and the next round asks again.
+
 **The two switches of the visitor email** (Kiosk Settings, step 8, 26 Dec 2026)
 
 | Photo thank you email | Badge details in the email | What a visitor gets |

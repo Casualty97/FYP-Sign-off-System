@@ -199,7 +199,7 @@ test('an email that was due and never ended is not known, and one that was not d
     await signOff(kiosk);
     assert.equal(kiosk.table[0].email_state, 'none');
     const line = async (email_state, since) => (await nowOf({ feedback_id: 1, outcome: 'saved', committed_at: 1500, email_state, email_ms: null }, since)).email.text;
-    assert.equal(await line('none'), 'None was due. The visitor gave no email address, or the thank you email is switched off.');
+    assert.equal(await line('none'), 'None was due. The visitor gave no email address, the thank you email is switched off, or no mail account was set up.');
     assert.equal(await line('queued', 1000), 'On its way to the mail server.');
     assert.equal(await line('queued', 151000), 'One was due, but whether it was sent is not recorded.');
     assert.equal(await line(null, 1000), 'Nothing is recorded about it yet.');

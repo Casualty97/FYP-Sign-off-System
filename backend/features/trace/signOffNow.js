@@ -197,7 +197,7 @@ function emailNow(f) {
     if (state === 'none' && sentAt !== null) return say('later', true, `None was due at the save, but the mail server took one for it ${at(sentAt, f.now)}.`);
     if (sentAt !== null && (state !== 'sent' || sentAt - f.savedAt - ms > AGAIN_MS)) return say('later', true, `The mail server last took one ${at(sentAt, f.now)}.${check}`);
     if (state === 'sent') return say('sent', true, `The mail server took it${ms > 0 ? ` after ${dur(ms)}` : ''}.${check}`);
-    if (state === 'none') return say('none', null, 'None was due. The visitor gave no email address, or the thank you email is switched off.');
+    if (state === 'none') return say('none', null, 'None was due. The visitor gave no email address, the thank you email is switched off, or no mail account was set up.');
     const known = ['here', 'off'].includes(f.record.state) || f.saved !== 'saved';
     const staff = tried ? ` Staff tried to send it ${at(tried, f.now)}, but nothing confirmed that it went out.` : tried === null ? ' Whether staff sent it again could not be read.' : '';
     const later = known ? staff : f.record.state === 'unread' ? ' Whether one was sent later could not be read.' : ' Whether one was sent later is not known.';

@@ -380,6 +380,23 @@ test('a failed mail login is tried again 5 minutes later with a new login, at mo
     assert.deepEqual(calls.fresh, [false, true, true, false, false, false, true]);
 });
 
+test('a mail account that got lost stays down, and an answer that is not known is asked for again in the next round', async () => {
+    const gone = { key: 'email', status: 'down', summary: 'The saved mail account is gone', detail: { state: 'gone' }, latencyMs: null };
+    const lost = fakes({ email: gone });
+    assert.equal((await lost.recorder.runNow()).results.find((r) => r.key === 'email').status, 'down');
+    let mail = { key: 'email', status: 'unknown', summary: 'Not known', detail: { state: 'not-known' }, latencyMs: null };
+    const { recorder, calls, advance } = fakes({ email: () => mail });
+    for (let round = 1; round <= 8; round++, advance(60 * 1000)) {
+        assert.equal((await recorder.runNow()).results.find((r) => r.key === 'email').status, 'unknown');
+        assert.equal(calls.email, round);
+    }
+    mail = EMAIL_OK;
+    await recorder.runNow();
+    advance(60 * 1000);
+    await recorder.runNow();
+    assert.equal(calls.email, 9, 'then every 30 minutes again');
+});
+
 test('a mail retry that was waiting when the PC slept runs on the wake round, then once more', async () => {
     const { recorder, calls, advance } = fakes({ email: LOGIN_FAILED });
     const round = async (after) => {
