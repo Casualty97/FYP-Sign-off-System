@@ -551,6 +551,9 @@ try {
         Test-That "an older package put its own version in after an update without a database change, and left $($rest): its version stays" (-not $fault -and (Get-Build) -eq 7 -and ($rest -ne 'nothing' -or $stops -eq 0)) "$end, build $(Get-Build), stopped $stops times $fault"
     }
 
+    Stop-OnTheWayBack 'none'; Open-App "$root\app"; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
+    Test-That 'the version that failed could not be closed (a full disk): the next run still puts the one before it back' (-not $fault -and (Get-Build) -eq 7) "build $(Get-Build) $fault"
+
     foreach ($changes in @('works', 'none', 'none, the same build')) {
         Stop-OnTheWayBack ($changes -split ',')[0]; [IO.Directory]::Delete("$root\app.old\backend", $true)
         if ($changes -like '*same*') { $note = Read-UnfinishedNote $root; $note.from = 8; Save-WholeJson (Get-UnfinishedFile $root) $note }
