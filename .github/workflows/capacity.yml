@@ -8,8 +8,6 @@
 name: Capacity
 
 on:
-  push:
-    branches: [test/steady-load]
   workflow_dispatch:
     inputs:
       steps:
@@ -85,15 +83,15 @@ jobs:
         id: climb
         timeout-minutes: 7
         env:
-          STEPS: ${{ inputs.steps || '1,2,4,8' }}
-          PER_TABLET: ${{ inputs.per_tablet || '13' }}
+          STEPS: ${{ inputs.steps }}
+          PER_TABLET: ${{ inputs.per_tablet }}
         run: node scripts/load-lab.js "--steps=$env:STEPS" "--per-tablet=$env:PER_TABLET"
       # the same load for a few minutes: the slowest 1%, and whether times or memory climb
       - name: Steady run
         if: ${{ !cancelled() && (steps.climb.outcome == 'success' || steps.climb.outcome == 'failure') }}
         timeout-minutes: 12
         env:
-          TABLETS: ${{ inputs.steady_tablets || '5' }}
+          TABLETS: ${{ inputs.steady_tablets }}
         run: node scripts/load-lab.js "--steps=$env:TABLETS" --per-tablet=400 --no-recovery
       - name: Results on the summary page
         if: ${{ !cancelled() }}

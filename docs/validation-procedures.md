@@ -1603,6 +1603,19 @@ climbs from 1 to 8 tablets and goes back to 1, then 5 tablets sign off 400 visit
 page of the run. It is started by hand only and never stops a merge. Its numbers describe that computer and not the kiosk PC
 at the centre.
 
+Two runs of 26 December 2026 on Windows computers of GitHub. The second one had 4 cores (AMD EPYC 7763), 16 GB of memory,
+Node 22.24 and MySQL 8.4.13; the log of the first one does not name its computer. One sign off is everything a visitor sends:
+the questions are loaded, a photo of 1280 by 720 is saved, then the framed photo, then the form.
+
+| Step | Sign offs | Lost, double or incomplete | Per minute | Typical sign off | Slowest 5% took at least |
+| --- | --- | --- | --- | --- | --- |
+| Climb, 8 tablets | 104 of 104, twice | 0 | 675 and 673 | 0.7 s and 0.6 s | 1.0 s and 1.2 s |
+| Steady, 5 tablets | 2,000 of 2,000, twice | 0 | 607 and 611 | 0.4 s in both runs | 0.8 s in both runs |
+
+In the second steady run a typical sign off took 0.4 s in the first third and 0.4 s in the last third, so it did not get
+slower over about 3 minutes. The run is too short to say anything about a whole day. The server was held up for up to 0.6 s
+at a time with 5 tablets.
+
 ### What its guards refuse
 
 Before it starts (`refusals` in `scripts/load-lab/lab.js`), it refuses to run when:
@@ -1907,8 +1920,9 @@ Device recovery:
 
 Load benchmark:
 
-- No other page of `docs` describes the load lab, and `docs/benchmarks/load-lab.md` does not exist yet. No
-  benchmark result is recorded in the repository.
+- No other page of `docs` describes the load lab, and `docs/benchmarks/load-lab.md` does not exist yet. The two
+  recorded runs were on computers of GitHub ([The same lab on GitHub](#the-same-lab-on-github)). No result of a PC
+  like the one at the centre is recorded.
 - The three gaps listed under
   [How the test records are kept apart from real visitors](#how-the-test-records-are-kept-apart-from-real-visitors).
 - The lab only accepts MySQL on port 3306, so it cannot use the MySQL of an installed kiosk, which listens on
