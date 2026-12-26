@@ -1,0 +1,387 @@
+/* Owner: Role 3, Jun Kai. */
+/* "Ground line": a flat look for the admin page. One line runs through the page: above it is what a visitor meets, below it
+   what carries it. Part 1 is shared by every page, part 2 is the Maintenance page. */
+
+/* ============ Part 1: shared by every page ============ */
+
+/* The sentences. No font file is loaded: the computer's own Segoe UI is taken by its exact name, else its nearest relative.
+   Without this a Linux test machine puts a quite different font under the name Segoe UI */
+@font-face { font-family: "Ground text"; font-weight: 400; src: local("Segoe UI"), local("Open Sans"), local("OpenSans"), local("Open Sans Regular"); }
+@font-face { font-family: "Ground text"; font-weight: 600; src: local("Segoe UI Semibold"), local("Open Sans Semibold"), local("OpenSans-Semibold"), local("Open Sans SemiBold"); }
+@font-face { font-family: "Ground text"; font-weight: 700; src: local("Segoe UI Bold"), local("Open Sans Bold"), local("OpenSans-Bold"); }
+
+/* colours, light */
+html[data-look="ground"][data-look] {
+    --gl-page: #f3f7f1; --gl-sheet: #ffffff; --gl-soil: #dce8d8; --gl-line: #4f7a5f;
+    --gl-ink: #16372b; --gl-soft: #4a6458; --gl-link: #1b6b45;
+    --gl-ok: #2b7548; --gl-warn: #8a5200; --gl-bad: #b3241c; --gl-run: #1f5fbf; --gl-idle: #5a6b62;
+    --gl-ok-low: #23653d; --gl-warn-low: #7d4a00; --gl-bad-low: #b3241c; --gl-soft-low: #435c50;
+    --gl-edge: #74897d; --gl-focus: #1f5fbf; --gl-hair: #c6d5c5; --gl-tint: #e6eee3;
+    --gl-main: #10392d; --gl-main-over: #1b4d3e; --gl-on-main: #ffffff;
+    --gl-cpu: #1f6fd0; --gl-mem: #0f8a71; --gl-gpu: #a0408f; --gl-disk: #33463d; --gl-second: #b06a00;
+    --gl-sign: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Segoe UI", "Open Sans", system-ui, sans-serif;
+    --gl-text: "Ground text", "Segoe UI", "Open Sans", system-ui, -apple-system, Roboto, sans-serif;
+    --gl-ease: cubic-bezier(0.2, 0, 0, 1);
+    color-scheme: light;
+}
+/* colours, dark */
+html[data-look="ground"][data-look][data-theme="dark"] {
+    --gl-page: #0e1a14; --gl-sheet: #16271e; --gl-soil: #1b2f24; --gl-line: #5f8f72;
+    --gl-ink: #e8f2ea; --gl-soft: #a9c0b2; --gl-link: #a6dd9a;
+    --gl-ok: #7fcf8f; --gl-warn: #f2b84b; --gl-bad: #ff9a90; --gl-run: #8fbcff; --gl-idle: #a3b5aa;
+    --gl-ok-low: #7fcf8f; --gl-warn-low: #f2b84b; --gl-bad-low: #ff9a90; --gl-soft-low: #a9c0b2;
+    --gl-edge: #6b8577; --gl-focus: #c4ee83; --gl-hair: #2f463a; --gl-tint: #1a2d23;
+    --gl-main: #c4ee83; --gl-main-over: #d5f5a5; --gl-on-main: #10392d;
+    --gl-cpu: #6ba6ff; --gl-mem: #3cc9a7; --gl-gpu: #d58bc9; --gl-disk: #c3d2c9; --gl-second: #f2b84b;
+    color-scheme: dark;
+}
+/* the names the product already uses. Written for both modes, because the dark set of admin.css names them again */
+html[data-look="ground"][data-look], html[data-look="ground"][data-look][data-theme="dark"] {
+    --theme-bg-color: var(--gl-page); --theme-text-color: var(--gl-ink); --theme-card-bg: var(--gl-sheet); --theme-card-text: var(--gl-ink);
+    --theme-border-color: var(--gl-hair); --theme-header-color: var(--gl-ink);
+    --theme-btn-primary-bg: var(--gl-main); --theme-btn-primary-text: var(--gl-on-main); --theme-btn-secondary-bg: var(--gl-sheet); --theme-btn-secondary-text: var(--gl-ink);
+    --theme-navbar-bg: var(--gl-page); --theme-navbar-text: var(--gl-ink); --theme-navbar-active-bg: var(--gl-soil); --theme-navbar-active-text: var(--gl-ink);
+    --theme-header-bg: var(--gl-page); --theme-header-text: var(--gl-ink);
+    --color-success: var(--gl-ok); --color-warning: var(--gl-warn); --color-error: var(--gl-bad); --color-info: var(--gl-run);
+    --color-muted: var(--gl-soft); --color-light-gray: var(--gl-hair); --color-dark-gray: var(--gl-soft);
+    --l3-page: var(--gl-page); --l3-wash: none; --l3-header: var(--gl-page); --l3-nav: var(--gl-page); --l3-edge: var(--gl-hair); --l3-shadow: none;
+    --l3-head-text: var(--gl-ink); --l3-head-muted: var(--gl-soft); --l3-nav-heading: var(--gl-soft); --l3-nav-text: var(--gl-ink); --l3-nav-strong: var(--gl-ink);
+    --l3-nav-hover: var(--gl-tint); --l3-nav-active: var(--gl-soil); --l3-nav-active-shadow: none;
+    --l3-field: var(--gl-sheet); --l3-field-edge: var(--gl-edge); --l3-btn: transparent; --l3-btn-hover: var(--gl-tint); --l3-btn-text: var(--gl-ink); --l3-btn-edge: var(--gl-edge);
+    --l3-avatar: var(--gl-idle); --l3-focus: var(--gl-focus); --l3-link: var(--gl-link); --l3-card: var(--gl-sheet); --l3-card-edge: var(--gl-hair); --l3-card-shadow: none;
+    --wg-blue: var(--gl-link); --wg-green: var(--gl-ok); --wg-orange: var(--gl-warn); --wg-red: var(--gl-bad); --wg-amber: var(--gl-warn); --wg-graphite: var(--gl-idle); --wg-violet: var(--gl-soft);
+    --wg-ink: var(--gl-ink); --wg-soft: var(--gl-soft); --wg-line: var(--gl-hair); --wg-well: var(--gl-tint); --wg-on-colour: var(--gl-page); --wg-on-amber: var(--gl-page);
+    --wg-hover: none; --wg-lift: none; --wg-drop: none; --wg-tip: var(--gl-ink); --wg-tip-ink: var(--gl-page); --wg-tip-shadow: none;
+    --mt-hw-cpu: var(--gl-cpu); --mt-hw-mem: var(--gl-mem); --mt-hw-gpu: var(--gl-gpu); --mt-hw-disk: var(--gl-disk);
+    --mt-box-shadow: none; --mt-rail: var(--gl-line); --mt-sheet: var(--gl-sheet);
+}
+
+/* the shapes of the ten states: enough in a grey picture. The signs are holes, so the ground shows through them */
+html[data-look="ground"][data-look] {
+    --gl-m-ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' d='M0 0h44v44H0z'/%3E%3Cpath d='M13 22.9l6.3 6.3L31.6 16.4' fill='none' stroke='%23000' stroke-width='4.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Ccircle cx='22' cy='22' r='22' mask='url(%23m)'/%3E%3C/svg%3E");
+    --gl-m-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' d='M0 0h44v44H0z'/%3E%3Cpath d='M22 16v10.5' fill='none' stroke='%23000' stroke-width='4.6' stroke-linecap='round'/%3E%3Ccircle cx='22' cy='33.6' r='2.7'/%3E%3C/mask%3E%3Cpath d='M22 5.6L40.4 38H3.6z' stroke='%23000' stroke-width='6' stroke-linejoin='round' mask='url(%23m)'/%3E%3C/svg%3E");
+    --gl-m-fault: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' d='M0 0h44v44H0z'/%3E%3Cpath d='M15 15l14 14M29 15L15 29' fill='none' stroke='%23000' stroke-width='4.6' stroke-linecap='round'/%3E%3C/mask%3E%3Cpath d='M13.5 1.4h17L42.6 13.5v17L30.5 42.6h-17L1.4 30.5v-17z' stroke='%23000' stroke-width='2.4' stroke-linejoin='round' mask='url(%23m)'/%3E%3C/svg%3E");
+    --gl-m-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M29.5 4A19.6 19.6 0 1 1 14.5 4' stroke-width='4.4'/%3E%3Cpath d='M13.6 22.7l5.8 5.8 11-11.6' stroke-width='4.6'/%3E%3C/g%3E%3C/svg%3E");
+    --gl-m-checking: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cpath d='M22 2.6A19.4 19.4 0 1 0 41.4 22' fill='none' stroke='%23000' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E");
+    --gl-m-idle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='22' cy='22' r='19.9' stroke-width='4' stroke-linecap='butt' stroke-dasharray='7.9 4.6' transform='rotate(-101.4 22 22)'/%3E%3Cpath d='M17.2 17.4a4.9 4.9 0 0 1 9.6 1.4c0 3.2-4.8 3.9-4.8 6.8' stroke-width='3.9'/%3E%3C/g%3E%3Ccircle cx='22' cy='31.4' r='2.4'/%3E%3C/svg%3E");
+    --gl-m-closed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cg fill='none' stroke='%23000' stroke-width='4.2'%3E%3Ccircle cx='22' cy='22' r='19.8'/%3E%3Cpath d='M14 22h16' stroke-width='4.6' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E");
+    --gl-m-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cg fill='none' stroke='%23000' stroke-width='4.2'%3E%3Crect x='4.6' y='4.6' width='34.8' height='34.8' rx='3.4'/%3E%3Cpath d='M14 22h16' stroke-width='4.6' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E");
+    --gl-m-unwatched: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Ccircle cx='22' cy='22' r='19.4' fill='none' stroke='%23000' stroke-width='4' stroke-linecap='round' stroke-dasharray='0 7.618'/%3E%3C/svg%3E");
+    --gl-m-expected: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round'%3E%3Ccircle cx='22' cy='22' r='19.4' stroke-width='4' stroke-dasharray='0 7.618'/%3E%3Cpath d='M16.4 16.4l11.2 11.2M27.6 16.4L16.4 27.6' stroke-width='4.4'/%3E%3C/g%3E%3C/svg%3E");
+}
+html[data-look="ground"][data-look] [data-gl="ok"] { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-ok); }
+html[data-look="ground"][data-look] [data-gl="warn"] { --gl-c: var(--gl-warn); --gl-m: var(--gl-m-warn); }
+html[data-look="ground"][data-look] [data-gl="fault"] { --gl-c: var(--gl-bad); --gl-m: var(--gl-m-fault); --gl-k: 1.3; }
+html[data-look="ground"][data-look] [data-gl="back"] { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-back); }
+html[data-look="ground"][data-look] [data-gl="checking"] { --gl-c: var(--gl-run); --gl-m: var(--gl-m-checking); }
+html[data-look="ground"][data-look] [data-gl="idle"] { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); }
+html[data-look="ground"][data-look] [data-gl="closed"] { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-closed); }
+html[data-look="ground"][data-look] [data-gl="off"] { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-off); }
+html[data-look="ground"][data-look] [data-gl="unwatched"] { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-unwatched); }
+html[data-look="ground"][data-look] [data-gl="expected"] { --gl-c: var(--gl-warn); --gl-m: var(--gl-m-expected); }
+/* --gl-d: its size in the calm states. A fault is larger, around the same middle */
+html[data-look="ground"][data-look] .gl-mark { --d: calc(var(--gl-d, 20px) * var(--gl-k, 1)); display: block; flex: 0 0 auto; width: var(--d); height: var(--d); margin: calc((var(--gl-d, 20px) - var(--d)) / 2); background: var(--gl-c); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] .gl-low { --gl-ok: var(--gl-ok-low); --gl-warn: var(--gl-warn-low); --gl-bad: var(--gl-bad-low); --gl-soft: var(--gl-soft-low); }
+@keyframes gl-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: no-preference) {
+    html[data-look="ground"][data-look] [data-gl][data-gl="checking"] :is(.gl-mark, .mt-step-ic i) { animation: gl-turn 1.2s linear infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+    html[data-look="ground"][data-look], html[data-look="ground"][data-look] * { transition-duration: 0s !important; }
+}
+
+/* text */
+html[data-look="ground"][data-look] body { background: var(--gl-page); color: var(--gl-ink); font-family: var(--gl-text); font-size: 15px; line-height: 1.55; }
+html[data-look="ground"][data-look] body::before { content: none; }
+
+/* header: 56 px, flat, in the colour of the page */
+html[data-look="ground"][data-look] .admin-header { height: 56px; margin: 0; padding: 0 32px 0 20px; border: 0; border-bottom: 1px solid var(--gl-hair); border-radius: 0; background: var(--gl-page); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="ground"][data-look] .admin-header .header-left { display: flex; align-items: center; gap: 12px; }
+html[data-look="ground"][data-look] .admin-header .header-left::before { content: ""; width: 26px; height: 30px; background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAD8AAABICAMAAAB2pt2UAAAAkFBMVEUiIBvj79GnzWsaGRdmaV8cGxiGlHDE2aWipJ5GWCkgIB1APz13k0x/wRqBf4SAwRy94YX//wAbGhiAuiYAAAD+/v0MCwl4tRl9uCNYWFUhIB0gHxzLy8odHRsXGBabm5m72Y2Gh4WGxCczMzFRbCYgHhwoKCbX19fP5LDq6escHBpHR0WXxVB3eHW3t7YaGhcJ9HSuAAAAMHRSTlMf//+M/m////7+0/r//////wH9/wD//v///f7U/rgU/P/+//7//v7+///Q/f/+/lHbLe2bAAADtUlEQVR42qXY6ZKiMBAAYEAcde9tckAWVGS4Ed//7bYDyJmIOv1jd6qGL3c6XWOQr8RfYpBNUfx7L4oiOBqkiOHdiAF9AN+996KExrM9fS/Szp/oWRe7/a9QF9Tvvcs1cbGZLsqRdzThWiEkQhUJqpF31Z7/CZnQLL7/jDe1vqTr3nWoxgtE657v6Iem/yRf99i9xgsW0nXPM52HKF/3vKIaL1hNV73rmBovmE3XvRw9Va2/aEe/4vm5+WbZv4Akpau+49Rm8YL7rR7dv7l37zw7LOYe+V3Les+drLvi1WHWOfPaudM60Y2fc8vsePb7c6ohvCePUu0xE1RZn2Gcyye06xfjfwzs9P6bPYsm+cPFkAnDsQZNz/zyydq+GYPo2muaJzD2VnXBvqvKysxRfsu4c/lRRglG6YX+OPV5bOLVgbPCG0hzjNlvTngqVn3Fh2Mwjbq5Qive4o7G+/ETvuFK7ycQr/qWq3zHH3qz4o7G76Hlj3zmcEfjr6zjem9a3HXUfncYrqPOn/vO5z61AYZsoPSm5XDXUXrfBjZJoQtvniuXu/MXoMVhCf3Ml97MdudK3r1FGrL8eh96kex6lsii+futysHy/uFbvcAzr32/5f2PhbJCGvLHlVZc73VR0pqBYZAt/mS97AX7wLMUYP1nAOS7N/r3aQRb6QsswHQFgN5HMn2jJmQDnm4CWi9w0UL2rfE3nIDJX+0/pSVsiPSkwGpAvQM6H+OQfTn8xm9xL7PXPBYANq5+6wngEfrgz/sYt9wEXP3Ob3A1s5d8jZtfGHd/BM0KqL1gnty8G7l7XAGRm+7z809x9gUZPJ4hD1+757ysHeuu+87jGcBDuJyBysvR5xEEZOxxCXFQi1Os8E31ZDM4Tv2xwD0wXXfNx7J6OrFu9IMnhhzXfBMXPu7q9g2Ze3KL8U5k0yw298hrmiZQHJceN1E2MJnCzIuOi0GNPK4hNmCOn4+pFwxLvzRq7o3KywZsao5uwtSzMpWv75hPvWygzOnw/o08jv3aVB7xhEw92TZj7N/f3sfAIqzZQ4BiKmZeJiNZI1ouH3nUcM1pilXXsPJqj1cB5+DLCoLf3w9swcPq7YRT2My/X3hi4FGWvWXYQtM/Aw+HvisZ9Kfukcc54BCSU/OY/zywxMa+fQ8bDY7kKd/cJhadsGrMPuS/tYeDKG6qL9WeGAGuWXKVNWt6OsjXe3skL3jZgpx5eZV1AxRb3XeG/o8jzUIijoOb/ivj0Z9XjFsAwfbxJ+Rr8R/I9Xpy2GTmcQAAAABJRU5ErkJggg==") center / contain no-repeat; }
+html[data-look="ground"][data-look] .admin-header .header-left h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; letter-spacing: -0.005em; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .admin-header .header-left p, html[data-look="ground"][data-look] .admin-header .user-role, html[data-look="ground"][data-look] .admin-header .user-avatar { display: none; }
+html[data-look="ground"][data-look] .admin-header .header-right { gap: 8px; }
+html[data-look="ground"][data-look] .admin-header .user-info { margin: 0 8px; }
+html[data-look="ground"][data-look] .admin-header .username { font-size: 15px; font-weight: 400; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .admin-header :is(.theme-toggle, .logout-btn, .mt-status) { box-sizing: border-box; height: 36px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--gl-ink); transition: background-color 120ms var(--gl-ease); }
+html[data-look="ground"][data-look] .admin-header :is(.theme-toggle, .logout-btn, .mt-status):hover { background: var(--gl-tint); }
+html[data-look="ground"][data-look] .admin-header .theme-toggle { width: 36px; }
+html[data-look="ground"][data-look] .admin-header .logout-btn { padding: 0 12px; margin-right: -12px; font-family: inherit; font-size: 15px; font-weight: 600; }
+/* the status of the visitor path: one shape and one word. The whole sentence is in the tip and for screen readers */
+html[data-look="ground"][data-look] .admin-header .mt-status { gap: 8px; padding: 0 12px; font-size: 15px; font-weight: 600; }
+html[data-look="ground"][data-look] .mt-status > i { --gl-k: 1; width: 18px; height: 18px; border-radius: 0; background: var(--gl-c); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] .mt-status, html[data-look="ground"][data-look] .mt-status[data-s="off"] { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-idle); }
+html[data-look="ground"][data-look] .mt-status[data-s="ok"] { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-ok); }
+html[data-look="ground"][data-look] .mt-status[data-s="warn"] { --gl-c: var(--gl-warn); --gl-m: var(--gl-m-warn); }
+html[data-look="ground"][data-look] .mt-status[data-s="fault"] { --gl-c: var(--gl-bad); --gl-m: var(--gl-m-fault); }
+html[data-look="ground"][data-look] .mt-status[data-s="fault"] > i { width: 22px; height: 22px; margin: -2px; }
+html[data-look="ground"][data-look] .mt-status[data-s="meant"] { --gl-m: var(--gl-m-closed); }
+html[data-look="ground"][data-look] .mt-status[data-gl="back"] { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-back); }
+html[data-look="ground"][data-look] .mt-status.is-new > i::after { content: none; }
+html[data-look="ground"][data-look] #mt-status-word { display: block; font-size: 0; white-space: nowrap; }
+html[data-look="ground"][data-look] #mt-status-word::after { content: "Not checked"; font-size: 15px; }
+html[data-look="ground"][data-look] .mt-status[data-s="ok"] #mt-status-word::after { content: "Working"; }
+html[data-look="ground"][data-look] .mt-status[data-s="warn"] #mt-status-word::after { content: "Needs a look"; }
+html[data-look="ground"][data-look] .mt-status[data-s="fault"] #mt-status-word::after { content: "Fault"; }
+html[data-look="ground"][data-look] .mt-status[data-s="meant"] #mt-status-word::after { content: "Closed"; }
+html[data-look="ground"][data-look] .mt-status[data-gl="back"] #mt-status-word::after { content: "Working again"; }
+html[data-look="ground"][data-look] .mt-status-tip { border-radius: 4px; padding: 8px 12px; font-size: 13px; font-weight: 400; line-height: 1.45; }
+
+/* menu: 232 px, flat, a thin line at its right over the whole height of the page */
+html[data-look="ground"][data-look] .admin-content { min-height: calc(100vh - 56px); }
+@media (min-width: 1025px) {
+    html[data-look="ground"][data-look] .sidebar { top: 0; width: 232px; max-height: 100vh; margin: 0; padding: 16px 0 24px; border: 0; border-radius: 0; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; scrollbar-color: var(--gl-edge) transparent; }
+    html[data-look="ground"][data-look] .page-content { border-left: 1px solid var(--gl-hair); }
+}
+html[data-look="ground"][data-look] .nav-search { height: 36px; margin: 0 16px 12px; padding: 0 10px; border: 1px solid var(--gl-edge); border-radius: 6px; background: var(--gl-sheet); }
+html[data-look="ground"][data-look] .nav-search:focus-within { border-color: var(--gl-edge); outline: 3px solid var(--gl-focus); outline-offset: 2px; box-shadow: none; }
+html[data-look="ground"][data-look] .nav-search input { font-size: 15px; }
+html[data-look="ground"][data-look] .nav-search kbd { display: none; }
+html[data-look="ground"][data-look] .sidebar-section { margin-bottom: 4px; }
+html[data-look="ground"][data-look] #main-section { margin-bottom: 4px; }
+html[data-look="ground"][data-look] .sidebar-section h3 { padding: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--gl-soft); }
+/* the names stand in capitals in the page */
+html[data-look="ground"][data-look] .nav-group-name { display: inline-block; text-transform: lowercase; }
+html[data-look="ground"][data-look] .nav-group-name::first-letter { text-transform: uppercase; }
+html[data-look="ground"][data-look] .nav-group-toggle { gap: 8px; min-height: 32px; padding: 6px 20px; border-radius: 0; }
+html[data-look="ground"][data-look] .nav-group-count { display: none; }
+html[data-look="ground"][data-look] .nav-item { gap: 12px; margin: 0; padding: 6px 20px; border-radius: 0; font-size: 15px; font-weight: 400; line-height: 1.5; color: var(--gl-ink); transition: background-color 120ms var(--gl-ease); }
+html[data-look="ground"][data-look] .nav-item .nav-icon { display: grid; place-items: center; width: 18px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .nav-item.active { box-shadow: inset 4px 0 0 var(--gl-main); background: var(--gl-soil); font-weight: 600; }
+html[data-look="ground"][data-look] .nav-item.active .nav-icon { color: var(--gl-ink); }
+html[data-look="ground"][data-look] :is(.inc-nav-badge, .nav-group-badge) { min-width: 20px; height: 20px; border-radius: 4px; background-color: var(--gl-warn); color: var(--gl-page); font-family: var(--gl-sign); font-size: 13px; font-weight: 600; }
+html[data-look="ground"][data-look] :is(.inc-nav-badge, .nav-group-badge).is-critical { background-color: var(--gl-bad); }
+html[data-look="ground"][data-look] :is(.nav-item, .nav-group-toggle):focus-visible, html[data-look="ground"][data-look] .nav-item.nav-cursor { outline: 3px solid var(--gl-focus); outline-offset: -3px; }
+
+/* one focus ring for the whole page: 3 px, with 2 px of air */
+html[data-look="ground"][data-look] :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 3px solid var(--gl-focus); outline-offset: 2px; }
+html[data-look="ground"][data-look] :is(.nav-search input):focus-visible { outline: 0; }
+
+/* a saved theme writes these few colours with an id in front, so they need one as well */
+html[data-look="ground"][data-look] #admin-dashboard :is(.header-left h1, .username, .mt-status, .theme-toggle, .nav-item, .nav-item.active, .nav-item:hover) { color: var(--gl-ink) !important; }
+html[data-look="ground"][data-look] #admin-dashboard .page-content :is(h2, h3) { color: var(--gl-ink) !important; }
+html[data-look="ground"][data-look] #admin-dashboard .sidebar-section h3 { color: var(--gl-soft) !important; }
+html[data-look="ground"][data-look] #admin-dashboard .admin-header, html[data-look="ground"][data-look] #admin-dashboard .sidebar { background-color: var(--gl-page) !important; }
+html[data-look="ground"][data-look] #admin-dashboard .nav-item { background-color: transparent !important; }
+html[data-look="ground"][data-look] #admin-dashboard .nav-item:hover { background-color: var(--gl-tint) !important; }
+html[data-look="ground"][data-look] #admin-dashboard .nav-item.active { background-color: var(--gl-soil) !important; }
+html[data-look="ground"][data-look] #admin-dashboard .logout-btn { background-color: transparent !important; color: var(--gl-ink) !important; }
+html[data-look="ground"][data-look] #admin-dashboard :is(.logout-btn, .theme-toggle, .mt-status):hover { background-color: var(--gl-tint) !important; }
+
+/* page title */
+html[data-look="ground"][data-look] .ui-page-header { align-items: center; }
+html[data-look="ground"][data-look] .ui-page-header h2, html[data-look="ground"][data-look] .page-header h2 { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .ui-info-btn { width: 24px; height: 24px; border-color: transparent; background: transparent; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .ui-info-btn:is(:hover, [aria-expanded="true"]) { border-color: transparent; background: var(--gl-tint); color: var(--gl-ink); }
+
+/* buttons and fields */
+html[data-look="ground"][data-look] :is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog) { border: 1px solid var(--gl-edge); border-radius: 6px; background: transparent; color: var(--gl-ink); font-size: 15px; font-weight: 600; box-shadow: none; transition: background-color 120ms var(--gl-ease), border-color 120ms var(--gl-ease); }
+html[data-look="ground"][data-look] :is(.ui-btn, .mt-btn) { height: 36px; padding: 0 16px; }
+html[data-look="ground"][data-look] :is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog):hover:not(:disabled) { border-color: var(--gl-ink); background: var(--gl-tint); color: var(--gl-ink); filter: none; }
+html[data-look="ground"][data-look] :is(.ui-btn, .mt-btn, .mt-time-tog):active { transform: none; }
+html[data-look="ground"][data-look] :is(.ui-btn-primary, .mt-btn.is-main) { border-color: var(--gl-main); background: var(--gl-main); color: var(--gl-on-main); }
+html[data-look="ground"][data-look] :is(.ui-btn-primary, .mt-btn.is-main):hover:not(:disabled) { border-color: var(--gl-main-over); background: var(--gl-main-over); color: var(--gl-on-main); }
+html[data-look="ground"][data-look] .ui-btn-danger { border-color: var(--gl-bad); color: var(--gl-bad); }
+html[data-look="ground"][data-look] .ui-btn-icon { width: 36px; padding: 0; border-color: transparent; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .ui-link { font-size: 15px; font-weight: 600; color: var(--gl-link); text-underline-offset: 3px; }
+html[data-look="ground"][data-look] :is(.ui-input, .ui-select) { border: 1px solid var(--gl-edge); border-radius: 6px; background-color: var(--gl-sheet); color: var(--gl-ink); font-size: 15px; box-shadow: none; }
+
+/* cards lose their box: a thin line and space make the group */
+html[data-look="ground"][data-look] .ui-card { border: 0; border-top: 1px solid var(--gl-hair); border-radius: 0; background: transparent; box-shadow: none; }
+
+/* ============ Part 2: the Maintenance page ============ */
+
+html[data-look="ground"][data-look] #maintenance-page.mt-page.active { position: relative; gap: 0; min-height: calc(100vh - 56px); padding: 16px 32px 48px; overflow: clip; animation: none; }
+html[data-look="ground"][data-look] .mt-card { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+html[data-look="ground"][data-look] .mt-page h3 { font-size: 15px; font-weight: 600; line-height: 1.55; letter-spacing: 0; }
+
+/* the title of the page */
+html[data-look="ground"][data-look] .mt-header { gap: 24px; margin: 0; }
+html[data-look="ground"][data-look] .mt-header .mt-tagline { margin: 0 0 2px; font-size: 13px; font-weight: 600; line-height: 16px; letter-spacing: 0; color: var(--gl-link); }
+html[data-look="ground"][data-look] .mt-header h2 { font-size: 20px; line-height: 26px; }
+html[data-look="ground"][data-look] .mt-header h2 .ui-info { margin-left: 4px; vertical-align: -5px; }
+html[data-look="ground"][data-look] .mt-head-actions { gap: 8px; }
+html[data-look="ground"][data-look] .mt-alerts-btn { width: 36px; height: 36px; border-color: transparent; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-alerts-btn svg { width: 20px; height: 20px; }
+html[data-look="ground"][data-look] #mt-check { min-width: 116px; }
+
+/* the answer: one sentence, nothing around it */
+html[data-look="ground"][data-look] .mt-band { align-items: flex-start; gap: 16px; min-height: 0; margin-top: 16px; padding: 0; overflow: visible; background: none; }
+html[data-look="ground"][data-look] .mt-band-ic { display: none; }
+html[data-look="ground"][data-look] .mt-band:not([data-s="ok"]) .mt-band-ic { --gl-d: 28px; display: block; width: 28px; height: 28px; margin: 4px 0 0 0; border-radius: 0; background: var(--gl-c, var(--gl-idle)); box-shadow: none; -webkit-mask: var(--gl-m, var(--gl-m-idle)) center / 100% 100% no-repeat; mask: var(--gl-m, var(--gl-m-idle)) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] .mt-band[data-gl="fault"] .mt-band-ic { width: 36px; height: 36px; margin-top: 0; }
+html[data-look="ground"][data-look] .mt-band-ic svg { display: none; }
+html[data-look="ground"][data-look] .mt-band-text strong { font-size: 28px; font-weight: 700; line-height: 36px; letter-spacing: -0.022em; color: var(--gl-ink); text-wrap: pretty; }
+html[data-look="ground"][data-look] .mt-band-text span { margin-top: 4px; font-size: 15px; line-height: 24px; color: var(--gl-soft); }
+/* its button stands behind the sentence it belongs to */
+html[data-look="ground"][data-look] .mt-band .mt-band-text { flex: 0 1 auto; }
+html[data-look="ground"][data-look] .mt-band .mt-band-act { height: 36px; margin: 0 0 0 8px; border-color: var(--gl-edge); font-size: 15px; }
+html[data-look="ground"][data-look] .mt-band .mt-pill { height: 36px; margin: 0; padding: 0; border: 0; background: none; font-size: 15px; font-weight: 600; color: var(--gl-bad); }
+
+/* Drawing or live twin: two words, the chosen one is underlined */
+html[data-look="ground"][data-look] .gl-view { display: flex; gap: 20px; align-self: flex-end; margin-top: -26px; height: 26px; }
+html[data-look="ground"][data-look] .gl-view button { height: 26px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--gl-soft); font: inherit; font-size: 15px; line-height: 22px; cursor: pointer; }
+html[data-look="ground"][data-look] .gl-view button:hover { color: var(--gl-ink); }
+html[data-look="ground"][data-look] .gl-view button[aria-pressed="true"] { border-bottom-color: var(--gl-ink); color: var(--gl-ink); font-weight: 600; }
+html[data-look="ground"][data-look] .gl-view button:disabled { cursor: default; opacity: 0.6; }
+html[data-look="ground"][data-look] .gl-note { margin: 4px 0 0; font-size: 13px; color: var(--gl-soft); text-align: right; }
+html[data-look="ground"][data-look] .gl-note:empty { display: none; }
+
+/* the drawing */
+html[data-look="ground"][data-look] .gl-scene { position: relative; height: var(--h); margin: 12px -32px 0; }
+html[data-look="ground"][data-look] .gl-soil { position: absolute; left: 0; right: 0; top: var(--ground); bottom: 0; background: var(--gl-soil); border-top: 2px solid var(--gl-line); }
+/* an open help stands in the ground, not under it */
+html[data-look="ground"][data-look] .gl-scene:has(~ :is(#mt-fault-slot, #mt-part-slot) > .mt-fault:not([hidden])) .gl-soil { bottom: -32px; }
+html[data-look="ground"][data-look] .gl-art { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+html[data-look="ground"][data-look] .gl-art path { fill: none; stroke: var(--gl-line); stroke-width: 4; }
+html[data-look="ground"][data-look] .gl-art .gl-stem { stroke: var(--gl-ok); stroke-width: 6; }
+html[data-look="ground"][data-look] .gl-art .gl-stem[data-gl="idle"] { stroke: var(--gl-edge); stroke-width: 4; }
+html[data-look="ground"][data-look] .gl-art .gl-stem[data-gl="fault"] { stroke: var(--gl-bad); }
+html[data-look="ground"][data-look] .gl-art .gl-twig { stroke: var(--gl-edge); stroke-width: 3; }
+html[data-look="ground"][data-look] .gl-art .gl-twig[data-gl="expected"] { stroke: var(--gl-warn); }
+html[data-look="ground"][data-look] .gl-art .gl-root[data-gl="broken"] { stroke: var(--gl-bad-low); }
+html[data-look="ground"][data-look] .gl-art .gl-air { stroke: var(--gl-soil); stroke-width: 17; }
+html[data-look="ground"][data-look] .gl-art .gl-lead { stroke: var(--gl-bad-low); stroke-width: 6; }
+html[data-look="ground"][data-look] .gl-art .gl-lead[data-gl="warn"] { stroke: var(--gl-warn-low); }
+html[data-look="ground"][data-look] .gl-cap { position: absolute; left: 32px; margin: 0; font-size: 13px; line-height: 18px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .gl-cap.is-up { top: calc(var(--ground) - 26px); }
+html[data-look="ground"][data-look] .gl-cap.is-low { top: calc(var(--ground) + 10px); color: var(--gl-soft-low); }
+
+/* a station: its name and what was measured, over the disc on the line */
+html[data-look="ground"][data-look] .gl-scene .mt-steps, html[data-look="ground"][data-look] .gl-walls { display: contents; }
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall) { --gl-d: 44px; position: absolute; left: var(--x); top: var(--y); display: grid; grid-template-columns: 1fr auto auto 1fr; grid-template-rows: 22px 18px 44px; align-items: center; gap: 0 7px; box-sizing: border-box; width: 152px; min-height: 0; margin: 0 0 0 -76px; padding: 0; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--gl-ink); font: inherit; text-align: center; cursor: pointer; opacity: 1; }
+html[data-look="ground"][data-look] .gl-scene .mt-step { row-gap: 0; }
+html[data-look="ground"][data-look] .gl-scene .mt-step::after { content: none; }
+html[data-look="ground"][data-look] .gl-scene :is(.mt-step-ic, .mt-step-text) { display: contents; }
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step-ic, .gl-wall) > svg { grid-area: 1 / 2; width: 17px; height: 17px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall) strong { grid-area: 1 / 3; font-family: var(--gl-sign); font-size: 17px; font-weight: 600; line-height: 22px; letter-spacing: 0.01em; white-space: nowrap; }
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step-line, .gl-say) { grid-area: 2 / 1 / auto / -1; font-size: 13px; font-weight: 400; line-height: 18px; color: var(--gl-soft); white-space: nowrap; }
+html[data-look="ground"][data-look] .gl-scene .mt-step-ic i { position: static; inset: auto; border: 0; border-radius: 0; animation: none; }
+html[data-look="ground"][data-look] .gl-scene .mt-step-ic i > * { display: none; }
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step-ic i, .gl-wall .gl-mark) { grid-area: 3 / 1 / auto / -1; justify-self: center; transform: translateY(8px); }
+html[data-look="ground"][data-look] .gl-scene .mt-step-ic i { --d: calc(var(--gl-d) * var(--gl-k, 1)); width: var(--d); height: var(--d); margin: calc((var(--gl-d) - var(--d)) / 2); background: var(--gl-c); font-size: 0; -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] :is(.mt-step, .gl-wall, .gl-part):is([data-gl="warn"], [data-gl="fault"], [data-gl="expected"]) :is(.mt-step-line, .gl-say) { font-weight: 600; color: var(--gl-c); }
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall):hover strong, html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall)[aria-expanded="true"] strong { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+/* the larger mark of a fault needs a little more room under the words */
+html[data-look="ground"][data-look] :is(.gl-scene .mt-step, .gl-wall)[data-gl="fault"] :is(svg, strong, .mt-step-line, .gl-say) { transform: translateY(-7px); }
+
+/* the servers under the ground: flat blocks in the tone of the page */
+html[data-look="ground"][data-look] .gl-low { display: contents; }
+html[data-look="ground"][data-look] .gl-block { --gl-d: 28px; position: absolute; left: var(--x); top: var(--y); display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: var(--w); height: 56px; padding: 0 16px; border: 2px solid var(--gl-page); border-radius: 4px; background: var(--gl-page); color: var(--gl-ink); font: inherit; text-align: left; cursor: pointer; }
+html[data-look="ground"][data-look] .gl-block:hover { border-color: var(--gl-line); }
+html[data-look="ground"][data-look] .gl-block[aria-expanded="true"] { border-color: var(--gl-ink); }
+html[data-look="ground"][data-look] .gl-block[data-gl="warn"] { border-color: var(--gl-warn); }
+html[data-look="ground"][data-look] .gl-block[data-gl="fault"] { border-color: var(--gl-bad); }
+html[data-look="ground"][data-look] .gl-block span { min-width: 0; }
+html[data-look="ground"][data-look] .gl-low strong { display: block; font-family: var(--gl-sign); font-size: 17px; font-weight: 600; line-height: 22px; letter-spacing: 0.01em; white-space: nowrap; }
+html[data-look="ground"][data-look] .gl-block .gl-say { display: block; }
+html[data-look="ground"][data-look] .gl-low .gl-say:empty { display: none; }
+
+/* the PC they run on: one quiet row, the name over the value */
+html[data-look="ground"][data-look] .gl-pc { --gl-d: 28px; position: absolute; left: var(--x); top: var(--y); display: grid; grid-template-columns: 28px auto; align-items: center; justify-content: start; gap: 0 12px; box-sizing: border-box; width: var(--w); height: 48px; padding: 0 0 0 18px; border: 0; border-radius: 4px; background: none; color: var(--gl-ink); font: inherit; text-align: left; cursor: pointer; }
+html[data-look="ground"][data-look] .gl-pc:hover strong, html[data-look="ground"][data-look] .gl-rest button:hover strong, html[data-look="ground"][data-look] .gl-pc[aria-expanded="true"] strong { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+html[data-look="ground"][data-look] .gl-hw { --c: var(--gl-cpu); position: absolute; left: var(--x); top: 0; width: var(--w); }
+html[data-look="ground"][data-look] .gl-hw[data-k="mem"] { --c: var(--gl-mem); }
+html[data-look="ground"][data-look] .gl-hw[data-k="gpu"] { --c: var(--gl-gpu); }
+html[data-look="ground"][data-look] .gl-hw[data-k="disk"] { --c: var(--gl-disk); }
+html[data-look="ground"][data-look] .gl-hw em { display: block; font-size: 13px; font-style: normal; line-height: 16px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .gl-hw b { display: flex; align-items: center; gap: 6px; font-family: var(--gl-sign); font-size: 20px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; }
+html[data-look="ground"][data-look] .gl-hw .gl-mark { --gl-d: 16px; }
+html[data-look="ground"][data-look] .gl-hw > i { display: block; height: 4px; margin-top: 4px; background: color-mix(in srgb, var(--c) 22%, var(--gl-soil)); }
+html[data-look="ground"][data-look] .gl-hw u { display: block; width: var(--v, 0%); height: 4px; background: var(--c); transition: width 600ms var(--gl-ease); }
+
+/* what no visitor needs: small, without a root */
+html[data-look="ground"][data-look] .gl-rest { position: absolute; left: var(--x); top: var(--y); display: grid; gap: 0; align-content: center; height: 48px; }
+html[data-look="ground"][data-look] .gl-rest button { --gl-d: 18px; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--gl-ink); font: inherit; text-align: left; cursor: pointer; }
+html[data-look="ground"][data-look] .gl-rest strong { font-size: 15px; line-height: 20px; }
+
+/* the help: the only sheet of the page. The red line of the broken block ends on its upper edge */
+html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) { position: relative; z-index: 2; }
+html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) .mt-fault { --t: var(--gl-idle); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; gap: 0 48px; margin: 0; padding: 18px 28px 24px; border: 0; border-top: 6px solid var(--t); border-radius: 0 0 4px 4px; background: var(--gl-sheet); box-shadow: none; animation: none; font-size: 15px; }
+html[data-look="ground"][data-look] .mt-fault::before { content: none; }
+html[data-look="ground"][data-look] .mt-fault[data-tone="red"] { --t: var(--gl-bad) !important; }
+html[data-look="ground"][data-look] .mt-fault[data-tone="amber"] { --t: var(--gl-warn) !important; }
+html[data-look="ground"][data-look] .mt-fault[data-tone="green"] { --t: var(--gl-ok) !important; }
+html[data-look="ground"][data-look] .mt-fault-head { align-items: baseline; gap: 2px 16px; padding: 0 40px 14px 0; border-bottom: 1px solid var(--gl-hair); }
+html[data-look="ground"][data-look] .mt-fault-tag { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--t); }
+html[data-look="ground"][data-look] .mt-fault-tag i { display: none; }
+html[data-look="ground"][data-look] .mt-fault-head strong { font-size: 15px; font-weight: 600; line-height: 24px; letter-spacing: 0; }
+html[data-look="ground"][data-look] .mt-fault-sub { line-height: 20px; }
+html[data-look="ground"][data-look] .mt-fault .mt-x { top: 14px; right: 22px; width: 32px; height: 32px; border-radius: 6px; background: transparent; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-fault .mt-x:hover { background: var(--gl-tint); color: var(--gl-ink); }
+html[data-look="ground"][data-look] .mt-eff { grid-column: 2; grid-row: 2; display: grid; gap: 6px; margin: 18px 0 0; font-size: 15px; line-height: 24px; }
+html[data-look="ground"][data-look] .mt-eff li { --gl-c: var(--gl-idle); --gl-m: var(--gl-m-off); grid-template-columns: 20px minmax(0, 1fr); gap: 10px; }
+html[data-look="ground"][data-look] .mt-eff li::before { content: ""; width: 18px; height: 18px; margin: 3px 0 0 1px; background: var(--gl-c); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] .mt-eff li.is-ok { --gl-c: var(--gl-ok); --gl-m: var(--gl-m-ok); }
+html[data-look="ground"][data-look] .mt-eff li.is-bad { --gl-c: var(--gl-bad); --gl-m: var(--gl-m-fault); }
+html[data-look="ground"][data-look] .mt-fault[data-tone="amber"] .mt-eff li.is-bad { --gl-c: var(--gl-warn); --gl-m: var(--gl-m-warn); }
+html[data-look="ground"][data-look] .mt-eff li.is-bad::before { width: 20px; height: 20px; margin: 2px 0 0; }
+html[data-look="ground"][data-look] .mt-eff svg { display: none; }
+html[data-look="ground"][data-look] .mt-todo { grid-column: 1; grid-row: 2 / span 3; margin-top: 18px; font-size: 15px; line-height: 1.55; }
+/* what was flagged says it by itself, its heading stays for screen readers */
+html[data-look="ground"][data-look] .mt-known > h4:has(+ .mt-flag) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="ground"][data-look] .mt-known { grid-column: 2; grid-row: 3; margin-top: 14px; font-size: 15px; line-height: 1.55; }
+html[data-look="ground"][data-look] :is(.mt-todo, .mt-known) h4 { font-size: 15px; font-weight: 600; line-height: 24px; }
+html[data-look="ground"][data-look] .mt-go { padding: 0; border-radius: 0; background: none !important; }
+html[data-look="ground"][data-look] .mt-go + .mt-go { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--gl-hair); }
+html[data-look="ground"][data-look] .mt-go-k { font-size: 13px; font-weight: 600; line-height: 24px; color: var(--gl-link); }
+html[data-look="ground"][data-look] .mt-go .mt-go-q { margin: 0; font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -0.01em; }
+html[data-look="ground"][data-look] .mt-go .mt-go-why { margin: 2px 0 0; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-go .mt-btns { gap: 12px; margin-top: 16px; }
+html[data-look="ground"][data-look] .mt-go .mt-btns .mt-btn { height: 44px; min-height: 44px; padding: 0 20px; font-size: 15px; }
+html[data-look="ground"][data-look] .mt-go .mt-go-later .mt-btns .mt-btn { height: 36px; min-height: 36px; padding: 0 16px; }
+html[data-look="ground"][data-look] .mt-proc { margin-top: 14px; padding-top: 0; border-top: 0; font-size: 13px; line-height: 20px; }
+html[data-look="ground"][data-look] .mt-proc > summary { font-weight: 600; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-flag { padding: 0; font-size: 13px; line-height: 20px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-flag b { font-weight: 600; }
+html[data-look="ground"][data-look] .mt-flag > span { padding-left: 0; }
+html[data-look="ground"][data-look] .mt-flag > span::before { content: none; }
+html[data-look="ground"][data-look] .mt-flag .mt-btn { height: 32px; padding: 0 12px; font-size: 13px; }
+html[data-look="ground"][data-look] .mt-known-list li { grid-template-columns: 20px minmax(0, 1fr); gap: 10px; padding: 6px 0; }
+html[data-look="ground"][data-look] .mt-known-list li + li { border-top: 0; }
+html[data-look="ground"][data-look] .mt-known-list svg { width: 20px; height: 20px; margin-top: 2px; padding: 1px; border-radius: 0; background: none; stroke-width: 2; }
+html[data-look="ground"][data-look] .mt-adv { margin-top: 14px; padding: 12px 0 0; border: 0; border-top: 1px solid var(--gl-hair); border-radius: 0; background: none; }
+html[data-look="ground"][data-look] .mt-adv-head { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-likely { border-radius: 4px; }
+/* with a next step on offer the likely causes wait in the incident file, which shows them too */
+html[data-look="ground"][data-look] .mt-fault:has(.mt-go .mt-btn.is-main) .mt-adv:has(.mt-cause):not(:has([data-act="ask"], .mt-looking)) { display: none; }
+html[data-look="ground"][data-look] .mt-fault-foot { grid-column: 2; grid-row: 4; align-self: end; margin-top: 16px; padding-top: 0; border-top: 0; }
+html[data-look="ground"][data-look] .mt-foot-links { gap: 24px; }
+html[data-look="ground"][data-look] :is(.mt-fault-foot > .ui-link, .mt-foot-links .ui-link) { min-height: 28px; font-size: 15px; }
+html[data-look="ground"][data-look] .mt-foot-links .mt-false { margin-left: 0; font-size: 13px; font-weight: 400; }
+
+/* what happened, and what comes */
+/* tall enough that the first screen at 1440x900 ends with it */
+html[data-look="ground"][data-look] .mt-grid { display: block; min-height: 180px; margin-top: 32px; }
+html[data-look="ground"][data-look] .mt-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 48px; }
+html[data-look="ground"][data-look] :is(.mt-feed, .mt-ahead) { padding: 0; }
+html[data-look="ground"][data-look] .mt-feed-top { margin-bottom: 4px; }
+html[data-look="ground"][data-look] .mt-row { gap: 12px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--gl-hair); }
+html[data-look="ground"][data-look] .mt-row:first-child { border-top: 0; }
+html[data-look="ground"][data-look] .mt-row > i { width: 20px; height: 20px; margin-top: 2px; border-radius: 0; background: none; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-row:is([data-kind="ok"], [data-kind="look"], [data-kind="bad"]) > i { background: var(--c); -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
+html[data-look="ground"][data-look] .mt-row[data-kind="ok"] { --gl-m: var(--gl-m-ok); }
+html[data-look="ground"][data-look] .mt-row[data-kind="look"] { --gl-m: var(--gl-m-warn); }
+html[data-look="ground"][data-look] .mt-row[data-kind="bad"] { --gl-m: var(--gl-m-fault); }
+html[data-look="ground"][data-look] .mt-row:is([data-kind="ok"], [data-kind="look"], [data-kind="bad"]) > i svg { display: none; }
+html[data-look="ground"][data-look] .mt-row[data-inc]::after { margin-top: 9px; }
+html[data-look="ground"][data-look] .mt-row-tx { font-size: 13px; line-height: 20px; }
+html[data-look="ground"][data-look] .mt-row-tx b { font-size: 15px; line-height: 24px; }
+html[data-look="ground"][data-look] .mt-fc-disk { padding-bottom: 8px; }
+html[data-look="ground"][data-look] .mt-fc-disk .mt-fc-say { font-size: 15px; line-height: 24px; margin-top: 8px; }
+html[data-look="ground"][data-look] .mt-out-tog strong { font-size: 15px; }
+/* one line for a calm forecast. The rest of it opens together with the other forecasts */
+html[data-look="ground"][data-look] #mt-ahead:not(:has(.mt-out-tog[aria-expanded="true"])) .mt-fc-disk:not([data-s="warn"]) .mt-fc-say + .mt-fc-sub { display: none; }
+html[data-look="ground"][data-look] :is(.mt-time, .mt-rel, .mt-sign) { margin-top: 32px; padding: 16px 0 0; border-top: 1px solid var(--gl-hair); }
+html[data-look="ground"][data-look] .mt-time-say { gap: 0 12px; }
+html[data-look="ground"][data-look] .mt-time-tog { height: 32px; padding: 0 10px 0 12px; }
+html[data-look="ground"][data-look] :is(.mt-time-tog, .mt-filter button) { font-size: 13px; }
+html[data-look="ground"][data-look] .mt-filter { gap: 4px; padding: 0; border: 0; border-radius: 0; background: none; }
+html[data-look="ground"][data-look] .mt-filter button { height: 32px; border-radius: 6px; font-weight: 400; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-filter button.is-on { background: var(--gl-soil); color: var(--gl-ink); font-weight: 600; }
+html[data-look="ground"][data-look] .mt-caps { font-weight: 400; letter-spacing: 0; text-transform: none; }
+html[data-look="ground"][data-look] .mt-name b { font-weight: 600; }
+html[data-look="ground"][data-look] .mt-track { border-radius: 0; background: var(--gl-tint); }
+html[data-look="ground"][data-look] .mt-track b { opacity: 1; border-radius: 0; }
+html[data-look="ground"][data-look] .gl-hidden { display: none; }
