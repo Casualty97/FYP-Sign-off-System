@@ -979,11 +979,15 @@ router.post('/login', (req, res, next) => {
     // looked at, so it also holds for tries that arrive together, and it settles each try once. The lines of the audit
     // log are written when the password was looked at, so a try that took too long for the page has its lines too. A try
     // while the database is down has none: nobody looked at the password, and such tries are not limited
-    const look = (answer) => auth.loginUser(username, password, (err, user) => {
-        const locked = answer(err, user);
-        if (err && loginLimit.isWrongPassword(err)) logAudit('LOGIN_FAILED', username, null, null, req);
-        if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
-    });
+    let place; // before the account is read: a change of the account from then on ends this sign-in (adminSessions.js)
+    const look = (answer) => {
+        place = adminSessions.place();
+        auth.loginUser(username, password, (err, user) => {
+            const locked = answer(err, user);
+            if (err && loginLimit.isWrongPassword(err)) logAudit('LOGIN_FAILED', username, null, null, req);
+            if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
+        });
+    };
     loginLimit.signIn(username, req.ip, look).then(({ blocked, retryAfterMs, byAddress, late, err, user }) => {
         if (blocked) return res.status(429).json({ error: loginLimit.message(retryAfterMs, byAddress) });
         if (late) return res.status(503).json({ success: false, error: loginLimit.LATE_TEXT });
@@ -1008,7 +1012,7 @@ router.post('/login', (req, res, next) => {
             username: user.username,
             role: user.role
         };
-        adminSessions.stamp(req.session); // <Jun Kai/> when this sign-in was made
+        adminSessions.stamp(req.session, place); // <Jun Kai/> when this sign-in was made
         
         logAudit('LOGIN', username, null, null, req);
         // <Jun Kai start> "Keep me signed in for 1 day": a token cookie for this browser (backend/core/rememberMe.js)

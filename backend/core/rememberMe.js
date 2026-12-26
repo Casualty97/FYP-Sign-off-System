@@ -124,6 +124,7 @@ function restore(req, res, next) {
         next();
     };
     const timer = setTimeout(() => { if (!done) unchecked(); }, restoreWait.ms);
+    const place = adminSessions.place(); // before the account is read: a change of it from here on ends this sign-in
     const answered = (err, rows) => {
         // an answer after the limit changes nothing: the request went on without it and its answer may be sent already
         if (done) return;
@@ -143,7 +144,7 @@ function restore(req, res, next) {
         req.session.regenerate((regenErr) => {
             if (regenErr) return next();
             req.session.user = { id: user.id, username: user.username, role: user.role };
-            adminSessions.stamp(req.session);
+            adminSessions.stamp(req.session, place);
             req.session.rememberUntil = record.expiresAt;
             next();
         });

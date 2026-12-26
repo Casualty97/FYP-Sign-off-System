@@ -4,10 +4,25 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+const session = require('express-session');
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-admin-sessions-'));
+test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
+require('../../backend/core/paths').dataFile = (name) => path.join(HOME, name); // no settings of this PC
+const nothing = () => {};
+const pool = { on() {}, query: nothing, promise: () => ({ query: async () => [[]] }), getConnection: nothing };
+const db = { pool, get: nothing, all: nothing, run: nothing, query: nothing, withTransaction: nothing, sidePool: () => pool, pools: () => [], onNewPool: nothing };
+const dbFile = require.resolve('../../backend/core/db');
+require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: db };
 const sessions = require('../../backend/core/adminSessions');
+const rememberMe = require('../../backend/core/rememberMe');
 
-const T = Date.UTC(2026, 10, 19, 4, 0);
-const signedIn = (id, at, more = {}) => ({ user: { id, username: `user${id}`, role: 'IT_staff', ...more }, signedInAt: at });
+const HOUR = 60 * 60 * 1000;
+// a session as the login leaves it, signed in now
+const signIn = (id, more = {}) => { const made = { user: { id, username: `user${id}`, role: 'IT_staff', ...more } }; sessions.stamp(made); return made; };
 
 // what express-session gives a request: regenerate puts a new, empty session in its place
 function request(session) {
@@ -19,88 +34,160 @@ const through = (req) => { let passed = false; sessions.dropEnded(req, {}, () =>
 
 test('a sign-in made before the account was ended is ended, a later one is kept', () => {
     sessions.reset();
-    sessions.end(7, T);
-    assert.equal(sessions.isEnded(signedIn(7, T - 1000)), true);
-    assert.equal(sessions.isEnded(signedIn(7, T)), true, 'the same millisecond counts as before');
-    assert.equal(sessions.isEnded(signedIn(7, T + 1)), false, 'restored and signed in again');
-    assert.equal(sessions.isEnded(signedIn(8, T - 1000)), false, 'another account is not touched');
-    assert.equal(sessions.isEnded({ user: { id: 7 } }), true, 'a session with no sign-in time counts as old');
+    const before = signIn(7), another = signIn(8);
+    sessions.end(7);
+    assert.equal(sessions.isEnded(before), true);
+    assert.equal(sessions.isEnded(signIn(7)), false, 'restored and signed in again, in the same millisecond');
+    assert.equal(sessions.isEnded(another), false, 'another account is not touched');
+    assert.equal(sessions.isEnded({ user: { id: 7 } }), true, 'a session with no number counts as old');
+    const between = signIn(7);
+    sessions.end(8);
+    assert.equal(sessions.isEnded(between), false, 'the end of another account ends nothing here');
+    sessions.end(7);
+    assert.equal(sessions.isEnded(between), true, 'every new end counts');
+});
+
+test('the clock of the PC decides nothing: old sign-ins end and new ones work, wherever it is set', (t) => {
+    const T = Date.UTC(2026, 11, 26, 9, 0);
+    let clock = T;
+    t.mock.method(Date, 'now', () => clock);
+    const cases = { 'an hour ahead': HOUR, 'a day ahead': 24 * HOUR, 'a year ahead': 365 * 24 * HOUR, 'an hour back': -HOUR, 'a day back': -24 * HOUR };
+    for (const [name, shift] of Object.entries(cases)) {
+        sessions.reset();
+        // the account is changed while the clock is wrong, and the clock is put right after that
+        clock = T;
+        const old = signIn(7);
+        clock = T + shift;
+        sessions.end(7);
+        assert.equal(sessions.isEnded(old), true, `${name}: from before the change`);
+        assert.equal(sessions.isEnded(signIn(7)), false, `${name}: signed in again at once`);
+        clock = T + 60 * 1000;
+        assert.equal(sessions.isEnded(signIn(7)), false, `${name}: signed in again after the clock was put right`);
+        assert.equal(sessions.isEnded(old), true, `${name}: the old one stays ended`);
+        // signed in while the clock is wrong, and the account is changed after it was put right
+        clock = T + shift;
+        const wrong = signIn(9);
+        clock = T + 60 * 1000;
+        sessions.end(9);
+        assert.equal(sessions.isEnded(wrong), true, `${name}: signed in with the wrong clock, before the change`);
+    }
 });
 
 test('the id matches as a number from the database and as text from a route', () => {
     sessions.reset();
-    sessions.end('7', T);
-    assert.equal(sessions.isEnded(signedIn(7, T - 1)), true);
+    let old = signIn(7);
+    sessions.end('7');
+    assert.equal(sessions.isEnded(old), true);
     sessions.reset();
-    sessions.end(7, T);
-    assert.equal(sessions.isEnded(signedIn('7', T - 1)), true);
+    old = signIn('7');
+    sessions.end(7);
+    assert.equal(sessions.isEnded(old), true);
 });
 
 test('nothing is ended for a missing id, and a visitor with no sign-in is left alone', () => {
     sessions.reset();
-    sessions.end(undefined, T);
-    sessions.end(null, T);
-    sessions.end('', T);
-    assert.equal(sessions.isEnded(signedIn(7, T - 1)), false);
+    const old = signIn(7);
+    sessions.end(undefined);
+    sessions.end(null);
+    sessions.end('');
+    assert.equal(sessions.isEnded(old), false);
     assert.equal(sessions.isEnded(undefined), false);
     assert.equal(sessions.isEnded({}), false);
+    sessions.stamp(undefined); // no session: nothing to do, and no error
 });
 
 test('the middleware empties an ended session and lets the request go on', () => {
     sessions.reset();
-    sessions.end(7, T);
-    const ended = request(signedIn(7, T - 1));
+    const ended = request(signIn(7)), other = request(signIn(8));
+    sessions.end(7);
     assert.equal(through(ended), true);
     assert.deepEqual(ended.session, { fresh: true }, 'the request goes on with a new, empty session');
-    const other = request(signedIn(8, T - 1));
     assert.equal(through(other), true);
     assert.equal(other.session.user.id, 8, 'another admin keeps the session');
     assert.equal(through(request(undefined)), true, 'a request with no session passes');
 });
 
-test('stamp writes the sign-in time', () => {
-    const session = {};
-    sessions.stamp(session, T);
-    assert.equal(session.signedInAt, T);
-    sessions.stamp(undefined, T); // no session: nothing to do, and no error
-});
-
 test('another account that was renamed, given another role or a new password signs in again', () => {
     const target = { id: 7, username: 'user7', role: 'IT_staff' };
-    const editor = () => request(signedIn(1, T - 5000, { role: 'system_admin' }));
     for (const change of [{ username: 'renamed', role: 'IT_staff' }, { username: 'user7', role: 'IT_admin' }, { username: 'user7', role: 'IT_staff', passwordChanged: true }]) {
         sessions.reset();
-        const req = editor();
-        sessions.accountChanged(req, target, change, T);
-        assert.equal(sessions.isEnded(signedIn(7, T - 1)), true, JSON.stringify(change));
+        const old = signIn(7), req = request(signIn(1, { role: 'system_admin' }));
+        sessions.accountChanged(req, target, change);
+        assert.equal(sessions.isEnded(old), true, JSON.stringify(change));
         assert.equal(sessions.isEnded(req.session), false, 'the admin who made the change stays signed in');
     }
 });
 
 test('a change of the full name only ends nothing', () => {
     sessions.reset();
-    sessions.accountChanged(request(signedIn(1, T - 5000)), { id: 7, username: 'user7', role: 'IT_staff' }, { username: 'user7', role: 'IT_staff', passwordChanged: false }, T);
-    assert.equal(sessions.isEnded(signedIn(7, T - 1)), false);
-    sessions.accountChanged(request(signedIn(1, T - 5000)), { id: 7, username: 'user7', role: 'IT_staff' }, {}, T);
-    assert.equal(sessions.isEnded(signedIn(7, T - 1)), false, 'no name and no role sent: nothing changed');
+    const old = signIn(7), req = request(signIn(1));
+    sessions.accountChanged(req, { id: 7, username: 'user7', role: 'IT_staff' }, { username: 'user7', role: 'IT_staff', passwordChanged: false });
+    assert.equal(sessions.isEnded(old), false);
+    sessions.accountChanged(req, { id: 7, username: 'user7', role: 'IT_staff' }, {});
+    assert.equal(sessions.isEnded(old), false, 'no name and no role sent: nothing changed');
 });
 
 test('an admin who edits their own account stays signed in here, with the new name and role, and is signed out elsewhere', () => {
     sessions.reset();
     const target = { id: 7, username: 'user7', role: 'system_admin' };
-    const here = request(signedIn(7, T - 5000, { role: 'system_admin' }));
-    const elsewhere = signedIn(7, T - 4000, { role: 'system_admin' });
-    sessions.accountChanged(here, target, { username: 'renamed', role: 'IT_staff' }, T);
+    const here = request(signIn(7, { role: 'system_admin' }));
+    const elsewhere = signIn(7, { role: 'system_admin' });
+    sessions.accountChanged(here, target, { username: 'renamed', role: 'IT_staff' });
     assert.equal(here.session.user.username, 'renamed');
     assert.equal(here.session.user.role, 'IT_staff');
     assert.equal(sessions.isEnded(here.session), false, 'this browser stays signed in');
     assert.equal(sessions.isEnded(elsewhere), true, 'another browser of the same account signs in again');
 
     sessions.reset();
-    const own = request(signedIn(7, T - 5000, { role: 'system_admin' }));
-    sessions.accountChanged(own, target, { passwordChanged: true }, T);
+    const own = request(signIn(7, { role: 'system_admin' })), old = signIn(7);
+    sessions.accountChanged(own, target, { passwordChanged: true });
     assert.equal(own.session.user.username, 'user7', 'a new password leaves the name alone');
     assert.equal(sessions.isEnded(own.session), false);
-    assert.equal(sessions.isEnded(signedIn(7, T - 4000)), true);
+    assert.equal(sessions.isEnded(old), true);
+});
+
+test('a kept sign-in that was checked before the change of the account ends, one after it goes on', async () => {
+    sessions.reset();
+    const ACCOUNT = { id: 7, username: 'staff', role: 'IT_staff', password_hash: 'stored' };
+    fs.writeFileSync(path.join(HOME, 'remember-tokens.json'), JSON.stringify([{
+        hash: rememberMe.sha256('kept'), userId: 7, username: 'staff', passwordMark: rememberMe.passwordMark('stored'),
+        createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + HOUR).toISOString()
+    }]));
+    // the account is read, and whatever happens before the answer comes happens in between
+    const restored = (between) => new Promise((resolve) => {
+        db.all = (sql, params, done) => { between(); done(null, [ACCOUNT]); };
+        const req = { headers: { cookie: `${rememberMe.COOKIE}=kept` }, session: { regenerate: (done) => done(null) } };
+        rememberMe.restore(req, { clearCookie: nothing }, () => resolve(req.session));
+    });
+    assert.equal(sessions.isEnded(await restored(() => sessions.end(7))), true, 'a role from before the change does not stay');
+    const again = await restored(nothing);
+    assert.deepEqual([again.user.id, sessions.isEnded(again)], [7, false]);
+});
+
+test('the sign in page: a password that was checked before the change of the account gives no sign-in that lasts', async (t) => {
+    sessions.reset();
+    const auth = require('../../backend/core/auth');
+    let between = nothing;
+    t.mock.method(auth, 'loginUser', (name, typed, done) => setImmediate(() => { between(); done(null, { id: 7, username: name, role: 'IT_staff' }); }));
+    const app = express();
+    app.use(session({ secret: 'only for this test', resave: false, saveUninitialized: false }), sessions.dropEnded);
+    app.use('/api/admin', express.json(), require('../../backend/features/admin/routes'));
+    app.get('/me', (req, res) => res.sendStatus(req.session.user ? 200 : 401));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    t.after(() => server.close());
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const login = async () => {
+        const answer = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'staff', password: 'x' }) });
+        return [answer.status, answer.headers.get('set-cookie').split(';')[0]];
+    };
+    const me = async (cookie) => (await fetch(`${base}/me`, { headers: { cookie } })).status;
+    const [status, first] = await login();
+    assert.deepEqual([status, await me(first)], [200, 200]);
+    between = () => sessions.end(7);
+    const [, late] = await login();
+    assert.deepEqual([await me(late), await me(first)], [401, 401]);
+    between = nothing;
+    assert.equal(await me((await login())[1]), 200, 'and the next one works');
 });
 // <Jun Kai end>
