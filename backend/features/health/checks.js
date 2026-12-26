@@ -12,6 +12,7 @@ const serverControl = require('../serverControl/control');
 const scheduler = require('../serverControl/scheduler');
 const emailService = require('../email/service');
 const { FAULTS } = require('../email/mailFault'); // <Jun Kai/>
+const { emailConfigMark } = require('../email/configStore'); // <Jun Kai/>
 // <Jun Kai start>
 const tabletNames = require('./tabletNames');
 const keyCheck = require('../../core/keyCheck');
@@ -161,10 +162,11 @@ function checkKiosk() {
     });
 }
 
-let emailCache = { at: 0, result: null };
+let emailCache = { at: 0, result: null, mark: null };
 async function checkEmail(force = false) {
     const base = { key: 'email', label: 'Email (SMTP)' };
-    if (!force && emailCache.result && Date.now() - emailCache.at < EMAIL_CACHE_MS) return { ...emailCache.result, cached: true };
+    const mark = emailConfigMark(); // the answer about one mail account says nothing about the next one
+    if (!force && emailCache.result && emailCache.mark === mark && Date.now() - emailCache.at < EMAIL_CACHE_MS) return { ...emailCache.result, cached: true };
     let result;
     try {
         const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'));
@@ -175,7 +177,7 @@ async function checkEmail(force = false) {
         // no answer in 15 s. A check without a sender counts as a mail account that is not set up, but here one was tried
         result = { ...base, status: 'down', summary: FAULTS.unreachable, detail: { sender: 'the saved account', error: error.message }, latencyMs: null };
     }
-    emailCache = { at: Date.now(), result };
+    emailCache = { at: Date.now(), result, mark };
     return result;
 }
 

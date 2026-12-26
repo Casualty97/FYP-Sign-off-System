@@ -194,6 +194,13 @@ function look(entry) {
 
 const HOW = { damaged: 'could not be read: it is cut off or damaged', unreadable: 'could not be opened just now', gone: 'is not there any more' };
 const usable = (state) => state === 'ok' || state === 'wrong';
+// Another text after each save, or null while the file is not there. It is asked without opening the file
+function markOf(entry) {
+    try {
+        const { ino, size, mtimeNs, ctimeNs } = fs.statSync(entry.file, { bigint: true });
+        return [ino, size, mtimeNs, ctimeNs].join(' ');
+    } catch { return null; }
+}
 function listOf(places) { // 'a', 'a and b', 'a, b and c', 'a, b, c and 2 more'
     const parts = places.length > 3 ? [...places.slice(0, 3), `${places.length - 3} more`] : places;
     return parts.join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -395,13 +402,13 @@ function lately(entry, now) {
 // says that the server has nothing but the built in settings, so a page that was opened before can still show the saved ones.
 // lastGood() is read(), but while the file cannot be used it gives the settings this server read last, when there are any.
 // wrongIn(data) gives the places of the values that cannot be used, such as ['feedback.enabled'], and wrong() gives the ones
-// the last read found.
+// the last read found. mark() is another text after each save, for whoever keeps something made from the settings.
 function open(name, wrongIn = null, builtIn = {}) {
     let file = opened.get(name);
     if (!file) {
         const entry = { ...FILES[name], name, file: (FILES[name].elsewhere && FILES[name].elsewhere()) || paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
         dropLeftovers(entry.file);
-        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry), needAll: () => needAll(entry),
+        file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, mark: () => markOf(entry), wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry), needAll: () => needAll(entry),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable', builtIn: Boolean(HOW[entry.last]) && !entry.kept }) };
         opened.set(name, file);
     }
