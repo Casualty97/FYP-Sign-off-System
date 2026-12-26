@@ -65,6 +65,17 @@ function inPage(LEAK, GAP) {
         plain.replaceSync('*, *::before, *::after { backdrop-filter: none !important; }');
         window.document.adoptedStyleSheets = [...window.document.adoptedStyleSheets, plain];
     } catch { /* a page that takes no style sheet keeps its blur */ }
+    // A 3D page does all of its own work for every frame, but the picture itself is only drawn when the lab wants to see it:
+    // without a graphics card one frame of the 3D tree takes most of a minute, and a page that stands still shows no growth
+    lab.draw = false;
+    lab.skipped = 0;
+    for (const kind of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+        const type = window[kind] && window[kind].prototype;
+        for (const name of ['drawArrays', 'drawElements', 'drawRangeElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+            const own = type && type[name];
+            if (own) type[name] = function drawn(...args) { if (lab.draw) return own.apply(this, args); lab.skipped++; return undefined; };
+        }
+    }
     if (LEAK) every(() => { const rows = new Array(2000).fill(performance.now()); window.addEventListener('resize', () => rows.length); }, 1000);
 }
 
@@ -81,8 +92,9 @@ class Page {
         this.trouble = [];
     }
 
-    // scale: the page is laid out for its real size and painted with fewer pixels
-    async start({ url, width, height, scale = 1, gapMs = 100, leak = false }) {
+    // scale: the page is laid out for its real size and painted with fewer pixels. flat: the page has no 3D
+    async start({ url, width, height, scale = 1, gapMs = 100, flat = false, leak = false }) {
+        this.flat = flat;
         this.profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
         this.chrome = spawn(findChrome(), [
             '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
@@ -90,8 +102,8 @@ class Page {
             '--disable-sync', '--mute-audio', '--hide-scrollbars',
             // the page is always the one in front, as on a real screen
             '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-            // a runner has no graphics card: 3D is drawn by the processor
-            '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
+            // a runner has no graphics card: 3D is drawn by the processor, and a page without 3D is painted without its detour
+            ...(flat ? ['--disable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']),
             '--ignore-certificate-errors', // the kiosk makes its own certificate
             'about:blank',
         ], { stdio: 'ignore', windowsHide: true });
@@ -195,7 +207,7 @@ class Page {
         out.documents = metric('Documents');
         out.scriptSeconds = Math.round(metric('ScriptDuration') * 10) / 10;
         out.layouts = metric('LayoutCount');
-        Object.assign(out, await this.evaluate(`({ at: location.pathname + location.hash, started: Math.round(performance.timeOrigin), frames: __lab.frames,
+        Object.assign(out, await this.evaluate(`({ at: location.pathname + location.hash, started: Math.round(performance.timeOrigin), frames: __lab.frames, skipped: __lab.skipped,
             intervals: __lab.intervals.size, timeouts: __lab.timeouts.size, elements: document.getElementsByTagName('*').length,
             inside: [...document.querySelectorAll('iframe')].map((f) => { try { return f.contentWindow.location.pathname; } catch { return 'closed to us'; } }).filter((at) => at !== 'blank'),
             signedIn: typeof sessionStorage === 'object' && !!sessionStorage.getItem('loggedUser') })`));
@@ -233,8 +245,14 @@ class Page {
     stir() { return this.evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))"); }
 
     async picture(file) {
-        const { data } = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 });
-        fs.writeFileSync(file, Buffer.from(data, 'base64'));
+        if (!this.flat) {
+            const { frames } = await this.evaluate('__lab.draw = true, { frames: __lab.frames }');
+            await this.until(`__lab.frames > ${frames} + 1`, 120000);
+        }
+        try {
+            const { data } = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 }, 120000);
+            fs.writeFileSync(file, Buffer.from(data, 'base64'));
+        } finally { if (!this.flat) await this.evaluate('__lab.draw = false'); }
     }
 
     async close() {

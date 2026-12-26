@@ -49,6 +49,7 @@ const LEGS = {
 };
 const SIZES = { wall: [1920, 1080], tablet: [1280, 800], pulse: [1920, 1080] };
 const SCALE = 0.25, ADMIN_SCALE = 0.5; // painted with a sixteenth and a quarter of the pixels: a runner has no graphics card
+const FLAT = ['pulse', 'dashboard', 'maintenance']; // pages without 3D (and the 2D wall)
 const LOADS = {
     none: { everyMs: 0 },
     day: { everyMs: MINUTE, burst: true, quiet: [0.45, 0.6], devices: 3 },
@@ -188,7 +189,7 @@ async function makeAdmin(conn) {
 }
 
 async function openAdminPage(page, name, account) {
-    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE });
+    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE, flat: FLAT.includes(name) });
     keepToHalf(await page.processes());
     if (!await page.until("!!document.getElementById('login-form') && typeof handleLogin === 'function'", 60000)) throw new Error('the sign in card did not show');
     await sleep(1500);
@@ -334,7 +335,7 @@ async function main() {
                 else {
                     const [width, height] = SIZES[name];
                     const url = { wall: leg.wall === '2d' ? `${kiosk.base}/tree` : `${kiosk.base}/3dTree`, tablet: `${mainServer.base}/feedback`, pulse: `${kiosk.base}/pulse` }[name];
-                    await page.start({ url, width, height, scale: SCALE, leak: (leg.pageLeak || []).includes(name) });
+                    await page.start({ url, width, height, scale: SCALE, flat: FLAT.includes(name) || (name === 'wall' && leg.wall === '2d'), leak: (leg.pageLeak || []).includes(name) });
                     keepToHalf(await page.processes());
                 }
                 say(`page ${name} is open`);

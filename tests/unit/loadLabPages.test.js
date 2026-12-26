@@ -86,6 +86,22 @@ test('timers of the page are counted while they wait, and run as the page asked'
     assert.equal(seen.length, 3);
 });
 
+test('a 3D page draws only while the lab wants to see it, and each call it leaves out is counted', (t) => {
+    const { window } = madeUpWindow(t);
+    const drawn = [];
+    window.WebGL2RenderingContext = class { drawElements(...args) { drawn.push([this.name, ...args]); } clear() { drawn.push('clear'); } };
+    inPage(false, 100);
+    const gl = Object.assign(new window.WebGL2RenderingContext(), { name: 'wall' });
+    gl.drawElements(4, 3);
+    gl.clear();
+    window.__lab.draw = true;
+    gl.drawElements(4, 6);
+    window.__lab.draw = false;
+    gl.drawElements(4, 9);
+    assert.deepEqual(drawn, ['clear', ['wall', 4, 6]]);
+    assert.equal(window.__lab.skipped, 2);
+});
+
 test('only the leak on purpose adds listeners', (t) => {
     const clean = madeUpWindow(t);
     inPage(false, 100);
