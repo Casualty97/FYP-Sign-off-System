@@ -92,8 +92,8 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
   facts (GPU reading, samples stored, daily summaries, oldest and last sample, last error). The Forecast card is full
   width now. The drawer is the incident settings drawer (the same `inc-drawer` classes), filled with the saved values
   each time it opens (`openHardwareSettings`), so the minute refresh never writes over typing.
-- One Save (`saveHardwareSettings`) sends only the part that changed: `PUT /settings` (any signed-in admin) and, for a
-  System Admin, `PUT /alert-lines`. The long-forecast reminder still comes first. A failure keeps the drawer open and
+- One Save (`saveHardwareSettings`) sends only what was changed in the drawer: `PUT /settings` and `PUT /alert-lines`, both
+  for a System Admin only. What somebody else changed since the drawer was opened is refused (docs/features/admin.md). The long-forecast reminder still comes first. A failure keeps the drawer open and
   says which part was saved; Esc, Cancel or a click beside the drawer drop what was typed.
 - The CPU card's line names the processor, like the other cards describe their part: `machine.cpu` in
   `GET /overview` (collect.cpuInfo: the name without the trade marks and the clock, and the logical processors).

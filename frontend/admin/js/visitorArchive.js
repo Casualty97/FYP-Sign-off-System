@@ -856,7 +856,7 @@ async function vaSaveSettings(event) {
         return;
     }
     if (!(await vaConfirmRisk(result.settings))) return; // <Jun Kai/>
-    await vaPutSettings(result.settings, '');
+    await vaPutSettings({ ...result.settings, seen: JSON.parse(vaFilledJson) }, '');
 }
 
 // <Jun Kai start>
@@ -914,6 +914,8 @@ async function vaPutSettings(settings, password) {
         } else if (error.status === 400 && target) {
             if (vaSaveConfirm) vaEndConfirm();
             vaShowError(target, vaSentence(error.message));
+        } else if (error.body && error.body.changed) {
+            uiAlert({ title: 'Nothing was saved', message: error.message });
         } else {
             showNotification(`Could not save the settings: ${error.message}`, 'error');
         }

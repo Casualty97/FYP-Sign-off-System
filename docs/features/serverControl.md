@@ -169,6 +169,8 @@ Limits:
 - While startAll.js waits before a restart (3 seconds to 2 minutes), the admin server is down, so the tablets cannot send feedback and the admin page does not open.
 - startAll.js never starts a kiosk server again that has answered once. With the fix mode "ask" the kiosk server stays down until a System Admin approves the fix, or until a policy that is in force in Automatic mode starts it (at the check of the policies, at most once in 5 minutes).
 
+The Photo Timer takes 0 to 30 seconds, on the page and on the server (26 Dec 2026). Before, any number was saved, also 3600, and a visitor would have stood in front of the camera for an hour.
+
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
 | Method | Path | Registered in |
