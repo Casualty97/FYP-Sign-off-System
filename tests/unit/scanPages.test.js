@@ -130,7 +130,7 @@ test('without docker every page is red after its second try, and the script itse
 });
 
 test('the program itself wants its two folders and at least one page', () => {
-    const start = (args, ZAP_PAGES) => spawnSync(process.execPath, [path.join(path.dirname(REPORT), 'scan-pages.js'), ...args], { encoding: 'utf8', env: { ...process.env, ZAP_PAGES } });
+    const start = (args, ZAP_PAGES) => spawnSync(process.execPath, [path.join(path.dirname(REPORT), 'scan-pages.js'), ...args], { encoding: 'utf8', cwd: os.tmpdir(), env: { ...process.env, ZAP_PAGES } });
     for (const [args, pages] of [[[], PAGES], [['zap'], PAGES], [['zap', 'work'], ''], [['zap', 'work'], 'no page']]) { const r = start(args, pages); assert.equal(r.status, 2); assert.match(r.stderr, /^usage:/); }
     assert.deepEqual(readPages(' a=http://x/ \n\nB=http://y/\nb=ftp://z\nc=https://localhost:3000/admin\n'), [{ name: 'a', url: 'http://x/' }, { name: 'c', url: 'https://localhost:3000/admin' }]);
 });
