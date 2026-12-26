@@ -306,6 +306,11 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     assert.equal(await key({ rows: more }), 'on-tree', 'one of them is switched off');
     assert.equal(await key({ rows: rowsOf(39), kept: [{ feedback_id: 900, created_at: date(T + 30 * SEC) }] }), 'made-room', 'a newer leaf that the archive kept counts too');
     assert.equal(await key({ rows: rowsOf(39), kept: [{ feedback_id: 3, created_at: date(T + 30 * SEC) }] }), 'on-tree', 'but not twice');
+    const many = Array.from({ length: 20 }, (_, i) => ({ feedback_id: 800 + i, created_at: date(T - 9 * DAY + i) }));
+    assert.equal(await key({ rows: rowsOf(39), kept: [...many, { feedback_id: 900, created_at: date(T + 30 * SEC) }] }), 'made-room', 'also behind many older ones');
+    // the year begins in Singapore before the clock of a server in UTC says so: those leaves are for the next tree
+    const next = date(Date.UTC(2026, 11, 31, 16));
+    assert.equal(await key({ rows: [...rowsOf(39), { ...rowsOf(1)[0], id: 700, created_at: next }], kept: [{ feedback_id: 900, created_at: next }] }), 'on-tree');
     assert.equal(await key({ rows: rowsOf(39) }, { settings: settings({ leafFallThreshold: 14 }) }), 'made-room');
     for (const max of [0.4, -3]) assert.match((await ask(answers({ rows: rowsOf(25) }), { settings: settings({ leafFallThreshold: max }) })).leaf.text, /It is the newest leaf, and/, 'the tree shows at least one leaf');
     is = await ask(answers({ rows: rowsOf(39) }), { trace: trace({ wall2d_at: date(T + 9000) }) });
@@ -339,6 +344,10 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     for (const no of [{ delete_records: 0 }, { status: 'failed' }]) assert.equal(await key({ rows: old, runs: [{ ...took, ...no }] }), 'gone');
     is = await ask(answers({ rows: old, audit: [{ action: 'LOGIN_SUCCESS', target_id: 25, created_at: date(NOW - MIN) }] }));
     assert.match(is.leaf.text, /Why is not recorded\.$/);
+    // the audit log and the runs are only read from the time of the save on
+    const read = [], tables = answers({ rows: old });
+    await ask((sql, params) => { read.push([sql, params[0]]); return tables(sql, params); });
+    for (const part of [/audit_logs WHERE .* AND created_at >= \? AND/s, /visitor_archives WHERE .* AND finished_at >= \?/]) assert.equal(+read.find(([sql]) => part.test(sql))[1], T - 2000);
     // the email went out later
     const again = rowsOf(39);
     again[24].email_sent_at = date(NOW - MIN);
@@ -356,6 +365,7 @@ test('the growth stage: the saved one, or in Auto the one that the number of lea
     assert.equal((await leaf(five.slice(1), never)).key, 'bare');
     assert.equal((await leaf(five.slice(1), never, { kept: [{ feedback_id: 900, created_at: date(T - DAY) }] })).key, 'bare', 'the stage does not count the leaves of the archive');
     assert.equal((await leaf(with_(['An error']), never)).key, 'bare', 'a sign off that the tree leaves out does not count');
+    assert.equal((await leaf([...five.slice(1), { ...five[0], created_at: date(Date.UTC(2025, 11, 31, 15, 59)) }], never)).key, 'bare', 'and one of the year before neither');
     assert.equal(counted, 0);
     // one of the five may have a leaf or not, and more leaves than were read
     const cut = with_(['We walked. '.repeat(120), 'An error']);
