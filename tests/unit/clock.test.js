@@ -14,9 +14,9 @@ test('a time of day reads like on the admin pages, with plain spaces', () => {
 });
 
 test('the time zone of the PC changes nothing', () => {
-    const ask = `const { clock } = require('./backend/core/clock'); console.log(${JSON.stringify(TIMES.map(([at]) => at))}.map(clock).join('|'))`;
+    const ask = `const { clock } = require(${JSON.stringify(require.resolve('../../backend/core/clock'))}); console.log(${JSON.stringify(TIMES.map(([at]) => at))}.map(clock).join('|'))`;
     for (const TZ of ['UTC', 'America/New_York', 'Asia/Singapore']) {
-        const said = execFileSync(process.execPath, ['-e', ask], { cwd: require('node:path').join(__dirname, '../..'), env: { ...process.env, TZ }, encoding: 'utf8' }).trim();
+        const said = execFileSync(process.execPath, ['-e', ask], { env: { ...process.env, TZ }, encoding: 'utf8' }).trim();
         assert.equal(said, TIMES.map(([, text]) => text).join('|'), TZ);
     }
 });
