@@ -285,7 +285,7 @@ function Repair-Leftovers([string]$Root) {
     $noteFile = Get-UnfinishedFile $Root
     if ((Test-Path -LiteralPath $noteFile) -and ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $old))) {
         $note = Read-UnfinishedNote $Root
-        if (-not $note -or (Test-AppOpen $app)) { Stop-Here "$(Get-UnfinishedUpdate $Root). Nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete $noteFile and run install.cmd again." $ExitRefused }
+        if (-not $note -or ($note.database -and (Test-AppOpen $app))) { Stop-Here "$(Get-UnfinishedUpdate $Root). Nothing was changed. The backups are in $Root\data\backups. Only to go on with the database as it is, delete $noteFile and run install.cmd again." $ExitRefused }
         # an older package that is started now deletes app.old and stops. The database still fits the version in app then
         if (-not (Test-Path -LiteralPath $old) -and $note.from -ne $note.to -and "$((Read-JsonFile (Join-Path $app 'version.json')).build)" -eq "$($note.to)") {
             Write-Note "build $($note.to) stays, because the version from before it is not there any more"

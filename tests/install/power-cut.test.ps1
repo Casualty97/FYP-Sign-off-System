@@ -367,6 +367,14 @@ try {
     $end = Invoke-Repair
     Test-That 'an older package opened the kiosk in the meantime: nothing is replaced, and the text says so' ($end -eq 'STOP:3' -and (Read-Db) -ceq $was -and $asked -eq 0 -and (Test-Has 'an older package opened the kiosk again')) "$end, $(Read-Db)"
 
+    # without a database change there is nothing to decide: the released installer puts build 7 back next to the note
+    New-Root; $migration = 'none'; $TestFail = 'after-start'
+    & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }
+    [IO.Directory]::Delete("$root\app.old", $true); [IO.File]::WriteAllText("$root\app\version.json", '{"build":7,"commit":"c7"}')
+    Open-App "$root\app"; Add-Person 'Late'; $noted = Test-Path (Get-UnfinishedFile $root)
+    $end = Invoke-Repair; $fault = Get-Fault $end @('Ann', 'Ben', 'Late')
+    Test-That 'the same without a database change: the next run clears the note, and nobody has to decide' ($noted -and -not $fault -and $loads -eq 0) "note: $noted, $end, $(Read-Db) $fault"
+
     New-Root; $migration = 'fails half way'; $diskFull = $false
     & { function Backup-KioskDatabase($Root, $App, $OutFile) { if ($OutFile -like '*before-put-back*') { throw 'there is not enough space on the disk' }; [IO.File]::WriteAllText($OutFile, (Read-Db)) }; $script:end = Invoke-Update }
     $fault = Get-Fault $(if ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')
