@@ -18,7 +18,7 @@
 // What the outcome says about the save is worked out in one place (saveState.js): a feedback id only comes from a
 // confirmed commit, so a row that has one is a saved feedback, even when the answer was an error.
 // Only the first time of each step counts. Recording never stops or slows a submission: the row is written after the
-// reply and any problem is reported once and ignored.
+// reply, and one that cannot be written is tried again later (traceStore.js). Any problem is reported once.
 const traceStore = require('./traceStore');
 const traceContext = require('../../core/traceContext');
 const { untilAnswered } = require('../../core/untilAnswered');

@@ -60,10 +60,14 @@ function standInMysql(kiosk) {
     });
     return {
         // a connection outside the pool only asks how a commit without an answer ended (core/commitCheck.js):
-        // kiosk.look(id) gives the rows or an error, and without it MySQL is away
+        // kiosk.look(id) gives the rows, an error or null (MySQL never answers), and without it MySQL is away
         createConnection: () => ({
             on() {}, stream: { destroy() {} },
-            query(sql, [id], callback) { kiosk.looks.push(id); reply(callback, kiosk.look ? kiosk.look(id) : new Error('connect ECONNREFUSED')); }
+            query(sql, [id], callback) {
+                kiosk.looks.push(id);
+                const rows = kiosk.look ? kiosk.look(id) : new Error('connect ECONNREFUSED');
+                if (rows) reply(callback, rows);
+            }
         }),
         on() {},
         getConnection(callback) { if (kiosk.ready) setImmediate(() => callback(null, connection())); },
@@ -105,7 +109,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
         return load.call(this, request, ...rest);
     };
     try {
-        Object.assign(require('../../../backend/core/commitCheck').LIMITS, { visitor: { forMs: 40, everyMs: 5 }, later: { forMs: 400, everyMs: 5 } });
+        Object.assign(require('../../../backend/core/commitCheck').LIMITS, { visitor: { forMs: 40, everyMs: 5, askMs: 20 }, later: { forMs: 400, everyMs: 5, askMs: 40 } });
         const parameters = require('../../../backend/features/parameters/store');
         const config = parameters.readParametersConfig();
         if (settings) settings(config);

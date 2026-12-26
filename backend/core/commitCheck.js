@@ -8,15 +8,16 @@
 // <Jun Kai start>
 const LOOK_SQL = 'SELECT TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age FROM feedback WHERE id = ? FOR SHARE NOWAIT';
 
+// How long to look (forMs), how long to wait between two questions (everyMs), and how long one question may take (askMs)
 const LIMITS = {
-    // The visitor waits for this, and so does the line of saves. A MySQL that runs answers in under 0.1 s, and one that
-    // crashed and is started again needs 2 to 3 s. After 5 s the visitor is told that it could not be checked
-    visitor: { forMs: 5000, everyMs: 250 },
-    // after that answer the server goes on looking without anybody waiting
-    later: { forMs: 15 * 60 * 1000, everyMs: 2000 }
+    // The visitor waits for this, and so does the line of saves. A MySQL that runs answers in under 0.1 s. In 5 s two
+    // questions may stay without any answer, and the next one can still find out. It is not long enough for a crash: Windows
+    // starts MySQL again only after 5 s (scripts/install/package/KioskMachine.ps1) and the start takes 2 to 3 s more. Nobody
+    // should stand in front of a screen for that long, so then the visitor's next tap finds out (feedback/openSignOffs.js)
+    visitor: { forMs: 5000, everyMs: 250, askMs: 2000 },
+    // after that answer the server goes on looking without anybody waiting, so a slow MySQL gets more time for one question
+    later: { forMs: 15 * 60 * 1000, everyMs: 2000, askMs: 10 * 1000 }
 };
-const TRY_MS = 10 * 1000;  // one question waits this long for a MySQL that takes the connection and says nothing
-const MAX_LATER = 20;      // more sign offs than this at the same time are not looked for any longer
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
 
@@ -48,25 +49,46 @@ function ask(connect, id, sentAt, limitMs) {
 
 // Asks until there is an answer or the time is over (null). connect() opens a new connection, sentAt is when the COMMIT
 // was sent (performance.now())
-async function find(connect, id, sentAt, { forMs, everyMs } = LIMITS.visitor) {
+async function find(connect, id, sentAt, { forMs, everyMs, askMs } = LIMITS.visitor) {
     const until = performance.now() + forMs;
     for (;;) {
-        const answer = await ask(connect, id, sentAt, Math.min(TRY_MS, until - performance.now()));
+        const answer = await ask(connect, id, sentAt, Math.min(askMs, until - performance.now()));
         if (answer || performance.now() + everyMs >= until) return answer;
         await pause(everyMs);
     }
 }
 
-let looking = 0;
-async function findLater(connect, id, sentAt) {
-    if (looking >= MAX_LATER) return null;
-    looking += 1;
-    try {
-        return await find(connect, id, sentAt, LIMITS.later);
-    } finally {
-        looking -= 1;
-    }
+// The sign offs that are still not known after that. Every 2 s the server asks about each of them, one after the other, so
+// it has one question open at a time, however many there are
+const followed = new Set();
+let timer = null;
+
+// Gives { feedbackId, answer, end, look }. answer is null until the end is known. look() asks one question now, for a
+// visitor who sends the sign off again. end is a promise of the answer, whoever finds it, or of null when the time is over
+function follow(connect, id, sentAt) {
+    const until = performance.now() + LIMITS.later.forMs;
+    let tell;
+    const commit = { feedbackId: id, answer: null, end: new Promise((resolve) => { tell = resolve; }) };
+    commit.look = async (askMs = LIMITS.visitor.askMs) => {
+        const answer = commit.answer || await ask(connect, id, sentAt, askMs);
+        commit.answer = commit.answer || answer; // another question may have found it meanwhile
+        if (!commit.answer && performance.now() < until) return;
+        followed.delete(commit);
+        tell(commit.answer);
+    };
+    followed.add(commit);
+    if (!timer) nextRound();
+    return commit;
 }
 
-module.exports = { find, findLater, LIMITS, MAX_LATER, LOOK_SQL };
+function nextRound() {
+    timer = setTimeout(async () => {
+        for (const commit of followed) await commit.look(LIMITS.later.askMs);
+        timer = null;
+        if (followed.size) nextRound();
+    }, LIMITS.later.everyMs);
+    timer.unref();
+}
+
+module.exports = { find, follow, LIMITS, LOOK_SQL };
 // <Jun Kai end>

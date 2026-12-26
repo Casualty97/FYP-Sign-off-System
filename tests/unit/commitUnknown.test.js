@@ -50,7 +50,7 @@ test.before(async () => {
     db = require('../../backend/core/db');
     traceContext = require('../../backend/core/traceContext');
     commitCheck = require('../../backend/core/commitCheck');
-    Object.assign(commitCheck.LIMITS, { visitor: { forMs: 300, everyMs: 5 }, later: { forMs: 1500, everyMs: 5 } });
+    Object.assign(commitCheck.LIMITS, { visitor: { forMs: 300, everyMs: 5, askMs: 60 }, later: { forMs: 1500, everyMs: 5, askMs: 100 } });
 });
 test.after(async () => {
     await new Promise((resolve) => db.pool.end(resolve));
@@ -99,6 +99,12 @@ test('while the row is locked the old transaction is still open: nothing is said
     assert.deepEqual(asking.map((connection) => connection.stream.destroyed), Array(7).fill(true), 'no question leaves its connection open');
 });
 
+test('one question that MySQL never answers does not use up the time of the others', async () => {
+    const { error, saved, ms } = await save('breaks', 'silent', 'silent', 0);
+    assert.deepEqual([error, saved, looked.length], [null, { feedbackId: 7 }, 3]);
+    assert.ok(ms > 110 && ms < 290, ms + ' ms');
+});
+
 test('no answer in time: not known, the visitor waits no longer, and the end is found later', async () => {
     for (const nothing of ['silent', 'locked', 'breaks', 'broken']) {
         const { error, saved, steps, ms, ended } = await save('breaks', nothing);
@@ -113,22 +119,48 @@ test('no answer in time: not known, the visitor waits no longer, and the end is 
 });
 
 test('a row that is younger than the commit belongs to another visitor who got the same id after a crash', async () => {
-    const find = (sentAgoMs, age) => { looks = [age]; return commitCheck.find(connect, 7, performance.now() - sentAgoMs, { forMs: 40, everyMs: 5 }); };
+    const find = (sentAgoMs, age) => { looks = [age]; return commitCheck.find(connect, 7, performance.now() - sentAgoMs, { forMs: 40, everyMs: 5, askMs: 40 }); };
     const connect = () => mysql.createConnection({ host: '127.0.0.1', port: server._server.address().port });
     assert.deepEqual([await find(10000, 10), await find(10900, 10), await find(10000, 8), await find(10000, 0), await find(200, 0)], ['saved', 'saved', null, null, 'saved']);
-    assert.equal(await commitCheck.find(() => { throw new Error('no socket'); }, 7, performance.now(), { forMs: 20, everyMs: 5 }), null);
+    assert.equal(await commitCheck.find(() => { throw new Error('no socket'); }, 7, performance.now(), { forMs: 20, everyMs: 5, askMs: 20 }), null);
 });
 
-test('only so many are looked for at the same time', async () => {
-    let made = 0;
-    const deaf = () => { made++; return { on() {}, query() {}, stream: { destroy() {} } }; };
-    const all = Array.from({ length: commitCheck.MAX_LATER + 5 }, () => commitCheck.findLater(deaf, 7, performance.now()));
-    assert.deepEqual([made, await all[commitCheck.MAX_LATER]], [commitCheck.MAX_LATER, null]);
+test('however many are not known, the server has one question open at a time and forgets none', async () => {
+    let away = true, open = 0, most = 0;
+    const connect = () => {
+        most = Math.max(most, ++open);
+        return { on() {}, query(sql, params, callback) { if (!away) setImmediate(callback, null, [{ age: 5 }]); }, stream: { destroy() { open--; } } };
+    };
+    commitCheck.LIMITS.later.askMs = 5;
+    const all = Array.from({ length: 30 }, (_, i) => commitCheck.follow(connect, i + 1, performance.now()));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual([most, all.map((commit) => commit.answer)], [1, Array(30).fill(null)]);
+    away = false;
+    assert.deepEqual(await Promise.all(all.map((commit) => commit.end)), Array(30).fill('saved'));
+    assert.deepEqual([most, open], [1, 0]);
+    // and each one ends by itself when MySQL never comes back
+    away = true;
     commitCheck.LIMITS.later.forMs = 20;
-    await Promise.all(all);
-    await commitCheck.findLater(deaf, 7, performance.now());
-    assert.equal(made, commitCheck.MAX_LATER + 1, 'one that ended makes room');
-    commitCheck.LIMITS.later.forMs = 1500;
+    assert.deepEqual(await Promise.all(all.map((commit, i) => commitCheck.follow(connect, i + 1, performance.now()).end)), Array(30).fill(null));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual([most, open], [1, 0]);
+    Object.assign(commitCheck.LIMITS.later, { forMs: 1500, askMs: 100 });
+});
+
+test('whoever finds the answer first tells it, and nothing changes it after that', async () => {
+    const answers = [];
+    const connect = () => ({ on() {}, query(sql, params, callback) { answers.push(callback); }, stream: { destroy() {} } });
+    commitCheck.LIMITS.later.everyMs = 1e6;
+    const commit = commitCheck.follow(connect, 7, performance.now());
+    const slow = commit.look(), quick = commit.look();
+    answers[1](null, [{ age: 5 }]);
+    await quick;
+    assert.deepEqual([commit.answer, await commit.end], ['saved', 'saved']);
+    answers[0](new Error('gone'));
+    await slow;
+    await commit.look();
+    assert.deepEqual([commit.answer, answers.length], ['saved', 2], 'a known end is not asked for again');
+    commitCheck.LIMITS.later.everyMs = 5;
 });
 
 test('other work than a sign off cannot be looked for, and is told at once that it is not known', async () => {
