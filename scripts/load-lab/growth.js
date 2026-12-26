@@ -72,9 +72,10 @@ function judge(readings, { smallest = 0, matters = Infinity } = {}) {
     let starts = 0;
     for (const r of readings) {
         const last = stretches.at(-1);
-        if (Number.isFinite(r.v) && last && last.start !== undefined && r.start !== undefined && r.start !== last.start) starts++;
-        if (!last || (Number.isFinite(r.v) && r.start !== undefined && last.start !== undefined && r.start !== last.start)) stretches.push({ start: r.start, rows: [r] });
-        else { last.rows.push(r); if (last.start === undefined && Number.isFinite(r.v)) last.start = r.start; }
+        const again = last && last.start !== undefined && r.start !== undefined && r.start !== last.start;
+        if (again) starts++;
+        if (!last || again) stretches.push({ start: r.start, rows: [r] });
+        else { last.rows.push(r); if (last.start === undefined) last.start = r.start; }
     }
     const best = stretches.reduce((a, b) => (b.rows.length > a.rows.length ? b : a)).rows;
     if (starts) out.note = `started again ${starts} time${starts === 1 ? '' : 's'}, the longest stretch counts`;
@@ -84,7 +85,10 @@ function judge(readings, { smallest = 0, matters = Infinity } = {}) {
     const silent = best.length - 1 - best.lastIndexOf(good.at(-1));
     if (silent > Math.max(3, best.length * 0.05)) return say('not measurable', `the readings end ${Math.round((best.at(-1).t - good.at(-1).t) / 60000)} minutes before the run does`);
     if (good.length < MIN_READINGS) return say('not measurable', `only ${good.length} readings, ${MIN_READINGS} are needed`);
-    if (good.length < best.length * (1 - MAX_MISSING)) return say('not measurable', `${best.length - good.length} of ${best.length} readings are missing`);
+    // the usual time between two rows says how many there should be: a lab that stood still wrote no empty rows either
+    const steps = best.slice(1).map((r, i) => r.t - best[i].t);
+    const wanted = Math.max(best.length, Math.round((best.at(-1).t - best[0].t) / median(steps)) + 1);
+    if (good.length < wanted * (1 - MAX_MISSING)) return say('not measurable', `${wanted - good.length} of ${wanted} readings are missing`);
 
     const from = best[0].t, wide = (best.at(-1).t - from) / BLOCKS;
     const points = [];
@@ -92,7 +96,6 @@ function judge(readings, { smallest = 0, matters = Infinity } = {}) {
         const own = good.filter((r) => Math.min(BLOCKS - 1, Math.floor((r.t - from) / wide)) === i);
         if (own.length) points.push([(from + (i + 0.5) * wide) / HOUR, median(own.map((r) => r.v))]);
     }
-    if (points.length < BLOCKS * 0.75) return say('not measurable', 'whole stretches of the run have no reading');
     const all = line(points), late = line(points.slice(Math.floor(points.length / 2)));
     const third = Math.floor(points.length / 3);
     const middle = points.slice(third, 2 * third).map((p) => p[1]), end = points.slice(-third).map((p) => p[1]);

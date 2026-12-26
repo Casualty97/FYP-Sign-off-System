@@ -36,6 +36,10 @@ const LEGS = {
     idle: { load: 'none', wall: '3d', pages: ['wall', 'tablet', 'pulse', ...ADMIN_PAGES] },
     // the 2D wall, because one kiosk shows either the 2D or the 3D tree
     wall2d: { load: 'day', wall: '2d', pages: ['wall', 'tablet', 'pulse'] },
+    // one hour over the last day of the year: the kiosk opens by its policy, a UTC day ends (8 am in Singapore), then the PC
+    // is found at a quarter to twelve at night, the policy closes the kiosk, and midnight brings a new day, month and year
+    newyear: { load: 'brisk', wall: '3d', pages: ['wall', 'tablet', 'pulse', 'dashboard'], clock: [[0, '2026-12-31T07:40:00+08:00'], [30, '2026-12-31T23:45:00+08:00']],
+        policies: [{ id: 1, schedule_name: 'Opening hours', action: 'active', schedule_type: 'daily', start_time: '07:50', end_time: '23:50', is_active: true }] },
     // two short runs that are the same but for the leak on purpose
     proof: { load: 'brisk', wall: '2d', pages: ['pulse', 'dashboard'] },
     'proof-leak': { load: 'brisk', wall: '2d', pages: ['pulse', 'dashboard'], leak: 'requests,connections,timers', pageLeak: ['pulse'] },
@@ -65,13 +69,15 @@ const everyMs = Number(arg('every', minutes >= 60 ? 60 : 15)) * 1000;
 const warmUp = Number(arg('warm-up', minutes >= 120 ? 45 : 3));
 const leg = LEGS[legName];
 const outFile = (end) => path.join(OUT, `long-${legName}${end}`);
-const say = (text) => console.log(`${new Date().toISOString().slice(11, 19)} ${text}`);
+// the time on a clock that never jumps: the newyear leg sets the runner's own clock
+const now = () => performance.timeOrigin + performance.now();
+const say = (text) => console.log(`${new Date(now()).toISOString().slice(11, 19)} ${text}`);
 
 // --- the other way to call this script: a step of the workflow that waits, so the rows can be uploaded in between
 async function waitForRun(waitMinutes) {
-    const end = Date.now() + waitMinutes * MINUTE;
+    const end = now() + waitMinutes * MINUTE;
     let done = null;
-    while (!done && Date.now() < end) { await sleep(5000); done = readOrNull(outFile('-done.json'), true); }
+    while (!done && now() < end) { await sleep(5000); done = readOrNull(outFile('-done.json'), true); }
     const rows = parts.readLines(outFile('.jsonl'));
     say(`${legName}: ${rows.length} rows${done ? `, finished${done.error ? ` with an error: ${done.error}` : ''}` : ', still running'}`);
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `running=${done ? 'no' : 'yes'}\n`);
@@ -105,6 +111,13 @@ function fromWindows(pids) {
             resolve(out);
         });
     });
+}
+
+// only on the runner, which is thrown away afterwards (main refuses every other computer)
+function setClock(at) {
+    const script = `Stop-Service w32time -Force -ErrorAction SilentlyContinue; Set-Date -Date ([DateTimeOffset]::FromUnixTimeMilliseconds(${Math.round(at)}).LocalDateTime) | Out-Null`;
+    const done = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true });
+    if (done.status !== 0 || Math.abs(Date.now() - at) > 60000) throw new Error(`the clock could not be set: ${String(done.stderr).slice(0, 200)}`);
 }
 
 function folder(dir) {
@@ -192,13 +205,13 @@ function visitors(ctx, load, isQuiet) {
     const start = (n) => { const one = send(n).catch((e) => { counts.failed++; counts.kinds[e.message] = 1; }).finally(() => going.delete(one)); going.add(one); };
     const run = (async () => {
         let n = 0;
-        let lastBurst = Date.now();
+        let lastBurst = now();
         while (!stop) {
             const wait = load.everyMs * (0.5 + Math.random());
             for (let slept = 0; slept < wait && !stop; slept += 250) await sleep(250);
             if (stop || isQuiet() || going.size > 20) continue;
             start(n++);
-            if (load.burst && Date.now() - lastBurst > 30 * MINUTE) { lastBurst = Date.now(); for (let i = 0; i < 12; i++) { start(n++); await sleep(1000); } }
+            if (load.burst && now() - lastBurst > 30 * MINUTE) { lastBurst = now(); for (let i = 0; i < 12; i++) { start(n++); await sleep(1000); } }
         }
     })();
     return {
@@ -221,9 +234,9 @@ function busyAdmin(main, kiosk, account) {
     });
     const run = (async () => {
         while (!stop) {
-            const jar = {}, localAddress = '127.0.0.99', until = Date.now() + 10 * MINUTE;
+            const jar = {}, localAddress = '127.0.0.99', until = now() + 10 * MINUTE;
             await main.call('POST', '/api/admin/login', { body: { username: account.username, password: account.word }, jar, localAddress });
-            while (!stop && Date.now() < until) {
+            while (!stop && now() < until) {
                 for (const route of ADMIN_READS) {
                     if (stop) break;
                     const r = await main.call('GET', route, { jar, localAddress, raw: true, timeoutMs: 20000 });
@@ -248,7 +261,7 @@ async function main() {
     if (problems.length) { console.error('The long run did not start:\n- ' + problems.join('\n- ')); process.exit(1); }
 
     fs.mkdirSync(OUT, { recursive: true });
-    const startedAt = Date.now();
+    const startedAt = now();
     const endAt = startedAt + minutes * MINUTE;
     const load = LOADS[leg.load];
     const meta = { leg: legName, minutes, everyMs, warmUpMinutes: warmUp, startedAt: new Date(startedAt).toISOString(), load: leg.load, wall: leg.wall || null, pages: leg.pages, leak: leg.leak || null, pageLeak: leg.pageLeak || null, notes: [] };
@@ -261,11 +274,15 @@ async function main() {
         const defaults = path.join(ROOT, 'backend', 'config', 'defaults', 'parametersConfig.json');
         const parameters = JSON.parse(fs.readFileSync(defaults, 'utf8'));
         parameters.treeParameters.treeDisplayMode = leg.wall || '3d';
-        const copy = parts.makeCopy({ pages: true, settings: { 'parametersConfig.json': parameters } });
+        const policies = leg.policies && { 'kiosk-schedules.json': { schedules: leg.policies, last_updated: null }, 'server-control-mode.json': { mode: 'auto', updated_by: 'long run lab', last_updated: null } };
+        const copy = parts.makeCopy({ pages: true, settings: { 'parametersConfig.json': parameters, ...policies } });
+        const clock = (leg.clock || []).map(([at, to]) => ({ at: startedAt + at * MINUTE, to }));
+        const moveClock = () => { while (clock.length && now() >= clock[0].at) { const { to } = clock.shift(); setClock(Date.parse(to)); say(`the clock of the runner is now ${to}`); } };
+        moveClock();
         const secrets = { secret: crypto.randomBytes(32).toString('hex'), key: crypto.randomBytes(32).toString('hex') };
         const envOf = (one) => Object.assign(lab.serverEnv({ env, port: PORT, kioskPort: lab.kioskPortOf(PORT), nodePath: path.join(ROOT, 'node_modules'), files: one.files, ...secrets }), {
-            // as on the kiosk PC, except that a policy only says what it would do
-            KIOSK_AUTOMATION: 'dry-run', EMAIL_LOOKUP_FILL: 'on',
+            // as on the kiosk PC. What the automation could start by itself is stopped by the guard
+            KIOSK_AUTOMATION: 'on', EMAIL_LOOKUP_FILL: 'on',
             GITHUB_ACTIONS: env.GITHUB_ACTIONS, RUNNER_ENVIRONMENT: env.RUNNER_ENVIRONMENT, LOAD_LAB_SAMPLE_MS: '10000', LOAD_LAB_LEAK: leg.leak || '',
         });
         const plan = lab.serverPlan({ copy, port: PORT });
@@ -292,10 +309,10 @@ async function main() {
             } catch (e) { page.gone = page.gone || `it did not open: ${e.message}`; meta.notes.push(`${name}: ${page.gone}`); say(`page ${name}: ${page.gone}`); }
         }
 
-        const measureFrom = Date.now() + warmUp * MINUTE;
+        const measureFrom = now() + warmUp * MINUTE;
         meta.measureFrom = new Date(measureFrom).toISOString();
         saveMeta();
-        const share = () => (Date.now() - measureFrom) / Math.max(1, endAt - measureFrom);
+        const share = () => (now() - measureFrom) / Math.max(1, endAt - measureFrom);
         const isQuiet = () => !!load.quiet && share() >= load.quiet[0] && share() < load.quiet[1];
         const ctx = { base: mainServer.base, ca: mainServer.ca, call: mainServer.call, lib: mainServer.lib, run: `r${crypto.randomBytes(3).toString('hex')}`, ...kit, wall: { expect() {}, replied() {}, forget() {} } };
         if (load.everyMs) load1 = visitors(ctx, load, isQuiet);
@@ -315,12 +332,13 @@ async function main() {
 
         let cpus = os.cpus(), number = 0, snapped = false, pictured = false;
         const walk = { at: 0 };
-        for (let next = Date.now(); Date.now() < endAt; next += everyMs) {
-            if (next > Date.now()) await sleep(next - Date.now());
+        for (let next = now(); now() < endAt; next += everyMs) {
+            if (next > now()) await sleep(next - now());
+            moveClock();
             if (servers.every((s) => s.exited !== null)) throw new Error('both servers ended');
-            if (!snapped && Date.now() >= measureFrom) { snapped = true; await snapshots('first'); say('warm up over, first snapshots taken'); next = Date.now(); }
-            const began = Date.now();
-            const row = { t: began, minute: Math.round((began - startedAt) / 6000) / 10, warm: began < measureFrom, quiet: isQuiet(), server: {}, page: {}, os: {} };
+            if (!snapped && now() >= measureFrom) { snapped = true; await snapshots('first'); say('warm up over, first snapshots taken'); next = now(); }
+            const began = now();
+            const row = { t: Math.round(began), ...(leg.clock ? { clock: new Date().toISOString() } : {}), minute: Math.round((began - startedAt) / 6000) / 10, warm: began < measureFrom, quiet: isQuiet(), server: {}, page: {}, os: {} };
             for (const [name, page] of pages) {
                 if (page.gone) { row.page[name] = { gone: page.gone }; continue; }
                 try {
@@ -350,10 +368,10 @@ async function main() {
                 output: { mb: Math.round(servers.reduce((n, s) => n + (fs.statSync(s.log).size || 0), 0) / 10485.76) / 100 } };
             if (load1) row.signOff = load1.take();
             if (admin) row.adminAsked = admin.counts.asked;
-            const now = os.cpus();
-            row.pc = { cpu: steady.cpuShare(cpus, now), freeMb: Math.round(os.freemem() / 1048576) };
-            cpus = now;
-            row.tookMs = Date.now() - began;
+            const cpusNow = os.cpus();
+            row.pc = { cpu: steady.cpuShare(cpus, cpusNow), freeMb: Math.round(os.freemem() / 1048576) };
+            cpus = cpusNow;
+            row.tookMs = Math.round(now() - began);
             fs.appendFileSync(outFile('.jsonl'), JSON.stringify(row) + '\n');
             if (!pictured && number >= 2) {
                 pictured = true;
@@ -378,10 +396,11 @@ async function main() {
     } catch (e) { error = e; meta.error = e.message; console.error(`The long run stopped: ${e.stack}`); }
     if (load1) { meta.visitors = { ...load1.counts, times: undefined }; await load1.close().catch(() => {}); }
     if (admin) { meta.adminReads = admin.counts; await admin.close().catch(() => {}); }
+    if (leg.clock) { try { setClock(now()); } catch (e) { meta.notes.push(e.message); } }
     for (const page of pages.values()) { try { await page.close(); } catch { /* it is gone */ } }
     await parts.stopServers(servers);
     if (conn) await conn.end().catch(() => {});
-    meta.endedAt = new Date().toISOString();
+    meta.endedAt = new Date(now()).toISOString();
     saveMeta();
     fs.writeFileSync(outFile('-done.json'), JSON.stringify({ error: error && error.message, rows: parts.readLines(outFile('.jsonl')).length }));
     say(error ? 'finished with an error' : 'finished');

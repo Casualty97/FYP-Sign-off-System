@@ -74,6 +74,20 @@ test('a rise that stops is told apart from one that goes on', () => {
     assert.match(out.note, /rose at first and then stayed level/);
 });
 
+test('each of the four rules for "grows" is needed on its own', () => {
+    // high, then low, then high again: the line goes up and could as well go down
+    const valley = judge(series(280, (i) => (i < 93 ? 70 : i < 187 ? 60 : 72)), HEAP);
+    assert.ok(valley.perHour > 0 && valley.within > valley.perHour, JSON.stringify(valley));
+    assert.notEqual(valley.verdict, 'grows');
+    // it rose for three hours and is level since
+    assert.equal(judge(series(280, (i) => 60 + 0.1 * Math.min(i, 180)), HEAP).verdict, 'none seen');
+    // most of the rise was over before the middle of the run, and the last third is no higher than the blocks swing
+    const blocks = [59, 58, 61, 61, 64, 65, 64, 64, 64, 65, 66, 65];
+    const out = judge(series(280, (i) => blocks[Math.min(11, Math.floor(i / 23.25))]), HEAP);
+    assert.ok(out.perHour > out.within, JSON.stringify(out));
+    assert.equal(out.verdict, 'none seen');
+});
+
 test('a process that started again: only its longest stretch counts, and the note says it', () => {
     // it climbs, starts again at minute 80 and climbs again: over the whole run the two climbs would hide each other
     const out = judge(series(280, (i) => 60 + 0.05 * (i < 80 ? i + 120 : i - 80), { start: (i) => (i < 80 ? 1 : 2) }), HEAP);
@@ -92,8 +106,10 @@ test('missing minutes: a few are fine, too many are "not measurable"', () => {
     assert.match(out.note, /94 of 280 readings are missing/);
     assert.match(judge(series(20, () => 60), HEAP).note, /only 20 readings/);
     assert.match(judge(series(280, () => null), HEAP).note, /never read/);
-    // a hole of a third of the time leaves whole blocks without a reading
-    assert.equal(judge(series(280, (i) => (i > 100 && i < 190 ? null : 60)), HEAP).verdict, 'not measurable');
+    // the lab itself stood still for an hour and a half: no rows at all, so none of them is empty
+    const hole = judge(series(280, () => 60).filter((r) => r.t < 100 * MINUTE || r.t > 190 * MINUTE), HEAP);
+    assert.equal(hole.verdict, 'not measurable');
+    assert.match(hole.note, /91 of 280 readings are missing/);
 });
 
 test('a page that died is never "none seen", even when it was level until then', () => {
@@ -161,13 +177,14 @@ function snapshot(nodes, edges) {
 
 test('two snapshots: what became more, and what was there before and holds it', () => {
     const before = snapshot([['synthetic', '', 1, 0], ['object', 'Store', 3, 100], ['object', 'Array', 5, 50]], [[1, 'property', 'store', 3], [3, 'property', 'visits', 5]]);
-    const after = snapshot([['synthetic', '', 1, 0], ['object', 'Store', 3, 100], ['object', 'Array', 5, 50], ['object', 'Visit', 7, 4000], ['string', 'someone@example.com 12', 9, 3000], ['object', 'Free', 11, 9000]],
-        [[1, 'property', 'store', 3], [3, 'property', 'visits', 5], [5, 'element', 0, 7], [7, 'property', 'text', 9], [1, 'weak', 'free', 11]]);
+    const after = snapshot([['synthetic', '', 1, 0], ['object', 'Store', 3, 100], ['object', 'Array', 5, 50], ['object', 'Visit', 7, 4000], ['string', 'A visitor wrote someone@example.com', 9, 3000], ['string', 'An answer of a visitor', 13, 10], ['object', 'Free', 11, 9000]],
+        [[1, 'property', 'store', 3], [3, 'property', 'visits', 5], [5, 'element', 0, 7], [7, 'property', 'text', 9], [3, 'property', 'name', 13], [1, 'weak', 'free', 11]]);
     const out = compare(before, after);
-    assert.deepEqual(out.heldBy, [{ way: '.store <object Store> .visits <object Array> [] holds <object Visit>', objects: 2, kb: 6.8 }]);
+    assert.deepEqual(out.heldBy[0], { way: '.store <object Store> .visits <object Array> [] holds <object Visit>', objects: 2, kb: 6.8 });
+    assert.equal(out.heldBy.length, 2);
     assert.equal(out.more.find((m) => m.name === 'object Visit').more, 1);
     // the text of a string never leaves the comparison
-    assert.doesNotMatch(JSON.stringify(out), /someone|example/);
+    assert.doesNotMatch(JSON.stringify(out), /someone|example|visitor|answer/);
 });
 
 test('the long run and the open ports are only for a computer that GitHub starts for one job', () => {
