@@ -237,6 +237,9 @@ test('a read that reached its limit says "At least", and one that did not get to
     assert.match(file(rows, one, { savedCut: T0 + 30 * MIN }).lead, /^At least 2 visitor/, 'the saved side is read from its newest end');
     assert.match(file(rows, [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 of 1/);
     assert.equal(file([row(T0 + MIN, 'error')], [], { savedCut: T0 + 30 * MIN }).lead, 'No visitor sign off is known to be saved while this incident was open, of at least 1 that was sent.');
+    assert.equal(file([row(T0 + MIN, 'error')], []).lead, '0 of 1 sign off sent while this incident was open were saved.', 'both sides were read');
+    const early = row(T0 - 20 * SEC, 'saved', { committed_at: new Date(T0 + 5 * SEC) });
+    assert.match(file([early], [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 visitor sign off that came in shortly before/);
     assert.match(file(rows, one, { savedCut: T0 - MIN }).lead, /^2 visitor/);
     assert.equal(file(rows, [], { savedCut: END + MIN }).r.both, null, 'a read that never got to this time is no read of it');
     const none = file([], [], { savedCut: T0 + 30 * MIN });
