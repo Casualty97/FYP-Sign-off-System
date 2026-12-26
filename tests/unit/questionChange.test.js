@@ -269,4 +269,49 @@ test('a question that was deleted meanwhile keeps the typed words on the card, a
     await late.save();
     assert.deepEqual(plain(late.told), [['error', 'Nothing was saved: somebody else deleted this question.']]);
 });
+
+test('a list that is loaded again keeps what was typed and still knows what the card was opened with', async () => {
+    const page = editCard(SAVED), other = { ...SAVED, is_required: 0, display_order: 6 };
+    vm.runInContext([pick('updateQuestionManagementTable'), 'function editQuestionById(id) { questionEditSeen = questionSeen(window.questionsDataMap.get(id)); fillQuestionEdit(questionEditSeen); document.getElementById("edit-wording-same").checked = false; }'].join('\n'), page);
+    Object.assign(page, { window: { questionsDataMap: new Map() }, questionRowHtml: () => '' });
+    Object.assign(page.document, { activeElement: { blur() {} }, scrollingElement: { scrollTop: 0 } });
+    Object.assign(page.part('edit-question-form'), { dataset: { questionId: '7' }, contains: () => true });
+    page.updateQuestionManagementTable([other]);
+    assert.deepEqual([page.values().display_order, page.values().is_required], [6, false], 'nothing typed: the card shows what is saved now');
+    page.type(NEW);
+    page.part('edit-wording-same').checked = true;
+    page.updateQuestionManagementTable([{ ...other, is_required: 1 }]);
+    assert.deepEqual([page.values().question_text, page.values().is_required, page.part('edit-wording-same').checked], [NEW, false, true]);
+    page.reply = { status: 409, success: false, now: { ...page.values(), question_text: OLD, is_required: true } };
+    await page.save();
+    assert.equal(page.sent[0].seen.is_required, false, 'the save says what the card was opened with, so the server can refuse it');
+});
+
+test('Delete sends what the list showed, and a refused one says why under the new list', async () => {
+    const page = editCard(SAVED), seen = { question_text: OLD, display_order: 2, is_required: true, is_active: true };
+    vm.runInContext(pick('deleteQuestion'), page);
+    Object.assign(page, { open: false, window: { questionsDataMap: new Map([[7, SAVED]]) }, uiConfirm: async () => true });
+    page.sessionStorage.getItem = () => 'system_admin';
+    for (const [reply, told, loads] of [
+        [{ status: 409, success: false, now: { ...seen, question_text: NEW } }, `Not deleted. Somebody else changed this question in the meantime: it says "${NEW}" now.`, 1],
+        [{ status: 404, success: false }, 'Somebody else had already deleted this question.', 2],
+        [{ status: 500, success: false, error: 'Database error: x' }, 'The question was not deleted: Database error: x', 2],
+        [{ success: true, message: 'Question deactivated. Historical answers preserved.' }, 'The question already has answers, so it was turned off instead of deleted. Its answers are kept.', 3]
+    ]) {
+        page.reply = reply;
+        await page.deleteQuestion(7);
+        assert.deepEqual([page.told.pop()[1], page.loads, plain(page.sent.pop())], [told, loads, { seen }]);
+    }
+});
+
+test('Cancel loads the list again only after the question turned out to be gone', () => {
+    const page = editCard(SAVED), form = page.part('edit-question-form');
+    vm.runInContext(pick('closeEditQuestionModal'), page);
+    Object.assign(form, { closest: () => null, parentElement: {} });
+    page.closeEditQuestionModal();
+    assert.equal(page.loads, 0);
+    form.dataset.gone = '1';
+    page.closeEditQuestionModal();
+    assert.equal(page.loads, 1);
+});
 // <Jun Kai end>
