@@ -89,6 +89,13 @@ test('a sender address changed in place is a change too, with the same length', 
     fs.writeFileSync(FILE, text('first').replace('first@example', 'other@example'));
     await visitor();
     assert.deepEqual(sent, ['first > other@example.test']);
+    // and when the file has the time of the save before again
+    fs.utimesSync(FILE, 1000, 1000);
+    await visitor();
+    fs.writeFileSync(FILE, text('first').replace('first@example', 'third@example'));
+    fs.utimesSync(FILE, 1000, 1000);
+    await visitor();
+    assert.equal(sent.pop(), 'first > third@example.test');
 });
 
 test('two saves inside one tick of the clock are two changes', async (t) => {

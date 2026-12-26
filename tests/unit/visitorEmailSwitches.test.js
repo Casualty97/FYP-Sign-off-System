@@ -41,7 +41,9 @@ const inIt = ({ attachments, html, text }) => {
     const photo = attachments.length === 1;
     for (const body of [html, text]) assert.equal(PHOTO_SENTENCE.test(body), photo, 'the text speaks of a photo only when there is one');
     assert.equal(/cid:visit_photo/.test(html), photo);
-    return [photo, /Visitor passport badge/.test(html) && /Climate Champion/.test(text)];
+    const badge = /Visitor passport badge/.test(html);
+    for (const body of [html, text]) assert.equal(/Badge earned|Climate Champion/.test(body), badge, 'the text names a badge only when there is one');
+    return [photo, badge];
 };
 test.beforeEach(() => { mails = []; });
 
@@ -72,7 +74,7 @@ test('an email that waits follows the switches of the moment it goes out', async
         switches(ON);
         const counted = new Promise((resolve) => { count = (done) => { switches(after); setImmediate(done, null, { n: 0 }); resolve(); }; });
         const notes = [];
-        const sending = traceContext.runWith({ mark: (step, detail) => notes.push([step, detail]) }, () => send());
+        const sending = traceContext.runWith({ mark: (step, detail) => notes.push([step, detail]) }, () => send({ badges: [{ badgeName: 'Climate Champion' }], badgeName: 'Climate Champion', badgeNames: 'Climate Champion' })); // as the sign off sends it
         await counted;
         await sending;
         count = (done) => setImmediate(done, null, { n: 0 });
@@ -80,6 +82,8 @@ test('an email that waits follows the switches of the moment it goes out', async
     };
     assert.deepEqual(await waits({ ...ON, thankYouEmailEnabled: false }), ['email_done', { success: true }]);
     assert.deepEqual(inIt(mails.pop()), [false, true]);
+    assert.deepEqual(await waits({ ...ON, badgeEmailEnabled: false }), ['email_done', { success: true }]);
+    assert.deepEqual(inIt(mails.pop()), [true, false]);
     assert.deepEqual(await waits({ thankYouEmailEnabled: false, badgeEmailEnabled: false }), ['email_done', { success: false, none: true }]);
     assert.equal(mails.length, 0);
 });

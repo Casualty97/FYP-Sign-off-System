@@ -1135,7 +1135,10 @@ function adminLink(page) {
     try {
         const base = linkBase();
         return base && `${base}/admin#${page}`;
-    } catch { return ''; }
+    } catch (error) {
+        console.warn('⚠️ The address of the admin page is not known, so an email goes out without its link:', error.message);
+        return '';
+    }
 }
 // <Jun Kai end>
 
@@ -1182,6 +1185,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
             ...visitOptions,
             pledgeText,
             badgeNames,
+            includeBadge: includedBadges.length > 0, // <Jun Kai/>
             retentionDays: visitOptions.retentionDays || retentionDays,
             treeLeafMessage: visitOptions.treeLeafMessage || emailContent.visitSummaryTreeMessage
         });

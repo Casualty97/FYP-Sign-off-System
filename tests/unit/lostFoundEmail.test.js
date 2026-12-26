@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 const { create, request, settle } = require('./helpers/kioskRoutes');
 
 let said = [];
@@ -44,6 +45,11 @@ test('the email leads to the admin page with its full address, and says when the
     }
 });
 
+test('the address is only text in the email', async () => {
+    service.startEmail({ linkBase: () => 'https://10.1.2.3:3350/"><b>' });
+    assert.ok((await emailFor(REPORT)).html.includes('href="https://10.1.2.3:3350/&quot;&gt;&lt;b&gt;/admin#lost-found"'));
+});
+
 test('neither the contact of the visitor nor the photo is in the email', async () => {
     service.startEmail({ linkBase: () => 'https://10.1.2.3:3350' });
     const mail = await emailFor({ ...REPORT, itemPhotoDataUrl: PHOTO, itemPhotoName: 'umbrella.png' });
@@ -54,7 +60,9 @@ test('neither the contact of the visitor nor the photo is in the email', async (
 test('without an address the email has the words and no link', async () => {
     for (const linkBase of [() => '', () => { throw new Error('no network'); }]) {
         service.startEmail({ linkBase });
+        said = [];
         const mail = await emailFor(REPORT);
+        assert.equal(said.some((line) => /goes out without its link: no network/.test(line)), linkBase.toString().includes('no network'), 'an error is in the log');
         assert.ok(mail.text.endsWith(`The contact of the visitor is ${WORDS}`), mail.text);
         assert.doesNotMatch(mail.html, /<a |href/);
     }
@@ -74,5 +82,37 @@ test('the start of a server says that a mail account is loaded only when one is,
         assert.equal(code.split('emailService.startEmail({ linkBase: ').length, 2, server);
         assert.doesNotMatch(code, /Email service (not )?initialized successfully/);
     }
+});
+
+test('both servers link to the main server, at the address and with the scheme the main server has', () => {
+    const adapters = { 'VMware Network Adapter VMnet1': '192.0.2.1', 'vEthernet (WSL)': '192.0.2.2', 'Local 5': '192.0.2.3', Ethernet: '192.0.2.4', 'Wi-Fi': '192.0.2.5', 'Wi-Fi 2': '192.0.2.6' };
+    const codeOf = (server) => fs.readFileSync(path.join(__dirname, '../../backend', server), 'utf8').replace(/\r\n/g, '\n');
+    const cut = (code, from, to) => { const at = code.indexOf(from); assert.ok(at >= 0, from); return code.slice(at, code.indexOf(to, at) + to.length); };
+    // the server's own functions and the link it gives to startEmail, with stand ins for the PC around them
+    const linkOf = (server, picker, { names, https, env }) => {
+        const code = codeOf(server);
+        const pc = vm.createContext({
+            console: { log() {}, warn() {} }, process: { env, argv: [] }, localIP: 'localhost', certsDir: 'certs', sslOptions: https ? {} : null, PORT: Number(env.PORT) || 3000,
+            os: { networkInterfaces: () => Object.fromEntries(names.map((name) => [name, [{ family: 'IPv4', internal: false, address: adapters[name] }]])) },
+            require: (name) => (name === './core/httpsCert' ? { loadOnly: (dir) => (dir === 'certs' && https ? {} : null) } : require(path.join(__dirname, '../../backend', name)))
+        });
+        return vm.runInContext(`${cut(code, 'function getAllNetworkIPs() {', '\n}')}\n${cut(code, 'function getSelectedIP() {', '\n}')}\n${cut(code, picker, '\n}')}\n(${cut(code, 'emailService.startEmail({ linkBase: ', '` });').slice(36, -4)})()`, pc);
+    };
+    const names = Object.keys(adapters);
+    const orders = names.flatMap((first) => names.map((second) => [...new Set([first, second])])).concat([[], names, [...names].reverse()]);
+    const before = process.env.PREFERRED_INTERFACE;
+    try {
+        for (const env of [{}, { PREFERRED_INTERFACE: 'local 5' }, { SERVER_IP: '192.0.2.1', PORT: '3350' }]) {
+            if (env.PREFERRED_INTERFACE) process.env.PREFERRED_INTERFACE = env.PREFERRED_INTERFACE; else delete process.env.PREFERRED_INTERFACE;
+            for (const https of [true, false]) for (const order of orders) {
+                const main = linkOf('server.js', 'const addressNow = () => {', { names: order, https, env });
+                assert.equal(linkOf('kioskServer.js', 'function pickAddressQuietly(', { names: order, https, env }), main, `${order} ${JSON.stringify(env)}`);
+                assert.match(main, https ? /^https:/ : /^http:/);
+                assert.ok(main.endsWith(env.PORT ? ':3350' : ':3000'), main);
+            }
+        }
+        delete process.env.PREFERRED_INTERFACE;
+        assert.equal(linkOf('kioskServer.js', 'function pickAddressQuietly(', { names, https: true, env: {} }), 'https://192.0.2.6:3000');
+    } finally { if (before === undefined) delete process.env.PREFERRED_INTERFACE; else process.env.PREFERRED_INTERFACE = before; }
 });
 // <Jun Kai end>

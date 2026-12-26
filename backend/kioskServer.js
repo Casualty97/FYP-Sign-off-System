@@ -181,7 +181,7 @@ function getSelectedIP() {
   }
 
   if (!selectedIP) {
-    const availableIPs = getAllNetworkIPs();
+    const availableIPs = require('./core/pcAddress').likeMainServer(getAllNetworkIPs()); // <Jun Kai/>
     if (availableIPs.length > 0) {
       selectedIP = availableIPs[0].address;
       console.log(`📡 Using first available IP: ${selectedIP} (${availableIPs[0].interface})`);
