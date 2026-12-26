@@ -266,9 +266,25 @@ test('settings that are kept while the same folder refuses the test file are no 
         const page = await opened('D:\\Archives', { [SETTINGS]: { success: true, settings: settingsWith('D:\\Archives'), warnings: [], expired, folder: report }, [OVERVIEW]: [overview('D:\\Archives'), overview('D:\\Archives', report)] });
         page.part('va-lostfound-resolved').checked = true;
         await page.do('vaSaveSettings');
-        const text = `Archive settings saved.${middle} The archive folder has a problem: The server cannot write into D:\\Archives (EPERM). Choose another folder.`;
+        const text = `Archive settings saved.${middle} The archive folder has a problem, see Storage.`;
         assert.deepEqual([page.toasts, page.said.at(-1)], [[['warning', text]], text]);
         assert.deepEqual(page.status(), ['down Problem', 'The server cannot write into D:\\Archives (EPERM). Choose another folder.']);
+    }
+});
+
+test('while a save tests the folder the page says so, also after a refresh, and a save that fails brings the old words back', async () => {
+    for (const [answer, words] of [[{ status: 500, success: false, error: 'It did not work.' }, FOUND], [{ status: 409, success: false, expiring: { count: 1, bytes: 5 } }, FOUND], [{ success: true, settings: settingsWith('E:\\New'), warnings: [], folder: saved('E:\\New') }, READY]]) {
+        let finish;
+        const page = await opened('D:\\Archives', { [CHECK]: { success: true, folder: look('E:\\New') }, [SETTINGS]: () => new Promise((resolve) => { finish = () => resolve(answer); }), [OVERVIEW]: [overview('D:\\Archives'), overview('D:\\Archives'), overview('E:\\New')] });
+        page.type('E:\\New');
+        await page.do('vaCheckFolder');
+        await page.do('vaSaveSettings');
+        assert.equal(page.status()[0], 'muted Checking');
+        await page.load();
+        assert.equal(page.status()[0], 'muted Checking');
+        finish();
+        await page.settle();
+        assert.deepEqual(page.status(), words, String(answer.status));
     }
 });
 
@@ -309,9 +325,9 @@ test('a file whose folder did not answer is not called missing', async () => {
     }
 });
 
-test('the tile says that the last write failed, not that the folder cannot be used', async () => {
-    const sentence = 'On 26 Dec 2026, 2:10 am the server could not write a file into D:\\Archives: no permission. Press Check folder to test it again.';
-    for (const [more, value] of [[{ problem: sentence, failed: true }, 'Last write failed'], [{ problem: 'The folder D:\\Archives did not answer within 5 seconds.' }, 'Not usable']]) {
+test('the tile says that the last test failed, not that the folder cannot be used', async () => {
+    const sentence = 'On 26 Dec 2026, 2:10 am the server could not use the folder D:\\Archives: no permission. Press Check folder to test it again.';
+    for (const [more, value] of [[{ problem: sentence, failed: true }, 'Last test failed'], [{ problem: 'The folder D:\\Archives did not answer within 5 seconds.' }, 'Not usable']]) {
         const page = await opened('D:\\Archives', {}, saved('D:\\Archives', more));
         assert.deepEqual(page.status(), ['down Problem', more.problem]);
         assert.deepEqual([page.part('va-folder-value').textContent, page.part('va-folder-hint').textContent, page.part('va-folder-fact').classList.contains('is-problem')], [value, more.problem, true]);

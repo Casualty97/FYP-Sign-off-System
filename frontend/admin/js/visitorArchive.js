@@ -420,7 +420,7 @@ function vaRenderSummary() {
 
     const folder = d.folder || {};
     document.getElementById('va-folder-fact').classList.toggle('is-problem', !!folder.problem);
-    vaSetText('va-folder-value', folder.failed ? 'Last write failed' : folder.problem ? 'Not usable' : folder.freeBytes === null || folder.freeBytes === undefined ? '–' : `${vaBytes(folder.freeBytes)} free`);
+    vaSetText('va-folder-value', folder.failed ? 'Last test failed' : folder.problem ? 'Not usable' : folder.freeBytes === null || folder.freeBytes === undefined ? '–' : `${vaBytes(folder.freeBytes)} free`);
     vaSetText('va-folder-hint', folder.problem || folder.path || '–', folder.path || '');
 
     const running = d.running;
@@ -899,6 +899,9 @@ async function vaConfirmRisk(settings) {
 async function vaPutSettings(settings, password) {
     const buttons = [document.getElementById('va-save-btn'), document.getElementById('va-confirm-btn')];
     for (const button of buttons) button.disabled = true;
+    const before = vaFolderCheck;
+    vaFolderCheck = { typed: settings.folder, folder: { checking: true } }; // a drive that hangs takes 5 seconds
+    vaShowFolder();
     try {
         const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', password ? { ...settings, password } : settings);
         const expired = data.expired ? Number(data.expired.count) || 0 : 0;
@@ -908,12 +911,14 @@ async function vaPutSettings(settings, password) {
         vaData.folder = data.folder;
         vaRenderFolderStatus(data.folder);
         const { problem, testedAt } = data.folder || {};
-        const tested = problem ? ` The archive folder has a problem: ${vaSentence(problem)}` : testedAt ? ' A test file was written into the archive folder.' : '';
+        const tested = problem ? ' The archive folder has a problem, see Storage.' : testedAt ? ' A test file was written into the archive folder.' : '';
         const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
         showNotification(text, problem ? 'warning' : 'success');
         vaAnnounce(text);
         vaLoad();
     } catch (error) {
+        vaFolderCheck = before;
+        vaShowFolder();
         const target = vaFieldTarget(error.field);
         if (error.status === 409 && error.body && error.body.expiring) {
             vaStartConfirm(settings, error.body.expiring);

@@ -58,7 +58,7 @@ function whyNot(folder, { code = 'no code', late }) {
     if (code === 'ENOSPC') return `the drive is full (${code}). Make room on it, or choose a folder on another drive.`;
     if (['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN'].includes(code)) return `the drive cannot be reached (${code}). Connect it and try again, or choose another folder.`;
     if (path.parse(folder).root === folder) return `this is the drive itself (${code}). Choose a folder on the drive, for example ${path.join(folder, 'Archives')}.`;
-    if (['EACCES', 'EPERM', 'EROFS'].includes(code)) return `it is not allowed to write there (${code}). Ask the person who looks after the kiosk to allow it, or choose another folder.`;
+    if (['EACCES', 'EPERM', 'EROFS'].includes(code)) return `it is not allowed to write or delete files there (${code}). Ask the person who looks after the kiosk to allow it, or choose another folder.`;
     return `something went wrong (${code}). Try again, or choose another folder.`;
 }
 
@@ -75,7 +75,7 @@ async function tryFolder(folder) {
         return place ? { problem: place, place: true } : { problem: tooFull(target, free), folder: target };
     } catch (error) {
         if (error.late === false) return { problem: error.message }; // nothing was tried
-        return { problem: error.late ? error.message : `The server could not write a file into ${target}: ${whyNot(target, error)}`, folder: target, error };
+        return { problem: error.late ? error.message : `The server could not use the folder ${target}: ${whyNot(target, error)}`, folder: target, error };
     }
 }
 
@@ -111,7 +111,7 @@ async function savedReport() {
     const report = { ...await look(folder), saved: true, testedAt: counts && !last.problem ? at.toISOString() : null };
     if (report.problem || !counts || !last.problem) return report;
     const when = at.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
-    return { ...report, failed: true, problem: `On ${when} the server could not write a file into ${target}: ${last.problem} Press Check folder to test it again.` };
+    return { ...report, failed: true, problem: `On ${when} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };
 }
 
 // For files of the history: true, false, or null when nobody knows, because their folder did not answer. Each folder is read once

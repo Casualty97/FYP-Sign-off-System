@@ -173,7 +173,7 @@ async function presentFile(row) {
     if (row.file_state === 'expired') throw httpError(404, 'The archive file was deleted when its keep period ended.');
     if (row.file_state !== 'present' || !file) throw httpError(404, 'This run has no archive file.');
     const [there] = await folderTest.filesThere([file]);
-    if (there === null) throw httpError(503, `The folder ${row.folder} could not be opened. Check its drive, then try again.`);
+    if (there === null) throw httpError(503, `The server could not look into the folder ${row.folder}. An archive drive may not answer. Check the drives, then try again.`);
     if (!there) throw httpError(404, 'The archive file is missing.');
     return file;
 }

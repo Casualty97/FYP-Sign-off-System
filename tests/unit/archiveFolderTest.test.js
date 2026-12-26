@@ -154,7 +154,7 @@ test('a new folder that refuses is not saved: the settings, the old Ready and th
     zip(1, OLD);
     const { testedAt } = (await check({ saved: true })).body.folder;
     const bytes = fs.readFileSync(FILE);
-    const said = { EACCES: 'not allowed to write', EPERM: 'not allowed to write', EROFS: 'not allowed to write', ENOSPC: 'is full', ENOENT: 'cannot be reached', ENODEV: 'cannot be reached', ENXIO: 'cannot be reached', EIO: 'cannot be reached', UNKNOWN: 'cannot be reached', EBUSY: 'something went wrong' };
+    const said = { EACCES: 'not allowed to write or delete', EPERM: 'not allowed to write or delete', EROFS: 'not allowed to write or delete', ENOSPC: 'is full', ENOENT: 'cannot be reached', ENODEV: 'cannot be reached', ENXIO: 'cannot be reached', EIO: 'cannot be reached', UNKNOWN: 'cannot be reached', EBUSY: 'something went wrong' };
     for (const [code, words] of Object.entries(said)) {
         refuse(t, NEW, code);
         const { status, body } = await save({ folder: NEW, leaves: 'remove', keepFiles: { amount: 1, unit: 'years' } });
@@ -203,7 +203,7 @@ test('the saved folder itself refuses: the other settings are saved, and the pag
     assert.deepEqual([status, body.expired, body.folder.saved, body.folder.testedAt, body.folder.failed], [200, { count: 1, bytes: 1000 }, true, null, true], body.error);
     assert.deepEqual([settings.read().includePhotos, audits()[0]], [false, 'VISITOR_ARCHIVE_SETTINGS']);
     const later = await report();
-    assert.match(later.problem, /^On \d+ \w+ \d{4}, .*[ap]m the server could not write a file into .*not allowed to write there \(EACCES\)\..*Press Check folder to test it again\.$/);
+    assert.match(later.problem, /^On \d+ \w+ \d{4}, .*[ap]m the server could not use the folder .*not allowed to write or delete files there \(EACCES\)\..*Press Check folder to test it again\.$/);
     assert.deepEqual([later.testedAt, later.failed, later.problem.includes(OLD)], [null, true, true], 'the old Ready is over');
     fs.rmSync(OLD, { recursive: true });
     fs.writeFileSync(OLD, 'a file');
@@ -281,7 +281,7 @@ test('a run notes for the saved folder that it could write or not, and nothing f
     t.mock.restoreAll();
     refuse(t, OLD, 'EACCES');
     await assert.rejects(run(undefined), { status: 400, message: 'The archive folder cannot be used (EACCES).' });
-    assert.match((await report()).problem, /not allowed to write there \(EACCES\)/, 'the failed run at night is on the page');
+    assert.match((await report()).problem, /not allowed to write or delete files there \(EACCES\)/, 'the failed run at night is on the page');
 });
 
 test('a run that still waits for the old drive does not write over the note of the new folder', async (t) => {
@@ -374,7 +374,7 @@ test('a drive that hangs holds the page for 5 seconds once and then no longer. I
     await assert.rejects(runner.removeArchiveFile(row, 'deleted'), { status: 409 });
     assert.deepEqual(await runner.expireFiles({ amount: 1, unit: 'years' }), { count: 2, bytes: 2000 }, 'the timer goes on with the other folders');
     const looked = await send('POST', '/runs/1/verify');
-    assert.deepEqual([looked.status, looked.body.error, drive.held()], [503, `The folder ${HUNG} could not be opened. Check its drive, then try again.`, 1]);
+    assert.deepEqual([looked.status, looked.body.error, drive.held()], [503, `The server could not look into the folder ${HUNG}. An archive drive may not answer. Check the drives, then try again.`, 1]);
     await drive.end();
     assert.deepEqual([isReady(await report()), (await page()).totals.unchecked, fs.existsSync(path.join(HUNG, '1.zip'))], [true, undefined, true], 'the drive is back');
 });
