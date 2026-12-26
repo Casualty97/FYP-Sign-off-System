@@ -374,6 +374,16 @@ test('a deleted archive file is told as deleted when the database is away for a 
     };
     await runner.removeArchiveFile(await runner.getRunRow(id), 'deleted');
     assert.deepEqual([zips(), row(id).file_state], [0, 'deleted']);
+
+    // it stays away: the file is gone, so that is not called a failed delete, and a second try puts the history right
+    db.exec(`UPDATE visitor_archives SET file_state = 'present' WHERE id = ${id}`);
+    const run = await runner.getRunRow(id);
+    db.goAway();
+    await assert.rejects(runner.removeArchiveFile(run, 'deleted'), { status: 503, message: 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.' });
+    db.comeBack();
+    assert.equal(row(id).file_state, 'present');
+    await runner.removeArchiveFile(run, 'deleted');
+    assert.equal(row(id).file_state, 'deleted');
 });
 
 test('the wait ends after its time, and an error of another kind is told at once', async () => {

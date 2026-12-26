@@ -73,8 +73,7 @@ function updateRun(id, fields) {
 function readAutomationState() {
     const saved = readJson(paths.dataFile(STATE_FILE), {});
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
-    // a failure from before it was switched off and on again is over
-    return { ...saved, failingSince: saved.failingSince > settingsStore.read().automatic.enabledAt ? saved.failingSince : null };
+    return { ...saved, failingSince: saved.failingSince > settingsStore.read().automatic.enabledAt ? saved.failingSince : null }; // an older one is over: it was switched off and on
 }
 
 function writeAutomationState(next) {
@@ -618,7 +617,7 @@ async function removeArchiveFile(row, fileState) {
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
-    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])); // the file is gone by now
+    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'); });
 }
 
 // Finished runs whose zip is past the keep period (keepFiles.amount 0 keeps them forever)

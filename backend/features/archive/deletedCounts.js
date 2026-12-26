@@ -124,7 +124,7 @@ async function stillThere(table, ids) {
 // visitors: the condition on users for the visitors of these rows that go with them, so that none is left behind.
 // When the commit gets no answer, the database is asked what happened. error.commitUnknown: it could not be read either
 function deleteWhere(table, where, params, callback, visitors = null) {
-    let sent = { count: 0, ids: [] };
+    const sent = { count: 0, ids: [] };
     saveGate.deleteStep((checkpoint) => new Promise((resolve, reject) => {
         db().withTransaction((tx, finish) => {
             const all = async (sql, values) => {
@@ -144,8 +144,7 @@ function deleteWhere(table, where, params, callback, visitors = null) {
                     await deleteCounted({ all, run }, 'users', left.map((user) => user.id));
                 }
                 await checkpoint();
-                sent = { count, ids };
-                return sent;
+                return Object.assign(sent, { count, ids });
             })().then((result) => { finish(null, result); }, (error) => { finish(error); });
         }, (error, result) => (error ? reject(error) : resolve(result)));
     }), { maxTries: 3, waitMs: 20 * 1000 }).catch(async (error) => {
