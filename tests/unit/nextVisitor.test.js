@@ -33,7 +33,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     const field = (id) => get(id);
     lists.form.push(Object.assign(makeElement('details-form'), { reset() { field('user-name').value = ''; field('user-email').value = ''; } }));
     const document = {
-        body: makeElement('body'), documentElement: Object.assign(makeElement('html'), { style: { setProperty() {} } }), addEventListener: (type, work) => { documentListeners[type] = work; }, getElementById: get, createElement: (tag) => makeElement(tag),
+        body: makeElement('body'), documentElement: Object.assign(makeElement('html'), { style: { setProperty() {} } }), addEventListener: (type, work, first) => { documentListeners[type] = work; page.hearsFirst = first; }, getElementById: get, createElement: (tag) => makeElement(tag),
         querySelector: (selector) => (selector === '#questions-container .question-group' ? lists.groups[0] || null : get(selector)),
         querySelectorAll: (selector) => {
             if (selector.startsWith('form')) return selector.includes('#photo-input') ? [...lists.form, get('photo-input')] : lists.form;
@@ -406,21 +406,27 @@ test('a sign off that never got an answer ends with its visitor: the next one se
 });
 
 test('a sign off that gets no answer leaves the screen like every other page, with the name on it', async () => {
-    const page = openPage();
-    page.answer = () => new Promise(() => {});
-    page.run("userData.name = 'Visitor A'; showFlowPage('confirmation-page'); startInactivityTimer()");
-    await page.pass(5 * 60000);
-    page.run('finalSubmit()');
-    await page.pass(9 * 60000);
-    assert.equal(page.shown(), 'confirmation-page');
-    await page.pass(40000);
-    assert.equal(page.get('idle-timeout-modal').style.display, 'flex');
-    page.run('stayOnForm()'); // "Keep Going"
-    assert.equal(page.get('idle-timeout-modal').style.display, 'none');
-    await page.pass(9 * 60000);
-    assert.deepEqual([page.shown(), page.run('userData.name')], ['confirmation-page', 'Visitor A']);
-    await page.pass(60000);
-    assert.deepEqual([page.shown(), page.run('userData.name')], ['start', undefined]);
+    for (const keepsGoing of [false, true]) {
+        const page = openPage();
+        const warning = () => page.get('idle-timeout-modal').style.display;
+        page.answer = () => new Promise(() => {});
+        page.run("userData.name = 'Visitor A'; showFlowPage('confirmation-page'); startInactivityTimer()");
+        await page.pass(5 * 60000);
+        page.run('finalSubmit()');
+        await page.pass(9 * 60000);
+        assert.deepEqual([page.shown(), warning()], ['confirmation-page', 'none']); // the time counts from Submit
+        await page.pass(40000);
+        assert.equal(warning(), 'flex');
+        if (keepsGoing) {
+            page.run('stayOnForm()');
+            assert.equal(warning(), 'none');
+            await page.pass(9 * 60000);
+            assert.deepEqual([page.shown(), page.run('userData.name')], ['confirmation-page', 'Visitor A']);
+            await page.pass(40000);
+        }
+        await page.pass(20000);
+        assert.deepEqual([page.shown(), page.run('userData.name')], ['start', undefined]);
+    }
 });
 
 test('a thank you page that cannot be drawn to its end still ends the sending and goes back by itself', async () => {
@@ -752,7 +758,9 @@ test('the moving preview of a boomerang ends with its page, and runs only once',
     drawn.splice(0).forEach((end) => end());
     await settle();
     assert.equal(page.intervals(), before + 1);
-    page.run('stopBoomerangPreview()');
+    page.run('showLandingPages()');
+    assert.equal(page.intervals(), before);
+    page.run("boomerangFrames = ['1', '2']; showFlowPage('style-page')");
     start();
     page.run('goHomeFromFeedbackForm()');
     drawn.splice(0).forEach((end) => end());
@@ -761,6 +769,12 @@ test('the moving preview of a boomerang ends with its page, and runs only once',
 });
 
 test('a photo from the camera app that comes when the upload page is no longer open is nobody\'s photo', () => {
+    const other = openPage();
+    assert.equal(other.hearsFirst, true); // before the field itself, which starts handlePhotoUpload()
+    other.run("showFlowPage('details-page')");
+    const name = Object.assign(other.get('user-name'), { value: 'Visitor A' });
+    other.documentEvent('change', { target: name, stopPropagation() {} });
+    assert.equal(name.value, 'Visitor A'); // every other field stays as it is
     for (const open of [true, false]) {
         const page = openPage();
         page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
