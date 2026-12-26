@@ -321,7 +321,8 @@ async function makePackage({ out, stageApp, stageMysql, info, zipName }) {
     for (const f of fs.readdirSync(path.join(__dirname, 'package')).filter((f) => f.endsWith('.ps1'))) copyFile(path.join(__dirname, 'package', f), path.join(pkgDir, 'installer', f));
     copyFile(path.join(stageApp, '.shipped-assets.txt'), path.join(pkgDir, 'installer', 'shipped-assets.txt'));
     // the update check runs from the package with its own copy of the visitor path steps, never the old app's copy
-    copyFile(path.join(__dirname, 'package', 'update-check.js'), path.join(pkgDir, 'installer', 'update-check.js'));
+    // so does the stop sign of a closed app
+    for (const f of ['update-check.js', 'app-closed.js']) copyFile(path.join(__dirname, 'package', f), path.join(pkgDir, 'installer', f));
     copyFile(path.join(REPO, 'backend', 'features', 'maintenance', 'probes.js'), path.join(pkgDir, 'installer', 'probes.js'));
     step(`payload for ${zipName}`);
     zipDir(stageApp, path.join(pkgDir, 'payload', 'app.zip'));
