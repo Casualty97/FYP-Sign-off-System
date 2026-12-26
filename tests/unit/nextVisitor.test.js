@@ -22,7 +22,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
             id, value: '', textContent: '', innerHTML: '', src: '', disabled: false, hidden: false, files: [], style: {}, dataset: {}, width: 640, height: 480, className: '',
             classList: { add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), contains: (name) => classes.has(name),
                 toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); } },
-            addEventListener() {}, setAttribute() {}, scrollIntoView() {}, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, replaceWith: (other) => elements.set(id, other), cloneNode: () => Object.assign(makeElement(id), { src: element.src }),
+            addEventListener() {}, setAttribute() {}, scrollIntoView() {}, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, children: [], append: (...parts) => element.children.push(...parts), remove() {}, replaceWith: (other) => elements.set(id, other), cloneNode: () => Object.assign(makeElement(id), { src: element.src }),
             getContext: () => ({ clearRect() {} }), removeAttribute: (name) => { element[name] = ''; }, replaceChildren: () => { element.textContent = ''; element.innerHTML = ''; }
         };
         return element;
@@ -51,7 +51,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     const requests = [];
     const page = { get, lists, clock, requests, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
     const context = vm.createContext({
-        document, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortSignal: { timeout: (ms) => ({ ms }) },
+        document, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortController, AbortSignal: { timeout: (ms) => ({ ms }) },
         navigator: { mediaDevices: { getUserMedia: (wanted) => page.camera(wanted) } }, location: { search: '' },
         localStorage: { getItem: (key) => (key === 'kioskLanguage' ? language : null), setItem() {} },
         Date: class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } },
@@ -65,6 +65,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
         waitForBackgroundIfNeeded: async () => {}, getBackgroundCompositeCanvas: () => null, getVisibleFlowPageId: () => null, shouldSkipFlowSlideTransition: () => true, getFlowPageOrderIndex: () => 0, BACKGROUND_IN_BOOMERANG: true
     });
     context.window = context;
+    context.getComputedStyle = (element) => ({ display: element.style.display || 'block' });
     context.self = context; context.top = context;
     context.addEventListener = (type, work) => { listeners[type] = work; };
     get('#feedback-page .consent-button').innerHTML = 'Continue to Pledge';
@@ -250,6 +251,32 @@ test('the visitor passport that comes late is not shown to the next visitor', as
     page.run("showFlowPage('thankyou-page'); userData.email = 'b@example.com'; refreshVisitorPassportHistory({})");
     await page.pass(3000);
     assert.match(page.get('passport-title').textContent, /Visitor A/); // the same answer is shown to the visitor who asked for it
+});
+
+test('a sign off that is saved starts the idle time of the thank you page', async () => {
+    const page = openPage();
+    page.answer = async (url) => ({ ok: true, json: async () => (url.endsWith('/submit-feedback') ? { success: true, data: { emailQueued: true } } : {}) });
+    page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; }); showFlowPage('confirmation-page'); startInactivityTimer()");
+    await page.pass(5 * 60000);
+    page.run('finalSubmit()');
+    await page.pass(0);
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(9 * 60000);
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(60000);
+    assert.equal(page.shown(), 'start');
+});
+
+test('the closed screen ends the visit behind it, its camera too', async () => {
+    const page = openPage();
+    const camera = await atCamera(page);
+    page.run("userData.name = 'Visitor A'");
+    page.answer = async (url) => ({ ok: true, json: async () => (url === '/api/status' ? { online: true, open: false, startedAt: 'x' } : {}) });
+    vm.runInContext(fs.readFileSync(path.join(JS, 'heartbeat.js'), 'utf8'), page.context, { filename: 'heartbeat.js' });
+    await settle();
+    assert.equal(camera.track.readyState, 'ended');
+    assert.equal(page.run('userData.name'), undefined);
+    assert.equal(page.shown(), 'start');
 });
 
 // ---------------------------------------------------------------- photos that end late
