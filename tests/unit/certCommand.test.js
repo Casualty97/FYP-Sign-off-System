@@ -14,8 +14,15 @@ const asItem = (pem) => {
     const cert = new crypto.X509Certificate(pem);
     return { thumbprint: certCommand.thumbprint(cert), cert };
 };
+// the library makes one that cannot be read about once in 65,000 times (see makeCert in backend/core/httpsCert.js)
+function generate(...given) {
+    for (;;) {
+        const made = selfsigned.generate(...given);
+        try { new crypto.X509Certificate(made.cert); return made; } catch { /* once more */ }
+    }
+}
 const mine = () => asItem(httpsCert.makeCert({ addresses: [] }).cert);
-const other = () => asItem(selfsigned.generate([{ name: 'commonName', value: 'Some other root' }], { days: 30, algorithm: 'sha256' }).cert);
+const other = () => asItem(generate([{ name: 'commonName', value: 'Some other root' }], { days: 30, algorithm: 'sha256' }).cert);
 
 test('trust: this PC\'s certificate is added, earlier ones of this PC and the leaked one are taken away, others stay', () => {
     const current = mine();
@@ -35,8 +42,8 @@ test('trust: nothing to do when this PC already trusts its certificate and nothi
 });
 
 test('the leaked certificate is found by its key, so any certificate made on that key is taken away too', () => {
-    const leakedPair = selfsigned.generate([{ name: 'commonName', value: '192.168.1.73' }], { days: 30 });
-    const again = selfsigned.generate([{ name: 'commonName', value: 'another name' }], { days: 30, keyPair: { privateKey: leakedPair.private, publicKey: leakedPair.public } });
+    const leakedPair = generate([{ name: 'commonName', value: '192.168.1.73' }], { days: 30 });
+    const again = generate([{ name: 'commonName', value: 'another name' }], { days: 30, keyPair: { privateKey: leakedPair.private, publicKey: leakedPair.public } });
     const leakedKey = certCommand.keyHash(new crypto.X509Certificate(leakedPair.cert));
     const plan = certCommand.planTrust([asItem(again.cert)], mine().cert, [leakedKey]);
     assert.equal(plan.remove.length, 1);

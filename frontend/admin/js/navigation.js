@@ -784,9 +784,7 @@ function showPage(pageName) {
         loadTimerCountdownSetting();
     } else if (pageName === 'server-schedule') {
         loadSchedules();
-        loadServerMode();
         checkServerStatus();
-        loadAutomationStatus();
         startServerStatusPolling();
     } else if (pageName === 'form-management') {
     loadFormUISettings();

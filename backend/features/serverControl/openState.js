@@ -3,9 +3,9 @@
 // "Is the kiosk open now?" for the kiosk page. Both servers put the answer into GET /api/status, and the page shows a
 // closed screen while it is not (frontend/feedback/js/heartbeat.js). No program is stopped for this.
 // Closed in two cases:
-//  - Manual mode and an admin pressed Close kiosk (Server Schedule): closed until Start kiosk or a switch of mode,
-//    also after a restart (the mark is kept in the mode file). byAdmin says so, without the admin's name, because
-//    GET /api/status is public.
+//  - Manual mode and an admin pressed Close kiosk (Operating Hours): closed until Start kiosk is pressed, also after a
+//    restart (the mark is kept in the mode file). Automatic mode only sets the mark aside: back in manual mode it counts
+//    again. byAdmin says so, without the admin's name, because GET /api/status is public.
 //  - Automatic mode, the automation is on on this machine (KIOSK_AUTOMATION), at least one policy is enabled, and the
 //    policies say the kiosk is off now.
 // Manual mode without Close kiosk, automation off or dry-run in Automatic mode, or no enabled policy at all: open, so
@@ -58,10 +58,22 @@ function current(nowMs = Date.now()) {
     return state;
 }
 
-// for the tests
 function reset() {
     cached = null;
 }
 
-module.exports = { work, policiesInForce, hoursKnown, current, reset, CACHE_MS };
+// After an admin changed the mode or the policies: a History line when the kiosk page opens or closes because of it.
+// before: how work() read the two files until then. Both answers are for the same moment, so no other change slips in
+function noteChange(before, because) {
+    reset();
+    try {
+        const now = new Date();
+        const was = work({ ...before, now });
+        const is = work({ now });
+        if (was.open === is.open) return;
+        control.recordEvent(is.open ? 'opened' : 'closed', `The kiosk page ${is.open ? 'opened' : 'closed'}, because ${because(is)}`);
+    } catch (error) { console.error('⚠️ Could not write down what a change of Operating Hours did:', error.message); }
+}
+
+module.exports = { work, policiesInForce, hoursKnown, current, reset, noteChange, CACHE_MS };
 // <Jun Kai end>
