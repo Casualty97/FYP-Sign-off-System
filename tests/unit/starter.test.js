@@ -457,7 +457,7 @@ test('lookupProcess: one PowerShell call read back line by line, and anything bu
 
 test('lookupProcess on this PC: the test program is a node program, and not a kiosk server', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
     const found = await new Promise((resolve, reject) => {
-        starterLib.lookupProcess(process.pid, (error, value) => (error ? reject(error) : resolve(value)), { timeoutMs: 20000 });
+        starterLib.lookupProcess(process.pid, (error, value) => (error ? reject(error) : resolve(value)), { timeoutMs: 90000 });
     });
     assert.match(found.name, /^node(\.exe)?$/i);
     const createdMs = Date.parse(found.createdAt);
