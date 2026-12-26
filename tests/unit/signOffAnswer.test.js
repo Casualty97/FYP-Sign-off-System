@@ -141,7 +141,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     page.rfResend(); page.rfResend();
     say(false);
     await settle();
-    assert.deepEqual([asked, posts], [['It goes to the address that is stored for this sign off. The visitor may get it twice. Check the address on the Feedback page first.'], []], 'Cancel sends nothing');
+    assert.deepEqual([asked, posts], [['It goes to the address that is stored for this sign off. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
     page.role = 'admin';
     page.rfResend();
     assert.match(asked[1], /twice\. Ask a system admin to check the address first\.$/);

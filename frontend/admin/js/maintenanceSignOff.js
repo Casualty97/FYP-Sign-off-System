@@ -81,7 +81,7 @@ async function rfResend() {
     const go = await uiConfirm({
         title: 'Send the thank you email now?', confirmText: 'Send it',
         message: 'It goes to the address that is stored for this sign off. The visitor may get it twice. '
-            + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address on the Feedback page first.' : 'Ask a system admin to check the address first.')
+            + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address first, on the Feedback or the Archived Feedback page.' : 'Ask a system admin to check the address first.')
     });
     rf.asksFirst = false;
     rfHoldFocus();
