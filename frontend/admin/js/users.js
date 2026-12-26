@@ -523,6 +523,16 @@ async function handleEditUser(event, userId) {
         return;
     }
     
+    // <Jun Kai start> nobody takes the own rights away by accident: another System Admin has to give them back
+    const own = String(userId) === sessionStorage.getItem('accountId');
+    const loses = own && role !== 'system_admin';
+    if (loses && !await uiConfirm({
+        title: `Change your own role to ${formatRoleName(role)}?`,
+        message: 'You lose this page and the other System Admin pages as soon as it is saved. Only another System Admin can give the role back.',
+        confirmText: 'Change my role', danger: true
+    })) return;
+    // <Jun Kai end>
+
     try {
         const updateData = {
             username,
@@ -550,7 +560,8 @@ async function handleEditUser(event, userId) {
         if (data.success) {
             showNotification(`Account ${username} saved.`, 'success'); // <Jun Kai/>
             closeEditUserModal();
-            loadUserManagementData(); // <Jun Kai/> both lists, so both tab counts stay right
+            if (own) adminAccountIs(username, role); // <Jun Kai/> the header and the menu of this page
+            if (!loses) loadUserManagementData(); // <Jun Kai/> both lists, so both tab counts stay right
         } else {
             errorDiv.textContent = data.error || 'Failed to update user';
             errorDiv.style.display = 'block';

@@ -85,7 +85,7 @@ const KNOWN_LINES = [
     "app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user ? readGuard(req, res, next) : next()));", 'app.use(adminSessions.dropEnded);',
     "app.use(load('./core/pageGates').middleware(paths.FRONTEND));", 'app.use(express.static(paths.FRONTEND));',
     "app.use('/api/admin', rememberRestore);", "app.use('/api/pledgeboard/admin', rememberRestore);",
-    "app.use(load('./core/auditActions').watch);",
+    "app.use('/api', load('./core/signedInAs').watch);", "app.use(load('./core/auditActions').watch);",
     "app.use('/api/feedback', submissionTrace.watchSubmissions('main'));",
     "app.use('/api/feedback', load('./features/trace/submissionTrace').watchSubmissions('kiosk'));",
     "app.use('/api/feedback', load('./core/requestAddress').watch);",
