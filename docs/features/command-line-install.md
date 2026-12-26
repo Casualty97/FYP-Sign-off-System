@@ -209,7 +209,8 @@ next run does then:
   names the backup. A developer decides which database counts. If it is the present one, delete
   `data\update-unfinished.json` and run `install.cmd` again: it goes on with every sign off in it. The installer does not load
   the backup in this case, a developer has to do that by hand.
-- Its uninstaller removed the kiosk and kept the data: the next `install.cmd` loads the backup first, by the rules below.
+- Its uninstaller removed the kiosk and kept the data: the next `install.cmd` loads the backup first, by the rules below. When
+  there was no `app` folder, that uninstaller has deleted the photos and the key (see Uninstall).
 
 A new install over kept data changes that database too, so it makes the same backup and the same note before it does.
 

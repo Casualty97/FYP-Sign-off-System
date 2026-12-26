@@ -38,7 +38,7 @@ function Tick([string]$What) {
     if ($script:n -ne $script:cut) { return }
     $script:cut = -1
     $script:at = $What
-    Copy-Folder $root $frozen
+    Copy-Folder $script:root $script:frozen # the function that was cut off can have a $Root of its own
     throw 'the PC went off'
 }
 function Copy-Folder([string]$From, [string]$To) {
