@@ -29,6 +29,7 @@ function setQuestionStatus(type, message) {
     if (!message) { el.innerHTML = ''; return; }
     const tone = type === 'success' ? 'ok' : type === 'error' ? 'down' : 'info';
     el.innerHTML = uiPill(tone, message);
+    if (type === 'error') el.scrollIntoView({ block: 'center' }); // the line stands above a long list: a refused Delete must be seen
 }
 
 // escapeHtmlSafe comes from vips.js, which loads after this file, so it is only called when the page is used

@@ -304,6 +304,17 @@ test('Delete sends what the list showed, and a refused one says why under the ne
     }
 });
 
+test('a refusal is brought into view, because its line stands above the whole list', () => {
+    const page = editCard(SAVED), line = page.part('questions-status');
+    let shown = 0;
+    line.scrollIntoView = () => { shown += 1; };
+    vm.runInContext(`function uiPill(tone, text) { return tone + ': ' + text; }\n${pick('setQuestionStatus')}`, page);
+    page.setQuestionStatus('success', 'Question saved.');
+    assert.deepEqual([line.innerHTML, shown], ['ok: Question saved.', 0]);
+    page.setQuestionStatus('error', 'Not deleted.');
+    assert.deepEqual([line.innerHTML, shown], ['down: Not deleted.', 1]);
+});
+
 test('Cancel loads the list again only after the question turned out to be gone', () => {
     const page = editCard(SAVED), form = page.part('edit-question-form');
     vm.runInContext(pick('closeEditQuestionModal'), page);
