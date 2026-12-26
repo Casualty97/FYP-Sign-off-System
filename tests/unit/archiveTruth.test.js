@@ -428,7 +428,7 @@ test('the page knows why and since when the automatic archive does not work', as
     db.before = (sql) => (/^\s*SELECT/.test(sql) && /FROM feedback/.test(sql) ? errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true }) : null);
     await scheduler.tick(at(11));
     db.before = () => null;
-    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.error, auto().failures], [at(11).toISOString(), 'The database did not answer.', undefined]);
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.error, auto().failures], [at(11).toISOString(), 'The database did not answer.', null]);
 });
 
 test('an automatic run that was ended later tells its real end', async () => {
