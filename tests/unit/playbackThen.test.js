@@ -258,8 +258,9 @@ const noCount = (title) => title.replace(/ \(\d+ .*\)$/, '');
 const boxes = (nodes) => ['pc', 'database'].map((k) => nodes[k].s + (nodes[k].s === 'ok' ? '' : ' ' + nodes[k].line)).join(' | ');
 
 // A path check every 5 minutes with these save steps, looked at 40 s later by the real alarm code, and a health round 20 s
-// after that. seen: what the live twin showed when each check had answered and after each health round
-async function lived(steps) {
+// after that. seen: what the live twin showed when each check had answered and after each health round. late: how many checks
+// ran before the alarms were switched on
+async function lived(steps, late = 0) {
     let now = T;
     const runs = [], seen = [], health = [{ check_key: 'disk', t: T - MIN, status: 'ok', summary: '' }], store = memoryStore();
     const engine = createEngine({ store, now: () => new Date(now), settings: () => ({ clearAfterMinutes: 10, cooldownMinutes: 30, intervalSeconds: 60, detectors: DETECTORS }),
@@ -276,7 +277,7 @@ async function lived(steps) {
         runs.push({ at: iso(at), state: SAVE[name].state, trigger: 'timer', steps: list });
         await look(at + (name === 'photo' || name === 'off' ? 6010 : name === 'skipped' ? 10 : 100));
         now = at + 40 * SEC;
-        await engine.tick();
+        if (i >= late) await engine.tick();
         health.push({ check_key: 'disk', t: at + MIN, status: 'ok', summary: '' });
         await look(at + MIN);
     }
@@ -301,11 +302,14 @@ const cases = {
     'the save, then photos': ['down', 'down', 'down', 'photo', 'photo', 'photo', 'photo', 'photo', 'ok', 'ok'],
     'there and back': ['photo', 'photo', 'photo', 'photo', 'down', 'down', 'photo', 'photo', 'photo', 'down', 'down', 'down', 'down', 'down'],
     'a check in between that says nothing about it': ['down', 'down', 'photo', 'off', 'photo', 'photo', 'skipped', 'photo', 'photo', 'ok'],
+    'photos after it, then nothing is known': ['down', 'down', 'photo', 'photo', 'photo', 'photo', 'off', 'off', 'off', 'off', 'off', 'off'],
+    'closed, and back for a shorter time': ['down', 'down', 'down', 'down', 'down', 'ok', 'ok', 'ok', 'down', 'down', 'photo', 'photo', 'photo', 'photo'],
+    'alarms switched on late': ['photo', 'photo', 'photo', 'photo', 'photo', 'photo', 'down', 'down', 'photo', 'photo', 'photo', 'photo'],
     'closed and back': ['down', 'down', 'down', 'down', 'ok', 'ok', 'ok', 'photo', 'photo', 'photo', 'photo', 'down', 'down', 'photo', 'photo', 'photo']
 };
 
 for (const [name, steps] of Object.entries(cases)) test('the playback colours the box that the live twin coloured: ' + name, async () => {
-    const { seen, rows } = await lived(steps), data = await loaded(rows);
+    const { seen, rows } = await lived(steps, name === 'alarms switched on late' ? 5 : 0), data = await loaded(rows);
     const wrong = seen.map((live) => [live, plain(played(data, live[0]))]).filter(([live, then]) => JSON.stringify(live) !== JSON.stringify(then));
     assert.deepEqual(wrong, []);
 });
@@ -333,6 +337,12 @@ test('a photo fault with nothing recorded of then keeps the box that fits the wo
     assert.deepEqual(await told({ ...none, row: { ...rows.row, evidence: null } }, noEvents), ['ok | warn Fault open', today]);
     // the checks cannot be read, or hold no reason (before migration 018): nothing shows that the fault changed
     for (const more of [none, { detail: [] }]) assert.match((await told(more)).join(), /warn (Fault open|Needs a look),Sign offs may not be saved, critical$/);
+    // the checks from before the first one down are not loaded: one that is down is no alarm yet, as live
+    const { seen, rows: photo } = await lived(['photo', 'photo', 'photo', 'down']), t = T + 16 * MIN;
+    assert.deepEqual(plain(played(await loaded({ ...photo, walks: photo.walks.slice(3) }), t)), seen.find((live) => live[0] === t));
+    // each change is sent once
+    const { stretches: [s] } = (await loaded((await lived(cases['there and back'])).rows)).incidents[0];
+    assert.deepEqual([s.state, ...s.worse.map((w) => w.state)], ['warn', 'down', 'warn', 'down']);
     // and no other incident is sent a state
     assert.equal((await loaded({ ...rows, row: { ...rows.row, subject: 'db' } })).incidents[0].evidence, undefined);
 });

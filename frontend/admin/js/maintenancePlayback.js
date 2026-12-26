@@ -76,7 +76,7 @@ const maintenancePlayback = (() => {
         if (!s || !s.title || !s.severity) return { later: true };
         const worse = list(s.worse).filter((w) => num(w.at) <= t).pop();
         const { title = s.title, severity, state } = worse || s;
-        return { title, severity, past: !!s.past, foundAt: s.foundAt, ...(state ? { evidence: { state } } : {}) };
+        return { title, severity, past: !!s.past, foundAt: s.foundAt, evidence: { state } };
     }
     // the words for an incident of a past moment (from stateAt). The facts that are not from then stand first, where a long
     // title does not push them out of the row

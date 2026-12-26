@@ -155,7 +155,7 @@ function withSaveState(s, walks) {
             continue;
         }
         const state = c.step.state === 'down' ? 'down' : c.step.detail ? 'warn' : null;
-        inRow = state && state === last ? inRow + 1 : 1;
+        inRow = state === last ? inRow + 1 : 1;
         last = state;
         if (c.at <= s.from) longest = inRow;
         else if (state && critical && inRow > longest) {
