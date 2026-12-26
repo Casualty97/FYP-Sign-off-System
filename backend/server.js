@@ -505,7 +505,11 @@ app.get('/api/server-info', signedInOrThisPc, (req, res) => { // <Jun Kai/> a si
 app.get('/api/generate-qr', async (req, res) => {
     try {
         const protocol = sslOptions ? 'https' : 'http';
-        const url = `${protocol}://${addressNow()}:${PORT}/feedback`; // <Jun Kai/> the address the PC has now
+        // <Jun Kai start> the address the PC has now, and whether a tablet can use it (core/pcAddress.js)
+        const address = addressNow(), chosen = address === process.env.SERVER_IP || process.argv.includes(`--ip=${address}`);
+        const forTablets = require('./core/pcAddress').forTablets(getAllNetworkIPs(), address, chosen);
+        const url = `${protocol}://${address}:${PORT}/feedback`;
+        // <Jun Kai end>
         
         
         const qrSvg = await QRCode.toString(url, {
@@ -525,7 +529,8 @@ app.get('/api/generate-qr', async (req, res) => {
             url: url,
             ip: localIP,
             interface: interfaceName,
-            port: PORT
+            port: PORT,
+            forTablets // <Jun Kai/>
         });
     } catch (error) {
         console.error('Error generating QR code:', error);

@@ -1210,7 +1210,7 @@ recovers.
 
 - Who: a teammate with a System Admin account, and a second person who watches the admin page on another device
   and writes down the times.
-- Where: drills A, B and C are done on the centre's devices (the wall PC that runs the kiosk, and one kiosk
+- Where: drills A, B, C and F are done on the centre's devices (the wall PC that runs the kiosk, and one kiosk
   tablet). Drills D and E stop the database and are done on the team's test VM or a spare PC only, never at the centre.
 - When: while the centre is closed to visitors, but inside the operating hours of the kiosk. Drill A takes the wall
   screen down for several minutes.
@@ -1552,6 +1552,47 @@ Undo: step 3. Then stop the servers with Ctrl+C and start the kiosk with `start-
 - Pass: both servers still run after step 2, and all of step 4 works without a restart of anything.
 - Fail: "Process ended" for one of the two servers, a tablet page without questions 2 minutes after step 3, or
   anything that only works after a restart of the kiosk.
+
+### Drill F: nine short tries for the card of a silent tablet
+
+Why: when a named tablet stops reporting, the incident shows one card. It lists what the screen of the tablet can
+show and what to do then (`backend/features/aiops/tabletCard.js`). The lines were played through a model of the
+tablet, the Wi-Fi and the server PC, not on a real tablet. These nine tries show whether the card fits the real one.
+
+Before the tries: give the tablet a name on "System Health", "Tablets" and wait until it shows as Online. Write down
+the tablet, its browser with the version, and the address of the kiosk page. A named tablet opens an incident after
+10 quiet minutes, so open "Maintenance and Diagnostics" then and use the card of that incident. "Send test incident" with
+a test tablet shows the same card at once, but it says that it is a test.
+
+For each try: do what the second column says, look at the tablet without touching it, write down what it shows, and
+then do only what the card says. Try 5, 6, 8 and 9 stop every tablet of the room, and 5, 8 and 9 change the network or the
+server PC. Do those only after the owner has said yes, and never while the kiosk is open to visitors.
+
+| Try | What to do | What the card expects | How to undo it | What was seen |
+|---|---|---|---|---|
+| 1. The tablet is asleep | Press its power button once and wait 10 minutes. | Dark. After "switch it on" it reports again by itself. | Switch it on. | |
+| 2. The tablet has no power | Switch it off completely. | Dark. After it started, its browser is not on the kiosk page, so the page has to be opened again. | Switch it on and open the kiosk page. | |
+| 3. Another app is in front | Open another app and leave it open for 10 minutes. | "An error page, or anything else". Opening the kiosk page again ends it. Also write down whether the tablet stops reporting at all. | Open the kiosk page. | |
+| 4. The Wi-Fi of the tablet is off | Switch it off with the kiosk page open. Then do it once more and load the page again while it is off. | First "The kiosk is offline", and it comes back by itself after joining the Wi-Fi. The second time an error page of the browser, and the page has to be opened again. | Switch the Wi-Fi on. | |
+| 5. The router has no power (owner) | Take the power of the Wi-Fi router away for 10 minutes. | "The kiosk is offline", and the Wi-Fi of the kiosk is not in the list of the tablet. | Give it power again. | |
+| 6. The server PC is off the network | Pull the network cable of the server PC, or switch its Wi-Fi off. | "The kiosk is offline". On the server PC itself the card sends you to the server PC first and shows no address and no code. When only the adapter of a virtual machine has an address, it says that the address is not known. | Put the cable back in. | |
+| 7. The browser data is gone | Clear the data of the browser for the kiosk page, then open the page again. Do it once more with the page open on a phone too. | The page works, but the tablet counts as a new one: an entry that begins with dev- is Online and the named one goes Offline. Clearing the old name and giving it to the new entry ends it. With the phone in the list, closing the page on the tablet shows which entry is the tablet. | Give the name to the new entry. | |
+| 8. The server PC has a new address (owner) | Let the router give the server PC another address. | The open page shows "The kiosk is offline" and never comes back. The page at the new address asks about the connection again, and the tablet counts as a new one. | Give the PC its old address, open the kiosk page with it on the tablet, and give the name back to the entry that is Online then. | |
+| 9. The certificate is new (owner) | Run `kiosk-cert.cmd renew` on the server PC (docs/features/command-line-install.md) and restart the kiosk. | A warning of the browser. Write down its exact words, what has to be pressed to go on, and whether the open page shows "The kiosk is offline" first. | There is no way back to the old one. Go past the warning on every other tablet too. | |
+
+What to write down for each try: what the tablet showed word for word, which line of the card you took, whether that
+line ended it, and the minutes until "System Health" showed the tablet as Online.
+
+- Pass: the line that fits the screen ends the fault, or the card leads on to "Not solved yet?" and that ends it.
+- Fail: the tablet shows something that no line fits, a line cannot be done on this tablet, or the card goes round in
+  circles. Write down the words on the tablet, so the line can be changed.
+- Not proven: the try was not done. An empty column means that nobody has seen it.
+
+The limit of the line about the warning: the kiosk makes its own certificate, so a browser warns about it. The card lets
+staff go past the warning only after they compared the address in the bar with the address on the card. That keeps them
+from a wrong page. It does not keep them from somebody on the same Wi-Fi who pretends to be the server PC at the same
+address. The line stays because without it a new certificate and a new address have no way out for staff. Once the
+tablets trust the certificate of the kiosk, no warning comes any more and the line can go.
 
 ### Stop conditions and record for check 4
 
@@ -1925,6 +1966,15 @@ Device recovery:
 - With "Email every admin about faults" on, a drill sends real emails to every active admin.
 - A closed wall browser opens an incident after 10 to 12 minutes while the kiosk is open, but nothing opens it again
   (drill B1). Nothing can tell whether the monitor of the wall is on.
+- Nothing of the card of a silent tablet was seen on a real tablet yet (drill F).
+- When the server PC is on no network, other places still show a code that leads nowhere. The start page of a kiosk
+  screen on that PC and its previews on the admin page show a code for `https://localhost:3000/feedback`, for an address that
+  Windows made up (169.254), or for the adapter of a virtual machine. A phone that scans it opens nothing. They ask for
+  a new code every 25 seconds, so the right one comes back with the network. A page that gets no answer keeps the
+  code it had. Not repaired: the start page is not part of the card.
+- A PC with two networks has two addresses, and the kiosk hands out one of them. Set `SERVER_IP` in `backend/.env` when it is
+  the wrong one for the tablets. An adapter that is on but has only an address that Windows made up can be picked before
+  the real one. The card then shows no address, and the other places show the wrong one.
 - No fix of the kiosk starts its own MySQL. After a normal stop of the service, a person has to start it (drill D).
   Windows is set to start the service again only when the MySQL program ended by itself, and no drill on this page
   tests that (`Install-MySqlService` in `scripts/install/package/KioskMachine.ps1`).

@@ -152,7 +152,7 @@ async function deleteSelectedArchive() {
 
         if (!data.success) {
             console.error('❌ Error deleting selected:', data.error);
-            throw new Error(data.error || `The records were not deleted (server answer ${response.status})`); // <Jun Kai/>
+            throw new Error(data.error || `The server answered with status ${response.status}. Load the page again to see whether the records are still there.`); // <Jun Kai/>
         }
         // <Jun Kai start> the server's sentence when a VIP leaf was kept
         archiveView.say(`Deleted ${data.deletedCount} record(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/> a status line, not an alert box
@@ -207,7 +207,7 @@ async function bulkDeleteByDate() {
 
         if (!data.success) {
             console.error('❌ Error bulk deleting:', data.error);
-            throw new Error(data.error || `The records were not deleted (server answer ${response.status})`); // <Jun Kai/>
+            throw new Error(data.error || `The server answered with status ${response.status}. Load the page again to see whether the records are still there.`); // <Jun Kai/>
         }
         // <Jun Kai start> with the server's sentence when a VIP leaf was kept
         archiveView.say(`Deleted ${data.deletedCount} record(s) and ${data.photosDeleted} photo(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/>
@@ -251,7 +251,7 @@ function showDeletionConfirmationModal(count, type, date = null) {
         <div class="va-dialog-head">
             <div>
                 <h3 id="archive-delete-dialog-title"></h3>
-                <div class="va-dialog-sub" id="archive-delete-dialog-sub">This cannot be undone. Export a backup first if the data may be needed again.</div>
+                <div class="va-dialog-sub" id="archive-delete-dialog-sub">This cannot be undone. Save the records first on <button type="button" class="inline-link-btn" data-close onclick="if (!document.getElementById('confirm-delete-btn').disabled) showPage('visitor-archive')">Visitor Data Archive</button> if they may be needed later.</div>
             </div>
             <button type="button" class="ui-btn ui-btn-icon va-dialog-close" data-close aria-label="Close" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
         </div>
@@ -265,7 +265,7 @@ function showDeletionConfirmationModal(count, type, date = null) {
                     <li>Visitor records that no other feedback uses</li>
                 </ul>
             </div>
-            <label class="ui-check archive-delete-backup"><input type="checkbox" id="backup-confirm"><span>I have exported a backup of this data</span></label>
+            <label class="ui-check archive-delete-backup"><input type="checkbox" id="backup-confirm"><span>I have a copy, or no copy is needed</span></label>
             <input type="text" class="va-username" autocomplete="username" tabindex="-1" aria-hidden="true" hidden>
             <div class="ui-field va-password-field">
                 <label class="ui-label" for="delete-password">Your password</label>
@@ -308,7 +308,7 @@ function showDeletionConfirmationModal(count, type, date = null) {
         event.preventDefault();
         if (busy) return;
         errorBox.hidden = true;
-        if (!backupCheckbox.checked) return showProblem('Tick the box to confirm that you have exported a backup.', backupCheckbox);
+        if (!backupCheckbox.checked) return showProblem('Tick the box to confirm that you have a copy, or that no copy is needed.', backupCheckbox);
         const password = passwordInput.value;
         if (!password) return showProblem('Type your password to confirm.', passwordInput);
         busy = true;
@@ -323,7 +323,8 @@ function showDeletionConfirmationModal(count, type, date = null) {
             confirmBtn.disabled = false;
             confirmBtn.textContent = 'Delete permanently';
             passwordInput.select();
-            showProblem(error.message || 'The records were not deleted.', passwordInput);
+            // a TypeError is the browser's word for a request without an answer
+            showProblem(error instanceof TypeError ? 'It is not known whether the records were deleted, because the server did not answer. Load the page again to see whether they are still there.' : error.message, passwordInput);
         }
     });
     dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', closeWindow));
