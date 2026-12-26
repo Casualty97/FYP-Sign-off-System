@@ -814,6 +814,8 @@ async function archiveStep(cookie) {
         // <Jun Kai start> where that leaf and its email are now: every read of the answer runs on this database. Whether a wall
         // has the leaf depends on the place where this runs, so every answer about a wall is allowed, and none about the record
         const leaf = (Array.isArray(tree.body) ? tree.body : []).filter((one) => one.name === 'CI Smoke').pop();
+        // the journey is written after the visitor has the answer, so it can come a moment later than the leaf
+        for (let i = 0; cookie && leaf && i < 5 && !((await get(`${BASE}/api/admin/twin/signoff?of=${leaf.id}`, { headers: { cookie } })).body || {}).trace; i++) await sleep(1000);
         if (cookie && leaf) await expect('the journey of the new visitor says where its leaf and its email are', `${BASE}/api/admin/twin/signoff?of=${leaf.id}`, (r) => {
           const now = r.body && r.body.trace && r.body.now, said = now && now.leaf && now.email ? `${now.leaf.text} ${now.email.text}` : '';
           const right = said !== '' && /^(wall-[a-z]+|landing|not-seen|on-tree|was-on|bare|hidden|no-tree)$/.test(now.leaf.key);
