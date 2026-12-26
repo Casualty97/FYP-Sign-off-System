@@ -414,6 +414,21 @@ test('the page knows why and since when the automatic archive does not work', as
     fs.rmSync(paths.dataFile('visitor-archive-state.json'));
     await scheduler.tick(at(9));
     assert.equal(auto().failingSince, undefined, 'and one that is switched off neither');
+    // the page tells a broken settings file in its own note, so the tile does not blame the database for it
+    settle(AUTO);
+    db.comeBack();
+    await overview();
+    db.goAway();
+    fs.writeFileSync(paths.dataFile('visitor-archive-settings.json'), '{ "automatic": ');
+    await scheduler.tick(at(10));
+    assert.equal(auto().failingSince, undefined, 'the settings are the reason then');
+    settle(AUTO);
+    // the database goes away between the recovery and the count of what is due: that is not one of the three tries either
+    db.comeBack();
+    db.before = (sql) => (/^\s*SELECT/.test(sql) && /FROM feedback/.test(sql) ? errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true }) : null);
+    await scheduler.tick(at(11));
+    db.before = () => null;
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.error, auto().failures], [at(11).toISOString(), 'The database did not answer.', undefined]);
 });
 
 test('an automatic run that was ended later tells its real end', async () => {
