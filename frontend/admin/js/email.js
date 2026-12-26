@@ -103,12 +103,6 @@ async function loadEmailConfig() {
 
     const cfg = data.config || {};
 
-    // <Jun Kai start>
-    const filled = unsavedFill('email-management'); // what was typed while it loaded stays (unsaved.js)
-    document.getElementById('email-fields').textContent = '';
-    emailFieldsKept = new Map();
-    // <Jun Kai end>
-
     // set base fields
     document.getElementById('email-provider').value = cfg.provider || 'gmail';
     document.getElementById('sender-email').value = cfg.senderEmail || '';
@@ -134,7 +128,7 @@ async function loadEmailConfig() {
       document.getElementById('smtp-user').value = cfg.custom.user || '';
       document.getElementById('smtp-pass').value = cfg.custom.pass || '';
     }
-    filled(); // <Jun Kai/>
+    emailFieldsKept = new Map(); // <Jun Kai/>
 
     setEmailStatus('success', 'Settings loaded');
     document.getElementById('email-save').disabled = false; // <Jun Kai/>
@@ -426,10 +420,10 @@ function readCurrentBadgeTemplateForm() {
 
 function renderBadgeTemplateForm(key) {
     const template = badgeTemplateState.templates[key] || {};
-    // <Jun Kai start> a text that stands there already is not written again, so somebody who types in it goes on where they are
-    for (const [part, value] of Object.entries(badgeTemplateParts(template))) {
-        const field = document.getElementById(`badge-template-${part}`), list = Array.isArray(value);
-        if (!sameBadgeTemplatePart(badgeTemplateParts({ [part]: list ? field.value.split('\n') : field.value })[part], value)) field.value = list ? value.join('\n') : value;
+    // <Jun Kai start> only another text is written, so somebody who types in it goes on where they are
+    for (const part of ['subject', 'message', 'highlights']) {
+        const field = document.getElementById(`badge-template-${part}`), text = badgeTemplateText(template, part);
+        if (field.value.trim() !== text) field.value = text;
     }
     // <Jun Kai end>
     renderBadgeTemplateBadgeList();
@@ -499,32 +493,21 @@ function populateBadgeTemplatePicker() {
 }
 
 // <Jun Kai start>
-// The texts of every badge stand behind one form. A part of a text is changed when it differs from what this page got last
-const badgeTemplateParts = (template) => ({ subject: (template?.subject || '').trim(), message: (template?.message || '').trim(), highlights: (template?.highlights || []).map(line => line.trim()).filter(Boolean) });
-const sameBadgeTemplatePart = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
+// The texts of every badge stand behind one form. A part of one is changed when it differs from what this page got last
+const badgeTemplateText = (template, part) => [template?.[part] || []].flat().map(line => line.trim()).filter(Boolean).join('\n');
+const badgeTemplateChanged = (mine, was) => ['subject', 'message', 'highlights'].filter(part => badgeTemplateText(mine, part) !== badgeTemplateText(was, part));
 function badgeTemplatesChanged() {
     readCurrentBadgeTemplateForm();
     const { badges, templates, loaded } = badgeTemplateState;
-    return badges.filter(({ key }) => !sameBadgeTemplatePart(badgeTemplateParts(templates[key]), badgeTemplateParts(loaded?.[key]))).map(badge => badge.name);
+    return badges.filter(({ key }) => badgeTemplateChanged(templates[key], loaded?.[key]).length).map(badge => badge.name);
 }
-
 // The texts the server has now. What was typed since `before` stays, also in a badge that is not open
-function takeBadgeTemplates(templates, before) {
+function takeBadgeTemplates(now, before) {
     readCurrentBadgeTemplateForm();
     const typed = badgeTemplateState.templates;
-    badgeTemplateState.loaded = { ...templates };
-    badgeTemplateState.templates = { ...templates };
-    Object.keys(typed || {}).forEach(key => {
-        const mine = badgeTemplateParts(typed[key]), was = badgeTemplateParts(before?.[key]);
-        const changed = Object.entries(mine).filter(([part, value]) => !sameBadgeTemplatePart(value, was[part]));
-        if (changed.length) badgeTemplateState.templates[key] = { ...templates[key], ...Object.fromEntries(changed) };
-    });
-}
-
-function dropBadgeTemplates() {
-    badgeTemplateState.templates = { ...badgeTemplateState.loaded };
-    if (badgeTemplateState.selectedKey) renderBadgeTemplateForm(badgeTemplateState.selectedKey);
+    badgeTemplateState.loaded = { ...now };
+    badgeTemplateState.templates = { ...now };
+    for (const key in typed) for (const part of badgeTemplateChanged(typed[key], before?.[key])) badgeTemplateState.templates[key] = { ...badgeTemplateState.templates[key], [part]: typed[key][part] };
 }
 // <Jun Kai end>
 

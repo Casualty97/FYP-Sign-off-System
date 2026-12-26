@@ -48,11 +48,9 @@ async function loadFormUISettings() {
     const cfg = await res.json();
 
     formUiLoaded = cfg; // <Jun Kai/>
-    const filled = unsavedFill('form-management'); // <Jun Kai/> what was typed while it loaded stays (unsaved.js)
     document.getElementById('fm-bg').value = cfg.background || '';
     document.getElementById('fm-title').value = cfg.landingTitle || '';
     document.getElementById('fm-subtitle').value = cfg.landingSubtitle || '';
-    filled(); // <Jun Kai/>
     uiFileProblem('fm-problem', cfg.problem); // <Jun Kai/>
     renderFormUiPreview(); // <Jun Kai/> setting .value fires no input event
 
@@ -111,12 +109,10 @@ async function loadLandingPageQR() {
     const res = await fetch('/api/admin/form-ui');
     const cfg = await res.json();
     const toggle = document.getElementById('qr-code-toggle');
-    const filled = unsavedFill('Feedback-page-QR'); // <Jun Kai/>
 
     if (toggle) {
       toggle.checked = Boolean(cfg.showLandingPageQRCode);
     }
-    filled(); // <Jun Kai/>
     uiFileProblem('landing-qr-problem', cfg.problem); // <Jun Kai/>
     renderLandingQrPreview(); // <Jun Kai/> the preview, as setting .checked fires no change event
 
@@ -190,11 +186,9 @@ async function loadCacheStorageMode() {
     }
 
     const select = document.getElementById('ai-cache-storage-mode');
-    const filled = unsavedFill('feedback-report'); // <Jun Kai/>
     if (select) {
       select.value = data.storageMode || 'both';
     }
-    filled(); // <Jun Kai/>
 
     setCacheStorageStatus('info', `Current storage mode: ${data.storageMode || 'both'}`);
   } catch (error) {
