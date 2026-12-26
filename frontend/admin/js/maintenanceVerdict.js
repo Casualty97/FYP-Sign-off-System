@@ -51,7 +51,7 @@ const maintenanceVerdict = (() => {
     // today only the time, another day with its weekday in front, and with its date once the weekday alone could be another week
     const when = (ms, now) => {
         const day = (at) => new Date(at).setHours(0, 0, 0, 0), days = Math.abs(Math.round((day(ms) - day(now)) / 86400000));
-        return (days ? new Date(ms).toLocaleDateString('en-SG', { weekday: 'short', ...(days > 6 ? { day: 'numeric', month: 'short' } : {}) }) + ' ' : '') + clock(ms);
+        return (days ? new Date(ms).toLocaleDateString('en-SG', { weekday: 'short', ...(days > 6 ? { day: 'numeric', month: 'short' } : {}), ...(days > 300 ? { year: 'numeric' } : {}) }) + ' ' : '') + clock(ms);
     };
     function ago(ms, now) {
         const mins = Math.round(Math.max(0, now - ms) / 60000);

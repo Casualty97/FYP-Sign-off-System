@@ -1546,7 +1546,7 @@ function formatPlannedTime(iso) {
     const time = date.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
     if (dayDiff === 0) return `Today ${time}`;
     if (dayDiff === 1) return `Tomorrow ${time}`;
-    return `${date.toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
+    return `${date.toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', ...(Math.abs(dayDiff) > 300 ? { year: 'numeric' } : {}) })} ${time}`;
 }
 
 // <Jun Kai start>

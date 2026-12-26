@@ -7464,6 +7464,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
     const config = policiesToChange();
     const index = config.schedules.findIndex((s) => s.id === scheduleId);
     if (olderPage(req, res, config.schedules, scheduleId)) return;
+    if (index === -1) return res.status(404).json({ success: false, error: 'Policy not found' });
     const existing = config.schedules[index];
     const checked = schedulePolicies.normalize(req.body || {}, existing);
     if (checked.error) return res.status(400).json({ success: false, error: checked.error });
@@ -7583,8 +7584,16 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
   try {
     const config = policiesToChange(); // <Jun Kai/>
     if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
+    const originalLength = config.schedules.length;
     
     config.schedules = config.schedules.filter(s => s.id !== scheduleId);
+    
+    if (config.schedules.length === originalLength) {
+      return res.status(404).json({
+        success: false,
+        error: 'Schedule not found'
+      });
+    }
     
     writeSchedulesConfig(config); // <Jun Kai/>
     
@@ -7613,6 +7622,13 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
     const config = policiesToChange(); // <Jun Kai/>
     if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
     const schedule = config.schedules.find(s => s.id === scheduleId);
+    
+    if (!schedule) {
+      return res.status(404).json({
+        success: false,
+        error: 'Schedule not found'
+      });
+    }
     
     // Update active status
     schedule.is_active = is_active;

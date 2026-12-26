@@ -80,7 +80,6 @@ const read = async () => (await send('GET', P)).body;
 const keyOf = (list, id) => list.schedules.find((p) => p.id === id).key;
 const OLD_PAGE = 'This page is older than the last update of the kiosk, so nothing was changed. Load it again (F5), then make the change once more.';
 
-// ---------------------------------------------------------------- A: a change made on an older state
 test('an edit made on an older policy is refused with who changed it and when, and the newer hours stay', async (t) => {
     scene(t);
     const a = await read();
@@ -191,6 +190,10 @@ test('who changed it is only said when it is known for sure', async (t) => {
         put(CHANGES, broken);
         assert.deepEqual(await tries(), unknown);
     }
+    // an id that is text, written by hand: the policy is there, and nothing is changed or called deleted
+    put(POLICIES, { schedules: [{ ...DAY, id: '1' }, LATE] });
+    const text = keyOf(await read(), '1');
+    for (const [method, url] of [['PUT', `${P}/1`], ['PUT', `${P}/1/toggle`], ['DELETE', `${P}/1`]]) assert.match((await send(method, url, { ...DAY, seen: text })).body.error, /^(Policy|Schedule) not found$/);
     put(POLICIES, { schedules: [LATE] });
     assert.equal((await send('PUT', `${P}/1`, { ...a.schedules[0], seen: keyOf(a, 1) })).body.error, 'This policy is not in the list any more.');
     // by hand first, then by Dan: his change alone does not lead from the list of the page to the list of now
@@ -213,7 +216,6 @@ test('a page that sends no state, because it still runs the script from before a
     }
 });
 
-// ---------------------------------------------------------------- C: hibernate asks the mode first
 test('the server PC is hibernated in manual mode only', async (t) => {
     const waits = [];
     const real = global.setTimeout;
@@ -233,7 +235,6 @@ test('the server PC is hibernated in manual mode only', async (t) => {
     assert.deepEqual(hibernated, ['manual stop by Ann'], 'only the stand in ran');
 });
 
-// ---------------------------------------------------------------- D: Close kiosk and a switch of the mode
 test('Close kiosk counts in manual mode until Start kiosk: automatic mode only sets it aside, and the History says each opening', async (t) => {
     scene(t, { mode: 'manual' });
     await send('POST', '/server/close', {}, 'Ann');
@@ -305,7 +306,6 @@ test('a policy that is switched, saved or deleted leaves a line when the kiosk o
     assert.deepEqual([openState.work().open, history()], [true, []]);
 });
 
-// ---------------------------------------------------------------- E: what a switch does to the kiosk now
 test('the check knows both directions, the three switches, and whether a next change exists at all', async (t) => {
     const ask = async (body) => (await send('POST', `${P}/check`, body)).body;
     const pick = ({ open, closesNow, opensNow, opensAt, closesAt, newlyEndless, why }) => ({ open, closesNow, opensNow, opensAt, closesAt, newlyEndless, why });
@@ -394,11 +394,10 @@ function pageOf(who) {
         says: () => ({ tile: text('policy-mode'), switch: text('mode-status'), buttons: [!get('now-controls').hidden, !get('manual-controls').hidden], now: text('policy-now'), stop: text('automation-next-stop'), list: /8:00 am to (\S+ \S+)/.exec(text('policy-list'))?.[1], calendar: /08:00 to (\d+:\d+)/.exec(text('policy-calendar'))?.[1] })
     };
 }
-const opened = async (who) => { const page = pageOf(who); await page.open(); return page; };
+const opened = async (who, t, over) => { if (t) scene(t, over); const page = pageOf(who); await page.open(); return page; };
 
 test('page: another admin changes the mode and the hours, and every part follows together within one short refresh', async (t) => {
-    scene(t, { mode: 'manual' });
-    const a = await opened('Ann');
+    const a = await opened('Ann', t, { mode: 'manual' });
     assert.deepEqual(a.says(), { tile: 'Manual', switch: 'Automatic mode: off', buttons: [true, true], now: 'Kiosk open', stop: '–', list: '6:00 pm', calendar: undefined });
     const now = await read();
     await send('POST', '/server/mode', { mode: 'auto' }, 'Bob');
@@ -429,11 +428,13 @@ test('page: another admin changes the mode and the hours, and every part follows
     a.seen.gone = '/server/automation';
     await a.wait(10000);
     assert.deepEqual([a.says().tile, a.says().now], ['Manual', 'Not known']);
+    // a dry run closes nothing, but the policies are enabled
+    a.page.renderAutomationStatus({ ...(await send('GET', '/server/automation')).body.automation, dryRun: true, currentWindow: null, kiosk: { open: true } });
+    assert.equal(a.text('policy-now-hint'), 'No policy covers this moment');
 });
 
 test('page: a slow answer from before a newer one, and an answer during a drag, change nothing', async (t) => {
-    scene(t);
-    const a = await opened('Ann');
+    const a = await opened('Ann', t);
     a.seen.slow = [];
     await settle(a.page.loadSchedules());
     const late = a.seen.slow;
@@ -482,15 +483,13 @@ test('page: a slow answer from before a newer one, and an answer during a drag, 
 test('page: the last policy goes while the kiosk is open, and nothing says off hours', async (t) => {
     const acts = { switch: (p) => p.toggleScheduleStatus(1, false), delete: (p) => p.deleteSchedule(1), all: (p) => p.disableAllSchedules() };
     for (const [kind, act] of Object.entries(acts)) {
-        scene(t, { list: [DAY] });
-        const a = await opened('Ann');
+        const a = await opened('Ann', t, { list: [DAY] });
         await settle(await act(a.page));
         assert.deepEqual([a.says().now, a.text('policy-now-hint'), a.seen.toasts.filter(([words]) => /off hours/i.test(words)), a.seen.windows.length], ['Kiosk open', 'No policy is enabled: open day and night', [], 1], kind);
         assert.match(a.seen.windows[0].message, /The kiosk stays open now, and nothing closes it again: with no enabled policy it is open day and night\.$/, kind);
     }
     // real off hours are still said
-    scene(t, { list: [DAY] });
-    const b = await opened('Ann');
+    const b = await opened('Ann', t, { list: [DAY] });
     t.mock.timers.setTime(moment(28, 18, 1).getTime());
     await b.wait(60000);
     assert.equal(b.seen.toasts.filter(([words]) => /^Off hours have started/.test(words)).length, 1);
@@ -520,8 +519,7 @@ test('page: the server does not answer, and nothing on the page turns into a cla
 });
 
 test('page: a save on an older policy keeps what was typed, shows the newer values and saves only after a second press', async (t) => {
-    scene(t);
-    const a = await opened('Ann');
+    const a = await opened('Ann', t);
     a.page.editSchedule(1);
     a.colour('rose');
     a.get('schedule-name').value = 'Day time';
@@ -542,8 +540,7 @@ test('page: a save on an older policy keeps what was typed, shows the newer valu
 
 test('page: the answer to a save touches no form that was opened after it', async (t) => {
     for (const older of [false, true]) {
-        scene(t);
-        const a = await opened('Ann');
+        const a = await opened('Ann', t);
         a.page.editSchedule(1);
         a.get('schedule-name').value = 'Day time';
         if (older) { const now = await read(); await send('PUT', `${P}/1`, { ...now.schedules[0], end_time: '16:30', seen: keyOf(now, 1) }, 'Bob'); }
@@ -563,8 +560,7 @@ test('page: the answer to a save touches no form that was opened after it', asyn
 });
 
 test('page: a policy deleted while it is edited can be made again from the form', async (t) => {
-    scene(t);
-    const a = await opened('Ann');
+    const a = await opened('Ann', t);
     a.page.editSchedule(1);
     a.get('end-time').value = '17:15';
     await send('DELETE', `${P}/1`, { seen: keyOf(await read(), 1) }, 'Bob');
@@ -578,8 +574,7 @@ test('page: a policy deleted while it is edited can be made again from the form'
 test('page: switch, delete, all on and a drag on an older list say who was faster, and show the newer list', async (t) => {
     const acts = { switch: (p) => p.toggleScheduleStatus(1, false), delete: (p) => p.deleteSchedule(1), all: (p) => p.disableAllSchedules(), order: (p) => p.resetPolicyOrder(), drag: (p) => { p.restorePolicyOrder = () => {}; return p.savePolicyOrder(['2', '1'], ['1', '2'], null); } };
     for (const [kind, act] of Object.entries(acts)) {
-        scene(t);
-        const a = await opened('Ann');
+        const a = await opened('Ann', t);
         // Bob's change comes while the question is still open, and the page refreshes behind it
         const change = async () => { const now = await read(); await send('PUT', `${P}/1`, { ...now.schedules[0], end_time: '16:30', seen: keyOf(now, 1) }, 'Bob'); };
         if (['switch', 'drag'].includes(kind)) await change(); else a.seen.answer = async () => { a.seen.answer = null; await change(); await a.wait(60000); return true; };
@@ -631,8 +626,7 @@ test('page: the three switches say what happens now, when the next change comes,
     assert.equal(await asks((a) => a.page.deleteSchedule(1), { list: [DAY], now: night }), 'This cannot be undone.\n\nThis opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.equal(await asks((a) => a.page.deleteSchedule(2)), 'This cannot be undone.');
     // the check did not answer: the question says so
-    scene(t);
-    const a = await opened('Ann');
+    const a = await opened('Ann', t);
     a.seen.gone = `${P}/check`;
     a.seen.answer = () => false;
     for (const act of [disable, manual, off(1), drag]) await act(a);
@@ -646,8 +640,7 @@ test('page: a window whose words are not true any more when its button is presse
         [{ list: [policy(6, 'Noon', { action: 'stop', start_time: '09:00', end_time: '12:00' }), DAY] }, (p) => p.toggleScheduleStatus(6, false), () => mode('manual', 'Bob'), /^This opens the kiosk now/, /^Manual mode is on, so nothing changes now/]
     ];
     for (const [over, act, change, first, second] of cases) {
-        scene(t, over);
-        const a = await opened('Ann');
+        const a = await opened('Ann', t, over);
         a.seen.answer = async () => { if (a.seen.windows.length === 1) await change(); return a.seen.windows.length === 1; };
         await settle(await act(a.page));
         assert.equal(a.seen.windows.length, 2);
@@ -658,8 +651,7 @@ test('page: a window whose words are not true any more when its button is presse
 });
 
 test('page: a quick second change is made on the list that the first one gave, and is not refused', async (t) => {
-    scene(t);
-    const a = await opened('Ann');
+    const a = await opened('Ann', t);
     a.page.restorePolicyOrder = () => {};
     await settle(await Promise.all([a.page.policySwitch(2, false), a.page.policySwitch(2, true), a.page.savePolicyOrder(['2', '1'], ['1', '2'], null), a.page.policySwitch(2, false)]));
     assert.deepEqual([data(POLICIES).schedules.map((p) => [p.id, p.is_active]), a.seen.windows], [[[2, false], [1, true]], []]);
@@ -671,16 +663,14 @@ test('page: a quick second change is made on the list that the first one gave, a
 });
 
 test('page: a switch that was refused or not confirmed goes back to what the server has', async (t) => {
-    scene(t, { mode: 'manual' });
-    const a = await opened('Ann');
+    const a = await opened('Ann', t, { mode: 'manual' });
     a.seen.answer = () => false;
     a.seen.gone = '/server/automation';
     a.get('auto-mode-toggle').checked = true;
     await settle(await a.page.toggleServerMode());
     assert.deepEqual([a.get('auto-mode-toggle').checked, data(MODE).mode], [false, 'manual']);
     // the switch of a row is drawn again, although the list is the same
-    scene(t);
-    const b = await opened('Ann');
+    const b = await opened('Ann', t);
     b.seen.answer = () => false;
     const { drawn } = b.get('policy-list');
     await settle(await b.page.toggleScheduleStatus(1, false));
@@ -696,20 +686,10 @@ test('page: a switch that was refused or not confirmed goes back to what the ser
         await b.page[act](1);
         assert.equal(b.seen.windows.length, length + 1, act);
     }
-    b.seen.answer = null;
-    // two drags, one right after the other: the second one is made on the list that the first one gave
-    b.seen.gone = '/server/automation';
-    b.page.restorePolicyOrder = () => {};
-    for (const ids of [['2', '1'], ['1', '2']]) {
-        await b.page.savePolicyOrder(ids, [...ids].reverse(), null);
-        assert.deepEqual(data(POLICIES).schedules.map((p) => String(p.id)), ids);
-    }
 });
 
-// ---------------------------------------------------------------- F: past days
 test('page: the calendar claims nothing about past days, in the month and in the week', async (t) => {
-    scene(t);
-    const a = await opened('Ann');
+    const a = await opened('Ann', t);
     const days = () => a.get('policy-calendar').innerHTML.split('<button').slice(1).map((day) => [/is-past/.test(day), plain(`<${day}`), /aria-label="([^"]*)"/.exec(day)[1]]);
     const SAYS = 'The policies of now, from today on. ';
     assert.equal(days().length, 31);
@@ -743,13 +723,12 @@ test('page: the calendar claims nothing about past days, in the month and in the
     assert.ok(a.get('policy-preview').innerHTML);
 });
 
-// ---------------------------------------------------------------- G: a weekday names a day of the next 6 days only
 test('a planned opening more than 6 days away has its date on the Dashboard, on Maintenance and in the playback', () => {
     const NOW = moment(28, 10).getTime(), DAY_MS = 86400000;
     const { when } = vm.runInNewContext(`${admin('js/maintenanceVerdict.js')}; maintenanceVerdict`, { maintenanceDependencies: require('../../backend/features/maintenance/dependencies') });
     const near = moment(28, 9).getTime();
-    assert.deepEqual([when(near, NOW), when(near + 6 * DAY_MS, NOW), when(near + 7 * DAY_MS, NOW), when(near + 17 * DAY_MS, NOW), when(near - 7 * DAY_MS, NOW)],
-        ['9:00 am', 'Sun 9:00 am', 'Mon, 4 Jan 9:00 am', 'Thu, 14 Jan 9:00 am', 'Mon, 21 Dec 9:00 am']);
+    assert.deepEqual([when(near, NOW), when(near + 6 * DAY_MS, NOW), when(near + 7 * DAY_MS, NOW), when(near + 17 * DAY_MS, NOW), when(near + 400 * DAY_MS, NOW), when(near - 7 * DAY_MS, NOW)],
+        ['9:00 am', 'Sun 9:00 am', 'Mon, 4 Jan 9:00 am', 'Thu, 14 Jan 9:00 am', 'Tue, 1 Feb 2028 9:00 am', 'Mon, 21 Dec 9:00 am']);
     // the Dashboard card with the words of Operating Hours, both real files in one page like in the browser
     class Then extends Date { constructor(...of) { super(...(of.length ? of : [NOW])); } static now() { return NOW; } }
     const page = vm.createContext({ console, Date: Then, setInterval() {}, setTimeout() {}, performance, escapeHtmlSafe: String, uiIcon: () => '', matchMedia: () => ({ matches: true }), localStorage: { getItem: () => null },
@@ -762,7 +741,7 @@ test('a planned opening more than 6 days away has its date on the Dashboard, on 
     const line = /const mtPlayClock = .*/.exec(admin('js/maintenance.js'))[0];
     const clock = vm.runInNewContext(`const mtPlayNow = () => ${NOW}; ${line}; mtPlayClock`);
     assert.deepEqual([clock(near - DAY_MS), clock(near - 7 * DAY_MS)], ['Sun 9:00 am', 'Mon, 21 Dec, 9:00 am']);
-    return card(1).then(async (tomorrow) => assert.deepEqual([tomorrow, await card(17)], ['tomorrow 9:00 am', 'Thu, 14 Jan 9:00 am']));
+    return card(1).then(async (tomorrow) => assert.deepEqual([tomorrow, await card(17), await card(400)], ['tomorrow 9:00 am', 'Thu, 14 Jan 9:00 am', 'Tue, 1 Feb 2028 9:00 am']));
 });
 
 test('a kiosk server that died is still started in automatic mode, by the approved fix and by the policies', async (t) => {

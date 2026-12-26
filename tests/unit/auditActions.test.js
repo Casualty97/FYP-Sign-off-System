@@ -140,7 +140,9 @@ const overlay = () => {
 test('each action leaves one row, with its text from the answer, the saved settings or the address', async (t) => {
     const saw = new Set();
     const leaves = async (route, body, row, more) => {
-        const { status, text } = await send(route, body, more);
+        // a change of a policy, or of the whole list, is sent with the key of what the page had read
+        const { key, schedules: [one] } = require('../../backend/features/serverControl/policyChanges').forPage(require('../../backend/features/serverControl/control').readSchedulesConfig().schedules);
+        const { status, text } = await send(route, route.includes('/server-schedules/') ? { ...body, seen: route.startsWith('POST') ? key : one.key } : body, more);
         const [entry, ...rest] = entries();
         assert.equal(status, 200, `${route}: ${text}`);
         assert.ok(entry, `${route}: no row`);
@@ -169,18 +171,15 @@ test('each action leaves one row, with its text from the answer, the saved setti
 
     await leaves('POST /api/admin/server-schedules', DAILY, 'ADD_POLICY policy:Weekend closed');
     const [{ id }] = require('../../backend/features/serverControl/control').readSchedulesConfig().schedules;
-    // the key of what the page had read goes with every change
-    const read = async () => (await (await fetch(`${base}/api/admin/server-schedules`, { headers: { 'x-admin': 'staff' } })).json());
-    const one = async () => ({ seen: (await read()).schedules[0].key }), all = async () => ({ seen: (await read()).key });
-    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: false, ...await one() }, 'SWITCH_OFF_POLICY policy:Weekend closed');
-    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: true, ...await one() }, 'SWITCH_ON_POLICY policy:Weekend closed');
-    await leaves(`PUT /api/admin/server-schedules/${id}`, { schedule_name: 'Holiday', ...await one() }, 'EDIT_POLICY policy:Holiday');
-    await leaves('POST /api/admin/server-schedules/reorder', { ids: [id], ...await all() }, 'REORDER_POLICIES policies 1');
-    await leaves('POST /api/admin/server-schedules/disable-all', await all(), 'DISABLE_ALL_POLICIES policies 1');
-    await leaves('POST /api/admin/server-schedules/enable-all', await all(), 'ENABLE_ALL_POLICIES policies 1');
+    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: false }, 'SWITCH_OFF_POLICY policy:Weekend closed');
+    await leaves(`PUT /api/admin/server-schedules/${id}/toggle`, { is_active: true }, 'SWITCH_ON_POLICY policy:Weekend closed');
+    await leaves(`PUT /api/admin/server-schedules/${id}`, { schedule_name: 'Holiday' }, 'EDIT_POLICY policy:Holiday');
+    await leaves('POST /api/admin/server-schedules/reorder', { ids: [id] }, 'REORDER_POLICIES policies 1');
+    await leaves('POST /api/admin/server-schedules/disable-all', {}, 'DISABLE_ALL_POLICIES policies 1');
+    await leaves('POST /api/admin/server-schedules/enable-all', {}, 'ENABLE_ALL_POLICIES policies 1');
     fs.writeFileSync(paths.dataFile('kiosk-schedules.json'), '{"cut');
     await leaves('POST /api/admin/server-schedules/again', { key: require('../../backend/features/serverControl/policyChanges').saveAgain().key }, 'POLICIES_SAVED_AGAIN policies 1');
-    await leaves(`DELETE /api/admin/server-schedules/${id}`, await one(), 'DELETE_POLICY policy:Holiday');
+    await leaves(`DELETE /api/admin/server-schedules/${id}`, {}, 'DELETE_POLICY policy:Holiday');
 
     await leaves('POST /api/admin/server/mode', { mode: 'manual' }, 'SERVER_MODE_UPDATED server_mode:manual');
     await leaves('POST /api/admin/server/close', {}, 'CLOSE_KIOSK server');
@@ -267,8 +266,8 @@ test('a request that is refused, finds no record or changes nothing leaves no ro
         const { status, answer } = await send(route, { email: 'mei@example.test' });
         assert.deepEqual([status, answer.success, rows()], [200, false, []], route);
     }
-    await send('POST /api/admin/server/mode', { mode: 'manual' });
     require('../../backend/features/serverControl/control').setKioskClosed(null); // closed by a test above, and only Start kiosk ends that
+    await send('POST /api/admin/server/mode', { mode: 'manual' });
     await send('POST /api/admin/server/close');
     assert.equal(rows().length, 2);
     await pause();
