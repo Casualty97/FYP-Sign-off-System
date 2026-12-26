@@ -123,12 +123,18 @@ class Page {
         this.session = (await this.browser('Target.attachToTarget', { targetId, flatten: true })).sessionId;
         await this.send('Page.enable');
         await this.send('Inspector.enable');
-        // only the count of requests is wanted: nothing of them is kept
-        await this.send('Network.enable', { maxTotalBufferSize: 1, maxResourceBufferSize: 1 });
+        await this.countRequests();
         await this.send('Performance.enable');
         await this.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${inPage})(${leak ? 'true' : 'false'}, ${Number(gapMs)});` });
         await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
         await this.send('Page.navigate', { url });
+    }
+
+    // only the count of requests is wanted. The browser keeps a line about each one until it is told to stop listening, so
+    // every reading begins with a new list: the lab must not be the thing that grows
+    async countRequests() {
+        await this.send('Network.disable');
+        await this.send('Network.enable', { maxTotalBufferSize: 1, maxResourceBufferSize: 1 });
     }
 
     heard(message) {
@@ -198,6 +204,7 @@ class Page {
     async reading() {
         if (this.gone) return { gone: this.gone };
         const out = { loads: this.loads, requests: this.requests, failedRequests: this.failed };
+        await this.countRequests();
         await this.send('HeapProfiler.collectGarbage');
         const { metrics } = await this.send('Performance.getMetrics');
         const metric = (name) => (metrics.find((m) => m.name === name) || {}).value;
