@@ -187,6 +187,18 @@ for (const key of ['feedback', 'archive']) {
         }
     });
 
+    test(`${key} page: Try again on a table without rows goes away while the list loads, and the keyboard comes back to the list`, async () => {
+        const page = openPage(key), body = page.el(`${key}-table-body`), doc = page.run('document'), again = {}, row = { focus: () => { doc.activeElement = row; } };
+        doc.body = {}; body.contains = (one) => one === again; body.querySelector = () => row;
+        for (const [moved, end] of [[doc.body, row], [again.other = {}, again.other]]) {
+            let done = page.load(); page.calls.at(-1).answer({ success: false }, 500); await done;
+            doc.activeElement = again; done = page.load();
+            doc.activeElement = moved; // the button is gone, or the person went on to something else
+            page.calls.at(-1).answer({ success: true, feedback: some }); await done;
+            assert.equal(doc.activeElement, end);
+        }
+    });
+
     test(`${key} page: opened emails are closed by a new load`, async () => {
         const page = openPage(key), map = key === 'feedback' ? 'decryptedEmailMap' : 'decryptedArchiveEmailMap';
         page.run(`${map} = { 1: 'ada@example.com' }`);

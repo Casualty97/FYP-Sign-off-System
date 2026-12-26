@@ -108,6 +108,7 @@ function makeSubmissionList(cfg) {
         const mine = ++loads;
         const again = cfg.all().length > 0;
         waiting = true;
+        const onTryAgain = !again && tbody()?.contains?.(document.activeElement); // the next line takes the button away
         if (again) sayLoading('Loading the list again. The rows shown are from the last load.');
         else view.render();
         let rows = [], why = '';
@@ -124,7 +125,7 @@ function makeSubmissionList(cfg) {
         unread = why;
         sayLoading('');
         const page = cfg.page(), at = document.activeElement, row = at?.closest?.('tr[data-feedback-id]')?.dataset.feedbackId;
-        const inList = tbody()?.contains?.(at), inPanel = panel()?.contains?.(at);
+        const inList = tbody()?.contains?.(at) || (onTryAgain && at === document.body), inPanel = panel()?.contains?.(at);
         cfg.setAll(rows.filter((item) => !gone.has(Number(item.id))));
         cfg.refilter(); // draws page 1, with every email locked
         // the list came again: the reader stays on the page, and the keyboard in the list or in the open panel
