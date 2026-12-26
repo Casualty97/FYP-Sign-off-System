@@ -29,6 +29,7 @@ async function handlePhotoUpload(event) {
     const continueBtn = document.getElementById('upload-continue-btn');
     const uploadFaceDetectionStatus = document.getElementById('upload-face-detection-status');
 
+    const mine = uploadAsk += 1; // <Jun Kai/> nextVisitor.js
     // Reset preview state before validation.
     photoData = null;
     previewContainer.style.display = 'none';
@@ -41,6 +42,7 @@ async function handlePhotoUpload(event) {
         reader.onerror = () => reject(new Error('Error reading the file. Please try again.'));
         reader.readAsDataURL(file);
     }).catch((error) => {
+        if (mine !== uploadAsk) return null; // <Jun Kai/>
         showFormAlert('upload-form-alert', error.message);
         updateFaceDetectionStatus('Could not read image. Please try again.', 'error', uploadFaceDetectionStatus);
         return null;
@@ -49,6 +51,7 @@ async function handlePhotoUpload(event) {
     if (!dataUrl) {
         return;
     }
+    if (mine !== uploadAsk) return; // <Jun Kai/> this visitor has left, or picked another photo
 
     try {
         const faceDetection = await detectFaceInImageData(dataUrl); // reuse face box for upload beauty filter done by nick
@@ -61,6 +64,7 @@ async function handlePhotoUpload(event) {
 
         // Apply the local beauty filter to uploaded mobile photos.
         const uploadedImage = await loadImageElement(dataUrl);
+        if (mine !== uploadAsk) return; // <Jun Kai/>
         photoData = createBeautyFilteredPhotoDataUrl(uploadedImage, faceDetection);
         // Uploaded mobile photos are treated as normal photos - changes made by nick
         userData.photoSkipped = false;
@@ -616,7 +620,7 @@ async function initializeCamera() {
             } 
         };
 
-        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        stream = await openCamera(constraints); // <Jun Kai/> nextVisitor.js
 
         const video = document.getElementById('video');
         video.srcObject = stream;
@@ -708,7 +712,9 @@ async function capturePhoto() {
         countdownOverlay.style.display = 'flex';
         console.log('Starting countdown:', countdown);
 
+        const mine = stream; // <Jun Kai/> this stay on the camera page, the countdown ends with it
         const countdownInterval = setInterval(async () => {
+            if (stream !== mine) return clearInterval(countdownInterval); // <Jun Kai/>
             countdown--;
             
             if (countdown <= 0) {
@@ -791,6 +797,7 @@ function continueToStyle() {
 // Save original photo to server
 function saveOriginalPhoto() {
     if (!photoData) return Promise.resolve();
+    const mine = userData; // <Jun Kai/>
     
     return fetch('/api/feedback/save-photo', {
         method: 'POST',
@@ -809,6 +816,7 @@ function saveOriginalPhoto() {
             throw new Error(data.error || 'Original photo could not be saved.');
         }
         console.log('Original photo saved successfully:', data);
+        if (mine !== userData) return data; // <Jun Kai/> saved too late, the next visitor is here
         userData.photoId = data.filename;
         userData.device = currentDevice;
         return data;
@@ -822,6 +830,7 @@ function saveOriginalPhoto() {
 // Save processed photo with overlay to server
 function saveProcessedPhoto() {
     if (!userData.processedPhoto) return Promise.resolve();
+    const mine = userData; // <Jun Kai/>
     
     return fetch('/api/feedback/save-processed-photo', {
         method: 'POST',
@@ -845,6 +854,7 @@ function saveProcessedPhoto() {
             throw new Error(data.error || 'Processed photo could not be saved.');
         }
         console.log('Processed photo saved:', data);
+        if (mine !== userData) return data; // <Jun Kai/> saved too late, the next visitor is here
         if (userData.captureMode === 'boomerang' && !String(data.filename || '').toLowerCase().endsWith('.gif')) {
             throw new Error('Boomerang was not saved as a GIF. Please try capturing it again.');
         }
