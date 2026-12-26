@@ -247,7 +247,7 @@ test('the card shows an address only when the server says a tablet can use it, a
         assert.match(html, { none: /The server PC is on no network now, .*then call IT support\./, unsure: /It is not known which address the tablets can use now\..*call IT support: the kiosk has to be told its address \(SERVER_IP\)\./, unread: /The address could not be read just now\..*The page asks again by itself\./ }[state]);
         // without a network the way begins at the server PC, but a test sends nobody anywhere
         const first = (test) => page.run(`incidentCard([{ text: 'Go', lead: true, test: ${test} }], 7)`);
-        assert.ok(first(false).startsWith(state === 'none' ? '<div class="inc-card"><p class="mt-go-q inc-lead"><span hidden>Go</span><span>Go to the server PC first: it is on no network now.</span></p>' : '<div class="inc-card"><p class="mt-go-q inc-lead"><span>Go</span><span hidden>Go to the server PC first: '), first(false));
+        assert.ok(first(false).startsWith(state === 'none' ? '<div class="inc-card"><p class="mt-go-q inc-lead"><span data-off>Go</span><span>Go to the server PC first: it is on no network now.</span></p>' : '<div class="inc-card"><p class="mt-go-q inc-lead"><span>Go</span><span data-off>Go to the server PC first: '), first(false));
         assert.equal(first(true), '<div class="inc-card"><p class="mt-go-q inc-lead"><span>Go</span></p></div>');
     }
     // an answer from long ago is not the address of now, also when the clock was set back
