@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for Kiosk Settings that would stop every visitor (backend/features/parameters/visitorPage.js): refused at
+// Unit tests for Kiosk Settings that would stop visitors (backend/features/parameters/visitorPage.js): refused at
 // Save, and harmless when the settings file holds them already. The real store and the real admin routes run on a settings
 // file in a temp folder, with a stand in for the database. Run: npm run test:unit
 // <Jun Kai start>
@@ -36,19 +36,28 @@ const put = (url, body) => new Promise((resolve, reject) => {
 const WAYS = [(rules) => put('/parameters', { validationRules: rules }), (rules) => put('/parameters/validationRules', rules)];
 test.beforeEach(() => { fs.writeFileSync(SAVED, JSON.stringify({ validationRules: { dailySubmissionLimitPerEmail: 3 } })); });
 
+const LENGTHS = builtIn.contentSettings.pledgePresets.map(({ text }) => text.length);
+const [SHORTEST, LONGEST] = [Math.min(...LENGTHS), Math.max(...LENGTHS)];
 // [what is saved, the start of the sentence, the settings that go back to the built in ones]
 const STOPS = [
-    [{ allowedPhotoFormats: [] }, /photo formats .*would refuse every photo/, ['allowedPhotoFormats']],
+    [{ allowedPhotoFormats: [] }, /photo formats .*could not upload a usual photo/, ['allowedPhotoFormats']],
     [{ allowedPhotoFormats: ' , .' }, /photo formats/, ['allowedPhotoFormats']],
     [{ allowedPhotoFormats: null }, /photo formats/, ['allowedPhotoFormats']],
     [{ allowedPhotoFormats: ['pdf', 'gif'] }, /photo formats/, ['allowedPhotoFormats']],
-    [{ maxPhotoFileSizeMb: -1 }, /largest photo size .*would refuse every photo/, ['maxPhotoFileSizeMb']],
+    [{ allowedPhotoFormats: [{ toString: 1 }] }, /photo formats/, ['allowedPhotoFormats']],
+    [{ maxPhotoFileSizeMb: -1 }, /largest photo size .*would refuse its own photos/, ['maxPhotoFileSizeMb']],
+    [{ maxPhotoFileSizeMb: 4 }, /Enter 5 or more/, ['maxPhotoFileSizeMb']],
     [{ nameMinLength: 90 }, /shortest name allowed .*no name would be accepted/, ['nameMinLength', 'nameMaxLength']],
-    [{ pledgeMinLength: 200 }, /none of the listed pledges .*no visitor could finish/, ['pledgeMinLength', 'pledgeMaxLength']],
-    [{ pledgeMaxLength: 60 }, /none of the listed pledges/, ['pledgeMinLength', 'pledgeMaxLength']]
+    // the server takes no name above 255 characters, whatever the settings say
+    [{ nameMinLength: 256, nameMaxLength: 300 }, /255 characters at most/, ['nameMinLength', 'nameMaxLength']],
+    [{ nameMinLength: 256, nameMaxLength: 0 }, /255 characters at most/, ['nameMinLength', 'nameMaxLength']],
+    [{ nameMinLength: -10, nameMaxLength: -5 }, /shortest name allowed/, ['nameMinLength', 'nameMaxLength']],
+    [{ pledgeMinLength: 200 }, /15 of the 15 listed pledges .*could not finish\. The listed pledges have \d+ to \d+ characters/, ['pledgeMinLength', 'pledgeMaxLength']],
+    [{ pledgeMinLength: SHORTEST + 1 }, /[1-9]\d* of the 15 listed pledges/, ['pledgeMinLength', 'pledgeMaxLength']],
+    [{ pledgeMaxLength: LONGEST - 1 }, /[1-9]\d* of the 15 listed pledges/, ['pledgeMinLength', 'pledgeMaxLength']]
 ];
 
-test('a setting that would stop every visitor is refused with a sentence, and nothing is saved', async () => {
+test('a setting that would stop visitors is refused with a sentence, and nothing is saved', async () => {
     for (const save of WAYS) {
         for (const [rules, sentence] of STOPS) {
             const [status, error] = await save(rules);
@@ -74,20 +83,45 @@ test('a file that already holds such a setting gives visitors, the server and th
     }
 });
 
+test('staff are told of such a value in the file, a save of one part waits, and the file is copied before it is replaced', async () => {
+    const broken = JSON.stringify({ validationRules: { pledgeMinLength: 300 } });
+    fs.writeFileSync(SAVED, broken);
+    assert.equal(visitors().validationRules.pledgeMinLength, builtIn.validationRules.pledgeMinLength);
+    const { problem } = store.readNote();
+    assert.match(problem, /has no usable value for validationRules\.pledgeMinLength and validationRules\.pledgeMaxLength/);
+    const [status, sentence] = await put('/parameters/layoutSettings', { step1Columns: 2 });
+    assert.equal(status, 409, sentence);
+    assert.match(sentence, /Open Kiosk Settings, check every setting and save there first/);
+    assert.equal(fs.readFileSync(SAVED, 'utf8'), broken, 'nothing was saved over it');
+    // the whole page is saved again
+    assert.equal(store.writeParametersConfig(store.readParametersConfig()), true);
+    assert.equal(store.readParametersConfig() && store.readNote().problem, null);
+    const copies = fs.readdirSync(DIR).filter((name) => name.startsWith('parametersConfig.damaged-'));
+    assert.ok(copies.some((name) => fs.readFileSync(at(name), 'utf8') === broken), 'a copy of the file from before');
+});
+
+test('a pledge text or a list that is no text or no list breaks nothing, and the listed pledges are there', () => {
+    for (const contentSettings of [{ pledgePresets: [] }, { pledgePresets: [{ id: 'x', text: { toString: 1 } }] }, { pledgePresets: 'x' }, { pledgePresets: null }, null, 'x']) {
+        fs.writeFileSync(SAVED, JSON.stringify({ contentSettings, validationRules: { nameMinLength: { toString: 1 } } }));
+        assert.ok(visitors().contentSettings.pledgePresets.length >= LENGTHS.length, JSON.stringify(contentSettings));
+        if (contentSettings?.pledgePresets?.length !== 1) assert.match(store.readNote().problem, /contentSettings/, JSON.stringify(contentSettings));
+    }
+});
+
 test('rules that let visitors through are saved as they are', async () => {
     for (const save of WAYS) {
         for (const rules of [
             // 0 is no limit for a length, and the usual 5 MB for a photo
-            { allowedPhotoFormats: ['png'] }, { maxPhotoFileSizeMb: 1 }, { maxPhotoFileSizeMb: 0 }, { nameMinLength: 3, nameMaxLength: 3 },
-            { nameMinLength: 3, nameMaxLength: 0 }, { pledgeMinLength: 100, pledgeMaxLength: 200 }, { pledgeMinLength: 0, pledgeMaxLength: 0 }
+            { allowedPhotoFormats: ['png'] }, { maxPhotoFileSizeMb: 5 }, { maxPhotoFileSizeMb: 0 }, { nameMinLength: 3, nameMaxLength: 3 },
+            { nameMinLength: 3, nameMaxLength: 0 }, { nameMinLength: 255, nameMaxLength: 300 }, { pledgeMinLength: SHORTEST, pledgeMaxLength: LONGEST }, { pledgeMinLength: 0, pledgeMaxLength: 0 }
         ]) {
             assert.deepEqual(await save(rules), [200, undefined], JSON.stringify(rules));
             for (const [key, value] of Object.entries(rules)) assert.deepEqual([saved().validationRules[key], visitors().validationRules[key]], [value, value]);
         }
     }
-    // without a listed pledge the visitor writes one, so any length can be met
-    fs.writeFileSync(SAVED, JSON.stringify({ contentSettings: { pledgePresets: [] } }));
-    assert.deepEqual(await put('/parameters/validationRules', { pledgeMinLength: 200 }), [200, undefined]);
+    // the spaces around a pledge do not count, for the server neither
+    fs.writeFileSync(SAVED, JSON.stringify({ contentSettings: { pledgePresets: [{ ...builtIn.contentSettings.pledgePresets[0], text: `${builtIn.contentSettings.pledgePresets[0].text}${' '.repeat(90)}` }] } }));
+    assert.deepEqual(await put('/parameters/validationRules', { pledgeMaxLength: LONGEST }), [200, undefined]);
     // the page compares the ending of the file name, in small letters and without the dot
     assert.deepEqual(await put('/parameters/validationRules', { allowedPhotoFormats: ['.JPG', ' png ', 'jpg'] }), [200, undefined]);
     assert.deepEqual(visitors().validationRules.allowedPhotoFormats, ['jpg', 'png']);
@@ -104,7 +138,7 @@ test('an emptied text is the built in one again, for visitors and on the admin p
     assert.deepEqual(visitors().feedbackMessages, { ...texts, thankYouSubtitle: '', pledgePrompt: 'Our own words' });
 });
 
-test('the message of the thank you screen may be empty while there is a subtitle, which is shown in its place', async () => {
+test('the message of the thank you screen may be empty while there is a subtitle, which the page takes then', async () => {
     assert.deepEqual(await put('/parameters/feedbackMessages', { thankYouMessage: '', thankYouSubtitle: 'See you again' }), [200, undefined]);
     const { thankYouMessage, thankYouSubtitle } = visitors().feedbackMessages;
     assert.deepEqual([thankYouMessage, thankYouSubtitle], ['', 'See you again']);

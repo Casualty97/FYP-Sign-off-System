@@ -1,57 +1,68 @@
 // Owner: Role 3, Jun Kai.
-// Kiosk Settings that would stop every visitor on the feedback page. A save with one of them is refused with a sentence
-// for the page. A settings file that already holds one is read with the built in value in its place, by the feedback page,
-// by the rules of the server and by the admin page alike, so staff see what visitors get. Used by store.js and by the
-// parameters routes of the admin page. Tests: tests/unit/visitorPageSettings.test.js.
+// Kiosk Settings that would stop visitors on the feedback page. A save with one of them is refused with a sentence for the
+// page. A settings file that already holds one is handled like every other value that cannot be used (core/settingsFile.js):
+// the value read last or the built in one takes its place for visitors, the rules of the server and the admin page alike,
+// staff are told, and a copy of the file is kept. Used by store.js and by the parameters routes of the admin page.
+// Tests: tests/unit/visitorPageSettings.test.js.
 // <Jun Kai start>
-const PHOTO_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
-const formats = (value) => [...new Set((Array.isArray(value) ? value : String(value ?? '').split(','))
-    .map((ending) => String(ending).trim().toLowerCase().replace(/^\.+/, '')).filter(Boolean))];
+const { isNumber } = require('../../core/settingsFile');
+const { NAME_MAX } = require('../feedback/formInput');
 
-// keys: the settings that belong together, wrong(rules, pledges): do they stop everybody? why: the sentence of a refused save
+const PHOTO_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
+const PHOTO_MB = 5; // a photo in its frame, as the page makes it (PNG, 1920 x 1080), had up to 4.2 MB with the grain of a camera
+const isText = (value) => typeof value === 'string';
+const formats = (value) => [...new Set((Array.isArray(value) ? value.filter(isText) : isText(value) ? value.split(',') : [])
+    .map((ending) => ending.trim().toLowerCase().replace(/^\.+/, '')).filter(Boolean))];
+const number = (value, other) => (isNumber(value) && Number(value)) || other; // 0 and an empty box set no limit
+const lengthsOf = (presets) => (Array.isArray(presets) ? presets : []).map((pledge) => (isText(pledge?.text) ? pledge.text.trim().length : 0)).filter(Boolean);
+const misfits = (rules, lengths) => lengths.filter((length) => length < number(rules.pledgeMinLength, 0) || length > number(rules.pledgeMaxLength, Infinity)).length;
+
+// keys: the settings that belong together, wrong(rules, lengths of the listed pledges): do they stop visitors? why: the
+// sentence of a refused save
 const CHECKS = [
     {
-        keys: ['allowedPhotoFormats'], wrong: (rules) => !rules.allowedPhotoFormats.some((ending) => PHOTO_FORMATS.includes(ending)),
-        why: 'the list of allowed photo formats (step 6, Photo) has none of jpg, jpeg, png and webp in it, so the kiosk would refuse every photo. Enter at least one of them.'
+        keys: ['allowedPhotoFormats'], wrong: (rules) => !formats(rules.allowedPhotoFormats).some((ending) => PHOTO_FORMATS.includes(ending)),
+        why: () => 'the list of allowed photo formats (step 6, Photo) has none of jpg, jpeg, png and webp in it, so a visitor on a phone could not upload a usual photo. Enter at least one of them.'
     },
     {
-        keys: ['maxPhotoFileSizeMb'], wrong: (rules) => Number(rules.maxPhotoFileSizeMb) < 0,
-        why: 'the largest photo size (step 6, Photo) is below 0, so the kiosk would refuse every photo. Enter 1 or more.'
+        keys: ['maxPhotoFileSizeMb'], wrong: (rules) => number(rules.maxPhotoFileSizeMb, PHOTO_MB) < PHOTO_MB,
+        why: () => `the largest photo size (step 6, Photo) is below ${PHOTO_MB} MB. A photo that the kiosk takes can have more than 4 MB, so it would refuse its own photos. Enter ${PHOTO_MB} or more.`
     },
     {
-        keys: ['nameMinLength', 'nameMaxLength'], wrong: (rules) => Number(rules.nameMinLength) > Number(rules.nameMaxLength || 9999),
-        why: 'the shortest name allowed (step 3, Details) is longer than the longest one, so no name would be accepted.'
+        keys: ['nameMinLength', 'nameMaxLength'], wrong: (rules) => Math.max(1, number(rules.nameMinLength, 0)) > Math.min(NAME_MAX, number(rules.nameMaxLength, NAME_MAX)),
+        why: () => `the shortest name allowed (step 3, Details) is longer than the longest one, so no name would be accepted. A name has ${NAME_MAX} characters at most.`
     },
     {
-        keys: ['pledgeMinLength', 'pledgeMaxLength'],
-        wrong: (rules, pledges) => pledges.length > 0 && !pledges.some(({ length }) => length >= Number(rules.pledgeMinLength || 0) && length <= Number(rules.pledgeMaxLength || 9999)),
-        why: 'none of the listed pledges is as long as the pledge length asks for (step 5, Pledge), so no visitor could finish.'
+        keys: ['pledgeMinLength', 'pledgeMaxLength'], wrong: (rules, lengths) => misfits(rules, lengths) > 0,
+        why: (rules, lengths) => `${misfits(rules, lengths)} of the ${lengths.length} listed pledges are shorter or longer than the pledge length allows (step 5, Pledge), so a visitor who chooses one could not finish. The listed pledges have ${Math.min(...lengths)} to ${Math.max(...lengths)} characters.`
     }
 ];
-const textsOf = (presets) => (Array.isArray(presets) ? presets : []).map((pledge) => String(pledge?.text ?? '').trim()).filter(Boolean);
 
 // The rules as they are saved, or an error with the sentence (statusCode, as the other checks of the routes)
 function checkedRules(rules, pledgePresets) {
-    const next = { ...rules, allowedPhotoFormats: formats(rules.allowedPhotoFormats) };
-    const found = CHECKS.find(({ wrong }) => wrong(next, textsOf(pledgePresets)));
-    if (found) throw Object.assign(new Error(`Not saved: ${found.why}`), { statusCode: 400 });
-    return next;
+    const lengths = lengthsOf(pledgePresets);
+    const found = CHECKS.find(({ wrong }) => wrong(rules, lengths));
+    if (found) throw Object.assign(new Error(`Not saved: ${found.why(rules, lengths)}`), { statusCode: 400 });
+    return { ...rules, allowedPhotoFormats: formats(rules.allowedPhotoFormats) };
 }
 
-// config: all settings with the built in ones filled in. An emptied text is the built in one again; only the message of
-// the thank you screen may be empty, because the subtitle is shown in its place then
+// The places of such values in all settings, for core/settingsFile.js. Without a listed pledge nobody could finish either
+function wrongPlaces({ validationRules, contentSettings }) {
+    const lengths = lengthsOf(contentSettings.pledgePresets);
+    const places = CHECKS.filter(({ wrong }) => wrong(validationRules, lengths)).flatMap(({ keys }) => keys.map((key) => `validationRules.${key}`));
+    return lengths.length ? places : [...places, 'contentSettings.pledgePresets'];
+}
+
+// All settings the way visitors get them. An emptied text is the built in one again; only the message of the thank you
+// screen may be empty, because the page takes the subtitle then
 function forVisitors(config, builtIn) {
-    const rules = { ...config.validationRules, allowedPhotoFormats: formats(config.validationRules.allowedPhotoFormats) };
-    for (const { keys, wrong } of CHECKS) {
-        if (wrong(rules, textsOf(config.contentSettings.pledgePresets))) for (const key of keys) rules[key] = builtIn.validationRules[key];
-    }
     const messages = { ...config.feedbackMessages };
-    const empty = (key) => typeof messages[key] !== 'string' || !messages[key].trim();
+    const empty = (key) => !isText(messages[key]) || !messages[key].trim();
     for (const [key, text] of Object.entries(builtIn.feedbackMessages)) {
         if (empty(key) && key !== 'thankYouSubtitle' && (key !== 'thankYouMessage' || empty('thankYouSubtitle'))) messages[key] = text;
     }
-    return { ...config, validationRules: rules, feedbackMessages: messages };
+    return { ...config, validationRules: { ...config.validationRules, allowedPhotoFormats: formats(config.validationRules.allowedPhotoFormats) }, feedbackMessages: messages };
 }
 
-module.exports = { checkedRules, forVisitors };
+module.exports = { checkedRules, wrongPlaces, forVisitors };
 // <Jun Kai end>
