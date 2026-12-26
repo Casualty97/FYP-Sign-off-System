@@ -361,13 +361,16 @@ test('the email with the photo is announced in every language, not reported as s
     }
 });
 
-test('a sign off that is saved starts the idle time of the thank you page', async () => {
+test('a sign off that is saved starts the idle time of the thank you page, however long the save took', async () => {
     const page = openPage();
-    page.answer = async (url) => ({ ok: true, json: async () => (url.endsWith('/submit-feedback') ? { success: true, data: { emailQueued: true } } : {}) });
+    page.answer = async (url) => (url.endsWith('/submit-feedback') && await new Promise((resolve) => { page.saved = resolve; }), { ok: true, json: async () => (url.endsWith('/submit-feedback') ? { success: true, data: { emailQueued: true } } : {}) });
     page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; }); showFlowPage('confirmation-page'); startInactivityTimer()");
     await page.pass(5 * 60000);
     page.run('finalSubmit()');
-    await page.pass(0);
+    await page.pass(2 * 60000);
+    assert.equal(page.shown(), 'confirmation-page');
+    page.saved();
+    await settle();
     assert.equal(page.shown(), 'thankyou-page');
     await page.pass(9 * 60000);
     assert.equal(page.shown(), 'thankyou-page');
