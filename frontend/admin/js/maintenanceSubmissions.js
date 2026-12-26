@@ -11,6 +11,7 @@ const RF_ROWS = 3;               // rows of the card before "See all"
 const RF_EMAIL_WAIT_MS = 30000;  // no email recorded this long after the save means none was sent
 const RF_WALL_WAIT_MS = 20000;   // a wall that has not asked for the leaves this long after the save is reported
 const RF_FRESH_MS = 15000;       // a wall screen opened this soon after the save still times the leaf (wallWatch.js)
+const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
 const RF_SLOW_POLL_MS = 30000;   // while the live stream is open, a fetch now and then still catches a missed message
 const RF_POLL_MS = 5000;         // without the stream, or while a journey is open (the walls' last load has no message)
 // the four steps on the server, in order: key, field, name, what happened in that step
@@ -22,10 +23,11 @@ const RF_STAGES = [
 ];
 
 const rf = {
-    traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Set(), fresh: [], loaded: false, failed: false,
+    traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Map(), fresh: [], loaded: false, failed: false,
     stageSeen: new Map(), stagePlays: [],
     all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
+    asked: null, look: null, way: '', // a journey that is not in the list: the question to the server, the walls of its answer, and how it was opened
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
 };
 
@@ -70,7 +72,7 @@ function rfOutcome(t) {
     const w2 = rfMs(t.wall2d_ms) !== null, w3 = rfMs(t.wall3d_ms) !== null;
     const walls = w2 && w3 ? 'both walls loaded it' : w2 ? 'the 2D wall loaded it' : w3 ? 'the 3D wall loaded it' : '';
     if (t.outcome === 'saved') return { kind: 'ok', pill: 'Saved', s: '', saved: true, short: walls ? 'Saved, ' + walls : 'Saved' };
-    if (t.outcome === 'daily_limit' && state !== 'saved') return { kind: 'person', pill: 'Daily limit', s: 'person', saved: false, short: "Not saved because this email reached today's limit" };
+    if (t.outcome === 'daily_limit' && state !== 'saved') return { kind: 'person', pill: 'Daily limit', s: 'person', saved: false, short: "Not saved because this email reached the daily limit" };
     if (t.outcome === 'error') {
         return state === 'saved'
             ? { kind: 'person', pill: 'Saved, then error', s: 'person', saved: true, short: 'Saved, but the server answered with an error' }
@@ -123,6 +125,7 @@ async function rfLoad() {
     }
     rf.busy = false;
     rfPaint();
+    rfFollow();
     if (rf.again) {
         rf.again = false;
         rfLoad();
@@ -133,6 +136,8 @@ function rfTake(data) {
     const list = Array.isArray(data.traces) ? data.traces : [];
     const traces = new Map();
     list.forEach((t) => { if (t && t.id !== null && t.id !== undefined) traces.set(String(t.id), t); });
+    // the open journey has left the list: it stays with the walls of its last reading, not with the ones of now
+    if (rf.openId && !rf.look && !traces.has(rf.openId)) rf.look = { at: rf.at, walls: rf.walls, display: rf.display };
     rf.traces = traces;
     rf.order = Array.from(traces.keys());
     rf.walls = data.walls && typeof data.walls === 'object' ? data.walls : {};
@@ -144,7 +149,7 @@ function rfTake(data) {
     }
     // a row slides in only when it arrived while the page was watching, never on the first load
     rf.fresh = rf.loaded ? rf.order.filter((id) => !rf.seen.has(id)) : [];
-    rf.order.forEach((id) => rf.seen.add(id));
+    rf.order.forEach((id) => rf.seen.set(id, traces.get(id).received_at));
     // the email and the wall times are added to a row after it was written: each one that came since the last list is
     // drawn once in the live twin. This is noted on every list, even when the twin cannot draw, so nothing piles up
     const st = maintenanceTwinPlan.stages(rf.loaded ? rf.stageSeen : null, rf.order.map((id) => rfDotItem(traces.get(id))));
@@ -178,7 +183,7 @@ function rfDotItem(t) {
         : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '' };
     const walls = ['2d', '3d'].map((kind) => {
         const ms = rfMs(t['wall' + kind + '_ms']);
-        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms), slow: slow('wall' + kind, ms) };
+        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms) };
     }).filter(Boolean);
     return {
         id, server: t.server, receivedAt: miMs(t.received_at),
@@ -239,18 +244,30 @@ function rfPaintLive() {
 
 // the journey of one submission
 
-function rfOpen(id) {
-    const dialog = document.getElementById('mt-journey'), t = rf.traces.get(id);
-    if (!dialog || !t) return;
+// past: the row of a dot in the playback. A row that is not in the list is read from the server (maintenanceSignOff.js)
+function rfOpen(id, past) {
+    const t = rf.traces.get(id), how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
+    if (!t) { rfAsk(link, how); return; }
+    rf.asked = null;
+    rfShow(id, t, how, link);
+}
+
+// opens the sheet, with t null while the row is still being read. The address holds the link of the open journey
+function rfShow(id, t, how, link) {
+    const dialog = document.getElementById('mt-journey');
+    if (!dialog) return;
     clearTimeout(rf.closeTimer);
     dialog.classList.remove('is-closing');
     rf.openId = id;
     rf.openTrace = t;
+    rf.look = null;
+    rf.way = how;
     rf.leaving = false;
     rf.replay = null;
-    rfLoadUsual(id, t);
+    if (t) rfLoadUsual(id, t);
     rfPaintSheet();
     if (!dialog.open) dialog.showModal();
+    if (how !== 'link') rfAddress(null, 'signoff=' + link);
 }
 
 // the usual time of each step, from the submissions in the 30 days before this one. Fetched once per submission: the
@@ -298,9 +315,10 @@ function rfClose() {
     const dialog = document.getElementById('mt-journey');
     if (!dialog || !dialog.open) return;
     clearTimeout(rf.closeTimer);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { dialog.close(); return; }
+    const end = () => { dialog.close(); rfClosed(); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); return; }
     dialog.classList.add('is-closing');
-    rf.closeTimer = setTimeout(() => { if (dialog.open) dialog.close(); }, 150);
+    rf.closeTimer = setTimeout(() => { if (dialog.open) end(); }, 150);
 }
 
 // the admin left the page or signed out: close at once, and leave the focus where it is
@@ -311,22 +329,29 @@ function rfLeave() {
     dialog.close();
 }
 
+// The browser sends its close event only with the next picture it draws, and by then another journey can be open: that
+// one stays. rfClose() does not wait for the event, which counts after rfLeave() and when Escape was pressed twice
 function rfClosed() {
     const dialog = document.getElementById('mt-journey');
+    if (!rf.openId || dialog.open) return;
     clearTimeout(rf.closeTimer);
-    if (dialog) dialog.classList.remove('is-closing');
+    dialog.classList.remove('is-closing');
     const id = rf.openId;
     rf.openId = null;
     rf.openTrace = null;
+    rf.asked = null;
     const replay = rf.replay;
     rf.replay = null;
     // "Replay in the twin" closed the sheet: the page goes to the Live twin instead of back to the row
     if (replay && !rf.leaving && typeof mtTwinReplay === 'function') {
         mtTwinReplay(rfDotItem(replay), 'Replay · ' + miClock(replay.received_at));
-    } else if (!rf.leaving && id) {
-        const row = document.querySelector('#mt-sign-list [data-trace="' + CSS.escape(id) + '"]');
+    } else if (!rf.leaving && id && rf.way !== 'link') {
+        const row = document.querySelector(rf.way === 'past' ? '#maintenance-page .mt-play-range' : '#mt-sign-list [data-trace="' + CSS.escape(id) + '"]');
         if (row) row.focus();
     }
+    // a link that was followed from another page goes back there (navigation.js)
+    if (!rf.leaving && !replay && history.state && history.state.signOffAway) history.back();
+    else if (!rf.leaving) rfAddress(null, 'maintenance');
     rf.leaving = false;
 }
 
@@ -352,9 +377,11 @@ function rfOpenRow() {
 function rfPaintSheet() {
     const inner = document.getElementById('mt-journey-in');
     if (!inner || !rf.openId) return;
+    if (rf.asked && !rf.asked.quiet) { rfSet(inner, rfAskSheet(rf.asked)); return; }
     const t = rfOpenRow();
     if (!t) return;
     rf.openTrace = t;
+    if (rf.look && rf.look.at <= rf.at && rf.traces.has(rf.openId)) rf.look = null;
     rfSet(inner, rfSheet(t));
 }
 
@@ -364,13 +391,15 @@ function rfSheet(t) {
     const where = t.server === 'kiosk' ? 'Through the kiosk server' : t.server === 'main' ? 'Through the admin server' : '';
     const meta = [miStamp(t.received_at), where, o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : '']
         .filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
-    return '<div class="mt-file-head"><span class="mt-file-kicker">Feedback journey</span>'
-        + '<button type="button" class="mt-x" data-rf="close" aria-label="Close the feedback journey">' + uiIcon('close', 14) + '</button>'
-        + '<h3 id="mt-journey-title">' + miEsc(title) + '</h3>'
-        + '<div class="mt-file-meta">' + meta + '<span class="mt-end"' + (o.s ? ' data-s="' + o.s + '"' : '') + '>' + miEsc(o.pill) + '</span></div></div>'
+    return rfHead(title, meta + '<span class="mt-end"' + (o.s ? ' data-s="' + o.s + '"' : '') + '>' + miEsc(o.pill) + '</span>')
         + rfServer(t, total) + rfReplayButton() + rfNext(t, o)
-        + "<p class=\"rf-foot\">Every time here is measured by the server, so the time on the network to and from the visitor's screen is not included.</p>";
+        + "<p class=\"rf-foot\">Every time here is measured by the server, so the time on the network to and from the visitor's screen is not included."
+        + (rf.failed && rfYoung(t) ? ' Last read at ' + miClock(new Date((rf.look || rf).at).toISOString()) + ', newer readings could not be read.' : '') + '</p>';
 }
+
+const rfHead = (title, meta) => '<div class="mt-file-head"><span class="mt-file-kicker">Feedback journey</span>'
+    + '<button type="button" class="mt-x" data-rf="close" aria-label="Close the feedback journey">' + uiIcon('close', 14) + '</button>'
+    + '<h3 id="mt-journey-title">' + miEsc(title) + '</h3><div class="mt-file-meta">' + meta + '</div></div>';
 
 // section 1: the four steps on one time line, each bar starting where the step before it ended
 function rfServer(t, total) {
@@ -429,8 +458,8 @@ function rfUsualNote(steps) {
     if (!few.length) return '';
     const min = few[0].min, n = Math.max(...few.map((j) => j.n));
     const which = few.length === judged.length ? 'each step' : few.length === 1 ? 'one step' : few.length + ' steps';
-    return '<p class="mt-soft rf-usual-note">The usual time of ' + which + ' shows once ' + min + ' earlier feedback submissions'
-        + ' have been timed in the 30 days before this one. So far: ' + n + '.</p>';
+    return '<p class="mt-soft rf-usual-note">The usual time of ' + which + ' needs at least ' + min + ' earlier feedback submissions'
+        + ' from the 30 days before this one. Found: ' + n + '.</p>';
 }
 
 // the connection to the visitor's screen ended before the answer had gone out
@@ -449,7 +478,7 @@ function rfNext(t, o) {
     // only what the server sent is known, not what the screen showed
     const screen = rfLeft(t) ? ['is-wait', 'Its connection ended before the answer had gone out, so it probably did not show one.'] : {
         saved: ['', 'The server sent it the answer that the feedback is saved. Whether the visitor saw it is not recorded.'],
-        daily_limit: ['is-wait', "The server sent it the answer that this email address has reached today's feedback limit."],
+        daily_limit: ['is-wait', 'The server sent it the answer that this email address has reached the daily feedback limit.'],
         error: ['is-bad', o.saved ? 'The server sent it an error after the save. The visitor may have sent the feedback again.' : 'The server sent it the answer that the save failed.'],
         save_unknown: ['is-bad', 'The server sent it an error. If the feedback was saved after all, a second try may have saved it twice.']
     }[t.outcome] || ['is-none', 'Not recorded.'];
@@ -459,7 +488,7 @@ function rfNext(t, o) {
         add(['is-none', 'Email and walls', 'None, because nothing was saved.']);
     } else {
         const from = miMs(t.committed_at) ?? miMs(t.received_at);
-        const since = from === null ? Infinity : rfNow() - from;
+        const since = from === null ? Infinity : (rf.look || rf).at - from; // up to the last reading, so nothing newer is claimed
         add(rfEmail(t, since));
         if (o.saved) {
             add(rfWall(t, '2d', since));
@@ -492,9 +521,10 @@ function rfEmail(t, since) {
 function rfWall(t, kind, since) {
     const name = kind === '2d' ? '2D wall' : '3D wall';
     const ms = rfMs(t['wall' + kind + '_ms']);
+    if (ms > RF_LATE_WALL_MS) return ['', name, 'The ' + name + ' loaded it on ' + miStamp(new Date(miMs(t.committed_at) + ms).toISOString()) + '.'];
     if (ms !== null) return ['', name, 'The ' + name + ' loaded it ' + rfDur(ms) + ' after the save.', rfUsual(rf.openId, t, 'wall' + kind, ms)];
-    const other = rf.display && rf.display !== kind ? ' The walls are set to show the ' + rf.display.toUpperCase() + ' tree.' : '';
-    const screen = rf.walls[kind];
+    const now = rf.look || rf, screen = now.walls[kind];
+    const other = now.display && now.display !== kind ? ' The walls are set to show the ' + now.display.toUpperCase() + ' tree.' : '';
     if (!screen) return ['is-none', name, 'No ' + name + ' screen has been seen yet.' + other];
     const saved = miMs(t.committed_at), last = miMs(screen.last_load_at), watching = miMs(screen.watching_since);
     if (saved === null) return ['is-none', name, 'Not timed, because the save time was not recorded.'];
@@ -502,7 +532,7 @@ function rfWall(t, kind, since) {
         return since < RF_WALL_WAIT_MS && !other ? ['is-wait', name, 'Waiting for the ' + name + ' to load it.']
             : ['is-none', name, 'No ' + name + ' screen has asked for the leaves since the save.' + other];
     }
-    if (watching !== null && watching > saved + RF_FRESH_MS) return ['is-none', name, 'The ' + name + ' screen opened after the save, so this leaf was not timed.'];
+    if (watching !== null && watching > saved + RF_FRESH_MS) return ['is-none', name, 'No ' + name + ' load of this leaf is recorded.' + other]; // the wall started again since, and what it did before is not kept
     return ['is-none', name, 'The ' + name + ' has loaded the leaves since the save, but this leaf was not in its list.'];
 }
 
@@ -574,6 +604,7 @@ function rfBind() {
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
     dialog.addEventListener('click', (event) => {
         if (event.target.closest('[data-rf="close"]')) rfClose();
+        else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
         else if (event.target.closest('[data-rf="replay"]')) { rf.replay = rf.openTrace; rfClose(); }
         else if (rf.downOut && outside(event)) rfClose();
     });

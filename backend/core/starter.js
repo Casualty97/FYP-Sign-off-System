@@ -2,7 +2,8 @@
 // <Jun Kai start>
 // What startAll.js does when one of its two servers ends, and how it stops them on purpose.
 //   The kiosk server ends by itself: the admin server keeps running. Its health check reports the kiosk server as
-//     down, and the fix for that incident starts it again. startAll.js does not start it a second time itself.
+//     down, and the fix for that incident starts it again. startAll.js only starts it again while it has never answered
+//     since startAll.js runs, two times at most: then the start itself, which startAll.js was asked for, did not work.
 //   The admin server ends by itself: startAll.js starts it again after a wait, as long as core/starterPolicy.js
 //     allows it. When it gives up it stops the kiosk server too and ends with the admin server's exit code.
 //   Exit code 0, Ctrl+C, a closed window, a stop request and Restart application are stops on purpose: both stop.
@@ -20,6 +21,7 @@ const KIOSK = 'backend/kioskServer.js';
 // window. The kiosk server has no handler for them, so it ends with that code, sometimes before startAll.js gets
 // the same event. The code only says the stop was on purpose; the signal that follows says which one it was.
 const CONSOLE_EVENT_EXIT = 0xC000013A;
+const KIOSK_AGAIN_MS = [3000, 30000]; // the waits before the two more starts of a kiosk server that has never answered
 const LOOKUP_MS = 3000; // Windows ends a program a few seconds after its window was closed, so the lookup is short
 const STOP_TEXT = { 'ctrl-c': 'with Ctrl+C', 'window-closed': 'by closing the server window', terminated: 'by another program' };
 
@@ -50,13 +52,13 @@ function isKioskServer(found, { root, beforeMs }) {
 
 // root: the folder of startAll.js; restart(scriptName): starts that server again (startAll.js passes its startScript)
 function createStarter({
-    root, restart, note = stopNote, noteFile = stopNote.FILE, now = Date.now, timers = { set: setTimeout, clear: clearTimeout },
+    root, restart, note = stopNote, noteFile = stopNote.FILE, now = Date.now, steady = () => performance.now(), timers = { set: setTimeout, clear: clearTimeout },
     log = console.log, pid = process.pid, platform = process.platform, lookup = lookupProcess, kill = (target) => process.kill(target),
     pidFile = path.join(root, 'backend', 'kioskServer.pid'), policy = createPolicy()
 } = {}) {
     const startedAt = now();
-    const state = { stopping: false, onPurpose: false, noted: false, timer: null, cancelled: false, kioskRuns: true, stopAt: null, lookedUp: false, after: [] };
-    policy.started(startedAt);
+    const state = { stopping: false, onPurpose: false, noted: false, timer: null, cancelled: false, kioskRuns: true, kioskAnswered: false, kioskStarts: 0, kioskTimer: null, stopAt: null, lookedUp: false, after: [] };
+    policy.started(steady()); // how long the admin server ran is never read from the clock of the PC, which can be set meanwhile
 
     // one more sentence about what startAll.js did, shown after the reason at the next start
     function addAfter(sentence, extra = {}, fallback = null) {
@@ -65,6 +67,8 @@ function createStarter({
     }
 
     function cancelRestart() {
+        timers.clear(state.kioskTimer);
+        state.kioskTimer = null;
         if (state.timer === null) return;
         timers.clear(state.timer);
         state.timer = null;
@@ -155,7 +159,19 @@ function createStarter({
             return stopBoth();
         }
         if (!admin) {
-            state.kioskRuns = false; // from now on a kiosk server can only be one that the admin server started
+            state.kioskRuns = false; // from now on it can be one that the admin server started, until one of its own answers
+            if (!state.kioskAnswered && state.kioskStarts < KIOSK_AGAIN_MS.length) {
+                const delayMs = KIOSK_AGAIN_MS[state.kioskStarts++];
+                log(`Process ended: ${scriptName} ${how}, before it ever answered. Starting it again in ${delayMs / 1000} seconds.`);
+                state.kioskTimer = timers.set(() => {
+                    state.kioskTimer = null;
+                    if (state.stopping) return;
+                    log(`Starting ${scriptName} again.`);
+                    // Windows can refuse to make a process at all. That counts like a server that ended at once
+                    try { restart(scriptName); } catch (error) { ended(scriptName, error.code || 1, null); }
+                }, delayMs);
+                return true;
+            }
             log(`Process ended: ${scriptName} ${how}. The admin server keeps running. Its health check reports the kiosk server as down, and the fix for that incident starts it again.`);
             return true;
         }
@@ -170,7 +186,7 @@ function createStarter({
         // the admin server's own note wins when it left one: it knows its error
         if (!carried) note.write('child-exit', fallback.detail, { file: noteFile, now: new Date(nowMs) });
 
-        const decision = policy.ended(nowMs);
+        const decision = policy.ended(steady());
         if (!decision.restart) {
             const why = whyText(decision.why);
             log(`Process ended: ${scriptName} ${how}. It is not started again, because ${why}. Stopping the kiosk server too.`);
@@ -183,7 +199,7 @@ function createStarter({
             state.timer = null;
             if (state.stopping) return;
             const at = now();
-            policy.started(at);
+            policy.started(steady());
             // written at the start itself, with this program's id: the admin server only believes a note of its own parent
             const info = { pid, endedAt: first.endedAt, code: first.code, signal: first.signal, attempts: first.attempts + 1, at: new Date(at).toISOString() };
             note.merge({ restart: info }, { file: noteFile, fallback });
@@ -193,7 +209,10 @@ function createStarter({
         return true;
     }
 
-    return { beginStop, ended, onPurpose: () => state.onPurpose, stopping: () => state.stopping, waiting: () => state.timer !== null };
+    // a server says that its port is open (startAll.js hands the message on)
+    const answered = (scriptName) => { if (scriptName === KIOSK) state.kioskAnswered = state.kioskRuns = true; };
+
+    return { beginStop, ended, answered, onPurpose: () => state.onPurpose, stopping: () => state.stopping, waiting: () => state.timer !== null };
 }
 
 module.exports = { createStarter, lookupProcess, isKioskServer, ADMIN, KIOSK, CONSOLE_EVENT_EXIT, LOOKUP_MS };
