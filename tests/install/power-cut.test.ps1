@@ -284,10 +284,13 @@ function Test-Uninstall([string]$Where, [string]$State, [string[]]$People) {
     foreach ($all in @($false, $true)) {
         Use-Copy $State
         $before = @([IO.Directory]::GetFiles($root, '*', 'AllDirectories')).Count
+        # an older package would use kept data without a look at the note
+        $half = (Test-Path (Get-UnfinishedFile $root)) -and -not (Get-InstallInfo $root).kept
         $code = Invoke-Remove -All:$all
         $script:uninstalls++
         if ($all) { if ($code -ne 0 -or (Test-Path -LiteralPath $root)) { Add-Bad "$Where | an uninstall with -RemoveData ends with $code"; continue } }
         elseif ($code -eq 3) { if (@([IO.Directory]::GetFiles($root, '*', 'AllDirectories')).Count -ne $before) { Add-Bad "$Where | a refused uninstall deleted something" } }
+        elseif ($half) { Add-Bad "$Where | an uninstall keeps a database that can be half changed" }
         elseif ($code -ne 0 -or -not (Test-Own "$root\data\kept\app") -or @($People | Where-Object { $_ -like 'Visitor*' -and -not (Test-Path "$root\data\kept\app\uploads\$_.jpg") }).Count) { Add-Bad "$Where | an uninstall that keeps the data ends with $code and lost photos or keys" }
         elseif ((Test-Path "$root\mysql") -or (Test-Path "$root\mysql.new")) { Add-Bad "$Where | an uninstall that keeps the data leaves MySQL" }
     }
