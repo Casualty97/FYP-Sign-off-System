@@ -342,21 +342,21 @@ test('checkFolder refuses relative and web-served folders and accepts a temp fol
     assert.equal(temp.writable, true);
     assert.ok(temp.freeBytes > 0 && temp.totalBytes >= temp.freeBytes);
 
-    assert.equal(temp.tested, false, 'nothing was written, so nothing is proven');
+    assert.equal(temp.tested, undefined, 'nothing was written, so nothing is proven');
 
     // Windows calls a folder writable whose permissions refuse every write
-    const before = fs.readdirSync(TMP), tested = await files.checkFolder(TMP, { write: true });
+    const before = fs.readdirSync(TMP), tested = await files.testFolder(TMP);
     assert.deepEqual([tested.tested, tested.writable, tested.problem], [true, true, null]);
     assert.deepEqual(fs.readdirSync(TMP), before, 'the test file is gone');
     const refuse = t.mock.method(fs.promises, 'writeFile', async () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); });
-    const refused = await files.checkFolder(TMP, { write: true });
+    const refused = await files.testFolder(TMP);
     assert.deepEqual([refused.writable, refused.problem], [false, 'The server cannot write to this folder.']);
     await assert.rejects(files.prepareFolder(TMP), { code: 'EPERM' }, 'a run stops at the same test');
     refuse.mock.restore();
 
     const notYet = path.join(TMP, 'not-made-yet', 'archives');
-    const plannedToo = await files.checkFolder(notYet, { write: true });
-    assert.deepEqual([plannedToo.tested, plannedToo.willCreate, fs.existsSync(path.dirname(notYet))], [false, true, false]);
+    const plannedToo = await files.testFolder(notYet);
+    assert.deepEqual([!!plannedToo.tested, plannedToo.willCreate, fs.existsSync(path.dirname(notYet))], [false, true, false]);
     const planned = await files.checkFolder(notYet);
     assert.equal(planned.problem, null);
     assert.equal(planned.exists, false);
