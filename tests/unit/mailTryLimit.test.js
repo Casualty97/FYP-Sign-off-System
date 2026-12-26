@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
-// Every email ends in a known time, whatever the mail server does (SILENT_MS and SENDING_MS in backend/features/email/service.js).
-// The real mail library talks to a small mail server on 127.0.0.1 that is slow in one way each, and the two limits are made
+// A visitor email ends in a known time, whatever the mail server does (SENDING_MS in backend/features/email/service.js).
+// The real mail library talks to a small mail server on 127.0.0.1 that is slow in one way each, and the limit is made
 // shorter here. The login and the photo are made up, and no email leaves the PC. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -23,7 +23,7 @@ for (const level of ['log', 'debug', 'warn', 'error']) console[level] = () => {}
 let faster = 10;
 const limits = [];
 const nodemailer = require('nodemailer'), createTransport = nodemailer.createTransport, timeout = AbortSignal.timeout;
-nodemailer.createTransport = (options) => { limits.push(options.socketTimeout); return createTransport({ ...options, ignoreTLS: true, socketTimeout: options.socketTimeout / faster }); };
+nodemailer.createTransport = (options) => { limits.push(options.socketTimeout); return createTransport({ ...options, ignoreTLS: true }); };
 AbortSignal.timeout = (ms) => { limits.push(ms); return timeout.call(AbortSignal, ms / faster); };
 const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -77,26 +77,23 @@ test('a mail server that is late, silent, slow or never comes to an end: each tr
     };
     const good = { success: true, ms: 0, whole: true, closed: true };
     assert.deepEqual({ ...await (await send({ end: 500 })).end(), ms: 0 }, good, 'a late answer is still in time');
-    assert.deepEqual(limits, [service.SILENT_MS, service.SENDING_MS]);
+    assert.deepEqual(limits, [undefined, service.SENDING_MS], 'the other emails of the account keep the patience of the library');
     assert.deepEqual({ ...await (await send({}, () => visitor('big.jpg'))).end(), ms: 0 }, good, 'a photo of 10 MB on a line that is quick enough');
 
     faster = 60;
-    await service.reloadEmailService();
-    const SILENT = service.SILENT_MS / faster, SENDING = service.SENDING_MS / faster;
-    const admin = () => service.sendAdminMail({ to: 'admin@example.test', subject: 'x', text: 'x', html: 'x' });
+    const SENDING = service.SENDING_MS / faster, most = SENDING + 6000;
     const tries = [
         // the email was handed over whole and nothing came back: nobody can say whether it goes out
-        ['silent after the email', { end: null }, visitor, SILENT, SENDING, true], ['silent, an email to an admin', { end: null }, admin, SILENT, SENDING, true],
-        // no pause is long enough to count as silence
-        ['each answer is late', { step: SILENT * 0.45 }, visitor, SENDING, SENDING + 6000, false], ['an answer that never ends', { drip: SILENT / 5 }, visitor, SENDING, SENDING + 6000, false],
-        ['a photo of 10 MB on a slow line', { read: 32 * 1024 }, () => visitor('big.jpg'), SENDING, SENDING + 6000, false]
+        ['silent after the email', { end: null }, visitor, true],
+        ['each answer is late', { step: SENDING / 4 }, visitor, false], ['an answer that never ends', { drip: SENDING / 10 }, visitor, false],
+        ['a photo of 10 MB on a slow line', { read: 32 * 1024 }, () => visitor('big.jpg'), false]
     ];
     const running = [];
-    for (const [name, way, start, ...want] of tries) running.push([name, await send(way, () => start()), ...want]);
-    for (const [name, { end }, least, most, whole] of running) {
+    for (const [name, way, start, whole] of tries) running.push([name, await send(way, () => start()), whole]);
+    for (const [name, { end }, whole] of running) {
         const is = await end();
         process.stderr.write(`# ${name}: ${is.ms} ms, ${faster} times shorter\n`);
-        assert.ok(is.ms >= least - 60 && is.ms < most, `${name}: ${JSON.stringify(is)}`);
+        assert.ok(is.ms >= SENDING - 60 && is.ms < most, `${name}: ${JSON.stringify(is)}`);
         assert.deepEqual({ ...is, ms: 0 }, { success: false, ms: 0, whole, closed: true }, name);
     }
     // what the count of the emails, the write of the end and a busy moment can add (visitorLimit.js)

@@ -185,8 +185,8 @@ function leafNow(f) {
 }
 
 // The first email can still be on its way: its end is not written down yet, and a try can take that long. A negative age (the
-// clock was put back since the save) says nothing about it, so it does not end the try
-const firstTryRuns = (state, age) => state === 'queued' && age < EMAIL_TRY_MS;
+// clock was put back since the save) does not end the try, but a save that lies further ahead than that keeps nobody waiting for it
+const firstTryRuns = (state, age) => state === 'queued' && Math.abs(age) < EMAIL_TRY_MS;
 // the newest of these times, null when there is none
 const lastOf = (audit, action, ...more) => Math.max(...more, ...(audit || []).filter((a) => a.action === action).map((a) => +a.created_at)) || null;
 
@@ -219,12 +219,13 @@ function emailNow(f) {
 
 // Why "Send the email again" must not send one now: [status, reason], or null. Both servers can have started the first email, so the
 // database is asked and not the memory of one of them. record: the row of feedback. noneKnown: the page that asks knew of no email
-// that went out. An older page does not say so, and then only the first try counts
+// that went out. An older page does not say so, and then only the first try counts. The time of an email can be missing when the end
+// of the first try says that it was sent
 async function noResend(record, { run = (...ask) => require('./twinFeed').pageQuery(...ask), noneKnown = false, now: clockNow = Date.now } = {}) {
     const [[trace], audit] = await Promise.all([run(FIRST_SQL, [record.id]), noneKnown ? run(RESENT_SQL, [new Date(+record.created_at - SLACK_MS), record.id]) : null]);
-    const nowMs = clockNow(), sentAt = lastOf(audit, 'RESEND_VISITOR_EMAIL', +record.email_sent_at);
-    if (trace && sameSignOff(trace, record) && firstTryRuns(trace.email_state, nowMs - (trace.committed_at || trace.received_at))) return [409, 'The first try may still be running'];
-    return noneKnown && sentAt ? [409, `The mail server already took one ${at(sentAt, nowMs)}`] : null;
+    const nowMs = clockNow(), sentAt = lastOf(audit, 'RESEND_VISITOR_EMAIL', +record.email_sent_at), own = !!trace && sameSignOff(trace, record);
+    if (own && firstTryRuns(trace.email_state, nowMs - (trace.committed_at || trace.received_at))) return [409, 'The first try may still be running'];
+    return noneKnown && (sentAt || (own && trace.email_state === 'sent')) ? [409, `The mail server already took one${sentAt ? ` ${at(sentAt, nowMs)}` : ''}`] : null;
 }
 
 // ---- the reads ----

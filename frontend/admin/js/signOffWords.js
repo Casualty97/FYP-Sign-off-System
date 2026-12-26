@@ -59,9 +59,9 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
             : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act === SO_TREE && !systemAdmin ? 'Ask a system admin to change the tree settings.' : act;
         return say('Saved, but ' + text + (lost ? ', and the email failed' : ''), help || (lost ? again : null)); // a lost email is never hidden
     }
-    // who has left can only be reached by email. One that went out after this answer told the visitor, so nobody has to do it any more
-    const tell = 'Tell the visitor that the sign off is saved.', told = email.key === 'later', why = 'So the visitor knows that the sign off is saved.', left = told ? null : lost && again ? { ...again, why } : tell;
-    const end = told ? ', and an email went out later' : lost ? ', and the email failed' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
+    // who has left can only be reached by email. One that went out told the visitor, so nobody has to do it any more
+    const tell = 'Tell the visitor that the sign off is saved.', later = email.key === 'later', told = later || email.key === 'sent', why = 'So the visitor knows that the sign off is saved.', left = told ? null : lost && again ? { ...again, why } : tell;
+    const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
     if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left" + end, left);
     if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again ? { ...again, label: 'Send the email', why } : left);
     const on = leaf.ok ? 'Saved and on the tree' : 'Saved', total = rfTotal(t);

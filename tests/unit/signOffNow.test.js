@@ -236,7 +236,8 @@ test('what became of the email', () => {
         [{ state: 'failed', ms: 1000 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 1.0 s.'],
         [{ state: 'failed', ms: null }, {}, 'failed: Nothing confirmed that it was sent.'],
         // the clock was put back since the save, by a little and by an hour: the try can still run
-        ...[1, 30, 55 * 60].map((s) => [{ state: 'queued' }, { savedAt: NOW + s * SEC }, 'on-its-way: On its way to the mail server.' + (s > 2 ? ' The end of the try is not recorded yet.' : '')]),
+        ...[1, 30].map((s) => [{ state: 'queued' }, { savedAt: NOW + s * SEC }, 'on-its-way: On its way to the mail server.' + (s > 2 ? ' The end of the try is not recorded yet.' : '')]),
+        [{ state: 'queued' }, { savedAt: NOW + 55 * MIN }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'failed', ms: 12000, tried: NOW - 2 * MIN }, gone, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Staff tried to send it at 10:17 am, but nothing confirmed that it went out. Whether one was sent later is not known.'],
         [{ state: 'failed', ms: 12000, tried: null }, gone, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Whether staff sent it again could not be read.'],
         [{ state: 'sent', ms: 4100, sentAt: T + 9 * MIN }, {}, 'later: The mail server last took one at 10:11 am.' + check],
@@ -569,6 +570,7 @@ test('"Send the email again" is refused while the first try can run, and when on
     const limit = (ms) => says(first('queued', NOW - ms), { own: { created_at: date(NOW - ms) } });
     assert.deepEqual([await limit(EMAIL_TRY_MS - 1), await limit(EMAIL_TRY_MS)], [RUNS, null], 'a try whose end was lost does not keep the button away for ever');
     assert.equal(await says(first('queued', NOW + 30 * SEC), { own: { created_at: date(NOW + 30 * SEC) } }), RUNS, 'the clock was put back');
+    assert.deepEqual([await limit(1 - EMAIL_TRY_MS), await limit(-EMAIL_TRY_MS)], [RUNS, null], 'a save that a wrong clock wrote a day ahead does not either');
     assert.equal(await says(first('queued', NOW - 4 * MIN), young), null, 'a row of an older sign off with this number');
     assert.equal(await says(first('queued', NOW - MIN, { committed_at: null }), young), RUNS, 'without the time of the save its arrival counts');
     for (const state of ['failed', 'sent', 'none', null]) assert.equal(await says(first(state, NOW - MIN), young), null, String(state));
@@ -577,6 +579,9 @@ test('"Send the email again" is refused while the first try can run, and when on
     const TOOK = '409 The mail server already took one at 10:16 am', went = NOW - 3 * MIN, knew = { noneKnown: true };
     assert.deepEqual([await says(null, knew), await says(null, { ...knew, own: { email_sent_at: date(went) } }), await says(null, { own: { email_sent_at: date(went) } })], [null, TOOK, null], 'an older page does not say what it knew');
     assert.deepEqual([await says(null, { ...knew, audit: [['RESEND_VISITOR_EMAIL', went]] }), await says(null, { ...knew, audit: [['RESEND_VISITOR_EMAIL_FAILED', went]] })], [TOOK, null], 'its record could not be written, and a try that failed');
+    const ended = first('sent', NOW - MIN), took = 'The mail server already took one';
+    assert.deepEqual([await says(ended, { ...knew, ...young }), await says(ended, { ...knew, own: { created_at: date(went), email_sent_at: date(went) } }), await says(ended, young), await says(first('sent', NOW - 4 * MIN), { ...knew, ...young })],
+        ['409 ' + took, TOOK, null, null], 'the first try says that it was sent, and its time could not be written');
     await assert.rejects(noResend(record, { ...knew, run: async (sql) => { if (/audit_logs/.test(sql)) throw new Error('down'); return []; } }), /down/);
 });
 

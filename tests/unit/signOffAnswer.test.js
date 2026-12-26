@@ -63,7 +63,7 @@ test('thirteen sign offs that an earlier version of the answer got wrong', () =>
         ['the watch cannot prove yet that the wall stopped', { wall: wall('waiting', 16) }, 'Saved and emailed'],
         ['the server has just started, so nothing is known about the wall yet', { wall: wall('waiting', null) }, 'Saved and emailed'],
         ['the database had not confirmed the save, and it was saved after all', { outcome: 'save_unknown', email: none }, 'Saved, but the visitor was told that it is not known' + TELL + ' | Send it'],
-        ['the visitor gave up during a slow save', { outcome: 'client_gone', from: NOW - 17 * MIN - 38 * SEC }, "Saved after 38 s, but the visitor's screen left first" + TELL],
+        ['the visitor gave up during a slow save', { outcome: 'client_gone', from: NOW - 17 * MIN - 38 * SEC }, "Saved after 38 s, but the visitor's screen left first, and the email went out"],
         ['the server failed right after the save, so no email went out', { outcome: 'error', email: none }, 'Saved, but the server answered with an error | Send the email So the visitor knows that the sign off is saved.'],
         ['the second try of a visitor whose first one was saved', { ...not, outcome: 'daily_limit' }, 'Not saved, because this email had already signed off today' + SEARCH],
         ['the same, read two days later', { ...not, outcome: 'daily_limit', savedAt: NOW - 2 * DAY }, 'Not saved, because this email had already signed off that day' + SEARCH],
@@ -95,7 +95,7 @@ test('every other end: the worst thing that is true comes first, and there is ne
         [{ loaded: null, wall: wall('closed', 20) }, 'Saved, but the wall has not loaded the leaf yet'], [{ ...gone, loaded: null, wall: wall('silent', 20) }, 'Saved, but the wall has not loaded the leaf' + LOOK], [{ wall: wall('closed', 5) }, 'Saved and emailed'],
         [{ ...soon }, 'Saved, and its leaf is on the way'], ...[{ place: null }, { bare: null }].map((more) => [{ ...soon, loaded: null, wall: wall('running', 0.5), ...more }, 'Saved and emailed']), [{ ...soon, loaded: null, wall: wall('running', 0.5), email: queued }, 'Saved, and its leaf is on the way'], [{ ...soon, restsAt: NOW - SEC, email: queued }, 'Saved and on the tree, and the email is on its way'],
         [{ ...soon, restsAt: NOW - SEC, email: none }, 'Saved and on the tree'], [{ row: { save_ms: 40994 } }, 'Saved and on the tree, but the answer took 41 s'], [{ row: { save_ms: 2992 } }, 'Saved, on the tree and emailed'], [{ row: { save_ms: 2993 } }, 'Saved and on the tree, but the answer took 3.0 s'],
-        [{ outcome: 'saved_late' }, "Saved late, after the visitor's screen had left" + TELL], [{ outcome: 'client_gone', from: NOW - 17 * MIN - 2999 }, "Saved, but the visitor's screen left first" + TELL], [{ ...not, outcome: 'client_gone' }, "Not saved, and the visitor's screen left first | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now."],
+        [{ outcome: 'saved_late' }, "Saved late, after the visitor's screen had left, and the email went out"], [{ outcome: 'client_gone', from: NOW - 17 * MIN - 2999 }, "Saved, but the visitor's screen left first, and the email went out"], [{ outcome: 'client_gone', email: none }, "Saved, but the visitor's screen left first" + TELL + ' | Send it again'], [{ ...not, outcome: 'client_gone' }, "Not saved, and the visitor's screen left first | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now."],
         [{ saved: 'unknown', outcome: 'client_gone', loaded: null, email: { ...none, stored: false } }, 'It is not known whether this was saved | Look on the Feedback page If the name is listed there with a time near now, it was saved.'],
         // a second tap that belongs to this sign off got the thank you page: the first answer was an error, and nobody has to tell the visitor
         [{ outcome: 'error', row: { save_ms: 5200 } }, 'Saved, on the tree and emailed'], [{ outcome: 'error', email: failed }, 'Saved and on the tree, but the email failed' + again], [{ outcome: 'error', email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'],
@@ -136,6 +136,7 @@ test('every key that the server can send has a title that says no more than its 
         if (leaf.ok === false) assert.match(title, /^Saved, but /, where);
         if (leaf.ok === false) assert.equal(/, and the email failed$/.test(title), email.ok === false, where);
         if (/email went out later/.test(title)) assert.ok(email.key === 'later' && !act && !todo, where);
+        if (/the email went out/.test(title)) assert.ok(email.key === 'sent' && !act && !todo, where);
         if (leaf.ok !== false && email.ok === false && ['client_gone', 'saved_late'].includes(outcome) && /^Saved.*visitor's screen/.test(title)) assert.match(title, /, and the email failed$/, where);
         if (leaf.ok !== false && email.ok === false && ['saved', null].includes(outcome) && !/not saved|not known|gone|deleted|could not be read/i.test(title)) assert.match(title, /but the email failed$/, where);
         assert.ok(!(act && todo), where);
