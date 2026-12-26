@@ -21,6 +21,7 @@ const ROOT = path.join(__dirname, '../..');
 
 // the Recent feedback card and the journey sheet, as the admin page loads them
 const page = vm.createContext({
+    sessionStorage: { getItem: () => null },
     console, window: {}, document: { getElementById: () => null },
     miEsc: String, miMs: (v) => (v ? new Date(v).getTime() : null), miStamp: () => 'today', miClock: () => 'now', uiIcon: () => '',
     maintenanceTwinPlan: { usual: () => null }
@@ -201,7 +202,8 @@ test('an email that was due and never ended is not known, and one that was not d
     const line = async (email_state, since) => (await nowOf({ feedback_id: 1, outcome: 'saved', committed_at: 1500, email_state, email_ms: null }, since)).email.text;
     assert.equal(await line('none'), 'None was due. The visitor gave no email address, or the thank you email is switched off.');
     assert.equal(await line('queued', 1000), 'On its way to the mail server.');
-    assert.equal(await line('queued', 151000), 'One was due, but whether it was sent is not recorded.');
+    assert.equal(await line('queued', 269000), 'On its way to the mail server. The end of the try is not recorded yet.');
+    assert.equal(await line('queued', 272000), 'One was due, but whether it was sent is not recorded.');
     assert.equal(await line(null, 1000), 'Nothing is recorded about it yet.');
     assert.equal(await line(null), 'Nothing is recorded about it, so it is not known whether one was sent.');
     assert.match(await line('sent'), /^The mail server took it\. /);
