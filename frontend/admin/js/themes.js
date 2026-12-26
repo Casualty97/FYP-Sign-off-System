@@ -2639,7 +2639,6 @@ function applyThemeData(themeData, themeId = null) {
 
 // <Jun Kai/> another theme replaces the overall colours and saves them, so changes that are not saved would be lost
 const themeMayReplace = async (name) => !themeUnsaved || uiConfirm({ title: `Apply ${name}?`, message: 'You have colour changes that are not saved. They are lost when another theme is applied.', confirmText: 'Apply anyway', danger: true });
-
 // Set a saved theme as the active theme
 // This is now the ONLY way to apply a saved theme (Load button removed)
 async function activateSavedTheme(themeId) {

@@ -8,9 +8,7 @@ let unsavedOpen = '', unsavedBase = new Map(); // only the open page can have ch
 let unsavedSeen = new Map(); // what a person last made of a field, by its key; a new one for each visit of a page
 let unsavedDropped = false;  // the person gave the changes up
 let unsavedPicked = false;   // Tree Settings: a picture was picked or a section was reset, which no field shows
-
-// load: the function that fills the fields. names: what is not saved, when the labels of the fields do not say it.
-// drop: gives up what the page would keep by itself
+// load fills the fields. names: what is not saved, if the labels do not say it. drop gives up what the page would keep itself
 const UNSAVED_PAGES = {
     'timer-countdown': { fields: '#timer-countdown-seconds', load: 'loadTimerCountdownSetting' },
     'form-management': { fields: '#fm-bg, #fm-title, #fm-subtitle', load: 'loadFormUISettings' },
@@ -53,7 +51,6 @@ function unsavedPut(key, value, quiet) {
     if (field === document.activeElement && Number.isInteger(field.selectionStart)) field.setSelectionRange(unsavedCaret, unsavedCaret);
     field.dispatchEvent(new Event(unsavedTick(field) || field.options ? 'change' : 'input', { bubbles: true })); // the previews follow
 }
-
 // A function that writes loaded settings into the fields at once. What was typed in the meantime is set aside, so the page
 // writes over its own values only, and is put back afterwards
 function unsavedFill(inner, args) {
@@ -83,7 +80,6 @@ function unsavedSent() {
     const sent = unsavedValues(), visit = unsavedSeen;
     return () => { if (visit === unsavedSeen) unsavedBase = new Map([...unsavedBase, ...sent]); };
 }
-
 // what is not saved on the open page, in words
 function unsavedNames() {
     const page = UNSAVED_PAGES[unsavedOpen];
@@ -107,7 +103,6 @@ function unsavedOpened(page) {
     unsavedBase = unsavedValues();
     window.closeIncidentSettings?.(); // the link to AI Settings in that drawer
 }
-
 // the mouse or the keyboard, the field of the page that had the keyboard last, and the place in it
 let unsavedPointer = false, unsavedField = null, unsavedCaret = 0;
 async function unsavedAsk(names, what = 'Leave') {
@@ -119,8 +114,7 @@ async function unsavedAsk(names, what = 'Leave') {
     else if (document.activeElement === document.body) navMenuButton()?.focus({ preventScroll: true }); // the link went away with the narrow menu
     return false;
 }
-// true: something is not saved, so the caller stops here, and leave() runs after "Leave without saving". The page that is
-// open already just stays
+// true: the caller stops here, and leave() runs after "Leave without saving". The page that is open already just stays
 function unsavedHold(leave, page, stay) {
     const names = unsavedNames();
     if (!names.length) return false;
@@ -147,7 +141,6 @@ function unsavedHoldAddress(event) {
     if (held) event.stopImmediatePropagation(); // maintenanceIncidents.js waits too
     return held;
 }
-
 // These go back to the saved settings: it asks as Discard on Tree Settings does
 async function unsavedReload(load) {
     const names = unsavedNames();
@@ -189,13 +182,11 @@ document.addEventListener('focusin', ({ target }) => {
     if (field && target.closest('#schedule-modal, .users-dialog, .asset-dialog') && !unsavedHeld.has(target)) unsavedHeld.set(target, unsavedValue(target));
 });
 const unsavedInWindow = () => [...unsavedHeld].some(([field, was]) => field.getClientRects().length && unsavedValue(field) !== was);
-
 // The asset settings are Ryan's: his mark stays after a value was changed back, so the values are compared
 function unsavedAsset() {
     const { threshold, timeout, alertEnabled } = getAssetSettingsElements(), saved = assetSettingsSaved;
     return Boolean(saved) && (Number(threshold.value) !== Number(saved.threshold) || Number(timeout.value) !== Number(saved.timeoutSeconds) || alertEnabled.checked !== (saved.alertEnabled === true));
 }
-
 // Tree Settings names its sections as its Save bar does. That bar compares with the server, so it also shows a section that
 // somebody else saved in the meantime: this page asks only when something was changed here
 function unsavedTree(typed) {
@@ -224,15 +215,22 @@ for (const name of ['populateParameterForm', 'fillTree3dForm', 'showTree3dStage'
 for (const [name, id] of [['showTree3dMaxLeaves', 'tree3d-maxVisibleLeaves'], ['showTree3dShowcase', 'tree3d-leafShowcaseSeconds']]) unsavedAround(name, (inner, args) => (String(args[0]) === document.getElementById(id)?.value ? inner(...args) : unsavedFill(inner, args)));
 // Refresh Data keeps what was typed, but it draws the pictures new
 unsavedAround('refreshTreeData', (inner) => (unsavedPicked && unsavedNames().length ? unsavedReload(inner) : inner()));
-
 document.removeEventListener('DOMContentLoaded', window.loadTreeTitleSettings);
 for (const [page, { load = '' }] of Object.entries(UNSAVED_PAGES)) for (const name of load.split(' ')) unsavedAround(name, (inner, args) => unsavedAfter(page, inner, args));
 document.addEventListener('DOMContentLoaded', () => loadTreeTitleSettings());
-
 // Between its parts a save of Tree Settings puts back what the form held at the click: also what was typed since then
 let unsavedAgain;
 unsavedAround('treeAdjSnapshot', (inner) => { const kept = inner(); unsavedAgain = () => kept.splice(0, kept.length, ...inner()); return kept; });
 window.addEventListener('input', ({ isTrusted }) => { if (isTrusted && treeAdjSaving) unsavedAgain(); });
+// These saves fill their form again when they end, so its fields are locked until then
+for (const [name, box] of [['vaSaveSettings', '#va-settings-fields'], ['saveIncidentSettings', '#incidents-drawer'], ['hardwareSaveAll', '#hardware-drawer'], ['saveHealthRename', '.health-rename']]) unsavedAround(name, async (inner, args) => {
+    const at = document.activeElement, running = inner(...args), fields = document.querySelectorAll(`${box} :is(input, select, textarea):enabled`);
+    fields.forEach((field) => { field.disabled = true; });
+    try { await running; } finally {
+        fields.forEach((field) => { field.disabled = false; });
+        (document.querySelector(`${box} [aria-invalid="true"]`) || (document.activeElement === document.body ? at : document.activeElement)).focus();
+    }
+});
 // Tree Settings heard what the server has now: a section that equals it is saved
 unsavedAround('treeAdjReadSaved', async (inner, args) => {
     await inner(...args);
