@@ -8,7 +8,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const mysql = require('mysql2');
 
-for (const name of ['log', 'warn', 'error', 'debug']) console[name] = () => {};
+for (const name of ['log', 'warn', 'debug']) console[name] = () => {};
+const said = []; // what the check told since the start, because it tells each error once
+console.error = (...words) => { if (/refuses the question/.test(words[0])) said.push(words.join(' ')); };
 
 let atCommit = 'ok';
 // what the questions about the row get, one after the other, the last one for ever: a row ('here', or one with other
@@ -160,10 +162,9 @@ test('a question that MySQL never answers is given up and asked again', async ()
     assert.ok(looked.length >= 3, looked.length + ' questions'); // more when this computer took over 60 ms for an answer
 });
 
-test('no answer in time: not known, and the end is found later', async (t) => {
-    const said = [], refused = (why) => 'MySQL refuses the question whether a sign off was saved: ' + why;
+test('no answer in time: not known, and the end is found later', async () => {
+    const refused = (why) => 'MySQL refuses the question whether a sign off was saved: ' + why;
     Object.assign(commitCheck.LIMITS.visitor, { forMs: 300, askMs: 60 });
-    t.mock.method(console, 'error', (...words) => { if (/refuses the question/.test(words[0])) said.push(words.join(' ')); });
     for (const nothing of ['silent', 'locked', 'breaks', 'full', 'broken']) {
         const { error, saved, steps, ended } = await save('breaks', nothing);
         assert.equal(error.commitUnknown, true, nothing);
