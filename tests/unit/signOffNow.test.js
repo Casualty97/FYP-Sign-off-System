@@ -300,6 +300,30 @@ test('the growth stage: the saved one, or in Auto the one that the number of lea
     assert.match((await key(auto(async () => { throw new Error('down'); }))).text, /Whether it is still on the tree could not be read\.$/);
 });
 
+test('the leaves are counted over the connections of the saves: only one count is out, however many sheets ask', async (t) => {
+    const path = require.resolve('../../backend/features/tree/routes'), was = require.cache[path], ends = [], { count } = signOffNow.treeSettings;
+    require.cache[path] = { id: path, filename: path, loaded: true, exports: { countLiveTreeLeaves: () => new Promise((resolve) => { ends.push(resolve); }) } };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const spin = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    try {
+        for (let i = 0; i < 10; i += 1) {
+            const asked = Promise.allSettled([count(), count()]);
+            await spin();
+            t.mock.timers.tick(3000);
+            assert.deepEqual((await asked).map((a) => a.status), ['rejected', 'rejected']);
+        }
+        assert.equal(ends.length, 1);
+        ends[0](7);
+        await spin();
+        const asked = count();
+        await spin();
+        ends[1](0);
+        assert.equal(await asked, 0, 'an empty tree is an answer');
+    } finally {
+        if (was) require.cache[path] = was; else delete require.cache[path];
+    }
+});
+
 test('each part that cannot be read costs only its own sentence, also when the database hangs', async (t) => {
     const down = () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); }, hang = () => new Promise(() => {});
     const LOADED = 'The 3D wall loaded it at 10:02 am, 4.0 s after the save. ', gone = rowsOf(39).filter((r) => r.id !== 25), failed = trace({ email_state: 'failed' });

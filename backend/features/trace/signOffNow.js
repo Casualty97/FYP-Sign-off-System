@@ -7,6 +7,7 @@
 // found leaves the server, never which one.
 const { isFeedbackFlagged } = require('../analysis/flagged');
 const { yearRange } = require('../archive/archivedLeaves');
+const { createOneRead } = require('../maintenance/oneRead');
 const { ASK_MS } = require('../maintenance/wallPresence');
 const { saveState } = require('./saveState');
 
@@ -174,10 +175,16 @@ async function newestLeaves(run, treeYear, max) {
 }
 
 // What the wall is told about the tree (GET /api/parameters). In Auto the growth stage comes from the number of leaves, and
-// withAutoTreeStage() falls back to the saved one without a word when they cannot be counted: so it is counted here
+// withAutoTreeStage() falls back to the saved one without a word when they cannot be counted: so it is counted here. That
+// count reads the whole tree over the connections that the saves use, so only one of it is out at a time
+const oneRead = createOneRead({ waitMs: PART_MS });
 const treeSettings = {
     read: () => require('../parameters/store').readParametersConfig().treeParameters || {},
-    count: () => require('../tree/routes').countLiveTreeLeaves()
+    count: async () => {
+        const leaves = await oneRead('leaves', async () => require('../tree/routes').countLiveTreeLeaves());
+        if (leaves === null) throw new Error('The leaves could not be counted');
+        return leaves;
+    }
 };
 async function isBare(tree, count) {
     const { normalizeTreeStageMode, stageForLeafCount } = require('../parameters/treeStage');
@@ -228,5 +235,5 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = () => 
     }
 }
 
-module.exports = { now, sameSignOff, recordNow, drawn, oldestShown, madeRoom, placeOf, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, PART_MS };
+module.exports = { now, sameSignOff, recordNow, drawn, oldestShown, madeRoom, placeOf, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, treeSettings };
 // <Jun Kai end>

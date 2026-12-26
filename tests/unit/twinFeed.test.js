@@ -410,6 +410,37 @@ test('a journey number needs its arrival too, and finds the row of a late save t
     assert.equal(await of(), null);
 });
 
+test('sheets that stay open on several PCs while MySQL is slow: each question is out only once', async (t) => {
+    const settings = { read: () => ({ treeStage: 4 }) }, pages = (of) => Promise.all([1, 2, 3, 4, 5].map(() => twinFeed.signOff(of, { settings, wall: () => ({ state: 'off' }) }).catch((error) => error.code)));
+    const spin = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
+    const rounds = async (of) => { const said = []; for (let i = 0; i < 10; i += 1) { const all = pages(of); await spin(); t.mock.timers.tick(8000); said.push(await all); } return said; };
+    let ends = [];
+    const hang = () => new Promise((resolve) => { ends.push(resolve); });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        // the journey is read, everything after it hangs
+        queries.length = 0;
+        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : hang());
+        for (const found of (await rounds('7341')).flat()) assert.match(found.now.leaf.text, /could not be read\.$/);
+        assert.equal(ends.length, 4, 'the record, its answers, the newest leaves and the kept ones');
+        // the journey hangs too, and a second sheet is open
+        answer = hang;
+        assert.deepEqual([...new Set((await rounds('7342')).flat())], ['ETIMEDOUT']);
+        assert.equal(ends.length, 6);
+        // MySQL answers again: the late answers are nobody's any more, and the next question is a new one
+        ends.forEach((end) => end([]));
+        await spin();
+        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : sql === RECORD_SQL ? [{ id: 7341, is_active: 1, comment: null, email_sent_at: null, created_at: new Date(ARRIVED) }] : []);
+        queries.length = 0;
+        for (const found of await pages('7341')) assert.equal(found.now.leaf.key, 'wall-unread');
+        assert.ok(queries.length <= 6, 'five pages at the same moment share the questions: ' + queries.length);
+    } finally {
+        answer = () => [];
+        ends.forEach((end) => end([]));
+        await spin();
+    }
+});
+
 test('a page asks for one sign off signed in, and a read that fails or hangs is never "not there"', async (t) => {
     const site = await serve(), get = (of, headers = { 'x-test-user': '1' }) => fetch(`${site.base}/signoff?of=${of}`, { headers });
     try {

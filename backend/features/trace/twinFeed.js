@@ -16,6 +16,9 @@ const RETRY_MS = 3000;            // how soon a browser connects again after the
 const LIST_DEFAULT = 50;
 const LIST_MAX = 200;
 
+const { createOneRead } = require('../maintenance/oneRead');
+const signOffNow = require('./signOffNow');
+
 // Every query here runs on a small pool of its own, so the feed never takes a connection that a save is waiting for
 const query = async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0];
 
@@ -25,19 +28,32 @@ const query = async (sql, params) => (await require('../../core/db').sidePool('t
 const READ_MS = 8000;
 const MAX_OUT = 100;
 let out = 0;
-async function pageQuery(sql, params) {
-    const noAnswer = Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
-    if (out >= MAX_OUT) throw noAnswer;
+const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
+async function send(sql, params) {
+    if (out >= MAX_OUT) throw noAnswer();
     out += 1;
-    const answer = query(sql, params).finally(() => { out -= 1; });
+    try { return await query(sql, params); } finally { out -= 1; }
+}
+async function pageQuery(sql, params) {
+    const answer = send(sql, params);
     let timer;
     // when the PC slept, the answer can have come in as well: it is read first, and only then the wait ends
-    const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer), READ_MS); });
+    const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer()), READ_MS); });
     try {
         return await Promise.race([answer, waited]);
     } finally {
         clearTimeout(timer);
     }
+}
+
+// The same for an open sheet, which asks the same again every few seconds, on every PC that has it open. A question that is
+// still out is not sent a second time (maintenance/oneRead.js), or the slow ones would fill this pool: who asks in its
+// first 8 s gets its answer too, and a later one hears at once that there is none
+const oneRead = createOneRead({ waitMs: READ_MS });
+async function onceQuery(sql, params) {
+    const rows = await oneRead(sql + JSON.stringify(params), () => send(sql, params).catch((error) => { reportOnce(error); throw error; }));
+    if (!rows) throw noAnswer();
+    return rows;
 }
 
 // The submissions of the past 7 days, newest first. Rows that only a wall screen wrote (their submission's own row has
@@ -65,7 +81,6 @@ const between = (from, to, { run = pageQuery } = {}) => run(BETWEEN_SQL, [new Da
 // itself, because a wall can have the leaf before the server hears that the save went through
 const BY_FEEDBACK_SQL = `SELECT ${COLUMNS}, wall2d_at, wall3d_at FROM submission_traces WHERE feedback_id = ? AND received_at IS NOT NULL`;
 const BY_ARRIVAL_SQL = `SELECT ${COLUMNS}, wall2d_at, wall3d_at FROM submission_traces WHERE received_at = ? ORDER BY id`;
-const signOffNow = require('./signOffNow');
 const { KEEP_DAYS } = require('./traceStore');
 
 // One row that changes whenever one of the newest rows is added, removed or changed. Each column goes in as text, an
@@ -142,7 +157,7 @@ const LINK = /^(?:([1-9]\d{0,9})|t([1-9]\d{0,9})-(\d{13}))$/;
 // The journey a link names while its row is kept, and where its leaf and its email are now (signOffNow.js). null when the
 // text names no sign off; trace: null when no such journey is there. saved_at tells then whether the feedback itself is
 // still there. A read that failed is an error and never "not there", only a journey that was found opens without its record.
-async function signOff(asked, { run = pageQuery, now = Date.now, ...more } = {}) {
+async function signOff(asked, { run = onceQuery, now = Date.now, ...more } = {}) {
     const link = LINK.exec(asked);
     if (!link) return null;
     const [, number, id, arrived] = link;
