@@ -5,7 +5,7 @@
 **Where the code is**
 
 - backend/features/admin/routes.js: the former adminRoutes.js, 8.7k lines, still one file
-- frontend/admin/admin.html, admin.css, js/core.js, js/navigation.js, js/init.js, js/dashboard.js
+- frontend/admin/admin.html, admin.css, js/core.js, js/navigation.js, js/init.js, js/dashboard.js, js/unsaved.js
 
 **What it does**
 
@@ -120,6 +120,40 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 - Not covered: the 2D and 3D display settings of the tree and the wall layout. They have a save of their own that still sends their whole group. When a value was saved that way and somebody else sets it back to exactly the old one, the next shared save of the same page brings it back without a question. The Questions page is not covered here either.
 
 Tests: tests/unit/olderPage.test.js.
+
+## Typed settings are not lost without a question (26 Dec 2026)
+
+Until 26 Dec 2026 a click on another page of the menu threw away what was typed and not saved, on most pages without a word. A refresh and a closed tab did the same. Now `frontend/admin/js/unsaved.js` asks, in the same way on every page.
+
+What the admin sees:
+
+- The menu, Back, Forward and an address with # ask "Leave without saving?" and name what is not saved. "Stay" is the default and has the keyboard. It keeps the values, the place on the page and the address. "Leave without saving" opens the page that was clicked.
+- A refresh and a closed tab ask with the question of the browser.
+- Logout, and "Sign out now" in the warning before the sign out, ask too. The end of a session, a sign out by the server and a role that may not open the page any more never wait for an answer.
+- Reset, Refresh and Reload ask "Discard your changes?", with the words of Discard on Tree Settings.
+- Nothing is asked when nothing differs: a value that was changed back, a value that the page filled in, a search, a filter, a folded part or a preview.
+
+How a typed value is told apart from a loaded one: the page keeps a list of what it wrote into its own fields last (`unsavedBase`). It is made when the page opens, after each load and after a save that worked. A field that holds something else than its value in that list was changed by a person. Events are not counted, so a value that was changed back is no change.
+
+- A load that ends late puts the saved values only where nobody typed. What was typed in the meantime goes back on top of them (`unsavedAfter`, and `unsavedFill` for the functions that fill many fields at once). The load and save functions of the 2D and 3D tree are watched from outside and not changed (`unsavedAround`).
+- While a save is on its way the values are not saved yet, so leaving asks. `unsavedSent()` notes what a save sends. Only when the server says yes is that the new list. What is typed after the click on Save stays a change.
+- The forms that fill themselves again after a save are locked until it ends: Visitor Data Archive, the drawers of Maintenance and System Hardware, and the name of a tablet.
+- The page that is open already just stays when its menu link is clicked again. Before, that loaded it again and dropped what was typed.
+
+| Page | What is compared |
+|---|---|
+| Kiosk Settings, Photo Timer, Start Screen Text, Feedback QR Code, Mail Account, the AI cache choice, the VIP name, the name of a tablet, the name of a theme | the fields |
+| Badge Emails | the texts of every badge, also of the ones that are not open |
+| Tree Settings | the sections, as its Save bar names them, and the places of the boxes on the wall |
+| Style & Theme | the colours that every page shows with these settings |
+| Questions, Photo Overlays, Visitor Data Archive, Asset settings, the drawers of Maintenance and System Hardware | their own check of the form |
+| Windows with a form (users, assets, the policy) | the fields. The menu is out of reach while one is open, so this counts for a refresh, a closed tab and "Sign out now" |
+
+A new page with fields needs one line in `UNSAVED_PAGES`. When it has a save, it also needs `const saved = unsavedSent();` where the save reads the fields, and `saved();` where the server said yes. unsaved.js stays the last script of admin.html, because it watches functions of the other files.
+
+Not covered: a drawer or a window that is closed with X, Cancel or Escape drops its text as before. A box of the wall layout that was moved stays where it is after "Leave without saving", and the page asks about it again.
+
+Tests: tests/unit/unsavedValues.test.js.
 
 ## Login: show password and "keep me signed in" (12 Nov 2026, supervisor meeting 04)
 - The eye button inside the password field shows or hides the password (aria-pressed, the label says what it does).
