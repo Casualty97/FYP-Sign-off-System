@@ -45,7 +45,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
         sessionStorage: { getItem: (k) => ({ loggedUser: p.user, userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
         openAdminLinkTarget: () => { p.target = here().hash; }, mtTwinSmaller: () => { p.smaller += 1; }, mtTwinReplay: () => { p.replayed = true; },
-        incidentsFetch: (url, options) => (url.includes('/usual') ? (p.usual.push(url), new Promise(none)) : new Promise((resolve, reject) => { if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('stopped'))); (url.includes('/traces') ? p.lists : p.asks).push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
+        incidentsFetch: (url, options) => (url.includes('/usual') ? (p.usual.push(url), new Promise(none)) : new Promise((resolve, reject) => { if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('stopped'))); (url.includes('/traces') ? p.lists : p.asks).push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, now: NOWS, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
         maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
         escapeHtmlSafe: String, getFeedbackAnswerPreview: () => '', adminAiAllows: () => false
     });
@@ -67,6 +67,8 @@ function browser(hash = '#feedback-data', role = 'admin') {
     p.start = async () => { p.run('reopenAdminPageFromAddress()'); await settle(); };
     return p;
 }
+// where the leaf is and what became of the email, as the server sends them with the journey
+const NOWS = { email: { key: 'sent', ok: true, text: 'The mail server took it.' }, leaf: { key: 'on-tree', ok: true, text: 'On the tree.', took: { kind: '3d', ms: 6000 } } };
 const row = (more) => ({ id: 9, feedback_id: 7341, server: 'main', outcome: 'saved', received_at: iso(NOW - 3 * DAY), committed_at: iso(NOW - 3 * DAY + 50), line_ms: 1, gate_ms: 0, save_ms: 40, reply_ms: 5, email_state: 'sent', email_ms: 4000, ...more });
 
 test('from the link on the Feedback page to the journey, and closing it goes back to that link', async () => {
@@ -352,37 +354,51 @@ test('Try again keeps the sentence and the button until the new answer is there'
     assert.equal(p.document.activeElement, other);
 });
 
-test('an old sign off is told with the walls of its own reading, and never with "today"', async () => {
-    const p = browser('#signoff=7341'), since = (ms) => ({ watching_since: iso(NOW - ms), last_load_at: iso(NOW) });
+const lines = (p) => { const [, email, leaf] = / Email (.*) Leaf (.*) Every time here/.exec(p.sheet()); return [email, leaf]; };
+const marks = (p) => [...p.html().matchAll(/<li(?: class="([a-z-]*)")?(?: data-usual="(slow)")?><i><\/i><em>(Email|Leaf)/g)].map((m) => (m[1] || 'fine') + (m[2] ? ' slow' : ''));
+
+test('where the leaf is and what became of the email: as the server sent it, and "reading" until then', async () => {
+    const p = browser('#maintenance');
     await p.start();
-    await p.asks[0].ok({ trace: row(), walls: { '2d': since(DAY), '3d': since(5 * DAY) } });
-    // the wall was started again after this save, so nobody can say why the leaf has no time
-    assert.match(p.sheet(), /2D wall No 2D wall load of this leaf is recorded\. The walls are set to show the 3D tree\./);
-    assert.match(p.sheet(), /3D wall The 3D wall has loaded the leaves since the save, but this leaf was not in its list\./);
-    const before = p.sheet();
-    p.run(`rfTake({ at: '${iso(NOW)}', traces: [], walls: {}, display: '2d' }); rfPaintSheet()`);
-    assert.equal(p.sheet(), before, 'the next list says nothing about a journey that is not in it');
-    for (const outcome of ['saved', 'saved_late', 'daily_limit', 'error', 'client_gone', 'save_unknown', null]) {
-        for (const email_state of ['sent', 'failed', 'none', 'queued', null]) {
-            p.run(`rf.openTrace = ${JSON.stringify(row({ outcome, email_state, received_at: iso(NOW - 29 * DAY), committed_at: null, feedback_id: null }))}; rfPaintSheet()`);
-            assert.doesNotMatch(p.sheet(), /today|on its way|Waiting|yet\b/, `${outcome} ${email_state}`);
-        }
+    p.run(`rfTake({ at: '${iso(NOW)}', traces: [${JSON.stringify(row({ id: 1 }))}], walls: {}, display: '3d' }); rfOpen('1')`);
+    assert.deepEqual([lines(p), marks(p), p.dialog.open, p.asks[0].url.split('=')[1]], [['Reading…', 'Reading…'], ['is-none', 'is-none'], true, '7341'], 'a row of the card opens at once');
+    await p.asks[0].ok({ trace: row({ id: 1 }) });
+    assert.deepEqual([lines(p), marks(p)], [['The mail server took it.', 'On the tree.'], ['fine', 'fine']]);
+    // the mark goes by the kind of the answer: good, to look at, soon to change, not known
+    const line = (key, ok) => ({ key, ok, text: '<b>x</b>' });
+    for (const [email, leaf, want] of [[line('failed', false), line('wall-away', false), ['is-bad', 'is-wait']], [line('on-its-way', null), line('wall-soon', null), ['is-wait', 'is-wait']],
+        [line('not-yet', null), line('made-room', null), ['is-wait', 'is-none']], [line('queued', null), line('unread', null), ['is-none', 'is-none']]]) {
+        p.run("rfAsk('7341', 'quiet')");
+        await p.asks.at(-1).ok({ trace: row({ id: 1 }), now: { email, leaf } });
+        assert.deepEqual(marks(p), want);
     }
+    p.run('miEsc = (text) => String(text).replace(/</g, "&lt;"); rfPaintSheet()');
+    assert.doesNotMatch(p.html(), /<b>x/);
 });
 
-test('a wall that loads a leaf long after the save is told with the day, not with thousands of minutes', async () => {
+test('the email and the load of a wall are compared with their usual times, when the line tells that time', async () => {
     const p = browser('#signoff=7341');
     await p.start();
-    await p.asks[0].ok({ trace: row({ wall2d_ms: 2 * DAY, wall3d_ms: 3600000 }), walls: {} });
-    assert.match(p.sheet(), /The 2D wall loaded it on 2026-12-25 02:00\. 3D wall The 3D wall loaded it 60 min 0 s after the save\./);
-    // the chip of a past dot has no room for the day
-    assert.deepEqual(p.run('rfDotItem(rf.openTrace).walls.map((w) => w.text).join()'), '2D wall loaded it,3D wall loaded it · 60 min 0 s');
+    p.run("maintenanceTwinPlan.usual = (key, ms) => ({ state: 'slow', key, ms }); rfUsualText = (j) => (j ? j.key + ' ' + j.ms : '')");
+    await p.asks[0].ok({ trace: row({ line_ms: null, gate_ms: null, save_ms: null, reply_ms: null }) });
+    p.run("rf.usual.set('9', { state: 'ok', data: {} }); rfUsual = (id, t, key, ms) => ({ state: 'slow', key, ms }); rfPaintSheet()");
+    assert.deepEqual([lines(p), marks(p)], [['The mail server took it. slower than usual email 4000', 'On the tree. slower than usual wall3d 6000'], ['fine slow', 'fine slow']]);
+    p.run("rfAsk('7341', 'quiet')");
+    await p.asks[1].ok({ trace: row(), now: { email: { ...NOWS.email, key: 'later' }, leaf: { ...NOWS.leaf, took: undefined } } });
+    assert.deepEqual(marks(p), ['fine', 'fine']);
+});
+
+test('the chip of a wall never shows 0 ms after the save, and a load long after it has no room for the day', async () => {
+    const p = browser('#maintenance'), chips = (more) => p.run(`rfDotItem(${JSON.stringify(row(more))}).walls.map((w) => w.text).join()`);
+    assert.equal(chips({ wall2d_ms: -88000, wall3d_ms: 0 }), '2D wall loaded it,3D wall loaded it', 'the wall had the leaf before the server knew of the save');
+    assert.equal(chips({ wall2d_ms: 1, wall3d_ms: 6000 }), '2D wall loaded it · 1 ms,3D wall loaded it · 6.0 s');
+    assert.equal(chips({ wall2d_ms: 2 * DAY, wall3d_ms: 3600000 }), '2D wall loaded it,3D wall loaded it · 60 min 0 s');
 });
 
 test('the newest reading of a journey wins, from the list or from its own question', async () => {
     const at = (ms, email) => ({ at: iso(NOW + ms), trace: row({ id: 1, received_at: iso(NOW - 20000), committed_at: iso(NOW - 19000), email_state: email || 'queued', email_ms: email ? 4000 : null }) });
     const list = async (p, { at: when, trace }) => { p.run('rfLoad()'); await p.lists.at(-1).ok({ at: when, traces: [trace] }); };
-    const mail = (p) => /Email (.*?)\. /.exec(p.sheet())[1];
+    const mail = (p) => p.run('rf.openTrace.email_state');
     const ways = {
         'a list that was read later': async (p) => { await list(p, at(2000, 'sent')); await p.asks[0].ok(at(0)); },
         'an answer that was read later': async (p) => { await list(p, at(-5000)); await p.asks[0].ok(at(0, 'sent')); }
@@ -391,19 +407,15 @@ test('the newest reading of a journey wins, from the list or from its own questi
         const p = browser('#signoff=7341');
         await p.start();
         await run(p);
-        assert.equal(mail(p), 'The mail server took the thank you email after 4.0 s', name);
+        assert.equal(mail(p), 'sent', name);
         assert.equal(p.run("rf.traces.get('1').email_state"), 'sent', name);
     }
-    // the list is from 10 minutes before the answer: the sheet goes by the time of the answer, and by the next list again
     const p = browser('#signoff=7341');
     await p.start();
     await list(p, at(0));
     await p.asks[0].ok(at(10 * MIN));
-    assert.match(mail(p), /was not recorded/);
-    p.run('rfTick()');
-    assert.match(mail(p), /was not recorded/);
     await list(p, at(11 * MIN, 'sent'));
-    assert.match(mail(p), /took the thank you email/);
+    assert.equal(mail(p), 'sent');
     // while the list cannot be read, a journey that can still change says from when it is
     const fine = browser('#signoff=7341');
     await fine.start();
@@ -418,52 +430,59 @@ test('the newest reading of a journey wins, from the list or from its own questi
     assert.match(p.sheet(), /is not included\. Last read at 2026-12-26T02:12:00\.000Z, newer readings could not be read\.$/);
 });
 
-test('a journey that newer ones push out of the list is read by itself while it can still change', async () => {
+test('an open journey is read again by itself: with each list while it is young, and every 30 seconds later', async () => {
     const p = browser('#maintenance'), young = row({ id: 1, received_at: iso(NOW - 20000), committed_at: iso(NOW - 19000), email_state: 'queued', email_ms: null });
-    const list = (at, ...traces) => p.run(`rfTake(${JSON.stringify({ at: iso(at), traces, walls: {}, display: '3d' })}); rfPaint(); rfFollow()`);
+    const list = (q, at, ...traces) => q.run(`rfTake(${JSON.stringify({ at: iso(at), traces, walls: {}, display: '3d' })}); rfPaint(); rfFollow()`);
+    const soon = { ...NOWS, email: { key: 'on-its-way', ok: null, text: 'On its way to the mail server.' } };
     await p.start();
-    // the page asks for the journey itself after each list
+    list(p, NOW, young);
+    p.run("rfOpen('1')");
+    await p.asks[0].ok({ trace: young, now: soon });
+    // in the list or pushed out of it by newer ones: one question at a time
+    list(p, NOW + 5000, young);
+    list(p, NOW + 10000);
+    assert.equal(p.asks.length, 2);
+    await p.asks[1].no(500);
+    assert.deepEqual(lines(p), ['On its way to the mail server. Read at 2026-12-26T02:00:00.000Z. A newer reading did not work.', 'On the tree. Read at 2026-12-26T02:00:00.000Z. A newer reading did not work.'], 'what was read stays, with its time');
+    list(p, NOW + 15000);
+    await p.asks[2].ok({ at: iso(NOW + 15000), trace: { ...young, email_state: 'sent', email_ms: 4000 } });
+    assert.deepEqual(lines(p), ['The mail server took it.', 'On the tree.']);
+    // after 2 minutes only every 30 seconds, because the leaf can still leave the tree
+    list(p, NOW + 3 * MIN);
+    await p.asks[3].ok({ at: iso(NOW + 3 * MIN), trace: young });
+    p.run('rfFollow()');
+    p.run('Date.now = () => ' + (NOW + 29999) + '; rfFollow()');
+    assert.equal(p.asks.length, 4);
+    p.run('Date.now = () => ' + (NOW + 30000) + '; rfFollow()');
+    assert.equal(p.asks.length, 5);
+    // the clean up took the journey while it was open
+    await p.asks[4].ok({ trace: null });
+    assert.match(lines(p)[1], /^On the tree\. Read at .* A newer reading did not work\.$/);
+    p.run('rfFollow()');
+    assert.equal(p.asks.length, 6, 'after a reading that did not work it asks at once');
+    // the page asks after each list by itself
     const q = browser('#signoff=7341');
     await q.start();
     await q.asks[0].ok({ trace: young });
     q.run('rfLoad()');
     await q.lists[0].ok({ traces: [] });
     assert.deepEqual(q.asks.map((a) => a.url.split('=')[1]), ['7341', '7341']);
-    list(NOW, young);
-    p.run("rfOpen('1')");
-    assert.match(p.sheet(), /on its way to the mail server/);
-    list(NOW + 1000, young);
-    assert.equal(p.asks.length, 0, 'the list brings it');
-    list(NOW + 5000);
-    list(NOW + 60000);
-    assert.equal(p.asks.length, 1, 'one question at a time');
-    assert.match(p.sheet(), /on its way to the mail server/, 'the last reading of this row does not say more than it knew');
-    await p.asks[0].no(500);
-    assert.match(p.sheet(), /on its way to the mail server/, 'a reading that failed leaves what is there');
-    list(NOW + 65000);
-    await p.asks[1].ok({ trace: { ...young, email_state: 'sent', email_ms: 4000 } });
-    assert.match(p.sheet(), /took the thank you email after 4\.0 s/);
-    list(NOW + 3 * MIN);
-    await p.asks[2].ok({ at: iso(NOW + 3 * MIN), trace: young });
-    list(NOW + 4 * MIN);
-    assert.equal(p.asks.length, 3, 'a reading from after 2 minutes stays');
-    // an old journey is not asked for again, also when no list was ever read
-    const old = browser('#signoff=7341');
-    await old.start();
-    await old.asks[0].ok({ trace: row() });
-    old.run('rfFollow()');
-    assert.equal(old.asks.length, 1);
-    // a dot of the live twin whose row has left the list, and then a row of the list, told with the time of the list
-    const unsaved = { ...young, id: 2, feedback_id: null };
-    q.run(`rfClose(); rfTake(${JSON.stringify({ at: iso(NOW - 5000), traces: [young, unsaved], walls: {}, display: '3d' })}); rfTake(${JSON.stringify({ at: iso(NOW - 4000), traces: [young], walls: {}, display: '3d' })}); rfOpen('2')`);
-    assert.equal(q.asks.at(-1).url.split('=')[1], 't2-' + (NOW - 20000));
-    await q.asks.at(-1).ok({ at: iso(NOW + 10 * MIN), trace: unsaved });
-    assert.match(q.sheet(), /was not recorded/);
-    q.run("rfClose(); rfOpen('1')");
-    assert.match(q.sheet(), /on its way to the mail server/);
+    // no reading worked yet
+    for (const [answer, says] of [[(a) => a.no(500), 'Could not be read. It tries again by itself.'], [(a) => a.ok({ trace: null }), 'Not known, because this journey is not kept any more.'], [(a) => a.ok({ trace: young, now: undefined }), 'Could not be read. It tries again by itself.']]) {
+        const one = browser('#maintenance');
+        await one.start();
+        list(one, NOW, young);
+        one.run("rfOpen('1')");
+        await answer(one.asks[0]);
+        assert.deepEqual([lines(one), marks(one)], [[says, says], ['is-none', 'is-none']]);
+        // the next sheet starts without the lines of the one before
+        list(one, NOW + 1000, young, row({ id: 2, feedback_id: 5 }));
+        one.run("rfClose(); rfOpen('2')");
+        assert.deepEqual(lines(one), ['Reading…', 'Reading…']);
+    }
     // a click while the sheet reads the same journey again by itself shows that it reads
-    q.run(`rf.traces.delete('1'); rf.asked = null; rfAsk('7341', 'quiet'); rfOpen('1', ${JSON.stringify(young)})`);
-    assert.equal(q.sheet(), 'Feedback journey Reading this sign off…');
+    p.run(`rf.traces.delete('1'); rf.asked = null; rfAsk('7341', 'quiet'); rfOpen('1', ${JSON.stringify(young)})`);
+    assert.equal(p.sheet(), 'Feedback journey Reading this sign off…');
 });
 
 test('the side panel of a visitor has the link, and keeps the keyboard on it when the list is drawn again', () => {
@@ -476,6 +495,10 @@ test('the side panel of a visitor has the link, and keeps the keyboard on it whe
     p.document.activeElement = p.link;
     p.run('view.sync()');
     assert.equal(p.back, true);
+    // a journey is kept for 30 days, so the panel of an older sign off has no link. Archived Feedback uses the same panel
+    const { KEEP_DAYS } = require('../../backend/features/trace/traceStore'), linkOf = (date) => { p.run(`lists.rows = [{ id: 7341, name: 'Siti', date: ${JSON.stringify(date)} }]; view.sync()`); return side.innerHTML.includes('#signoff=7341'); };
+    assert.deepEqual([linkOf(iso(NOW - KEEP_DAYS * DAY)), linkOf(iso(NOW - KEEP_DAYS * DAY - 1))], [true, false]);
+    assert.equal(linkOf('no date'), true, 'an age that is not known hides nothing');
 });
 
 test('the email preview adds no step of its own to Back and Forward, and the newest one is shown', async () => {
