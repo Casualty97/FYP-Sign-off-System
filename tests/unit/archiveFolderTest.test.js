@@ -1,0 +1,540 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the test of the archive folder (backend/features/archive/folderTest.js and its routes): Ready only after a real
+// write, no write for a typed path, a refused folder is never saved, and a drive that hangs holds nobody up. The real routes and
+// files in a temp folder, the SQL runs on a small SQLite file. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+for (const name of ['log', 'warn', 'debug', 'error', 'info']) console[name] = () => {};
+fs.fsyncSync = () => {}; // the many saves here need not reach the disk itself
+const { archiveDb, errorOf } = require('./helpers/archiveDb');
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-test-'));
+const db = archiveDb(fs.mkdtempSync(path.join(os.tmpdir(), 'folder-test-db-')));
+db.exec("CREATE TABLE admin_users (id INTEGER, password_hash TEXT, is_active INTEGER); INSERT INTO admin_users VALUES (1, 'made up', 1)");
+test.after(() => { db.end(); fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5 }); });
+const dbFile = require.resolve('../../backend/core/db');
+require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: { ...db, onNewPool() {} } };
+const at = (...names) => path.join(DIR, ...names);
+Object.assign(require('../../backend/core/paths'), { dataFile: (name) => at('data', name), DATA: at('data'), UPLOADS: at('uploads') }); // never the data of this PC
+
+const archive = (name) => require(`../../backend/features/archive/${name}`);
+const router = archive('visitorRoutes'), runner = archive('visitorRunner'), files = archive('visitorFiles'), settings = archive('visitorSettings');
+const NOTE = at('data', 'visitor-archive-folder.json'), FILE = at('data', settings.FILE_NAME);
+const OLD = at('old'), NEW = at('new'), HUNG = at('hung'), PAST = at('past');
+
+function send(method, url, body = {}) {
+    return new Promise((resolve, reject) => {
+        const req = { method, url, originalUrl: url, body: JSON.parse(JSON.stringify(body)), query: {}, headers: {}, ip: '127.0.0.1', connection: {}, sessionID: 'one', session: { user: { id: 1, username: 'ben', role: 'system_admin' } }, get() {} };
+        const res = { statusCode: 200, locals: {}, on() {}, once() {}, set: () => res, setHeader() {}, getHeader() {}, status(code) { res.statusCode = code; return res; }, json(value) { resolve({ status: res.statusCode, body: JSON.parse(JSON.stringify(value)) }); } };
+        router.handle(req, res, (error) => reject(error || new Error(`no route for ${method} ${url}`)));
+    });
+}
+const save = (more) => send('PUT', '/settings', { ...settings.read(), password: 'made up', ...more });
+const check = (body) => send('POST', '/folder-check', body);
+const page = async () => { const { status, body } = await send('GET', '/overview'); assert.equal(status, 200, body.error); return body; };
+const report = async () => (await page()).folder;
+const isReady = (f) => Boolean(f.saved && f.exists && f.testedAt && !f.problem);
+const audits = () => db.rows('SELECT action FROM audit_logs').map((row) => row.action);
+const turns = async (n = 30) => { while (n--) await new Promise(setImmediate); };
+const until = async (ready) => { for (const end = Date.now() + 20000; !ready(); await turns(1)) if (Date.now() > end) throw new Error(`waited too long: ${ready}`); };
+const stillWaits = async (promise) => { let waits = true; promise.finally(() => { waits = false; }); await turns(); return waits; };
+const inside = (folder, target) => String(target) === folder || String(target).startsWith(folder + path.sep);
+const listed = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((entry) => { const full = path.join(entry.parentPath, entry.name), { size, mtimeMs } = fs.statSync(full); return [full, size, mtimeMs]; });
+const refuse = (t, folder, code) => t.mock.method(files, 'prepareFolder', async (dir) => { if (inside(folder, dir)) throw errorOf(code); return 1e12; });
+const noted = () => (fs.existsSync(NOTE) ? JSON.parse(fs.readFileSync(NOTE, 'utf8')) : null);
+
+async function fresh(folder = OLD) {
+    await turns();
+    fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5 });
+    for (const dir of [at('data'), at('uploads'), OLD, NEW, HUNG, PAST]) fs.mkdirSync(dir, { recursive: true });
+    db.exec('DELETE FROM visitor_archives; DELETE FROM audit_logs; DELETE FROM feedback; DELETE FROM users');
+    Object.assign(require('../../backend/core/settingsFile').open(settings.FILE_NAME).entry, { last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false });
+    settings.write({ ...settings.DEFAULTS, folder });
+}
+const zip = (id, folder, there = true) => {
+    if (there) fs.writeFileSync(path.join(folder, `${id}.zip`), 'zip');
+    db.add('visitor_archives', { id, status: 'done', stage: 'finished', started_at: '2020-01-01 00:00:00', finished_at: '2020-01-01 00:00:00', folder, file_name: `${id}.zip`, file_size: 1000, file_state: 'present' });
+};
+const EVERY = ['stat', 'statfs', 'realpath', 'access', 'readdir', 'mkdir', 'writeFile', 'rm'];
+// drives that hang: these questions about them wait until letGo(). held() is the number of threads they would hold
+let busy = 0; // real questions to the disk that are on their way
+function hang(t, folders, names = EVERY) {
+    const asked = [];
+    let waiting = [];
+    for (const name of EVERY) {
+        const real = fs.promises[name];
+        const ask = (...all) => { busy++; return real(...all).finally(() => { busy--; }); };
+        t.mock.method(fs.promises, name, (target, ...rest) => {
+            if (!names.includes(name) || !folders.some((folder) => inside(folder, target))) return ask(target, ...rest);
+            asked.push(`${name} ${target}`);
+            return new Promise((resolve, reject) => waiting.push((error) => (error ? reject(error) : resolve(ask(target, ...rest)))));
+        });
+    }
+    const letGo = (error) => { const all = waiting; waiting = []; all.forEach((end) => end(error)); };
+    const end = async (error) => { do { letGo(error); await turns(); } while (busy || waiting.length); t.mock.restoreAll(); }; // nothing goes on into the next test
+    t.after(() => end());
+    return { asked, held: () => waiting.length, letGo, end };
+}
+// the 5 seconds pass by hand, and only when every healthy folder has answered: a slow test PC is not a drive that hangs
+function clock(t) {
+    const now = performance.now.bind(performance);
+    let ahead = 0;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(performance, 'now', () => now() + ahead);
+    return async (ms, justBefore = () => {}) => { do await turns(); while (busy); setImmediate(justBefore); ahead += ms; t.mock.timers.tick(ms); await turns(); };
+}
+const SILENT = /did not answer within 5 seconds\. A drive that was asleep can need a moment, so try again\./;
+
+test('a typed folder is only looked at: nothing is written and nothing says that it was tested', async (t) => {
+    await fresh();
+    const wrote = [];
+    for (const name of ['mkdir', 'writeFile', 'rm']) t.mock.method(fs.promises, name, async (target) => { wrote.push([name, target]); });
+    const before = listed(DIR), looked = [];
+    for (const body of [{ folder: NEW }, { folder: OLD }, { folder: at('not', 'there') }, { folder: 'archives' }, { folder: '' }, { folder: NEW, saved: 'yes' }, { folder: 5 }, {}]) {
+        const answer = await check(body);
+        assert.equal(answer.status, 200);
+        assert.deepEqual(Object.keys(answer.body.folder).sort(), ['exists', 'freeBytes', 'isDefault', 'path', 'problem', 'totalBytes', 'willCreate', 'writable'], JSON.stringify(body));
+        looked.push([answer.body.folder.exists, answer.body.folder.willCreate, isReady(answer.body.folder)]);
+    }
+    assert.deepEqual(looked.slice(0, 5), [[true, false, false], [true, false, false], [false, true, false], [false, false, false], [false, true, false]]);
+    await send('POST', '/preview', { types: ['feedback'], feedbackBefore: '2020-01-01', folder: at('not', 'there') });
+    assert.deepEqual([wrote, listed(DIR), audits()], [[], before, []]);
+});
+
+test('a path that its own text rules out is never asked, so no server in the network is contacted', async (t) => {
+    await fresh();
+    const drive = hang(t, ['\\\\server', '//server', path.resolve('//server'), 'relative', path.resolve('relative')]);
+    for (const folder of ['\\\\server\\share', '//server/share', 'relative']) {
+        assert.ok((await check({ folder })).body.folder.problem, folder);
+        assert.equal((await save({ folder })).status, 400, folder);
+        assert.equal((await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2020-01-01', folder, password: 'made up' })).status, 400, folder);
+    }
+    assert.deepEqual(drive.asked, []);
+});
+
+test('a save tests the folder with a real file and deletes it. Ready with the time survives a restart', async () => {
+    await fresh();
+    assert.deepEqual([(await report()).testedAt, isReady(await report())], [null, false], 'never tested');
+    const from = Date.now();
+    const { status, body } = await save({ folder: NEW });
+    assert.deepEqual([status, body.settings.folder, body.folder.path, body.folder.problem, isReady(body.folder)], [200, NEW, NEW, null, true], body.error);
+    assert.ok(Date.parse(body.folder.testedAt) >= from && Date.parse(body.folder.testedAt) <= Date.now());
+    assert.deepEqual([fs.readdirSync(NEW), audits()], [[], ['VISITOR_ARCHIVE_SETTINGS']]);
+    assert.deepEqual(noted(), { folder: NEW, at: body.folder.testedAt, problem: null, pc: os.hostname() });
+    const name = require.resolve('../../backend/features/archive/folderTest'), running = require.cache[name];
+    delete require.cache[name];
+    try { assert.equal((await require(name).savedReport()).testedAt, body.folder.testedAt, 'read again from the disk'); } finally { require.cache[name] = running; }
+    const made = await save({ folder: at('made', 'now') });
+    assert.deepEqual([isReady(made.body.folder), fs.readdirSync(at('made', 'now'))], [true, []], 'a folder that is not there yet is made');
+    assert.equal((await save({ folder: `${OLD}${path.sep}` })).body.folder.path, `${OLD}${path.sep}`, 'the path as it was saved, the page compares it');
+});
+
+test('only a path that the server read from a file of its own is written into, never the one of the request', async (t) => {
+    await fresh();
+    const written = [];
+    t.mock.method(files, 'prepareFolder', async (dir) => { written.push(dir); return 1e12; });
+    const own = await check({ saved: true, folder: NEW });
+    assert.deepEqual([own.body.folder.path, own.body.folder.saved, written.splice(0)], [OLD, true, [OLD]]);
+    const real = fs.renameSync, bytes = fs.readFileSync(FILE);
+    t.mock.method(fs, 'renameSync', (from, to) => { real(from, to); if (to === NOTE) fs.writeFileSync(NOTE, JSON.stringify({ next: HUNG })); });
+    const { status, body } = await save({ folder: NEW });
+    assert.deepEqual([status, written, fs.readFileSync(FILE).equals(bytes)], [400, [], true], 'something else was read back');
+    assert.match(body.error, /could not be tested/);
+    fs.renameSync.mock.restore();
+    assert.equal((await save({ folder: NEW })).status, 200);
+    assert.deepEqual(written, [NEW]);
+});
+
+test('a new folder that refuses is not saved: the settings, the old Ready and the archive files stay as they were', async (t) => {
+    await fresh();
+    zip(1, OLD);
+    const { testedAt } = (await check({ saved: true })).body.folder;
+    const bytes = fs.readFileSync(FILE);
+    const said = { EACCES: 'not allowed to write', EPERM: 'not allowed to write', EROFS: 'not allowed to write', ENOSPC: 'is full', ENOENT: 'cannot be reached', ENODEV: 'cannot be reached', ENXIO: 'cannot be reached', EIO: 'cannot be reached', UNKNOWN: 'cannot be reached', EBUSY: 'something went wrong' };
+    for (const [code, words] of Object.entries(said)) {
+        refuse(t, NEW, code);
+        const { status, body } = await save({ folder: NEW, leaves: 'remove', keepFiles: { amount: 1, unit: 'years' } });
+        assert.deepEqual([status, body.success, body.field], [400, false, 'folder'], code);
+        for (const part of [NEW, words, `(${code})`, 'another', `Nothing was saved, so the archive folder is still ${OLD}.`]) assert.ok(body.error.includes(part), `${code}: ${body.error}`);
+        t.mock.restoreAll();
+    }
+    await turns();
+    assert.deepEqual([fs.readFileSync(FILE).equals(bytes), fs.readdirSync(OLD), audits()], [true, ['1.zip'], []]);
+    const now = await report();
+    assert.deepEqual([now.path, now.testedAt, isReady(now)], [OLD, testedAt, true]);
+});
+
+test('a folder that says it can be written to and refuses each new file, as on Windows, is refused', async (t) => {
+    await fresh('');
+    const real = fs.promises.writeFile;
+    t.mock.method(fs.promises, 'writeFile', async (target, ...rest) => { if (inside(NEW, target)) throw errorOf('EPERM'); return real(target, ...rest); });
+    const look = (await check({ folder: NEW })).body.folder;
+    assert.deepEqual([look.writable, look.problem], [true, null], 'a look cannot see it');
+    const { status, body } = await save({ folder: NEW });
+    assert.equal(status, 400);
+    assert.ok(body.error.endsWith(`the archive folder is still the default folder (${at('data', 'archives')}).`), body.error);
+});
+
+test('the drive itself as the folder: the words name a folder on it', async (t) => {
+    await fresh();
+    const { root } = path.parse(DIR);
+    t.mock.method(files, 'prepareFolder', async () => { throw errorOf('EPERM'); }); // as Windows does it for E:\
+    assert.ok((await save({ folder: root })).body.error.includes(`Choose a folder on the drive, for example ${path.join(root, 'Archives')}.`));
+});
+
+test('a folder where no archive may be is refused, also when it is the saved one', async (t) => {
+    await fresh();
+    t.mock.method(files, 'folderRealProblem', async () => 'This folder leads into the app.');
+    const written = t.mock.method(files, 'prepareFolder', async () => 1e12);
+    for (const folder of [NEW, OLD]) assert.match((await save({ folder, leaves: 'remove' })).body.error, /^This folder leads into the app\. Nothing was saved/);
+    assert.deepEqual([written.mock.callCount(), settings.read().leaves, noted().folder], [0, 'keep', undefined]);
+});
+
+test('the saved folder itself refuses: the other settings are saved, and the page says why', async (t) => {
+    await fresh();
+    zip(1, PAST);
+    await check({ saved: true });
+    refuse(t, OLD, 'EACCES');
+    const { status, body } = await save({ includePhotos: false, keepFiles: { amount: 1, unit: 'years' } });
+    assert.deepEqual([status, body.expired, body.folder.saved, body.folder.testedAt, body.folder.failed], [200, { count: 1, bytes: 1000 }, true, null, true], body.error);
+    assert.deepEqual([settings.read().includePhotos, audits()[0]], [false, 'VISITOR_ARCHIVE_SETTINGS']);
+    const later = await report();
+    assert.match(later.problem, /^On \d+ \w+ \d{4}, .*[ap]m the server could not write a file into .*not allowed to write there \(EACCES\)\..*Press Check folder to test it again\.$/);
+    assert.deepEqual([later.testedAt, later.failed, later.problem.includes(OLD)], [null, true, true], 'the old Ready is over');
+    fs.rmSync(OLD, { recursive: true });
+    fs.writeFileSync(OLD, 'a file');
+    assert.deepEqual([(await report()).problem, (await report()).failed], ['This path is a file, not a folder.', undefined], 'what the look finds now counts first');
+    t.mock.restoreAll();
+    fs.rmSync(OLD);
+    assert.equal(isReady((await check({ saved: true })).body.folder), true, 'Check folder tests the saved folder again');
+});
+
+test('less than 50 MB free is a problem for a look, a save and the page, as it is for a run', async (t) => {
+    await fresh();
+    let free = 4096;
+    const real = fs.promises.statfs;
+    t.mock.method(fs.promises, 'statfs', async (target) => ({ ...await real(target), bavail: free, bsize: 1, blocks: 1e12 }));
+    const words = (folder) => `Only 4 KB is free on the drive of ${folder}. An archive needs at least 50 MB.`;
+    assert.equal((await check({ folder: NEW })).body.folder.problem, words(NEW));
+    assert.ok((await save({ folder: NEW })).body.error.startsWith(`${words(NEW)} Nothing was saved`));
+    const same = await save({ leaves: 'remove' });
+    assert.deepEqual([same.status, same.body.folder.problem, same.body.folder.failed, (await report()).problem], [200, words(OLD), undefined, words(OLD)]);
+    free = 50 * 1024 * 1024;
+    assert.equal(isReady(await report()), true, 'the write itself worked');
+});
+
+test('a note counts only for this folder, this PC and a time that has come. Any other one is Not tested yet and never an error', async () => {
+    await fresh();
+    const good = { folder: OLD, at: new Date(Date.now() - 1000).toISOString(), problem: null, pc: os.hostname() };
+    const answer = async (note) => { fs.writeFileSync(NOTE, typeof note === 'string' ? note : JSON.stringify(note)); const { testedAt, problem, exists } = await report(); return [testedAt, problem, exists]; };
+    assert.deepEqual(await answer(good), [good.at, null, true]);
+    assert.deepEqual(await answer({ ...good, next: NEW }), [good.at, null, true], 'a save that was refused later');
+    const { pc, ...noPc } = good;
+    for (const note of [{ ...good, pc: `${pc}2` }, noPc, { ...good, folder: NEW }, { ...good, at: new Date(Date.now() + 60000).toISOString() }, { ...good, at: 'soon' }, { ...good, at: null }, { ...good, at: [] }, { ...good, problem: 7 },
+        { folder: OLD, at: good.at, pc }, '{"folder":', '', 'null', '[]', '"text"', '5']) assert.deepEqual(await answer(note), [null, null, true], JSON.stringify(note));
+    fs.writeFileSync(NOTE, '{"folder":');
+    assert.equal(isReady((await save({ folder: NEW })).body.folder), true, 'a damaged note stops no save');
+    fs.rmSync(NOTE);
+    fs.mkdirSync(NOTE);
+    assert.equal((await report()).testedAt, null, 'not even a file');
+});
+
+test('a note that cannot be written stops nothing, and an older Ready does not outlive it', async (t) => {
+    await fresh();
+    assert.equal(isReady((await check({ saved: true })).body.folder), true);
+    const real = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => { if (to === NOTE) throw errorOf('ENOSPC'); return real(from, to); });
+    refuse(t, OLD, 'EACCES');
+    assert.match((await check({ saved: true })).body.folder.problem, /not allowed to write/);
+    assert.match((await report()).problem, /not allowed to write/);
+    const { status, body } = await save({ includePhotos: false });
+    assert.deepEqual([status, settings.read().includePhotos], [200, false], body.error);
+    t.mock.restoreAll();
+    assert.equal(isReady((await check({ saved: true })).body.folder), true);
+});
+
+const CRITERIA = { types: ['feedback'], feedbackBefore: new Date('2021-01-01T00:00:00Z'), lostFoundBefore: null, onlyResolved: false, includePhotos: false };
+const run = (folder) => runner.startRun({ trigger: 'manual', startedBy: 'ben', criteria: CRITERIA, deleteAfter: false, folder });
+const idle = async () => { await until(() => !runner.isBusy()); await turns(); };
+const visitor = () => {
+    db.add('users', { id: 1, name: 'Mei', created_at: '2020-06-10 03:00:00', last_visit: '2020-06-10 03:00:00' });
+    db.add('feedback', { id: 1, user_id: 1, comment: 'a pledge', metadata: '{}', created_at: '2020-06-10 03:00:00' });
+};
+
+test('a run notes for the saved folder that it could write or not, and nothing for another folder', async (t) => {
+    await fresh();
+    visitor();
+    await run(NEW);
+    await idle();
+    assert.equal(noted(), null, 'another folder that works');
+    await run(OLD);
+    await idle();
+    const good = noted();
+    assert.deepEqual([good.folder, good.problem, (await report()).testedAt, isReady(await report())], [OLD, null, good.at, true]);
+    refuse(t, NEW, 'EACCES');
+    await assert.rejects(run(NEW), { status: 400 });
+    assert.deepEqual(noted(), good, 'another folder that refuses');
+    t.mock.restoreAll();
+    refuse(t, OLD, 'EACCES');
+    await assert.rejects(run(undefined), { status: 400, message: 'The archive folder cannot be used (EACCES).' });
+    assert.match((await report()).problem, /not allowed to write there \(EACCES\)/, 'the failed run at night is on the page');
+});
+
+test('a run that still waits for the old drive does not write over the note of the new folder', async (t) => {
+    await fresh();
+    visitor();
+    let refused = null;
+    t.mock.method(files, 'prepareFolder', (dir) => (dir === OLD ? new Promise((_, reject) => { refused = reject; }) : 1e12));
+    const slow = run(undefined);
+    await until(() => refused);
+    assert.equal((await save({ folder: NEW })).status, 200);
+    refused(errorOf('EIO'));
+    await assert.rejects(slow, { status: 400 });
+    assert.deepEqual([noted().folder, noted().problem, isReady(await report())], [NEW, null, true]);
+});
+
+test('opening the page writes nothing and makes no folder', async (t) => {
+    await fresh('');
+    await page();
+    assert.deepEqual([fs.existsSync(NOTE), fs.existsSync(at('data', 'archives'))], [false, false]);
+    const before = listed(DIR), wrote = [];
+    for (const name of ['mkdir', 'writeFile', 'rm']) t.mock.method(fs.promises, name, async () => { wrote.push(name); });
+    for (const name of ['writeFileSync', 'renameSync', 'mkdirSync', 'unlinkSync']) t.mock.method(fs, name, () => { wrote.push(name); });
+    for (let n = 0; n < 3; n++) assert.equal((await report()).saved, true);
+    t.mock.restoreAll();
+    assert.deepEqual([wrote, listed(DIR)], [[], before]);
+});
+
+test('a settings file that cannot be used: no test, and nothing is written', async (t) => {
+    await fresh();
+    fs.writeFileSync(FILE, '{"cut');
+    const prepared = t.mock.method(files, 'prepareFolder', async () => 1e12);
+    const { status, body } = await check({ saved: true });
+    assert.deepEqual([status, body.success, prepared.mock.callCount(), noted()], [503, false, 0, null]);
+    assert.match(body.error, /^The archive settings file could not be read/);
+});
+
+test('settings that are refused are never in force, not even while the folder is tested', async (t) => {
+    await fresh();
+    zip(1, OLD);
+    const drive = hang(t, [HUNG]), pass = clock(t), was = JSON.stringify(settings.read()), bytes = fs.readFileSync(FILE), seen = new Set();
+    let answer = null;
+    const refused = save({ folder: HUNG, keepFiles: { amount: 1, unit: 'years' }, leaves: 'remove' }).then((got) => { answer = got; });
+    await until(() => drive.held());
+    const tick = pass(5100); // the 15 minute timer looks at every moment meanwhile
+    const look = async () => { seen.add(JSON.stringify(settings.read())); seen.add(JSON.stringify(settings.forRun().settings)); await runner.expireFiles(settings.forRun().settings.keepFiles); };
+    for (let n = 0; n < 200 && !answer; n++) await look().then(() => turns(1));
+    await Promise.all([refused, tick]);
+    assert.deepEqual([answer.status, answer.body.field, [...seen], fs.readFileSync(FILE).equals(bytes), fs.readdirSync(OLD), audits()], [400, 'folder', [was], true, ['1.zip'], []]);
+    assert.match(answer.body.error, SILENT);
+    assert.ok(answer.body.error.includes(HUNG) && answer.body.error.endsWith(`Nothing was saved, so the archive folder is still ${OLD}.`), answer.body.error);
+    await drive.end();
+});
+
+test('a saved folder that hangs does not stop the other settings', async (t) => {
+    await fresh(HUNG);
+    const drive = hang(t, [HUNG]), pass = clock(t);
+    const off = save({ includePhotos: false });
+    await until(() => drive.held());
+    await pass(5100);
+    const { status, body } = await off;
+    assert.deepEqual([status, settings.read().includePhotos, isReady(body.folder), drive.held()], [200, false, false, 1], body.error);
+    assert.match(body.folder.problem, SILENT);
+    const moved = await save({ folder: NEW });
+    assert.deepEqual([moved.status, settings.read().folder], [200, NEW], 'and staff can choose another folder meanwhile');
+    await drive.end(errorOf('EIO'));
+    assert.equal(isReady(await report()), true);
+});
+
+test('a drive that hangs holds the page for 5 seconds once and then no longer. Its files are not called missing', async (t) => {
+    await fresh(HUNG);
+    fs.writeFileSync(NOTE, JSON.stringify({ folder: HUNG, at: new Date().toISOString(), problem: null, pc: os.hostname() }));
+    zip(1, HUNG);
+    zip(2, HUNG);
+    zip(3, OLD);
+    zip(4, OLD, false);
+    const drive = hang(t, [HUNG]), pass = clock(t);
+    const polls = Array.from({ length: 6 }, page), runs = send('GET', '/runs');
+    await until(() => drive.held());
+    await pass(4900);
+    assert.equal(await stillWaits(polls[0]), true, 'a slow drive has its 5 seconds');
+    await pass(200);
+    for (const answer of await Promise.all(polls)) {
+        assert.match(answer.folder.problem, SILENT);
+        assert.deepEqual([answer.folder.problem.includes(HUNG), isReady(answer.folder), answer.totals], [true, false, { runs: 4, files: 1, bytes: 1000, missing: 1, unchecked: 2 }]);
+    }
+    assert.deepEqual((await runs).body.runs.map(({ id, file }) => [id, file.exists]), [[4, false], [3, true], [2, null], [1, null]]);
+    for (let n = 0; n < 20; n++) assert.match((await report()).problem, SILENT, 'at once');
+    assert.deepEqual([drive.asked.length, drive.held()], [1, 1], 'one thread of the server, and not one for each poll');
+    const row = await runner.getRunRow(1);
+    await assert.rejects(runner.removeArchiveFile(row, 'deleted'), { status: 409 });
+    assert.deepEqual(await runner.expireFiles({ amount: 1, unit: 'years' }), { count: 2, bytes: 2000 }, 'the timer goes on with the other folders');
+    const looked = await send('POST', '/runs/1/verify');
+    assert.deepEqual([looked.status, looked.body.error, drive.held()], [503, `The folder ${HUNG} could not be opened. Check its drive, then try again.`, 1]);
+    await drive.end();
+    assert.deepEqual([isReady(await report()), (await page()).totals.unchecked, fs.existsSync(path.join(HUNG, '1.zip'))], [true, undefined, true], 'the drive is back');
+});
+
+test('a drive that answers the first question and hangs on the next one holds one thread too', async (t) => {
+    for (const name of ['statfs', 'access', 'readdir', 'writeFile']) {
+        await fresh(HUNG);
+        zip(1, HUNG);
+        const drive = hang(t, [HUNG], [name]), pass = clock(t);
+        const polls = [page(), page(), check({ saved: true }), page(), send('GET', '/runs')];
+        await until(() => drive.held());
+        await pass(5100);
+        await Promise.all(polls);
+        for (let n = 0; n < 10; n++) assert.match((await report()).problem, SILENT, name);
+        assert.equal(drive.held(), 1, name);
+        await drive.end();
+        t.mock.timers.reset();
+    }
+});
+
+test('a healthy saved folder answers while a typed folder and one of the history are stuck', async (t) => {
+    await fresh();
+    zip(1, OLD);
+    zip(2, PAST);
+    const drive = hang(t, [HUNG, PAST]), pass = clock(t);
+    const both = [check({ folder: HUNG }), page()];
+    await until(() => drive.held() === 2);
+    await pass(5100);
+    await Promise.all(both);
+    assert.equal(isReady((await check({ saved: true })).body.folder), true);
+    const { folder, totals } = await page();
+    assert.deepEqual([isReady(folder), totals], [true, { runs: 2, files: 1, bytes: 1000, missing: 0, unchecked: 1 }]);
+    for (const ask of [() => check({ folder: NEW }), () => save({ folder: NEW })]) assert.ok(JSON.stringify((await ask()).body).includes(JSON.stringify(`The server still waits for ${HUNG}, which does not answer. Try again in a minute.`).slice(1, -1)), 'the words name the folder that is stuck');
+    assert.match((await check({ folder: 'relative' })).body.folder.problem, /^Enter a full folder path/, 'nothing has to be asked for that');
+    assert.equal(drive.held(), 2);
+    await drive.end();
+    assert.equal((await check({ folder: NEW })).body.folder.problem, null);
+});
+
+test('the way out of a drive that hangs: the new folder is Ready at once and an archive can start', async (t) => {
+    await fresh(HUNG);
+    zip(1, HUNG);
+    const drive = hang(t, [HUNG]), pass = clock(t);
+    const first = page();
+    await pass(5000);
+    assert.match((await first).folder.problem, SILENT);
+    const moved = await save({ folder: NEW });
+    assert.deepEqual([moved.status, isReady(moved.body.folder), moved.body.folder.path], [200, true, NEW], moved.body.error || moved.body.folder.problem);
+    const next = page();
+    await pass(5000);
+    const { folder, totals } = await next;
+    assert.deepEqual([isReady(folder), totals.unchecked], [true, 1]);
+    const run = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2020-01-01', password: 'made up' });
+    assert.match(run.body.error, /^Nothing to archive/, 'it got as far as the records');
+    assert.ok(drive.held() <= 2, `${drive.held()} threads`);
+});
+
+test('three drives that hang: the page waits 5 seconds once and not for each, and three threads are the most', async (t) => {
+    await fresh(HUNG);
+    zip(1, PAST);
+    const drive = hang(t, [HUNG, NEW, PAST]), pass = clock(t);
+    const all = [page(), check({ folder: NEW })];
+    await until(() => drive.held() === 3);
+    await pass(5100);
+    assert.equal(await stillWaits(all[0]), false);
+    await Promise.all(all);
+    for (let n = 0; n < 5; n++) await Promise.all([page(), check({ folder: NEW }), check({ saved: true }), send('GET', '/runs')]);
+    assert.equal(drive.held(), 3);
+    await drive.end();
+});
+
+test('one after the other: the next look starts when the one before has ended, and not at all when nobody waits for it any more', async (t) => {
+    await fresh();
+    const looks = [], ends = [];
+    t.mock.method(files, 'checkFolder', (folder) => { looks.push(folder); return new Promise((resolve) => ends.push(() => resolve({ path: folder, problem: null, freeBytes: null }))); });
+    const pass = clock(t);
+    const first = check({ folder: HUNG }), second = check({ folder: NEW });
+    await turns();
+    assert.deepEqual(looks, [HUNG]);
+    ends[0]();
+    assert.equal((await first).body.folder.path, HUNG);
+    await until(() => ends[1]);
+    const third = check({ folder: PAST });
+    await pass(5100);
+    assert.match((await second).body.folder.problem, SILENT);
+    assert.match((await third).body.folder.problem, /still waits for/);
+    ends[1]();
+    await turns();
+    assert.deepEqual(looks, [HUNG, NEW]);
+    const last = check({ folder: PAST });
+    await until(() => ends[2]);
+    ends[2]();
+    assert.equal((await last).body.folder.path, PAST);
+});
+
+test('a write that hangs: not saved, no write starts after the limit, and an error that comes later harms nobody', async (t) => {
+    await fresh();
+    let end = null, started = 0;
+    const slow = t.mock.method(files, 'folderRealProblem', () => new Promise((resolve) => { end = resolve; }));
+    t.mock.method(files, 'prepareFolder', () => { started++; return new Promise((_, reject) => { end = reject; }); });
+    const pass = clock(t);
+    const early = save({ folder: NEW });
+    await until(() => end);
+    await pass(5100);
+    assert.match((await early).body.error, SILENT);
+    end(null);
+    await turns();
+    assert.equal(started, 0);
+    slow.mock.restore();
+    const late = save({ folder: NEW });
+    await until(() => started);
+    await pass(5100);
+    assert.deepEqual([(await late).status, settings.read().folder], [400, OLD]);
+    end(errorOf('EIO')); // an unhandled rejection would fail this file
+    await turns();
+    assert.equal((await check({ folder: NEW })).body.folder.problem, null);
+});
+
+test('no run is started on a drive that hangs, so the next one is not told that one is running', async (t) => {
+    await fresh();
+    visitor();
+    const drive = hang(t, [HUNG]), pass = clock(t);
+    const start = (folder) => send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, folder, password: 'made up' });
+    const stuck = start(HUNG);
+    await until(() => drive.held());
+    await pass(5100);
+    const { status, body } = await stuck;
+    assert.deepEqual([status, body.field, SILENT.test(body.error), runner.isBusy()], [400, 'folder', true, false]);
+    const { status: works, body: said } = await start(undefined);
+    assert.equal(works, 202, said.error);
+    await idle();
+    assert.equal(fs.readdirSync(OLD).filter((name) => name.endsWith('.zip')).length, 1);
+    await drive.end();
+});
+
+test('the history reads each folder once, however many files it lists', async (t) => {
+    await fresh();
+    for (let id = 1; id <= 5; id++) zip(id, id % 2 ? OLD : PAST, id !== 5);
+    zip(6, at('not', 'there'), false);
+    const read = t.mock.method(fs.promises, 'readdir');
+    const { runs } = (await send('GET', '/runs')).body;
+    assert.deepEqual([runs.map((one) => one.file.exists), read.mock.callCount()], [[false, false, true, true, true, true], 3]);
+    assert.deepEqual((await page()).totals, { runs: 6, files: 4, bytes: 4000, missing: 2 }, 'unchecked is only there when there are some');
+    t.mock.method(fs.promises, 'readdir', async () => { throw errorOf('EACCES'); });
+    assert.deepEqual((await send('GET', '/runs')).body.runs.map((one) => one.file.exists), Array(6).fill(null), 'not known is not missing');
+});
+
+test('no timer is left, and an answer that came while the server stood still counts', async (t) => {
+    await fresh();
+    zip(1, OLD);
+    let answer = null;
+    t.mock.method(files, 'pathExists', () => new Promise((resolve) => { answer = resolve; }));
+    const pass = clock(t);
+    const [made, cleared] = [t.mock.method(global, 'setTimeout'), t.mock.method(global, 'clearTimeout')];
+    const gone = runner.removeArchiveFile(await runner.getRunRow(1), 'deleted');
+    await until(() => answer);
+    await pass(9000, () => answer(true));
+    await gone;
+    files.pathExists.mock.restore();
+    await check({ folder: NEW });
+    assert.deepEqual([fs.readdirSync(OLD), made.mock.callCount(), cleared.mock.callCount()], [[], 2, 2]);
+});
+// <Jun Kai end>

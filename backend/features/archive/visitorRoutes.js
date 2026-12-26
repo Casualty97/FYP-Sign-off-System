@@ -14,6 +14,7 @@ const { changedMeanwhile } = require('../../core/olderPage');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
+const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const runner = require('./visitorRunner');
 const unusedPhotos = require('./unusedPhotos');
@@ -171,7 +172,9 @@ async function presentFile(row) {
     if (row.file_state === 'deleted') throw httpError(404, 'The archive file was deleted.');
     if (row.file_state === 'expired') throw httpError(404, 'The archive file was deleted when its keep period ended.');
     if (row.file_state !== 'present' || !file) throw httpError(404, 'This run has no archive file.');
-    if (!(await files.pathExists(file))) throw httpError(404, 'The archive file is missing.');
+    const [there] = await folderTest.filesThere([file]);
+    if (there === null) throw httpError(503, `The folder ${row.folder} could not be opened. Check its drive, then try again.`);
+    if (!there) throw httpError(404, 'The archive file is missing.');
     return file;
 }
 
@@ -261,8 +264,11 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         const older = (now) => !settingsStore.note().problem && changedMeanwhile(res, body, now); // a damaged file is written new
         if (older(previous)) return;
         const settings = result.settings;
-        const folderError = await files.folderRealProblem(settings.folder);
-        if (folderError) return res.status(400).json({ success: false, error: folderError, field: 'folder' });
+        // the same folder as before may fail: automatic archiving can be switched off while a drive is away
+        const tested = await folderTest.testNew(settings.folder);
+        if (tested.problem && (tested.place || settings.folder !== previous.folder)) {
+            throw httpError(400, `${tested.problem} Nothing was saved, so the archive folder is still ${previous.folder || `the default folder (${files.DEFAULT_FOLDER})`}.`, 'folder');
+        }
         // a shorter "Keep archive files" deletes older zips for good, so it needs the admin's password
         const now = new Date();
         const alreadyDue = new Set((await runner.filesToExpire(previous.keepFiles, now)).map((row) => row.id));
@@ -284,10 +290,12 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         if (older(settingsStore.read())) return; // saved by somebody else while the folder and the password were checked
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
-        if (!expiring.length) return res.json({ success: true, settings, warnings });
+        folderTest.note(tested);
+        const folder = await folderTest.savedReport();
+        if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;
-        res.json({ success: true, settings, expired, warnings });
+        res.json({ success: true, settings, expired, warnings, folder });
     } catch (error) { fail(res, error, 'settings save'); }
 });
 
@@ -306,7 +314,12 @@ router.post('/settings/review', auth.requireAuth, auth.requireAdmin, (req, res) 
 
 router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
-        res.json({ success: true, folder: await files.checkFolder(req.body ? req.body.folder : '') });
+        const { folder, saved } = req.body || {};
+        if (saved !== true) return res.json({ success: true, folder: await folderTest.look(folder) });
+        const { settings, problem } = settingsStore.forRun();
+        if (problem) throw httpError(503, problem);
+        folderTest.note(await folderTest.tryFolder(settings.folder));
+        res.json({ success: true, folder: await folderTest.savedReport() });
     } catch (error) { fail(res, error, 'folder check'); }
 });
 
@@ -316,7 +329,7 @@ router.post('/preview', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         const criteria = parseCriteria(req.body, settings);
         const result = await runner.preview(criteria);
         const requested = req.body && typeof req.body.folder === 'string' && req.body.folder.trim() ? req.body.folder : settings.folder;
-        const folder = await files.checkFolder(requested);
+        const folder = await folderTest.look(requested);
         res.json({ success: true, ...result, freeBytes: folder.freeBytes });
     } catch (error) { fail(res, error, 'preview'); }
 });
@@ -330,6 +343,9 @@ router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         const deleteAfter = optionalBool(body.deleteAfter, settings.deleteAfterArchive, 'deleteAfter');
         if (body.folder !== undefined && body.folder !== null && typeof body.folder !== 'string') throw httpError(400, 'Enter the folder as text.', 'folder');
         await checkPassword(req, body.password, 'run');
+        // a run waits for its folder as long as it takes, so none is started on a drive that hangs
+        const folder = await folderTest.look((body.folder || '').trim() || settings.folder);
+        if (folder.problem) throw httpError(400, folder.problem, 'folder');
         const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, folder: body.folder, req });
         res.status(202).json({ success: true, runId });
     } catch (error) { fail(res, error, 'run'); }
