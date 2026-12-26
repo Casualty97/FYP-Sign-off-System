@@ -76,7 +76,7 @@ test('the first stop of the admin page leads past the menu', () => {
 test('a page or a window with a bar at its lower edge keeps a focused field above it', () => {
     const css = read('admin.css').replace(/\/\*[\s\S]*?\*\//g, '');
     const bars = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => /position: sticky/.test(body) && /(?:^|[\s;])bottom: \d/.test(body)).map(([, name, body]) => [name.trim(), Number(/bottom: (\d+)/.exec(body)[1])]);
-    assert.deepEqual(bars.map(([name]) => name), ['.pa-savebar', '.policy-modal-footer', '.va-savebar'], 'a new bar needs its room below');
+    assert.deepEqual(bars.map(([name]) => name), ['.pa-savebar', '.policy-modal-footer', '.va-savebar', '.users-dialog-error'], 'a new bar needs its room below');
     const narrow = /@media \(max-width: 640px\) \{ html:has\([^{]*\{ scroll-padding-bottom: (\d+)px; \} \}/.exec(css);
     assert.ok(narrow, 'a narrow window has its own room');
     const room = [...css.replace(narrow[0], '').matchAll(/([^{}]+)\{ scroll-padding-bottom: (\d+)px; \}/g)].map(([, name, px]) => [name, Number(px)]);
@@ -85,7 +85,7 @@ test('a page or a window with a bar at its lower edge keeps a focused field abov
     assert.ok(Number(narrow[1]) > 168 && narrow[0].includes('.va-savebar'), 'a narrow window, where the buttons stand under the text');
     assert.ok(room.some(([name, px]) => name.includes('.va-savebar-confirm') && px > 225), 'the bar that asks for the password');
     const own = /\n:is\(([^)]*)\) :is\(button, input\) \{ scroll-margin-bottom: -(\d+)px; \}/.exec(css);
-    assert.ok(own && bars.every(([bar]) => own[1].includes(bar)) && room.every(([, px]) => px <= Number(own[2])), 'a button on a bar does not move the page');
+    assert.ok(own && bars.every(([bar]) => own[1].includes(bar) || bar === '.users-dialog-error') && room.every(([, px]) => px <= Number(own[2])), 'a button on a bar does not move the page (an error line has none)');
 });
 
 test('a bar that comes up with the first change does not cover the changed field', () => {
