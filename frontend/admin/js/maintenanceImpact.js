@@ -8,6 +8,11 @@ const maintenanceImpact = (() => {
     const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
     const HOUR_MS = 60 * 60 * 1000;
     const LOOK = ' To check one, search the visitor\'s name on the Feedback page.';
+    // what the page knows about a time without journeys, beside how many were saved. A fact, and never told as the cause
+    const WHY = { old: ' The kiosk keeps the records of how sign offs went for 30 days.', before: ' Those records do not go back to this time.', off: ' Sign off timing is switched off (SIGNOFF_TRACE).' };
+    // "The records show no ..." speaks of the records and never of the visitors: a sign off that was deleted since is in none
+    const none = (read, what) => 'The records ' + (read ? '' : 'that could be read ') + 'show no ' + what;
+    const be = (n) => (n === 1 ? ' was' : ' were');
     const QUIET = 'A quiet time and a broken kiosk both save nothing, so this does not show how many visitors were turned away.';
 
     // ctx.short(seconds) gives "6 min"; ctx.clock(ms) gives "2:05 pm"
@@ -45,39 +50,58 @@ const maintenanceImpact = (() => {
             ? (r.cut ? 'in the first day after it reopened at ' + back : r.open ? 'since it reopened at ' + back : 'from its reopening at ' + back + ' to its end')
             : (r.cut ? 'in the first day of this incident' : r.open ? 'since this incident opened' : 'while this incident was open');
         const out = { lead: '', lines: [], soft: [] };
-        if (r.visitors === 'old') out.lead = 'The sign off records of this time are not kept any more. The kiosk keeps them for 30 days.';
-        else if (r.visitors === 'before') out.lead = 'No sign off records go back to this time, so what visitors met is not known.';
-        else if (r.visitors === 'unrecorded') {
+        // the same time counted from both tables (backend/features/trace/bothSides.js). null: one of them could not be read
+        const s = r.both, half = s === null;
+        if (!s && r.visitors === 'old') out.lead = 'The sign off records of this time are not kept any more. The kiosk keeps them for 30 days.';
+        else if (!s && r.visitors === 'before') out.lead = 'No sign off records go back to this time, so what visitors met is not known.';
+        else if (!s && r.visitors === 'unrecorded') {
             out.lead = r.unrecordedWhy === 'off'
                 ? 'Sign offs are not being recorded, because sign off timing is switched off (SIGNOFF_TRACE). What visitors met is not known.'
                 : 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.';
-        } else if (r.visitors !== 'ok' || !r.during) out.lead = 'The sign off records of this time could not be read.';
+        } else if (!s && (r.visitors !== 'ok' || !r.during)) out.lead = 'The sign off records of this time could not be read.';
         else {
             // n: sign offs that the server knows of and that are not in the records (yet). They count as sent, and this file does
             // not know their end
-            const d = r.during, n = r.notRecorded || 0, all = d.received + n;
-            if (!all) {
-                out.lead = 'No visitor sign off was recorded ' + span + '.';
-                if (r.open) out.soft.push('A sign off that is still being saved is only recorded once it ends.');
-                out.soft.push(QUIET);
+            // alone: saved, and how it went is not in the records
+            const known = r.visitors === 'ok', d = known ? r.during : { received: 0, saved: 0 }, n = r.notRecorded || 0, all = d.received + n, alone = s ? s.alone : 0;
+            const cut = r.journeysCut || (s && s.cut), it = (k) => (k === s.saved ? (k === 1 ? 'it' : 'they') : k === 1 ? 'one of the saved ones' : k + ' of the saved ones');
+            if (!alone && !all && !(s && (s.sent || s.early))) {
+                out.lead = none(!half, (known ? 'saved or failed' : 'saved') + ' visitor sign off ') + span + '.';
+                if (known && r.open) out.soft.push('A sign off that is still being saved is only recorded once it ends.');
+                if (known) out.soft.push(QUIET);
+            } else if (s && !s.sent) out.lead = plural(s.early, 'visitor sign off') + ' that came in shortly before' + be(s.early) + ' saved ' + span + '.';
+            else if (alone || !known) {
+                out.lead = (s.saved ? (cut || d.unknown || s.pairs ? 'At least ' : '') + plural(s.saved, 'visitor sign off') + be(s.saved) + ' saved ' : 'No visitor sign off is known to be saved ') + span +
+                    (s.sent > s.saved ? ', of at least ' + s.sent + ' that' + be(s.sent) + ' sent.' : '.');
             } else {
                 // a sign off that nobody could check is not counted as lost
-                if ((d.unknown || n) && !d.saved && !r.journeysCut) out.lead = (all === 1 ? 'The one sign off' : 'None of the ' + all + ' sign offs') + ' sent ' + span + (all === 1 ? ' is not known to be saved.' : ' is known to be saved.');
-                else out.lead = (r.journeysCut || d.unknown || n ? 'At least ' : '') + d.saved + ' of ' + plural(all, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
-                // rows can be lost while the database is down. Said in this first sentence, because the top of the file shows only this one
-                if (r.databaseDown) out.lead = 'The database was down in this time, so only the sign offs that the server knows of are counted: ' + out.lead[0].toLowerCase() + out.lead.slice(1);
-                if (n) out.lines.push(plural(n, 'sign off') + (n === 1 ? ' is' : ' are') + ' not in the records, so this file cannot say whether ' + (n === 1 ? 'it was' : 'they were') + ' saved.' + (d.unknown ? '' : LOOK));
+                if ((d.unknown || n || half) && !d.saved && !cut) out.lead = (all === 1 ? 'The one sign off' : 'None of the ' + all + ' sign offs') + ' sent ' + span + (all === 1 ? ' is not known to be saved.' : ' is known to be saved.');
+                else out.lead = (cut || d.unknown || n || half ? 'At least ' : '') + d.saved + ' of ' + plural(all, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
+            }
+            // rows can be lost while the database is down. Said in this first sentence, because the top of the file shows only this one
+            if (r.databaseDown || r.unrecordedWhy === 'database') out.lead = 'The database was down in this time, so only the sign offs that the server knows of are counted: ' + out.lead[0].toLowerCase() + out.lead.slice(1);
+            const why = WHY[r.unrecordedWhy || r.visitors] || '', fresh = s ? s.fresh : 0, lost = alone - fresh, cap = (text) => text[0].toUpperCase() + text.slice(1);
+            // 16 minutes: STILL_MS in bothSides.js
+            if (fresh) out.lines.push(cap(it(fresh)) + be(fresh) + ' saved in the last 16 minutes, so how ' + (fresh === 1 ? 'it' : 'they') + ' went can still be written down.');
+            if (lost) out.lines.push('How ' + it(lost) + ' went is not on record, so a failed sign off can be missing here too.' + why);
+            else if (!known) out.lines.push('Whether ' + (s.sent ? 'others' : 'one') + ' failed is not on record.' + why);
+            if (known) {
+                // one that waits in the memory of the server can be one of the saved ones
+                const rest = alone ? Math.max(0, n - alone + s.pairs) : n;
+                if (alone && s.pairs) out.lines.push((s.pairs === 1 ? 'One' : s.pairs) + ' of the saved ones can be the same sign off as one below that failed or is not known to be saved.');
+                if (rest) out.lines.push((alone ? 'At least ' + rest + ' more sign off' + (rest === 1 ? '' : 's') : plural(rest, 'sign off')) + (rest === 1 ? ' is' : ' are') + ' not in the records, so this file cannot say whether ' + (rest === 1 ? 'it was' : 'they were') + ' saved.' + (d.unknown ? '' : LOOK));
                 if (d.late) out.lines.push(plural(d.late, 'sign off') + (d.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
                 if (d.answeredError) out.lines.push((d.answeredError === d.saved ? (d.saved === 1 ? 'It' : 'All the saved ones') : d.answeredError + ' of the saved ones') + ' got an error as the answer after the save. No thank you email is recorded for ' + (d.answeredError === 1 ? 'it' : 'them') + ', and the visitor may think it was not saved or may have sent it again.');
                 if (d.unknown) out.lines.push('For ' + plural(d.unknown, 'sign off') + ' it is not known whether ' + (d.unknown === 1 ? 'it was' : 'they were') + ' saved: the connection to the database broke during the save, or the end of the save was not recorded.' + LOOK);
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
-                if (d.emailsSent || d.emailsFailed || d.emailsUnknown) out.lines.push('Thank you emails: ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + (d.emailsUnknown ? ', ' + d.emailsUnknown + ' with no result recorded' : '') + '.');
-                if (Number.isFinite(d.slowestMs)) out.lines.push('The slowest saved sign off took ' + (d.slowestAtLeast ? 'at least ' : '') + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server' + (d.slowestAtLeast ? ' (one of its steps was not timed)' : '') + '.');
+                if (d.emailsSent || d.emailsFailed || d.emailsUnknown) out.lines.push('Thank you emails' + (alone ? ' of the ' + d.saved + ' saved ones on record' : '') + ': ' + d.emailsSent + ' sent' + (d.emailsFailed ? ', ' + d.emailsFailed + ' failed' : '') + (d.emailsUnknown ? ', ' + d.emailsUnknown + ' with no result recorded' : '') + '.');
+                if (Number.isFinite(d.slowestMs)) out.lines.push((alone ? 'The slowest of the ' + d.saved + ' saved ones on record' : 'The slowest saved sign off') + ' took ' + (d.slowestAtLeast ? 'at least ' : '') + (d.slowestMs < 60000 ? (d.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(d.slowestMs / 1000)) + ' on the server' + (d.slowestAtLeast ? ' (one of its steps was not timed)' : '') + '.');
             }
             if (r.server === 'kiosk' && r.tabletsSaved) out.lines.push('The feedback page kept working: ' + plural(r.tabletsSaved, 'sign off') + (r.tabletsSaved === 1 ? ' was' : ' were') + ' saved through the main server, which does not need the kiosk server.');
         }
         out.lines.push(opening(r.opening, ctx));
+        if (half && !/could not be read/.test(out.lead)) out.soft.push('Not all records of this time could be read, so there can be more saved sign offs than this file says.');
         if (r.cut) out.soft.push('This incident lasted longer than a day, so only its first day is counted.');
         return out;
     }
@@ -85,23 +109,28 @@ const maintenanceImpact = (() => {
     // The same for a database outage whose end nobody saw: a.end is its last failed check, so nothing is said to come after
     // the end. A sign off that was saved, or a path check that passed, shows that the database answered by then.
     function unseen(a, signOffsKnown, looked, soFar, ctx) {
-        const out = [], by = ', so the database answered again by then.', none = ' is recorded in ' + looked + ' after the last failed check (' + ctx.clock(Date.parse(a.end)) + ')' + soFar + '.';
-        const pass = a.walksKnown ? a.firstPassedOldSave || a.firstPassedCheck : null, sign = signOffsKnown ? a.firstSignOff : null;
+        const out = [], by = ', so the database answered again by then.', time = ' in ' + looked + ' after the last failed check (' + ctx.clock(Date.parse(a.end)) + ')' + soFar + '.';
+        const pass = a.walksKnown ? a.firstPassedOldSave || a.firstPassedCheck : null, sign = proofIn(a, signOffsKnown);
         // without the time it was saved only the time it came in is known
         if (sign) out.push(a.savedAt ? 'A visitor sign off was saved ' + ctx.at(Date.parse(a.savedAt)) + by : 'A visitor sign off that came in ' + ctx.at(Date.parse(sign.at)) + ' was saved, so the database answered again.');
-        else if (signOffsKnown) out.push('No saved visitor sign off' + none);
+        else if (signOffsKnown) out.push(none(a.alone !== null, 'saved visitor sign off') + time + missed(a));
         if (pass) out.push('The visitor path check passed ' + ctx.at(Date.parse(pass.at)) + by);
-        else if (a.walksKnown) out.push('No passed visitor path check' + none);
+        else if (a.walksKnown) out.push('No passed visitor path check is recorded' + time);
         if (out.length && !sign && !pass) out.push('When the database answered again is not known.');
         return out;
     }
 
+    const missed = (a) => (a.alone === null ? ' The saved feedback could not be read, so one can be missing here.' : '');
+    // the first proof, when it can be told. The proof of a saved feedback stands also when the journeys of this hour are not known
+    const proofIn = (a, known) => (known || (a.firstSignOff && a.firstSignOff.alone) ? a.firstSignOff : null);
+
     // The sign offs before the first proof that were neither proof nor a failed save, as one more sentence each. They also
     // stand behind "no sign off was saved ...", which only speaks of sign offs that were answered in time
-    function between(a) {
-        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, one = a.firstSignOff ? 'earlier sign off' : 'sign off';
+    function between(a, first) {
+        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, one = first ? 'earlier sign off' : a.alone ? 'other sign off' : 'sign off';
         return (n ? ' ' + plural(n, one) + (n === 1 ? ' was' : ' were') + ' saved, but the visitor got an error or had left over a minute before.' : '')
-            + (u ? ' For ' + plural(u, one) + ' it is not known whether ' + (u === 1 ? 'it was' : 'they were') + ' saved.' : '');
+            + (u ? ' For ' + plural(u, one) + ' it is not known whether ' + (u === 1 ? 'it was' : 'they were') + ' saved.' : '')
+            + (first && a.alone ? ' ' + plural(a.alone, 'earlier sign off') + be(a.alone) + ' saved too, but how ' + (a.alone === 1 ? 'it' : 'they') + ' went is not on record.' : '');
     }
 
     // section 4: the proof from visitors and the path check after the end, one sentence each; [] when there is none
@@ -116,21 +145,24 @@ const maintenanceImpact = (() => {
         // the server says whether the hour after was recorded (a database outage can end inside it)
         const signOffsKnown = a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok';
         if (a.endKnown === false) return unseen(a, signOffsKnown, fresh ? 'the first minute' : looked, hour ? '' : ' so far', ctx);
-        if (signOffsKnown && r.server === 'kiosk') {
+        // "The first" only when nothing else can have been first
+        const f = proofIn(a, signOffsKnown), The = a.savedOnlyBefore || a.unknownBefore || a.alone || a.alone === null ? 'A' : 'The first', more = between(a, f), ends = (fresh ? ' yet since it ended.' : ' in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
+        if ((signOffsKnown || f) && r.server === 'kiosk') {
             // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again
-            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '', more = between(a), clean = a.savedOnlyBefore ? ' without a problem' : '';
-            const f = a.firstSignOff;
+            const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '', clean = a.savedOnlyBefore ? ' without a problem' : '';
             if (f && f.via === 'wall') out.push('A visitor\'s leaf reached a wall screen ' + after(f) + '. The wall screens load their leaves from the kiosk server.' + failed + more);
-            else if (f) out.push((a.savedOnlyBefore || a.unknownBefore ? 'A' : 'The first') + ' sign off through the kiosk server was saved ' + after(f) + '.' + failed + more);
-            else out.push((fresh || (a.unknownBefore && !clean) ? 'No sign off ' + (a.unknownBefore && !clean ? 'is known to have' : 'has') + ' gone through the kiosk server' : 'No sign off went through the kiosk server') + clean + (fresh ? ' or reached a wall screen since it ended yet.' : ' or reached a wall screen in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
-        } else if (signOffsKnown) {
-            if (a.firstSignOff) {
-                const mail = a.firstSignOff.email === 'sent' ? ', and the thank you email was sent' : a.firstSignOff.email === 'failed' ? ', but the thank you email failed' : '';
-                out.push((a.savedOnlyBefore || a.unknownBefore ? 'A' : 'The first') + ' visitor sign off was saved ' + after(a.firstSignOff) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : '') + between(a));
+            else if (f) out.push(The + ' sign off through the kiosk server was saved ' + after(f) + '.' + failed + more);
+            else out.push((a.unknownBefore && !clean ? 'No sign off is known to have gone through the kiosk server or reached a wall screen' : none(a.alone !== null, 'sign off through the kiosk server' + clean + ' and no new leaf on a wall screen')) + ends + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more +
+                (a.alone ? ' ' + plural(a.alone, 'sign off') + be(a.alone) + ' saved in that time, but through which server is not on record.' : missed(a)));
+        } else if (r.server !== 'kiosk' && (signOffsKnown || a.firstAlone)) {
+            if (f) {
+                const mail = f.email === 'sent' ? ', and the thank you email was sent' : f.email === 'failed' ? ', but the thank you email failed' : '';
+                out.push(The + ' visitor sign off was saved ' + after(f) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : '') + more);
             } else {
                 const clean = a.savedOnlyBefore ? ' without a problem' : '';
-                const none = a.unknownBefore && !clean ? 'No visitor sign off is known to be saved' : 'No visitor sign off ' + (fresh ? 'has been' : 'was') + ' saved' + clean;
-                out.push(none + (fresh ? ' since it ended yet.' : ' in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.') + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : '') + between(a));
+                const seen = a.firstAlone ? 'A visitor sign off was saved ' + after(a.firstAlone) + '. How it was answered is not on record, so it does not show whether the visitor got the answer.'
+                    : (a.unknownBefore && !clean ? 'No visitor sign off is known to be saved' : none(a.alone !== null, clean ? 'visitor sign off saved' + clean : 'saved visitor sign off')) + ends + missed(a);
+                out.push(seen + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed in that time.' : '') + more);
             }
         }
         if (a.walksKnown) {

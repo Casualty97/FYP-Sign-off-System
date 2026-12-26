@@ -1493,9 +1493,9 @@ function miFileKept(key) {
     if (!entry) return false;
     if (entry.flight) return miSince(entry.sent) < MI_FILE_FRESH_MS;
     if (entry.failed || entry.retry || !inc || !miDone(inc)) return false;
-    // a visitor count that could not be read, was made while the incident was open, or did not cover the hour after it yet
+    // a visitor count that could not be read whole, was made while the incident was open, or did not cover the hour after it yet
     const imp = entry.file.impact, copy = miFileCopy(entry);
-    if (!imp || imp.open || (imp.after && imp.after.lookedMs < 3600000)) return false;
+    if (!imp || imp.both === null || imp.open || (imp.after && (imp.after.lookedMs < 3600000 || imp.after.alone === null))) return false;
     return Boolean(copy && copy.state === 'final' && miFileCur(key) === entry.ep);
 }
 

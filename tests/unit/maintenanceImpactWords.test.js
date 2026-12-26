@@ -19,9 +19,9 @@ const base = (over = {}) => ({ open: false, cut: false, visitors: 'ok', journeys
     during: { received: 0, saved: 0, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null },
     opening: { openMs: 60 * MIN, closedMs: 0, unknownMs: 0, tabletsMin: 2, tabletsMax: 2, tabletsKnown: 2 }, after: null, ...over });
 
-test('a quiet incident says nobody sent a sign off, and never turns it into missed visitors', () => {
+test('a quiet incident says that the records show none, and never turns it into missed visitors', () => {
     const out = words.during(base(), ctx);
-    assert.equal(out.lead, 'No visitor sign off was recorded while this incident was open.');
+    assert.equal(out.lead, 'The records show no saved or failed visitor sign off while this incident was open.');
     assert.deepEqual(out.soft, [words.QUIET]);
     assert.ok(out.lines.includes('The kiosk was meant to be open the whole time. 2 of 2 known devices had the feedback page open.'));
     assert.ok(!JSON.stringify(out).match(/missed|lost \d|would have/i));
@@ -44,8 +44,8 @@ test('a reopened incident is worded from its reopening', () => {
     const reopenedAt = new Date(T).toISOString();
     const counts = { received: 3, saved: 3, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null };
     assert.equal(words.during(base({ reopenedAt, during: counts }), ctx).lead, '3 of 3 sign offs sent from its reopening at 16:10 to its end were saved.');
-    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'No visitor sign off was recorded since it reopened at 16:10.');
-    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'No visitor sign off was recorded in the first day after it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'The records show no saved or failed visitor sign off since it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'The records show no saved or failed visitor sign off in the first day after it reopened at 16:10.');
 });
 
 test('a slowest time with a stage missing is worded as "at least"', () => {
@@ -86,7 +86,7 @@ test('a kiosk server incident words its proof by the kiosk server or a wall scre
     assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after({ at: new Date(T + 9 * MIN).toISOString(), afterMs: 9 * MIN, email: null, via: 'kiosk' }) }), ctx),
         ['The first sign off through the kiosk server was saved 9 min after it ended (16:19).']);
     assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after(null) }), ctx),
-        ['No sign off went through the kiosk server or reached a wall screen in the hour after it ended.']);
+        ['The records show no sign off through the kiosk server and no new leaf on a wall screen in the hour after it ended.']);
 });
 
 test('sign offs that this server knows of and could not record are said with their number, never "no visitor"', () => {
@@ -109,7 +109,7 @@ test('sign offs that this server knows of and could not record are said with the
     assert.equal(down({ received: 3, saved: 2 }, { notRecorded: 2 }), only + 'at least 2 of 5 sign offs' + were + 'were saved.');
     assert.equal(down({ received: 1, unknown: 1 }), only + 'the one sign off' + were + 'is not known to be saved.');
     assert.equal(down({ received: 1, unknown: 1 }, { notRecorded: 2 }), only + 'none of the 3 sign offs' + were + 'is known to be saved.');
-    assert.match(words.during(base(), ctx).lead, /^No visitor sign off was recorded/);
+    assert.match(words.during(base(), ctx).lead, /^The records show no saved or failed visitor sign off/);
 });
 
 test('sign offs that could not be recorded are said so, with no number', () => {
@@ -140,7 +140,7 @@ test('the proof after the end names the first saved sign off, its email and the 
 test('no proof yet is worded as "so far" while the hour after the end has not passed', () => {
     const after = { end: new Date(T).toISOString(), lookedMs: 20 * MIN, walksKnown: true, failedBefore: 0, firstSignOff: null, firstPassedCheck: null };
     assert.deepEqual(words.recovery(base({ after }), ctx), [
-        'No visitor sign off was saved in the 20 min after it ended so far.',
+        'The records show no saved visitor sign off in the 20 min after it ended so far.',
         'The visitor path check did not pass in the 20 min after it ended so far.'
     ]);
     // the sign offs not recorded and the path checks not kept: nothing is claimed
@@ -152,7 +152,7 @@ test('no proof yet is worded as "so far" while the hour after the end has not pa
 test('an incident that closed less than a minute ago says "yet" instead of "in the 0 s"', () => {
     const after = { end: new Date(T).toISOString(), lookedMs: 20 * 1000, walksKnown: true, failedBefore: 0, firstSignOff: null, firstPassedCheck: null };
     assert.deepEqual(words.recovery(base({ after }), ctx), [
-        'No visitor sign off has been saved since it ended yet.',
+        'The records show no saved visitor sign off yet since it ended.',
         'The visitor path check has not passed since it ended yet.'
     ]);
 });

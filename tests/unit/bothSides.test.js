@@ -1,0 +1,252 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the incident file when the saved feedback and the recorded journeys differ (backend/features/trace/bothSides.js,
+// maintenance/impact.js, maintenance/playback.js). Most of them go the whole way, from the rows of the two tables to the sentence
+// that staff read. Every test passes its own "now". Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const impact = require('../../backend/features/maintenance/impact');
+
+const words = vm.runInThisContext(`${fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceImpact.js'), 'utf8')}\nmaintenanceImpact;`, { filename: 'maintenanceImpact.js' });
+const both = () => require('../../backend/features/trace/bothSides');
+
+const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const T0 = Date.parse('2026-12-20T02:00:00.000Z'), END = T0 + HOUR, NOW = T0 + 3 * HOUR;
+const clock = (ms) => new Date(ms).toISOString().slice(11, 16);
+const ctx = { test: false, short: (s) => Math.round(s / 60) + ' min', clock, at: (ms) => 'at ' + clock(ms) };
+let id = 1000;
+// a journey: saved with its feedback number unless the outcome says something else
+const row = (t, outcome = 'saved', extra = {}) => ({ id: ++id, t, received_at: new Date(t), committed_at: outcome === 'saved' ? new Date(t + 46) : null, outcome, server: 'main',
+    feedback_id: outcome === 'saved' ? id : null, line_ms: 5, gate_ms: 1, save_ms: 40, reply_ms: 4, email_state: null, ...extra });
+// a saved feedback without a journey, as playback.load gives it
+const alone = (t, extra = {}) => ({ id: ++id, t: Math.floor(t / SEC) * SEC, walls: [], ...extra });
+const outage = { detector: 'services', kind: 'down', subject: 'database' }, kiosk = { ...outage, subject: 'kiosk' };
+
+// what the incident file says. saved: null when the saved feedback could not be read
+function file(journeys, saved, { incident = {}, open = false, now = NOW, oldest = T0 - DAY, cut = null, savedCut = null, waiting = [], ...more } = {}) {
+    const inc = { detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: open ? null : new Date(END).toISOString(), ...incident };
+    const data = { journeys, saved: saved && { rows: saved, cut: savedCut }, journeysCut: cut, walks: [], snaps: [], health: [], incidents: [] };
+    const r = impact.receipt(inc, data, impact.windowOf(inc, now), now, oldest, { missing: (from, to) => waiting.filter((t) => t >= from && t <= to).length, ...more });
+    const met = words.during(r, ctx);
+    return { r, lead: met.lead, all: [met.lead, ...met.lines, ...met.soft].join(' '), after: words.recovery(r, ctx).join(' ') };
+}
+
+test('one saved feedback without a journey counts as saved, and the file says that how it went is not known', () => {
+    const one = file([], [alone(T0 + 5 * MIN)]);
+    assert.equal(one.lead, '1 visitor sign off was saved while this incident was open.');
+    assert.match(one.all, /How it went is not on record, so a failed sign off can be missing here too\./);
+    const more = file([row(T0 + MIN), row(T0 + 2 * MIN), row(T0 + 3 * MIN, 'error', { committed_at: null })], [alone(T0 + 30 * MIN), alone(T0 + 31 * MIN)]);
+    assert.equal(more.lead, '4 visitor sign offs were saved while this incident was open, of at least 5 that were sent.');
+    assert.match(more.all, /How 2 of the saved ones went is not on record/);
+    const none = file([], []);
+    assert.equal(none.lead, 'The records show no saved or failed visitor sign off while this incident was open.');
+});
+
+test('the emails and the slowest sign off speak of the ones on record when some have no journey', () => {
+    const rows = [row(T0 + MIN, 'saved', { email_state: 'sent' }), row(T0 + 2 * MIN, 'saved', { email_state: 'sent' })];
+    assert.match(file(rows, [alone(T0 + 9 * MIN)]).all, /Thank you emails of the 2 saved ones on record: 2 sent\. The slowest of the 2 saved ones on record took 0\.1 s/);
+    assert.match(file(rows, []).all, /Thank you emails: 2 sent\. The slowest saved sign off took 0\.1 s/);
+});
+
+test('one saved in the hour after the end is named, and is not called the first that worked', () => {
+    const one = file([], [alone(END + 12 * MIN)]);
+    assert.match(one.after, /^A visitor sign off was saved 12 min after it ended \(03:12\)\. How it was answered is not on record, so it does not show whether the visitor got the answer\./);
+    assert.equal(one.r.after.firstSignOff, null);
+    const later = file([row(END + 20 * MIN)], [alone(END + 12 * MIN)]);
+    assert.match(later.after, /^A visitor sign off was saved 20 min after it ended \(03:20\)\. 1 earlier sign off was saved too, but how it went is not on record\./);
+    assert.match(file([row(END + 20 * MIN)], [alone(END + 22 * MIN)]).after, /^The first visitor sign off was saved 20 min after it ended/);
+    assert.match(file([], []).after, /^The records show no saved visitor sign off in the hour after it ended\./);
+    // the file says nothing while some sign offs of that hour wait in the memory of the server, unless one is seen as saved
+    assert.doesNotMatch(file([], [], { waiting: [END + MIN] }).after, /sign off/);
+    assert.match(file([], [alone(END + 12 * MIN)], { waiting: [END + MIN] }).after, /^A visitor sign off was saved 12 min/);
+    const failed = file([row(END + MIN, 'error'), row(END + 2 * MIN, 'save_unknown')], [alone(END + 12 * MIN)]).after;
+    assert.match(failed, /whether the visitor got the answer\. 1 sign off failed in that time\. For 1 other sign off it is not known/);
+});
+
+test('the saved feedback cannot be read: half of the answer, said as half', () => {
+    const half = file([row(T0 + MIN), row(T0 + 2 * MIN, 'error')], null);
+    assert.equal(half.lead, 'At least 1 of 2 sign offs sent while this incident was open was saved.');
+    assert.match(half.all, /Not all records of this time could be read, so there can be more saved sign offs than this file says\./);
+    assert.equal(half.r.both, null, 'the page reads such a file again at the next opening');
+    assert.equal(file([], null).lead, 'The records that could be read show no saved or failed visitor sign off while this incident was open.');
+    assert.equal(file([row(T0 + MIN, 'error')], null).lead, 'The one sign off sent while this incident was open is not known to be saved.');
+    assert.match(file([], null).after, /^The records that could be read show no saved visitor sign off in the hour after it ended\. The saved feedback could not be read, so one can be missing here\./);
+    assert.match(file([row(END + MIN)], null).after, /^A visitor sign off was saved 1 min after/);
+    assert.match(file([], null, { oldest: NOW }).all, /^No sign off records go back to this time.* Not all records of this time could be read/);
+});
+
+test('the journeys cannot be read: no number and never "none", whatever the other read found', () => {
+    for (const saved of [[], [alone(T0 + MIN), alone(END + MIN)], null]) {
+        const got = file(null, saved);
+        assert.equal(got.lead, 'The sign off records of this time could not be read.');
+        assert.doesNotMatch(got.all + got.after, /\d visitor|records show|was saved/);
+    }
+});
+
+test('no journeys of that time (too old, from before, switched off, database down): how many were saved is still told', () => {
+    const why = { old: [{ now: T0 + 40 * DAY }, 'The kiosk keeps the records of how sign offs went for 30 days.'], before: [{ oldest: NOW }, 'Those records do not go back to this time.'],
+        off: [{ tracing: false }, 'Sign off timing is switched off (SIGNOFF_TRACE).'], database: [{ incident: outage }, ''] };
+    for (const [name, [opts, reason]] of Object.entries(why)) {
+        const two = file([], [alone(T0 + MIN), alone(T0 + 2 * MIN)], opts), none = file([], [], opts);
+        const down = name === 'database' ? 'The database was down in this time, so only the sign offs that the server knows of are counted: ' : '';
+        assert.equal(two.lead, down + '2 visitor sign offs were saved while this incident was open.', name);
+        assert.ok(two.all.includes('How they went is not on record, so a failed sign off can be missing here too.' + (reason && ' ' + reason)), two.all);
+        assert.equal(none.lead, down ? down + 'the records show no saved visitor sign off while this incident was open.' : 'The records show no saved visitor sign off while this incident was open.', name);
+        assert.ok(none.all.includes('Whether one failed is not on record.' + (reason && ' ' + reason)), none.all);
+        assert.doesNotMatch(two.all, /because the database/, 'a fact beside it, and never the cause');
+    }
+    // the recording began inside the incident: the journeys that are there count, and the rest is not known
+    const begins = file([row(T0 + 30 * MIN), row(T0 + 31 * MIN, 'error')], [alone(T0 + MIN)], { oldest: T0 + 30 * MIN });
+    assert.equal(begins.lead, '2 visitor sign offs were saved while this incident was open, of at least 3 that were sent.');
+    assert.match(file([], [alone(END + 5 * MIN)], why.old[0]).after, /^A visitor sign off was saved 5 min after it ended/);
+});
+
+test('one sign off that stands twice counts once, and two servers in the same ms stay two', () => {
+    const at = new Date(T0 + MIN), gone = { id: 1, server: 'main', received_at: at, feedback_id: null, outcome: 'client_gone' }, late = { ...gone, id: 2, feedback_id: 7, outcome: 'saved_late' };
+    const ids = (rows) => both().onceEach(rows).map((r) => r.id);
+    assert.deepEqual(ids([gone, late]), [2]);
+    assert.deepEqual(ids([{ ...gone, server: 'kiosk' }, late]), [1, 2]);
+    assert.deepEqual(ids([{ ...gone, received_at: new Date(+at + 1) }, late]), [1, 2]);
+    assert.deepEqual(ids([gone, { ...late, outcome: 'saved' }]), [1, 2]);
+    assert.deepEqual(ids([{ ...gone, feedback_id: 9 }, late]), [1, 2]);
+});
+
+test('an old journey under a number that was used again is another sign off', () => {
+    // the numbers started over in the middle of the stretch: the same number twice is two sign offs
+    const first = row(T0 + MIN, 'saved', { feedback_id: 7 });
+    assert.equal(file([first], [alone(T0 + 40 * MIN, { id: 7 })]).lead, '2 visitor sign offs were saved while this incident was open.');
+    // its journey was written between the two reads
+    assert.equal(file([first], [alone(T0 + MIN, { id: 7 })]).lead, '1 of 1 sign off sent while this incident was open was saved.');
+});
+
+test('a kiosk server incident: a leaf that a wall loaded after the end proves that the server answered', () => {
+    const says = (walls, t = END + MIN) => file([], [alone(t, { walls })], { incident: kiosk });
+    assert.match(says([END + 5 * MIN]).after, /^A visitor's leaf reached a wall screen 5 min after it ended \(03:05\)\. The wall screens load their leaves from the kiosk server\./);
+    assert.match(says([END - MIN, END + 9 * MIN], END - 2 * MIN).after, /^A visitor's leaf reached a wall screen 9 min after/);
+    // a load from before the end, or from before the save (an older sign off with this number), proves nothing
+    for (const got of [says([END - MIN], END - 2 * MIN), says([END + 5 * MIN], END + 7 * MIN)]) assert.match(got.after, /^The records show no sign off through the kiosk server and no new leaf on a wall screen in the hour after it ended\./);
+    assert.match(says([]).after, /in the hour after it ended\. 1 sign off was saved in that time, but through which server is not on record\./);
+    assert.match(file([], null, { incident: kiosk }).after, /^The records that could be read show no sign off through the kiosk server .* so one can be missing here\./);
+});
+
+test('a database outage whose end nobody saw: a feedback saved after the last failed check answers when it worked again', () => {
+    const says = (journeys, saved, more) => file(journeys, saved, { incident: outage, endKnown: false, ...more }).after;
+    assert.match(says([], [alone(END + 7 * MIN)]), /^A visitor sign off was saved at 03:07, so the database answered again by then\./);
+    assert.match(says([row(END + 20 * MIN)], [alone(END + 7 * MIN)]), /saved at 03:07,/);
+    assert.match(says([row(END + 5 * MIN)], [alone(END + 7 * MIN)]), /saved at 03:05,/);
+    assert.match(says([], [alone(END + 7 * MIN)], { waiting: [END + MIN] }), /saved at 03:07,/);
+    assert.match(says([], []), /^The records show no saved visitor sign off in the hour after the last failed check \(03:00\)\./);
+    assert.match(says([], null), /^The records that could be read show no saved visitor sign off in the hour after the last failed check \(03:00\)\. The saved feedback could not be read/);
+});
+
+test('sign offs that wait in the memory of the server can be the saved ones, so nobody is counted twice', () => {
+    const got = file([], [alone(T0 + MIN)], { waiting: [T0 + MIN, T0 + 2 * MIN] });
+    assert.equal(got.lead, '1 visitor sign off was saved while this incident was open, of at least 2 that were sent.');
+    assert.match(got.all, /At least 1 more sign off is not in the records, so this file cannot say whether it was saved\./);
+    const same = file([], [alone(T0 + MIN)], { waiting: [T0 + MIN] });
+    assert.equal(same.lead, '1 visitor sign off was saved while this incident was open.');
+    assert.doesNotMatch(same.all, /not in the records/);
+});
+
+test('a save that nobody saw end and the feedback of that second are one sign off', () => {
+    for (const outcome of ['save_unknown', 'error']) {
+        const got = file([row(T0 + MIN, outcome)], [alone(T0 + MIN)]);
+        assert.equal(got.lead, 'At least 1 visitor sign off was saved while this incident was open.', outcome);
+        assert.match(got.all, /One of the saved ones can be the same sign off as one below that failed or is not known to be saved\./);
+    }
+    // without its step times such a save can have ended up to 10 minutes later. Half an hour later it is another one
+    const gone = { line_ms: null, gate_ms: null, save_ms: null };
+    assert.equal(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 9 * MIN)]).r.both.pairs, 1);
+    assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + 9 * MIN)]).r.both.pairs, 0);
+    assert.match(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 31 * MIN)]).lead, /, of at least 2 that were sent\.$/);
+});
+
+test('an open incident: how a sign off of the last minutes went can still be written down', () => {
+    const now = T0 + 30 * MIN, says = (list, more) => file([], list.map((ms) => alone(now - ms)), { open: true, now, ...more }).all;
+    assert.match(says([5 * SEC]), /^1 visitor sign off was saved since this incident opened\. It was saved in the last 16 minutes, so how it went can still be written down\./);
+    assert.doesNotMatch(says([5 * SEC]), /not on record/);
+    assert.match(says([5 * SEC, 20 * MIN]), /One of the saved ones was saved in the last 16 minutes, so how it went can still be written down\. How one of the saved ones went is not on record/);
+    assert.match(says([17 * MIN]), /How it went is not on record/);
+    assert.match(says([5 * SEC], { tracing: false }), /How it went is not on record.*switched off/);
+    assert.equal(both().STILL_MS, 16 * MIN, 'the words name this number');
+});
+
+test('one that came in shortly before the incident and was saved in it is told, and is not one of those sent in it', () => {
+    const early = row(T0 - 20 * SEC, 'saved', { committed_at: new Date(T0 + 5 * SEC) });
+    assert.equal(file([early], []).lead, '1 visitor sign off that came in shortly before was saved while this incident was open.');
+    assert.equal(file([early, row(T0 + MIN)], []).lead, '1 of 1 sign off sent while this incident was open was saved.');
+    assert.match(file([row(T0 - 20 * SEC)], []).lead, /^The records show no saved or failed/);
+});
+
+test('a read that reached its limit says "At least", and one that did not get to this time says nothing', () => {
+    const rows = [row(T0 + MIN)], one = [alone(T0 + 30 * MIN)];
+    assert.match(file(rows, one, { cut: T0 + MIN }).lead, /^At least 2 visitor/);
+    assert.match(file(rows, one, { savedCut: T0 + 30 * MIN }).lead, /^At least 2 visitor/, 'the saved side is read from its newest end');
+    assert.match(file(rows, [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 of 1/);
+    assert.match(file(rows, one, { savedCut: T0 - MIN }).lead, /^2 visitor/);
+    assert.equal(file([row(T0 - MIN)], [], { cut: T0 - MIN }).lead, 'The sign off records of this time could not be read.');
+    assert.match(file([], [], { savedCut: END + MIN }).lead, /^The records that could be read show no/);
+});
+
+test('the saved side is read before the journeys, and a side that fails or hangs is not known', async () => {
+    const dbPath = require.resolve('../../backend/core/db'), had = require.cache[dbPath], pbPath = require.resolve('../../backend/features/maintenance/playback');
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { all: (sql, params, cb) => cb(null, []) } };
+    delete require.cache[pbPath];
+    try {
+        const { load } = require(pbPath), order = [], max = require('../../backend/features/trace/twinFeed').BETWEEN_MAX;
+        const wait = (name, answer) => async () => { order.push(name + ' asked'); await new Promise(setImmediate); order.push(name + ' read'); return answer; };
+        const side = { rows: [], cut: null };
+        const got = await load(T0, END, { saved: wait('saved', side), journeys: wait('journeys', []) });
+        assert.deepEqual(order, ['saved asked', 'saved read', 'journeys asked', 'journeys read']);
+        assert.equal(got.saved, side);
+        const half = await load(T0, END, { saved: async () => { throw new Error('gone'); }, journeys: async () => [] });
+        assert.deepEqual([half.saved, half.journeys], [null, []]);
+        // 2,000 rows are a full read, also when one sign off stands in them twice
+        const twice = Array.from({ length: max }, (_, i) => ({ id: i, server: 'main', received_at: new Date(T0 + Math.max(1, i)), feedback_id: i ? null : 5, outcome: i ? 'client_gone' : 'saved_late' }));
+        const full = await load(T0, END, { saved: async () => side, journeys: async () => twice });
+        assert.deepEqual([full.journeys.length, full.journeysCut], [max - 1, T0 + max - 1]);
+    } finally {
+        delete require.cache[pbPath];
+        if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
+    }
+});
+
+test('test data and the test sign off of the path check are no visitors, and a full read says how far back it got', async () => {
+    const at = new Date(T0 + MIN), answer = (meta, more) => ({ id: ++id, created_at: at, other_at: null, wall2d_at: null, wall3d_at: null, meta, ...more });
+    const asked = [], run = (rows) => async (sql, params) => { asked.push(params); return rows; };
+    const got = await both().savedAlone(T0 + 400, END, run([answer('visitor'), answer('none'), answer('check')]));
+    assert.deepEqual([got.rows.length, got.cut], [1, null]);
+    assert.deepEqual(asked[0].slice(0, 2), [new Date(T0), new Date(END)], 'created_at has whole seconds');
+    const walls = await both().savedAlone(T0, END, run([answer('visitor', { wall3d_at: new Date(T0 + 2 * MIN) }), answer('visitor', { wall3d_at: new Date(T0), other_at: new Date(T0) })]));
+    assert.deepEqual(walls.rows.map((f) => f.walls), [[T0 + 2 * MIN], []], 'the wall time of a row with an arrival is of the older sign off');
+    const full = await both().savedAlone(T0, END, run(Array.from({ length: asked[0][2] }, () => answer('none'))));
+    assert.deepEqual([full.rows.length, full.cut], [0, T0 + MIN]);
+});
+
+test('an incident longer than a day reads the saved feedback of the hour after its end apart', async () => {
+    const end = T0 + 2 * DAY, inc = { detector: 'hardware', kind: 'cpu', opened_at: new Date(T0).toISOString(), resolved_at: new Date(end).toISOString() };
+    const list = [alone(T0 + MIN), alone(end + 5 * MIN)], load = (fails) => async (from, to) => ({ journeys: [], journeysCut: null, walks: [], health: [], snaps: [], incidents: [],
+        saved: fails(from) ? null : { rows: list.filter((f) => f.t >= from && f.t <= to), cut: null } });
+    const read = (fails) => impact.forIncident(inc, { load: load(fails), oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: end + 2 * HOUR, timing: null });
+    const whole = await read(() => false);
+    assert.equal(whole.both.saved, 1);
+    assert.match(words.recovery(whole, ctx)[0], /^A visitor sign off was saved 5 min after it ended/);
+    const half = await read((from) => from > T0 + DAY);
+    assert.equal(half.both.saved, 1);
+    assert.match(words.recovery(half, ctx)[0], /^The records that could be read show no saved/);
+});
+
+test('no cause of slow sign offs is ruled out while a sign off without a journey was not timed', async () => {
+    const times = require('../../backend/features/maintenance/signOffTimes');
+    const rows = [1, 2, 3, 4].map((i) => row(T0 + i * MIN)), usual = async () => ({ steps: Object.fromEntries(['line', 'gate', 'save', 'reply'].map((k) => [k, { n: 200, median: 5, p90: 60, floor: 25 }])) });
+    const verdicts = async (saved) => (await times.forStretch({ detector: 'services', kind: 'slow', subject: 'database' }, file(rows, saved).r, { journeys: rows, health: [] }, { from: T0, to: END },
+        { now: NOW, dbCheck: () => null, readUsual: usual, archivesIn: async () => [] })).causes.map((c) => c.verdict);
+    times.forget();
+    assert.ok((await verdicts([])).includes('ruled-out'));
+    assert.ok(!(await verdicts([alone(T0 + 9 * MIN)])).includes('ruled-out'));
+    assert.ok(!(await verdicts(null)).includes('ruled-out'));
+});
+// <Jun Kai end>
