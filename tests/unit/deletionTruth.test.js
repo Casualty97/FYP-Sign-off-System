@@ -144,6 +144,20 @@ test('the delete window of the archive list does not call a lost answer a refusa
     }
 });
 
+test('an answer without words, or one that was cut off, is not told as "not deleted"', async () => {
+    for (const work of ['deleteSelectedArchive', 'bulkDeleteByDate']) {
+        for (const status of [200, 500]) {
+            const modal = {};
+            const context = vm.createContext({ console: { log() {}, error() {} }, sessionStorage: { getItem: () => 'staff' }, showNotification() {}, modal,
+                document: { querySelectorAll: () => [{ value: '5' }], getElementById: () => ({ value: '2026-09-30', textContent: '3' }) },
+                fetch: async () => ({ ok: status < 400, status, json: async () => { throw new SyntaxError('cut off'); } }) });
+            vm.runInContext(`${script('archiveDeletion.js')}\nshowDeletionConfirmationModal = () => modal;`, context);
+            await context[work]();
+            await assert.rejects(modal.onconfirm('made up'), { message: `The server answered with status ${status}. Load the page again to see whether the records are still there.` });
+        }
+    }
+});
+
 // ---- the window that deletes an archive file ----
 
 function archivePage(answers) {

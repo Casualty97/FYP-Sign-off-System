@@ -152,7 +152,7 @@ async function deleteSelectedArchive() {
 
         if (!data.success) {
             console.error('❌ Error deleting selected:', data.error);
-            throw new Error(data.error || `The records were not deleted (server answer ${response.status})`); // <Jun Kai/>
+            throw new Error(data.error || `The server answered with status ${response.status}. Load the page again to see whether the records are still there.`); // <Jun Kai/>
         }
         // <Jun Kai start> the server's sentence when a VIP leaf was kept
         archiveView.say(`Deleted ${data.deletedCount} record(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/> a status line, not an alert box
@@ -207,7 +207,7 @@ async function bulkDeleteByDate() {
 
         if (!data.success) {
             console.error('❌ Error bulk deleting:', data.error);
-            throw new Error(data.error || `The records were not deleted (server answer ${response.status})`); // <Jun Kai/>
+            throw new Error(data.error || `The server answered with status ${response.status}. Load the page again to see whether the records are still there.`); // <Jun Kai/>
         }
         // <Jun Kai start> with the server's sentence when a VIP leaf was kept
         archiveView.say(`Deleted ${data.deletedCount} record(s) and ${data.photosDeleted} photo(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/>

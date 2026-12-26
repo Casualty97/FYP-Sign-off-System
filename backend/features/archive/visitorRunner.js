@@ -616,7 +616,7 @@ async function removeArchiveFile(row, fileState) {
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
-    await query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id]);
+    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])); // the file is gone by now
 }
 
 // Finished runs whose zip is past the keep period (keepFiles.amount 0 keeps them forever)

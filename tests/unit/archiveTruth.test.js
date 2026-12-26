@@ -292,6 +292,21 @@ test('a run that ends while the page asks for it is not called cut off', async (
     assert.deepEqual((await runner.describeRun(old)).status, 'done');
 });
 
+test('a deleted archive file is told as deleted when the database is away for a moment after it', async () => {
+    fresh();
+    const id = await start({ deleteAfter: false });
+    await idle();
+    db.before = (sql) => {
+        if (db.away || !/^UPDATE visitor_archives/.test(sql) || zips() !== 0) return null;
+        db.before = () => null;
+        db.goAway();
+        wait(100).then(db.comeBack); // 20 seconds for the code
+        return errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true });
+    };
+    await runner.removeArchiveFile(await runner.getRunRow(id), 'deleted');
+    assert.deepEqual([zips(), row(id).file_state], [0, 'deleted']);
+});
+
 test('the wait ends after its time, and an error of another kind is told at once', async () => {
     let asked = 0;
     const begin = performance.now();

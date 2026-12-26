@@ -2139,11 +2139,10 @@ async function vaShowCopies(runId) {
     note.textContent = 'Checking whether the records are still in the database.';
     const { there, total } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
-    const all = there === total;
     if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
-    else if (all) note.textContent = 'The records in this file are still in the database.';
+    else if (there === total) note.textContent = 'The records in this file are still in the database.';
     else note.textContent = `${there ? `${total - there} of the ${total}` : 'The'} records in this file are not in the database any more, so this file is the only copy left.`;
-    note.classList.toggle('ui-note-warn', total === undefined || !all);
+    note.classList.toggle('ui-note-warn', total === undefined || there !== total);
     button.disabled = false;
 }
 
