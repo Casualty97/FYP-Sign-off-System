@@ -40,6 +40,7 @@ const AWAY_SQL = `SELECT i.id AS incident_id, i.fingerprint, i.evidence, e.id, e
 const SNAPS_SQL = `SELECT taken_at, meant_open, opens_at, tablets_online, tablets_known, tablets FROM maintenance_snapshots
     WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at`;
 
+const json = (value) => (typeof value === 'string' ? JSON.parse(value) : value);
 const roundsEvery = () => (Number(require('../aiops/settings').read().healthEverySeconds) || 300) * 1000;
 
 // What was asked for: { at, from, to } or { from, to, last }, last being where the page before ended. error: why it cannot be looked up
@@ -86,7 +87,7 @@ function holesOf({ rounds, every, away, now }, from, to) {
 function awayOf(rows) {
     const byId = new Map();
     for (const row of rows) byId.set(row.incident_id, [...(byId.get(row.incident_id) || []), row]);
-    return [...byId.values()].flatMap((events) => episodesOf(events[0], events).filter((ep) => ep.past || ep.reason === 'database-back')
+    return [...byId.values()].flatMap((events) => episodesOf({ ...events[0], evidence: json(events[0].evidence) }, events.map((e) => ({ ...e, detail: json(e.detail) }))).filter((ep) => ep.past || ep.reason === 'database-back')
         .map((ep) => ({ from: ep.startedAt ?? ep.openedAt, to: ep.resolvedAt, why: WHY[events[0].fingerprint] })));
 }
 
@@ -99,7 +100,7 @@ function aroundOf(rows, holes, from, to, holdMs) {
     const known = (v) => v !== null && v !== undefined, sum = { open: 0, closed: 0, tablets: 0 };
     // the tablets with a name, null when there is none or when one of them can have been cut from the saved list
     const namedOf = (r) => {
-        const all = r.tablets, named = all.filter((d) => d.named), last = all[all.length - 1];
+        const all = json(r.tablets || '[]'), named = all.filter((d) => d.named), last = all[all.length - 1];
         return named.length && !(all.length < r.tablets_known && (last.named || last.online)) ? { online: named.filter((d) => d.online).length, of: named.length } : null;
     };
     const counts = [];
@@ -146,7 +147,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
         }),
         part(async () => {
             const holdMs = 2 * Math.max(every(), 5 * MIN); // as long as one snapshot counts in the impact of an incident
-            return { holdMs, rows: (await read(SNAPS_SQL, date(q.from - holdMs), date(q.to))).map((r) => ({ ...r, tablets: JSON.parse(r.tablets || '[]') })) };
+            return { holdMs, rows: await read(SNAPS_SQL, date(q.from - holdMs), date(q.to)) };
         })
     ];
     const [later, earlier] = await list, [count, seen, snaps] = await inTime(parts);
@@ -157,7 +158,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     const holes = seen && holesOf({ ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
     return {
         ...page, from: q.from, to: q.to, count, kept_days: KEEP_DAYS, off: !recording(), recording: seen && { known, holes },
-        around: seen && snaps && aroundOf(known ? snaps.rows : [], holes, q.from, q.to, snaps.holdMs)
+        around: seen && snaps && await part(async () => aroundOf(known ? snaps.rows : [], holes, q.from, q.to, snaps.holdMs))
     };
 }
 

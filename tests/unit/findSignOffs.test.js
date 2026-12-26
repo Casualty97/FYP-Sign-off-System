@@ -23,8 +23,8 @@ const NOW = T(10, 50), down = () => { throw Object.assign(new Error('down'), { c
 const list = (n, one) => Array.from({ length: n }, (_, i) => one(i));
 const every5 = (from, to, not = []) => list(Math.floor((to - from) / (5 * MIN)) + 1, (i) => from + i * 5 * MIN).filter((t) => !not.includes(t));
 
-// rows: arrivals in ms, or whole rows. fail: the tables that cannot be read. run() is what the server hands its questions to
-function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents = [], events = [], snaps = [], fail = null } = {}) {
+// rows: arrivals in ms, or whole rows. json: a JSON column comes as an object, as from MySQL, or as text. fail: the tables that cannot be read. run() is what the server hands its questions to
+function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents = [], events = [], snaps = [], fail = null, json = true } = {}) {
     const lite = new DatabaseSync(':memory:'), asked = [];
     lite.exec(`CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER, server TEXT, source TEXT, received_at INTEGER, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER, reply_ms INTEGER, committed_at INTEGER, outcome TEXT, waited_behind INTEGER, email_state TEXT, email_ms INTEGER, wall2d_at INTEGER, wall3d_at INTEGER);
         CREATE TABLE health_check_results (id INTEGER PRIMARY KEY, checked_at INTEGER, check_key TEXT);
@@ -41,7 +41,7 @@ function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents
         asked.push(sql);
         if (fail && fail.test(sql)) down();
         const lines = lite.prepare(sql.replace(/<=>/g, 'IS').replace(/TIMESTAMPDIFF\(MICROSECOND, (\w+), (\w+)\) DIV 1000/g, '$2 - $1')).all(...params.map((v) => (typeof v === 'string' ? v : Number(v))));
-        return lines.map((line) => Object.fromEntries(Object.entries(line).map(([k, v]) => [k, v === null ? v : /(^|_)at$/.test(k) ? new Date(v) : ['detail', 'evidence'].includes(k) ? JSON.parse(v) : v])));
+        return lines.map((line) => Object.fromEntries(Object.entries(line).map(([k, v]) => [k, v === null ? v : /(^|_)at$/.test(k) ? new Date(v) : json && ['detail', 'evidence'].includes(k) ? JSON.parse(v) : v])));
     } };
 }
 const ask = (query, w, more) => find(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])), { run: (w.run ? w : world(w)).run, now: () => NOW, every: () => 5 * MIN, recording: () => true, ...more });
@@ -163,7 +163,7 @@ test('the stretches come from the tables: the rounds of one check, and each time
         events: [...past(1, [[T(9, 0), T(9, 6)]]).events, { incident_id: 1, type: 'reopened', at: T(10, 30), detail: '{}' }, ...(open ? [] : [{ incident_id: 1, type: 'resolved', at: T(10, 31), detail: JSON.stringify({ reason }) }])] });
     const first = { from: T(9, 0), to: T(9, 6), why: 'database' };
     for (const [w, more] of [[seen('database-back', T(10, 21)), [{ from: T(10, 21), to: T(10, 31), why: 'database' }]], [seen('gone', T(10, 21)), []], [seen(null, T(10, 21), true), []]]) {
-        assert.deepEqual((await at({ from: T(9, 3), to: NOW }, w)).recording.holes, [first, ...more]);
+        for (const json of [true, false]) assert.deepEqual((await at({ from: T(9, 3), to: NOW }, { ...w, json })).recording.holes, [first, ...more]);
     }
     // its end is not written down yet: nobody can tell until when
     const half = past(1, [[T(9, 0), T(9, 6)]]);
@@ -234,7 +234,7 @@ test('a part that cannot be read is null and the list still comes, but without t
         // without the rounds nobody knows how long a snapshot holds
         assert.deepEqual(parts(await ask({ at: T(10, 30) }, { rows, fail: table })), whole.map((part, i) => (i === at || (at === 2 && i === 3) ? null : part)), String(table));
     }
-    assert.equal((await ask({ at: T(10, 30) }, { rows, snaps: [{ taken_at: T(10, 20), tablets: '[{' }] })).around, null, 'a damaged snapshot');
+    for (const tablets of ['[{', 'null', '{}', '[null]']) assert.deepEqual(parts(await ask({ at: T(10, 30) }, { rows, snaps: [{ taken_at: T(10, 20), tablets_online: 0, tablets_known: 1, tablets }] })), [2, 2, { holes: [], known: true }, null], 'a damaged snapshot: ' + tablets);
     for (const query of [{ at: T(10, 30) }, { from: T(10, 0), to: T(10, 40) }]) await assert.rejects(ask(query, { rows, fail: /ORDER BY t\.received_at/ }), { code: 'ECONNREFUSED' });
     await assert.rejects(ask({ at: T(10, 30) }, { rows, fail: /DESC, t\.id DESC/ }), { code: 'ECONNREFUSED' }, 'half a list is none');
     // more rounds than 24 hours can hold: the table is broken, and a cut list would look like a stretch without a record
