@@ -24,7 +24,7 @@ function lowest(tab) {
     const pill = (selector) => { const colour = tab.rule(AT + selector, 'background-color'), alpha = colour.length === 9 ? parseInt(colour.slice(7), 16) / 255 : 1; return menu.map((spot) => mix(rgb(colour), spot, alpha)); };
     const words = {
         group: ['.sidebar-section h3', menu], page: ['.nav-item', menu], open: ['.nav-item.active', pill('.nav-item.active')], pointed: ['.nav-item:hover', pill('.nav-item:hover')],
-        title: ['.header-left h1', bar], role: ['.user-role', bar], logout: ['.logout-btn', [rgb(tab.rule(AT + '.logout-btn', 'background-color'))]]
+        title: ['.header-left h1', bar], state: ['.mt-status', bar], role: ['.user-role', bar], logout: ['.logout-btn', [rgb(tab.rule(AT + '.logout-btn', 'background-color'))]]
     };
     return Object.entries(words).map(([name, [selector, on]]) => [name, Math.min(...on.map((spot) => contrast(rgb(ink(tab, selector)), spot)))]);
 }
@@ -47,18 +47,29 @@ for (const option of ['navbar-background', 'admin-header-bg', 'button-color', 'p
     });
 }
 
+test('the preview shows the menu text that the page will have', async () => {
+    const tab = await open(new Map(), server()), seen = {};
+    tab.show('theme-preview', { style: { setProperty(name, value) { seen[name] = value; } } });
+    tab.pick('navbar-background', NAVY);
+    tab.pick('admin-header-bg', NAVY);
+    tab.run("updatePreview('global')");
+    for (const part of ['nav', 'header']) assert.ok(contrast(rgb(seen[`--preview-${part}-text`]), rgb(seen[`--preview-${part}-bg`])) >= 7, part);
+});
+
 test('an untouched account keeps the colours it had', async () => {
     const tab = await open(new Map(), server());
-    assert.deepEqual(['.sidebar-section h3', '.nav-item', '.nav-item.active', '.nav-item:hover', '.header-left h1', '.user-role', '.logout-btn'].map((one) => ink(tab, one).slice(0, 7)),
-        ['#64748b', '#334155', '#334155', '#334155', '#0f172a', '#64748b', '#000000']);
+    assert.deepEqual(['.sidebar-section h3', '.nav-item', '.nav-item.active', '.nav-item:hover', '.header-left h1', '.mt-status', '.user-role', '.logout-btn'].map((one) => ink(tab, one).slice(0, 7)),
+        ['#64748b', '#334155', '#334155', '#334155', '#0f172a', '#0f172a', '#64748b', '#000000']);
     assert.deepEqual([['nav', 55], ['header', 62]].map(([one, usual]) => parseInt(tab.rule(':root', '--l3-' + one + '-tint-share') || usual, 10)), [55, 62]);
     assert.equal(tab.rule(AT + '.sidebar', '--l3-nav-heading'), undefined);
 });
 
-test('the search box and the ring of the keyboard follow a dark menu', async () => {
+test('the search box and the ring of the keyboard follow a dark menu, and the page names stay clearer than the group names', async () => {
     const tab = await open(new Map(), server());
     tab.pick('navbar-background', NAVY);
     await tab.save();
+    const { group, page } = Object.fromEntries(lowest(tab));
+    assert.ok(group < 6 && page >= 7, `group ${group}, page ${page}`);
     for (const name of ['--l3-nav-heading', '--l3-nav-strong', '--l3-focus']) assert.ok(contrast(rgb(tab.rule(AT + '.sidebar', name)), rgb(NAVY)) >= 4.5, name);
     assert.ok(contrast(rgb(tab.rule(AT + '.nav-item.active', '--l3-focus')), [255, 255, 255]) >= 4.5, 'the open page is a white row');
 });
@@ -72,6 +83,12 @@ test('a text colour that was picked stays, and the page says when it is hard to 
     assert.equal(tab.rule(AT + '.nav-item', 'color'), '#64748B');
     assert.match(hint('navbar-secondary-text'), /^This is hard to read on the sidebar \(3\.\d to 1, 4\.5 is needed\)/);
     assert.equal(hint('navbar-primary-text'), '', 'the group names were not picked');
+    assert.equal(tab.run("themeTextHint('users-page', 'navbar-secondary-text')"), '', 'one page has no menu of its own');
+    assert.match(tab.run("createColorControl({ id: 'navbar-secondary-text', label: 'Text', default: '#334155' }, 'global').innerHTML"), /data-kind="warn">This is hard to read on the sidebar/);
+    tab.pick('navbar-secondary-text', '#FFFFFF');
+    await tab.save();
+    assert.deepEqual([tab.rule(AT + '.nav-item', 'color'), contrast(rgb(tab.rule(AT + '.nav-item.active', 'color')), rgb('#ffffff')) >= 4.5], ['#FFFFFF', true], 'the row of the open page is white');
+    tab.pick('navbar-secondary-text', '#64748B');
     assert.match(tab.run("getThemeColorPresets({ id: 'navbar-secondary-text' }).map((preset) => preset.value).join()"), /#1E293B.*#FFFFFF/, 'dark and light ones can be picked');
     // one text colour for all buttons: one that cannot be read is left out on Logout as on the others
     tab.pick('button-text-color', '#052E1B');

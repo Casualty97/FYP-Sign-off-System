@@ -1702,7 +1702,7 @@ function themeFrameCss() {
     const rule = (names, color) => `${names.map((name) => at + name).join(', ')} { color: ${color} !important; }\n`;
     const open = text('navbar-secondary-text', colors['navbar-active-selection']);
     let css = `:root { --l3-header-tint-share: ${themePanel(colors, 'admin-header-bg').share}%; --l3-nav-tint-share: ${themePanel(colors, 'navbar-background').share}%; }\n`
-        + rule(['.header-left h1', '.username', '.theme-toggle'], text('primary-header-text')) + rule(['.header-left p', '.user-role'], text('secondary-header-text'))
+        + rule(['.header-left h1', '.username', '.mt-status', '.theme-toggle'], text('primary-header-text')) + rule(['.header-left p', '.user-role'], text('secondary-header-text'))
         + rule(['.sidebar-section h3'], text('navbar-primary-text')) + rule(['.nav-item'], text('navbar-secondary-text'))
         + rule(['.nav-item.active'], open) + rule(['.nav-item:hover'], text('navbar-secondary-text', colors['navbar-hover']))
         + `${at}.logout-btn { background-color: ${logout.background} !important; color: ${logout.color} !important; }\n`;
