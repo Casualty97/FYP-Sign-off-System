@@ -1,0 +1,1045 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for frontend/feedback/js/nextVisitor.js: nothing of one visitor of the kiosk page reaches the next one.
+// The page's own scripts run here on a small stand in for the page (no browser), with a clock that the test moves.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const JS = path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js');
+const SCRIPTS = ['core', 'lostFound', 'flowPages', 'faceDetect', 'faceFilters', 'inactivity', 'questions', 'submit', 'photo', 'overlays', 'navigation', 'backNavigation', 'config', 'language', 'nextVisitor'];
+const settle = async () => { for (let i = 0; i < 30; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null } = {}) {
+    const elements = new Map();
+    const listeners = {}, documentListeners = {};
+    const makeElement = (id) => {
+        const classes = new Set();
+        const element = {
+            id, value: '', textContent: '', innerHTML: '', src: '', disabled: false, hidden: false, files: [], style: {}, dataset: {}, width: 640, height: 480, className: '',
+            classList: { add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), contains: (name) => classes.has(name),
+                toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); } },
+            addEventListener() {}, setAttribute() {}, scrollIntoView() {}, focus() {}, reset() {}, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, children: [], append: (...parts) => element.children.push(...parts), remove() {}, replaceWith: (other) => elements.set(id, other), cloneNode: () => Object.assign(makeElement(id), { src: element.src }),
+            drawn: [], getContext: () => ({ clearRect() {}, fillRect() {}, drawImage: (picture) => element.drawn.push(picture.src) }), toDataURL: () => `framed ${element.drawn.join(' in ')}`, removeAttribute: (name) => { element[name] = ''; }, replaceChildren: () => { element.textContent = ''; element.innerHTML = ''; }
+        };
+        return element;
+    };
+    const get = (id) => { if (!elements.has(id)) elements.set(id, makeElement(id)); return elements.get(id); };
+    // what the page looks up by a selector
+    const lists = { form: [], hidden: [get('q1'), get('pledge-topic')], texts: [], selected: [], frames: [], groups: [] };
+    const field = (id) => get(id);
+    lists.form.push(Object.assign(makeElement('details-form'), { reset() { field('user-name').value = ''; field('user-email').value = ''; } }));
+    const document = {
+        body: makeElement('body'), documentElement: Object.assign(makeElement('html'), { style: { setProperty() {} } }), addEventListener: (type, work, first) => { documentListeners[type] = work; page.hearsFirst = first; }, getElementById: get, createElement: (tag) => makeElement(tag),
+        querySelector: (selector) => (selector === '#questions-container .question-group' ? lists.groups[0] || null : get(selector)),
+        querySelectorAll: (selector) => {
+            if (selector.startsWith('form')) return selector.includes('#photo-input') ? [...lists.form, get('photo-input')] : lists.form;
+            if (selector.startsWith('#questions-container input')) return lists.hidden.slice(0, selector.includes('#pledge-topic') ? 2 : 1);
+            if (selector.startsWith('#pledge-preview-category, ')) return selector.split(', ').map((part) => get(part.replace('#', '')));
+            if (selector === '.selected') return lists.selected.concat(lists.frames).filter((element) => element.classList.contains('selected'));
+            if (selector === '.theme-option') return lists.frames;
+            if (selector === '.field-error, .form-alert') return [get('upload-form-alert'), get('photo-form-alert')];
+            if (selector.includes('[data-text-target')) return [get(selector.slice(1, selector.indexOf(',')))]; // setText()
+            return [];
+        }
+    };
+    const timers = new Map();
+    const clock = { now: 1000000, next: 1 };
+    const later = (work, ms = 0, every = null) => { timers.set(clock.next, { at: clock.now + ms, work, every }); return clock.next++; };
+    const requests = [];
+    const page = { get, lists, clock, requests, kept: {}, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
+    const context = vm.createContext({
+        document, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortController, AbortSignal: { timeout: (ms) => ({ ms }) },
+        navigator: { mediaDevices: { getUserMedia: (wanted) => page.camera(wanted) } }, location: { search: '' },
+        localStorage: { getItem: (key) => (key === 'kioskLanguage' ? language : null), setItem() {} },
+        sessionStorage: { setItem: (key, text) => { page.kept[key] = text; }, removeItem: (key) => { delete page.kept[key]; } }, performance: { now: () => clock.now - 1000000 },
+        Date: class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } },
+        Math: Object.assign(Object.create(Math), { random }),
+        setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+        fetch: (url, options) => { requests.push({ url, options, at: clock.now }); return page.answer(url, options); },
+        FileReader: class { readAsDataURL(file) { const read = (bad) => (bad ? this.onerror() : this.onload({ target: { result: file.data } })); if (page.reading) page.reading.push(read); else read(); } },
+        // a picture is loaded at once, or when the test says so (page.pictures)
+        Image: class { set src(src) { this.source = src; const picture = { src, load: () => this.onload(), fail: () => this.onerror() }; if (page.pictures) page.pictures.push(picture); else setImmediate(picture.load); } get src() { return this.source; } },
+        // the parts of the page that only draw
+        ...Object.fromEntries(['updateRpBearCompanion', 'loadLandingVisitorCount', 'cheerRpBear', 'nudgeRpBear', 'setRpBearSpeech', 'setRpBearMood', 'updateProgressIndicator', 'clearFlowSlideClasses',
+            'buildPledgeDropdown', 'initializeProgressIndicators', 'updatePledgeCoach'].map((name) => [name, () => {}])), getPledgePresets: () => [], resetBackgroundSelection: () => { page.background = 'none'; },
+        waitForBackgroundIfNeeded: async () => {}, getBackgroundCompositeCanvas: () => null, getVisibleFlowPageId: () => null, shouldSkipFlowSlideTransition: () => true, getFlowPageOrderIndex: () => 0, BACKGROUND_IN_BOOMERANG: true
+    });
+    context.window = context;
+    context.getComputedStyle = (element) => ({ display: element.style.display || 'block' });
+    context.self = context; context.top = context;
+    context.addEventListener = (type, work) => { listeners[type] = work; };
+    get('#feedback-page .consent-button').innerHTML = 'Continue to Pledge';
+    const run = (code) => vm.runInContext(code, context);
+    // `slow` names a step of the page that waits until the test lets it go on, from the moment page.holding is set
+    page.held = [];
+    context.holdStep = (step, given) => (page.holding ? new Promise((resolve, reject) => page.held.push({ go: () => step(...given).then(resolve, reject), fail: () => reject(new Error('too late')) })) : step(...given));
+    for (const name of SCRIPTS) {
+        if (name === 'nextVisitor' && slow) run(`{ const step = ${slow}; ${slow} = (...given) => holdStep(step, given); }`);
+        run(fs.readFileSync(path.join(JS, `${name}.js`), 'utf8'));
+    }
+    page.context = context;
+    page.run = run;
+    page.event = (type, event) => listeners[type](event);
+    page.documentEvent = (type, event) => documentListeners[type]?.(event);
+    page.intervals = () => [...timers.values()].filter((timer) => timer.every !== null).length;
+    context.given = page;
+    run(`kioskParameters = given.settings; applyTranslations = () => {}; faceDetectionReady = true;
+        detectFaceInCurrentFrameNow = async () => given.face; loadImageElement = async (src) => ({ src }); createBeautyFilteredPhotoDataUrl = (image) => image.src; captureVideoFrameDataUrl = () => 'a camera picture'; updatePreviewWithCutout = () => {};
+        faceapi = { TinyFaceDetectorOptions: class {}, detectSingleFace: async () => (typeof given.face === 'function' ? given.face() : given.face) };`);
+    page.settings = settings;
+    run('kioskParameters = given.settings');
+    Object.assign(get('video'), { readyState: 4, videoWidth: 640, videoHeight: 480, srcObject: null });
+    // the photo frames the way loadOverlayOptions() builds them
+    page.frames = Object.fromEntries(frames.map(([id, name]) => [id, { desktop_filename: `${id}.png`, mobile_filename: `${id}.png`, display_name: name }]));
+    run('overlayData = given.frames');
+    for (const [id, name] of frames) {
+        const frame = Object.assign(makeElement(id), { dataset: { themeId: id }, querySelector: () => ({ textContent: name }) });
+        frame.onclick = () => { context.given.picked = [id, frame]; run('selectTheme(given.picked[0], given.picked[1])'); };
+        lists.frames.push(frame);
+    }
+    // moves the clock and lets everything that is due run, in its order
+    page.pass = async (ms) => {
+        const until = clock.now + ms;
+        for (;;) {
+            await settle();
+            const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+            if (!due) break;
+            const [id, timer] = due;
+            clock.now = timer.at;
+            if (timer.every === null) timers.delete(id); else timer.at += timer.every;
+            timer.work();
+        }
+        clock.now = until;
+        await settle();
+    };
+    page.shown = () => run('activeFlowPageId') || 'start';
+    page.noFilter = run("FACE_ACCESSORY_OPTIONS.find((option) => option.id === 'none').label");
+    page.camera1 = () => { const track = { readyState: 'live', stop() { track.readyState = 'ended'; } }; return { track, getTracks: () => [track] }; };
+    return page;
+}
+
+// Visitor A does everything. Each value is one a visitor can really leave in the page.
+function visitorA(page) {
+    page.get('user-name').value = 'Visitor A'; page.get('user-email').value = 'a@example.com';
+    page.get('q1').value = '1'; page.get('pledge-topic').value = 'climate-change';
+    const rating = page.get('rating button'); rating.classList.add('selected'); page.lists.selected.push(rating);
+    page.run(`userData.name = 'Visitor A'; userData.email = 'a@example.com'; userData.answers = { 1: '1' }; userData.pledge = 'A pledge'; userData.photoId = 'a.png'; photoData = 'photo of A'; captureMode = 'boomerang';
+        boomerangFrames = ['1', '2']; selectedFaceAccessory = 'rp-tie'; userData.selectedFaceAccessory = 'rp-tie'; setBeautyFilterSetting('strong'); toggleMirror(); document.getElementById('video').srcObject = 'the last picture'; restorableBoomerangFrames = ['1', '2']; updateCaptureModeButtons(); updateFaceAccessoryButtons();
+        showFormAlert('upload-form-alert', 'No face detected.');`);
+    page.background = 'beach';
+    page.run("openLostFoundModal(); lostFoundPhotoDataUrl = 'photo of an item'; closeLostFoundModal()");
+    page.lists.frames[1].onclick();
+    page.get('photo-input').value = 'a.jpg'; page.get('photo-preview').style.display = 'block'; page.get('uploaded-photo-preview').src = 'photo of A'; page.get('upload-continue-btn').disabled = false;
+    page.get('preview-photo').src = 'photo of A'; page.get('celebration-photo').src = 'photo of A'; page.get('keepsake-download-btn').hidden = false; page.get('keepsake-download-btn').dataset.downloadUrl = '/uploads/a.png';
+    for (const id of ['pledge-preview-text', 'confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary']) page.get(id).textContent = 'Visitor A';
+}
+
+// everything of visitor A that can still be found, by name
+function leftOf(page) {
+    const value = (code) => page.run(code);
+    const facts = {
+        name: page.get('user-name').value, email: page.get('user-email').value, rating: page.get('q1').value, topic: page.get('pledge-topic').value,
+        ratingButton: page.get('rating button').classList.contains('selected'), data: Object.keys(value('userData')).filter((key) => !['selectedFaceAccessory', 'beautyFilterStrength'].includes(key)).join(),
+        photo: value('photoData'), mode: value('captureMode') !== 'photo', modeButton: page.get('capture-photo-text').textContent !== 'Capture Photo', frames: value('boomerangFrames.length'), restorable: value('restorableBoomerangFrames.length'), filter: value('selectedFaceAccessory') !== 'none' || value('userData.selectedFaceAccessory') !== 'none',
+        filterLabel: page.get('face-filter-active').textContent !== page.noFilter, background: page.background !== 'none', lostFound: Object.keys(page.kept).join(), lostFoundPhoto: value('lostFoundPhotoDataUrl'), alert: page.get('upload-form-alert').textContent,
+        beauty: value('beautyFilterStrength') !== 'medium' || value('userData.beautyFilterStrength') !== 'medium', mirror: value('isMirrored'), theme: value('selectedTheme') !== 'nature', frameLit: page.lists.frames[1].classList.contains('selected') || !page.lists.frames[0].classList.contains('selected'),
+        file: page.get('photo-input').value, preview: page.get('photo-preview').style.display !== 'none', previewPicture: page.get('uploaded-photo-preview').src, continueOn: !page.get('upload-continue-btn').disabled, stylePicture: page.get('preview-photo').src,
+        keepsake: page.get('celebration-photo').src, download: page.get('keepsake-download-btn').dataset.downloadUrl, video: page.get('video').srcObject, canvas: page.get('photo-canvas').width,
+        texts: ['pledge-preview-text', 'confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary'].filter((id) => page.get(id).textContent).join()
+    };
+    return Object.fromEntries(Object.entries(facts).filter(([, fact]) => fact));
+}
+
+const WAYS_BACK = ['submitAnother()', 'goHomeFromFeedbackForm()', 'returnToLandingPage()', 'goBackToConsent()', 'goBackToLanding()'];
+for (const way of WAYS_BACK) {
+    test(`${way}: the next visitor finds nothing of the visitor before`, () => {
+        const page = openPage();
+        page.run("showFlowPage('thankyou-page')");
+        visitorA(page);
+        assert.ok(Object.keys(leftOf(page)).length >= 22, `visitor A left ${Object.keys(leftOf(page)).length} things: ${Object.keys(leftOf(page))}`);
+        page.run(way);
+        assert.deepEqual(leftOf(page), {});
+        assert.equal(page.shown(), 'start');
+    });
+}
+
+test('every way back starts with the photo frame of the settings, on the screen and for the save', () => {
+    for (const way of WAYS_BACK) {
+        const page = openPage({ settings: { visualAssets: { defaultOverlayTheme: 'ocean' } } });
+        page.run("showFlowPage('style-page')");
+        page.lists.frames[0].onclick();
+        page.run(way);
+        assert.equal(page.run('selectedTheme'), 'ocean', way);
+        assert.equal(page.lists.frames[1].classList.contains('selected'), true, way);
+    }
+});
+
+test('a preview that is drawn late goes into a picture that is no longer on the page', () => {
+    const page = openPage();
+    const before = page.get('preview-photo');
+    page.run('submitAnother()');
+    before.src = 'photo of A';
+    assert.equal(page.get('preview-photo').src, '');
+});
+
+test('every text that says who was here is emptied, and so is what the face check said', () => {
+    const page = openPage();
+    const texts = ['pledge-preview-category', 'pledge-preview-text', 'pledge-preview-focus', 'confirm-pledge', 'confirm-name', 'confirm-email', 'confirm-questions', 'confirm-theme', 'thankyou-message', 'visitor-milestone-panel', 'celebration-badge-name',
+        'celebration-keepsake-copy', 'celebration-tree-leaves', 'passport-title', 'journey-passport small', 'passport-summary', 'passport-collected-badges', 'passport-recent-visits'];
+    for (const id of [...texts, 'upload-face-detection-status']) page.get(id).textContent = 'of A';
+    page.run('submitAnother()');
+    assert.deepEqual(texts.filter((id) => page.get(id).textContent), []);
+    assert.equal(page.get('upload-face-detection-status').textContent, 'Upload a photo to run face detection.');
+});
+
+test('Back inside the steps keeps everything of the visitor who is still here', () => {
+    for (const [from, way, to] of [['feedback-page', 'goBackToDetails()', 'details-page'], ['pledge-page', 'goBackToFeedback()', 'feedback-page'], ['file-upload-page', 'goBackToPledge()', 'pledge-page'], ['style-page', "showFlowPage('confirmation-page')", 'confirmation-page'], ['confirmation-page', 'goBackToStyle()', 'style-page']]) {
+        const page = openPage();
+        page.run(`showFlowPage('${from}')`);
+        visitorA(page);
+        const before = JSON.stringify(leftOf(page));
+        page.run(way);
+        assert.equal(page.shown(), to);
+        assert.equal(JSON.stringify(leftOf(page)), before);
+    }
+});
+
+test('a Lost & Found report in the middle of a visit takes nothing out of the sign off', async () => {
+    const page = openPage();
+    page.run("showFlowPage('pledge-page')");
+    visitorA(page);
+    const { lostFound, lostFoundPhoto, ...before } = leftOf(page);
+    assert.deepEqual([lostFound, lostFoundPhoto], ['rpLostFoundFeedbackProgress', 'photo of an item']);
+    for (const id of ['lost-found-item', 'lost-found-location', 'lost-found-contact']) page.get(id).value = 'a bottle';
+    page.answer = async () => ({ ok: true, text: async () => JSON.stringify({ success: true, trackingCode: 'LF1' }) });
+    page.run('openLostFoundModal(); submitLostFoundReport({ preventDefault() {} })');
+    await settle();
+    page.run('closeLostFoundModal()');
+    assert.match(page.get('lost-found-status').textContent, /LF1/);
+    const after = leftOf(page);
+    assert.equal(after.lostFoundPhoto, undefined); // the report took its own photo with it
+    delete after.lostFound;
+    assert.deepEqual(after, before);
+});
+
+test('the next visitor starts with the photo frame and the beauty filter of the settings', () => {
+    const page = openPage({ settings: { visualAssets: { defaultOverlayTheme: 'ocean' }, photoSettings: { beautyFilterStrength: 'light' } } });
+    page.lists.frames[0].onclick();
+    page.run("setBeautyFilterSetting('strong'); submitAnother()");
+    assert.equal(page.run('selectedTheme'), 'ocean');
+    assert.equal(page.get('selected-overlay').src, 'ocean.png');
+    assert.equal(page.get('selected-overlay-name').textContent, 'Ocean Theme');
+    assert.equal(page.run('beautyFilterStrength'), 'light');
+});
+
+test('a beauty filter that the settings switch off stays off for the next visitor', () => {
+    for (const [photoSettings, featureFlags, on] of [[{ beautyFilterEnabled: false }, {}, false], [{}, { beautyFilterEnabled: false }, false], [{}, {}, true], [{ beautyFilterStrength: 'not a strength' }, {}, true]]) {
+        const page = openPage({ settings: { photoSettings, featureFlags } });
+        page.run("setBeautyFilterSetting('strong'); submitAnother()");
+        assert.deepEqual([page.run('beautyFilterEnabled'), page.run('beautyFilterStrength')], [on, 'medium']);
+    }
+});
+
+test('two photo frames with the same name are told apart, in the list as the page builds it', async () => {
+    for (const [wanted, first] of [['second', 'second'], ['gone', 'first'], [undefined, 'first']]) {
+        const page = openPage({ frames: [], settings: { visualAssets: { defaultOverlayTheme: wanted } } });
+        const overlays = ['first', 'second'].map((id) => ({ theme_id: id, display_name: 'RP Theme', desktop_filename: `${id}.png`, mobile_filename: `${id}.png` }));
+        page.answer = async () => ({ ok: true, json: async () => ({ success: true, overlays }) });
+        page.get('overlay-options').appendChild = (frame) => page.lists.frames.push(frame);
+        page.run('kioskParametersLoadPromise = null; buildThemeThumbnail = () => ""; loadOverlayOptions()');
+        await page.pass(200);
+        assert.equal(page.run('selectedTheme'), first);
+        page.lists.frames[wanted === 'second' ? 0 : 1].onclick();
+        page.run('submitAnother()');
+        assert.equal(page.run('selectedTheme'), first);
+    }
+});
+
+test('a frame named with a number is found too, although such a name moves to the front of the list', () => {
+    const page = openPage({ frames: [['nature', 'Nature Theme'], ['2026', 'Year Theme']], settings: { visualAssets: { defaultOverlayTheme: 'nature' } } });
+    page.lists.frames[1].onclick();
+    page.run('submitAnother()');
+    assert.equal(page.run('selectedTheme'), 'nature');
+});
+
+test('without any photo frame the page still goes back to the start', () => {
+    const page = openPage({ frames: [] });
+    page.run("showFlowPage('style-page'); submitAnother()");
+    assert.equal(page.shown(), 'start');
+    assert.equal(page.run('selectedTheme'), 'nature');
+});
+
+test('the browser is told not to fill in the forms again', () => {
+    const page = openPage();
+    assert.deepEqual([page.lists.form[0].autocomplete, page.get('photo-input').autocomplete], ['off', 'off']);
+});
+
+test('Back from the pledge board: the thank you page of the visitor before does not come back', () => {
+    const page = openPage();
+    page.run("showFlowPage('thankyou-page')");
+    visitorA(page);
+    page.event('pageshow', { persisted: false });
+    assert.equal(page.shown(), 'thankyou-page');
+    page.event('pageshow', { persisted: true });
+    assert.equal(page.shown(), 'start');
+    assert.deepEqual(leftOf(page), {});
+});
+
+test('a page that comes back in the middle of a visit keeps the visit and starts its idle time again', async () => {
+    const page = openPage();
+    page.run("showFlowPage('pledge-page')");
+    visitorA(page);
+    const before = JSON.stringify(leftOf(page));
+    page.run('clearTimeout(inactivityTimer); clearTimeout(idleWarningTimer)'); // events.js stops them when the page is left
+    page.event('pageshow', { persisted: true });
+    assert.equal(JSON.stringify(leftOf(page)), before);
+    await page.pass(10 * 60000);
+    assert.equal(page.shown(), 'start');
+});
+
+// ---------------------------------------------------------------- the thank you page
+test('the thank you page warns after 9 and a half minutes and goes back to the start after 10', async () => {
+    const page = openPage();
+    page.run("showFlowPage('thankyou-page')");
+    visitorA(page);
+    page.run('signOffSent({})');
+    await page.pass(9.5 * 60000 - 1);
+    assert.notEqual(page.get('idle-timeout-modal').style.display, 'flex');
+    await page.pass(1);
+    assert.equal(page.get('idle-timeout-modal').style.display, 'flex');
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(30000);
+    assert.equal(page.shown(), 'start');
+    assert.equal(page.get('idle-timeout-modal').style.display, 'none');
+    assert.deepEqual(leftOf(page), {});
+});
+
+test('a touch starts the idle time of the thank you page again', async () => {
+    const page = openPage();
+    page.run("showFlowPage('thankyou-page'); signOffSent({})");
+    await page.pass(9 * 60000);
+    page.run('resetInactivityTimer()');
+    await page.pass(9 * 60000);
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(60000);
+    assert.equal(page.shown(), 'start');
+});
+
+test('the visitor passport that comes late is not shown to the next visitor', async () => {
+    const page = openPage();
+    page.answer = async () => ({ ok: true, json: async () => ({ success: true, passport: { holderName: 'Visitor A' } }) });
+    page.run("showFlowPage('thankyou-page'); userData.email = 'a@example.com'; refreshVisitorPassportHistory({})");
+    page.run('submitAnother()');
+    await page.pass(3000);
+    assert.equal(page.requests.filter((request) => request.url.endsWith('visitor-passport')).length, 1);
+    assert.equal(page.get('passport-title').textContent, '');
+    page.run("showFlowPage('thankyou-page'); userData.email = 'b@example.com'; refreshVisitorPassportHistory({})");
+    await page.pass(3000);
+    assert.match(page.get('passport-title').textContent, /Visitor A/); // the same answer is shown to the visitor who asked for it
+});
+
+test('the thank you page speaks of a photo only when the email has one, and of an email only when one is sent', () => {
+    for (const [photo, emailQueued, title, notice] of [["photoId: 'a.png'", true, '', ''], ["processedPhotoId: 'a.png'", true, '', ''], ['', true, 'none', ''], ["photoId: 'a.png'", false, '', 'none'], ['', false, 'none', 'none']]) {
+        const page = openPage();
+        page.run(`userData = { ${photo} }; signOffSent({ emailQueued: ${emailQueued} })`);
+        assert.equal(page.get('email-sent-title').style.display, title, `photo "${photo}"`);
+        assert.equal(page.get('.success-notice').style.display, notice, `email ${emailQueued}`);
+    }
+});
+
+test('the email with the photo is announced in every language, not reported as sent', () => {
+    const page = openPage();
+    const ready = { en: 'will be sent to your email', ms: 'akan dihantar ke e-mel anda', zh: '将发送到您的电子邮件', ta: 'உங்கள் மின்னஞ்சலுக்கு அனுப்பப்படும்' };
+    for (const [language, words] of Object.entries(ready)) {
+        assert.ok(page.run(`translations.${language}.confirmEmailPhotoReady`).toLowerCase().includes(words), language); // the same words as on the last check
+        assert.ok(page.run(`translations.${language}.emailSentTitle`).includes(words), language);
+        assert.ok(page.run(`translations.${language}.emailSentTitle`).includes('RP'), language);
+    }
+});
+
+test('a sign off that is saved starts the idle time of the thank you page, however long the save took', async () => {
+    const page = openPage();
+    page.answer = async (url) => (url.endsWith('/submit-feedback') && await new Promise((resolve) => { page.saved = resolve; }), { ok: true, json: async () => (url.endsWith('/submit-feedback') ? { success: true, data: { emailQueued: true } } : {}) });
+    page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; }); showFlowPage('confirmation-page'); startInactivityTimer()");
+    await page.pass(5 * 60000);
+    page.run('finalSubmit()');
+    await page.pass(2 * 60000);
+    assert.equal(page.shown(), 'confirmation-page');
+    page.saved();
+    await settle();
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(9 * 60000);
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(60000);
+    assert.equal(page.shown(), 'start');
+});
+
+test('a sign off that never got an answer ends with its visitor: the next one sends only the own one, by an own tap', async () => {
+    for (const hangs of ['/save-photo', '/submit-feedback']) {
+        for (const ends of ['answers', 'refuses', 'fails']) {
+            const page = openPage();
+            const ok = { ok: true, json: async () => ({ success: true, photoId: 'a photo', data: {} }) };
+            let late = null;
+            page.answer = (url) => (url.endsWith(hangs) && !late ? new Promise((resolve, reject) => { late = { answers: () => resolve(ok), refuses: () => resolve({ ok: true, json: async () => ({ success: false, message: 'no' }) }), fails: () => reject(new Error('gone')) }; }) : Promise.resolve(ok));
+            const button = page.get('#confirmation-page .consent-button');
+            button.innerHTML = 'Submit';
+            const sent = () => page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).map(({ options }) => JSON.parse(options.body).userData.name).join();
+            page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; })");
+            page.run("userData.name = 'Visitor A'; photoData = 'photo of A'; showFlowPage('confirmation-page'); finalSubmit()");
+            await settle();
+            const ofA = sent();
+            page.run('returnToLandingPage()'); // "Reset Now" of the warning
+            assert.deepEqual([button.innerHTML, button.disabled, page.run("document.body.classList.contains('submitting-feedback')")], ['Submit', false, false]);
+            page.run("userData.name = 'Visitor B'; showFlowPage('confirmation-page')");
+            late[ends]();
+            await settle();
+            assert.deepEqual([page.shown(), sent(), page.get('confirmation-form-alert').textContent], ['confirmation-page', ofA, ''], `${hangs} ${ends}`);
+            page.run('finalSubmit()');
+            await settle();
+            assert.deepEqual([page.shown(), sent()], ['thankyou-page', [ofA, 'Visitor B'].filter(Boolean).join()], `${hangs} ${ends}`);
+        }
+    }
+});
+
+test('a sign off that gets no answer leaves the screen like every other page, with the name on it', async () => {
+    for (const keepsGoing of [false, true]) {
+        const page = openPage();
+        const warning = () => page.get('idle-timeout-modal').style.display;
+        page.answer = () => new Promise(() => {});
+        page.run("userData.name = 'Visitor A'; showFlowPage('confirmation-page'); startInactivityTimer()");
+        await page.pass(5 * 60000);
+        page.run('finalSubmit()');
+        await page.pass(9 * 60000);
+        assert.deepEqual([page.shown(), warning()], ['confirmation-page', 'none']); // the time counts from Submit
+        await page.pass(40000);
+        assert.equal(warning(), 'flex');
+        if (keepsGoing) {
+            page.run('stayOnForm()');
+            assert.equal(warning(), 'none');
+            await page.pass(9 * 60000);
+            assert.deepEqual([page.shown(), page.run('userData.name')], ['confirmation-page', 'Visitor A']);
+            await page.pass(40000);
+        }
+        await page.pass(20000);
+        assert.deepEqual([page.shown(), page.run('userData.name')], ['start', undefined]);
+    }
+});
+
+test('a thank you page that cannot be drawn to its end still ends the sending and goes back by itself', async () => {
+    const page = openPage();
+    page.answer = async () => ({ ok: true, json: async () => ({ success: true, data: {} }) });
+    page.run("setupBadgeReward = () => { throw new Error('odd answer'); }; showFlowPage('confirmation-page'); finalSubmit()");
+    await settle();
+    assert.deepEqual([page.shown(), page.run("document.body.classList.contains('submitting-feedback')"), page.get('#confirmation-page .consent-button').disabled], ['thankyou-page', false, false]);
+    await page.pass(5 * 60000);
+    page.run('resetInactivityTimer()'); // a touch
+    await page.pass(9 * 60000);
+    assert.equal(page.shown(), 'thankyou-page');
+    await page.pass(60000);
+    assert.equal(page.shown(), 'start');
+});
+
+test('the start page is there at once, also when the server does not answer, with or without the QR code as before', async () => {
+    for (const [saved, shown, hidden] of [[true, 'land-page-qrcode', 'land-page-no-qrcode'], [false, 'land-page-no-qrcode', 'land-page-qrcode'], [null, 'land-page-no-qrcode', 'land-page-qrcode']]) {
+        const page = openPage();
+        page.answer = async () => { if (saved === null) throw new Error('no server'); return { ok: true, json: async () => ({ showLandingPageQRCode: saved }) }; };
+        page.run('applyFormUIConfig()');
+        await settle();
+        for (const answer of [async () => { throw new Error('no server'); }, () => new Promise(() => {})]) {
+            page.answer = answer;
+            page.run("hideLandingPages(); showFlowPage('thankyou-page'); submitAnother()");
+            await settle();
+            assert.deepEqual([page.get(shown).style.display, page.get(hidden).style.display], ['block', 'none'], String(saved));
+        }
+    }
+});
+
+test('the closed screen ends the visit behind it, its camera too', async () => {
+    const page = openPage();
+    const camera = await atCamera(page);
+    page.run("userData.name = 'Visitor A'");
+    page.answer = async (url) => ({ ok: true, json: async () => (url === '/api/status' ? { online: true, open: false, startedAt: 'x' } : {}) });
+    vm.runInContext(fs.readFileSync(path.join(JS, 'heartbeat.js'), 'utf8'), page.context, { filename: 'heartbeat.js' });
+    await settle();
+    assert.equal(camera.track.readyState, 'ended');
+    assert.equal(page.run('userData.name'), undefined);
+    assert.equal(page.shown(), 'start');
+});
+
+test('the closed screen at the start page clears nothing again and again, and the offline screen keeps the visit', async () => {
+    for (const [open, screen] of [['start', 'closed'], ['pledge-page', 'offline']]) {
+        const page = openPage();
+        if (open !== 'start') page.run(`showFlowPage('${open}'); userData.name = 'Visitor A'`); else page.run('showLandingPages()');
+        page.run('let cleared = 0; { const clear = clearVisitor; clearVisitor = () => { cleared += 1; clear(); }; }');
+        let cover = null;
+        page.context.document.body.appendChild = (element) => { cover = element; };
+        page.answer = async (url) => { if (screen === 'offline') throw new Error('no server'); return { ok: true, json: async () => (url === '/api/status' ? { online: true, open: false, startedAt: 'x' } : {}) }; };
+        vm.runInContext(fs.readFileSync(path.join(JS, 'heartbeat.js'), 'utf8'), page.context, { filename: 'heartbeat.js' });
+        await page.pass(5 * 60000);
+        assert.equal(cover?.dataset.kind, screen);
+        assert.deepEqual([page.run('cleared'), page.shown(), page.run('userData.name')], [0, open, open === 'start' ? undefined : 'Visitor A']);
+    }
+});
+
+test('the visitor number of the thank you page before does not come up on the one of the next visitor', async () => {
+    const page = openPage();
+    const waiting = [];
+    page.wait = () => new Promise((resolve) => waiting.push(resolve));
+    page.run("fetchCelebrationImpactSnapshot = () => given.wait(); showFlowPage('thankyou-page'); setupVisitorMilestone({ visitorNumber: 13 }); submitAnother(); showFlowPage('thankyou-page'); setupVisitorMilestone({ visitorNumber: 14 })");
+    const text = () => page.get('visitor-milestone-panel').innerHTML;
+    waiting[1]({ totalPledges: 5 });
+    await settle();
+    assert.match(text(), /#14!/);
+    const own = text();
+    waiting[0]({ totalPledges: 5 });
+    await settle();
+    assert.equal(text(), own);
+});
+
+// ---------------------------------------------------------------- photos that end late
+test('a photo that is saved late, after its visitor chose to go on without one, is not sent', async () => {
+    const page = openPage();
+    let late = null;
+    page.answer = (url) => (url.endsWith('/save-photo') ? new Promise((resolve) => { late = () => resolve({ ok: true, json: async () => ({ success: true, photoId: 'late.jpg' }) }); }) : Promise.reject(new Error('gone')));
+    page.run("photoData = 'a photo'; userData.processedPhoto = 'framed'; showFlowPage('confirmation-page'); finalSubmit()");
+    await settle();
+    assert.equal(page.get('confirmation-form-alert').textContent, 'gone');
+    page.run("goBackToStyle(); currentDevice = 'mobile'; retakePhotoFromStyle(); goBackToPledge(); skipPhoto()");
+    late();
+    await settle();
+    assert.deepEqual([page.shown(), page.run('userData.photoSkipped'), page.run('userData.photoId')], ['confirmation-page', true, null]);
+});
+
+test('a photo that is still being saved does not end in the sign off of the next visitor', async () => {
+    for (const [save, key, before] of [['saveOriginalPhoto()', 'photoId', "photoData = 'photo of A'"], ['saveProcessedPhoto()', 'processedPhotoId', "userData.processedPhoto = 'photo of A'"]]) {
+        for (const leaves of [true, false]) {
+            const page = openPage();
+            let answer = null;
+            page.answer = () => new Promise((resolve) => { answer = () => resolve({ json: async () => ({ success: true, filename: 'a.png' }) }); });
+            page.run(`showFlowPage('confirmation-page'); ${before}; ${save}`);
+            const ask = answer;
+            if (leaves) page.run('goHomeFromFeedbackForm()');
+            ask();
+            await settle();
+            assert.equal(page.run(`userData.${key}`), leaves ? undefined : 'a.png', `${save} leaves ${leaves}`);
+        }
+    }
+});
+
+const picked = (name) => ({ name, type: 'image/jpeg', size: 1000, data: `photo ${name}` });
+function pick(page, file) {
+    const input = page.get('photo-input');
+    input.files = file ? [file] : [];
+    // an emptied file field has no file any more, like in a browser
+    Object.defineProperty(input, 'value', { configurable: true, get: () => (input.files[0] ? input.files[0].name : ''), set: () => { input.files = []; } });
+    page.context.given.change = { target: input };
+    page.run('handlePhotoUpload(given.change)');
+}
+// a face check that ends when the test says so
+function slowFace(page) {
+    const waiting = [];
+    page.face = () => new Promise((resolve) => waiting.push(() => resolve({ box: { x: 1, y: 1, width: 5, height: 5 } })));
+    return waiting;
+}
+
+test('an upload whose check ends after its visitor has left is not the photo of the next one', async () => {
+    const page = openPage();
+    const waiting = slowFace(page);
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run('goBackToPledge(); goHomeFromFeedbackForm()');
+    waiting.forEach((end) => end());
+    await settle();
+    assert.equal(waiting.length, 1);
+    assert.equal(page.run('photoData'), null);
+    assert.equal(page.get('upload-continue-btn').disabled, true);
+});
+
+test('an upload keeps its photo when its visitor only goes Back, and the last picked photo counts', async () => {
+    const page = openPage();
+    const waiting = slowFace(page);
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run("goBackToPledge(); showFlowPage('file-upload-page')");
+    waiting[0]();
+    await settle();
+    assert.equal(page.run('photoData'), 'photo a.jpg');
+    assert.equal(page.get('upload-continue-btn').disabled, false);
+    pick(page, picked('b.jpg'));
+    await settle();
+    pick(page, picked('c.jpg'));
+    await settle();
+    waiting[2]();
+    await settle();
+    waiting[1]();
+    await settle();
+    assert.equal(page.run('photoData'), 'photo c.jpg');
+});
+
+test('a visitor who leaves while the picked photo is being prepared leaves no photo', async () => {
+    const page = openPage();
+    let prepared = null;
+    page.context.given.prepare = (src) => new Promise((resolve) => { prepared = () => resolve({ src }); });
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page'); detectFaceInImageData = async () => given.face; loadImageElement = (src) => given.prepare(src)");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run('goHomeFromFeedbackForm()');
+    prepared();
+    await settle();
+    assert.equal(page.run('photoData'), null);
+});
+
+test('the late "no face" for the photo of the visitor before does not throw away the photo of the next one', async () => {
+    const page = openPage();
+    const waiting = [];
+    page.face = () => new Promise((resolve) => waiting.push(resolve));
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run("goHomeFromFeedbackForm(); showFlowPage('file-upload-page')");
+    pick(page, picked('b.jpg'));
+    await settle();
+    waiting[1]({ box: { x: 1, y: 1, width: 5, height: 5 } });
+    await settle();
+    waiting[0](null);
+    await settle();
+    assert.equal(page.run('photoData'), 'photo b.jpg');
+    assert.equal(page.get('photo-input').files.length, 1);
+    assert.equal(page.get('upload-continue-btn').disabled, false);
+    assert.equal(page.get('upload-form-alert').textContent, '');
+});
+
+test('a photo that is still being read when its visitor leaves says nothing to the next one', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage();
+        page.face = null;
+        page.reading = [];
+        page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+        pick(page, picked('a.jpg'));
+        if (leaves) page.run("goHomeFromFeedbackForm(); showFlowPage('file-upload-page')");
+        page.reading.forEach((read) => read(false));
+        await settle();
+        assert.equal(/No face detected/.test(page.get('upload-form-alert').textContent), !leaves);
+    }
+});
+
+test('a second look into the camera app that brings no photo, or one that is not allowed, does not throw the first one away', async () => {
+    for (const second of [[], [{ name: 'a.txt', type: 'text/plain', size: 10, data: 'x' }]]) {
+        const page = openPage();
+        const waiting = slowFace(page);
+        page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+        pick(page, picked('a.jpg'));
+        await settle();
+        Object.assign(page.get('photo-input'), { files: second, value: '' });
+        page.run("handlePhotoUpload({ target: document.getElementById('photo-input') })");
+        waiting[0]({ box: { x: 1, y: 1, width: 5, height: 5 } });
+        await settle();
+        assert.equal(page.run('photoData'), 'photo a.jpg');
+        assert.equal(page.get('upload-continue-btn').disabled, false);
+    }
+});
+
+test('Continue Without a Photo sends no photo, also when the picked photo is still being checked', async () => {
+    const page = openPage();
+    const waiting = slowFace(page);
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run('goBackToPledge(); skipPhoto()');
+    waiting.forEach((end) => end());
+    await settle();
+    assert.equal(page.run('photoData'), null);
+    assert.equal(page.run('userData.photoSkipped'), true);
+    assert.equal(page.get('upload-continue-btn').disabled, true);
+});
+
+// A and then B press "Use this style". page.pictures holds back what each of them loads.
+async function twoStyles(mode, leaves = 'goHomeFromFeedbackForm()') {
+    const page = openPage();
+    page.pictures = [];
+    const style = (who) => page.run(`showFlowPage('style-page'); photoData = 'photo of ${who}'; userData.captureMode = '${mode}'; boomerangFrames = '${mode}' === 'boomerang' ? ['${who}1', '${who}2'] : []; confirmStyle()`);
+    page.run("loadImageElement = (src) => new Promise((resolve, reject) => given.pictures.push({ src, load: () => resolve({ src }), fail: () => reject(new Error('no picture')) }))");
+    // ends the picture and everything that is loaded because of it
+    page.end = async (picture, how = 'load') => { const known = page.pictures.length; picture[how](); await settle(); for (const next of page.pictures.slice(known)) await page.end(next, how === 'late fail' ? 'fail' : how); };
+    style('A');
+    if (mode === 'boomerang') { page.pictures[0].load(); await settle(); } // the frame is there, A's own pictures are being loaded
+    page.ofA = page.pictures.at(-1);
+    page.run(leaves);
+    style('B');
+    page.ofB = page.pictures.at(-1);
+    return page;
+}
+
+test('a photo of the visitor before that is still being read does nothing to the one of the next visitor', async () => {
+    for (const bad of [true, false]) {
+        const page = openPage();
+        page.reading = [];
+        page.face = null; // no face on the photo of A
+        const pick = (who) => { page.get('photo-input').files = [{ name: `${who}.jpg`, type: 'image/jpeg', size: 10, data: `photo of ${who}` }]; page.run("handlePhotoUpload({ target: document.getElementById('photo-input') })"); };
+        page.run("showFlowPage('file-upload-page')");
+        pick('A');
+        page.get('photo-input').files = [];
+        page.run("goHomeFromFeedbackForm(); showFlowPage('file-upload-page')");
+        page.get('photo-input').value = 'B.jpg';
+        pick('B');
+        const status = page.get('upload-face-detection-status').textContent;
+        page.reading[0](bad);
+        await settle();
+        assert.deepEqual([page.get('photo-input').value, page.get('upload-form-alert').textContent, page.get('upload-face-detection-status').textContent], ['B.jpg', '', status]);
+    }
+});
+
+test('the framed picture of a visitor who has left is not the picture of the next one', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        const page = await twoStyles(mode);
+        await page.end(page.ofB);
+        assert.equal(page.shown(), 'confirmation-page', mode);
+        const own = page.run('JSON.stringify([userData.processedPhoto, userData.processedBoomerangFrames])');
+        assert.match(own, mode === 'photo' ? /framed photo of B in / : /framed B1 in /);
+        await page.end(page.ofA);
+        assert.equal(page.run('JSON.stringify([userData.processedPhoto, userData.processedBoomerangFrames])'), own, mode);
+    }
+});
+
+test('a framed picture that is ready while the next visitor still fills in the form opens no page and leaves nothing', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        const page = await twoStyles(mode, "goHomeFromFeedbackForm(); showFlowPage('details-page')");
+        page.run("goHomeFromFeedbackForm(); showFlowPage('details-page')"); // B has left too, C is on the details page
+        await page.end(page.ofA);
+        await page.end(page.ofB);
+        assert.equal(page.shown(), 'details-page', mode);
+        assert.equal(page.run('Object.keys(userData).join()'), 'selectedFaceAccessory,beautyFilterStrength', mode);
+    }
+});
+
+test('a visitor who presses Use and then goes back stays there, and a photo that is not wanted any more is not sent', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        for (const [away, page, wanted] of [["currentDevice = 'mobile'; retakePhotoFromStyle()", 'file-upload-page', true], ["currentDevice = 'mobile'; retakePhotoFromStyle(); goBackToPledge(); skipPhoto()", 'confirmation-page', false]]) {
+            const one = await twoStyles(mode, 'goHomeFromFeedbackForm()');
+            await one.end(one.ofB); // B is on the last check with a framed photo
+            one.run('goBackToStyle(); confirmStyle()');
+            const again = one.pictures.at(-1);
+            one.run(away);
+            await one.end(again);
+            assert.equal(one.shown(), page, mode);
+            assert.equal(Boolean(one.run('userData.processedPhoto')), wanted, mode); // the framed photo of the first time stays until a new one is there
+            assert.equal(one.run('Boolean(userData.photoSkipped)'), !wanted);
+        }
+    }
+});
+
+test('a photo frame that cannot be loaded for the visitor before changes nothing for the next one', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        const page = await twoStyles(mode);
+        await page.end(page.ofB);
+        const own = page.run('userData.processedPhoto');
+        if (mode === 'photo') { const known = page.pictures.length; page.ofA.load(); await settle(); page.pictures[known].fail(); } else page.ofA.fail();
+        await settle();
+        assert.equal(page.run('userData.processedPhoto'), own, mode);
+        assert.equal(page.get('photo-form-alert').textContent, '', mode);
+    }
+});
+
+test('the moving preview of a boomerang ends with its page, and runs only once', async () => {
+    const page = openPage();
+    const drawn = [];
+    page.draw = () => new Promise((resolve) => drawn.push(resolve));
+    page.run("renderPreviewPhotoFrame = () => given.draw(); boomerangFrames = ['1', '2']; showFlowPage('style-page')");
+    const before = page.intervals();
+    const start = () => page.run("startBoomerangPreview(document.getElementById('preview-photo'))");
+    start();
+    start();
+    drawn.splice(0).forEach((end) => end());
+    await settle();
+    assert.equal(page.intervals(), before + 1);
+    page.run('showLandingPages()');
+    assert.equal(page.intervals(), before);
+    page.run("boomerangFrames = ['1', '2']; showFlowPage('style-page')");
+    start();
+    page.run('goHomeFromFeedbackForm()');
+    drawn.splice(0).forEach((end) => end());
+    await settle();
+    assert.equal(page.intervals(), before);
+});
+
+test('a photo from the camera app that comes when the upload page is no longer open is nobody\'s photo', () => {
+    const other = openPage();
+    assert.equal(other.hearsFirst, true); // before the field itself, which starts handlePhotoUpload()
+    other.run("showFlowPage('details-page')");
+    const name = Object.assign(other.get('user-name'), { value: 'Visitor A' });
+    other.documentEvent('change', { target: name, stopPropagation() {} });
+    assert.equal(name.value, 'Visitor A'); // every other field stays as it is
+    for (const open of [true, false]) {
+        const page = openPage();
+        page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+        if (!open) page.run('returnToLandingPage()');
+        const input = Object.assign(page.get('photo-input'), { value: 'a.jpg' });
+        let stopped = false;
+        page.documentEvent('change', { target: input, stopPropagation: () => { stopped = true; } });
+        assert.equal(stopped, !open);
+        assert.equal(input.value, open ? 'a.jpg' : '');
+    }
+});
+
+// ---------------------------------------------------------------- the camera
+async function atCamera(page) {
+    const camera = page.camera1();
+    page.camera = async () => camera;
+    page.run("showFlowPage('photo-page'); initializeCamera()");
+    await settle();
+    return camera;
+}
+
+test('the row of filters starts at its beginning for the next visitor, and stays where it is for a visitor who has a filter', async () => {
+    for (const [chosen, place] of [['none', 0], ['rp-tie', 300]]) {
+        const page = openPage();
+        page.run(`selectedFaceAccessory = '${chosen}'`);
+        page.get('face-filter-selector').scrollLeft = 300;
+        await atCamera(page);
+        assert.equal(page.get('face-filter-selector').scrollLeft, place, chosen);
+    }
+});
+
+test('the camera closes when its page is left, on every way', async () => {
+    for (const way of ['goBackToPledge()', 'submitAnother()', 'returnToLandingPage()', "showFlowPage('style-page')", 'showLandingPages()']) {
+        const page = openPage();
+        const camera = await atCamera(page);
+        assert.equal(camera.track.readyState, 'live');
+        page.run(way);
+        assert.equal(camera.track.readyState, 'ended', way);
+        assert.equal(page.run('stream'), null, way);
+    }
+});
+
+test('a camera that opens after its visitor has left is closed at once', async () => {
+    const page = openPage();
+    const waiting = [];
+    page.camera = () => new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+    page.run("showFlowPage('photo-page'); initializeCamera(); goBackToPledge(); showFlowPage('photo-page'); initializeCamera()");
+    const [first, second] = [page.camera1(), page.camera1()];
+    waiting[1].resolve(second);
+    await settle();
+    waiting[0].resolve(first); // the older one opens last
+    await settle();
+    assert.equal(first.track.readyState, 'ended');
+    assert.equal(second.track.readyState, 'live');
+    assert.equal(page.run('stream') === second, true);
+    assert.equal(page.get('video').srcObject === second, true);
+});
+
+test('a camera that is refused is only told to the visitor who waits for it', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage();
+        let refuse = null;
+        page.camera = () => new Promise((resolve, reject) => { refuse = () => reject(Object.assign(new Error('refused'), { name: 'NotAllowedError' })); });
+        page.run("showFlowPage('photo-page'); initializeCamera()");
+        if (leaves) page.run('goBackToPledge()');
+        refuse();
+        await settle();
+        assert.equal(/denied/.test(page.get('photo-form-alert').textContent), !leaves);
+    }
+});
+
+test('the countdown ends when the camera page is left, and it takes no photo of the next visitor', async () => {
+    const page = openPage();
+    await atCamera(page);
+    page.run('countdownSeconds = 5; capturePhoto()');
+    await page.pass(2000);
+    assert.equal(page.get('countdown-text').textContent, 3);
+    page.run('goBackToPledge(); goHomeFromFeedbackForm()');
+    assert.equal(page.get('countdown-overlay').style.display, 'none');
+    assert.equal(page.get('capture-btn').disabled, false);
+    await atCamera(page);
+    await page.pass(10000);
+    assert.equal(page.shown(), 'photo-page');
+    assert.equal(page.run('photoData'), null);
+    assert.equal(page.get('countdown-text').textContent, 3); // it did not go on either
+    page.run('capturePhoto()');
+    await page.pass(5000);
+    assert.equal(page.run('photoData'), 'a camera picture');
+    assert.equal(page.shown(), 'style-page');
+});
+
+test('a capture that still waits for one of its steps takes no photo of the next visitor', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        for (const slow of ['loadCountdownTimer', 'detectFaceInCurrentFrame', 'getCurrentFaceAccessoryLandmarks', 'waitForBackgroundIfNeeded', ...(mode === 'boomerang' ? ['wait'] : [])]) {
+            for (const leaves of [true, false]) {
+                const page = openPage({ slow });
+                await atCamera(page);
+                page.run(`countdownSeconds = ${slow === 'loadCountdownTimer' ? null : 0}; captureMode = '${mode}'`);
+                page.holding = true;
+                page.run('capturePhoto()');
+                await page.pass(10);
+                assert.equal(page.held.length, 1, `${mode} waits for ${slow}`);
+                page.holding = false;
+                if (leaves) { page.run('goBackToPledge(); goHomeFromFeedbackForm()'); await atCamera(page); }
+                page.held[0].go();
+                await page.pass(20000);
+                assert.equal(page.run('photoData'), leaves ? null : 'a camera picture', `${mode} ${slow} leaves ${leaves}`);
+                assert.equal(page.shown(), leaves ? 'photo-page' : 'style-page', `${mode} ${slow} leaves ${leaves}`);
+                assert.equal(page.get('camera-container').classList.contains('boomerang-capturing'), false);
+            }
+        }
+    }
+});
+
+test('a step that fails after its visitor has left says nothing to the next one', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage({ slow: 'detectFaceInCurrentFrame' });
+        await atCamera(page);
+        page.run('countdownSeconds = 0');
+        page.holding = true;
+        page.run('capturePhoto()');
+        await page.pass(10);
+        if (leaves) { page.run('goBackToPledge(); goHomeFromFeedbackForm()'); await atCamera(page); }
+        page.held[0].fail();
+        await settle();
+        assert.equal(/too late/.test(page.get('photo-form-alert').textContent), !leaves);
+    }
+});
+
+test('the filter preview does not start on a camera page that was left while the face check was loading', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage({ slow: 'ensureFaceDetectionReady' });
+        page.started = 0;
+        page.run('startFaceAccessoryPreview = () => { given.started += 1; }');
+        page.holding = true;
+        await atCamera(page);
+        if (leaves) page.run('goBackToPledge()');
+        page.held[0].go();
+        await settle();
+        assert.equal(page.started, leaves ? 0 : 1);
+    }
+});
+
+test('what the face check said to the visitor before is not on the camera page any more', async () => {
+    const page = openPage();
+    page.face = null;
+    await atCamera(page);
+    page.run('countdownSeconds = 0; capturePhoto()');
+    await page.pass(10);
+    assert.match(page.get('face-detection-status').textContent, /No face detected/);
+    page.run('goBackToPledge()');
+    assert.equal(page.get('face-detection-status').textContent, 'Face detection ready.');
+});
+
+// ---------------------------------------------------------------- questions that could not be loaded
+const QUESTIONS = { json: async () => ({ success: true, questions: [{ id: 1, is_active: true }] }) };
+function withQuestions(options) {
+    const page = openPage(options);
+    // questions.js draws a question group for every question
+    page.run("createQuestionElement = () => ({}); getDynamicLanguageText = () => ({ noQuestionsButton: 'No Questions' })");
+    page.get('questions-container').appendChild = (element) => page.lists.groups.push(element);
+    page.asked = () => page.requests.filter((request) => request.url === '/api/feedback/questions').map((request) => request.at);
+    return page;
+}
+
+test('questions that could not be loaded are asked for again, with a pause that grows to 2 minutes', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    const from = page.clock.now;
+    page.run('loadFeedbackQuestions()');
+    await page.pass(10 * 60000);
+    assert.deepEqual(page.asked().map((at) => (at - from) / 1000), [0, 10, 30, 70, 150, 270, 390, 510]);
+    assert.equal(page.requests[0].options.signal.ms, 30000); // a server that never answers counts as no answer
+    assert.equal(page.get('#feedback-page .consent-button').disabled, true);
+    page.answer = async () => QUESTIONS;
+    await page.pass(2 * 60000);
+    assert.equal(page.lists.groups.length, 1);
+    assert.equal(page.get('#feedback-page .consent-button').disabled, false);
+    assert.equal(page.get('#feedback-page .consent-button').innerHTML, 'Continue to Pledge');
+    const asked = page.asked().length;
+    await page.pass(60 * 60000);
+    assert.equal(page.asked().length, asked); // never again once they are there
+});
+
+test('the button is written in the language of the visitor when the questions are there', async () => {
+    const page = withQuestions({ language: 'ms' });
+    page.answer = async () => { throw new Error('no server'); };
+    page.run('loadFeedbackQuestions()');
+    await settle();
+    page.answer = async () => QUESTIONS;
+    await page.pass(10000);
+    assert.equal(page.get('continue-to-pledge-text').textContent, 'Teruskan ke Ikrar');
+});
+
+test('the next visitor does not wait for the pause, and two requests never run at once', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    page.run('loadFeedbackQuestions()');
+    await page.pass(85000); // the last request was at 70 s, the next one would come at 150 s
+    assert.equal(page.asked().length, 4);
+    let answer = null;
+    page.answer = (url) => new Promise((resolve) => { if (url.endsWith('/questions')) answer = () => resolve(QUESTIONS); });
+    page.run("showFlowPage('details-page')");
+    await settle();
+    assert.equal(page.asked().length, 5);
+    page.run("showLandingPages(); showFlowPage('details-page')"); // within 10 s of the last request
+    await page.pass(11000);
+    page.run("showFlowPage('details-page')");
+    await page.pass(200000);
+    assert.equal(page.asked().length, 5);
+    answer();
+    await settle();
+    assert.equal(page.lists.groups.length, 1);
+    assert.equal(page.asked().length, 5);
+});
+
+test('only the first page of a visitor asks for the questions, the other steps do not', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    page.run('loadFeedbackQuestions()');
+    await page.pass(85000);
+    page.run("showFlowPage('pledge-page'); showFlowPage('feedback-page')");
+    await settle();
+    assert.equal(page.asked().length, 4);
+});
+
+test('questions that are there are not asked for again, whoever starts', async () => {
+    const page = withQuestions();
+    page.answer = async () => QUESTIONS;
+    page.run('loadFeedbackQuestions()');
+    await page.pass(60000);
+    page.run("showFlowPage('details-page')");
+    await settle();
+    assert.equal(page.asked().length, 1);
+    assert.equal(page.lists.groups.length, 1);
+});
+
+test('many starts within 10 seconds do not ask more often, and a try in between starts no second row of tries', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    const from = page.clock.now;
+    page.run('loadFeedbackQuestions()');
+    for (let i = 0; i < 8; i += 1) { await page.pass(1000); page.run("showFlowPage('details-page')"); }
+    await settle();
+    assert.equal(page.asked().length, 1);
+    await page.pass(7000); // asked again at 10 s
+    page.run("showFlowPage('details-page')"); // at 15 s, 5 s after the last try
+    await page.pass(6000);
+    page.run("showFlowPage('details-page')"); // at 21 s: this try takes the place of the one that was due at 30 s
+    await page.pass(100000 - 21000);
+    assert.deepEqual(page.asked().map((at) => (at - from) / 1000), [0, 10, 21, 61]);
+});
+
+test('40 tablets do not ask at the same moment', async () => {
+    const times = [];
+    for (let i = 0; i < 40; i += 1) {
+        const page = withQuestions({ random: () => i / 40 });
+        page.answer = async () => { throw new Error('no server'); };
+        const from = page.clock.now;
+        page.run('loadFeedbackQuestions()');
+        await page.pass(13000);
+        times.push(page.asked()[1] - from);
+    }
+    assert.ok(Math.min(...times) >= 7500 && Math.max(...times) <= 12500, `${Math.min(...times)} to ${Math.max(...times)} ms`);
+    const busiest = Math.max(...times.map((at) => times.filter((other) => other >= at && other < at + 500).length));
+    assert.ok(busiest <= 5, `${busiest} requests within half a second`);
+});
+// <Jun Kai end>
