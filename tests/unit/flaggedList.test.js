@@ -82,6 +82,28 @@ test('one submission with several flagged texts is one row', async () => {
     assert.match(html, /<td>Feedback and pledge<\/td>/);
     assert.equal(html.match(/is-amber/g).length, 2, 'each word once');
     assert.ok(html.includes('so &lt;bad>'));
-    assert.equal(page.part('flagged-feedback-summary').textContent, '2 flagged texts in 1 submission. These submissions are hidden from the tree page.');
+    assert.equal(page.part('flagged-feedback-summary').textContent, '2 flagged texts in 1 submission. A flagged answer or pledge normally hides the submission from the tree page.');
+});
+
+test('the page never says that nothing is hidden: the tree still hides an archived submission that this list leaves out', async () => {
+    const page = flaggedPage();
+    await page.load([]);
+    const said = page.part('flagged-feedback-table-body').innerHTML + page.part('flagged-feedback-summary').textContent;
+    assert.match(said, /Archived submissions are not checked here/);
+    assert.match(said, /normally hides the submission from the tree page, also after it is archived/);
+    assert.doesNotMatch(said, /Nothing is hidden/);
+});
+
+test('a word in the name reads "In the name" and is never said to be hidden from the tree', async () => {
+    const page = flaggedPage(), name = (id) => ({ feedback_id: id, name: '<b>Idiot</b>', source: 'Name', text: '<b>Idiot</b>', matchedKeywords: ['idiot'] });
+    const load = async (flagged) => { page.answer = { success: true, flagged }; await page.loadFlaggedFeedback(); return [page.part('flagged-feedback-table-body').innerHTML, page.part('flagged-feedback-summary').textContent]; };
+    let [html, summary] = await load([name(4)]);
+    assert.match(html, /<td>In the name<\/td>/);
+    assert.equal(html.includes('<b>'), false);
+    assert.equal(summary, 'In 1 submission the name holds a flagged word. A name hides nothing from the tree page.');
+    [html, summary] = await load([name(4), { feedback_id: 4, source: 'Answer', text: 'so bad', matchedKeywords: ['bad'] }, name(5)]);
+    assert.deepEqual(page.seen(), [5, 4]);
+    assert.match(html, /<td>Feedback and name<\/td>/);
+    assert.equal(summary, '1 flagged text in 1 submission. A flagged answer or pledge normally hides the submission from the tree page. In 2 submissions the name holds a flagged word. A name hides nothing from the tree page.');
 });
 // <Jun Kai end>

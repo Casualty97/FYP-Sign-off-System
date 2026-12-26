@@ -77,6 +77,61 @@ test('answer times: a range is only a forecast when its middle guessed closer th
     assert.match(none.more, /Database: the range held for 140 of 160 hours, but no hour could be compared with the hour before yet\./);
 });
 
+test('answer times: slow newest hours are the answer, not the usual range of the week', () => {
+    const slow = { hours: 6, since: '2026-12-16T04:00:00.000Z', ms: 200, high: 18 };
+    const row = words.mtlService({ state: 'ready', days: 7, checks: { database: check({ lately: slow }), kiosk: check({ lately: null }) } });
+    assert.deepEqual([row.value, row.front], ['slower than usual now', true], 'in view, not behind the other forecasts');
+    assert.match(row.more, /^<p class="mt-why">Database: about 200 ms in the last 6 hours with a check, since \d+ [ap]m on Wed 16 Dec\. Before that 9 in 10 hours were at 18 ms or less\.<\/p>/);
+    assert.match(row.more, /The past 7 days: Database 10 ms to 18 ms, Kiosk server 10 ms to 18 ms \(8 in 10 hours\)\./);
+    assert.ok(!/Kiosk server: about/.test(row.more));
+});
+
+test('a sign off time is only called steady after a rise was looked for', () => {
+    const early = words.mtlSignoff({ state: 'untested', n: 21, median: 400, p90: 800, trendDays: 3, needTrendDays: 10, dayMin: 3 });
+    assert.deepEqual([early.name, early.value, !!early.wait, !!early.warn], ['Sign off time', 'about 0.4 seconds', false, false]);
+    assert.match(early.more, /half of 21 recent sign offs took under 400 ms, 9 in 10 under 800 ms\. Too few days to see a trend \(3 of 10\)\. A day counts with at least 3 sign offs\./);
+    assert.ok(!/no rise|steady/.test(early.name + early.more));
+    const changed = { state: 'changed', n: 100, median: 200, p90: 900, since: '2026-12-16T04:00:00.000Z', newDays: 5, newN: 50, newTime: 900, oldTime: 200, slower: true };
+    const slow = words.mtlSignoff(changed), once = words.mtlSignoff({ ...changed, newDays: 1, newN: 10 }), fast = words.mtlSignoff({ ...changed, newTime: 200, oldTime: 900, slower: false });
+    assert.deepEqual([slow.name, slow.value, slow.warn], ['Sign offs take longer now', 'about 0.9 seconds', true]);
+    assert.match(slow.more, /half of 50 sign offs since Wed 16 Dec took 900 ms or more\. Before that the middle time was 200 ms\.<\/p>/);
+    assert.match(once.more, /half of 10 sign offs on Wed 16 Dec took 900 ms or more\. Before that the middle time was 200 ms\. One day does not show whether it stays that way\./);
+    assert.deepEqual([once.warn, fast.name, fast.warn], [false, 'Sign offs are faster now', false]);
+    const both = words.mtlSignoff({ state: 'changed', n: 100, median: 70, p90: 20000, since: '2026-12-16T04:00:00.000Z', newDays: 1, newN: 10, newTime: 20000, oldTime: 70, slower: true, tail: { since: '2026-12-12T04:00:00.000Z', newDays: 5, newN: 50, count: 12, newTime: 20000 } });
+    assert.match(both.more, /Before that the middle time was 70 ms\. The slow ones began earlier: 12 of 50 sign offs since Sat 12 Dec took much longer, about 20 s\.<\/p>$/);
+    assert.equal(both.warn, true, 'the first day of a slow middle time stays amber when some were slow before');
+    const tail = { state: 'tail', n: 100, median: 70, p90: 20000, since: '2026-12-16T04:00:00.000Z', newDays: 5, newN: 50, count: 12, newTime: 20000, oldTime: 72, slower: true };
+    const some = words.mtlSignoff(tail), few = words.mtlSignoff({ ...tail, newDays: 1, newN: 6, count: 2 });
+    assert.deepEqual([some.name, some.value, some.warn, few.warn], ['Some sign offs are slow now', 'about 20 seconds', true, false]);
+    assert.match(some.more, /12 of 50 sign offs since Wed 16 Dec took much longer, about 20 s\. Before that 9 in 10 took under 72 ms\.<\/p>$/);
+    assert.match(few.more, /2 of 6 sign offs on Wed 16 Dec took much longer, about 20 s\. Before that .* One day does not show whether it stays that way\./);
+    // the ones without a time are named in every state, also before there is a usual time
+    for (const state of ['learning', 'untested', 'steady', 'changed', 'tail', 'rising']) assert.match(words.mtlSignoff({ ...tail, state, leftOut: 3 }).more, /3 more sign offs have no time here, because they were not saved or nobody saw the end\./, state);
+    assert.ok(!/no time here/.test(some.more));
+    const steady = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800 });
+    assert.equal(steady.name, 'Sign off time is steady');
+    assert.match(steady.more, /9 in 10 under 800 ms, and no rise is clear\./);
+    // of a busy day only some are counted, and the row says so
+    assert.match(words.mtlSignoff({ state: 'steady', n: 545, counted: 155, dayShare: 10, median: 64, p90: 72 }).more, /half of 155 recent sign offs \(at most 10 of each day\) took under 64 ms/);
+    assert.ok(!/at most/.test(words.mtlSignoff({ state: 'steady', n: 60, counted: 60, dayShare: 10, median: 64, p90: 72 }).more));
+});
+
+test('newest sign offs without a save come first in every state, and nothing beside them says steady', () => {
+    const unsaved = { n: 4, unknown: 0, since: '2026-12-16T04:00:00.000Z' };
+    const row = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4, unsaved });
+    assert.deepEqual([row.name, row.value, row.warn], ['Sign offs not saved', 'the newest 4', true]);
+    assert.match(row.more, /^<p class="mt-why">Since \d+ [ap]m on Wed 16 Dec no sign off has a save on record\. What follows is about the ones that were saved\.<\/p><p class="mt-why">Sign off time is steady: about 0\.4 seconds\.<\/p>/);
+    assert.ok(!/no time here/.test(row.more), 'said once');
+    // when nobody saw the end of some, the title says what is on record and no more
+    const seen = (unknown) => { const r = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4, unsaved: { ...unsaved, unknown } }); return [r.name, r.value, r.warn, / Nobody saw how (one|3|any) of them ended,? ?(so [^.]+)?\./.exec(r.more)?.[0].trim()]; };
+    assert.deepEqual(seen(1), ['No save on record', 'newest 4 sign offs', true, 'Nobody saw how one of them ended, so it may be saved after all.']);
+    assert.deepEqual(seen(3)[3], 'Nobody saw how 3 of them ended, so these may be saved after all.');
+    assert.deepEqual(seen(4)[3], 'Nobody saw how any of them ended, so these may be saved after all.');
+    const early = words.mtlSignoff({ state: 'learning', n: 3, days: 1, unsaved });
+    assert.deepEqual([early.name, early.warn, early.wait], ['Sign offs not saved', true, undefined]);
+    assert.ok(!/not ready yet/.test(early.more));
+});
+
 test('disk and sign off time ranges are a rough spread, never "most likely"', () => {
     const dates = { fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z' };
     const base = { ...dates, spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };
