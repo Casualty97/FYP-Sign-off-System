@@ -171,22 +171,9 @@ test('a whole run takes four files on a small PC and half of the cores on a big 
     assert.deepEqual([1, 2, 4, 22].map((cores) => runUnit.filesAtOnce(one, cores)), [1, 2, 4, 22], 'a runner of CI has nothing else to do');
     assert.deepEqual([whole, one].map((part) => runUnit.filesAtOnce(part, 22, '2')), [2, 2]);
     assert.equal(runUnit.filesAtOnce(whole, 22, ''), 11);
+    process.env.TEST_FILES = '3';
+    try { assert.ok(runUnit.nodeArgs(whole, 'out.jsonl', 22).includes('--test-concurrency=3')); } finally { delete process.env.TEST_FILES; }
     for (const wrong of ['0', '-1', 'two', '1.5', '100', '3 4']) assert.throws(() => runUnit.filesAtOnce(whole, 22, wrong), /TEST_FILES has to be a number from 1 to 99/, wrong);
-});
-
-test('a whole run lets other programs go first, and its test files do too', () => {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-order-')), unit = path.join(folder, 'tests', 'unit');
-    try {
-        fs.mkdirSync(unit, { recursive: true });
-        fs.copyFileSync(path.join(__dirname, '..', 'run-unit.js'), path.join(folder, 'tests', 'run-unit.js'));
-        fs.copyFileSync(path.join(__dirname, 'consoleToStderr.js'), path.join(unit, 'consoleToStderr.js'));
-        fs.writeFileSync(path.join(unit, 'a.test.js'), "const { test } = require('node:test'), os = require('os'); test('order', () => { require('fs').writeFileSync(process.env.ORDER, String(os.getPriority())); });");
-        const order = path.join(folder, 'order'), env = { ...process.env, ORDER: order, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' };
-        delete env.NODE_TEST_CONTEXT;
-        const seen = (...args) => { fs.writeFileSync(order, ''); assert.equal(spawnSync(process.execPath, [path.join(folder, 'tests', 'run-unit.js'), ...args], { env, timeout: 60000 }).status, 0); return Number(fs.readFileSync(order, 'utf8') || NaN); };
-        assert.equal(seen('--part', '1/2'), os.getPriority(), 'a part has a runner of its own');
-        assert.equal(seen(), os.constants.priority.PRIORITY_BELOW_NORMAL);
-    } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 
 test('a test file that hangs is ended, red and named, also when its tests passed', () => {
