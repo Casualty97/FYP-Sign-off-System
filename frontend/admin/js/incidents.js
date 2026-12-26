@@ -57,7 +57,7 @@ const INCIDENT_MODE_SENTENCE = {
     auto: 'Runs by itself as soon as the incident opens, at most once every 10 minutes, and never while the policies keep the kiosk off.'
 };
 const INCIDENT_RANK = { critical: 0, warn: 1, info: 2 };
-const INCIDENT_FIELD_ID = { enabled: 'incidents-enabled', learnFromVerdicts: 'incidents-learn', offerFixes: 'incidents-offer-fixes', faultEmails: 'incidents-fault-emails', quietHours: 'incidents-quiet', intervalSeconds: 'incidents-interval', retentionDays: 'incidents-retention', keepIncidentsDays: 'incidents-keep', clearAfterMinutes: 'incidents-clear-after', cooldownMinutes: 'incidents-cooldown', healthEverySeconds: 'incidents-health-every', pathCheckEverySeconds: 'incidents-path-every', fixDelayMinutes: 'incidents-fix-delay', learnStreak: 'incidents-learn-streak', learnMaxSteps: 'incidents-learn-steps', learnWindowDays: 'incidents-learn-window' };
+const INCIDENT_FIELD_ID = { enabled: 'incidents-enabled', learnFromVerdicts: 'incidents-learn', offerFixes: 'incidents-offer-fixes', faultEmails: 'incidents-fault-emails', quietHours: 'incidents-quiet', intervalSeconds: 'incidents-interval', retentionDays: 'incidents-retention', keepIncidentsDays: 'incidents-keep', clearAfterMinutes: 'incidents-clear-after', cooldownMinutes: 'incidents-cooldown', healthEverySeconds: 'incidents-health-every', pathCheckEverySeconds: 'incidents-path-every', fixDelayMinutes: 'incidents-fix-delay', learnStreak: 'incidents-learn-streak', learnMaxSteps: 'incidents-learn-steps', learnWindowDays: 'incidents-learn-window', itName: 'incidents-it-name', itReach: 'incidents-it-reach' };
 // the Advanced fold: [settings key, its list, how a value reads when it is not one of the list's choices]
 const INCIDENT_ADVANCED = [
     ['clearAfterMinutes', 'incidents-clear-after', (v) => incidentWait(v)],
@@ -69,6 +69,7 @@ const INCIDENT_ADVANCED = [
     ['learnMaxSteps', 'incidents-learn-steps', (v) => `${v} step${Number(v) === 1 ? '' : 's'}`],
     ['learnWindowDays', 'incidents-learn-window', (v) => `${v} days`]
 ];
+const INCIDENT_TEXTS = ['itName', 'itReach']; // the settings that are typed, not chosen
 const INCIDENT_FRESH_MS = 5000;      // a load this recent is not repeated (health.js asks more than once per cycle)
 const INCIDENT_BUSIEST_FRESH_MS = 60 * 1000;
 
@@ -338,6 +339,40 @@ function incidentFacts(incident) {
     return tiles.slice(0, 4);
 }
 
+// ---- who to call ----
+
+// Detection settings can name who to call. A part of a page that tells staff to ask IT shows it once, on a line of its own under
+// the first sentence that does so. The words of a page only: a tag, with the texts in it, is stepped over
+const IT_ASKED = /<[^>]*>|\b(?:[Aa]sk|[Cc]all|[Tt]ell|[Cc]heck with|[Hh]and it to|[Gg]ive it to) IT\b/g;
+const IT_NUMBER = /^\+?[\d\s\p{Pd}]+$/u; // a number copied from a document can carry another kind of space or dash
+let itContact = null; // from the newest status, kept apart so that it is there while the list of incidents cannot be read
+
+function keepItContact(answer) {
+    const before = JSON.stringify(itContact);
+    itContact = (answer.status || {}).itSupport || null;
+    if (JSON.stringify(itContact) !== before) renderIncidents(); // a panel that is open does not wait for the list
+    return answer;
+}
+
+function itSupportLine(contact, test) {
+    const { name, reach } = contact || {};
+    if (!name && !reach) return '';
+    // only a number alone is a link, so a phone calls it with one tap. 15 digits are the longest number there is
+    const digits = IT_NUMBER.test(reach) ? reach.replace(/\D/g, '').length : 0;
+    // data-act: a panel that is drawn again gives the keyboard back to it (miSet)
+    const how = digits > 2 && digits < 16 ? `<a href="tel:${reach.replace(/[^\d+]/g, '')}" data-act="call-it">${reach}</a>` : escapeHtmlSafe(reach || '');
+    return `<span class="mt-it"><b>IT support:</b> ${[escapeHtmlSafe(name || ''), how].filter(Boolean).join(', ')}${test ? '. This is a test incident, so do not call.' : ''}</span>`;
+}
+
+// html: a part of a page as it is about to be drawn. contact: from the answer it is drawn from, else from the last status
+function withItSupport(html, contact = itContact, test = false) {
+    const line = itSupportLine(contact, test);
+    if (!line || html.includes('class="mt-it"')) return html;
+    const asked = [...html.matchAll(IT_ASKED)].find((found) => found[0][0] !== '<');
+    const end = asked ? html.slice(asked.index).search(/<\/(?:p|li|div)>/) : -1;
+    return end < 0 ? html : html.slice(0, asked.index + end) + line + html.slice(asked.index + end);
+}
+
 // ---- what to do ----
 
 // **bold**, [[Key]] and {busiest} in the steps written by the server (playbooks.js); the text is escaped first
@@ -400,7 +435,9 @@ function incidentCard(steps, id) {
         const inner = `<div class="inc-cases">${rows}</div>${step.more.map(said).join('')}`;
         return step.fold ? fold('more', 'inc-more', step.title, step.soft, inner) : `<h5>${incidentStepHtml(step.title)}</h5>${inner}`;
     };
-    return `<div class="inc-card">${steps.map(part).join('')}</div>`;
+    // its lines are folded, so who to call stands under them, in one place that is always open
+    const who = itSupportLine(itContact, steps.some((step) => step.test));
+    return `<div class="inc-card">${steps.map((step) => part(step) + (step.fold && who ? `<p>${who}</p>` : '')).join('')}</div>`;
 }
 
 // The address of the kiosk page and its code on that card. The PC can lose its network, or get another address, while the
@@ -536,7 +573,7 @@ async function loadIncidents(force) {
     incidentsLoading = true;
     try {
         const [status, list] = await Promise.all([
-            incidentsFetch('/api/admin/aiops/status'),
+            incidentsFetch('/api/admin/aiops/status').then(keepItContact),
             incidentsFetch(incidentsListUrl(Date.now()))
         ]);
         incidentsStatus = status.status || {};
@@ -1080,6 +1117,7 @@ async function fillIncidentSettings() {
         document.getElementById('incidents-offer-fixes').checked = settings.offerFixes !== false;
         document.getElementById('incidents-fault-emails').checked = settings.faultEmails === true;
         document.getElementById('incidents-quiet').checked = settings.quietHours !== false;
+        INCIDENT_TEXTS.forEach((key) => { const el = document.getElementById(INCIDENT_FIELD_ID[key]); if (el) el.value = settings[key] || ''; });
         document.getElementById('incidents-advisor').checked = Boolean(settings.advisor && settings.advisor.enabled === true);
         await incidentsLoadAiAll(); // <Jun Kai/> the switch for all AI features (AI Settings page)
         renderIncidentFixes(data, settings);
@@ -1173,9 +1211,13 @@ function bindIncidentsDrawer(drawer) {
     drawer.dataset.bound = '1';
     // Esc closes it like Close: the unsaved changes are discarded
     drawer.addEventListener('cancel', (event) => { event.preventDefault(); closeIncidentSettings(); });
-    // a click on the dimmed page beside the drawer closes it too
-    drawer.addEventListener('click', (event) => { if (event.target === drawer) closeIncidentSettings(); });
+    // a click on the dimmed page beside the drawer closes it too, but not a text that was selected with the mouse and let go there
+    let downOut = false;
+    drawer.addEventListener('pointerdown', (event) => { downOut = event.target === drawer; });
+    drawer.addEventListener('click', (event) => { if (event.target === drawer && downOut) closeIncidentSettings(); });
     drawer.addEventListener('close', () => { drawer.classList.remove('is-closing'); });
+    // a text counts while it is typed: "change" comes only after the field is left, and Save would still be off then
+    drawer.addEventListener('input', (event) => { if (event.target.type === 'text') incidentsUpdateDirty(); });
     drawer.addEventListener('change', (event) => {
         const input = event.target;
         if (input.dataset.field === 'sensitivity') {
@@ -1243,6 +1285,7 @@ function readIncidentSettings() {
         const el = document.getElementById(id);
         if (el) advanced[key] = Number(el.value);
     });
+    INCIDENT_TEXTS.forEach((key) => { const el = document.getElementById(INCIDENT_FIELD_ID[key]); if (el) advanced[key] = el.value.trim(); });
     return {
         ...advanced,
         enabled: checked('incidents-enabled'),
@@ -1292,7 +1335,10 @@ async function saveIncidentSettings() {
     if (incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsSettingsData) return;
     const form = readIncidentSettings();
     const buttons = [document.getElementById('incidents-settings-save'), document.getElementById('incidents-settings-cancel')].filter(Boolean);
+    // a text typed while the save runs would count as saved, so the two fields wait for the answer
+    const texts = [...document.querySelectorAll('#incidents-drawer input[type="text"]')];
     incidentsSettingsBusy = true;
+    texts.forEach((el) => { el.readOnly = true; });
     buttons.forEach((b) => { b.disabled = true; });
     document.querySelectorAll('#incidents-drawer [aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'));
     incidentsSettingsStatus('Saving', '');
@@ -1305,6 +1351,9 @@ async function saveIncidentSettings() {
         }
         const { builtIn } = await incidentsFetch('/api/admin/aiops/settings'); // the file was damaged after this window was opened: every setting is saved, as it shows them
         const payload = incidentsSettingsData.problem || builtIn ? form : uiOnlyChanged(JSON.parse(incidentsDrawerSnapshot), form, incidentsSettingsData.settings);
+        // who to call and the number are one setting: the name from here never stands beside a number that somebody else saved
+        const pair = ['itName', 'itReach'];
+        if (payload.seen && pair.some((key) => key in payload)) pair.forEach((key) => { payload[key] = form[key]; payload.seen[key] = incidentsSettingsData.settings[key]; });
         // what this save changes; an allowed value that leaves the kiosk less watched is confirmed first
         const check = await incidentsFetch('/api/admin/aiops/settings/review', { method: 'POST', body: JSON.stringify(payload) });
         if ((check.warnings || []).length && !(await incidentsConfirmRisk(check))) {
@@ -1337,6 +1386,7 @@ async function saveIncidentSettings() {
         }
     } finally {
         incidentsSettingsBusy = false;
+        texts.forEach((el) => { el.readOnly = false; });
         const close = document.getElementById('incidents-settings-cancel');
         if (close) close.disabled = false;
         incidentsSaveButtonState();

@@ -36,7 +36,7 @@ router.get('/', auth.requireAuth, requestLimit.emailRefreshes, async (req, res) 
         // Check now asked too often (requestLimit.emailRefreshes): the email result is the kept one, and the card says why
         if (req.emailRefreshLimited) health.checks = health.checks.map((c) => (c.key === 'email' ? { ...c, limited: true } : c));
         // damaged settings files are told beside the checks, not as one: the background checks and the incidents do not use them
-        res.json({ success: true, health: { ...health, hidden, settingsFiles: settingsFile.problems(), offlineAfterBroken: Boolean(healthSettings.note().problem) } });
+        res.json({ success: true, health: { ...health, hidden, settingsFiles: settingsFile.problems(), itSupport: require('../aiops/settings').contact(), offlineAfterBroken: Boolean(healthSettings.note().problem) } });
     } catch (error) {
         console.error('❌ Health checks failed:', error);
         res.status(500).json({ success: false, error: 'Health checks failed: ' + error.message });

@@ -17,6 +17,7 @@ const seconds = (v) => (v % 3600 === 0 ? `${v / 3600} h` : v % 60 === 0 ? `${v /
 const minutes = (v) => (v % 60 === 0 && v >= 60 ? `${v / 60} h` : `${v} min`);
 const days = (v) => plural(v, 'day');
 const onOff = (v) => (v ? 'On' : 'Off');
+const named = (v) => v || 'nobody';
 
 // the drawer's own words for each value, in the drawer's order
 const FIELDS = [
@@ -35,6 +36,8 @@ const FIELDS = [
     ['clearAfterMinutes', 'Close an incident once it has been normal for', minutes],
     ['offerFixes', 'Offer fixes on incidents', onOff],
     ['faultEmails', 'Email every admin about faults', onOff],
+    ['itName', 'Who to call', named],
+    ['itReach', 'Phone or how to reach them', (v) => v || 'none'],
     ['fixDelayMinutes', '"Ask, then automatic" waits for an approval for', minutes],
     ['localAi', 'Local AI models', onOff]
 ];
