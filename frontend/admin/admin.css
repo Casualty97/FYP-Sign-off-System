@@ -11090,9 +11090,10 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* "Replay in the twin" under the four steps: the button, with what it does beside it, or under it when the sheet is narrow */
 .rf-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 12px 0 0; }
 /* the answer on top: the next action under the title, then the lines of the email and the leaf, then the folded steps */
-.rf-do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 11px 13px; border-radius: 12px; background: color-mix(in srgb, var(--wg-blue) 9%, transparent); }
+.rf-do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
 .rf-do p { flex: 1 1 200px; margin: 0; font-size: 14px; line-height: 1.45; text-wrap: pretty; }
-.rf-do > p:only-child { font-weight: 600; }
+.rf-do > p:only-child { padding: 9px 13px; border-radius: 10px; background: color-mix(in srgb, var(--wg-blue) 9%, transparent); font-weight: 600; }
+.mt-log.rf-next { grid-template-columns: 13px max-content minmax(0, 1fr); text-wrap: pretty; }
 .rf-sheet-in .mt-btn { height: 36px; font-size: 14px; }
 .rf-sheet-in .mt-file-meta, .rf-sheet-in .mt-soft, .rf-tree, .rf-next .ui-link { font-size: 14px; }
 .rf-sheet-in [data-rf][aria-disabled="true"] { opacity: 0.6; cursor: progress; }
