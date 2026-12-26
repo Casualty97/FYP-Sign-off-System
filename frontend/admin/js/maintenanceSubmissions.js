@@ -181,26 +181,33 @@ function rfDotItems(ids) {
     return ids.map((id) => rf.traces.get(id)).filter(Boolean).map(rfDotItem);
 }
 
+// at: when each part had ended, null when that was not recorded, so that a past moment leaves out what came after it
+// (maintenanceTwinPlan.past). The email starts after the answer, or after the save when nobody got one
 function rfDotItem(t) {
-    const o = rfOutcome(t), total = rfTotal(t), id = String(t.id);
+    const o = rfOutcome(t), total = rfTotal(t), id = String(t.id), savedAt = miMs(t.committed_at), left = rfLeft(t);
+    const after = (at, ms) => (at === null || ms === null ? null : at + ms);
     const slow = (key, ms) => { const j = rfUsual(id, t, key, ms); return !!j && j.state === 'slow'; };
     const timed = (text, ms) => (ms === null ? text : text + ' · ' + rfDur(ms));
     const emailMs = rfMs(t.email_ms);
+    let at = miMs(t.received_at);
+    const stages = RF_STAGES.map(([key, field, name]) => {
+        const ms = rfMs(t[field]);
+        at = after(at, ms);
+        return { ms, at, text: timed(name, ms), slow: slow(key, ms) };
+    });
+    const from = at === null ? savedAt : at;
     const email = t.email_state === 'sent' ? { state: 'sent', text: timed('Email sent', emailMs), slow: slow('email', emailMs) }
-        : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '' };
+        : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '', due: t.email_state === 'queued' };
     const walls = ['2d', '3d'].map((kind) => {
         const ms = rfMs(t['wall' + kind + '_ms']);
         // 0: the wall had it before the server knew that the save went through, so there is no time after the save
-        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms === 0 || ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms) };
+        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms === 0 || ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms), at: after(savedAt, ms) };
     }).filter(Boolean);
     return {
-        id, server: t.server, receivedAt: miMs(t.received_at),
-        stages: RF_STAGES.map(([key, field, name]) => {
-            const ms = rfMs(t[field]);
-            return { ms, text: timed(name, ms), slow: slow(key, ms) };
-        }),
-        end: { kind: o.kind, saved: o.saved, text: o.saved === true && total !== null ? o.pill + ' · ' + rfDur(total) : o.pill },
-        email, walls
+        id, server: t.server, receivedAt: miMs(t.received_at), stages, savedAt, left,
+        // without an answer the save decides, and it is known when that ended
+        end: { kind: o.kind, saved: o.saved, text: o.saved === true && total !== null ? o.pill + ' · ' + rfDur(total) : o.pill, at: at !== null || !left ? at : o.saved ? savedAt : o.saved === false ? stages[2].at : null },
+        email: { ...email, from, at: after(from, emailMs) }, walls
     };
 }
 
