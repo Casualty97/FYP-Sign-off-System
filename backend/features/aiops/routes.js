@@ -109,7 +109,7 @@ router.get('/status', auth.requireAuth, async (req, res) => {
             if (error.code === 'ER_NO_SUCH_TABLE') return NO_COUNTS;
             throw error;
         });
-        res.json({ success: true, status: { ...status, counts } });
+        res.json({ success: true, status: { ...status, counts, itSupport: settings.contact() } });
     } catch (error) { fail(res, error, 'load the status'); }
 });
 
