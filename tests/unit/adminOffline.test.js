@@ -48,10 +48,12 @@ test('no script of the admin pages comes from another host', () => {
             assert.ok(fs.existsSync(fileOf(address)), `${name}: ${address} is not in the project`);
         }
     }
+    // what these scripts load themselves: the whole folder, and the two of the wall that the page uses too
     const folder = path.join(FRONTEND, 'admin', 'js');
-    const files = fs.readdirSync(folder, { recursive: true }).filter((name) => name.endsWith('.js'));
+    const files = fs.readdirSync(folder, { recursive: true }).filter((name) => name.endsWith('.js')).map((name) => path.join(folder, name));
+    files.push(...scriptsOf(page('admin.html')).filter((address) => address.startsWith('/tree/')).map(fileOf));
     assert.ok(files.length > 40);
-    for (const name of files) assert.deepEqual(inScript(fs.readFileSync(path.join(folder, name), 'utf8')).filter(fromOutside), [], name);
+    for (const file of files) assert.deepEqual(inScript(fs.readFileSync(file, 'utf8')).filter(fromOutside), [], file);
 });
 
 test('no style of the admin pages comes from another host', () => {
@@ -81,7 +83,7 @@ test('git never changes a line end of Chart.js, and the package for the kiosk PC
     assert.deepEqual(require('../../scripts/install/build-package').selectFiles(files), files);
 });
 
-// ---- the words on an empty graph, with the page's own scripts and stand-ins for its elements
+// The words on an empty graph: the page's own scripts, with made up elements
 const PARTS = ['all', 'cpu', 'memory', 'gpu', 'disk'];
 function box(withNote) {
     const parts = [];
