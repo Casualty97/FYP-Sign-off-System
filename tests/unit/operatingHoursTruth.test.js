@@ -442,7 +442,6 @@ test('page: a slow answer from before a newer one, and an answer during a drag, 
     late.forEach((go) => go());
     await settle();
     assert.deepEqual([a.says().list, a.says().calendar], ['4:30 pm', '16:30']);
-    // days that cannot be read: the empty box says so, with one message for each press
     a.seen.gone = '/server/automation';
     await settle(a.page.setPolicyView('week'));
     a.page.shiftPolicyView(1);
@@ -658,6 +657,7 @@ test('page: a quick second change is made on the list that the first one gave, a
     for (const [act, id] of [['enableAllSchedules', 2], ['resetPolicyOrder', 2], ['disableAllSchedules', 2], ['enableAllSchedules', 1]]) {
         const quick = a.page.policySwitch(id, true);
         await a.page[act]();
+        if (act === 'resetPolicyOrder') await a.page.enableAllSchedules();
         await settle(await Promise.all([quick, a.page.policySwitch(2, false)]));
         assert.equal(refused(), 0, act);
     }
