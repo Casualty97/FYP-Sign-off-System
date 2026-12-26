@@ -1093,8 +1093,8 @@ test('the Hardware page tells that its file is broken, and its Settings never sa
     run(`let hardwareSaved = null; let hardwareProblem = null; let hardwareAlerts = null; let hardwareDrawerBusy = false; let hardwareDrawerWaiting = false; let said = ''; let form = null; let formAlerts = null; let filled = 0; let closed = 0;
         const hardwareLastOverview = null; const hardwareCharts = {}; const HARDWARE_SETTING_FIELDS = { interval: { key: 'intervalSeconds' }, retention: { key: 'retentionDays' } };
         function hardwareIsSystemAdmin() { return true; } function hardwareDrawerStatus(text) { said = text; } function closeHardwareSettings() { closed++; } function loadHardware() {} function hardwarePartWords() {} function fillHardwareAlertRows() {}
-        function hardwareFieldError() {} function readHardwareField(name) { return { value: form[HARDWARE_SETTING_FIELDS[name].key] }; } function readHardwareAlerts() { return { alerts: formAlerts }; } function hardwareAlertsDirty() { return JSON.stringify(formAlerts) !== JSON.stringify(hardwareAlerts); }
-        function fillHardwareDrawer() { filled++; form = { ...hardwareSaved }; formAlerts = JSON.parse(JSON.stringify(hardwareAlerts)); uiFileProblem('hardware-drawer-problem', hardwareProblem); }
+        function hardwareFieldError() {} function readHardwareField(name) { return { value: form[HARDWARE_SETTING_FIELDS[name].key] }; } function readHardwareAlerts() { return { alerts: formAlerts }; } function hardwareAlertsDiffer(lines) { return JSON.stringify(formAlerts) !== JSON.stringify(lines); } let hardwareShown = {};
+        function fillHardwareDrawer() { filled++; hardwareShown = { ...hardwareSaved, alerts: hardwareAlerts }; form = { ...hardwareSaved }; formAlerts = JSON.parse(JSON.stringify(hardwareAlerts)); uiFileProblem('hardware-drawer-problem', hardwareProblem); }
         ${parts('hardware.js', 'refillHardwareDrawer', 'saveHardwareSettings', 'hardwarePut', 'hardwareSaveAll')}`);
     clear();
     // the page itself: its line on top, and the drawer filled from the same answer

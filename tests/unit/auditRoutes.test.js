@@ -89,7 +89,7 @@ const OWN = {
     'POST /api/admin/maintenance/policy-change/:id/keep': ['KEEP_POLICY_CHANGE'],
     'POST /api/admin/lost-found-reports/:id/contact': ['VIEW_LOST_FOUND_CONTACT'],
     'POST /api/admin/lost-found-reports/export.csv': ['features/admin/routes.js', ['DOWNLOAD_LOST_FOUND_CSV']],
-    'PATCH /api/admin/lost-found-reports/:id/status': ['EDIT_LOST_FOUND_REPORT'],
+    'PATCH /api/admin/lost-found-reports/:id/status': ['EDIT_LOST_FOUND_REPORT', 'REOPEN_LOST_FOUND_REPORT'],
     'DELETE /api/admin/feedback/:id': ['DELETE_FEEDBACK', 'DELETE_FEEDBACK_DENIED'],
     'POST /api/admin/archive/delete-selected': ['DELETE_ARCHIVE_SELECTED', 'DELETE_ARCHIVE_FAILED'],
     'POST /api/admin/archive/delete-by-date': ['DELETE_ARCHIVE_BY_DATE', 'DELETE_ARCHIVE_BY_DATE_FAILED'],
