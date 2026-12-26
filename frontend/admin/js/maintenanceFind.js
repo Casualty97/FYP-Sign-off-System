@@ -137,7 +137,7 @@ function rfFoundRow(t, ref, data) {
 // beginning, so the nearest first is the order of the day there
 function rfFoundRows({ kind, query, data, rows, next }) {
     const ref = kind === 'newest' ? miMs(data.at) : kind === 'near' ? query.at : data.from, times = rows.map((t) => miMs(t.received_at)), last = next ? times.at(-1) : Infinity;
-    const place = (from, to) => Math.max(0, from - ref, ref - to), holes = data.recording ? data.recording.holes : [];
+    const place = (from, to) => Math.max(from - ref, ref - to), holes = data.recording ? data.recording.holes : [];
     return [
         ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, ref, data)]),
         ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-hole">' + miEsc(holeText(h, ref, times)) + '</p>'])

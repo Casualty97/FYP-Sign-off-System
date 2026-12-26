@@ -156,6 +156,7 @@ test('a chosen time is asked half a second after the last change or at once with
     assert.deepEqual(p.asks.slice(1).map((a) => a.url), ['/api/admin/twin/find?at=' + T(10, 6)]);
     p.type('2026-12-26', '00:05');
     p.key('Tab');
+    await p.pass(0);
     assert.equal(p.asks.length, 2, 'another key asks nothing at once');
     p.key('Enter');
     await p.pass(0);
@@ -229,10 +230,15 @@ test('closing a journey goes back to the same place in the list, and a second Es
     }
     await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(3, T(10, 40)), now: null });
     assert.match(p.found(), /^Nearest to 10:30 am/, 'an answer for a journey that was closed opens nothing');
+    // its late save replaced the row meanwhile, so it has another number now
+    await p.press('[data-trace="1"]');
+    await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(71, T(10, 31)), now: null });
+    await p.escape();
+    assert.equal(p.focused(), '71');
     // another list came while the journey was open: the keyboard goes to its top
     p.type('2026-12-26', '09:00');
     await p.pass(500);
-    await p.press('[data-trace="1"]');
+    await p.press('[data-trace="2"]');
     await p.last().ok(near(T(9, 0), [T(9, 1)], { traces: [row(77, T(9, 1))] }));
     assert.match(words(p.inner.innerHTML), /^Back to the list /, 'the open journey stays');
     assert.equal(p.say(), '', 'and nothing is said about the list under it');
