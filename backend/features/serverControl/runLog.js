@@ -47,7 +47,7 @@ const SOFT_NOTES = ['window-closed', 'terminated', 'exit', 'child-exit'];
 
 const ms = (value) => new Date(value).getTime();
 const valid = (value) => value !== null && value !== undefined && !Number.isNaN(ms(value));
-const clock = (value) => new Date(value).toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+const clock = (value) => new Date(value).toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 function duration(millis) {
     const minutes = Math.max(1, Math.round(millis / 60000));
@@ -224,12 +224,14 @@ function openUrl(url, { platform = process.platform, run = spawn } = {}) {
     }
 }
 
-// Asks until the kiosk server answers or `waitMs` is over. done(true | false)
-function waitForKiosk(deps, waitMs, done, startedMs = Date.now()) {
+// Asks until the kiosk server answers or `waitMs` is over. done(true | false). The wait is counted in questions and not
+// read from a clock: after a sleep, or when the clock is set, a kiosk server that is still starting would count as down
+function waitForKiosk(deps, waitMs, done) {
+    const pollMs = deps.pollMs || 3000;
     deps.probe((status) => {
         if (status && status.running) return done(true);
-        if (Date.now() - startedMs >= waitMs) return done(false);
-        setTimeout(() => waitForKiosk(deps, waitMs, done, startedMs), deps.pollMs || 3000);
+        if (waitMs <= 0) return done(false);
+        setTimeout(() => waitForKiosk(deps, waitMs - pollMs, done), pollMs);
     });
 }
 

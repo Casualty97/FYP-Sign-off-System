@@ -466,7 +466,6 @@
 //     function toggleScheduleStatus() - Toggle schedule active status 
 //     function enableAllSchedules()   - Enable all schedules 
 //     function disableAllSchedules()  - Disable all schedules 
-//     async function loadServerMode() - Load server control mode 
 //     async function toggleServerMode() - Toggle server control mode 
 //     function updateModeUI()         - Update mode UI display 
 //     async function checkServerStatus() - Check server status 
@@ -1133,8 +1132,13 @@ function toggleLoginPassword() {
 function handleLogout() {
     const username = sessionStorage.getItem('loggedUser');
     
+    // <Jun Kai start> The server said that the session of this page ended, so there is nothing to sign out of. By now the
+    // browser can hold a new session, from a sign in in another tab, and a sign out here would end that one
+    const ended = sessionExpiredHandled;
+    // <Jun Kai end>
+    
     // Log the logout
-    fetch('/api/admin/logout-audit', {
+    if (!ended) fetch('/api/admin/logout-audit', {
         method: 'POST',
         keepalive: true,
         headers: {'Content-Type': 'application/json'},
@@ -1143,7 +1147,7 @@ function handleLogout() {
     
     sessionStorage.clear();
     // <Jun Kai start> signing out also forgets "keep me signed in" here (the server deletes the token)
-    clearAdminRememberHint();
+    if (!ended) clearAdminRememberHint(); // the login page asks the server whether it still counts
     // A sign out from the button forgets the open page, so the next sign in starts on the Dashboard. A sign out by
     // itself (idle time or an ended session, which leave a note for the login page) keeps it, so signing in again
     // comes back to the same page. A page the next role may not open is never reopened (navigation.js).

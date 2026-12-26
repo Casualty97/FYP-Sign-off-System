@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { MIN_P50_SAMPLES, MIN_P95_SAMPLES, acrossRepeats } = require('./lab');
+const { rowsLine } = require('./steady');
 
 const ROOT = path.join(__dirname, '..', '..');
 const RESULTS = path.join(ROOT, 'backend', 'data', 'load-lab');
@@ -49,6 +50,19 @@ function workloadLines(r) {
 
 const rowOf = (s, { repeatCell = null, tablets = s.tablets } = {}) => `| ${repeatCell !== null ? `${repeatCell} | ` : ''}${tablets} | ${s.signedOff}/${s.visitors} | ${s.failed} | ${s.perMinute} | ${p50(s.ms.total)} | ${p95(s.ms.total)} | ${p95(s.server.lineMs)} | ${p95(s.server.saveMs)} | ${p95(s.leafMs)} | ${s.peak.cpuPercent}% |`;
 
+// what the table has no room for: the slowest 1%, the first and last third of the step, and the whole PC
+function stepLine(s, name) {
+    if (!s.tail || !s.overTime || !s.pc) return `${name}: the slowest 1%, both thirds and the load of the whole PC were not recorded (an older result).`;
+    const { first, last } = s.overTime;
+    const unit = (value, text) => (value === null || value === undefined ? 'not known' : `${value}${text}`);
+    return [
+        `${name}: ${s.tail.p99 === null ? `too few sign offs (${s.tail.n}) for a slowest 1%, the slowest one took ${sec(s.tail.max)}` : `the slowest 1% took ${sec(s.tail.p99)} or longer, the slowest one ${sec(s.tail.max)}`}.`,
+        first.p50 === null || last.p50 === null ? `Too few sign offs to compare the first third (${first.n}) with the last (${last.n}).` : `A typical sign off took ${sec(first.p50)} in the first third and ${sec(last.p50)} in the last third.`,
+        `The main server used ${unit(first.memoryMb, ' MB')}, then ${unit(last.memoryMb, ' MB')} (highest ${unit(s.peak.rssMb, ' MB')}).`,
+        `The whole PC was typically ${unit(s.pc.cpuTypical, '% busy')}, at most ${unit(s.pc.cpuPeak, '%')}, with at least ${unit(s.pc.freeMbLowest, ' MB')} of memory free.`,
+    ].join(' ');
+}
+
 function runSection(r) {
     const lines = [`## Run ${r.run} (${r.startedAt})`, ''];
     lines.push(...headerLines(r.header));
@@ -65,6 +79,8 @@ function runSection(r) {
         for (const s of r.steps) lines.push(rowOf(s, { repeatCell: withRepeat ? s.repeat : null }));
         if (r.recovery) lines.push(rowOf(r.recovery, withRepeat ? { repeatCell: 'recovery' } : { tablets: `${r.recovery.tablets} (recovery)` }));
         lines.push('');
+        for (const s of r.steps) lines.push(`- ${stepLine(s, `${Number.isInteger(s.repeat) && r.settings && r.settings.repeat > 1 ? `Repeat ${s.repeat}, at` : 'At'} ${s.tablets} tablet${s.tablets === 1 ? '' : 's'}`)}`);
+        lines.push(`- ${rowsLine(r.rows)}`, '');
         const repeated = acrossRepeats(r.steps);
         if (repeated.length) {
             lines.push('Across repeats (all sign offs of the same step size pooled):', '');

@@ -361,7 +361,7 @@ const PASSPORT_MAX_STAMPS = Object.keys(PASSPORT_STAMP_LABELS).length + Object.k
 function parsePassportMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -1119,7 +1119,7 @@ router.get('/school-summary', auth.requireAuth, auth.requireAdmin, (req, res) =>
         rows.forEach(row => {
             let metadata = {};
             try {
-                metadata = row.metadata ? JSON.parse(row.metadata) : {};
+                metadata = row.metadata ? Object(JSON.parse(row.metadata)) : {}; // <Jun Kai/> a damaged one can hold the word null
             } catch {
                 metadata = {};
             }
@@ -6840,6 +6840,13 @@ const notSaved = (res, err, sentence) => res.status(err.status || 500).json({ su
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
+// true when the change was refused: its page had read an older state than the list of now (policyChanges.newer)
+function olderPage(req, res, list, id) {
+  const no = policyChanges.newer(list, (req.body || {}).seen, id);
+  if (no) res.status(no.status).json({ success: false, ...no.body });
+  return Boolean(no);
+}
+
 // Where a saved policy ended up, for the toast on the page
 function placement(list, policy) {
   const index = list.indexOf(policy);
@@ -6859,7 +6866,7 @@ function placement(list, policy) {
 router.get('/server-schedules', auth.requireAuth, (req, res) => {
   try {
     const config = readSchedulesConfig();
-    res.json({ success: true, unknown: Boolean(config.unknown), schedules: config.schedules.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
+    res.json({ success: true, unknown: Boolean(config.unknown), ...policyChanges.forPage(config.schedules) });
   } catch (err) {
     console.error('❌ Error fetching schedules:', err);
     res.status(500).json({ success: false, error: 'Failed to load the policies' });
@@ -6897,6 +6904,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
   try {
     const config = policiesToChange();
     const index = config.schedules.findIndex((s) => s.id === scheduleId);
+    if (olderPage(req, res, config.schedules, scheduleId)) return;
     if (index === -1) return res.status(404).json({ success: false, error: 'Policy not found' });
     const existing = config.schedules[index];
     const checked = schedulePolicies.normalize(req.body || {}, existing);
@@ -6923,6 +6931,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
 router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const config = policiesToChange();
+    if (olderPage(req, res, config.schedules)) return;
     const body = req.body || {};
     let ordered;
     if (body.order === 'default') {
@@ -6950,8 +6959,9 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
   try {
     const again = policyChanges.saveAgain();
     if (!again || again.key !== (req.body || {}).key) return res.status(409).json({ success: false, error: 'This list has changed in the meantime. Load the page again.' });
+    const { schedules: before } = readSchedulesConfig();
     writeSchedulesConfig({ schedules: again.schedules });
-    kioskOpenState.reset();
+    kioskOpenState.noteChange({ readPolicies: () => before }, () => `${req.session.user.username} put the policies back`);
     console.log(`✅ The policy file was saved again with ${again.schedules.length} policies by ${req.session.user.username}`);
     res.json({ success: true, saved_count: again.schedules.length });
   } catch (err) {
@@ -6963,7 +6973,8 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
 // GET /api/admin/server-schedules/preview?days=7[&from=2026-11-10]  which policy decides each part of those days (up to
 // 42 days: the month calendar asks for a whole month);
 // manual: true in manual mode, where the policies are paused and the page shows the days empty
-router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
+// { preview } or { status, error }
+function policyPlan(req) {
   try {
     const days = Math.min(42, Math.max(1, parseInt(req.query.days, 10) || 7));
     const now = new Date();
@@ -6972,17 +6983,21 @@ router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.from));
       start = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
       if (!start || start.getMonth() !== Number(m[2]) - 1 || Math.abs(start - now) > 10 * 366 * 86400000) {
-        return res.status(400).json({ success: false, error: 'from must be a date like 2026-11-10, within 10 years of today' });
+        return { status: 400, error: 'from must be a date like 2026-11-10, within 10 years of today' };
       }
     }
     const { mode } = serverControl.readModeConfig();
     const { schedules, unknown } = readSchedulesConfig();
-    if (unknown) return res.status(503).json({ success: false, error: 'The policies are not known, so there is no plan to show.' });
-    res.json({ success: true, preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } });
+    if (unknown) return { status: 503, error: 'The policies are not known, so there is no plan to show.' };
+    return { preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } };
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
-    res.status(500).json({ success: false, error: 'Failed to build the preview' });
+    return { status: 500, error: 'Failed to build the preview' };
   }
+}
+router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
+  const { status, error, preview } = policyPlan(req);
+  res.status(status || 200).json(error ? { success: false, error } : { success: true, preview });
 });
 
 // POST /api/admin/server-schedules/check  { kind, id, policy, is_active }  what a change would do, before the page saves
@@ -7009,6 +7024,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
     const originalLength = config.schedules.length;
     
     config.schedules = config.schedules.filter(s => s.id !== scheduleId);
@@ -7045,6 +7061,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
     const schedule = config.schedules.find(s => s.id === scheduleId);
     
     if (!schedule) {
@@ -7081,6 +7098,7 @@ router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { /
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules)) return; // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = true;
@@ -7107,6 +7125,7 @@ router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { 
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules)) return; // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = false;
@@ -7405,12 +7424,17 @@ router.post('/parameters/vip-leaf/select', auth.requireAdmin, (req, res) => {
     }
 });
 
+// <Jun Kai/> Start, Close and Stop and hibernate are for manual mode
+const MANUAL_FIRST = 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open';
+
 // POST /api/admin/server/start
 // Manually start the kiosk service
 router.post('/server/start', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     console.log('▶️  Manual server start requested');
     // <Jun Kai start> a start by hand goes into the History list too, with who pressed it
     const username = (req.session.user && req.session.user.username) || 'unknown';
+    // the page has no Start button in automatic mode, so this comes from a page that still shows the other mode
+    if (serverControl.readModeConfig().mode === 'auto') return res.status(409).json({ success: false, error: MANUAL_FIRST });
     // a kiosk closed with Close kiosk opens again: the kiosk pages take their closed screen away by themselves
     const opened = Boolean(serverControl.readModeConfig().kioskClosed);
     try {
@@ -7488,9 +7512,7 @@ router.post('/server/restart', auth.requireAdmin, (req, res) => { // <Jun Kai/> 
 // admin page keeps working; the hibernate below is the button that puts the whole server PC to sleep.
 router.post('/server/close', auth.requireAdmin, (req, res) => {
     const username = (req.session.user && req.session.user.username) || 'unknown';
-    if (serverControl.readModeConfig().mode === 'auto') {
-        return res.status(409).json({ success: false, error: 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open' });
-    }
+    if (serverControl.readModeConfig().mode === 'auto') return res.status(409).json({ success: false, error: MANUAL_FIRST });
     if (serverControl.readModeConfig().kioskClosed) return res.json({ success: true, message: 'The kiosk is already closed' });
     try {
         serverControl.setKioskClosed(username);
@@ -7508,6 +7530,10 @@ router.post('/server/close', auth.requireAdmin, (req, res) => {
 // Manually stop the kiosk service
 router.post('/server/stop', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     const username = (req.session.user && req.session.user.username) || 'unknown';
+    // <Jun Kai start>
+    const { mode } = serverControl.readModeConfig();
+    if (mode !== 'manual') return res.status(409).json({ success: false, error: mode === 'auto' ? MANUAL_FIRST : 'The mode is not known. Choose it again on Operating Hours first.' });
+    // <Jun Kai end>
     console.log('⏹️  Manual stop requested by', username);
     res.json({ success: true, message: 'Computer entering hibernate mode. Please wait...' });
     // let the response reach the page first
@@ -7553,13 +7579,21 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
     };
     
     // <Jun Kai start>
-    // the same mode saved again (after its file was damaged) is no switch: Close kiosk stays, and so does the History
+    // Close kiosk stays until Start kiosk is pressed: automatic mode only sets it aside (openState.js)
     const before = readModeConfig();
-    if (before.mode === mode && before.kioskClosed) config.kioskClosed = before.kioskClosed;
+    const closed = before.kioskClosed;
+    if (closed) config.kioskClosed = closed;
     writeModeConfig(config);
+    // the same mode saved again (after its file was damaged) is no switch, so the History gets no line
     if (before.mode === mode) return res.json({ success: true, mode, again: true, message: `${mode.toUpperCase()} mode was saved again` });
     console.log(`✅ Server mode changed to ${mode.toUpperCase()} by ${config.updated_by}`);
     serverControl.recordEvent('mode', mode === 'auto' ? `Automatic mode was switched on by ${config.updated_by}: the policies decide when the kiosk runs` : `Manual mode was switched on by ${config.updated_by}: the policies are paused`);
+    kioskOpenState.noteChange({ readMode: () => before.mode, readClosed: () => closed }, (is) => {
+      const switched = `${config.updated_by} switched ${mode === 'auto' ? 'automatic' : 'manual'} mode on`;
+      if (mode === 'manual') return is.open ? switched : `${switched}, and ${closed.by || 'somebody'} had closed the kiosk with Close kiosk before`;
+      if (is.open) return `${switched}. ${closed.by || 'Somebody'} had closed it with Close kiosk`;
+      return `${switched} (${is.closedBy ? `"${is.closedBy}" keeps it closed now` : 'no Active policy covers this moment'})`;
+    });
     // <Jun Kai end>
     
     res.json({
@@ -7589,7 +7623,10 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
             platform: process.platform,
             health,
             // <Jun Kai start> whether the kiosk page is open now (the kiosk pages' own answer), who closed it by
-            // hand, and the server PC's name for the hibernate warning
+            // hand, and the server PC's name for the hibernate warning. The mode and the key of the policies tell an
+            // open Operating Hours page that somebody else changed them
+            mode: serverControl.readModeConfig().mode,
+            list_key: policyChanges.forPage(readSchedulesConfig().schedules).key,
             kiosk: kioskOpenState.current(),
             closed_by_admin: serverControl.readModeConfig().kioskClosed || null,
             server_name: require('os').hostname()
@@ -7601,12 +7638,15 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
 // GET /api/admin/server/automation
 // What the scheduler will do next: mode, next stop and start, wake timer state, recent automatic actions
 router.get('/server/automation', auth.requireAuth, (req, res) => {
-    // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it)
+    // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it). With ?days= and ?from= the policies and
+    // the calendar of those days come along, read in the same moment, so the page never shows two states at once
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 10));
     const again = policyChanges.saveAgain();
     const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask, key: again.key } };
     if (again && again.note) files.policies.problem = again.note;
-    scheduler.getStatus((automation) => res.json({ success: true, automation, files }), { limit });
+    const { schedules, unknown } = readSchedulesConfig();
+    const page = req.query.days === undefined ? {} : { list: { unknown: Boolean(unknown), ...policyChanges.forPage(schedules) }, plan: policyPlan(req) };
+    scheduler.getStatus((automation) => res.json({ success: true, automation, files, ...page }), { limit });
     // <Jun Kai end>
 });
 

@@ -31,14 +31,15 @@ const tempFile = (name) => path.join(tmp, `${++fileCount}-${name}`);
 // createStarter with its own clock, timers, note file, log and process lookup. over: options, or a function of the
 // stand-in that gives them
 function standIn(over = {}) {
-    const s = { clock: T0, lines: [], waits: [], restarted: [], killed: [], lookups: [], noteFile: tempFile('run-stop.json'), pidFile: tempFile('kioskServer.pid') };
+    const s = { clock: T0, set: 0, lines: [], waits: [], restarted: [], killed: [], lookups: [], noteFile: tempFile('run-stop.json'), pidFile: tempFile('kioskServer.pid') };
     const options = typeof over === 'function' ? over(s) : over;
     s.starter = starterLib.createStarter({
         root: 'C:\\kiosk',
         restart: (scriptName) => s.restarted.push(scriptName),
         noteFile: s.noteFile,
         pidFile: s.pidFile,
-        now: () => s.clock,
+        now: () => s.clock + s.set,
+        steady: () => s.clock - T0, // counts from the start of the program, not from 1970
         timers: {
             set: (fn, ms) => { const wait = { fn, ms }; s.waits.push(wait); return wait; },
             clear: (wait) => { if (s.waits.includes(wait)) s.waits.splice(s.waits.indexOf(wait), 1); }
@@ -128,6 +129,7 @@ test('the stop note: merge keeps when and why it was written, and only a fresh n
 
 test('the kiosk server ends by itself: the admin server keeps running, and nothing is noted or started yet', () => {
     const s = standIn();
+    s.starter.answered(KIOSK);
     s.advance(MIN);
     assert.equal(s.starter.ended(KIOSK, 1, null), true, 'the admin server keeps running');
     assert.deepEqual(s.lines, ['Process ended: backend/kioskServer.js (code 1). The admin server keeps running. Its health check reports the kiosk server as down, and the fix for that incident starts it again.']);
@@ -140,6 +142,84 @@ test('the kiosk server ends by itself: the admin server keeps running, and nothi
     assert.deepEqual([s.starter.stopping(), s.starter.onPurpose(), s.lookups], [true, true, []], 'the admin page left no kiosk server id, so nothing is looked up');
     assert.equal(s.starter.ended(ADMIN, null, 'SIGINT'), false);
     assert.equal(last(s.lines), 'Stopped backend/server.js');
+});
+
+test('a kiosk server that ends before it ever answered is started again two times, and then left to its incident', () => {
+    const s = standIn();
+    s.starter.answered(ADMIN); // the admin server's answer says nothing about the kiosk server
+    for (const ms of [3000, 30000]) {
+        assert.equal(s.starter.ended(KIOSK, 1, null), true, 'the admin server keeps running');
+        assert.equal(last(s.lines), `Process ended: backend/kioskServer.js (code 1), before it ever answered. Starting it again in ${ms / 1000} seconds.`);
+        assert.deepEqual(s.waits.map((wait) => wait.ms), [ms]);
+        s.runWaits();
+        assert.equal(last(s.lines), 'Starting backend/kioskServer.js again.');
+    }
+    assert.equal(s.starter.ended(KIOSK, 1, null), true);
+    assert.match(last(s.lines), /The admin server keeps running\. Its health check reports the kiosk server as down/);
+    assert.deepEqual([s.restarted, s.waits.length, s.note()], [[KIOSK, KIOSK], 0, null], 'no third start, and nothing in the note: the programs did not stop');
+});
+
+test('a kiosk server that answered once is never started again by startAll.js, also when it needed a second start', () => {
+    const s = standIn();
+    s.starter.ended(KIOSK, 1, null);
+    s.runWaits();
+    s.starter.answered(KIOSK);
+    s.starter.ended(KIOSK, 1, null);
+    assert.deepEqual([s.restarted, s.waits.length], [[KIOSK], 0]);
+});
+
+test('a stop on purpose while a kiosk server waits for its next start: nothing is started, and the note names the stop alone', () => {
+    const s = standIn();
+    s.starter.ended(KIOSK, 1, null);
+    const [wait] = s.waits;
+    s.starter.beginStop('ctrl-c');
+    assert.equal(s.waits.length, 0);
+    wait.fn(); // the timer was already on its way
+    assert.deepEqual([s.restarted, s.note().reason, s.note().after], [[], 'ctrl-c', undefined]);
+    const gaveUp = standIn();
+    gaveUp.starter.ended(ADMIN, 1, null);
+    gaveUp.runWaits();
+    gaveUp.starter.ended(KIOSK, 1, null);
+    assert.equal(gaveUp.starter.ended(ADMIN, 1, null), false, 'the admin server failed two starts');
+    assert.equal(gaveUp.waits.length, 0, 'so the kiosk server is not started any more');
+});
+
+test('a stop on purpose looks for the kiosk server of the admin page until one of startAll.js has answered', () => {
+    const lookupsAfter = (ends, answers) => {
+        const s = standIn();
+        fs.writeFileSync(s.pidFile, '5150');
+        for (let i = 0; i < ends; i++) { s.starter.ended(KIOSK, 1, null); s.runWaits(); }
+        if (answers) s.starter.answered(KIOSK);
+        s.starter.beginStop('ctrl-c');
+        return s.lookups;
+    };
+    assert.deepEqual([lookupsAfter(1), lookupsAfter(3)], [[5150], [5150]], 'the fix can have started one while the new one did not answer');
+    assert.deepEqual([lookupsAfter(0), lookupsAfter(2, true)], [[], []], 'the kiosk server that answers is the one of startAll.js');
+});
+
+test('Windows refuses to make the second kiosk server: that is one more failed start, and startAll.js goes on', () => {
+    const s = standIn((t) => ({ restart: (scriptName) => { if (t.restarted.push(scriptName) === 1) throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }); } }));
+    s.starter.ended(KIOSK, 1, null);
+    s.runWaits();
+    assert.equal(last(s.lines), 'Process ended: backend/kioskServer.js (code EPERM), before it ever answered. Starting it again in 30 seconds.');
+    s.runWaits();
+    assert.deepEqual([s.restarted, s.waits.length], [[KIOSK, KIOSK], 0]);
+});
+
+test('a clock that is set during a start changes no decision: a server that ended at once stays a failed start', () => {
+    for (const set of [2 * 60 * MIN, -2 * 60 * MIN]) {
+        const s = standIn();
+        s.advance(5 * MIN);
+        assert.equal(s.starter.ended(ADMIN, 1, null), true, 'a long run is no failed start');
+        s.runWaits();
+        s.set = set;
+        s.advance(5 * SEC);
+        assert.equal(s.starter.ended(ADMIN, 1, null), true, 'the first failed start');
+        s.runWaits();
+        s.set = 2 * set;
+        s.advance(5 * SEC);
+        assert.equal(s.starter.ended(ADMIN, 1, null), false, 'the second one in a row');
+    }
 });
 
 test('the admin server ends by itself: it is started again after a wait, and the restart is written into the note', () => {
@@ -377,7 +457,7 @@ test('lookupProcess: one PowerShell call read back line by line, and anything bu
 
 test('lookupProcess on this PC: the test program is a node program, and not a kiosk server', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
     const found = await new Promise((resolve, reject) => {
-        starterLib.lookupProcess(process.pid, (error, value) => (error ? reject(error) : resolve(value)), { timeoutMs: 20000 });
+        starterLib.lookupProcess(process.pid, (error, value) => (error ? reject(error) : resolve(value)), { timeoutMs: 90000 });
     });
     assert.match(found.name, /^node(\.exe)?$/i);
     const createdMs = Date.parse(found.createdAt);

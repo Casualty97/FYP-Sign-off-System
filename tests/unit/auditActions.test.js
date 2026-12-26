@@ -140,7 +140,9 @@ const overlay = () => {
 test('each action leaves one row, with its text from the answer, the saved settings or the address', async (t) => {
     const saw = new Set();
     const leaves = async (route, body, row, more) => {
-        const { status, text } = await send(route, body, more);
+        // a change of a policy, or of the whole list, is sent with the key of what the page had read
+        const { key, schedules: [one] } = require('../../backend/features/serverControl/policyChanges').forPage(require('../../backend/features/serverControl/control').readSchedulesConfig().schedules);
+        const { status, text } = await send(route, route.includes('/server-schedules/') ? { ...body, seen: route.startsWith('POST') ? key : one.key } : body, more);
         const [entry, ...rest] = entries();
         assert.equal(status, 200, `${route}: ${text}`);
         assert.ok(entry, `${route}: no row`);
@@ -264,6 +266,7 @@ test('a request that is refused, finds no record or changes nothing leaves no ro
         const { status, answer } = await send(route, { email: 'mei@example.test' });
         assert.deepEqual([status, answer.success, rows()], [200, false, []], route);
     }
+    require('../../backend/features/serverControl/control').setKioskClosed(null); // closed by a test above, and only Start kiosk ends that
     await send('POST /api/admin/server/mode', { mode: 'manual' });
     await send('POST /api/admin/server/close');
     assert.equal(rows().length, 2);

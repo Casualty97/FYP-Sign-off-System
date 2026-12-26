@@ -748,7 +748,8 @@ function mtTwinReplayNow() {
 const MT_PLAY_SPAN_MS = 24 * 60 * 60 * 1000;
 // a saved moment further than this from a clicked moment is not "that time" any more
 const MT_PLAY_NEAR_MS = 15 * 60 * 1000;
-const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+// 8 days are kept, so a weekday can be there twice: the older one has its date
+const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'short', ...(mtPlayNow() - ms > 6 * 86400000 ? { day: 'numeric', month: 'short' } : {}), hour: 'numeric', minute: '2-digit' });
 // The three stops of an incident (maintenancePlayback.incidentStops), for the incident open at the moment shown. The
 // incident stays chosen while its stops are used, so the row does not vanish once "5 min before" lands outside it.
 const MT_STOP_KEYS = ['before', 'worst', 'after'];
