@@ -70,8 +70,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | archive | auto-archive never runs when the PC hibernates every night (now checked at start and every 15 minutes, once per Singapore day; shipped default off) | old 6466 | feat/role3-archive |
 | open | archive | no new sign off is temporary, so the clean-up only meets the old ones, and both servers look at the same old rows again at every run (nothing is cleared twice or too early any more, see docs/features/archive.md) | archive/retention.js | |
 | fixed | archive | CSV export turned 0 into a blank, had no formula neutralisation and printed raw Date strings. The cells of the CSV files the server builds go through `backend/core/csv.js`, and the audit page's own download follows the same rules: 0 is kept, a date is YYYY-MM-DD HH:mm:ss in Singapore time, and text that starts with = + - @ gets a ' in front | core/csv.js | 19 Nov 2026 |
-| open | email | initEmailService always reports success | email/service.js 1085 | |
-| open | email | transport reloads only in the server.js process; the kiosk server keeps stale credentials; custom provider insists on user and password | email/service.js | |
+| fixed | email | initEmailService always reports success | email/service.js 1085 | 26 Dec 2026 |
+| fixed | email | transport reloads only in the server.js process; the kiosk server keeps stale credentials | email/service.js | 26 Dec 2026 |
+| open | email | custom provider insists on user and password | email/service.js | |
 | fixed | email | the visitor name was inserted raw into the thank-you HTML. It is escaped since the email was redone on 12 Nov 2026 (confirmed on 19 Nov 2026 by building the email with a name full of tags) | email/service.js 1266 | 12 Nov 2026 |
 | fixed | parameters | settings files were written straight over the old file; a corrupt parametersConfig.json was silently replaced by the defaults. The kiosk settings, mail account, badge emails, form texts and pledge topics are swapped in whole now, and a damaged file is copied first and named on System Health (docs/features/parameters.md). Since 24 Dec 2026 a running server also goes on with the settings it read last, for the kiosk, archive, detection and sign in settings, and no archive starts while its settings cannot be used | core/settingsFile.js | 23 and 24 Dec 2026 |
 | open | assets, analysis | the Bluetooth assets file and the cache settings file are still written straight over the old file | assets/store.js 15 and 54, analysis/cacheStore.js 189 | |
@@ -116,9 +117,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | upload page keeps the previous visitor's photo preview and an enabled Continue | old 3108 | |
 | open | kiosk page | theme reset leaves a stale overlay preview | old 2268 | |
 | open | kiosk page | the keepsake shows the raw unframed capture | old 3880, 5146 | |
-| open | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | |
-| open | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | |
-| open | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | |
+| fixed | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | 26 Dec 2026, in the answer of the server |
+| fixed | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | 26 Dec 2026, in the answer of the server |
+| closed | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | a photo stays the visitor's choice. The rule only counts while taking photos is switched off, and Kiosk Settings says so |
 | open | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails | old 1018 | |
 | open | kiosk page | camera has no in-flight guard; Back during getUserMedia leaves the camera on | old 3648 | |
 | open | kiosk page | capture countdown is never cancelled on navigation | old 3740 | |
@@ -137,9 +138,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | Lost and Found openers are inside HTML comments | feedback.html 155, 944 | |
 | open | kiosk page | overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are in the settings file but read by nothing (the Upload limits card of Kiosk Settings is gone) | parameters.js | |
 | fixed | feedback routes | submit-feedback answered "success" before anything was saved; DB failures were only logged | old 718 | 586b308 |
-| open | feedback routes | the "Photo Thank You Email" toggle cannot stop the email; photo attached unconditionally | old 706, 743 | |
+| fixed | feedback routes | the "Photo Thank You Email" toggle cannot stop the email; photo attached unconditionally | old 706, 743 | 26 Dec 2026 |
 | fixed | feedback routes | device and theme went unsanitised into filenames (path traversal); a userName that is not text was a 500 | old 474, 556 | 18a6f41, 87b5907 |
-| open | feedback routes | school-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal | old 409 | |
+| fixed | feedback routes | school-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal | old 409 | 26 Dec 2026 |
 | fixed | feedback routes | GET /api/feedback/test-db never answered; /languages/languages.json served a missing file | old 1510, 1594 | both routes removed, 23 Dec 2026 |
 | fixed | feedback routes | POST /send-email with an empty photoFilename marked every feedback row email_sent=1 | old 1386 | cc53715 |
 | open | feedback routes | visitors are told the email is on its way before the transporter is known to work; failures leave no trace | old 706 | |
@@ -189,7 +190,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | Status | Area | Problem | Where | Fixed in |
 |---|---|---|---|---|
 | fixed | VIP | Remove button broke for names with an apostrophe | admin/js/vips.js | e71ff16 |
-| open | lost and found | the staff alert email's "View attached item photo" is a relative link and nothing is attached | feedback/routes.js (old 1535) | |
+| fixed | lost and found | the staff alert email's "View attached item photo" is a relative link and nothing is attached | feedback/routes.js (old 1535) | 26 Dec 2026 |
 
 ## Standing reminders
 
