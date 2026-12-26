@@ -136,15 +136,6 @@ function photoEntryName(table, id, column, dbPath) {
     return `photos/feedback/${id}-${column === 'processed_photo_path' ? 'processed' : 'raw'}.${safeExt}`;
 }
 
-// The button "Check folder". Windows answers access() from the read only mark alone and never from the permissions, so
-// only a real file proves that the server may write. A folder that does not exist yet is not made by the check
-async function testFolder(folder) {
-    const report = await checkFolder(folder);
-    if (report.problem || !report.exists) return report;
-    return prepareFolder(report.path).then(() => ({ ...report, tested: true }),
-        () => ({ ...report, tested: true, writable: false, problem: 'The server cannot write to this folder.' }));
-}
-
 // Every photo path of the selected rows: which files exist, which go into the zip, which are missing
 async function planPhotos(feedbackRows, lostFoundRows, includePhotos) {
     const wanted = [];
@@ -201,7 +192,7 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
 }
 
 module.exports = {
-    DEFAULT_FOLDER, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, testFolder, prepareFolder,
+    DEFAULT_FOLDER, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
     pathExists, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
 };
 // <Jun Kai end>
