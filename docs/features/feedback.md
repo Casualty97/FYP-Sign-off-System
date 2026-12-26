@@ -113,6 +113,10 @@ What a visitor is told when something goes wrong (the end of POST /submit-feedba
 - face-api script and model come from the internet; offline, every capture and upload fails with a camera error (old 1170, 3655).
 - Upload size is checked on the JPEG file but the server checks the re-encoded PNG (old 3331; routes 466).
 - Fixed 26 Dec 2026: one failed questions fetch disabled the feedback step until a reload.
+- On a phone (390 wide) the bear stands on the right half of Submit on the last check, so a tap in the middle of the button does nothing (seen 26 Dec 2026).
+- The upload page always says "Upload a photo to run face detection.", also while it checks and after a photo is accepted: photo.js gives updateFaceDetectionStatus() the element, and it wants the id.
+- After the first return to the start page the capture button says "Capture Photo" in English in every language.
+- A thank you page that goes back by itself shows "Session timed out. Please start again.", although the sign off is saved.
 - form-ui background overrides the parameters background on every return to landing (old 5846).
 - Idle warning and timeout toast appear on the landing page itself (old 2165).
 - confirmStyle writes its error to an alert on a hidden page (old 4590).
