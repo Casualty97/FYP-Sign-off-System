@@ -48,7 +48,7 @@
         page = byId('maintenance-page');
         D.block = make('div', 'day-block');
         D.block.setAttribute('aria-hidden', 'true');
-        D.said = make('p', 'day-said');
+        D.said = make('p', 'day-said', '<span></span> <span aria-hidden="true"></span>');
         D.said.hidden = true;
         D.found = make('p', 'day-found');
         D.found.setAttribute('aria-hidden', 'true');
@@ -62,12 +62,13 @@
         D.now = part('now', 'Now');
         D.today = part('today', 'Today');
         D.next = part('next', 'Next');
+        D.at = make('p', 'day-at');
+        D.now.after(D.at);
         D.fig = make('div', 'day-fig');
         // on a phone the picture waits behind this button
-        D.show = make('button', 'day-show', 'Show the centre');
+        D.show = make('button', 'day-show', 'Show the map');
         D.show.type = 'button';
-        D.show.setAttribute('aria-expanded', 'false');
-        D.show.addEventListener('click', () => D.show.setAttribute('aria-expanded', String(D.show.getAttribute('aria-expanded') !== 'true')));
+        D.show.addEventListener('click', () => { const open = !D.show.hasAttribute('data-open'); put(D.show, 'data-open', open ? '' : null); say(D.show, open ? 'Hide the map' : 'Show the map'); });
 
         // CPU, Memory, GPU and Disk as a row: a click does what a click on their tile in the picture does
         D.load = make('button', 'day-hw', MT_READ.map(([k, name]) => '<span data-k="' + k + '"><em>' + name + '</em><b></b><i><u></u></i><small></small></span>').join(''));
@@ -106,6 +107,13 @@
         // the cross of a cut line lives in the drawing of the lines
         D.cross = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         D.cross.setAttribute('class', 'day-cross');
+        // the pledgeboard needs the kiosk server too. The product's table of parts says so, its map does not draw that line yet
+        D.lines = { ...mt.el.edge };
+        if (!D.lines.kp && maintenanceDependencies.EDGES.some((e) => e.key === 'kp')) {
+            D.lines.kp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            D.lines.kp.dataset.e = 'kp';
+            mt.el.svg.append(D.lines.kp);
+        }
         mt.el.svg.append(D.cross);
 
         // what was found folds behind its heading
@@ -114,6 +122,16 @@
         byId('mt-fault').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && isHead(e)) { e.preventDefault(); unfold(); } });
         ['pointerdown', 'keydown'].forEach((k) => page.addEventListener(k, () => { D.hand = performance.now(); }, true));
         D.today.addEventListener('click', openRow);
+    }
+    // where the picture stands in the document, so the keyboard meets it where the eye does: on a phone behind Now, in one
+    // column and as the wide figure over the day, else beside it
+    const PHONE = matchMedia('(max-width: 560px)'), COLUMN = matchMedia('(max-width: 975px), (min-width: 1025px) and (max-width: 1199px)');
+    function settleFigure() {
+        const by = PHONE.matches ? byId('mt-part-slot') : D.col, over = !PHONE.matches && (COLUMN.matches || page.hasAttribute('data-day-wide'));
+        if ((over ? D.fig.nextElementSibling : D.fig.previousElementSibling) === by) return;
+        const held = D.fig.contains(document.activeElement) ? document.activeElement : null;
+        if (over) by.before(D.fig); else by.after(D.fig);
+        if (held) held.focus({ preventScroll: true });
     }
     function unfold() {
         put(page, 'data-day-open', page.hasAttribute('data-day-open') ? null : '');
@@ -124,6 +142,7 @@
     function widen() {
         put(page, 'data-day-wide', page.hasAttribute('data-day-wide') ? null : '');
         sync();
+        D.wider.focus({ preventScroll: true });
     }
 
     // ---- which form the page has now ----
@@ -131,10 +150,11 @@
     // The panel belongs to the block only when it is about the fault that the sentence names
     function form() {
         const band = byId('mt-band'), fault = byId('mt-fault'), s = band.dataset.s, go = (mt.band && mt.band.said.go) || {};
-        const tone = s === 'fault' || s === 'warn' ? s : null, inc = go.first || null;
+        const back = s === 'fixing' && !!mt.band && !!mt.band.v.back;
+        const tone = s === 'fault' || s === 'warn' ? s : back ? 'gone' : null, inc = go.first || null;
         const open = !fault.hidden && fault.dataset.built === '1';
-        const panel = !open ? null : tone && inc && mi.faultId === String(inc.id) ? 'block' : 'day';
-        put(band, 'data-day', answer(s, !!(mt.band && mt.band.v.back)));
+        const panel = !open ? null : tone && !back && inc && mi.faultId === String(inc.id) ? 'block' : 'day';
+        put(band, 'data-day', answer(s, back));
         put(page, 'data-day-block', tone);
         put(page, 'data-day-panel', panel);
         // the simple next step is one row: the button and the words beside it. Every other help keeps its own form
@@ -168,19 +188,26 @@
         const day = b.replace(/\d+:\d+ [ap]m$/, '');
         return (a.endsWith(tail) ? a.slice(0, -3) : a) + ' to ' + (day && a.startsWith(day) ? b.slice(day.length) : b);
     }
-    function paintDay(rows, above) {
+    // an open fault lasts until now. One that the newest check did not find any more lasted until it was last seen
+    function lasted(inc) {
+        const done = miDone(inc), over = !done && ['gone', 'fixed'].includes(miOver(inc));
+        return { from: ms(inc.opened_at), to: done ? ms(inc.resolved_at) : over ? ms(inc.last_seen_at) : Date.now(), past: done || over };
+    }
+    // the incidents, newest first by their end. named: the one that the headline speaks about, so its row does not explain it again
+    function paintDay(rows, above, named) {
         const part = D.today.parentElement, none = !rows.length && above;
         if (part.hidden !== none) part.hidden = none;
-        const shown = D.all ? rows : rows.slice(0, 3);
-        const html = !shown.length ? '<p class="day-none">' + (incidentsError ? 'Could not be read just now.' : incidentsLoadedAt ? 'No incidents in the past 7 days.' : 'Loading incidents') + '</p>' : shown.map((r) => {
-            const inc = r.id ? miIncident(String(r.id)) : null, from = inc ? ms(inc.opened_at) : NaN;
-            // an open fault lasts until now. One that the newest check did not find any more lasted until it was last seen
-            const over = !!inc && !r.done && ['gone', 'fixed'].includes(miOver(inc)), to = !inc ? NaN : r.done ? ms(inc.resolved_at) : over ? ms(inc.last_seen_at) : Date.now(), past = r.done || over;
-            const mins = (to - from) / 60000, tag = r.id ? 'button' : 'div';
-            // a check is a moment and has a mark, a fault lasted and has a bar
-            const mark = Number.isFinite(mins) ? ' data-day="' + (past ? 'closed' : r.kind === 'bad' ? 'fault' : 'warn') + '" data-long="' + (mins < 5 ? 1 : mins <= 30 ? 2 : 3) + '"' : ' data-day="' + ({ bad: 'fault', look: 'warn' }[r.kind] || 'ok') + '"';
-            return '<' + tag + (r.id ? ' type="button" title="Open the incident file" data-inc="' + miEsc(r.id) + '"' : '') + ' class="day-row"><time>' + miEsc(Number.isFinite(from) && Number.isFinite(to) && past ? span(from, to) : miClock(r.at)) + '</time><i' + mark + '></i><b>' + miEsc(r.title) + '</b>' + (r.how ? '<span>' + miEsc(r.how) + '</span>' : '') + '</' + tag + '>';
-        }).join('') + (rows.length > shown.length ? '<button type="button" class="day-more">Show all of today</button>' : '');
+        const list = rows.map((r) => {
+            const inc = miIncident(String(r.id));
+            return { r, ...(inc ? lasted(inc) : { from: NaN, to: r.ms, past: r.done }) };
+        }).sort((p, q) => q.to - p.to);
+        const shown = D.all ? list : list.slice(0, 3);
+        const html = !shown.length ? '<p class="day-none">' + (incidentsError ? 'Could not be read just now.' : incidentsLoadedAt ? 'No incidents in the past 7 days.' : 'Loading incidents') + '</p>' : shown.map(({ r, from, to, past }) => {
+            const mins = (to - from) / 60000;
+            // a fault lasted, so it has a bar in one of three lengths
+            const bar = 'data-day="' + (past ? 'closed' : r.kind === 'bad' ? 'fault' : 'warn') + '" data-long="' + (mins > 30 ? 3 : mins >= 5 ? 2 : 1) + '"', how = r.how ? '<span' + (named === String(r.id) ? ' class="day-hide"' : '') + '>' + miEsc(r.how) + '</span>' : '';
+            return '<button type="button" title="Open the incident file" data-inc="' + miEsc(r.id) + '" class="day-row"><time>' + miEsc(Number.isFinite(from) && Number.isFinite(to) && past ? span(from, to) : miClock(r.at)) + '</time><i ' + bar + '></i><b>' + miEsc(r.title) + '</b>' + how + '</button>';
+        }).join('') + (list.length > shown.length ? '<button type="button" class="day-more">Show all of today</button>' : '');
         if (D.rows === html) return;
         const held = D.today.contains(document.activeElement) ? document.activeElement.dataset.inc : null;
         D.rows = html;
@@ -221,23 +248,23 @@
         say(D.when, Number.isFinite(at) ? 'The centre at ' + clock(at) + '.' : '');
         const wide = page.hasAttribute('data-day-wide');
         // the live twin has a larger view of its own
-        say(D.wider, wide ? 'Smaller' : 'Larger');
+        say(D.wider, wide ? 'Smaller view' : 'Larger view');
         if (D.wider.hidden !== (!wide && !mt.el.twin.hidden)) D.wider.hidden = !wide && !mt.el.twin.hidden;
         D.view.forEach((b) => { const own = mt.el.view[b.dataset.view]; put(b, 'aria-pressed', own.getAttribute('aria-pressed')); if (b.disabled !== own.disabled) b.disabled = own.disabled; });
     }
 
-    // ---- the headline: 52 px, or the first smaller size that keeps it to two lines ----
+    // ---- the headline: the short good news 72 px, else 52 px or the first smaller size that keeps it to two lines ----
     function fit() {
-        const h = byId('mt-verdict'), wide = h.clientWidth;
+        const h = byId('mt-verdict'), wide = h.clientWidth, good = byId('mt-band').dataset.day === 'ok';
         if (!wide) return;
-        const key = [h.textContent, D.said.hidden ? '' : D.said.textContent, wide].join('|');
+        const key = [h.textContent, good, wide, innerHeight].join('|');
         if (key === D.fit) return;
         D.fit = key;
         const most = innerWidth > 1024 ? 2 : innerWidth > 480 ? 3 : 4;
-        for (const size of [null, 40, 32]) {
+        for (const size of good ? ['72', null, '40', '32'] : [null, '40', '32']) {
             put(page, 'data-day-size', size);
-            const css = getComputedStyle(h), high = parseFloat(css.lineHeight), lines = Math.round((h.offsetHeight - parseFloat(css.paddingTop)) / high), more = Math.round(D.said.offsetHeight / high);
-            if (lines <= most && lines + more <= most + 1) break;
+            const css = getComputedStyle(h), lines = Math.round((h.offsetHeight - parseFloat(css.paddingTop)) / parseFloat(css.lineHeight));
+            if (lines <= (size !== '72' ? most : PHONE.matches ? 2 : 1)) break;
         }
     }
 
@@ -250,8 +277,9 @@
     // While the local AI is on it stands beside the kiosk server, else the kiosk server has the upper row for itself
     const PLACE = { email: [40, 0], ai: [200, 0], kiosk: [392, 0], tablets: [40, 1], admin: [200, 1], database: [392, 1], tree: [627, 1], archive: [296, 2], pledge: [627, 2] };
     const PC = [112, 482], RAIL = [136, 458];
-    // both ends of a line, and which piece of it is cut when one end is broken
-    const ENDS = { kt: ['kiosk', 'tree', 0], ia: ['ai', 'admin', 1], ae: ['admin', 'email', 2], dp: ['database', 'pledge', 1], da: ['database', 'archive', 1], ta: ['tablets', 'admin', 0], ad: ['admin', 'database', 0], dt: ['database', 'tree', 0] };
+    // both ends of a line, and which piece of it is cut when the first or the second end is broken. The kiosk server has one
+    // trunk for its two lines, so the trunk is cut once, in the line to the tree wall
+    const ENDS = { kt: ['kiosk', 'tree', 0, 1], kp: ['kiosk', 'pledge', null, 2], ia: ['ai', 'admin', 1, 1], ae: ['admin', 'email', 2, 2], dp: ['database', 'pledge', 1, 1], da: ['database', 'archive', 1, 1], ta: ['tablets', 'admin', 0, 0], ad: ['admin', 'database', 0, 0], dt: ['database', 'tree', 0, 0] };
     // the part that is broken: the one the open fault is about, else the first one in trouble. Only while the block is red
     function brokenPart(tone, inc) {
         if (tone !== 'fault') return null;
@@ -270,7 +298,8 @@
         return pts.map(([x, y], i) => {
             const p = pts[i - 1], n = pts[i + 1];
             if (!p || !n) return (p ? 'L' : 'M') + x + ' ' + y;
-            const r = Math.min(12, Math.hypot(x - p[0], y - p[1]) / 2, Math.hypot(x - n[0], y - n[1]) / 2);
+            // two curves share a piece, an end piece has only one
+            const r = Math.min(12, Math.hypot(x - p[0], y - p[1]) / (i > 1 ? 2 : 1), Math.hypot(x - n[0], y - n[1]) / (i < pts.length - 2 ? 2 : 1));
             const to = (q) => (x + Math.sign(q[0] - x) * r) + ' ' + (y + Math.sign(q[1] - y) * r);
             return 'L' + to(p) + 'Q' + x + ' ' + y + ' ' + to(n);
         }).join('');
@@ -282,7 +311,7 @@
         const s = W / 700, gone = E.node.ai.classList.contains('is-gone');
         const place = { ...PLACE, kiosk: gone ? [297, 0] : PLACE.kiosk };
         // the drawing is as large as the width and the height allow. 42 px stay for a name with its words, 24 px between rows
-        const H = Math.round(Math.min(room(), Math.max(least(), 480 * Math.min(W > 950 ? 1 : 1.2, s)))), row = big ? place[big][1] : -1, first = row === 0 ? 18 : 32;
+        const H = Math.round(Math.min(room(), Math.max(least(), 480 * Math.min(page.hasAttribute('data-day-wide') ? 1 : 1.2, s)))), row = big ? place[big][1] : -1, first = row === 0 ? 18 : 32;
         const parts = [60, 68, 60].map((h, r) => (row === r ? 90 : h)), sum = parts[0] + parts[1] + parts[2];
         const k = Math.max(0.7, Math.min(1.22 * s, (H - first - 3 * 42 - 14 - 48) / sum));
         const at = {}, high = parts.map((h) => h * k), tops = [first], air = (H - first - sum * k - 3 * 42 - 14) / 2;
@@ -303,55 +332,68 @@
         const A = at, left = Math.round(PC[0] * s), right = Math.round(PC[1] * s), y1 = Math.round(A.admin.y) + 0.5, up = y1 - 16.5 * k, low = y1 + 16.5 * k, [xl, xr] = RAIL.map((v) => Math.round(v * s)), n = Math.round;
         // a line reaches 2 px into the drawing, which lies above it
         Object.values(A).forEach((q) => { q.l += 2; q.r -= 2; q.t += 2; });
-        const y0 = n(A.kiosk.y), y2 = n(A.pledge.y);
+        // the trunk of the kiosk server branches between the box and the tree wall. The branch down passes under the line of the
+        // visitors, and it meets the pledgeboard over the line from the database
+        const y0 = n(A.kiosk.y), y2 = n(A.pledge.y), bx = n((right + A.tree.l) / 2), y3 = y2 - n(12 * Math.min(1, k)), two = !!D.lines.kp;
         const way = {
             ta: [[n(A.tablets.r), y1], [n(A.admin.l), y1]], ad: [[n(A.admin.r), y1], [n(A.database.l), y1]], dt: [[n(A.database.r), y1], [n(A.tree.l), y1]],
-            kt: [[n(A.kiosk.r), y0], [A.tree.x, y0], [A.tree.x, n(A.tree.t)]],
+            kt: [[n(A.kiosk.r), y0], ...(two ? [[bx, y0]] : []), [A.tree.x, y0], [A.tree.x, n(A.tree.t)]], kp: [[bx - 12, y0], [bx, y0], [bx, y3], [n(A.pledge.l), y3]],
             ae: [[n(A.admin.l), n(up)], [xl, n(up)], [xl, y0], [n(A.email.r), y0]], ia: [[n(A.admin.l), n(up)], [xl, n(up)], [xl, y0], [n(A.ai.l), y0]],
             dp: [[n(A.database.r), n(low)], [xr, n(low)], [xr, y2], [n(A.pledge.l), y2]], da: [[n(A.database.r), n(low)], [xr, n(low)], [xr, y2], [n(A.archive.r), y2]]
         };
-        draw(way, big, { W, H, x: left, y: 0, r: right, b: H }, ENDS);
+        draw(way, big, { W, H, x: left, y: 0, r: right, b: H }, ENDS, { kp: [1, y1] });
     }
     // a phone: the visitor's way runs from top to bottom. A line leaves under the words of a part, so it never runs through them
-    const ROWS = { email: [2, 0], tablets: [1, 0], ai: [0, 1], admin: [1, 1], kiosk: [0, 2], database: [1, 2], archive: [2, 2], tree: [1, 3], pledge: [2, 3] };
-    const PIECE = { ...ENDS, kt: ['kiosk', 'tree', 1], ia: ['ai', 'admin', 0], ae: ['admin', 'email', 1], da: ['database', 'archive', 0] };
+    const ROWS = { email: [2, 0], tablets: [1, 0], ai: [0, 1], admin: [1, 1], kiosk: [0, 2], database: [1, 2], archive: [2, 2], pledge: [0, 3], tree: [1, 3] };
+    const PIECE = { ...ENDS, kt: ['kiosk', 'tree', null, 2], kp: ['kiosk', 'pledge', 0, 1], ia: ['ai', 'admin', 0, 0], ae: ['admin', 'email', 1, 1], dp: ['database', 'pledge', null, 1], da: ['database', 'archive', 0, 0], dt: ['database', 'tree', 0, 1] };
     function column(big, W) {
-        const E = mt.el, at = {}, n = Math.round, cols = [58, n(W / 2), W - 58], tops = [];
+        const E = mt.el, at = {}, n = Math.round, cols = [58, n(W / 2), W - 58], tops = [], highs = [], trunk = big === 'kiosk' || big === 'database' ? 36 : 0;
         let y = 0;
-        for (let r = 0; r < 4; r++) { tops[r] = y; y += (big && ROWS[big][1] === r ? 74 : 54) + 42 + (r === 3 ? 0 : r === 0 ? 56 : 34); }
+        // under the server PC there is room for the branches of two trunks, and for a cross when one of them is cut
+        for (let r = 0; r < 4; r++) { tops[r] = y; highs[r] = big && ROWS[big][1] === r ? 74 : r === 3 ? 68 : 54; y += highs[r] + 42 + [56, 34, 52 + trunk, 0][r]; }
         Object.keys(ROWS).forEach((id) => {
-            const [c, r] = ROWS[id], el = E.node[id], f = id === big ? 1.37 : 1, wide = (id === 'tree' ? 106 : 81) * f, high = 54 * f, x = Math.max(cols[c], wide / 2 + 12), half = id === 'tree' ? 88 : 60, z = id === 'tree' ? wide / 176 : wide / 120, d = DRAWN[id];
-            const mid = tops[r] + (big && ROWS[big][1] === r ? 37 : 27);
+            const [c, r] = ROWS[id], el = E.node[id], wall = id === 'tree', f = id === big ? 1.37 : 1, wide = wall ? 150 : 81 * f, high = wall ? 68 : 54 * f, x = wall ? cols[1] + 46 : Math.max(cols[c], wide / 2 + 12), half = wall ? 88 : 60, z = wide / half / 2, d = DRAWN[id], mid = tops[r] + highs[r] / 2;
             el.classList.toggle('day-big', id === big);
             [['--pw', wide], ['--ph', high], ['--x', x - el.offsetWidth / 2], ['--y', mid - high / 2]].forEach(([k, v]) => vary(el, k, n(v) + 'px'));
-            at[id] = { x, y: n(mid), l: n(x + (d[0] - half) * z) + 2, r: n(x + (d[2] - half) * z) - 2, t: n(mid + (d[1] - 40) * z) + 2, under: n(mid - high / 2) + el.offsetHeight + 4 };
+            at[id] = { x: n(x), y: n(mid), l: n(x + (d[0] - half) * z) + 2, r: n(x + (d[2] - half) * z) - 2, t: n(mid + (d[1] - 40) * z) + 2, under: n(mid - high / 2) + el.offsetHeight + 4 };
         });
-        const A = at, M = cols[1], rail = n((A.tree.r + A.pledge.l) / 2) + 2;
+        const A = at, M = cols[1], two = !!D.lines.kp, kx = 46, px = 76, low = tops[3] - 14, up = low - 24, by = A.tree.l - 28;
         draw({
-            ta: [[M, A.tablets.under], [M, A.admin.t]], ad: [[M, A.admin.under], [M, A.database.t]], dt: [[M, A.database.under], [M, A.tree.t]],
-            kt: [[A.kiosk.x, A.kiosk.under], [A.kiosk.x, A.tree.y], [A.tree.l, A.tree.y]], ia: [[A.ai.r, A.admin.y], [A.admin.l, A.admin.y]],
-            ae: [[A.admin.r, A.admin.y], [A.email.x, A.admin.y], [A.email.x, A.email.under]], da: [[A.database.r, A.database.y], [A.archive.l, A.database.y]],
-            dp: [[A.database.r, A.database.y], [rail, A.database.y], [rail, A.pledge.y], [A.pledge.l, A.pledge.y]]
-        }, big, { W, H: Math.max(y, A.tree.under, A.pledge.under), x: 0, y: tops[1] - 34, r: W, b: tops[3] - 14 }, PIECE);
+            ta: [[M, A.tablets.under], [M, A.admin.t]], ad: [[M, A.admin.under], [M, A.database.t]], dt: [[M, A.database.under], [M, up], [M, A.tree.t]],
+            dp: [[M, up - 12], [M, up], [px, up], [px, A.pledge.t]], kp: [[kx, A.kiosk.under], [kx, low], [kx, A.pledge.t]],
+            kt: [[kx, two ? low - 12 : A.kiosk.under], [kx, low], [by, low], [by, A.tree.y], [A.tree.l, A.tree.y]], ia: [[A.ai.r, A.admin.y], [A.admin.l, A.admin.y]],
+            ae: [[A.admin.r, A.admin.y], [A.email.x, A.admin.y], [A.email.x, A.email.under]], da: [[A.database.r, A.database.y], [A.archive.l, A.database.y]]
+        }, big, { W, H: Math.max(y, A.tree.under, A.pledge.under), x: 0, y: tops[1] - 34, r: W, b: tops[2] + highs[2] + 48 }, two ? PIECE : { ...PIECE, kt: ['kiosk', 'tree', 0, 2] }, { dp: [2, low] });
     }
-    // the lines and the box of the server PC. The piece of a line that is cut has a gap with a cross in its middle
-    function draw(way, big, box, ends) {
+    // the lines and the box of the server PC. The piece of a line that is cut has a gap with a cross in its middle.
+    // under: where a line passes under another one, as the number of its piece and the height of the other line
+    function draw(way, big, box, ends, under) {
         const E = mt.el, n = Math.round, gone = E.node.ai.classList.contains('is-gone'), day = (id) => E.node[id].dataset.day;
         let cross = '';
-        MT_EDGES.forEach((e) => {
-            const [a, b, seg] = ends[e], pts = way[e], cut = !!big && (a === big || b === big) && !(gone && (a === 'ai' || b === 'ai'));
-            let d = road(pts);
-            if (cut) {
+        Object.keys(D.lines).forEach((e) => {
+            const [a, b, segA, segB] = ends[e], pts = way[e], cut = !!big && (a === big || b === big) && !(gone && (a === 'ai' || b === 'ai')), seg = a === big ? segA : segB, holes = [];
+            if (under[e]) holes.push([under[e][0], [pts[under[e][0]][0], under[e][1]], 6]);
+            if (cut && seg !== null) {
                 // a piece over the edge of the server PC has the cross on its longer side
                 const p = [...pts[seg]], q = [...pts[seg + 1]], i = p[0] === q[0] ? 1 : 0, edge = (i ? [box.y, box.b] : [box.x, box.r]).find((v) => v > Math.min(p[i], q[i]) + 1 && v < Math.max(p[i], q[i]) - 1);
                 if (edge) { if (Math.abs(edge - p[i]) > Math.abs(q[i] - edge)) q[i] = edge; else p[i] = edge; }
-                const m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], ux = Math.sign(q[0] - p[0]) * 15, uy = Math.sign(q[1] - p[1]) * 15;
+                const m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
                 m[i] = n(m[i]);
-                d = road([...pts.slice(0, seg + 1), [m[0] - ux, m[1] - uy]]) + road([[m[0] + ux, m[1] + uy], ...pts.slice(seg + 1)]);
+                holes.push([seg, m, 15]);
                 cross += 'M' + (m[0] - 6) + ' ' + (m[1] - 6) + 'l12 12m0 -12l-12 12';
             }
-            put(E.edge[e], 'd', d);
-            const idle = !cut && [a, b].some((id) => day(id) === 'expected'), list = E.edge[e].classList;
+            // one road from hole to hole
+            let d = '', run = [pts[0]];
+            pts.slice(1).forEach((to, i) => {
+                const from = pts[i], ux = Math.sign(to[0] - from[0]), uy = Math.sign(to[1] - from[1]);
+                holes.filter((h) => h[0] === i).sort((g, h) => (g[1][0] - h[1][0]) * ux + (g[1][1] - h[1][1]) * uy).forEach(([, m, half]) => {
+                    d += road([...run, [m[0] - ux * half, m[1] - uy * half]]);
+                    run = [[m[0] + ux * half, m[1] + uy * half]];
+                });
+                run.push(to);
+            });
+            put(D.lines[e], 'd', d + road(run));
+            const idle = !cut && [a, b].some((id) => day(id) === 'expected'), list = D.lines[e].classList;
             list.toggle('is-cut', cut);
             list.toggle('day-idle', idle);
             list.toggle('day-way', !cut && !idle && (e === 'ta' || e === 'ad' || (e === 'dt' && day('tree') === 'ok')));
@@ -366,25 +408,27 @@
     function paintMap(tone, inc, force) {
         const E = mt.el;
         Object.keys(MT_NODES).forEach((id) => put(E.node[id], 'data-day', thing(E.node[id], E.line[id] ? E.line[id].textContent : '')));
-        const big = brokenPart(tone, inc), key = [big, E.map.clientWidth, room(), E.node.ai.classList.contains('is-gone'), ...Object.keys(PLACE).map((id) => E.node[id].dataset.day)].join('|');
+        const big = brokenPart(tone, inc), key = [big, E.map.clientWidth, room(), E.node.ai.classList.contains('is-gone'), ...Object.keys(PLACE).map((id) => E.node[id].dataset.day + (E.line[id] ? E.line[id].textContent : ''))].join('|');
         if (!force && key === D.map) return;
         D.map = key;
         layout(big);
     }
 
     // ---- the live twin ----
-    // The scene of the product leaves room for its labels at both sides. Here the stage is larger than the frame and moved,
-    // so the parts themselves fill the frame. With a fault the frame shows the half around the broken part
+    // The scene of the product leaves room for its labels at both sides. Here the stage is wider than the frame and moved, so
+    // the parts themselves reach both sides of the frame, always all of them
     const LABEL = { admin: 'admin', kiosk: 'kiosk', db: 'database', ai: 'ai', archive: 'archive', tree: 'tree', pledge: 'pledge', email: 'email' };
-    const TWIN = { key: '', turns: 0, big: null, looks: null, x: 0, y: 0, w: 0, h: 0 };
+    const TWIN = { key: '', turns: 0, looks: null, x: 0, y: 0, w: 0, h: 0 };
     function twinLabels() {
         const E = mt.el, set = byId('mt-twin-labels'), lines = $('.links', set).children, W = E.views.clientWidth, H = E.views.clientHeight, inPage = E.twin.parentElement === E.views;
         [...set.querySelectorAll('.lab[data-part]')].forEach((el, i) => {
             const words = $('.sub', el).textContent, own = { ok: 'ok', warn: 'warn', bad: 'fault' }[el.dataset.s] || (OFF.includes(words) ? 'off' : words === 'Not monitored' ? 'unknown' : 'unchecked'), node = LABEL[el.dataset.part];
             // the map knows more about a part than the scene: not watched, switched off, or without what it needs. Not in the playback
             put(el, 'data-day', node && !mt.play ? E.node[node].dataset.day : own);
-            const [x, y] = (el.style.translate || '0px 0px').split(' ').map(parseFloat), l = x + TWIN.x, t = (y || 0) + TWIN.y;
-            const cut = inPage && (l < -1 || t < -1 || l + el.offsetWidth > W + 1 || t + el.offsetHeight > H + 1);
+            const [x, y] = (el.style.translate || '0px 0px').split(' ').map(parseFloat), l = x + TWIN.x, r = l + el.offsetWidth, t = (y || 0) + TWIN.y;
+            // a name a little over the edge of the frame comes back into it, one far outside goes
+            const push = !inPage ? 0 : l < 0 ? -l : r > W ? W - r : 0, cut = inPage && (Math.abs(push) > 60 || t < -8 || t + el.offsetHeight > H + 8);
+            vary(el, '--nx', Math.round(cut ? 0 : push) + 'px');
             el.classList.toggle('day-cut', cut);
             if (lines[i]) lines[i].classList.toggle('day-cut', cut || (inPage && el.dataset.part === 'hw'));
         });
@@ -393,10 +437,10 @@
         const E = mt.el;
         [['--tx', TWIN.x], ['--ty', TWIN.y], ['--tw', TWIN.w], ['--th', TWIN.h], ['--fw', E.views.clientWidth], ['--fh', E.views.clientHeight]].forEach(([k, v]) => vary(E.twin, k, Math.round(v) + 'px'));
     }
-    function paintTwin(big) {
+    function paintTwin() {
         const E = mt.el;
         if (!mt.twin || E.twin.hidden || E.twin.parentElement !== E.views) return;
-        const W = E.views.clientWidth, H = E.views.clientHeight, key = [W, H, big].join('|');
+        const W = E.views.clientWidth, H = E.views.clientHeight, key = [W, H].join('|');
         if (!TWIN.looks) {
             // the labels keep off the strip of the stage that lies left of the frame
             const strip = make('i', 'day-strip');
@@ -407,9 +451,8 @@
             // the scene writes the size of its canvas each time it fits itself
             new MutationObserver(twinPlace).observe(byId('mt-twin-canvas'), { attributes: true, attributeFilter: ['width', 'height'] });
         }
-        if (key !== TWIN.key) {
-            Object.assign(TWIN, { key, turns: 0, big, w: big ? W * 1.75 : W * 1.2, h: big ? H * 1.6 : H, x: big ? -W * 0.4 : -W * 0.2, y: big ? -H * 0.3 : 0 });
-            put(E.twin, 'data-day-near', big ? '' : null);
+        if (W && key !== TWIN.key) {
+            Object.assign(TWIN, { key, turns: 0, w: W * 1.2, h: H, x: -W * 0.2, y: 0 });
             twinStage();
         }
         twinLabels();
@@ -417,26 +460,15 @@
     function twinPlace() {
         const E = mt.el;
         if (!mt.twin || E.twin.hidden || E.twin.parentElement !== E.views || !TWIN.key) return;
-        const W = E.views.clientWidth, H = E.views.clientHeight, all = mt.twin.partRects(), list = Object.values(all);
-        if (!list.length) return;
+        const W = E.views.clientWidth, H = E.views.clientHeight, list = Object.values(mt.twin.partRects());
+        if (!list.length || !W) return;
         const l = Math.min(...list.map((r) => r.l)), r = Math.max(...list.map((q) => q.r)), t = Math.min(...list.map((q) => q.t)), b = Math.max(...list.map((q) => q.b));
-        const keep = (v, lo, hi) => Math.max(lo, Math.min(hi, v)), key = (id) => Object.keys(LABEL).find((k) => LABEL[k] === id) || 't1';
-        const part = TWIN.big && all[key(TWIN.big)];
-        if (part) {
-            // the broken part in the middle, and beside it whatever needs it, with room for the labels
-            const with_ = [part, ...Object.values(LABEL).filter((id) => E.node[id].dataset.day === 'expected').map((id) => all[key(id)]).filter(Boolean)];
-            const aim = (lo, hi, size, air) => {
-                const a = Math.min(...with_.map((q) => q[lo])) - air, z = Math.max(...with_.map((q) => q[hi])) + air;
-                return -(z - a > size ? (a + z - size) / 2 : keep((part[lo] + part[hi] - size) / 2, z - size, a));
-            };
-            TWIN.x = aim('l', 'r', W, 12);
-            TWIN.y = aim('t', 'b', H, 48);
-        } else {
-            // wider until the parts reach both sides of the frame, at most four times
-            if (TWIN.turns < 4 && Math.abs(r - l - (W - 12)) > 8) { TWIN.turns++; TWIN.w = keep(TWIN.w + (W - 12) - (r - l), W, W * 2); }
-            TWIN.x = keep(W / 2 - (l + r) / 2, W - TWIN.w, 0);
-            TWIN.y = 0;
-        }
+        const keep = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        // wider until the parts reach both sides of the frame, at most four times
+        if (TWIN.turns < 4 && Math.abs(r - l - (W - 12)) > 8) { TWIN.turns++; TWIN.w = keep(TWIN.w + (W - 12) - (r - l), W, W * 2); }
+        TWIN.x = keep(W / 2 - (l + r) / 2, W - TWIN.w, 0);
+        // as much air over the parts as under them
+        TWIN.y = H / 2 - (t + b) / 2;
         twinStage();
         twinLabels();
         mt.twin.setAvoid($('.day-strip', E.twin));
@@ -448,20 +480,28 @@
         if (!page) return;
         settle();
         last = form();
+        settleFigure();
         Object.values(mt.el.step).forEach((el) => put(el, 'data-day', thing(el, $('.mt-step-line', el).textContent)));
-        const rows = miFeedRows(), check = rows.find((r) => !r.id && r.kind === 'ok'), s = byId('mt-band').dataset.s;
-        // the check of the day is the second sentence, only while the first one is good news
-        const more = check && !last.tone && s !== 'fixing' ? check.title + ' at ' + miClock(check.at) + '.' : '';
-        say(D.said, more);
+        const rows = miFeedRows(), check = rows.find((r) => r.done === undefined && r.kind === 'ok'), s = byId('mt-band').dataset.s, run = mt.overview && mt.overview.lastRun;
+        // good news: the check and the sentence of the product in one line. The sentence itself is read aloud where it stands
+        const more = check && !last.tone && s !== 'fixing' ? check.title + '.' : '';
+        say(D.said.firstElementChild, more);
+        say(D.said.lastElementChild, more ? byId('mt-verdict-sub').textContent : '');
         if (D.said.hidden !== !more) D.said.hidden = !more;
-        // what stands above is not told a second time: the check of the second sentence, the fault with an entry of its own
-        const fault = page.dataset.dayPanel === 'block' ? mi.faultId : null;
-        paintDay(rows.filter((r) => !(more && r === check) && !(fault && String(r.id) === fault)), !!fault);
+        put(page, 'data-day-said', more ? '' : null);
+        // when the newest check was. Only while the page has a block, the good news says "just now" by itself
+        say(D.at, last.tone && run && !mt.failed ? clock(run.at) : '');
+        // Now shows the newest check, so it is no entry of today. Nor is the fault that has an entry of its own
+        const fault = page.dataset.dayPanel ? mi.faultId : null, go = (last.tone === 'gone' && mt.band.said.go) || {}, named = go.first || go.back;
+        paintDay(rows.filter((r) => r.done !== undefined && !(fault && String(r.id) === fault)), !!fault, named ? String(named.id) : '');
         paintLoad();
         paintCaption();
         fit();
         paintMap(last.tone, last.inc);
-        paintTwin(brokenPart(last.tone, last.inc));
+        paintTwin();
+        // an incident that is open as an entry of the day has its time in the margin too
+        const own = page.dataset.dayPanel === 'day' && mi.faultId ? miIncident(String(mi.faultId)) : null, t = own && lasted(own);
+        put(byId('mt-fault'), 'data-day-at', t && Number.isFinite(t.from) && Number.isFinite(t.to) ? (t.past ? span(t.from, t.to) : clock(own.opened_at)) : null);
         // what this function wrote itself is no news
         if (watch) watch.takeRecords();
     }
@@ -481,8 +521,9 @@
         on($('.mt-twin-wait', mt.el.twin), { attributes: true, attributeFilter: ['hidden'] });
         sync();
         // the product lays its map out first, in an observer that is older than this one
-        new ResizeObserver(() => { fit(); paintMap(last.tone, last.inc, true); paintTwin(brokenPart(last.tone, last.inc)); watch.takeRecords(); }).observe(mt.el.map);
+        new ResizeObserver(() => { fit(); paintMap(last.tone, last.inc, true); paintTwin(); watch.takeRecords(); }).observe(mt.el.map);
         new ResizeObserver(fit).observe(byId('mt-verdict'));
+        [PHONE, COLUMN].forEach((m) => m.addEventListener('change', sync));
     }
 
     paintStatus();
@@ -665,19 +706,20 @@
         fit();
         watch.takeRecords();
     }
-    // the headline: 52 px, or the first smaller size that keeps it to two lines
+    // the headline: the count in 72 px when it fits on one line (two on a phone), else 52 px, or the first smaller size
+    // that keeps it to two lines
     function fit() {
         const wide = page.clientWidth;
         if (!wide || answer.hidden) return;
-        const large = page.dataset.dayBlock ? [$('strong', answer)] : [count, $('strong', answer)].filter((el) => !el.hidden);
+        const block = !!page.dataset.dayBlock, large = [block || count.hidden ? $('strong', answer) : count];
         const key = [wide, innerWidth, ...large.map((el) => el.textContent)].join('|');
         if (key === B.fit) return;
         B.fit = key;
         const most = innerWidth > 1024 ? 2 : innerWidth > 480 ? 3 : 4;
-        for (const size of [null, 40, 32]) {
+        for (const size of block || count.hidden ? [null, 40, 32] : [72, null, 40, 32]) {
             put(page, 'data-day-size', size);
-            const lines = large.map((el) => Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)));
-            if (Math.max(...lines) <= most && lines.reduce((a, b) => a + b, 0) <= most + 1) break;
+            const lines = Math.max(...large.map((el) => Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight))));
+            if (lines <= (size === 72 ? (innerWidth > 480 ? 1 : 2) : most)) break;
         }
     }
 

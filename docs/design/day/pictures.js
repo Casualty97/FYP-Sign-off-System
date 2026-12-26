@@ -78,8 +78,8 @@ async function session(browser) {
 }
 
 // example counts for the Dashboard. A list ends today, so its last numbers are used, as many as the answer has labels
-const DAYS = [31, 38, 0, 0, 42, 35, 29, 44, 40, 0, 0, 37, 33, 46, 39, 28, 0, 0, 41, 36, 45, 34, 30, 0, 0, 43, 38, 47, 32, 41];
-const LEAVES = [0, 43, 38, 47, 32, 41], PLEDGES = [0, 40, 35, 45, 30, 38];
+const DAYS = [31, 38, 22, 27, 42, 35, 29, 44, 40, 19, 24, 37, 33, 46, 39, 28, 21, 26, 41, 36, 45, 34, 30, 18, 25, 43, 47, 38, 32, 41];
+const LEAVES = [24, 41, 46, 36, 31, 41], PLEDGES = [22, 38, 43, 34, 29, 38];
 async function examples(ctx) {
     const change = (part, fill) => ctx.route((u) => u.pathname === '/api/admin/' + part, async (route) => {
         const answer = await route.fetch(), json = await answer.json();
@@ -87,9 +87,9 @@ async function examples(ctx) {
         await route.fulfill({ response: answer, json });
     });
     const last = (numbers, labels) => numbers.slice(-labels.length);
-    await change('dashboard', (j) => Object.assign(j.stats, { feedbackToday: 41, feedbackThisWeek: 201, feedbackThisMonth: 718 }));
+    await change('dashboard', (j) => Object.assign(j.stats, { feedbackToday: 41, feedbackThisWeek: 244, feedbackThisMonth: 920 }));
     await change('visitor-trends', (j) => { j.data.feedbackData = last(DAYS, j.data.labels); });
-    await change('leaf-pledge-trends', (j) => Object.assign(j.data, { leafData: last(LEAVES, j.data.labels), pledgeData: last(PLEDGES, j.data.labels), totalLeaves: 201, totalPledges: 188 }));
+    await change('leaf-pledge-trends', (j) => Object.assign(j.data, { leafData: last(LEAVES, j.data.labels), pledgeData: last(PLEDGES, j.data.labels), totalLeaves: 219, totalPledges: 204 }));
 }
 
 // one page in a window of its own. shot: an entry of the list. o.motion: with movement, o.plain: without the new look

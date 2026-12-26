@@ -13,6 +13,7 @@ html[data-look="day"][data-look] {
     --day-edge: #78897f; --day-focus: #1f5fbf; --day-line: #dfe5da; --day-road: #86968c;
     --day-main: #18392b; --day-main-ink: #ffffff;
     --day-red: #8c1d18; --day-red-ink: #ffffff; --day-red-soft: #ffe3df; --day-yellow: #ffd27a; --day-yellow-ink: #3a2500;
+    --day-back: #dff0cf; --day-back-ink: #18392b; --day-back-soft: #33523f;
     --day-cpu: #1f6fd0; --day-mem: #0f8a71; --day-gpu: #a0408f; --day-disk: #33463d;
     --day-font: "Segoe UI Variable Display", "Segoe UI", "Inter", "Open Sans", system-ui, -apple-system, Roboto, sans-serif;
     --day-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -24,6 +25,7 @@ html[data-look="day"][data-look][data-theme="dark"] {
     --day-edge: #6d7f75; --day-focus: #c4ee83; --day-line: #2b3731; --day-road: #6d7f75;
     --day-main: #f1f4ee; --day-main-ink: #121815;
     --day-red: #ffdad5; --day-red-ink: #5c0f0a; --day-red-soft: #7a2a23;
+    --day-back: #1f4030; --day-back-ink: #f1f4ee; --day-back-soft: #c9d8cd;
     --day-cpu: #6ba6ff; --day-mem: #3cc9a7; --day-gpu: #d58bc9; --day-disk: #c3d2c9;
 }
 /* the frame of every page */
@@ -157,12 +159,12 @@ html[data-look="day"][data-look] :is(.inc-nav-badge, .nav-group-badge).is-critic
 html[data-look="day"][data-look] body:has(#mt-status[data-day="gone"]) :is(.inc-nav-badge, .nav-group-badge) { border-radius: 10px; background: var(--day-idle); clip-path: none; }
 
 /* 6 ---- Maintenance: the grid. Every written thing starts at line t, marks and times stand in column m ----
-   m 84 px for marks and times, t the text (its first 200 px hold the main button), f the picture. The rows of the answer
+   m 84 px for marks and times, t the text (its first 200 px hold the main button), f the picture. Up to a window of 1920 px the picture ends where the header ends. The rows of the answer
    come first, "paper" is the first row under it. Rows with nothing in them have no height. */
 html[data-look="day"][data-look] #maintenance-page.mt-page.active {
-    --day-fig: clamp(700px, calc(700px + (100vw - 1440px) * 0.42), 900px); --dm: 84px; --dl: 66px; --de: 47px;
+    --day-fig: clamp(700px, calc(700px + (100vw - 1440px) * 0.6), 988px); --dm: 84px; --dl: 66px; --de: 47px;
     display: grid; gap: 0; padding: 0 0 64px; align-items: start; animation: none; font-size: 16px; line-height: 1.6;
-    grid-template-columns: [all] 32px [m] var(--dm) [t] 200px [b] minmax(0, 280px) [te] 32px [f] var(--day-fig) [fe] minmax(var(--de), 1fr) [end];
+    grid-template-columns: [all] 32px [m] var(--dm) [t] 200px [b] minmax(0, 321px) [te] 32px [f] var(--day-fig) [fe] minmax(var(--de), 1fr) [end];
     grid-template-rows: [top] auto [say] auto [said] auto [sub] auto [go] auto [go2] auto [go3] auto [air] auto [local] auto [gap] var(--day-gap, 32px) [pic] auto [paper] auto [e2] auto [e3] auto [e4] auto [e5] auto [e6] auto [day] auto [rest] 1fr [time] auto [rel] auto [sign] auto;
 }
 html[data-look="day"][data-look] .mt-card { border: 0; border-radius: 0; background: none; box-shadow: none; }
@@ -191,15 +193,21 @@ html[data-look="day"][data-look] .mt-band, html[data-look="day"][data-look] .mt-
 html[data-look="day"][data-look] .mt-pill { display: none; }
 html[data-look="day"][data-look] .mt-band-ic { grid-area: say / m; width: 44px; height: 44px; margin: 6px 0 0; border-radius: 0; background: var(--mc, var(--day-idle)); box-shadow: none; -webkit-mask: var(--mk) center / 100% 100% no-repeat; mask: var(--mk) center / 100% 100% no-repeat; transition: none; }
 html[data-look="day"][data-look] .mt-band-ic svg { display: none; }
-/* 52 on 56, then 40 on 44, then 32 on 36: look.js picks the first one that fits (data-day-size) */
+/* 52 on 56, then 40 on 44, then 32 on 36: look.js picks the first one that fits (data-day-size). The short good news may be 72 */
 html[data-look="day"][data-look] .mt-page { --hs: 52px; --hl: 56px; }
+html[data-look="day"][data-look] .mt-page[data-day-size="72"] { --hs: 72px; --hl: 76px; }
 html[data-look="day"][data-look] .mt-page[data-day-size="40"] { --hs: 40px; --hl: 44px; }
 html[data-look="day"][data-look] .mt-page[data-day-size="32"] { --hs: 32px; --hl: 36px; }
-html[data-look="day"][data-look] .mt-band-text #mt-verdict, html[data-look="day"][data-look] .day-said { margin: 0; font-size: var(--hs); font-weight: 700; line-height: var(--hl); letter-spacing: -0.03em; text-wrap: balance; }
+html[data-look="day"][data-look] .mt-band-text #mt-verdict { margin: 0; font-size: var(--hs); font-weight: 700; line-height: var(--hl); letter-spacing: -0.03em; text-wrap: balance; }
 /* large letters have more air at their left, this puts their first stroke on the line of all other words */
-html[data-look="day"][data-look] .mt-band-text #mt-verdict, html[data-look="day"][data-look] .day-said { margin-left: -0.027em; }
+html[data-look="day"][data-look] .mt-band-text #mt-verdict { margin-left: -0.027em; }
 html[data-look="day"][data-look] .mt-band-text #mt-verdict { grid-area: say / t / auto / fe; }
-html[data-look="day"][data-look] .day-said { grid-area: said / t / auto / fe; color: var(--day-soft); }
+/* one soft line under it: what the newest check found, then the sentence of the product */
+html[data-look="day"][data-look] .day-said { grid-area: said / t / auto / fe; margin: 8px 0 0; font-size: 20px; line-height: 28px; color: var(--day-soft); text-wrap: balance; }
+html[data-look="day"][data-look] .mt-page[data-day-said] #mt-verdict-sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="day"][data-look] .mt-page[data-day-size="72"] .mt-band-text #mt-verdict { margin-top: 6px; }
+html[data-look="day"][data-look] .mt-page[data-day-size="72"] .mt-band-ic { width: 56px; height: 56px; margin-top: 18px; }
+html[data-look="day"][data-look] .mt-page[data-day-size="72"] .day-said { margin: 12px 0 10px; }
 html[data-look="day"][data-look] .mt-band-text #mt-verdict-sub { grid-area: sub / t / auto / fe; margin: 8px 0 0; font-size: 16px; line-height: 26px; color: var(--day-soft); }
 /* the product's own button: quiet words here, the main button only in a block */
 html[data-look="day"][data-look] .mt-page .mt-band-act { grid-area: go / t / auto / te; justify-self: start; height: auto; margin: 8px 0 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--day-link); font-size: 16px; font-weight: 600; line-height: 24px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
@@ -210,6 +218,8 @@ html[data-look="day"][data-look] .mt-page[data-day-block] > .day-block { display
 @keyframes day-open { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
 html[data-look="day"][data-look] .mt-page[data-day-block="fault"] { --bb: var(--day-red); --bi: var(--day-red-ink); --bs: var(--day-red-soft); }
 html[data-look="day"][data-look] .mt-page[data-day-block="warn"] { --bb: var(--day-yellow); --bi: var(--day-yellow-ink); --bs: var(--day-yellow-ink); }
+/* the fault is over: the third block, green and calm, its one button only an edge */
+html[data-look="day"][data-look] .mt-page[data-day-block="gone"] { --bb: var(--day-back); --bi: var(--day-back-ink); --bs: var(--day-back-soft); }
 html[data-look="day"][data-look] .mt-page[data-day-block="warn"] > .day-block { box-shadow: inset 0 0 0 2px #8a5200; }
 html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page[data-day-block] > .mt-header { color: var(--bi); }
 html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page[data-day-block] > .mt-header h2 { color: var(--bi) !important; }
@@ -222,7 +232,9 @@ html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-ic { width: 5
 /* closed by hand: the block keeps the sentence, the line about it and the product's own button */
 html[data-look="day"][data-look] .mt-page[data-day-block] #mt-verdict-sub { font-size: 20px; line-height: 28px; color: var(--bi); }
 html[data-look="day"][data-look] .mt-page[data-day-block]::before { content: ""; grid-area: air / t; height: 24px; }
-html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-act { height: 48px; margin: 20px 0 0; padding: 0 28px; border-radius: 6px; background: var(--bi); color: var(--bb); text-decoration: none; }
+html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-act { min-width: 200px; height: 48px; margin: 20px 0 0; padding: 0 28px; border-radius: 6px; background: var(--bi); color: var(--bb); text-decoration: none; }
+html[data-look="day"][data-look] .mt-page[data-day-block="gone"] .mt-band-act { border: 1px solid var(--bi); background: none; color: var(--bi); }
+html[data-look="day"][data-look] .mt-page[data-day-block="gone"] .mt-band-act:hover { background: color-mix(in srgb, var(--bi) 10%, transparent); }
 
 /* 8 ---- the entry of a fault. #mt-fault is one element: its first parts stand in the block, the others on the paper ---- */
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] :is(#mt-fault-slot, .mt-fault:not([hidden]), .mt-fault-head, .mt-fault-body, .mt-todo, .mt-fault-foot) { display: contents; }
@@ -249,7 +261,7 @@ html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-eff svg { 
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-eff li { display: block; }
 html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go-k { grid-area: go / b / auto / fe; margin: 20px 0 0 24px; font-size: 13px; font-weight: 400; line-height: 18px; color: var(--bi); }
 html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-go-q { grid-area: go2 / b / auto / fe; max-width: none; margin: 0 0 0 24px; font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: 0; color: var(--bi); }
-html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-go-why { grid-area: go3 / b / auto / fe; max-width: none; margin: 0 0 0 24px; font-size: 13px; line-height: 18px; color: var(--bi); }
+html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-go-why { grid-area: go3 / b / auto / fe; max-width: 560px; margin: 0 0 0 24px; font-size: 13px; line-height: 18px; color: var(--bi); }
 html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-btns { grid-area: go / t / air / b; align-self: center; margin: 20px 0 0; }
 html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-btn.is-main { width: 200px; height: 48px; padding: 0; border: 0; background: var(--bi); color: var(--bb); font-size: 16px; font-weight: 600; }
 html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-btn.is-main:hover { background: color-mix(in srgb, var(--bi) 90%, var(--bb)); }
@@ -259,19 +271,20 @@ html[data-look="day"][data-look] .day-found { display: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .day-found { grid-area: paper / m / day / t; align-self: stretch; position: relative; display: block; margin: 0; padding-top: 2px; font-size: 13px; line-height: 20px; color: var(--day-soft); font-variant-numeric: tabular-nums; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .day-found::after { content: ""; position: absolute; left: calc(var(--dl) - 2px); top: 5px; bottom: 5px; width: 6px; border-radius: 3px; background: var(--day-fault); }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"][data-day-block="warn"] .day-found::after { background: var(--day-warn); }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-x { display: none; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-fault .mt-x { display: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] #mt-f-title { grid-area: paper / t / auto / te; margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: 0; }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-fault-sub { grid-area: e2 / t / auto / te; font-size: 13px; line-height: 20px; color: var(--day-soft); }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-proc { grid-area: e3 / t / auto / te; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; line-height: 20px; }
+/* the time stands in the margin and the count in the file, so this line is only read aloud */
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-fault-sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-fault .mt-proc { grid-area: e3 / t / auto / te; margin: 4px 0 0; padding: 0; border: 0; font-size: 13px; line-height: 20px; }
 /* the evidence and the advice stand behind the product's own heading "What was found" */
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-known { grid-area: e4 / t / auto / te; margin: 4px 0 0; font-size: 16px; line-height: 24px; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-known > * + * { margin: 4px 0 0; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-open]) .mt-known > :not(h4) { display: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-flag { display: block; padding: 0; font-size: 16px; line-height: 24px; }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-adv { padding: 0; border: 0; border-radius: 0; background: none; }
+html[data-look="day"][data-look] .mt-page[data-day-panel] .mt-adv { padding: 0; border: 0; border-radius: 0; background: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-foot-links { grid-area: e6 / t / auto / te; margin-top: 4px; }
 /* what the step by step help says about all its checks, and its one line when it has no step */
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-fault-body > :not(.mt-eff, .mt-todo, .mt-known) { grid-area: e5 / t / auto / te; margin: 4px 0 0; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-fault .mt-fault-body > :not(.mt-eff, .mt-todo, .mt-known) { grid-area: e5 / t / auto / te; margin: 4px 0 0; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-todo > p { grid-area: air / t / auto / fe; margin: 12px 0 20px; padding: 0; background: none; font-size: 13px; line-height: 18px; color: var(--bi); }
 html[data-look="day"][data-look] .mt-known-list li { grid-template-columns: 16px minmax(0, 1fr); gap: 8px; padding: 4px 0; font-size: 16px; line-height: 24px; }
 html[data-look="day"][data-look] .mt-known-list svg { width: 16px; height: 16px; margin-top: 4px; padding: 0; border-radius: 0; background: none; }
@@ -279,9 +292,11 @@ html[data-look="day"][data-look] .mt-known-list svg { width: 16px; height: 16px;
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault:not([hidden]) { display: grid; grid-template-columns: calc(var(--dm) - 26px) minmax(0, 1fr); grid-template-rows: none; gap: 0 26px; margin: 0; padding: 0 0 24px; border: 0; border-radius: 0; background: linear-gradient(var(--day-line), var(--day-line)) var(--dl) 0 / 2px 100% no-repeat; box-shadow: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-head { display: contents; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] #mt-f-title { grid-area: 1 / 2; padding-right: 32px; font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: 0; }
-html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-x { grid-area: 1 / 2; justify-self: end; position: static; width: 32px; height: 32px; margin: -4px -9px -4px 0; border-radius: 6px; background: none; color: var(--day-soft); }
-html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-x:hover { background: var(--day-sheet); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault .mt-x { grid-area: 1 / 2; justify-self: end; position: static; width: 32px; height: 32px; margin: -4px -9px -4px 0; border-radius: 6px; background: none; color: var(--day-soft); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault .mt-x:hover { background: var(--day-sheet); }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-sub { grid-area: auto / 2; line-height: 20px; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault[data-day-at]::before { content: attr(data-day-at); grid-area: 1 / 1 / span 3; padding-top: 2px; font-size: 13px; line-height: 20px; color: var(--day-soft); font-variant-numeric: tabular-nums; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault[data-day-at] .mt-fault-sub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-tag { grid-area: 2 / 2; font-size: 13px; font-weight: 400; line-height: 20px; letter-spacing: 0; text-transform: none; color: var(--day-soft); }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-tag i { display: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] :is(.mt-eff, .mt-todo, .mt-known, .mt-fault-foot) { grid-area: auto / 2; margin-top: 12px; font-size: 16px; line-height: 24px; }
@@ -310,7 +325,7 @@ html[data-look="day"][data-look] .mt-page .mt-foot-links .mt-false { margin: 0; 
 html[data-look="day"][data-look] .day-col { grid-area: day / m / auto / te; min-width: 0; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .day-col { padding-top: 20px; }
 html[data-look="day"][data-look] .day-part { position: relative; display: grid; grid-template-columns: var(--dm) minmax(0, 1fr); padding-bottom: 24px; }
-html[data-look="day"][data-look] .day-now { padding-bottom: 28px; }
+html[data-look="day"][data-look] .day-now { padding-bottom: 36px; }
 html[data-look="day"][data-look] .day-part[hidden] { display: none; }
 html[data-look="day"][data-look] .day-part::before { content: ""; position: absolute; left: var(--dl); top: 0; bottom: 0; width: 2px; background: var(--day-line); }
 html[data-look="day"][data-look] .day-now::before { top: 16px; }
@@ -320,7 +335,11 @@ html[data-look="day"][data-look] .day-next::before { bottom: auto; height: 12px;
 html[data-look="day"][data-look] .day-next::after { content: ""; position: absolute; left: calc(var(--dl) - 3px); top: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--day-page); box-shadow: inset 0 0 0 2px var(--day-edge); }
 html[data-look="day"][data-look] .mt-page .day-part > h3 { grid-column: 1; align-self: start; width: 60px; font-size: 13px; font-weight: 600; line-height: 32px; }
 html[data-look="day"][data-look] .mt-page .day-part:not(.day-now) > h3 { line-height: 24px; }
-html[data-look="day"][data-look] .day-part > :not(h3) { grid-column: 2; min-width: 0; }
+html[data-look="day"][data-look] .day-part > h3 { grid-row: 1; }
+html[data-look="day"][data-look] .day-part > :not(h3) { grid-area: 1 / 2; min-width: 0; }
+/* when the newest check was, only while something is not as always */
+html[data-look="day"][data-look] .day-now > .day-at { grid-area: 1 / 1; align-self: start; margin: 28px 0 0; font-size: 13px; line-height: 18px; color: var(--day-soft); font-variant-numeric: tabular-nums; }
+html[data-look="day"][data-look] .day-hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 html[data-look="day"][data-look] .mt-steps { display: block; }
 html[data-look="day"][data-look] .mt-page .mt-step { position: relative; display: block; width: 100%; min-height: 32px; padding: 4px 0; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 16px; line-height: 24px; opacity: 1; }
@@ -460,12 +479,12 @@ html[data-look="day"][data-look] .mt-views > .mt-twin .mt-twin-stage { position:
 html[data-look="day"][data-look] .day-strip { position: absolute; left: var(--tx, 0px); top: var(--ty, 0px); width: calc(-1 * var(--tx, 0px)); height: var(--th, 100%); visibility: hidden; pointer-events: none; }
 html[data-look="day"][data-look] .mt-twin-large .day-strip { display: none; }
 html[data-look="day"][data-look] .mt-twin-large .mt-twin .lab .tt { max-width: 18em; }
-/* near a broken part the scene goes on outside the frame, so it ends softly there */
-html[data-look="day"][data-look] .mt-views > .mt-twin[data-day-near] #mt-twin-canvas { --x: calc(-1 * var(--tx)); --y: calc(-1 * var(--ty)); -webkit-mask: linear-gradient(90deg, #0000 var(--x), #000 calc(var(--x) + 40px) calc(var(--x) + var(--fw) - 40px), #0000 calc(var(--x) + var(--fw))), linear-gradient(#0000 var(--y), #000 calc(var(--y) + 24px) calc(var(--y) + var(--fh) - 24px), #0000 calc(var(--y) + var(--fh))); mask: linear-gradient(90deg, #0000 var(--x), #000 calc(var(--x) + 40px) calc(var(--x) + var(--fw) - 40px), #0000 calc(var(--x) + var(--fw))) intersect, linear-gradient(#0000 var(--y), #000 calc(var(--y) + 24px) calc(var(--y) + var(--fh) - 24px), #0000 calc(var(--y) + var(--fh))); -webkit-mask-composite: source-in; }
 html[data-look="day"][data-look] .mt-twin-turn { display: none; }
 html[data-look="day"][data-look] .mt-twin :is(.lab, .mt-twin-stage.compact .lab) { --g: 13px; padding: 1px 6px 1px 4px; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--day-page) 90%, transparent); box-shadow: none; font-size: 13px; line-height: 20px; }
 html[data-look="day"][data-look] .mt-twin .lab > b { gap: 6px; font-weight: 600; }
 html[data-look="day"][data-look] .mt-twin .lab > b i { width: 16px; height: 16px; border-radius: 0; background: var(--mc); box-shadow: none; -webkit-mask: var(--mk) center / 100% 100% no-repeat; mask: var(--mk) center / 100% 100% no-repeat; scale: var(--ms, 1); }
+/* a name that would stand a little over the edge of the frame is pushed back into it */
+html[data-look="day"][data-look] .mt-views > .mt-twin .lab { transform: translateX(var(--nx, 0)); }
 html[data-look="day"][data-look] .mt-twin .lab > b em { display: none; }
 html[data-look="day"][data-look] .mt-twin .lab .tt { max-width: 10em; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 html[data-look="day"][data-look] .mt-twin .lab .sub { display: block; max-width: none; padding-left: 22px; font-size: 13px; line-height: 18px; color: var(--day-soft); }
@@ -484,7 +503,9 @@ html[data-look="day"][data-look] .mt-views > .mt-twin .mt-twin-foot { position: 
 html[data-look="day"][data-look] .mt-views > .mt-twin .mt-twin-foot > * { pointer-events: auto; }
 html[data-look="day"][data-look] .mt-play-track { flex-basis: 380px; }
 html[data-look="day"][data-look] .mt-views > .mt-twin .mt-twin-foot > .mt-twin-more { margin-right: 128px; }
-html[data-look="day"][data-look] .mt-page[data-day-wide] .mt-views > .mt-twin .mt-twin-foot > .mt-twin-more { margin-right: 196px; }
+/* the wide picture has one button for its size: back to the smaller one */
+html[data-look="day"][data-look] .mt-page[data-day-wide] .mt-views > .mt-twin .mt-twin-foot > .mt-twin-more { display: none; }
+html[data-look="day"][data-look] .mt-page[data-day-wide] .mt-views > .mt-twin .mt-twin-foot { padding-right: 224px; }
 /* the strip of the playback stands under that line and gets its own room */
 html[data-look="day"][data-look] .day-fig:has(.mt-views > .mt-twin:not([hidden]) .mt-play:not([hidden])) { padding-bottom: 72px; }
 html[data-look="day"][data-look] :is(.mt-play-open, .mt-twin-more) { height: 24px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--day-soft); font-size: 13px; font-weight: 400; line-height: 24px; }
@@ -517,6 +538,9 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
 /* a low window: the answer takes less, so the picture begins higher */
 @media (max-height: 800px) and (min-width: 561px) {
     html[data-look="day"][data-look] .mt-page { --hs: 44px; --hl: 48px; --day-gap: 24px; }
+    html[data-look="day"][data-look] .mt-page[data-day-size="72"] { --hs: 60px; --hl: 64px; }
+    html[data-look="day"][data-look] .mt-page[data-day-size="72"] .mt-band-ic { width: 48px; height: 48px; margin-top: 14px; }
+    html[data-look="day"][data-look] .day-said, html[data-look="day"][data-look] .mt-page[data-day-size="72"] .day-said { margin: 6px 0 4px; font-size: 18px; line-height: 26px; }
     html[data-look="day"][data-look] .mt-page[data-day-size="40"] { --hs: 36px; --hl: 40px; }
     html[data-look="day"][data-look] .mt-page[data-day-size="32"] { --hs: 30px; --hl: 34px; }
     html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header { margin-bottom: 12px; padding-top: 12px; }
@@ -544,6 +568,8 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
     html[data-look="day"][data-look] #maintenance-page.mt-page.active { grid-template-columns: [all] 32px [m] var(--dm) [t] 200px [b] minmax(0, 1fr) [te] 0 [f] 0 [fe] var(--de) [end]; }
     html[data-look="day"][data-look] .day-fig { grid-area: pic / m / paper / fe; margin-bottom: 32px; }
     html[data-look="day"][data-look] .day-cap .day-wider { display: none; }
+    html[data-look="day"][data-look] .mt-page[data-day-wide] .mt-views > .mt-twin .mt-twin-foot { padding-right: 0; }
+    html[data-look="day"][data-look] .mt-page[data-day-wide] .mt-views > .mt-twin .mt-twin-foot > .mt-twin-more { display: block; }
     html[data-look="day"][data-look] .day-cap .day-wider:not([hidden]) + [role="group"] { margin-left: auto; }
 }
 @media (max-width: 720px) {
@@ -555,6 +581,8 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
 @media (max-width: 560px) {
     html[data-look="day"][data-look] #maintenance-page.mt-page.active { --dm: 28px; --dl: 8px; --day-gap: 24px; grid-template-columns: [all] 16px [m] var(--dm) [t b] minmax(0, 1fr) [te] 0 [f] 0 [fe] 16px [end]; }
     html[data-look="day"][data-look] .mt-page { --hs: 34px; --hl: 38px; }
+    html[data-look="day"][data-look] .mt-page[data-day-size="72"] { --hs: 40px; --hl: 44px; }
+    html[data-look="day"][data-look] .day-said, html[data-look="day"][data-look] .mt-page[data-day-size="72"] .day-said { margin: 8px 0 0; font-size: 18px; line-height: 26px; }
     html[data-look="day"][data-look] .mt-page[data-day-size="40"] { --hs: 30px; --hl: 34px; }
     html[data-look="day"][data-look] .mt-page[data-day-size="32"] { --hs: 26px; --hl: 30px; }
     html[data-look="day"][data-look] .admin-header .header-left { flex: 0 1 150px; }
@@ -571,8 +599,8 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
     html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header h2 { font-size: 13px; line-height: 18px; }
     html[data-look="day"][data-look] .mt-head-actions #mt-check.ui-btn { min-width: 0; padding: 0 9px; }
     html[data-look="day"][data-look] .mt-views.is-twin > .mt-map { height: 380px; }
-    html[data-look="day"][data-look] .mt-band-ic, html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-ic { grid-area: say / m; width: 40px; height: 40px; margin: 0; }
-    html[data-look="day"][data-look] .mt-band-text #mt-verdict { grid-column: m / fe; padding-top: 48px; }
+    html[data-look="day"][data-look] .mt-band-ic, html[data-look="day"][data-look] .mt-page:is([data-day-block], [data-day-size="72"]) .mt-band-ic { grid-area: say / m; width: 40px; height: 40px; margin: 0; }
+    html[data-look="day"][data-look] .mt-band-text #mt-verdict, html[data-look="day"][data-look] .mt-page[data-day-size="72"] .mt-band-text #mt-verdict { grid-column: m / fe; margin-top: 0; padding-top: 48px; }
     html[data-look="day"][data-look] :is(.day-said, .mt-band-text #mt-verdict-sub, .mt-page .mt-band-act), html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-eff, html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go { grid-column: m / fe; }
     html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-eff, html[data-look="day"][data-look] .mt-page[data-day-block] #mt-verdict-sub { font-size: 18px; line-height: 26px; }
     html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go-k { grid-area: go / m / auto / fe; margin: 16px 0 0; }
@@ -580,11 +608,16 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
     html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-btns { grid-area: go3 / m / auto / fe; align-self: auto; justify-self: stretch; margin: 12px 0 0; }
     html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-go-why { grid-area: air / m / auto / fe; margin: 8px 0 16px; }
     html[data-look="day"][data-look] .mt-page .mt-go .mt-btns .mt-btn.is-main, html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-act { width: 100%; }
-    /* the soft line of the entry says the same time */
-    html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .day-found { font-size: 0; }
+    /* the time over the entry */
+    html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .day-found { padding: 0 0 0 28px; line-height: 20px; white-space: nowrap; }
+    html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .day-found::after { top: 25px; }
+    html[data-look="day"][data-look] .mt-page[data-day-panel="block"] #mt-f-title { margin-top: 20px; }
     html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault:not([hidden]) { grid-template-columns: 0 minmax(0, 1fr); gap: 0 28px; }
+    html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault[data-day-at]::before { grid-area: 3 / 2; padding: 0; }
     html[data-look="day"][data-look] .mt-page .day-part > h3, html[data-look="day"][data-look] .mt-page .day-part:not(.day-now) > h3 { grid-column: 2; line-height: 24px; }
+    html[data-look="day"][data-look] .day-part > :not(h3, .day-at) { grid-row: 2; }
     html[data-look="day"][data-look] .day-now::before { top: 40px; }
+    html[data-look="day"][data-look] .day-now > .day-at { grid-area: 1 / 2; margin: 0 0 0 40px; line-height: 24px; }
     html[data-look="day"][data-look] .mt-page .mt-step { text-align: left; }
     html[data-look="day"][data-look] .day-row { grid-template-columns: 0 minmax(0, 1fr); column-gap: 28px; }
     html[data-look="day"][data-look] .day-row time, html[data-look="day"][data-look] .day-row:first-child time { grid-area: 1 / 2; padding: 0; }
@@ -597,10 +630,10 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
     html[data-look="day"][data-look] .day-next .day-fold { top: 0; }
     html[data-look="day"][data-look] .day-show { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 44px; padding: 0; border: 1px solid var(--day-edge); border-radius: 6px; background: none; color: var(--day-ink); font-size: 15px; font-weight: 600; cursor: pointer; }
     html[data-look="day"][data-look] .day-show::after { content: ""; width: 12px; height: 12px; background: var(--day-soft); -webkit-mask: var(--mk-fold) center / contain no-repeat; mask: var(--mk-fold) center / contain no-repeat; rotate: 90deg; transition: rotate 240ms var(--day-ease); }
-    html[data-look="day"][data-look] .day-show[aria-expanded="true"]::after { rotate: -90deg; }
-    html[data-look="day"][data-look] .day-show[aria-expanded="false"] ~ * { display: none; }
-    html[data-look="day"][data-look] .day-show[aria-expanded="true"] { margin-bottom: 20px; }
-    html[data-look="day"][data-look] .day-fig { margin-bottom: 24px; }
+    html[data-look="day"][data-look] .day-show[data-open]::after { rotate: -90deg; }
+    html[data-look="day"][data-look] .day-show:not([data-open]) ~ * { display: none; }
+    html[data-look="day"][data-look] .day-show[data-open] { margin-bottom: 20px; }
+    html[data-look="day"][data-look] .day-fig { position: relative; z-index: 1; margin: 0 0 28px; background: var(--day-page); }
     html[data-look="day"][data-look] .mt-page > :is(.mt-time, .mt-rel, .mt-sign) { grid-column: m / fe; margin-top: 32px; }
     html[data-look="day"][data-look] .mt-page > :is(.mt-time, .mt-rel, .mt-sign)::before { left: 0; }
     /* the parts from top to bottom: a line leaves under the words of a part */
@@ -672,8 +705,9 @@ html[data-look="day"][data-look] #admin-dashboard #dashboard-page.active {
     grid-template-columns: [all] 32px [m] 84px [t] minmax(0, 1fr) [te] 47px [end];
     grid-template-rows: [top] auto [say] auto [said] auto [sub] auto [go] auto [air] auto [gap] auto [paper] auto [bars] auto [note] auto [board] auto;
 }
-html[data-look="day"][data-look] #dashboard-page[data-day-size="40"] { --hs: 40px; --hl: 44px; }
-html[data-look="day"][data-look] #dashboard-page[data-day-size="32"] { --hs: 32px; --hl: 36px; }
+html[data-look="day"][data-look] #admin-dashboard #dashboard-page.active[data-day-size="72"] { --hs: 72px; --hl: 76px; }
+html[data-look="day"][data-look] #admin-dashboard #dashboard-page.active[data-day-size="40"] { --hs: 40px; --hl: 44px; }
+html[data-look="day"][data-look] #admin-dashboard #dashboard-page.active[data-day-size="32"] { --hs: 32px; --hl: 36px; }
 html[data-look="day"][data-look] #admin-dashboard #dashboard-page .wg-header { grid-area: top / t; margin: 0 0 20px; padding: 8px 0 0; }
 html[data-look="day"][data-look] #admin-dashboard #dashboard-page .wg-header h2 { display: block; min-height: 0; }
 html[data-look="day"][data-look] #dashboard-page .last-updated { margin: 0; font-size: 13px; line-height: 18px; color: var(--day-soft) !important; font-variant-numeric: tabular-nums; }
@@ -687,7 +721,11 @@ html[data-look="day"][data-look] #dashboard-page .wg-answer-ic svg { display: no
 html[data-look="day"][data-look] #dashboard-page :is(.day-count, .wg-answer strong) { margin: 0 0 0 -0.027em; font-size: var(--hs); font-weight: 700; line-height: var(--hl); letter-spacing: -0.03em; text-wrap: balance; }
 html[data-look="day"][data-look] #dashboard-page .day-count { grid-area: say / t; }
 html[data-look="day"][data-look] #dashboard-page .wg-answer strong { grid-area: say / t; }
-html[data-look="day"][data-look] #dashboard-page[data-day-count] .wg-answer strong { grid-area: said / t; color: var(--day-soft); }
+/* in good order the count is the headline, and whether visitors can sign off is the first sentence of the line under it */
+html[data-look="day"][data-look] #dashboard-page[data-day-count]:not([data-day-block]) .wg-answer:not([hidden]) > div { display: block; grid-area: said / t; margin: 8px 0 0; font-size: 20px; line-height: 28px; color: var(--day-soft); }
+html[data-look="day"][data-look] #dashboard-page[data-day-count]:not([data-day-block]) .wg-answer strong { display: inline; margin: 0 0.3em 0 0; font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: 0; color: var(--day-ink); }
+html[data-look="day"][data-look] #dashboard-page[data-day-count]:not([data-day-block]) .wg-answer-sub { display: inline; margin: 0; font-size: 20px; line-height: 28px; }
+html[data-look="day"][data-look] #dashboard-page[data-day-size="72"] .wg-answer-ic { width: 56px; height: 56px; margin: 10px 0 0; }
 html[data-look="day"][data-look] #dashboard-page .wg-answer-sub { grid-area: sub / t; margin: 8px 0 0; font-size: 16px; line-height: 26px; color: var(--day-soft); }
 html[data-look="day"][data-look] #dashboard-page .wg-answer .ui-btn { grid-area: go / t; justify-self: start; height: 36px; margin: 12px 0 0; padding: 0 16px; }
 /* with a fault: the block of Maintenance, the product's sentence in it, the count of the day under it */
@@ -714,7 +752,12 @@ html[data-look="day"][data-look] .day-bars { grid-area: bars / m / auto / te; mi
 html[data-look="day"][data-look] .day-bars[hidden], html[data-look="day"][data-look] .day-bars [hidden] { display: none; }
 html[data-look="day"][data-look] #dashboard-page[data-day-block] .day-bars { margin-top: 24px; }
 html[data-look="day"][data-look] .day-bars h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: 0; }
-html[data-look="day"][data-look] .day-plot { position: relative; height: 160px; margin: 8px 0 0; padding: 20px 0 24px; box-sizing: border-box; touch-action: pan-y; }
+/* the page says the sentence itself, so the button in the header says only the state, as on Maintenance */
+@media (min-width: 721px) {
+    html[data-look="day"][data-look] body:has(#dashboard-page[data-day-count].active) .day-state { display: inline; }
+    html[data-look="day"][data-look] body:has(#dashboard-page[data-day-count].active) #mt-status-word { display: none; }
+}
+html[data-look="day"][data-look] .day-plot { position: relative; height: clamp(160px, 24vh, 232px); margin: 8px 0 0; padding: 20px 0 24px; box-sizing: border-box; touch-action: pan-y; }
 html[data-look="day"][data-look] .day-plot:focus-visible { outline-offset: 4px; border-radius: 2px; }
 /* both lines reach over the margin, the number of the quiet one stands there like the times of Maintenance */
 html[data-look="day"][data-look] .day-plot::after { content: ""; position: absolute; left: -84px; right: 0; bottom: 23px; height: 1px; background: var(--day-edge); }
@@ -750,9 +793,12 @@ html[data-look="day"][data-look] .day-see { margin: 8px 0 0; font-size: 16px; li
         grid-template-columns: [all] 16px [m t] minmax(0, 1fr) [te] 16px [end];
         grid-template-rows: [top] auto [mark] auto [say] auto [said] auto [sub] auto [go] auto [air] auto [gap] auto [paper] auto [bars] auto [note] auto [board] auto;
     }
-    html[data-look="day"][data-look] #admin-dashboard #dashboard-page[data-day-size="40"] { --hs: 32px; --hl: 36px; }
-    html[data-look="day"][data-look] #admin-dashboard #dashboard-page[data-day-size="32"] { --hs: 28px; --hl: 32px; }
-    html[data-look="day"][data-look] #dashboard-page .wg-answer-ic { grid-area: mark / t; width: 36px; height: 36px; margin: 0 0 8px; }
+    html[data-look="day"][data-look] #admin-dashboard #dashboard-page.active[data-day-size="72"] { --hs: 40px; --hl: 44px; }
+    html[data-look="day"][data-look] #admin-dashboard #dashboard-page.active[data-day-size="40"] { --hs: 32px; --hl: 36px; }
+    html[data-look="day"][data-look] #admin-dashboard #dashboard-page.active[data-day-size="32"] { --hs: 28px; --hl: 32px; }
+    html[data-look="day"][data-look] #admin-dashboard #dashboard-page .wg-answer-ic { grid-area: mark / t; width: 40px; height: 40px; margin: 0 0 12px; }
+    html[data-look="day"][data-look] #admin-dashboard #dashboard-page[data-day-count]:not([data-day-block]) :is(.wg-answer > div, .wg-answer strong, .wg-answer-sub) { font-size: 16px; line-height: 26px; }
+    html[data-look="day"][data-look] #admin-dashboard #dashboard-page[data-day-count]:not([data-day-block]) .wg-answer strong { display: block; }
     html[data-look="day"][data-look] #dashboard-page[data-day-block] .wg-answer-ic { margin: 0 0 14px; }
     html[data-look="day"][data-look] #dashboard-page[data-day-block] .wg-answer-ic { width: 48px; height: 48px; }
     html[data-look="day"][data-look] #dashboard-page[data-day-block] .wg-answer-sub { font-size: 16px; line-height: 24px; }
@@ -999,7 +1045,7 @@ html[data-look="day"][data-look] .hw-range-form { padding: 16px; border-color: v
     html[data-look="day"][data-look] #hardware-page .hw-key { padding-left: 26px; }
     html[data-look="day"][data-look] .hw-key:not(.hw-key-all)::before, html[data-look="day"][data-look] .hw-swatches { left: 0; }
     html[data-look="day"][data-look] #hardware-page > .hw-inc { margin: -12px 0 24px; }
-    html[data-look="day"][data-look] .ui-page-header .ui-row > .ui-pill { flex: 1 0 100%; justify-content: flex-start; }
+    html[data-look="day"][data-look] #admin-dashboard .ui-page-header .ui-row > .ui-pill { flex: 1 0 100%; justify-content: flex-start; }
     html[data-look="day"][data-look] .ui-page-header .ui-row:has(> .ui-pill) { width: 100%; }
     html[data-look="day"][data-look] .hw-toolbar .hw-segment { gap: 0 16px; }
 }
@@ -1294,11 +1340,12 @@ html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-ch
 html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-preview-note { padding: 0; background: none; font-size: 15px; line-height: 24px; }
 
 /* windows over the page: paper with a thin edge */
-html[data-look="day"][data-look] :is(.ui-dialog, .modal-content, .ui-sidepanel, .ui-filter-pop, .ui-menu, .ui-info-pop, .notification) { border: 1px solid var(--day-edge); border-radius: 6px; background: var(--day-page); box-shadow: none; }
-html[data-look="day"][data-look] .ui-sidepanel { top: 48px; right: 0; bottom: 0; border-width: 0 0 0 1px; border-radius: 0; }
+html[data-look="day"][data-look] :is(.ui-dialog, .va-dialog, .modal-content, .schedule-modal .modal-content.policy-modal, .ui-sidepanel, .ui-filter-pop, .ui-menu, .ui-info-pop, .notification) { border: 1px solid var(--day-edge); border-radius: 6px; background: var(--day-page); box-shadow: none; }
+html[data-look="day"][data-look] .ui-sidepanel.ui-sidepanel.ui-sidepanel { top: 48px; right: 0; bottom: 0; border-width: 0 0 0 1px; border-radius: 0; }
 html[data-look="day"][data-look] .ui-menu button { border-radius: 4px; }
 html[data-look="day"][data-look] .ui-filter-presets button { border-color: var(--day-edge); border-radius: 6px; font-weight: 400; }
-html[data-look="day"][data-look] .ui-dialog::backdrop { background: rgba(18, 24, 21, 0.45); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="day"][data-look] :is(.schedule-modal, .modal) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="day"][data-look] :is(.ui-dialog, .va-dialog, .inc-drawer)::backdrop { background: rgba(18, 24, 21, 0.45); -webkit-backdrop-filter: none; backdrop-filter: none; }
 @media (max-width: 720px) {
     html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status { grid-template-columns: minmax(0, 1fr); gap: 12px; }
     html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status .health-status-mark { position: static; width: 36px; height: 36px; }
@@ -1324,4 +1371,35 @@ html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .sort-indi
     html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-card-header:has(.hw-segment) > * { flex: 1 1 100%; }
 }
 html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .users-no-email { color: var(--day-warn); }
+/* not saved yet: the warn mark in place of a round dot, and no gap where nothing waits */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-changes::before { content: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-changes:not(:has(> [hidden]))::before { content: ""; width: 16px; height: 16px; border-radius: 0; background: var(--day-warn); -webkit-mask: var(--mk-warn) center / 100% 100% no-repeat; mask: var(--mk-warn) center / 100% 100% no-repeat; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-step.has-changes .pa-step-num { align-self: start; width: 14px; font-size: 0; line-height: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-step.has-changes .pa-step-num::after { position: static; display: block; width: 14px; height: 14px; margin-top: 3px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-behind-btn.has-changes::after { top: -7px; right: -7px; width: 14px; height: 14px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.pa-step.has-changes .pa-step-num, .pa-behind-btn.has-changes)::after { border: 0; border-radius: 0; background: var(--day-warn); -webkit-mask: var(--mk-warn) center / 100% 100% no-repeat; mask: var(--mk-warn) center / 100% 100% no-repeat; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-btn.has-changes { box-shadow: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .treeadj-tab-dot { width: 14px; height: 14px; border-radius: 0; background: var(--day-warn); -webkit-mask: var(--mk-warn) center / 100% 100% no-repeat; mask: var(--mk-warn) center / 100% 100% no-repeat; vertical-align: -2px; }
+/* inside those windows: a choice of cards becomes rows with a thin line, the picked one is said by its own mark */
+html[data-look="day"][data-look] .users-role-card, html[data-look="day"][data-look] .users-role-card:has(input:checked) { padding: 12px 0; border: 0; border-top: 1px solid var(--day-line); border-radius: 0; background: none; box-shadow: none; }
+html[data-look="day"][data-look] .users-role-card + .users-role-card { margin-top: 0; }
+html[data-look="day"][data-look] .users-role-card input { accent-color: var(--day-main); }
+html[data-look="day"][data-look] .users-role-card-name { font-weight: 600; }
+html[data-look="day"][data-look] .users-role-card ul { font-size: 13px; line-height: 18px; }
+html[data-look="day"][data-look] .policy-modal-header h3, html[data-look="day"][data-look] .va-dialog-head :is(h2, h3) { font-size: 16px; font-weight: 600; line-height: 24px; color: var(--day-ink); }
+html[data-look="day"][data-look] .policy-summary { padding: 0; border-radius: 0; background: none; color: var(--day-ink); }
+html[data-look="day"][data-look] .policy-summary.is-error { background: none; font-weight: 600; color: var(--day-fault); }
+html[data-look="day"][data-look] .ui-segmented label > span { border-color: var(--day-edge); border-radius: 6px; }
+html[data-look="day"][data-look] .ui-segmented label input:checked + span, html[data-look="day"][data-look] .ui-segmented label input[value="stop"]:checked + span { border-color: var(--day-ink); box-shadow: inset 0 0 0 1px var(--day-ink); }
+/* a title that takes the focus when a panel opens is not a button: no ring around it */
+html[data-look="day"][data-look] .ui-sidepanel :is(h2, h3)[tabindex="-1"]:focus { outline: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-quick { flex-wrap: wrap; gap: 0 16px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .qs-form { padding-left: 0; padding-right: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .qs-edit-slot { border-top: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .treeadj-tile { border-radius: 6px !important; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .treeadj-tile[data-selected="true"] { border-color: var(--day-ink) !important; box-shadow: 0 0 0 1px var(--day-ink) !important; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-options { gap: 0 32px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-option { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 0; border: 0; border-top: 1px solid var(--day-line); border-radius: 0; background: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-option-icon { display: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-option-text small { font-size: 13px; line-height: 18px; }
 /* <Jun Kai end> */
