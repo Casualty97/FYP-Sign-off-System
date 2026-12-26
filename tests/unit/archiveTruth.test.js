@@ -485,6 +485,11 @@ test('a failure from before the automatic archive was switched off and on again 
     assert.equal((await overview()).failingSince, at(4).toISOString());
     switchedOn(at(5));
     assert.equal((await overview()).failingSince, null);
+    // a damaged state file counts as an empty one, and the page still opens
+    for (const damaged of ['null', '7', '[1]', '{ "failingSince"']) {
+        fs.writeFileSync(paths.dataFile('visitor-archive-state.json'), damaged);
+        assert.deepEqual([{ ...auto(), failingSince: null }, (await overview()).failingSince], [{ failingSince: null }, null], damaged);
+    }
     db.goAway();
     await scheduler.tick(new Date(at(5).getTime() + 30 * 3600 * 1000));
     assert.equal(auto().failingSince, new Date(at(5).getTime() + 30 * 3600 * 1000).toISOString(), 'a new failure has its own time');
