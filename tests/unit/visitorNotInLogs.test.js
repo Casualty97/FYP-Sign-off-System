@@ -32,7 +32,7 @@ function answer(sql, params) {
     if (fails && fails.test(s)) return (fails.went && table.clear()) || fails.rows || fails.error || down();
     if (/FROM admin_users/i.test(s)) return [{ id: 1, role: 'system_admin', is_active: 1 }];
     if (/^SELECT\s+f\.id,\s+f\.user_id,\s+f\.photo_path/.test(s)) return [...table.values()].filter((row) => /created_at <|AND f.created_at/.test(s) || has(row.id, params));
-    if (/^SELECT id(, created_at, is_active, comment)? FROM feedback WHERE/.test(s)) return [...table.values()].filter((row) => has(row.id, params));
+    if (/^SELECT id, (user_id|created_at, is_active, comment) FROM feedback WHERE/.test(s)) return [...table.values()].filter((row) => has(row.id, params));
     if (/^DELETE FROM feedback WHERE id IN/.test(s)) return { affectedRows: params.flat().filter((id) => table.delete(id)).length };
     if (listed.length && /information_schema\.tables/i.test(s)) return [{ name: 'it is there' }];
     if (listed.length && /^SELECT[^]* FROM (feedback f\b|users\b|vip_management)/.test(s)) return listed;
@@ -231,7 +231,7 @@ for (const [what, route] of Object.entries(ROUTES)) {
 }
 
 test('a sign off that another delete took a moment before: not found, and its photos are left to that delete', async () => {
-    fails = Object.assign(/^SELECT id FROM feedback WHERE/, { rows: [] });
+    fails = Object.assign(/^SELECT id, user_id FROM feedback WHERE/, { rows: [] });
     table.set(7, { id: 7, user_id: 3, photo_path: RAW, processed_photo_path: DONE, name: NAME });
     fs.writeFileSync(upload(RAW), 'photo');
     const late = await request(kiosk, 'DELETE', '/api/admin/feedback/7', { session: structuredClone(ADMIN), waitMs: 8000 });

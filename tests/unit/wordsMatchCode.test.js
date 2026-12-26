@@ -46,10 +46,10 @@ function endOf(run) {
 const run = (status, error) => ({ id: 7, status, error, deleteRecords: true, counts: { feedback: 3 }, file: {} });
 
 test('a run that stopped in the delete step never says that nothing was deleted or that the records are still there', () => {
-    const START = 'The server stopped during the delete step';
+    const START = 'The archive stopped during the delete step';
     assert.ok(read('backend/features/archive/visitorRunner.js').includes(`\`${START} and `), 'the words the server saves');
-    for (const status of ['failed', 'saved']) {
-        const error = `${START} and the archive file is missing. Check whether the records are still in the database before archiving again.`;
+    for (const [status, words] of [['failed', START], ['saved', START], ['failed', 'The server stopped during the delete step']]) { // the last ones are in older rows
+        const error = `${words} and the archive file is missing. Check whether the records are still in the database before archiving again.`;
         const end = endOf(run(status, error));
         assert.equal(end.lead, 'It is not known whether the records were deleted.', status);
         assert.deepEqual(end.toast, ['error', error], status);
@@ -63,5 +63,10 @@ test('the other ends of a run keep their words', () => {
     const kept = endOf(run('saved', 'Stopped before the records were deleted; they are still in the database.'));
     assert.equal(kept.lead, 'The archive was saved and checked, but the records are still in the database.');
     assert.equal(kept.toast[0], 'info');
+    // cut off: only the sentence of the server says what is known about the records
+    for (const error of ['The archive stopped before its file was finished. Nothing was deleted.', 'It is not known yet whether the records were deleted, because that has not been read from the database yet.']) {
+        const cut = endOf(run('interrupted', error));
+        assert.deepEqual([cut.lead, cut.toast], ['The archive was interrupted.', ['warning', `Archive interrupted: ${error}`]]);
+    }
 });
 // <Jun Kai end>

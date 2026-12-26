@@ -870,6 +870,17 @@ test('save gate: too many back-offs end with kioskBusy, and a real error is pass
     assert.equal(held('delete'), 0);
 });
 
+test('save gate: a delete that MySQL rolled back for another one runs again, and its last error is no busy kiosk', async () => {
+    const { gate, held } = gateWithClock();
+    const deadlock = () => Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK' });
+    let attempts = 0;
+    assert.equal(await gate.deleteStep(async () => { if (++attempts === 1) throw deadlock(); return 'deleted'; }), 'deleted');
+    assert.deepEqual([attempts, held('delete')], [2, 0]);
+    attempts = 0;
+    await assert.rejects(gate.deleteStep(async () => { attempts++; throw deadlock(); }, { maxTries: 3 }), { code: 'ER_LOCK_DEADLOCK' });
+    assert.deepEqual([attempts, held('delete')], [3, 0]);
+});
+
 test('save gate: a save waits while a delete step runs, at most 30 seconds, and never fails because of the gate', async (t) => {
     const { clock, store, gate, held } = gateWithClock();
     const deleteId = await store.add('delete', 10 * 60 * 1000);

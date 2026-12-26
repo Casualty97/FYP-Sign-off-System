@@ -66,7 +66,8 @@ test('the lists hold what is not deleted, the newest first, and the answers in t
     const [list, answers] = asked.map(({ sql }) => plain(sql));
     assert.match(list, /CONVERT_TZ\(f\.created_at, '\+00:00', '\+08:00'\)/);
     assert.match(list, /WHERE f\.is_active = 1 AND f\.archive_status = \? ORDER BY f\.created_at DESC, f\.id$/);
-    assert.match(answers, /LEFT JOIN question_options qo ON \(q\.question_type = 'choice' AND fa\.answer_value = qo\.id\) WHERE f\.id IN \(\?\) ORDER BY f\.id, q\.display_order, fa\.id$/);
+    // which option an answer names is tested on a real table in archiveTruth.test.js
+    assert.match(answers, /LEFT JOIN question_options qo ON q\.question_type = 'choice' .* WHERE f\.id IN \(\?\) ORDER BY f\.id, q\.display_order, fa\.id$/);
 });
 
 test('only the Feedback page gets the notes of the admins, and each page only its own submissions', async () => {

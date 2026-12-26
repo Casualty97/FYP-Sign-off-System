@@ -132,8 +132,10 @@ function nextDueAt(auto, state = {}, now = new Date()) {
     return nextScheduledAt(auto, now);
 }
 
-// State after a failed automatic attempt: retry after an hour, give the period up after 3 attempts
-function afterFailure(state, key, now = new Date()) {
+// State after a failed automatic attempt: retry after an hour, give the period up after 3 attempts.
+// failingSince: the first failure since it last worked, for the page
+function afterFailure(before, key, now = new Date()) {
+    const state = { ...before, failingSince: before.failingSince || now.toISOString() };
     const same = state.failures && state.failures.period === key;
     const count = (same ? Number(state.failures.count) || 0 : 0) + 1;
     if (count >= MAX_ATTEMPTS) return { ...state, lastAutomaticAt: now.toISOString(), failures: null };
