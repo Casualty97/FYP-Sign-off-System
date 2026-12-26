@@ -216,7 +216,9 @@ async function loadEmailHealth(refresh) {
   }
 }
 
+let emailPreviewAsked = 0; // only the newest preview is drawn, whichever answer comes last
 async function loadEmailPreview() {
+  const asked = ++emailPreviewAsked;
   const frame = document.getElementById('email-preview-frame');
   const empty = document.getElementById('email-preview-empty');
   const meta = document.getElementById('email-preview-meta');
@@ -224,13 +226,18 @@ async function loadEmailPreview() {
   try {
     const res = await fetch('/api/admin/email/preview', { credentials: 'include', cache: 'no-store' });
     const data = await res.json();
+    if (asked !== emailPreviewAsked) return;
     if (!res.ok || !data.success) throw new Error(data.error || 'Preview failed');
     const p = data.preview;
     if (meta) meta.innerHTML = [['From', p.from], ['To', p.to], ['Subject', p.subject]].map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtmlSafe(v || '')}</dd></div>`).join('');
-    frame.srcdoc = p.html || '';
-    frame.hidden = false;
+    // a new frame each time: a second text in the same frame would be a step of its own for Back, and end Forward
+    const fresh = frame.cloneNode();
+    fresh.srcdoc = p.html || '';
+    fresh.hidden = false;
+    frame.replaceWith(fresh);
     if (empty) empty.hidden = true;
   } catch (err) {
+    if (asked !== emailPreviewAsked) return;
     console.error(err);
     frame.hidden = true;
     if (empty) { empty.hidden = false; empty.textContent = `The preview could not be built: ${err.message}`; }
