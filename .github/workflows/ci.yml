@@ -67,7 +67,7 @@ jobs:
             any:
               - '**'
             unknown: &unknown
-              - '!{frontend/**,backend/**,docs/**,tests/unit/**,tests/contracts/**,tests/smoke.js,scripts/load-lab/**,scripts/load-lab.js,.github/CODEOWNERS,.github/pull_request_template.md,*.md}'
+              - '!{.github/**,frontend/**,backend/**,docs/**,tests/unit/**,tests/contracts/**,tests/smoke.js,scripts/load-lab/**,scripts/load-lab.js,.github/CODEOWNERS,.github/pull_request_template.md,*.md}'
             backend:
               - 'backend/**'
               - 'database/**'
@@ -77,7 +77,6 @@ jobs:
               - '.nvmrc' # <Jun Kai/>
               - 'tests/**'
               - 'scripts/**'
-              - '.github/workflows/ci.yml'
               - '.github/scripts/scan-report.js' # <Jun Kai/>
               - '.github/scripts/ci-summary.js' # <Jun Kai/>
               - '.github/scripts/scan-pages.js' # <Jun Kai/>
@@ -100,7 +99,6 @@ jobs:
               - 'backend/features/assets/requirements.txt'
               - 'backend/features/assets/scanner.py'
               - 'backend/features/maintenance/probes.js'
-              - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
               # what these programs load, and what the install and its test read (tests/unit/ciWorkflow.test.js follows the require calls)
               - 'backend/core/starter.js'

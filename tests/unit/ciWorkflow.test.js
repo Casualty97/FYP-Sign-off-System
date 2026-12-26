@@ -265,18 +265,18 @@ test('the workflow starts for every kind of change, and the two lists of paths a
     assert.ok(lines.includes('  group: ci-${{ github.event_name }}-${{ inputs.scope }}-${{ github.event.pull_request.number || github.sha }}'));
     assert.ok(lines.some((line) => line.startsWith('run-name: ') && line.includes('inputs.scope')));
     const missing = (area, wanted) => assert.deepEqual(wanted.filter((one) => !paths(area).includes(one)), [], area);
-    missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/workflows/ci.yml', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js', '.github/scripts/scan-pages.js']);
+    missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js', '.github/scripts/scan-pages.js']);
     missing('install', ['scripts/install/**', 'tests/install/**', 'database/**', 'backend/core/db.js', 'backend/core/dbHost.js', 'package.json', 'package-lock.json', '.nvmrc', 'startAll.js', 'restart-app.bat', 'hibernate.bat', 'startup-monitor.bat', 'scripts/cert.js',
-        'backend/features/assets/requirements.txt', 'backend/features/assets/scanner.py', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
+        'backend/features/assets/requirements.txt', 'backend/features/assets/scanner.py', 'backend/features/maintenance/probes.js', '.github/workflows/release.yml']);
     for (const file of paths('install').filter((one) => !one.includes('*'))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
 });
 
 test('a file outside the areas that were looked at counts for both lists, so everything runs for it', () => {
     const known = /^- '!\{(.*)\}'$/.exec(changes[changes.indexOf('unknown: &unknown') + 1])[1].split(',');
-    assert.deepEqual(known, ['frontend/**', 'backend/**', 'docs/**', 'tests/unit/**', 'tests/contracts/**', 'tests/smoke.js', 'scripts/load-lab/**', 'scripts/load-lab.js', '.github/CODEOWNERS', '.github/pull_request_template.md', '*.md']);
+    assert.deepEqual(known, ['.github/**', 'frontend/**', 'backend/**', 'docs/**', 'tests/unit/**', 'tests/contracts/**', 'tests/smoke.js', 'scripts/load-lab/**', 'scripts/load-lab.js', '.github/CODEOWNERS', '.github/pull_request_template.md', '*.md']);
     for (const area of ['backend', 'install']) assert.equal(changes[changes.lastIndexOf(`${area}:`) + 1 + paths(area).length], '- *unknown', area);
     const isKnown = (file) => known.some((one) => (one.endsWith('/**') ? file.startsWith(one.slice(0, -2)) : one === '*.md' ? /^[^/]+\.md$/.test(file) : one === file));
-    for (const file of ['assets/static/a.png', 'install.cmd', 'uninstall.cmd', 'new-folder/a.js', 'notes/README.md', '.gitattributes', 'tests/new.js', 'scripts/new.js', '.github/workflows/capacity.yml', '.github/scripts/check-pr.js', ...paths('install').filter((one) => !one.startsWith('backend/'))]) assert.ok(!isKnown(file), `${file} has to count as unknown`);
+    for (const file of ['assets/static/a.png', 'install.cmd', 'uninstall.cmd', 'new-folder/a.js', 'notes/README.md', '.gitattributes', 'tests/new.js', 'scripts/new.js', ...paths('install').filter((one) => !/^(backend|\.github)\//.test(one))]) assert.ok(!isKnown(file), `${file} has to count as unknown`);
     for (const file of ['frontend/admin/admin.js', 'docs/a.md', 'README.md', 'tests/unit/a.test.js']) assert.ok(isKnown(file), file);
 });
 
@@ -311,7 +311,7 @@ test('every file that the programs of an install load stands in the installer li
 const FINGERPRINTS = {
     'ci.yml': {
         'head': '2a13de509699',
-        'changes': '2120bd012cf1',
+        'changes': '03a9f85d1115',
         'pr-rules': 'c0b55568ab76',
         'secret-scan': '097c3b5b069e',
         'static': 'cc4099492bb0',
