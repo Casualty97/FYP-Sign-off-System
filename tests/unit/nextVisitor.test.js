@@ -500,9 +500,11 @@ async function twoStyles(mode, leaves = 'goHomeFromFeedbackForm()') {
     // ends the picture and everything that is loaded because of it
     page.end = async (picture, how = 'load') => { const known = page.pictures.length; picture[how](); await settle(); for (const next of page.pictures.slice(known)) await page.end(next, how === 'late fail' ? 'fail' : how); };
     style('A');
+    if (mode === 'boomerang') { page.pictures[0].load(); await settle(); } // the frame is there, A's own pictures are being loaded
+    page.ofA = page.pictures.at(-1);
     page.run(leaves);
     style('B');
-    [page.ofA, page.ofB] = page.pictures;
+    page.ofB = page.pictures.at(-1);
     return page;
 }
 
