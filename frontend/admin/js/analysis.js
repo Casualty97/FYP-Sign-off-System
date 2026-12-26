@@ -839,7 +839,7 @@ function buildTimelineFromItems(items, from = '', to = todaySGT()) {
 
     // <Jun Kai start> every day stands in the chart, one without feedback as 0: 2 and 30 November used to stand side by
     // side like two days in a row. It begins with the oldest text that was read, because older feedback is archived, not 0
-    const days = Object.keys(dateMap).filter((date) => /^\d{4}-\d\d-\d\d$/.test(date) && date <= to).sort();
+    const days = Object.keys(dateMap).filter((date) => /^\d{4}-\d\d-\d\d$/.test(date)).sort();
     const timeline = [];
     if (days.length) for (let day = Date.parse(days[0] > from ? days[0] : from); day <= Date.parse(to); day += 86400000) {
         const date = new Date(day).toISOString().slice(0, 10);

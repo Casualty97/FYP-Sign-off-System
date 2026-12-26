@@ -136,7 +136,7 @@ inEveryZone('sentiment chart: the past week, month and year begin on the right d
 
 inEveryZone('sentiment chart: a day without feedback stands in it as 0, up to today, and the heading says what is counted', () => {
     const items = ['2026-11-01', '2026-11-02', '2026-11-02', '2026-11-30', '2026-12-24'].map((day) => ({ date: day + 'T05:00:00.000Z', sentiment: 'Positive' }));
-    const all = chartAt('2026-12-26T09:00:00+08:00', 'all', [...items, { sentiment: 'positive' }, { date: 'damaged', sentiment: 'positive' }]);
+    const all = chartAt('2026-12-26T09:00:00+08:00', 'all', [...items, { sentiment: 'positive' }, { date: 'damaged', sentiment: 'positive' }, { date: '#', sentiment: 'positive' }]);
     assert.deepEqual([all.drawn.length, all.drawn[0].date, all.drawn.at(-1).date], [56, '2026-11-01', '2026-12-26']);
     assert.deepEqual(all.drawn.filter((day) => day.positive).map((day) => [day.date, day.positive]), [['2026-11-01', 1], ['2026-11-02', 2], ['2026-11-30', 1], ['2026-12-24', 1]]);
     assert.ok(all.drawn.every((day) => day.neutral === 0 && day.negative === 0));
