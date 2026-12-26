@@ -1141,8 +1141,6 @@ window.roomScene = (() => {
     const darkStyles = () => { if (isDark() && !q('#admin-dark-styles')) safe(() => adminApplyScheme('dark')); };
 
     // ---- the room over the board ------------------------------------------------------------------------------------
-    // the walls get nothing when one of these parts is down
-    const LOST = { kiosk: ['tree', 'pledge'], database: ['tree', 'pledge'] };
     const FACTS = [['tablets', 'today'], ['tablets', 'online'], ['pc', 'cpu'], ['pc', 'memory'], ['pc', 'gpu'], ['pc', 'disk'], ['tree', 'leaves'], ['pledge', 'pledges']];
     const PAGES = { today: 'feedback-data', cpu: 'hardware', memory: 'hardware', gpu: 'hardware', disk: 'hardware', leaves: 'digital-tree', pledges: 'pledgeboard' };
 
@@ -1172,22 +1170,31 @@ window.roomScene = (() => {
         new ResizeObserver(again).observe(R.room);
         // the minute check of the header knows how many tablets report. It tells the Dashboard, and this listens too
         const tell = safe(() => dashboardWidgets.signOff);
-        if (tell) dashboardWidgets.signOff = (said) => { R.said = said; tell(said); again(); };
+        if (tell) dashboardWidgets.signOff = (said) => { R.said = said; R.saidAt = Date.now(); tell(said); again(); };
         // the numbers stand still when they arrive
         safe(() => { dashboardWidgets.countUp = () => {}; });
         dress(q('#wg-board'));
         paint();
     }
 
-    // which part of the picture the fault of the answer is about: the incident says it, else the tile of the kiosk
-    function faultPart() {
-        const id = (q('#wg-answer button') || { dataset: {} }).dataset.incident;
-        const all = [...safe(() => incidentsList, []), ...safe(() => incidentsQuickData.open, [])], inc = id && all.find((i) => i && String(i.id) === id);
-        if (inc) return safe(() => miPartOf(inc), null);
-        return q('#wg-board .wg[data-type="kiosk"] .wg-dot.is-down') ? 'kiosk' : null;
+    // The part the answer is about and how bad it is there, by the rules of Maintenance (mtIncidentTones): a fault of one
+    // function, such as the questions, only asks for a look at its part. The page does not know the part: null, and no sign
+    function trouble() {
+        const answer = q('#wg-answer'), s = answer.dataset.s, id = (q('button', answer) || { dataset: {} }).dataset.incident;
+        if (s !== 'fault' && s !== 'warn') return null;
+        const inc = id && [...safe(() => incidentsList, []), ...safe(() => incidentsQuickData.open, [])].find((i) => i && String(i.id) === id), at = inc ? safe(() => miPartOf(inc), null) : null;
+        const own = at && { at, s: inc.severity === 'critical' && safe(() => miPartDown(inc), null) ? 'fault' : 'look' };
+        // a kiosk server that its own tile shows stopped is a fault on Maintenance too
+        return (!own || own.s !== 'fault') && s === 'fault' && q('#wg-board .wg[data-type="kiosk"] .wg-dot.is-down') ? { at: 'kiosk', s: 'fault' } : own;
     }
-    // the same parts as on Maintenance, by its own rule: no AI part while the AI is off, or while the page has not asked yet
-    const aiGone = () => safe(() => !mt.health || !!maintenanceVerdict.nodes(mt.failed ? null : mt.overview, mt.health).ai.gone, true);
+    // what loads nothing while this part is down: the walk of the product, from the two parts Maintenance starts it at
+    const lostBy = (bad) => (bad && bad.s === 'fault' && ['kiosk', 'database'].includes(bad.at) ? ['tree', 'pledge', 'archive'].filter((id) => safe(() => maintenanceDependencies.walk({ [bad.at]: 'down' })[id].state === 'expected', false)) : []);
+    // The AI part and its line, in every picture by the one rule of Maintenance: not there while the AI is off, or while the
+    // page has not asked yet
+    function paintAi(root) {
+        const gone = safe(() => !mt.health || !!maintenanceVerdict.nodes(mt.failed ? null : mt.overview, mt.health).ai.gone, true);
+        qa('.rs-part[data-part="ai"], .rs-rail[data-e="ia"]', root).forEach((el) => el.toggleAttribute('hidden', gone));
+    }
     const MARK = { ok: 'ok', warn: 'look', fault: 'fault' };
     function paint() {
         if (!R.room || !R.room.offsetParent) return;
@@ -1195,28 +1202,30 @@ window.roomScene = (() => {
         // "calm" is more than one state: a check that still runs, a kiosk that is closed, or nothing known
         put(answer, 'mark', MARK[s] || (/^Checking/.test(q('strong', answer).textContent) ? 'check' : dot === 'closed' ? 'closed' : 'unknown'));
         put(answer.firstElementChild, 'mark', answer.dataset.mark);
-        const bad = s === 'fault' ? faultPart() : null, lost = LOST[bad] || [], tablets = tabletsOnline(), list = safe(() => mt.health.find((c) => c.key === 'tablets').detail.devices.length, null);
-        const noAi = aiGone(), expect = Object.fromEntries(lost.map((id) => [id, 'expect']));
+        const bad = trouble(), lost = lostBy(bad), expect = Object.fromEntries(lost.map((id) => [id, 'expect'])), quiet = silent();
+        const tablets = quiet ? null : tabletsOnline(), list = safe(() => mt.health.find((c) => c.key === 'tablets').detail.devices.length, null), none = tablets === null || (tablets === undefined && list === null);
         qa('.rs-part', R.scene).forEach((el) => {
             const id = el.dataset.part;
-            el.classList.toggle('is-dark', id === bad || lost.includes(id));
-            el.classList.toggle('is-dim', !!bad && id !== bad);
-            if (id === 'ai') el.toggleAttribute('hidden', noAi);
+            el.classList.toggle('is-dark', (!!bad && bad.s === 'fault' && id === bad.at) || lost.includes(id));
+            el.classList.toggle('is-dim', !!bad && id !== bad.at);
             if (id !== 'tablets') return;
             put(el, 'online', Math.min(3, tablets || 0));
             // a stand for each tablet the page knows: the list of the health check, else the ones that report. A dark third
             // stand beside "2 tablets online" would claim a silent tablet that nobody knows about
             put(el, 'known', list === null && !tablets ? null : Math.max(list || 0, tablets || 0));
+            // not known is no dark tablet: only a dashed outline
+            put(el, 'blank', none ? '' : null);
         });
         qa('.rs-rail', R.scene).forEach((el) => {
             const edge = safe(() => maintenanceDependencies.EDGES.find((e) => e.key === el.dataset.e), null);
             // the rule of the Maintenance room: only the lines of the broken part itself are cut, its neighbours still send
-            el.classList.toggle('is-cut', !!edge && !!bad && safe(() => roomLook.isCut(edge, expect, bad), false));
-            el.toggleAttribute('hidden', !!edge && edge.key === 'ia' && noAi);
+            el.classList.toggle('is-cut', !!edge && !!bad && safe(() => roomLook.isCut(edge, expect, bad.at), false));
             el.classList.toggle('is-dim', !!bad);
         });
-        R.bad = bad;
-        paintFacts(tablets);
+        paintAi(R.scene);
+        R.bad = bad && bad.at;
+        if (bad) q('.room-mark', R.sign).dataset.mark = bad.s;
+        paintFacts(tablets, quiet);
         place();
         if (R.room.classList.contains('is-first')) requestAnimationFrame(() => requestAnimationFrame(() => R.room.classList.remove('is-first')));
     }
@@ -1225,9 +1234,16 @@ window.roomScene = (() => {
     const tile = (type) => q('#wg-board .wg[data-type="' + type + '"]');
     // undefined: the page does not have the number. null: it could not be read
     const unread = (type) => { const el = tile(type); return el && q('.wg-state.is-error', el) ? null : undefined; };
+    // a tile that keeps its last numbers says from when they are. The room is about now, so there they are not known
+    const old = (el) => !!q('.wg-tag[title^="The newest numbers could not"]', el);
+    // The server does not answer: the check of the header got nothing, or the board could not read what is open
+    function silent() {
+        const said = R.said || { text: '' };
+        return safe(() => mt.failed && !!mt.overview, false) || (said.s === 'off' && /the server did not answer/.test(said.text)) || /(incidents and the alerts|newer ones) could not be read/.test(q('#wg-answer').textContent);
+    }
     function today(type) {
         const el = tile(type), n = el && q('.wg-value[data-count]', el);
-        return n ? Number(n.dataset.count) : unread(type);
+        return n ? (old(el) ? null : Number(n.dataset.count)) : unread(type);
     }
     // the last bar of a tile, when its day is today
     function lastDay(type, word) {
@@ -1235,34 +1251,42 @@ window.roomScene = (() => {
         for (const from of [type, 'daily']) {
             const el = tile(from), all = el ? qa('.wg-bars > div[data-tip]', el) : [], [text, day = ''] = all.length ? all[all.length - 1].dataset.tip.split('|') : [''];
             const m = new RegExp('([\\d,]+) ' + word).exec(text);
-            if (m && day.endsWith(now)) return Number(m[1].replace(/,/g, ''));
+            if (m && day.endsWith(now)) return old(el) ? null : Number(m[1].replace(/,/g, ''));
         }
         return unread(type);
     }
+    // null: a check that could not be read, or one that is older than three of the header's minutes. That is never 0
     function tabletsOnline() {
-        const o = safe(() => mt.overview, null), t = o && o.readiness && o.lastRun && o.readiness.runAt === o.lastRun.at ? o.readiness.tablets : null;
-        if (t && Date.now() - mt.stateReadAt < 180000) return t.state === 'online' ? t.online : 0;
-        const m = R.said && /(\d+) tablets? (?:is|are) online/.exec(R.said.sub);
-        return m ? Number(m[1]) : undefined;
+        const o = safe(() => mt.overview, null), fresh = (at) => Date.now() - at < 180000;
+        if (o) {
+            const t = fresh(mt.stateReadAt) && o.readiness && o.lastRun && o.readiness.runAt === o.lastRun.at ? o.readiness.tablets : null;
+            return t && t.state !== 'unknown' && Number.isFinite(t.online) ? t.online : null;
+        }
+        // Maintenance was not opened yet: then only the sentence of the header knows them
+        const words = R.said ? R.said.text + ' ' + R.said.sub : '', m = /(\d+) tablets? (?:is|are) online/.exec(words) || (/no tablet (?:is reporting|has reported)|a tablet last reported/i.test(words) ? [0, 0] : null);
+        return !R.said ? undefined : m && fresh(R.saidAt) ? Number(m[1]) : null;
     }
     function reading(key) {
         const el = tile('hardware'), num = el && q('.hw-key-' + key + ' .wg-hw-num', el);
-        if (num) return { v: q('.wg-hw-none', num) ? null : parseInt(num.textContent, 10), s: num.parentElement.dataset.s };
+        if (num) return { v: q('.wg-hw-none', num) || old(el) ? null : parseInt(num.textContent, 10), s: num.parentElement.dataset.s };
         return { v: unread('hardware') };
     }
-    function paintFacts(tablets) {
+    function paintFacts(tablets, quiet) {
         const many = (n, one, more) => (n === 1 ? one : more), NAME = { cpu: 'CPU', memory: 'Memory', gpu: 'GPU', disk: 'Disk' };
-        const value = (n, unit) => (n === null ? '<b data-none>Not known</b>' : '<b>' + n.toLocaleString() + (unit || '') + '</b>');
-        const show = (key, n, html) => {
-            const a = q('[data-fact="' + key + '"]', R.facts), text = n === undefined ? '' : html(n);
+        const none = (name) => name + ': <b data-none>not known</b>', value = (n, unit) => '<b>' + n.toLocaleString() + (unit || '') + '</b>';
+        const show = (key, n, name, html) => {
+            const a = q('[data-fact="' + key + '"]', R.facts), text = n === undefined ? '' : n === null ? none(name) : html(n);
             a.hidden = !text;
             if (a.rmHtml !== text) { a.rmHtml = text; a.innerHTML = text; }
         };
-        show('today', today('today'), (n) => value(n) + ' ' + many(n, 'sign off', 'sign offs') + ' today');
-        show('online', tablets, (n) => value(n) + ' ' + many(n, 'tablet', 'tablets') + ' online');
-        Object.keys(NAME).forEach((k) => { const r = reading(k); show(k, r.v, (n) => NAME[k] + ' ' + (r.s === 'warn' ? mark('look') : r.s === 'down' ? mark('fault') : '') + value(n, '%')); });
-        show('leaves', lastDay('leaves', 'lea(?:f|ves)'), (n) => value(n) + ' new ' + many(n, 'leaf', 'leaves') + ' today');
-        show('pledges', lastDay('pledges', 'pledges?'), (n) => value(n) + ' ' + many(n, 'pledge', 'pledges') + ' today');
+        const now = (n) => (quiet ? null : n), read = Object.keys(NAME).map((k) => { const r = reading(k); return { k, v: now(r.v), s: r.s }; }), all = read.every((r) => r.v === null);
+        show('today', now(today('today')), 'Sign offs', (n) => value(n) + ' ' + many(n, 'sign off', 'sign offs') + ' today');
+        show('online', tablets, mark('unknown') + ' Tablets', (n) => value(n) + ' ' + many(n, 'tablet', 'tablets') + ' online');
+        // nothing known of the PC is one line, not four
+        read.forEach((r, i) => show(r.k, all && i ? undefined : r.v, all ? Object.values(NAME).join(', ') : NAME[r.k], (n) => NAME[r.k] + ' ' + (r.s === 'warn' ? mark('look') : r.s === 'down' ? mark('fault') : '') + value(n, '%')));
+        put(R.facts, 'none', all ? '' : null);
+        show('leaves', now(lastDay('leaves', 'lea(?:f|ves)')), 'Leaves', (n) => value(n) + ' new ' + many(n, 'leaf', 'leaves') + ' today');
+        show('pledges', now(lastDay('pledges', 'pledges?')), 'Pledges', (n) => value(n) + ' ' + many(n, 'pledge', 'pledges') + ' today');
     }
 
     // too little room beside a long answer: the picture goes under it, as on a phone
@@ -1296,10 +1320,12 @@ window.roomScene = (() => {
         const to = (box, right = box.right, left = room.left) => ({ l: left - room.left - l, t: 0, r: right - room.left - l, b: box.bottom - room.top });
         const next = q('#wg-answer .ui-btn'), acts = q('#wg-head-actions').getBoundingClientRect();
         const keepOut = wide ? [to(text.getBoundingClientRect(), Math.max(...Array.from(range.getClientRects(), (b) => b.right), room.left)), to(next.getBoundingClientRect()), to(acts, room.right, acts.left)] : null;
-        const cam = safe(() => roomScene.fit({ w: w - l - r, h: h - (wide ? 34 : 0), keepOut, sizes: null }), null);
-        if (!cam || (wide && cam.k < 0.36)) return null;
-        cam.x += l;
-        return cam;
+        const fit = () => { const cam = safe(() => roomScene.fit({ w: w - l - r, h: h - (wide ? 34 : 0), keepOut, sizes: null }), null); if (cam) cam.x += l; return cam; };
+        // the words beside the tablets (148 px, two lines) need free ground too, so a long answer moves the picture further
+        const free = (cam) => { const t = roomScene.box(cam, 'tablets'); return keepOut.slice(0, 2).every((b) => !b.r || t.y + t.h - 60 > b.b || t.x - 160 > b.r + l); };
+        let cam = fit();
+        if (wide && cam && !free(cam)) { keepOut.slice(0, 2).forEach((b) => { if (b.r) b.r += 160; }); cam = fit(); }
+        return !cam || (wide && (cam.k < 0.36 || !free(cam))) ? null : cam;
     }
 
     // ---- the head of Hardware: a low piece of the same room with the server PC alone, cut by its lower edge ------------
@@ -1309,8 +1335,8 @@ window.roomScene = (() => {
         if (R.low || !head || typeof roomScene !== 'object') return;
         const low = R.low = make('<section class="pg-room pg-low is-first" aria-label="Hardware"><div class="pg-scene" aria-hidden="true">' + safe(() => roomScene.svg(), '') + '</div></section>');
         // only the PC and what runs on it: no screens, no lines that would leave the picture
-        qa('.rs-part', low).forEach((el) => { el.toggleAttribute('hidden', !PC.includes(el.dataset.part)); });
-        qa('.rs-rail', low).forEach((el) => el.toggleAttribute('hidden', !['ad', 'da'].includes(el.dataset.e)));
+        qa('.rs-part', low).forEach((el) => { el.toggleAttribute('hidden', ![...PC, 'ai'].includes(el.dataset.part)); });
+        qa('.rs-rail', low).forEach((el) => el.toggleAttribute('hidden', !['ad', 'da', 'ia'].includes(el.dataset.e)));
         qa('.rs-spill', low).forEach((el) => el.setAttribute('hidden', ''));
         page.prepend(low);
         low.prepend(head);
@@ -1334,7 +1360,7 @@ window.roomScene = (() => {
             k = Math.min(1, (w - 32) / pc.w); left = (w - pc.w * k) / 2; top = 4;
         }
         const high = Math.min(...PC.map((id) => box(id).y));
-        qa('.rs-part[data-part="ai"], .rs-rail[data-e="ia"]', low).forEach((el) => el.toggleAttribute('hidden', aiGone()));
+        paintAi(low);
         q('.rs-cam', low).style.transform = 'translate(' + (left - pc.x * k).toFixed(1) + 'px,' + (top - high * k).toFixed(1) + 'px) scale(' + k.toFixed(4) + ')';
         requestAnimationFrame(() => low.classList.remove('is-first'));
     }

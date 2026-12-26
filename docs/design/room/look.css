@@ -944,6 +944,9 @@ html[data-look="room"][data-look] .pg-facts a:hover { text-decoration: underline
 html[data-look="room"][data-look] .pg-facts b { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 html[data-look="room"][data-look] .pg-facts b[data-none] { font-size: 13px; font-weight: 600; letter-spacing: 0; }
 html[data-look="room"][data-look] .pg-facts .room-mark { display: inline-block; --rm-is: 14px; vertical-align: -1px; }
+/* tablets nobody knows anything about: a dashed outline, neither lit nor dark */
+html[data-look="room"][data-look] .rs-part[data-blank] :is(.rs-shade, .rs-seat, .rs-screen, .rs-form, .rs-rim) { display: none; }
+html[data-look="room"][data-look] .rs-part[data-blank] :is(.rs-body, .rs-lid) { fill: none; stroke: #a3b5aa; stroke-dasharray: 3 4; }
 html[data-look="room"][data-look] .pg-room[data-wide] { height: 320px; }
 html[data-look="room"][data-look] .pg-room[data-wide] .pg-scene { position: absolute; inset: 0; height: auto; }
 html[data-look="room"][data-look] .pg-room[data-wide] :is(.wg-header, .wg-answer) { position: relative; z-index: 1; }
@@ -969,6 +972,8 @@ html[data-look="room"][data-look] .pg-room[data-wide] [data-at="tablets"] { disp
     html[data-look="room"][data-look] .pg-facts [data-at="pc"] { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 8px; padding: 6px 0; border: solid rgba(127, 179, 156, 0.34); border-width: 1px 0; }
     html[data-look="room"][data-look] .pg-facts [data-at="pc"] a { line-height: 20px; }
     html[data-look="room"][data-look] .pg-facts [data-at="pc"] b { display: block; line-height: 26px; }
+    html[data-look="room"][data-look] .pg-facts[data-none] [data-at="pc"] a { grid-column: 1 / -1; }
+    html[data-look="room"][data-look] .pg-facts[data-none] [data-at="pc"] b { display: inline; }
 }
 
 /* the board: white sheets, one type size for names, numbers large and tight, bars and straight lines */
