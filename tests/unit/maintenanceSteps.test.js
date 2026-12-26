@@ -116,7 +116,7 @@ test('a wall that stopped has its own words in the panel, and nobody is told tha
     const wall = (more) => incident({ kind: 'fault', subject: 'wall', severity: 'warn', title: 'Wall screen stopped loading its leaves', evidence: { step: 'wall', state: 'silent', summary: 'No wall page has loaded its leaves since 09:48' }, ...more });
     const row = wall(), { top, left, right, html } = panelOf(row, { help: playbooks.helpFor(row, null) });
     assert.equal(top, 'The page on the wall does not load its leaves. Visitors do not need it to sign off.');
-    assert.match(left, /^Your next step Go to the wall screen\./);
+    assert.match(left, /^Your next step Go to the wall screen and open http:\/\/localhost:3003\/tree in its browser again\./);
     assert.doesNotMatch(left, /Tell visitors|may get stuck/);
     assert.equal((/<ol class="inc-steps">([\s\S]*?)<\/ol>/.exec(html)[1].match(/<li>/g) || []).length, 3);
     assert.match(html, /<summary>For the technical team<\/summary>/);

@@ -1,0 +1,210 @@
+// Owner: Role 3, Jun Kai.
+// The lists of the Feedback page and the Archived Feedback page. A part of the list that could not be read is an error,
+// never a submission that says "No typed feedback": the server asks for all answers in a few questions and gives the whole
+// list or an error, and the page says "Loading" or what went wrong, whatever is typed in its search meanwhile.
+// The real module runs on a stand in pool and the real page scripts on a stand in page. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const Module = require('node:module');
+
+let asked = [];
+let answer = () => [];
+const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => { asked.push({ sql, params }); return [await answer(sql, params, asked.length)]; } }) };
+const load = Module._load;
+Module._load = function (request, ...rest) { return request === 'mysql2' ? { createPool: () => pool } : load.call(this, request, ...rest); };
+const { list } = require('../../backend/features/admin/feedbackList');
+Module._load = load;
+
+const plain = (sql) => sql.replace(/\s+/g, ' ').trim();
+const isList = (sql) => /JOIN users u/.test(sql);
+const reply = (id, text) => ({ feedback_id: id, question_id: text === null ? null : 2, question_text: 'What did you learn?', question_type: 'text', answer_value: text, option_label: null });
+async function ask(archived) {
+    asked = [];
+    const answers = [];
+    const res = { code: 200, status(code) { res.code = code; return res; }, json(body) { answers.push({ status: res.code, body }); } };
+    await list(archived)({}, res);
+    assert.equal(answers.length, 1, 'one answer');
+    return answers[0];
+}
+
+test('the answers of 2500 submissions come from 3 questions, each at its own submission and in its own order', async () => {
+    const rows = Array.from({ length: 2500 }, (_, i) => ({ id: 2500 - i, name: 'Visitor' }));
+    answer = (sql, params) => (isList(sql) ? rows : params[0].flatMap((id) => (id % 2 ? [reply(id, `first ${id}`), reply(id, `second ${id}`)] : [reply(id, null)])));
+    const { status, body } = await ask(false);
+    assert.deepEqual([status, asked.length], [200, 4]);
+    assert.deepEqual(asked.slice(1).map(({ params }) => params[0].length), [1000, 1000, 500]);
+    assert.deepEqual(body.feedback.map((f) => f.id), rows.map((f) => f.id), 'the order of the list');
+    assert.deepEqual(body.feedback[1], { id: 2499, name: 'Visitor', question_answers: ['first 2499', 'second 2499'].map((text) => ({ question_text: 'What did you learn?', question_type: 'text', answer_value: text, option_label: null })) });
+    assert.deepEqual(body.feedback[0].question_answers, [], 'no answer in the database: an empty list, and no made up one');
+});
+
+test('a part that cannot be read makes the whole load an error with one line in the log, also at the last question', async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    const rows = Array.from({ length: 2500 }, (_, i) => ({ id: i + 1 }));
+    for (const archived of [false, true]) for (const code of ['PROTOCOL_CONNECTION_LOST', 'ER_LOCK_WAIT_TIMEOUT']) for (let bad = 1; bad <= 4; bad += 1) {
+        answer = (sql, params, number) => { if (number === bad) throw Object.assign(new Error('stand in'), { code }); return isList(sql) ? rows : params[0].map((id) => reply(id, 'typed')); };
+        log.mock.resetCalls();
+        const { status, body } = await ask(archived);
+        assert.deepEqual([status, body.success, 'feedback' in body, log.mock.callCount(), asked.length], [500, false, false, 1, bad], `${archived ? 'archive' : 'feedback'}, ${code} at question ${bad}`);
+    }
+});
+
+test('a submission that is deleted between the two questions is left out, and no submission asks nothing more', async () => {
+    answer = (sql) => (isList(sql) ? [{ id: 1 }, { id: 2 }] : [reply(2, 'typed')]);
+    assert.deepEqual((await ask(false)).body.feedback.map((f) => f.id), [2]);
+    answer = () => [];
+    assert.deepEqual([(await ask(true)).body.feedback, asked.length], [[], 1]);
+});
+
+test('the lists hold what is not deleted, the newest first, and the answers in the order of the questions', async () => {
+    answer = (sql) => (isList(sql) ? [{ id: 1 }] : [reply(1, 'typed')]);
+    await ask(false);
+    const [list, answers] = asked.map(({ sql }) => plain(sql));
+    assert.match(list, /CONVERT_TZ\(f\.created_at, '\+00:00', '\+08:00'\)/);
+    assert.match(list, /WHERE f\.is_active = 1 AND f\.archive_status = \? ORDER BY f\.created_at DESC, f\.id$/);
+    // which option an answer names is tested on a real table in archiveTruth.test.js
+    assert.match(answers, /LEFT JOIN question_options qo ON q\.question_type = 'choice' .* WHERE f\.id IN \(\?\) ORDER BY f\.id, q\.display_order, fa\.id$/);
+});
+
+test('only the Feedback page gets the notes of the admins, and each page only its own submissions', async () => {
+    answer = () => [];
+    for (const [archived, notes, kind] of [[false, true, 'not_archived'], [true, false, 'archived']]) {
+        await ask(archived);
+        assert.deepEqual([/admin_notes/.test(asked[0].sql), asked[0].params], [notes, [kind]]);
+    }
+});
+
+// ---- the page: the real scripts of both pages on a stand in page
+
+const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
+function openPage(key) {
+    const elements = {};
+    const el = (id) => (elements[id] ||= { id, value: '', textContent: '', innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} }, querySelector: () => null, focus() {} });
+    const calls = [];
+    const context = vm.createContext({
+        console: { log() {}, error() {}, debug() {} }, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' },
+        document: { getElementById: (id) => (id === `${key}-panel` ? null : el(id)), querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
+        fetch: (url) => new Promise((resolve, reject) => calls.push({ url, answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) })),
+        escapeHtmlSafe: (text) => String(text), uiIcon: () => '', updateEncryptionButtons() {}, updateArchiveEncryptionButtons() {}, updateArchiveSelectionCount() {}, deleteFeedback() {}
+    });
+    context.window = context;
+    vm.runInContext(`let allFeedbackData = [], filteredFeedbackData = [], feedbackCurrentPage = 1, allArchiveData = [], filteredArchiveData = [], archiveCurrentPage = 1;
+        let decryptedEmailMap = {}, isAnyEmailDecrypted = false, encryptedFeedbackIds = [], decryptedArchiveEmailMap = {}, isAnyArchiveEmailDecrypted = false, encryptedArchiveIds = [];
+        const feedbackItemsPerPage = 25, archiveItemsPerPage = 25;\n${script('submissionList.js')}\n${script('feedback.js')}\n${script('archive.js')}`, context, { filename: 'pages.js' });
+    const table = () => el(`${key}-table-body`).innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const run = key === 'feedback' ? 'loadFeedbackData()' : 'loadArchiveData()', filter = key === 'feedback' ? 'filterFeedbackData()' : 'filterArchiveData()';
+    return {
+        calls, table, el, load: () => vm.runInContext(run, context), info: () => el(`${key}-page-info`).textContent, note: () => el(`${key}-loading`).textContent, said: () => el(`${key}-status`).textContent, run: (code) => vm.runInContext(code, context),
+        type: (word) => { el(`${key}-search-input`).value = word; vm.runInContext(filter, context); }
+    };
+}
+const some = [{ id: 1, name: 'Ada', pledge: 'Walk to school', date: '2026-12-01 10:00:00', question_answers: [] }];
+
+for (const key of ['feedback', 'archive']) {
+    test(`${key} page: before the first answer it says Loading, also while somebody types in the search`, async () => {
+        const page = openPage(key);
+        const done = page.load();
+        for (const word of ['', 'walk', '']) { page.type(word); assert.deepEqual([page.table(), page.info()], ['Loading the list', 'Loading'], `"${word}" typed`); }
+        page.type('walk');
+        page.calls[0].answer({ success: true, feedback: some });
+        await done;
+        assert.match(page.table(), /Ada/);
+        assert.equal(page.info(), 'Showing 1 to 1 of 1');
+    });
+
+    test(`${key} page: a load that failed says so until a load works, and never shows the rows of an older load`, async () => {
+        const page = openPage(key);
+        let done = page.load(); page.calls[0].answer({ success: true, feedback: some }); await done;
+        for (const [how, words] of [[(call) => call.answer({ success: false, error: 'The database did not give the whole list' }, 500), /The database did not give the whole list\. Try again/],
+            [(call) => call.fail(), /the server does not answer\. Try again/], [(call) => call.answer({ success: true }), /the server answered with status 200\. Try again/]]) {
+            done = page.load(); how(page.calls.at(-1)); await done;
+            for (const word of ['', 'walk', 'nobody', '']) {
+                page.type(word);
+                assert.match(page.table(), words);
+                assert.doesNotMatch(page.table(), /Ada|No submission|No feedback|No archived/);
+                assert.equal(page.info(), 'Not loaded');
+            }
+        }
+        done = page.load(); page.calls.at(-1).answer({ success: true, feedback: [] }); await done;
+        assert.match(page.table(), /^No(thing is archived| feedback) yet/, 'read, and there is none');
+        assert.equal(page.info(), 'Nothing to show');
+    });
+
+    test(`${key} page: a second load says that the rows are of the last one, and the newest load wins`, async () => {
+        const page = openPage(key);
+        const first = page.load(); page.calls[0].answer({ success: true, feedback: some }); await first;
+        const slow = page.load(), fast = page.load();
+        assert.match(page.note(), /from the last load/);
+        assert.match(page.table(), /Ada/);
+        page.type('nobody');
+        assert.deepEqual([page.table(), page.info()], ['Loading the list', 'Loading'], 'nothing in the last load matches: the new one may');
+        page.type('');
+        page.calls[2].answer({ success: true, feedback: [{ ...some[0], name: 'Grace' }] }); await fast;
+        assert.equal(page.note(), '');
+        page.calls[1].answer({ success: false, error: 'late' }, 500); await slow;
+        assert.match(page.table(), /Grace/);
+    });
+
+    test(`${key} page: what a delete said stays while the list loads again, and the deleted submission does not come back`, async () => {
+        const page = openPage(key), two = [...some, { ...some[0], id: 2, name: 'Grace' }], photo = '1 photo could not be deleted: photos/raw/visitor_2.png';
+        let done = page.load(); page.calls[0].answer({ success: true, feedback: two }); await done;
+        done = page.load();
+        page.run(`${key}View.deleted(2, '${photo}')`);
+        const result = `Deleted the submission of Grace. ${photo}`;
+        assert.deepEqual([page.said(), page.note() !== ''], [result, true]);
+        page.calls[1].answer({ success: true, feedback: two }); await done; // read before the delete
+        assert.deepEqual([page.said(), page.note(), /Grace/.test(page.table()), page.info()], [result, '', false, 'Showing 1 to 1 of 1']);
+        done = page.load(); page.calls[2].answer({ success: false }, 500); await done;
+        assert.equal(page.said(), result, 'the name of the photo stands nowhere else');
+    });
+
+    test(`${key} page: the list comes again and the reader stays on the page, or on the last one that is left`, async () => {
+        const page = openPage(key), many = (n) => Array.from({ length: n }, (_, i) => ({ ...some[0], id: i + 1, name: `V${i + 1}.` })), at = key === 'feedback' ? 'feedbackCurrentPage' : 'archiveCurrentPage';
+        let done = page.load(); page.calls[0].answer({ success: true, feedback: many(60) }); await done;
+        assert.equal(page.info(), 'Showing 1 to 25 of 60');
+        for (const [left, info] of [[60, 'Showing 51 to 60 of 60'], [30, 'Showing 26 to 30 of 30'], [3, 'Showing 1 to 3 of 3'], [0, 'Nothing to show']]) {
+            page.run(`${at} = 3`);
+            done = page.load(); page.calls.at(-1).answer({ success: true, feedback: many(left) }); await done;
+            assert.equal(page.info(), info);
+        }
+        page.run(`${at} = 3`); page.type('');
+        assert.equal(page.run(at), 1, 'a new search still begins on page 1');
+    });
+
+    test(`${key} page: after Try again, and after a slow answer, the keyboard is still in the list or in the open panel`, async () => {
+        const page = openPage(key), body = page.el(`${key}-table-body`), doc = page.run('document'), focused = [];
+        const thing = (name, more) => ({ name, focus: () => { focused.push(name); doc.activeElement = more?.stays; }, closest: () => null, ...more });
+        const again = thing('Try again'), row = (id) => thing(`row ${id}`, { dataset: { feedbackId: String(id) }, closest() { return this; } });
+        body.contains = (one) => [again, two, first].includes(one); const two = row(2), first = row(1);
+        body.querySelector = () => first; doc.querySelector = (q) => (/"2"/.test(q) ? two : null);
+        for (const [on, want] of [[again, ['row 1']], [two, ['row 2']], [thing('search box'), []], [null, []]]) {
+            focused.length = 0; doc.activeElement = on;
+            const done = page.load(); page.calls.at(-1).answer({ success: true, feedback: some }); await done;
+            assert.deepEqual(focused, want, on?.name);
+        }
+    });
+
+    test(`${key} page: Try again on a table without rows goes away while the list loads, and the keyboard comes back to the list`, async () => {
+        const page = openPage(key), body = page.el(`${key}-table-body`), doc = page.run('document'), again = {}, row = { focus: () => { doc.activeElement = row; } };
+        doc.body = {}; body.contains = (one) => one === again; body.querySelector = () => row;
+        for (const [moved, end] of [[doc.body, row], [again.other = {}, again.other]]) {
+            let done = page.load(); page.calls.at(-1).answer({ success: false }, 500); await done;
+            doc.activeElement = again; done = page.load();
+            doc.activeElement = moved; // the button is gone, or the person went on to something else
+            page.calls.at(-1).answer({ success: true, feedback: some }); await done;
+            assert.equal(doc.activeElement, end);
+        }
+    });
+
+    test(`${key} page: opened emails are closed by a new load`, async () => {
+        const page = openPage(key), map = key === 'feedback' ? 'decryptedEmailMap' : 'decryptedArchiveEmailMap';
+        page.run(`${map} = { 1: 'ada@example.com' }`);
+        const done = page.load(); page.calls[0].answer({ success: true, feedback: some }); await done;
+        assert.equal(page.run(`Object.keys(${map}).length`), 0);
+    });
+}
+// <Jun Kai end>

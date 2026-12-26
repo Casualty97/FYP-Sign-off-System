@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const schedule = require('./visitorSchedule');
+const { csvCell, toCsv } = require('../../core/csv'); // the same CSV files as everywhere
 
 const DEFAULT_FOLDER = path.join(paths.DATA, 'archives');
 const IS_WINDOWS = process.platform === 'win32';
@@ -188,18 +189,6 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
         return name;
     }
     throw new Error('Could not find a free archive file name.');
-}
-
-// Quoted cell; text that a spreadsheet would run as a formula gets a leading apostrophe
-function csvCell(value) {
-    if (value === null || value === undefined) return '""';
-    let text = value instanceof Date ? value.toISOString() : String(value);
-    if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-    return `"${text.replace(/"/g, '""')}"`;
-}
-
-function toCsv(header, rows) {
-    return `\uFEFF${[header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
 
 module.exports = {

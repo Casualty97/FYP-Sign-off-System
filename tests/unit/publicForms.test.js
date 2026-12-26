@@ -331,6 +331,26 @@ test('a lost and found report with a field that is not text is refused and nothi
     assert.equal(kiosk.queries.filter((q) => /INSERT INTO lost_found_reports/.test(q.sql)).length, 2);
 });
 
+test('a lost and found report keeps a real picture of the four kinds and refuses anything else', async () => {
+    const kiosk = kioskWith();
+    const folder = path.join(kiosk.uploads, 'lost-found');
+    const send = (itemPhotoDataUrl) => request(kiosk, 'POST', '/api/feedback/lost-found', { body: { report: { type: 'lost', item: 'Umbrella', location: 'Entrance', contact: 'ann@example.com', itemPhotoDataUrl, itemPhotoName: 'mine.png' } } });
+    const called = (bytes) => `data:image/png;base64,${bytes.toString('base64')}`;
+    const flat = (type) => sharp({ create: { width: 4, height: 4, channels: 3, background: '#789' } }).toFormat(type).toBuffer();
+    const sound = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE')]); // starts like a WebP
+    for (const wrong of ['only words', called(Buffer.from('hello')), called(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), called(sound), 'data:image/png;base64,']) {
+        const answer = await send(wrong);
+        assert.deepEqual([answer.status, answer.body], [400, { success: false, error: 'Lost & Found item photo could not be read.' }], wrong.slice(0, 40));
+    }
+    assert.deepEqual(fs.readdirSync(folder), [], 'nothing was written');
+    assert.deepEqual(kiosk.queries.filter((q) => /INSERT INTO lost_found_reports/.test(q.sql)), []);
+    for (const type of ['png', 'jpeg', 'webp', 'gif']) {
+        const bytes = await flat(type), answer = await send(called(bytes));
+        assert.equal(answer.status, 200, `${type}: ${answer.text}`);
+        assert.deepEqual(fs.readFileSync(path.join(folder, path.basename(answer.body.itemPhotoPath))), bytes, type);
+    }
+});
+
 test('the visitor passport asks for an email as text', async () => {
     const kiosk = kioskWith();
     const send = (email) => request(kiosk, 'POST', '/api/feedback/visitor-passport', { body: { email } });

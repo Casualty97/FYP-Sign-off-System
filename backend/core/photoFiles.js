@@ -38,5 +38,8 @@ function tooManyParts(bytes) {
     return false;
 }
 
-module.exports = { plainName, insideUploads, isPngOrJpeg, isGif, tooManyParts };
+// one of the four kinds a Lost & Found report may bring, by its first bytes
+const isPicture = (bytes) => isPngOrJpeg(bytes) || isGif(bytes) || (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP');
+
+module.exports = { plainName, insideUploads, isPngOrJpeg, isGif, isPicture, tooManyParts };
 // <Jun Kai end>

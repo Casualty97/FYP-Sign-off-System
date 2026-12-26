@@ -2,169 +2,103 @@
 // Part 2/30 of the admin page: audit logs (load order in admin.html).
 // ==================== 3. AUDIT LOGS MANAGEMENT ====================
 
-// Load all audit logs
-async function loadAuditLogs() {
-    prepareAuditFilterBar(); // <Jun Kai/>
+// <Jun Kai start>
+// The server searches, filters, sorts and counts the whole log (backend/features/admin/auditList.js) and gives the 50
+// entries that the page shows. The page keeps no log of its own, so an old entry is found however many there are.
+let auditShown = null; // the answer on the page: null before the first one and after one that failed
+let auditAsk = null; // the newest question. The one before it is closed, so the server stops searching for it
+let auditTimer = null;
+
+function auditFilters() {
+    const value = (id) => document.getElementById(id)?.value || '';
+    return {
+        search: value('audit-search-input'), action: value('filter-action'), user: value('filter-user'), target: value('filter-target-type'),
+        ip: value('filter-ip'), from: value('filter-date-from'), to: value('filter-date-to')
+    };
+}
+
+// upTo: the newest entry of the list whose page is turned, so an entry written meanwhile moves no entry to another page
+async function loadAuditPage(page, upTo) {
+    clearTimeout(auditTimer);
+    auditAsk?.abort();
+    const mine = auditAsk = new AbortController();
+    currentAuditPage = page;
+    const list = document.getElementById('audit-logs-body'), held = list?.contains?.(document.activeElement); // the keyboard is on Try again
+    showAuditLoading();
+    const params = new URLSearchParams({ list: 1, limit: auditLogsPerPage, offset: (page - 1) * auditLogsPerPage, order: currentSortDirection });
+    for (const [name, value] of Object.entries(auditFilters())) if (value) params.set(name, value);
+    if (upTo !== undefined) params.set('upTo', upTo);
+    let answer = null, why = '';
     try {
-        console.log('📋 Loading audit logs...');
-        const response = await fetch(`/api/admin/audit-logs?limit=10000&offset=0`);
-        const responseText = await response.text();
-        let data;
-        try {
-            data = JSON.parse(responseText);
-        } catch (parseError) {
-            throw new Error(response.ok
-                ? 'Server returned an invalid upload response.'
-                : `Server returned an HTML error page (${response.status}). Please check the backend console.`);
-        }
-
-        if (response.ok && data.success) {
-            allAuditLogs = data.logs || [];
-            console.log(`✅ Loaded ${allAuditLogs.length} audit logs`);
-
-            // Populate filter dropdowns
-            populateUserFilter();
-
-            // Reset to first page
-            currentAuditPage = 1;
-
-            // Apply filters and display
-            filterAuditLogs();
-        } else {
-            // <Jun Kai/> a refusal (for example a session that ran out) used to leave the list on "Loading"
-            throw new Error(data.error || data.message || `the server answered ${response.status}`);
-        }
-    } catch (error) {
-        console.error('❌ Error loading audit logs:', error);
-        allAuditLogs = [];
-        filteredAuditLogs = [];
-        showAuditLoadError(error.message); // <Jun Kai/> says the load failed, not "No audit logs have been recorded yet"
+        const response = await fetch(`/api/admin/audit-logs?${params}`, { signal: mine.signal });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && data.success) answer = data;
+        else why = data.error || `the server answered with status ${response.status}`;
+    } catch {
+        why = 'the server does not answer';
     }
+    if (mine.signal.aborted) return; // an older answer changes nothing
+    if (answer && page > 1 && !answer.logs.length) return loadAuditPage(1); // the clean up of old entries took this page away
+    auditShown = answer;
+    document.getElementById('audit-logs-body')?.removeAttribute('aria-busy');
+    if (!answer) showAuditLoadError(why);
+    else {
+        populateUserFilter(answer.users);
+        updateAuditTable();
+        updateAuditPagination();
+    }
+    if (held) (list.querySelector('[role="alert"] button') || document.getElementById('audit-search-input'))?.focus({ preventScroll: true });
 }
 
-// Populate user filter dropdown with unique users
-function populateUserFilter() {
-    const userFilter = document.getElementById('filter-user');
-    if (!userFilter) return;
-
-    // Get unique usernames
-    const uniqueUsers = [...new Set(allAuditLogs.map(log => log.admin_username))].filter(Boolean).sort();
-
-    // Clear existing options except the first one ("Admin: any" on the redesigned page)
-    const chosen = userFilter.value; // <Jun Kai/> kept when the list is loaded again
-    userFilter.innerHTML = '<option value="">Admin: any</option>';
-
-    // Add user options
-    uniqueUsers.forEach(username => {
-        const option = document.createElement('option');
-        option.value = username;
-        option.textContent = username;
-        userFilter.appendChild(option);
-    });
-    if (chosen && uniqueUsers.includes(chosen)) userFilter.value = chosen; // <Jun Kai/>
+function loadAuditLogs() {
+    prepareAuditFilterBar();
+    showAuditFilterState(); // a browser can put the filters of before a refresh back
+    return loadAuditPage(1);
 }
 
-// Filter audit logs based on all criteria
+// Runs at every change of a filter. A word is asked for once the typing stops for a quarter of a second
 function filterAuditLogs() {
-    const searchTerm = document.getElementById('audit-search-input')?.value.toLowerCase() || '';
-    const filterAction = document.getElementById('filter-action')?.value || '';
-    const filterUser = document.getElementById('filter-user')?.value || '';
-    const filterTargetType = document.getElementById('filter-target-type')?.value || '';
-    const filterIp = document.getElementById('filter-ip')?.value.toLowerCase() || '';
-    const filterDateFrom = document.getElementById('filter-date-from')?.value || '';
-    const filterDateTo = document.getElementById('filter-date-to')?.value || '';
-
-    filteredAuditLogs = allAuditLogs.filter(log => {
-        // Global search filter - searches ALL columns
-        const searchMatch = !searchTerm ||
-            (log.admin_username && log.admin_username.toLowerCase().includes(searchTerm)) ||
-            (log.action && log.action.toLowerCase().includes(searchTerm)) ||
-            (log.target_type && log.target_type.toLowerCase().includes(searchTerm)) ||
-            (log.target_id && log.target_id.toString().toLowerCase().includes(searchTerm)) ||
-            (log.ip_address && log.ip_address.toLowerCase().includes(searchTerm)) ||
-            (log.user_agent && log.user_agent.toLowerCase().includes(searchTerm)) ||
-            (log.created_at && new Date(log.created_at).toLocaleString().toLowerCase().includes(searchTerm)) ||
-            auditSentence(log).text.toLowerCase().includes(searchTerm); // <Jun Kai/> the sentence on the page, so "signed in" finds sign ins
-
-        // Action filter
-        const actionMatch = !filterAction || (log.action && log.action.includes(filterAction));
-
-        // User filter
-        const userMatch = !filterUser || (log.admin_username === filterUser);
-
-        // Target Type filter
-        // <Jun Kai start> text targets are saved as "type:name" (visitor_archive:settings), so they match their type too
-        const targetMatch = !filterTargetType || log.target_type === filterTargetType || String(log.target_type || '').startsWith(`${filterTargetType}:`);
-        // <Jun Kai end>
-
-        // IP Address filter
-        const ipMatch = !filterIp || (log.ip_address && log.ip_address.toLowerCase().includes(filterIp));
-
-        // Date range filter
-        let dateMatch = true;
-        if (filterDateFrom || filterDateTo) {
-            const logDate = new Date(log.created_at);
-            logDate.setHours(0, 0, 0, 0); // Reset time for date comparison
-
-            if (filterDateFrom) {
-                const fromDate = new Date(filterDateFrom);
-                fromDate.setHours(0, 0, 0, 0);
-                dateMatch = dateMatch && logDate >= fromDate;
-            }
-
-            if (filterDateTo) {
-                const toDate = new Date(filterDateTo);
-                toDate.setHours(23, 59, 59, 999);
-                dateMatch = dateMatch && logDate <= toDate;
-            }
-        }
-
-        return searchMatch && actionMatch && userMatch && targetMatch && ipMatch && dateMatch;
-    });
-
-    // Apply sorting
-    sortFilteredLogs();
-
-    // Reset to first page when filtering
-    currentAuditPage = 1;
-
-    // Update UI
-    showAuditFilterState(); // <Jun Kai/> the chips show what is set (the old counters and results bar are gone)
-    displayAuditLogsPage();
-    updateAuditPagination(filteredAuditLogs.length);
+    showAuditFilterState();
+    auditAsk?.abort(); // its answer belongs to the filters before
+    showAuditLoading();
+    for (const id of ['prev-audit-btn', 'next-audit-btn']) document.getElementById(id).disabled = true;
+    clearTimeout(auditTimer);
+    auditTimer = setTimeout(() => loadAuditPage(1), 250);
 }
 
-// Sort filtered logs
-function sortFilteredLogs() {
-    filteredAuditLogs.sort((a, b) => {
-        let aVal = a[currentSortField];
-        let bVal = b[currentSortField];
-
-        // Handle dates
-        if (currentSortField === 'created_at') {
-            aVal = new Date(aVal);
-            bVal = new Date(bVal);
-        }
-
-        // Handle nulls
-        if (aVal == null) return 1;
-        if (bVal == null) return -1;
-
-        // Compare
-        if (aVal < bVal) return currentSortDirection === 'asc' ? -1 : 1;
-        if (aVal > bVal) return currentSortDirection === 'asc' ? 1 : -1;
-        return currentSortDirection === 'asc' ? a.id - b.id : b.id - a.id; // <Jun Kai/> in the same second the later one has the higher id
-    });
+// the entries of the answer before stay readable but dimmed, because they do not fit the filters any more
+function showAuditLoading() {
+    const body = document.getElementById('audit-logs-body');
+    if (body && auditShown) body.setAttribute('aria-busy', 'true');
+    else if (body) body.innerHTML = '<p class="ui-empty audit-empty">Loading the audit log</p>';
+    document.getElementById('audit-page-info').textContent = 'Loading';
 }
 
-// Display current page of filtered audit logs
-function displayAuditLogsPage() {
-    const startIndex = (currentAuditPage - 1) * auditLogsPerPage;
-    const endIndex = startIndex + auditLogsPerPage;
-    const pageData = filteredAuditLogs.slice(startIndex, endIndex);
-
-    updateAuditTable(pageData);
+function updateAuditPagination() {
+    const { total, all, offset, logs } = auditShown;
+    const filtered = total !== all ? ` (${all} in total)` : '';
+    document.getElementById('audit-page-info').textContent = total > 0 ? `Showing ${offset + 1} to ${offset + logs.length} of ${total}${filtered}` : 'Nothing to show';
+    document.getElementById('prev-audit-btn').disabled = offset === 0;
+    document.getElementById('next-audit-btn').disabled = offset + logs.length >= total;
 }
+
+function turnAuditPage(step) {
+    const page = currentAuditPage + step;
+    if (auditShown && page > 0 && (page - 1) * auditLogsPerPage < auditShown.total) loadAuditPage(page, auditShown.upTo);
+}
+function prevAuditPage() { turnAuditPage(-1); }
+function nextAuditPage() { turnAuditPage(1); }
+
+// every name that is in the log
+function populateUserFilter(names) {
+    const select = document.getElementById('filter-user');
+    if (!select) return;
+    const chosen = select.value; // kept when the list is loaded again
+    select.innerHTML = '<option value="">Admin: any</option>';
+    for (const name of names) select.appendChild(Object.assign(document.createElement('option'), { value: name, textContent: name }));
+    if (names.includes(chosen)) select.value = chosen;
+}
+// <Jun Kai end>
 
 // <Jun Kai start> Audit Logs B (admin redesign): the events of each day under a day heading, one short sentence per
 // event. The day, the heading and the time all use Singapore time, the same as the date presets.
@@ -216,7 +150,7 @@ const AUDIT_SENTENCES = {
     DELETE_OVERLAY: 'deleted overlay {id}',
     DELETE_QUESTION: 'deleted question {id}',
     ADD_QUESTION: 'added question {id}',
-    EDIT_QUESTION: 'edited question {id}',
+    EDIT_QUESTION: 'edited question {id} "{text}"', // <Jun Kai/> the text only when the words changed
     SAVE_THEME: 'saved theme {id}',
     UPDATE_THEME: 'updated theme {id}',
     ACTIVATE_THEME: 'switched to theme {id}',
@@ -352,8 +286,8 @@ function auditSentence(log) {
         .replace(/\{name\}/g, AUDIT_NAMES[name] || name.replace(/[-_.]/g, ' ') || 'a setting')
         .replace(/ "\{text\}"/g, () => (typed ? ` "${typed}"` : ''));
     // a delete whose photo stayed: "feedback:1 photo not deleted (EBUSY)"
-    const photos = /^\d+ photos? not deleted /.test(name) ? `, ${name}` : '';
-    return { text: text + photos, known: true };
+    const photos = /^(\d+ photos? not deleted |not known if deleted$)/.test(name) ? `, ${name}` : '';
+    return { text: (name.startsWith('not known') ? text.replace('deleted', 'tried to delete') : text) + photos, known: true };
 }
 
 // tag colour: amber for refusals and failures, red for deletes, green for adds, purple for downloads, exports and
@@ -369,7 +303,7 @@ function auditTone(action) {
 }
 
 function auditDate(log) {
-    const date = new Date(log.created_at);
+    const date = new Date(log.created_at || NaN); // an entry without a time is not one of 1970
     return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -420,24 +354,17 @@ function auditRow(log) {
 
 // Draws one page of events (50) under day headings. A heading counts the events of that day in the whole filtered
 // list, so a day that runs over two pages still shows its full count.
-function updateAuditTable(logs) {
+function updateAuditTable() {
+    const { logs, all, days, dayBefore } = auditShown;
     const body = document.getElementById('audit-logs-body');
     if (!body) return;
 
-    if (!logs || logs.length === 0) {
-        body.innerHTML = allAuditLogs.length === 0
+    if (logs.length === 0) {
+        body.innerHTML = all === 0
             ? '<p class="ui-empty audit-empty">No audit logs have been recorded yet.</p>'
             : '<p class="ui-empty audit-empty">No audit logs match these filters. <button type="button" class="ui-link" onclick="clearAllFilters()">Clear filters</button></p>';
         return;
     }
-
-    const perDay = new Map();
-    for (const log of filteredAuditLogs) {
-        const key = auditDayKey(auditDate(log));
-        perDay.set(key, (perDay.get(key) || 0) + 1);
-    }
-    const startIndex = (currentAuditPage - 1) * auditLogsPerPage;
-    const dayBefore = startIndex > 0 && filteredAuditLogs[startIndex - 1] ? auditDayKey(auditDate(filteredAuditLogs[startIndex - 1])) : null;
 
     let html = '';
     let openDay = null;
@@ -445,7 +372,7 @@ function updateAuditTable(logs) {
         const key = auditDayKey(auditDate(log));
         if (key !== openDay) {
             if (openDay !== null) html += '</ul>';
-            html += `<h3 class="audit-day">${escapeHtml(auditDayLabel(key, perDay.get(key) || 0, openDay === null && key === dayBefore))}</h3><ul class="audit-list">`;
+            html += `<h3 class="audit-day">${escapeHtml(auditDayLabel(key, days[key] || 0, openDay === null && key === dayBefore))}</h3><ul class="audit-list">`;
             openDay = key;
         }
         html += auditRow(log);
@@ -472,7 +399,6 @@ function showAuditFilterState() {
 
 // the Order chip: the timeline has no columns to sort, so it sorts by time only, newest or oldest first
 function setAuditOrder(direction) {
-    currentSortField = 'created_at';
     currentSortDirection = direction === 'asc' ? 'asc' : 'desc';
     filterAuditLogs();
 }
@@ -480,9 +406,9 @@ function setAuditOrder(direction) {
 // a load that failed says so, with a button to try again, instead of an empty list
 function showAuditLoadError(message) {
     const body = document.getElementById('audit-logs-body');
-    if (body) body.innerHTML = `<p class="ui-empty audit-empty audit-error" role="alert">Could not load the audit log: ${escapeHtml(String(message || 'no answer').replace(/\.$/, ''))}. <button type="button" class="ui-link" onclick="loadAuditLogs()">Try again</button></p>`;
+    if (body) body.innerHTML = `<p class="ui-empty audit-empty audit-error" role="alert">Could not load the audit log: ${escapeHtml(String(message || 'no answer').replace(/\.$/, ''))}. <button type="button" class="ui-link" onclick="loadAuditPage(${currentAuditPage})">Try again</button></p>`;
     const info = document.getElementById('audit-page-info');
-    if (info) info.textContent = 'Nothing to show';
+    if (info) info.textContent = 'Not loaded';
     for (const id of ['prev-audit-btn', 'next-audit-btn']) {
         const button = document.getElementById(id);
         if (button) button.disabled = true;
@@ -514,4 +440,8 @@ function prepareAuditFilterBar() {
         uiPlaceUnder(pop, chip);
     });
 }
+
+// The server looks for a typed word in these sentences too (backend/features/admin/auditList.js)
+/* global module */
+if (typeof module === 'object') module.exports = { auditSentence };
 // <Jun Kai end>

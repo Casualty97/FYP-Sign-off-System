@@ -4,11 +4,12 @@
 // page and the Archived Feedback page show the same kind of record, so both use this one file:
 //   const feedbackView = makeSubmissionList({ ... });   (feedback.js)
 //   const archiveView = makeSubmissionList({ ... });    (archive.js)
-// Loading, filtering, sorting and the email buttons stay in each page's own script; this file only draws the rows, the
+// Filtering, sorting and the email buttons stay in each page's own script; this file loads the list, draws the rows, the
 // pager and the panel, and keeps the panel in step with the list. A page tells it where its data lives through `cfg`:
 //   key        'feedback' | 'archive': the ids are `${key}-table-body`, `${key}-panel`, `${key}-page-info`,
 //              `prev-${key}-btn`, `next-${key}-btn`, `${key}-status`, `${key}-clear-filters`, `${key}-date-button`,
 //              `${key}-date-label`, `${key}-date-pop`, `${key}-filter-date-from|to|email|visits|retention`, `${key}-search-input`
+//   url        the address that gives every record of the page; view.load() asks it
 //   name       the name of the global variable that holds the view (used by the buttons this file writes)
 //   pageId     the id of the page's <div class="page">
 //   all/setAll, list/setList, page/setPage, perPage     the page's own state (all records, filtered records, page number)
@@ -37,6 +38,10 @@ function submissionDateText(feedback) {
     if (Number.isNaN(date.getTime())) return 'Date unknown';
     return date.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
+
+// the journey of a sign off is kept for 30 days (KEEP_DAYS in backend/features/trace/traceStore.js), so an older one has no link
+const SUBMISSION_JOURNEY_DAYS = 30;
+const submissionJourneyGone = (feedback) => Date.now() - new Date(feedback.date).getTime() > SUBMISSION_JOURNEY_DAYS * 86400000;
 
 function submissionKeptBadge(feedback) {
     const retention = feedback.data_retention || 'longterm';
@@ -94,6 +99,48 @@ function makeSubmissionList(cfg) {
         cfg.refilter();
     };
 
+    // Loads the whole list again. Before the first answer, and after a load that failed, the table says exactly that,
+    // whatever is typed in the search or picked in a filter: an empty table would read as "there is none", and the rows
+    // of an older load as the list of now.
+    let loads = 0; // only the newest load counts: an older answer that comes late changes nothing
+    let waiting = true; // no answer yet: a search that finds nothing in the rows of the last load says Loading too
+    let unread = ''; // why the last load failed
+    const gone = new Set(); // deleted while the list loads: the answer on its way can still hold them
+    // a line of its own beside the status, which may still say that a visitor's photo could not be deleted
+    const sayLoading = (text) => { const line = el(`${cfg.key}-loading`); if (line) line.textContent = text; };
+    view.load = async () => {
+        const mine = ++loads;
+        const again = cfg.all().length > 0;
+        waiting = true;
+        const onTryAgain = !again && tbody()?.contains?.(document.activeElement); // the next line takes the button away
+        if (again) sayLoading('Loading the list again. The rows shown are from the last load.');
+        else view.render();
+        let rows = [], why = '';
+        try {
+            const response = await fetch(cfg.url, { headers: { 'x-username': sessionStorage.getItem('loggedUser') } });
+            const data = await response.json().catch(() => ({}));
+            if (response.ok && data.success && Array.isArray(data.feedback)) rows = data.feedback;
+            else why = String(data.error || `the server answered with status ${response.status}`);
+        } catch {
+            why = 'the server does not answer';
+        }
+        if (mine !== loads) return;
+        waiting = false;
+        unread = why;
+        sayLoading('');
+        const page = cfg.page(), at = document.activeElement, row = at?.closest?.('tr[data-feedback-id]')?.dataset.feedbackId;
+        const inList = tbody()?.contains?.(at) || (onTryAgain && at === document.body), inPanel = panel()?.contains?.(at);
+        cfg.setAll(rows.filter((item) => !gone.has(Number(item.id))));
+        cfg.refilter(); // draws page 1, with every email locked
+        // the list came again: the reader stays on the page, and the keyboard in the list or in the open panel
+        if (page > 1 && view.openId === null) {
+            cfg.setPage(Math.max(1, Math.min(page, Math.ceil(cfg.list().length / cfg.perPage))));
+            view.render();
+        }
+        const to = inList ? rowOf(row) || tbody().querySelector('tr[data-feedback-id], button') : inPanel && !panel().contains(document.activeElement) ? el(`${cfg.key}-panel-title`) : null;
+        to?.focus({ preventScroll: true });
+    };
+
     view.pager = (totalItems, totalPages) => {
         const prevBtn = el(`prev-${cfg.key}-btn`);
         const nextBtn = el(`next-${cfg.key}-btn`);
@@ -104,7 +151,7 @@ function makeSubmissionList(cfg) {
             const first = (cfg.page() - 1) * cfg.perPage + 1;
             const last = Math.min(totalItems, cfg.page() * cfg.perPage);
             const filtered = totalItems !== cfg.all().length ? ` (${cfg.all().length} in total)` : '';
-            pageInfo.textContent = totalItems > 0 ? `Showing ${first} to ${last} of ${totalItems}${filtered}` : 'Nothing to show';
+            pageInfo.textContent = totalItems > 0 ? `Showing ${first} to ${last} of ${totalItems}${filtered}` : waiting ? 'Loading' : unread ? 'Not loaded' : 'Nothing to show';
         }
     };
 
@@ -126,8 +173,11 @@ function makeSubmissionList(cfg) {
         cfg.setEncryptedIds(pageData.filter(submissionHasEmail).map((item) => item.id));
 
         if (list.length === 0) {
-            const none = cfg.all().length === 0;
-            body.innerHTML = `<tr><td colspan="${cfg.columns}" class="ui-empty">${none ? cfg.emptyText : `${cfg.filteredText} <button type="button" class="ui-link" onclick="${cfg.clearFilters}">Clear filters</button>`}</td></tr>`;
+            const words = waiting ? 'Loading the list'
+                : unread ? `<span class="audit-error" role="alert">The list could not be loaded: ${escapeHtmlSafe(unread.replace(/[.]$/, ''))}.</span> <button type="button" class="ui-link" onclick="${cfg.name}.load()">Try again</button>`
+                    : cfg.all().length === 0 ? cfg.emptyText
+                        : `${cfg.filteredText} <button type="button" class="ui-link" onclick="${cfg.clearFilters}">Clear filters</button>`;
+            body.innerHTML = `<tr><td colspan="${cfg.columns}" class="ui-empty"><div class="ui-empty-words">${words}</div></td></tr>`;
             view.pager(0, 0);
             cfg.updateButtons();
             view.sync();
@@ -223,7 +273,7 @@ function makeSubmissionList(cfg) {
             <div>
                 <h3 id="${p}-title" tabindex="-1">${escapeHtmlSafe(name)}</h3>
                 <p>Submitted ${escapeHtmlSafe(submissionDateText(feedback))}</p>
-                <a class="ui-link fb-journey" href="#signoff=${id}">What happened to this sign off</a>
+                ${submissionJourneyGone(feedback) ? '' : `<a class="ui-link fb-journey" href="#signoff=${id}">What happened to this sign off</a>`}
             </div>
             <button type="button" class="ui-btn ui-btn-icon" onclick="${cfg.name}.close()" title="Close" aria-label="Close this submission">${uiIcon('close', 16)}</button>
         </header>
@@ -252,7 +302,7 @@ function makeSubmissionList(cfg) {
                 <dt>Submitted</dt><dd>${escapeHtmlSafe(submissionDateText(feedback))}</dd>
             </dl>
         </div>
-        <footer class="ui-sidepanel-foot">
+        <footer class="ui-sidepanel-foot fb-foot">
             ${canDelete() ? `<button type="button" class="ui-btn ui-btn-danger" onclick="${cfg.name}.removeOpen()">${uiIcon('trash', 15)}Delete this submission</button>` : '<span class="ui-muted">View only</span>'}
             <span class="ui-spacer"></span>
             <button type="button" class="ui-btn ui-btn-secondary" onclick="${cfg.name}.step(-1)"${index <= 0 ? ' disabled' : ''}>Previous</button>
@@ -351,8 +401,9 @@ function makeSubmissionList(cfg) {
         const id = Number(feedbackId);
         const list = cfg.list();
         const index = list.findIndex((item) => Number(item.id) === id);
-        const gone = cfg.all().find((item) => Number(item.id) === id);
+        const deleted = cfg.all().find((item) => Number(item.id) === id);
         const neighbour = index >= 0 ? (list[index + 1] || list[index - 1] || null) : null;
+        gone.add(id);
         cfg.setAll(cfg.all().filter((item) => Number(item.id) !== id));
         cfg.setList(list.filter((item) => Number(item.id) !== id));
         const pages = Math.max(1, Math.ceil(cfg.list().length / cfg.perPage));
@@ -361,7 +412,7 @@ function makeSubmissionList(cfg) {
         if (panelWasOnIt && !neighbour) view.close(false);
         if (panelWasOnIt && neighbour) view.openId = Number(neighbour.id);
         view.render();
-        view.say(`Deleted the submission of ${gone && gone.name ? gone.name : 'the visitor'}.${photoNote ? ` ${photoNote}` : ''}`, Boolean(photoNote));
+        view.say(`Deleted the submission of ${deleted && deleted.name ? deleted.name : 'the visitor'}.${photoNote ? ` ${photoNote}` : ''}`, Boolean(photoNote));
         // the keyboard lands on the panel that moved on, or on the row that took the deleted row's place
         if (view.openId !== null) return el(`${cfg.key}-panel-title`)?.focus({ preventScroll: true });
         const rows = document.querySelectorAll(`#${cfg.key}-table-body tr[data-feedback-id]`);

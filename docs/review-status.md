@@ -65,16 +65,19 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | archive | /archive/delete-selected and the export downloads answer 401 on a wrong password (should be 403) | routes.js, exportRoutes.js | |
 | fixed | analysis | engine failures are cached as "neutral" forever; Ollama failures show nothing in the admin page | old 2426 | 19dab8f2 |
 | open | analysis | cacheStore never persists hit statistics and rewrites the whole JSON cache every run | analysis/cacheStore.js 404 | |
-| open | analysis | /feedback-sentiment-analysis downloads a 164 MB model (it asks for a system admin sign-in since 19 Nov 2026, and no page calls it) | routes.js | |
+| fixed | analysis | /feedback-sentiment-analysis downloads a 164 MB model (it asks for a system admin sign-in since 19 Nov 2026, and no page calls it) | routes.js | 26 Dec 2026: the route is gone |
 | fixed | admin routes | three queries used a `feedback.rating` column that does not exist: the count in GET /api/admin/test-db always failed, and the two old CSV downloads had a Rating column that was always empty. Both are gone | routes.js | 19 Nov 2026 |
 | fixed | archive | auto-archive never runs when the PC hibernates every night (now checked at start and every 15 minutes, once per Singapore day; shipped default off) | old 6466 | feat/role3-archive |
 | open | archive | no new sign off is temporary, so the clean-up only meets the old ones, and both servers look at the same old rows again at every run (nothing is cleared twice or too early any more, see docs/features/archive.md) | archive/retention.js | |
-| fixed | archive | CSV export turned 0 into a blank, had no formula neutralisation and printed raw Date strings. The cells of the CSV files the server builds go through `backend/core/csv.js`, and the audit page's own download follows the same rules: 0 is kept, a date is YYYY-MM-DD HH:mm:ss in Singapore time, and text that starts with = + - @ gets a ' in front | core/csv.js | 19 Nov 2026 |
-| open | email | initEmailService always reports success | email/service.js 1085 | |
-| open | email | transport reloads only in the server.js process; the kiosk server keeps stale credentials; custom provider insists on user and password | email/service.js | |
+| fixed | archive | CSV export turned 0 into a blank, had no formula neutralisation and printed raw Date strings. The CSV files the server builds go through `backend/core/csv.js` (since 26 Dec 2026 the whole file, with the mark that Excel needs for Chinese and Tamil): 0 is kept, a date is YYYY-MM-DD HH:mm:ss in Singapore time, and text that starts with = + - @ gets a ' in front | core/csv.js | 19 Nov 2026 |
+| fixed | email | initEmailService always reports success | email/service.js 1085 | 26 Dec 2026 |
+| fixed | email | transport reloads only in the server.js process; the kiosk server keeps stale credentials | email/service.js | 26 Dec 2026 |
+| open | email | custom provider insists on user and password | email/service.js | |
 | fixed | email | the visitor name was inserted raw into the thank-you HTML. It is escaped since the email was redone on 12 Nov 2026 (confirmed on 19 Nov 2026 by building the email with a name full of tags) | email/service.js 1266 | 12 Nov 2026 |
 | fixed | parameters | settings files were written straight over the old file; a corrupt parametersConfig.json was silently replaced by the defaults. The kiosk settings, mail account, badge emails, form texts and pledge topics are swapped in whole now, and a damaged file is copied first and named on System Health (docs/features/parameters.md). Since 24 Dec 2026 a running server also goes on with the settings it read last, for the kiosk, archive, detection and sign in settings, and no archive starts while its settings cannot be used | core/settingsFile.js | 23 and 24 Dec 2026 |
-| open | assets, analysis | the Bluetooth assets file and the cache settings file are still written straight over the old file | assets/store.js 15 and 54, analysis/cacheStore.js 189 | |
+| open | assets | the Bluetooth assets file is still written straight over the old file | assets/store.js 15 and 54 | |
+| fixed | analysis | the cache settings file was written straight over the old file | analysis/cacheStore.js | 26 Dec 2026 |
+| fixed | feedback routes | the photos of a sign off and of a lost item were not flushed to the disk before the row was saved, so a power cut in the next seconds could leave a row with an empty photo | feedback/routes.js | 26 Dec 2026 |
 | fixed | server control | schedules were CRUD only; nothing executed them on Windows. Now: scheduler + Windows wake timer (feature A) | backend/features/serverControl/ | hibernation feature, 31 Oct |
 | fixed | server control | the page rejected overnight schedules (stop before start now means the next day) | serverControl.js | hibernation feature, 31 Oct |
 | fixed | parameters | the email-pattern setting is hidden from the Parameter Adjustment form (task-sheet item) | admin.html | hibernation feature, 31 Oct |
@@ -98,7 +101,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | health | a failed health poll kept the previous green pill and "Checked at" time on screen | health.js 120 | PR #4 |
 | fixed | admin page | showNotification rendered server messages as raw HTML (a duplicate schedule name echoed the typed name) | serverControl.js 740 | PR #4 |
 | fixed | analysis | the qwen, gemma and localgpt engines hard-coded localhost:11434 while the health card reads OLLAMA_URL | routes.js 1881, 1909, 1940 | PR #4 |
-| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices not seen for 30 days make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
+| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices without a name that were quiet for an hour make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
 
 ## Role 1, Zihan (feedback screen, feedback routes, questions, overlays, form UI, pledgeboard)
 
@@ -116,9 +119,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | kiosk page | upload page keeps the previous visitor's photo preview and an enabled Continue | old 3108 | c7cc418a |
 | fixed | kiosk page | theme reset leaves a stale overlay preview | old 2268 | c7cc418a |
 | open | kiosk page | the keepsake shows the raw unframed capture | old 3880, 5146 | |
-| open | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | |
-| open | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | |
-| open | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | |
+| fixed | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | 26 Dec 2026, in the answer of the server |
+| fixed | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | 26 Dec 2026, in the answer of the server |
+| closed | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | a photo stays the visitor's choice. The rule only counts while taking photos is switched off, and Kiosk Settings says so |
 | fixed | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails (at the load of the page: f4f4e1cf, on the way back to it: acfcdda4) | old 1018 | f4f4e1cf, acfcdda4 |
 | fixed | kiosk page | camera has no in-flight guard; Back during getUserMedia leaves the camera on | old 3648 | 9883048a |
 | fixed | kiosk page | capture countdown is never cancelled on navigation | old 3740 | 9883048a |
@@ -137,19 +140,19 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | Lost and Found openers are inside HTML comments | feedback.html 155, 944 | |
 | open | kiosk page | overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are in the settings file but read by nothing (the Upload limits card of Kiosk Settings is gone) | parameters.js | |
 | fixed | feedback routes | submit-feedback answered "success" before anything was saved; DB failures were only logged | old 718 | 586b308 |
-| open | feedback routes | the "Photo Thank You Email" toggle cannot stop the email; photo attached unconditionally | old 706, 743 | |
+| fixed | feedback routes | the "Photo Thank You Email" toggle cannot stop the email; photo attached unconditionally | old 706, 743 | 26 Dec 2026 |
 | fixed | feedback routes | device and theme went unsanitised into filenames (path traversal); a userName that is not text was a 500 | old 474, 556 | 18a6f41, 87b5907 |
-| open | feedback routes | school-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal | old 409 | |
+| fixed | feedback routes | school-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal | old 409 | 26 Dec 2026 |
 | fixed | feedback routes | GET /api/feedback/test-db never answered; /languages/languages.json served a missing file | old 1510, 1594 | both routes removed, 23 Dec 2026 |
 | fixed | feedback routes | POST /send-email with an empty photoFilename marked every feedback row email_sent=1 | old 1386 | cc53715 |
 | open | feedback routes | visitors are told the email is on its way before the transporter is known to work; failures leave no trace (the page now says "will be sent", 100cb650) | old 706 | |
 | open | feedback routes | every new sign off is saved as long term, so temporaryRetentionDays only counts for older temporary ones, and nothing removes a new sign off by itself while the automatic archive is off (the default) | old 634 | |
 | open | feedback routes | required questions are enforced client-side only | validationRules.js | |
-| open | feedback routes | unmatched data URLs decoded as garbage and saved as .png; allowedPhotoFormats never enforced server-side | old 282 | |
+| open | feedback routes | allowedPhotoFormats is only checked by the page, not by the server (data that is no picture is refused: visitor photos since #309, Lost & Found since 26 Dec 2026) | old 282 | |
 | closed | overlays | the required Display Order field is discarded on save | overlays.js 723 | a8499e5d: the field is gone, the server gives the next place |
 | fixed | overlays | Preview onclick breaks on names with an apostrophe | overlays.js 131 | 99d88841 |
 | fixed | overlays | POST /overlays overwrites the live files when the theme id already exists | old routes 759, 4657 | 26 Dec 2026: an upload gets its theme name only after the frame is saved |
-| open | pledgeboard | phones are always bounced off /pledgeboard: req.session.mobileAccessGranted is set by nothing | server.js 140 | |
+| fixed | pledgeboard | phones are always bounced off /pledgeboard: req.session.mobileAccessGranted is set by nothing | server.js 140 | 26 Dec 2026 |
 | open | pledgeboard | unlimited likes: the identity is a browser-made string sent in the body | Pledgeboard.js 65, routes 161 | |
 | fixed | pledgeboard | the public /pledges API returns every visitor's survey answers and photo ids | pledgeboard/routes.js 62 | 550a6e8b |
 | open | pledgeboard | one request per pledge on every search keystroke | Pledgeboard.js 386 | |
@@ -189,7 +192,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | Status | Area | Problem | Where | Fixed in |
 |---|---|---|---|---|
 | fixed | VIP | Remove button broke for names with an apostrophe | admin/js/vips.js | e71ff16 |
-| open | lost and found | the staff alert email's "View attached item photo" is a relative link and nothing is attached | feedback/routes.js (old 1535) | |
+| fixed | lost and found | the staff alert email's "View attached item photo" is a relative link and nothing is attached | feedback/routes.js (old 1535) | 26 Dec 2026 |
 
 ## Standing reminders
 

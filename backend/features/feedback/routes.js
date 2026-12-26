@@ -73,7 +73,7 @@ const emailService = require('../email/service');
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
-const { plainName, insideUploads, isPngOrJpeg } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads, isPngOrJpeg, isPicture } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -309,17 +309,17 @@ async function saveLostFoundItemPhoto(report) { // Optional Lost & Found item ph
 
     const photoBuffer = Buffer.from(parsedPhoto.base64Data, 'base64');
     const maxBytes = 4 * 1024 * 1024;
-    if (!photoBuffer.length) {
-        throw new Error('Lost & Found item photo could not be read.');
-    }
     if (photoBuffer.length > maxBytes) {
         throw new Error('Lost & Found item photo must be 4MB or smaller.');
+    }
+    if (!isPicture(photoBuffer)) { // <Jun Kai/> words or an empty value were saved as a .png that nothing can open
+        throw new Error('Lost & Found item photo could not be read.');
     }
 
     const safeBaseName = sanitizeLostFoundPhotoName(report.itemPhotoName || report.photoName);
     const filename = `${safeBaseName}_${Date.now()}.${parsedPhoto.extension}`;
     const filepath = path.join(lostFoundUploadsDir, filename);
-    await fs.promises.writeFile(filepath, photoBuffer);
+    await fs.promises.writeFile(filepath, photoBuffer, { flush: true }); // <Jun Kai/>
 
     return {
         itemPhotoPath: `/uploads/lost-found/${filename}`,
@@ -469,7 +469,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
         // Save the file
-        fs.writeFileSync(filepath, buffer);
+        fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/> on the disk before the sign off is saved: a power cut must not leave a row with an empty photo
 
         console.debug(`Photo saved (${buffer.length} bytes)`); // <Jun Kai/> its name holds the name of the visitor
         uploadsGate.remember(req, `photos/${filename}`); // <Jun Kai/> for the photo download on the thank-you page
@@ -552,7 +552,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
         // Save the processed file
-        fs.writeFileSync(filepath, buffer);
+        fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/>
 
         console.debug(`Processed photo saved (${buffer.length} bytes)`); // <Jun Kai/>
         uploadsGate.remember(req, `processed/${filename}`); // <Jun Kai/>
@@ -1391,7 +1391,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
 
     // Save question answers (nested)
     function saveQuestionAnswers(userId, feedbackId, userData, callback) {
-        const getQuestionsQuery = 'SELECT id, question_type FROM questions WHERE is_active = 1';
+        const getQuestionsQuery = 'SELECT id, question_type FROM questions LOCK IN SHARE MODE'; // <Jun Kai/> the turned off ones too: a form that was open while staff changed a question sends the old id. A Delete waits until the answers are saved
         console.debug('📝 Saving answers for feedback:', feedbackId);
         
         tx.all(getQuestionsQuery, [], (err, questions) => {

@@ -52,6 +52,7 @@
 const { contentSettings: defaultContentSettings } = require('../../config/defaults/parametersConfig.json');
 const { DEFAULT_TREE3D_PARAMETERS, mergeTree3dParameters } = require('./tree3d');
 const { safeScreenSize } = require('./screenSize');
+const { forVisitors, wrongPlaces } = require('./visitorPage'); // <Jun Kai/>
 
 // <Jun Kai/> reads backend/data/parametersConfig.json, and keeps a copy of a damaged file before it is saved over
 const { open: openSettings, wrongSwitches, isNumber } = require('../../core/settingsFile');
@@ -223,13 +224,14 @@ const DEFAULT_CONFIG = {
 
 // <Jun Kai start>
 // A switch saved as anything else than true or false, such as the word "false", is told to staff and never guessed. The same
-// for the number of days after which a visitor's photo and email are deleted
+// for the number of days after which a visitor's photo and email are deleted, and for the rules that would stop visitors
+// (visitorPage.js). The file is opened below, once everything that mergeWithDefaults needs is there
 const DAYS = 'contentSettings.temporaryRetentionDays';
-const settingsFile = openSettings('parametersConfig.json', (saved) => {
+const openFile = () => openSettings('parametersConfig.json', (saved) => {
   const wrong = [DEFAULT_CONFIG, require('../../config/defaults/parametersConfig.json')].flatMap((builtIn) => wrongSwitches(saved, builtIn));
   const days = saved.contentSettings?.temporaryRetentionDays;
   if (days !== undefined && !(isNumber(days) && Number(days) > 0)) wrong.push(DAYS);
-  return [...new Set(wrong)];
+  return [...new Set([...wrong, ...wrongPlaces(mergeWithDefaults(saved))])];
 }, DEFAULT_CONFIG);
 
 // the groups that the Kiosk Settings page shows and saves together (collectParameterForm in frontend/admin/js/parameters.js)
@@ -302,12 +304,14 @@ function mergeWithDefaults(config) {
   });
 }
 
+const settingsFile = openFile(); // <Jun Kai/>
+
 /**
  * Read parameters configuration from JSON file
  * @returns {Object} Parameters configuration object
  */
 function readParametersConfig() {
-  return mergeWithDefaults(settingsFile.lastGood() || {}); // <Jun Kai/> a broken file: the settings read last, or the built in ones
+  return forVisitors(mergeWithDefaults(settingsFile.lastGood() || {}), DEFAULT_CONFIG); // <Jun Kai/> a broken file: the settings read last, or the built in ones
 }
 
 /**

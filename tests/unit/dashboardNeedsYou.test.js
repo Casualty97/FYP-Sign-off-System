@@ -49,6 +49,31 @@ test('open incidents stand first, the worst on top, and they count', async () =>
     assert.ok(!said.text.includes(NONE));
 });
 
+test('slow numbers whose last load failed are due at the next refresh, not 5 minutes later', async () => {
+    const page = await dashboard({}), age = () => page.widgets.age('overview');
+    assert.equal(age(), Infinity, 'never loaded');
+    await page.widgets.load(['overview'], true);
+    assert.equal(age(), Infinity, 'the first load failed');
+    page.answers.overview = { disk: {} };
+    await page.widgets.load(['overview'], true, true);
+    assert.ok(age() < 5000, 'loaded: due in 5 minutes');
+    delete page.answers.overview;
+    await page.widgets.load(['overview'], true, true);
+    assert.equal(age(), Infinity, 'the numbers on the tile are old ones');
+});
+
+test('the Visitors widget says which number counts people and which count sign offs', async () => {
+    // 1 visitor who came twice: 1 person, 2 sign offs with an email
+    const context = vm.createContext({
+        window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance, escapeHtmlSafe: esc, uiIcon: () => '',
+        fetch: async (url) => ({ ok: true, status: 200, json: async () => ({ success: true, ...(url.includes('journey-passport') ? { passport: { summary: { passportHolders: 1 } } } : { stats: { withEmail: 2, withPhoto: 0, longterm: 2 } }) }) })
+    });
+    vm.runInContext(`${fs.readFileSync(FILE, 'utf8')}\nthis.widgets = dashboardWidgets;`, context);
+    const said = async (size) => { await context.widgets.load(context.widgets.needsOf({ type: 'visitors', size }), false); return words(context.widgets.html({ type: 'visitors', size }, { w: 400, h: 200 }, 'Visitors')); };
+    assert.match(await said('M'), /1 Visitors with feedback 2 Sign offs with an email 0 Sign offs with a photo 2 Sign offs kept long term/);
+    assert.match(await said('S'), /1 who left feedback/);
+});
+
 test('the answer under the title names the worst thing, whatever is on the board, and never says all is well on half an answer', async () => {
     const quiet = [{ id: 'monitoring-normal', severity: 'low', title: 'All normal' }];
     const OK = { s: 'ok', text: 'Visitors can sign off.', sub: '2 tablets are online.' };

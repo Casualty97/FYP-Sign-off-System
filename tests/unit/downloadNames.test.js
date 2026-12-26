@@ -111,7 +111,7 @@ test('the school impact report counts the pledges of this month in Singapore', a
     assert.equal(await month('2027-02-01T00:00:00+08:00'), '0');
 });
 
-test('the two files that the page makes itself are named by the day in Singapore', () => {
+test('the file that the page makes itself, the lost and found reports, is named by the day in Singapore', () => {
     const read = (name) => fs.readFileSync(path.join(paths.ROOT, 'frontend', 'admin', 'js', name), 'utf8').replace(/\r\n/g, '\n');
     const feedback = read('feedback.js'), lost = read('lostFound.js');
     const part = (name) => { const from = feedback.indexOf(`\nfunction ${name}(`); return feedback.slice(from, feedback.indexOf('\n}\n', from) + 3); };
@@ -120,9 +120,9 @@ test('the two files that the page makes itself are named by the day in Singapore
         static now() { return NOW; }
     }
     const page = vm.createContext({ Date: PageDate });
-    const names = [...lost.matchAll(/`(?:lost_found_reports|audit_logs)_\$\{[^`]*\}\.csv`/g)].map((m) => m[0]);
-    assert.equal(names.length, 2);
+    const names = [...lost.matchAll(/`lost_found_reports_\$\{[^`]*\}\.csv`/g)].map((m) => m[0]);
+    assert.equal(names.length, 1);
     const made = vm.runInContext(`${/^const SGT_OFFSET_MS = .*$/m.exec(feedback)[0]}\n${part('formatDateToSGTString')}${part('todaySGT')}[${names.join(', ')}]`, page);
-    assert.deepEqual([...made], ['lost_found_reports_2027-01-01.csv', 'audit_logs_2027-01-01.csv']);
+    assert.deepEqual([...made], ['lost_found_reports_2027-01-01.csv']);
 });
 // <Jun Kai end>

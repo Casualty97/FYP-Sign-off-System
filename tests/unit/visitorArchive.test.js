@@ -385,12 +385,13 @@ test('archive file names and photo entry names are made by the server', () => {
 test('CSV cells are quoted, formulas are neutralised and the file starts with a BOM', () => {
     assert.equal(files.csvCell('plain'), '"plain"');
     assert.equal(files.csvCell('say "hi"'), '"say ""hi"""');
-    for (const risky of ['=1+1', '+65 1234', '-2', '@SUM(A1)', '\tx', '\rx']) assert.equal(files.csvCell(risky), `"'${risky}"`, JSON.stringify(risky));
+    for (const risky of ['=1+1', '+65 1234', '-2+1', '@SUM(A1)', '\tx', '\rx']) assert.equal(files.csvCell(risky), `"'${risky}"`, JSON.stringify(risky));
     assert.equal(files.csvCell(0), '"0"');
     assert.equal(files.csvCell(-5), '"-5"', 'numbers are not text, so they stay numbers');
+    assert.equal(files.csvCell('-2'), '"-2"', 'a plain number is no formula, as in the other CSV files');
     assert.equal(files.csvCell(null), '""');
     assert.equal(files.csvCell(undefined), '""');
-    assert.equal(files.csvCell(new Date('2026-11-09T06:32:00Z')), '"2026-11-09T06:32:00.000Z"');
+    assert.equal(files.csvCell(new Date('2026-11-09T06:32:00Z')), '"2026-11-09 14:32:00"', 'in Singapore time, as in the other CSV files');
     assert.equal(files.toCsv(['ID', 'Pledge'], [[1, '=cmd'], [2, 'ok']]), '\uFEFF"ID","Pledge"\r\n"1","\'=cmd"\r\n"2","ok"\r\n');
 });
 
@@ -867,6 +868,17 @@ test('save gate: too many back-offs end with kioskBusy, and a real error is pass
 
     await assert.rejects(gate.deleteStep(async () => { throw new Error('lock wait timeout'); }), /lock wait timeout/);
     assert.equal(held('delete'), 0);
+});
+
+test('save gate: a delete that MySQL rolled back for another one runs again, and its last error is no busy kiosk', async () => {
+    const { gate, held } = gateWithClock();
+    const deadlock = () => Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK' });
+    let attempts = 0;
+    assert.equal(await gate.deleteStep(async () => { if (++attempts === 1) throw deadlock(); return 'deleted'; }), 'deleted');
+    assert.deepEqual([attempts, held('delete')], [2, 0]);
+    attempts = 0;
+    await assert.rejects(gate.deleteStep(async () => { attempts++; throw deadlock(); }, { maxTries: 3 }), { code: 'ER_LOCK_DEADLOCK' });
+    assert.deepEqual([attempts, held('delete')], [3, 0]);
 });
 
 test('save gate: a save waits while a delete step runs, at most 30 seconds, and never fails because of the gate', async (t) => {

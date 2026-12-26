@@ -53,7 +53,7 @@ const ACTIONS = {
     'POST /api/admin/overlays': row('ADD_OVERLAY', ({ answer }) => ['overlay', number(answer.overlay.id)], { again: true }),
     'DELETE /api/admin/overlays/:id': row('DELETE_OVERLAY', record('overlay')),
     'POST /api/admin/questions': row('ADD_QUESTION', ({ answer }) => ['question', number(answer.questionId)], { again: true }),
-    'PUT /api/admin/questions/:id': row('EDIT_QUESTION', record('question')),
+    'PUT /api/admin/questions/:id': row('EDIT_QUESTION', ({ params, answer }) => [answer.replaced ? `question:new text is question ${number(answer.questionId)}` : answer.reworded ? 'question:same question in better words' : 'question', number(params.id)]), // <Jun Kai/>
     'DELETE /api/admin/questions/:id': row('DELETE_QUESTION', record('question')),
     'PUT /api/admin/countdown-management': row('COUNTDOWN_UPDATED', ({ answer }) => ['countdown_seconds', number(answer.countdown_seconds)]),
     'PUT /api/admin/feedback-analysis-cache-storage': row('ANALYSIS_STORAGE_UPDATED', ({ answer }) => [`analysis_storage:${answer.storageMode}`]),

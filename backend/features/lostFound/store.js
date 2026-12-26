@@ -139,7 +139,6 @@ function createLostFoundReport(payload, callback) {
                             report_type: type,
                             item_description: item,
                             location_text: location,
-                            contact_info: contact,
                             details,
                             item_photo_path: itemPhotoPath || null,
                             item_photo_original_name: itemPhotoOriginalName || null,
@@ -153,12 +152,20 @@ function createLostFoundReport(payload, callback) {
     });
 }
 
+// <Jun Kai/> the page gets every report that is not resolved, whatever its age, and the newest RESOLVED_LISTED resolved
+// ones, with the numbers of all of them: a plain limit dropped the oldest open reports first. The file gets every report.
+// Neither reads feedback_progress, the kiosk answers saved with a report, which can hold the name and email of the visitor
+const RESOLVED_LISTED = 500;
+const ON_THE_PAGE = `status <> 'resolved' OR id IN (SELECT id FROM (SELECT id FROM lost_found_reports
+    WHERE status = 'resolved' ORDER BY created_at DESC, id DESC LIMIT ${RESOLVED_LISTED}) AS newest)`;
+
 // changes made by nick
-function listLostFoundReports(callback) {
+function listLostFoundReports(callback, { every = false } = {}) {
     ensureLostFoundTable((tableErr) => {
         if (tableErr) return callback(tableErr);
 
-        db.all(`
+        // <Jun Kai/>
+        const list = (counts) => db.all(`
             SELECT
                 id,
                 COALESCE(tracking_code, CONCAT('LF-', LPAD(id, 5, '0'))) AS tracking_code,
@@ -171,16 +178,27 @@ function listLostFoundReports(callback) {
                 item_photo_path,
                 item_photo_original_name,
                 current_page,
-                feedback_progress,
                 status,
                 created_at,
                 updated_at
             FROM lost_found_reports
+            WHERE ${every ? '1 = 1' : ON_THE_PAGE}
             ORDER BY created_at DESC, id DESC
-            LIMIT 500
-        `, [], callback);
+        `, [], (err, rows) => callback(err, rows, counts)); // <Jun Kai/>
+        // <Jun Kai/> counted first: a report that is resolved between the two questions is then never named as left out
+        return every ? list() : countLostFoundReports((err, counts) => (err ? callback(err) : list(counts)));
     });
 }
+
+// <Jun Kai start> how many reports there are, and how many with a photo, of each status and type
+function countLostFoundReports(callback) {
+    ensureLostFoundTable((tableErr) => {
+        if (tableErr) return callback(tableErr);
+        db.all(`SELECT status, report_type, COUNT(*) AS reports, COUNT(NULLIF(item_photo_path, '')) AS photos
+            FROM lost_found_reports GROUP BY status, report_type`, [], callback);
+    });
+}
+// <Jun Kai end>
 
 // changes made by nick
 function updateLostFoundReportStatus(id, status, callback) {
@@ -229,6 +247,7 @@ function getLostFoundContact(id, callback) {
 module.exports = {
     createLostFoundReport,
     listLostFoundReports,
+    countLostFoundReports, // <Jun Kai/>
     updateLostFoundReportStatus,
     getTrackingCodeForId,
     getLostFoundContact // <Jun Kai/>
