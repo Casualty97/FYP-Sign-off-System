@@ -2,7 +2,7 @@
 
 This is a prototype. It puts one stylesheet and one small script on top of a running copy. No other file of the project changes.
 
-**This is an early state.** The first two pictures show answers that were recorded from the running copy. The final pictures come from the live copy and replace them. The name of the signed in account is shown as "staff" in every picture, because this repository is public.
+**Some pictures are still early.** The pictures of the slow database and of the kiosk server that is back up still show answers that were recorded from the running copy. All others come from the live copy. The name of the signed in account is shown as "staff" in every picture, because this repository is public.
 
 ## How to make the pictures again
 

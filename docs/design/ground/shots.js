@@ -169,7 +169,7 @@ async function quietReadings(page, name) {
             await page.click('.hw-seg-btn[data-range="1h"]');
             return pause(5500); // its own next reading
         }
-        if (name === 'dashboard') return page.evaluate(() => { const b = document.getElementById('dashboard-refresh-btn'); if (b) b.click(); }).then(() => pause(1200));
+        if (name === 'dashboard') return page.evaluate(() => { const b = document.getElementById('dashboard-refresh-btn'); if (b) b.click(); }).then(() => pause(1200)).then(() => page.evaluate(() => { const b = document.querySelector('.notification-close'); if (b) b.click(); }));
         const busy = () => page.evaluate(() => {
             const n = document.querySelector('[data-node="admin"]'), b = document.querySelector('[data-node="pc"] .mt-hw[data-k="cpu"] b');
             return { health: n.dataset.s !== 'ok' && /CPU (8[5-9]|9\d|100)%/.test(n.title), live: b ? parseInt(b.textContent, 10) >= 85 : false };
