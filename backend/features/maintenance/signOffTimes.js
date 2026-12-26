@@ -229,10 +229,10 @@ async function forStretch(incident, receipt, data, win, {
     }
     const health = Array.isArray(data.health) ? data.health.filter((h) => h.t >= win.from && h.t <= win.to) : [];
     let causes = table({ steps, archives, health, rows });
-    // the read stopped at its row limit, or some sign offs could not be recorded, so not all of them were timed: a usual
+    // the read stopped at its row limit, or some sign offs are not in the records, so not all of them were timed: a usual
     // time of the others rules nothing out
     const untimed = base.cut ? ' The read stopped at its row limit, so the later sign offs were not timed.'
-        : receipt.notRecorded ? ' Some sign offs could not be recorded, so they were not timed.' : '';
+        : receipt.notRecorded ? ' Some sign offs are not in the records, so they were not timed.' : '';
     if (untimed) causes = causes.map((c) => (c.verdict === 'ruled-out' ? { ...c, verdict: 'not-checked', because: c.because + untimed } : c));
     return { ...base, state: 'judged', anySlow, anyTail, causes };
 }

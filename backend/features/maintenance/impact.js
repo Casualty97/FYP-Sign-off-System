@@ -254,11 +254,12 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const end = win.realTo;
         const later = (t) => t > end && t <= win.afterTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
-        const readableAfter = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later)) && !missing(end + 1, win.afterTo);
+        const readableAfter = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
         const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
-        // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known
-        const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut);
+        // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
+        // The same when one that came before the proof is not in the records: it may be the first
+        const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);

@@ -90,11 +90,11 @@ test('sign offs that this server knows of and could not record are said with the
     const none = base().during, look = "To check one, search the visitor's name on the Feedback page.";
     const one = words.during(base({ notRecorded: 1 }), ctx);
     assert.equal(one.lead, 'The one sign off sent while this incident was open is not known to be saved.');
-    assert.equal(one.lines[0], '1 sign off could not be recorded, so it is not known whether it was saved. ' + look);
+    assert.equal(one.lines[0], '1 sign off is not in the records, so this file cannot say whether it was saved. ' + look);
     assert.deepEqual(one.soft, []);
     const two = words.during(base({ notRecorded: 2, during: { ...none, received: 3, saved: 2, failed: 1 } }), ctx);
     assert.equal(two.lead, 'At least 2 of 5 sign offs sent while this incident was open were saved.');
-    assert.equal(two.lines[0], '2 sign offs could not be recorded, so it is not known whether they were saved. ' + look);
+    assert.equal(two.lines[0], '2 sign offs are not in the records, so this file cannot say whether they were saved. ' + look);
     const both = words.during(base({ notRecorded: 2, during: { ...none, received: 1, unknown: 1 } }), ctx);
     assert.equal(both.lead, 'None of the 3 sign offs sent while this incident was open is known to be saved.');
     assert.equal(both.lines.join(' ').split(look).length, 2, 'where to look is said once');

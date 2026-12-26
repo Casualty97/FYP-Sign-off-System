@@ -140,7 +140,7 @@ test('sign offs that could not be recorded were not timed, so no cause is ruled 
     assert.ok((await verdicts({ notRecorded: 0 })).includes('ruled-out'));
     assert.ok(!(await verdicts({ notRecorded: 1 })).includes('ruled-out'));
     const { out } = await run(INC, data, archives, { notRecorded: 1 });
-    assert.match(out.causes.find((c) => c.cause === 'queue').because, /Some sign offs could not be recorded, so they were not timed\.$/);
+    assert.match(out.causes.find((c) => c.cause === 'queue').because, /Some sign offs are not in the records, so they were not timed\.$/);
 });
 
 test('a read cut at its row limit never rules a cause out', async () => {

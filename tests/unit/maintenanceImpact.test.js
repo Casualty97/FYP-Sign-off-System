@@ -219,6 +219,9 @@ test('sign offs that this server could not record are counted, in the stretch th
     const after = read([win.to + MIN]);
     assert.deepEqual([after.notRecorded, after.after.signOffsKnown, after.after.failedBefore], [0, false, null], 'none is said to be saved after the end');
     assert.equal(read([win.to]).after.signOffsKnown, true);
+    // a proof stays when a later one is not in the records, but one that came before it may be the first
+    const proof = [row(win.to + 5 * MIN, 'saved')];
+    assert.deepEqual([4, 6].map((min) => read([win.to + min * MIN], {}, proof).after.signOffsKnown), [false, true]);
 });
 
 test('another incident that overlaps a database outage, or database down rounds inside it, is not counted either', () => {
