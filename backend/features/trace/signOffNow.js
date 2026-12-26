@@ -134,7 +134,7 @@ function leafNow(f) {
 function emailNow(f) {
     const say = (key, ok, text) => ({ key, ok, text }), { state, ms, sentAt } = f.email, spent = ms > 0 ? ` after ${dur(ms)}` : '';
     if (f.saved === 'not-saved') return say('not-saved', null, f.outcome === 'daily_limit' ? 'This try sent no email. The email belongs to the sign off that was saved before.' : 'None was due, because this sign off was not saved.');
-    const check = ` If it is missing, look in the spam folder, ${f.systemAdmin ? 'and check the address on the Feedback page' : 'or ask a system admin to check the address on the Feedback page'}.`;
+    const check = ` If it did not arrive, ask the visitor to look in the spam folder, ${f.systemAdmin ? 'and check the address on the Feedback page' : 'or ask a system admin to check the address on the Feedback page'}.`;
     if (sentAt !== null && (state !== 'sent' || sentAt - f.savedAt - ms > AGAIN_MS)) return say('later', true, `The mail server last took one ${at(sentAt, f.now)}.${check}`);
     if (state === 'sent') return say('sent', true, `The mail server took it${spent}.${check}`);
     if (state === 'none') return say('none', null, 'None was due. The visitor gave no email address, or the thank you email is switched off.');

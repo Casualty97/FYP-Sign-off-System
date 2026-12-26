@@ -156,7 +156,7 @@ test('a wall that had the leaf before the server knew of the save is told with i
 
 test('what became of the email', () => {
     const mail = (email, more) => { const { key, text } = emailNow(facts({ ...more, email: { state: null, ms: null, sentAt: null, ...email } })); return `${key}: ${text}`; };
-    const check = ' If it is missing, look in the spam folder, and check the address on the Feedback page.', gone = { record: { state: 'gone', why: '' } }, unread = { record: { state: 'unread' } };
+    const check = ' If it did not arrive, ask the visitor to look in the spam folder, and check the address on the Feedback page.', gone = { record: { state: 'gone', why: '' } }, unread = { record: { state: 'unread' } };
     const cases = [
         [{ state: 'sent', ms: 4100, sentAt: T + 5 * SEC }, {}, 'sent: The mail server took it after 4.1 s.' + check],
         [{ state: 'sent', ms: null }, unread, 'sent: The mail server took it.' + check],
