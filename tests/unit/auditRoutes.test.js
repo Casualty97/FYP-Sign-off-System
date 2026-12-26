@@ -188,7 +188,9 @@ test('no address of ACTIONS fits another route too, which would get the row of t
 });
 
 test('nobody signs in on the kiosk server, so the routes that both servers have need no row there', () => {
-    const kiosk = read('backend/kioskServer.js');
+    // sessions in its own memory (core/sessionStore.js) hold nobody who signed in on the main server. Any other store could
+    assert.match(read('backend/core/sessionStore.js'), /const store = new session\.MemoryStore\(\);[\s\S]*return store;/);
+    const kiosk = read('backend/kioskServer.js').replace(/\bstore: require\(\S+core\/sessionStore'\)\.create\(\),/, '');
     assert.match(kiosk, /features\/feedback\/routes/);
     assert.doesNotMatch(kiosk, /admin\/routes|rememberMe|session\.user\s*=|\bstore:/, 'then core/auditActions.js has to stand in front of its routes too');
 });
