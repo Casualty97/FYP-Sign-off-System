@@ -309,8 +309,6 @@ function Repair-Leftovers([string]$Root) {
         } elseif (-not (Remove-AppFolder $new $kept $Root)) { Write-Note "$new could not be deleted" }
     }
     if (Test-Path -LiteralPath $app) {
-        # own data that is still in one of them goes into app first
-        foreach ($folder in @($new, $old)) { if (Test-Path -LiteralPath $folder) { Move-AppData $folder $app $Root } }
         # after a cut the record follows the version that is in place now. Before the leftovers go: without them nobody would
         # look at the record again
         $info = Get-InstallInfo $Root
@@ -321,6 +319,7 @@ function Repair-Leftovers([string]$Root) {
             $info.port = [int](Get-EnvValue (Read-EnvLines (Join-Path $app 'backend\.env')) 'PORT' "$($info.port)")
             Save-InstallInfo $Root $info
         }
+        # own data that is still in one of them goes into app first (Remove-AppFolder)
         foreach ($folder in @($new, $old)) {
             if (-not (Remove-AppFolder $folder $app $Root)) { Write-Note "$folder could not be deleted, the next run tries again" }
         }
