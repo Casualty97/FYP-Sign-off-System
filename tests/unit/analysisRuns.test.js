@@ -19,10 +19,10 @@ const { REPLACED_TEXT, begin } = require('../../backend/features/admin/analysisR
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const modes = { RULE_BASED: 'rule-based', XENOVA: 'xenova', LOCALGPT: 'localgpt', QWEN: 'qwen', GEMMA: 'gemma' };
-let rows = [], dbMs = 0, modelMs = 0, asked = [], errors = [], fail = false, broken = '', save = async () => {};
+let rows = [], dbMs = 0, modelMs = 0, asked = [], errors = [], broken = '', save = async () => {}, read;
 const stand = {
     auth: {}, require: Module.createRequire(FILE), analysis_modes: modes, aiSettings: { on: () => true }, LOCAL_AI_OFF_TEXT: 'off', forLog: String,
-    db: { all: (sql, params, done) => setTimeout(done, dbMs, fail ? new Error('gone') : null, rows) },
+    db: { all: (sql, params, done) => read(done) },
     throwIfAnalysisAborted: (signal) => { if (signal.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' }); },
     getAnalysisModelName: (mode) => mode, normalizeInsightText: (value) => String(value), isUsefulInsightText: () => true, rulesCanRead: () => true, judge: require('../../backend/features/analysis/wordRules').judge,
     feedbackAnalysisCacheStore: { normalizeAnalysisText: (value) => value, getMany: async () => new Map(), saveMany: () => save() },
@@ -38,7 +38,7 @@ new Function('router', ...Object.keys(stand), text)(router, ...Object.values(sta
 let server;
 test.before(() => new Promise((resolve) => { server = http.createServer(app).listen(0, '127.0.0.1', resolve); }));
 test.after(() => { server.closeAllConnections(); server.close(); });
-test.beforeEach(() => { rows = Array.from({ length: 10 }, (_, i) => ({ text: 'It was fun ' + i })); dbMs = 40; modelMs = 20; broken = ''; save = async () => {}; asked = []; errors = []; fail = false; });
+test.beforeEach(() => { rows = Array.from({ length: 10 }, (_, i) => ({ text: 'It was fun ' + i })); dbMs = 40; modelMs = 20; broken = ''; save = async () => {}; asked = []; errors = []; read = (done) => setTimeout(done, dbMs, null, rows); });
 
 // { answer, leave }: the answer is null when none came in time or the browser left
 function press(mode) {
@@ -114,9 +114,12 @@ test('a run that is replaced while its answers are saved, or while the database 
         saved(); // the older run goes on from here, and has nothing left to say
         assert.deepEqual([told.status, told.body.replaced, (await second.answer).status, errors], [409, true, 200, []]);
     }
-    fail = true;
-    const third = press('qwen'); await sleep(10);
-    const fourth = press('gemma');
+    const waiting = [], reads = (count) => new Promise((resolve) => { read = (done) => { if (waiting.push(done) === count) resolve(); }; });
+    let begun = reads(1); // the database holds both questions, and then it fails
+    const third = press('qwen'); await begun;
+    begun = reads(2);
+    const fourth = press('gemma'); await begun;
+    for (const done of waiting) done(new Error('gone'));
     assert.deepEqual([(await third.answer).status, (await fourth.answer).status, errors.length], [409, 500, 1]);
 });
 

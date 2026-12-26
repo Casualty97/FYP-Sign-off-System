@@ -121,8 +121,9 @@
     <!-- <Jun Kai end> -->
     <link rel="stylesheet" href="/tree/position-demo.css?v=wall-panels-1">
 
-    <!-- <Jun Kai start> the published Chart.js file with its hash: the browser refuses it if the CDN ever sends anything else -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js" integrity="sha256-Mh46P6mNpKqpV9EL5Xy7UU3gmJ7tj51ya10FkCzQGQQ=" crossorigin="anonymous"></script>
+    <!-- <Jun Kai start> Chart.js 4.4.0, the published file, from this server: the graphs work without internet. The browser
+         refuses a file that is damaged or changed (its hash), and then each graph says that the library did not load -->
+    <script src="/admin/vendor/chart.umd.js" integrity="sha256-Mh46P6mNpKqpV9EL5Xy7UU3gmJ7tj51ya10FkCzQGQQ="></script>
     <!-- <Jun Kai end> -->
 </head>
 <body>
@@ -195,6 +196,7 @@
 
     <!-- Admin Dashboard (DONE BY PRETI)-->
     <div id="admin-dashboard" style="display: none;">
+        <button type="button" class="ui-btn ui-btn-primary nav-skip" id="nav-skip">Skip to the page</button> <!-- <Jun Kai/> past the menu by keyboard (sidebar.js); a button, because a link with # opens the Dashboard -->
         <!-- Header -->
         <header class="admin-header">
             <div class="header-left">
@@ -2900,7 +2902,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Style &amp; Theme</h2>
-                            <p>Colours for the admin page and every screen. They are kept for your account only.</p>
+                            <p>Colours for the admin page and every screen, for your account only. Changes are kept in this browser; a theme you save is there in every browser.</p>
                         </div>
                         <div class="ui-row">
                             <button type="button" class="ui-btn ui-btn-secondary" onclick="resetAllToDefaults()">Reset all to defaults</button>
@@ -4523,7 +4525,7 @@
                                 <div class="hw-plot" data-part-panel="all">
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-all-chart" aria-label="CPU, memory, GPU and disk usage on one graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-all-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-all-empty">Loading the graph</div>
                                     </div>
                                     <!-- <Jun Kai start> Forecast: where each part is heading (the Forecast card used to say it) -->
                                     <div class="ui-facts hw-part-facts" id="hardware-forecast-facts" hidden></div>
@@ -4532,28 +4534,28 @@
                                 <div class="hw-plot" data-part-panel="cpu" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-cpu-chart" aria-label="CPU usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-cpu-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-cpu-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-cpu-facts"></div>
                                 </div>
                                 <div class="hw-plot" data-part-panel="memory" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-memory-chart" aria-label="Memory usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-memory-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-memory-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-memory-facts"></div>
                                 </div>
                                 <div class="hw-plot" data-part-panel="gpu" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-gpu-chart" aria-label="GPU usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-gpu-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-gpu-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-gpu-facts"></div>
                                 </div>
                                 <div class="hw-plot" data-part-panel="disk" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-disk-chart" aria-label="Disk usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-disk-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-disk-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-disk-facts"></div>
                                 </div>

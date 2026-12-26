@@ -25,7 +25,7 @@ async function loadDigitalTreeData() {
         
     } catch (error) {
         console.error('Error loading tree data:', error);
-        updateDigitalTreeTable([]);
+        updateDigitalTreeTable(null);
         // <Jun Kai start> no alert box: a status line on Tree Leaves, and a notice when the load came from another page
         // (Refresh Data on Tree Settings), where that status line cannot be seen
         setTreeLeavesStatus('down', 'The tree could not be loaded: ' + error.message);
@@ -864,6 +864,7 @@ async function uploadTreeBackground() {
 // twice has two rows. The search and the pages work on that answer in the browser; the numbers on the left come
 // from it too. Newest leaves first.
 let treeVisitorRows = [];
+let treeRowsKnown = false; // whether the last load of the tree worked
 let treeVisitorPage = 1;
 let treeLeavesReady = false;
 let treeScrollToVips = false;
@@ -987,7 +988,8 @@ function changeTreeVisitorPage(step) {
 // Update the digital tree table (the list and the numbers beside it)
 function updateDigitalTreeTable(treeData) {
     prepareTreeLeavesPage();
-    const rows = Array.isArray(treeData) ? treeData : [];
+    treeRowsKnown = Array.isArray(treeData);
+    const rows = treeRowsKnown ? treeData : [];
     const yearSpan = document.getElementById('current-year');
     if (yearSpan) yearSpan.textContent = new Date().getFullYear();
     const setCount = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = n; };

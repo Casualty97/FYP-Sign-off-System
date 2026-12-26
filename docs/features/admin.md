@@ -149,4 +149,10 @@ Up to 1024 pixels wide the menu stands above the page instead of beside it. That
 
 When the window gets narrow, or somebody zooms in, while the keyboard is on a link of the menu, the list opens around that link. Without that the link would go away and take the keyboard with it.
 
+## The way of the keyboard (26 Dec 2026)
+
+The first stop of the Tab key is "Skip to the page", which only shows while the keyboard is on it. It leads past the menu to the heading of the open page. Enter on a menu link and Enter in the page search end on that heading as well, so the next Tab reaches the first control of the page. Before, it went on through the rest of the menu. A click with the mouse changes nothing (navToPage in sidebar.js tells them apart by the click count of the event, which is 0 for the keyboard).
+
+A field that gets the keyboard stops above the Save bar of its page: Kiosk Settings, Tree Settings and Visitor Data Archive have such a bar, and the policy form of Operating Hours has one in its window (scroll-padding-bottom in admin.css). A new bar at the lower edge needs a line there too, and tests/unit/keyboardWay.test.js fails without it.
+
 The code is `navSetMenu`, `navNameMenu`, `navCloseMenu` and `navMirrorBadges` in frontend/admin/js/sidebar.js, and the rule for 1024 pixels after `.nav-menu-btn` in admin.css. In a wide window the button is hidden and nothing changes. Tests: tests/unit/narrowMenu.test.js.

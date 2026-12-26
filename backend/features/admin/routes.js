@@ -4881,6 +4881,7 @@ router.post('/vips', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
     if (!name || name.length < 2) {
         return res.status(400).json({ success: false, error: 'VIP name is required' });
     }
+    if ([...name].length > 255) return res.status(400).json({ success: false, error: 'a name can have at most 255 letters' }); // <Jun Kai/> before the database refuses it in its own words
 
     // With your table design, duplicates are already prevented by UNIQUE(name_lower)
     const insertQuery = `
@@ -4892,7 +4893,11 @@ router.post('/vips', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Ju
         if (err) {
             // Duplicate VIP (case-insensitive) -> MySQL duplicate key error
             if (err.code === 'ER_DUP_ENTRY') {
-                return res.status(409).json({ success: false, error: 'VIP already exists' });
+                // <Jun Kai start> the list takes "Renée" and "Renee" for one name and the tree does not, so the answer says which one is on the list
+                return db.get('SELECT name FROM vip_management WHERE name = ?', [name], (lookErr, listed) => {
+                    res.status(409).json({ success: false, error: 'VIP already exists', existing: listed ? listed.name : undefined });
+                });
+                // <Jun Kai end>
             }
 
             console.error('❌ Error adding VIP:', err);
