@@ -1519,7 +1519,7 @@ down is not proven.
 
 ### What the load lab is
 
-`npm run load:lab` (`scripts/load-lab.js`, with `scripts/load-lab/lab.js`, `guard.js` and `report.js`) answers one
+`npm run load:lab` (`scripts/load-lab.js`, with `lab.js`, `steady.js`, `guard.js` and `report.js` in `scripts/load-lab`) answers one
 question: how many tablets can sign visitors off at the same time before the kiosk slows down or fails, and which
 part slows down first.
 
@@ -1530,6 +1530,15 @@ part slows down first.
 - Without options it runs 1, 2 and 4 tablets at once, with 10 visitors on each. `--full` goes up to 40 tablets.
   `--steps`, `--per-tablet`, `--repeat`, `--warm-up` and `--no-recovery` are explained at the top of
   `scripts/load-lab.js`.
+- A tablet of the lab signs off one visitor after another without a pause. The kiosk stops a real device after 120
+  saved photos and sign offs in 10 minutes, so a tablet of the lab goes on from a new address after 30 visitors
+  (`addressOf` in `scripts/load-lab/lab.js`). A result says how many sign offs at the same time the kiosk can do. It does
+  not say that one device may send that many.
+- At the end it compares the answers the tablets got with the rows in the database: accepted sign offs without a row,
+  saved twice, incomplete, or saved although the tablet was not told so. The lab ends with an error when one is lost,
+  double or incomplete.
+- A longer step (`--per-tablet=400`) also gives the slowest 1% (from 500 sign offs on), the first third of the step next
+  to the last one, and how busy the whole PC was.
 - For each step it reports how many sign offs worked and failed, the typical time of a sign off (p50), the slowest
   5% (p95), and readings of the lab's server taken every 250 milliseconds: the CPU of the server process, its
   memory, how long the server was blocked, and how many database connections were in use or waiting.
@@ -1537,6 +1546,14 @@ part slows down first.
 - A typical time needs at least 10 sign offs in a step and a slowest 5% needs at least 100. Below that no time is
   given. The terminal shows how many sign offs there were instead (`n=` and the number), and the report page says
   "too few samples" with the number (`scripts/load-lab.js`, `scripts/load-lab/report.js`).
+
+### The same lab on GitHub
+
+The workflow Capacity (`.github/workflows/capacity.yml`, on GitHub under Actions, "Run workflow") runs the lab on a Windows
+computer of GitHub with its own MySQL and an empty test database, so no PC with a real kiosk is put under load. First it
+climbs from 1 to 8 tablets and goes back to 1, then 5 tablets sign off 400 visitors each. The report stands on the summary
+page of the run. It is started by hand only and never stops a merge. Its numbers describe that computer and not the kiosk PC
+at the centre.
 
 ### What its guards refuse
 

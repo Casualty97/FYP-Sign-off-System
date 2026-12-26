@@ -103,6 +103,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           "> Measured on a hosted Windows runner in the cloud, with an empty database. In the report, ""this PC"" is that runner and not a PC at the centre.`n" >> $env:GITHUB_STEP_SUMMARY
           Get-Content docs/benchmarks/load-lab.md >> $env:GITHUB_STEP_SUMMARY
+          Get-Content docs/benchmarks/load-lab.md
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
