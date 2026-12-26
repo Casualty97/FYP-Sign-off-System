@@ -41,10 +41,12 @@ function problemWith(certPem, keyPem, now = Date.now()) {
     return '';
 }
 
+const readable = (certPem) => { try { return !!new crypto.X509Certificate(certPem); } catch { return false; } };
+
 function makeCert({ days = DAYS, addresses = ownAddresses() } = {}) {
     const selfsigned = require('selfsigned');
     const names = [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }, { type: 7, ip: '::1' }, ...addresses.map((ip) => ({ type: 7, ip }))];
-    const pems = selfsigned.generate([{ name: 'commonName', value: 'RP Xperience Centre kiosk' }], {
+    const make = () => selfsigned.generate([{ name: 'commonName', value: 'RP Xperience Centre kiosk' }], {
         days,
         keySize: 2048,
         algorithm: 'sha256',
@@ -55,6 +57,10 @@ function makeCert({ days = DAYS, addresses = ownAddresses() } = {}) {
             { name: 'subjectAltName', altNames: names }
         ]
     });
+    // The library picks a random serial number, and about once in 65,000 times one that no program accepts (two zero bytes
+    // in front). The server would run on plain http until its next start, where a tablet gets no camera. So: once more
+    let pems = make();
+    for (let more = 5; more > 0 && !readable(pems.cert); more--) pems = make();
     return { key: pems.private, cert: pems.cert };
 }
 
