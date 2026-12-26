@@ -30,9 +30,8 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
-const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
-const { getEmailConfig, emailConfigProblem } = require('./configStore');
-const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
+const { forLog, emailForLog, onPurpose } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
+const { getEmailConfig, emailConfigProblem, emailConfigMark } = require('./configStore');
 const { mailFault } = require('./mailFault'); // <Jun Kai/>
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
@@ -992,9 +991,7 @@ RP Xperience Centre Team`;
 }
 
 // ==================== EMAIL CONFIGURATION ====================
-let emailTransporter;
-let SENDER_EMAIL;
-let savedAs = null; // <Jun Kai/> the saved settings the login in use was made from
+let account = null; // <Jun Kai/> the login in use: { transporter, senderEmail, provider, mark }
 
 // <Jun Kai/> the transporter and the sender of these settings, nothing is switched yet. limits: extra settings of the library
 function buildTransport(cfg, limits = {}) {
@@ -1094,50 +1091,71 @@ async function checkMailAccount(cfg) {
     }
 }
 
-// Initialize / reload email transporter from config file
-async function reloadEmailService() {
+// Takes the saved login into use, or throws. A file that cannot be read is not "no account": the login in use stays, and
+// the error says why. A file with no account in it takes the login away. A mail on its way keeps the login it started with
+function loadAccount() {
+    const mark = emailConfigMark(); // before the read, so a save during it is a change for the next mail
     const cfg = getEmailConfig();
-    // a file that cannot be read is not "no account": the login in use stays, and the error says why
     const problem = emailConfigProblem();
     if (problem) throw new Error(problem);
-    const { transporter, senderEmail, provider } = buildTransport(cfg);
-    // <Jun Kai end>
+    account = null;
+    account = { ...buildTransport(cfg), mark };
+    console.log(`✅ Email service reloaded using provider: ${account.provider}`);
+}
 
-    emailTransporter = transporter;
-    SENDER_EMAIL = senderEmail;
-    savedAs = cfg; // <Jun Kai/>
-
-    console.log(`✅ Email service reloaded using provider: ${provider}`);
+async function reloadEmailService() {
+    loadAccount();
     return true;
 }
 
-// <Jun Kai start> The admin server and the kiosk server each hold their own login. A new account is saved on the admin page,
-// and the kiosk server sends the visitors' emails, so the saved settings are looked at before every use. When they cannot
-// be used (a damaged file, no account in it), the login that worked until now stays.
-async function useSavedAccount() {
-    if (emailTransporter && isDeepStrictEqual(getEmailConfig(), savedAs)) return;
+// The login for one mail, or an error when there is none. Both servers send mail, and a save on the admin page happens in
+// only one of them. So each mail looks whether the file is another one now, and reads it only then
+function currentAccount() {
+    if (account && account.mark === emailConfigMark()) return account;
+    try { loadAccount(); } catch (error) { if (!account) throw error; }
+    return account;
+}
+
+// At the start of a server: is there a login to send with? Whether the mail server takes it is for System Health to say
+function initEmailService() {
+    try { return Boolean(currentAccount()); } catch (error) {
+        console.error('❌ Failed to init email service:', error.message);
+        return false;
+    }
+}
+
+// The first call of each server. linkBase gives the start of a link to the admin page ("https://<the PC's address>:<port>")
+let linkBase = () => '';
+function startEmail(options) {
+    linkBase = options.linkBase;
+    console.log(initEmailService() ? '📧 A mail account is loaded. System Health shows whether the mail server accepts it' : '⚠️ No mail account is loaded, so no email goes out. It is entered on the Mail Account page of the admin page');
+}
+// the full address of a page of the admin page, or '' when it is not known: a link without its start leads nowhere
+function adminLink(page) {
     try {
-        await reloadEmailService();
+        const base = linkBase();
+        return base && `${base}/admin#${page}`;
     } catch (error) {
-        if (!emailTransporter) throw error;
+        console.warn('⚠️ The address of the admin page is not known, so an email goes out without its link:', error.message);
+        return '';
     }
 }
 // <Jun Kai end>
 
-// Backward-compatible init (server.js likely calls initEmailService())
-function initEmailService() {
-    reloadEmailService().catch(err => {
-        console.error('❌ Failed to init email service:', err.message);
-        emailTransporter = null;
-        SENDER_EMAIL = null;
-    });
-    return true;
-}
+// <Jun Kai/> no fault: somebody switched both parts of the visitor email off, so this is no error in the log
+const SWITCHED_OFF = 'Both visitor emails are switched off in Kiosk Settings (step 8, Email), so this email was not sent';
+onPurpose.add(SWITCHED_OFF); // <Jun Kai/>
 
 // Send thank you email with photo attachment
 async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOptions = {}) {
     try {
         const parameterConfig = parametersConfigStore.readParametersConfig();
+        // <Jun Kai start> "Photo thank you email" and "Badge details in the email" are looked at here, so every email follows
+        // them: from both servers, one that waited in the queue, and one that staff send again
+        const { thankYouEmailEnabled, badgeEmailEnabled } = parameterConfig.featureFlags || {};
+        if (thankYouEmailEnabled === false && badgeEmailEnabled === false && !visitOptions.previewTransport) return { success: false, switchedOff: true, error: SWITCHED_OFF };
+        if (thankYouEmailEnabled === false) photoFilename = null;
+        // <Jun Kai end>
         const emailContent = parameterConfig.emailContent || {};
         const retentionDays = parameterConfig.contentSettings?.temporaryRetentionDays;
         const personalize = (value, fallback = '') => String(value || fallback).replace(/\{name\}/g, name || 'Visitor');
@@ -1155,7 +1173,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
                 pledgeTopic: visitOptions.pledgeTopic,
                 pledgeTopics: visitOptions.pledgeTopics
             });
-        const includedBadges = visitOptions.includeBadge === false ? [] : badgeSummaries;
+        const includedBadges = visitOptions.includeBadge === false || badgeEmailEnabled === false ? [] : badgeSummaries; // <Jun Kai/>
         const badgeNames = includedBadges.map(badge => badge.badgeName).filter(Boolean).join(', ');
         const badgeSectionHtml = buildCombinedBadgeSectionHtml(includedBadges);
         const badgeSectionText = buildCombinedBadgeSectionText(includedBadges);
@@ -1167,6 +1185,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
             ...visitOptions,
             pledgeText,
             badgeNames,
+            includeBadge: includedBadges.length > 0, // <Jun Kai/>
             retentionDays: visitOptions.retentionDays || retentionDays,
             treeLeafMessage: visitOptions.treeLeafMessage || emailContent.visitSummaryTreeMessage
         });
@@ -1186,10 +1205,11 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
         console.debug(`📧 Preparing to send email to ${emailForLog(email)}...`); // <Jun Kai/>
         
         // <Jun Kai start> the Email page preview (visitOptions.previewTransport) keeps the message instead of sending it
-        if (!visitOptions.previewTransport) {
-        // <Jun Kai end>
+        let login = { transporter: visitOptions.previewTransport };
+        if (!login.transporter) {
             try {
-                await useSavedAccount(); // <Jun Kai/>
+                login = currentAccount();
+        // <Jun Kai end>
             } catch (e) {
                 console.error('❌ Email transporter not initialized and reload failed:', e.message);
                 return {
@@ -1353,7 +1373,7 @@ ${footerNote}
         // <Jun Kai end>
 
         const mailOptions = {
-            from: `"RP Xperience Centre" <${SENDER_EMAIL}>`,
+            from: `"RP Xperience Centre" <${login.senderEmail}>`, // <Jun Kai/>
             to: email,
             replyTo: 'no-reply@rp.edu.sg',
             subject: emailSubject,
@@ -1372,7 +1392,7 @@ ${footerNote}
 
         console.debug(`📤 Sending email to: ${emailForLog(email)}`); // <Jun Kai/>
         // <Jun Kai start>
-        const info = await (visitOptions.previewTransport || emailTransporter).sendMail(mailOptions);
+        const info = await login.transporter.sendMail(mailOptions);
         // <Jun Kai end>
         
         console.debug('✅ Email sent successfully!');
@@ -1475,15 +1495,15 @@ async function testEmailService(testEmail = 'test@example.com') {
     try {
         console.debug('🧪 Testing email service...');
         
-        await useSavedAccount(); // <Jun Kai/>
-        
+        const { transporter, senderEmail } = currentAccount(); // <Jun Kai/> the test goes out with the login that is checked here
+
         // Verify connection
-        const verifyResult = await emailTransporter.verify();
+        const verifyResult = await transporter.verify(); // <Jun Kai/>
         console.debug('✅ Email service verification passed');
         
         // Try to send a test email without attachment
         const testMailOptions = {
-            from: `"RP Xperience Centre" <${SENDER_EMAIL}>`,
+            from: `"RP Xperience Centre" <${senderEmail}>`, // <Jun Kai/>
             to: testEmail,
             subject: 'Test Email from RP Xperience Centre',
             text: 'This is a test email from the RP Xperience Centre system. If you receive this, email service is working correctly.',
@@ -1502,7 +1522,7 @@ async function testEmailService(testEmail = 'test@example.com') {
         };
         
         console.debug(`📤 Sending test email to: ${emailForLog(testEmail)}`); // <Jun Kai/>
-        const info = await emailTransporter.sendMail(testMailOptions);
+        const info = await transporter.sendMail(testMailOptions); // <Jun Kai/>
         
         console.debug('✅ Test email sent successfully!');
         console.debug('📨 Message ID:', info.messageId);
@@ -1529,47 +1549,44 @@ async function testEmailService(testEmail = 'test@example.com') {
 
 // Check if email can be sent (without actually sending)
 async function checkEmailService() {
+    // <Jun Kai start> the answer names the login that was tried, also when another one is saved in the meantime
+    let login = null;
     try {
-        await useSavedAccount(); // <Jun Kai/>
-        
-        const isVerified = await emailTransporter.verify();
-        const cfg = getEmailConfig();
+        login = currentAccount();
+        const isVerified = await login.transporter.verify();
         return {
             available: true,
             verified: isVerified,
-            sender: SENDER_EMAIL,
-            service: cfg.provider
+            sender: login.senderEmail,
+            service: login.provider
         };
+    // <Jun Kai end>
 
     } catch (error) {
         return {
             available: false,
             error: error.message,
             fault: mailFault(error), // <Jun Kai/>
-            sender: SENDER_EMAIL
+            sender: login && login.senderEmail // <Jun Kai/>
         };
     }
 }
 
 async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found alert email (DONE BY NICK)
     try {
-        await useSavedAccount(); // <Jun Kai/>
-
-        if (!emailTransporter || !SENDER_EMAIL) {
-            return { success: false, error: 'Email service not initialized' };
-        }
+        const { transporter, senderEmail } = currentAccount(); // <Jun Kai/>
 
         const trackingCode = report.tracking_code || report.trackingCode || `LF-${String(report.id || 0).padStart(5, '0')}`;
         const type = String(report.report_type || report.type || 'lost').toUpperCase();
         const item = report.item_description || report.item || 'Not provided';
         const location = report.location_text || report.location || 'Not provided';
-        const contact = report.contact_info || report.contact || 'Not provided';
         const details = report.details || 'No extra details provided.';
         const page = report.current_page || report.currentPage || 'Unknown page';
         const photoPath = report.item_photo_path || report.itemPhotoPath || '';
-        const photoLink = photoPath
-            ? `<p style="margin:12px 0 0 0;"><a href="${escapeHtml(photoPath)}" style="color:#0f766e; font-weight:700;">View attached item photo</a></p>`
-            : '';
+        // <Jun Kai start> the photo and the contact are shown to signed in staff only, so the email leads to them and has neither
+        const where = `The contact of the visitor${photoPath ? ' and a photo of the item are' : ' is'} on the Lost & Found page of the admin page.`;
+        const link = adminLink('lost-found');
+        // <Jun Kai end>
 
         const html = `
             <div style="font-family:Arial,sans-serif; max-width:640px; margin:0 auto; color:#0f172a;">
@@ -1581,20 +1598,20 @@ async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found aler
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Type</td><td style="padding:10px;">${escapeHtml(type)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Item</td><td style="padding:10px;">${escapeHtml(item)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Location</td><td style="padding:10px;">${escapeHtml(location)}</td></tr>
-                        <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Contact</td><td style="padding:10px;">${escapeHtml(contact)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Kiosk Page</td><td style="padding:10px;">${escapeHtml(page)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Details</td><td style="padding:10px;">${escapeHtml(details)}</td></tr>
                     </tbody>
                 </table>
-                ${photoLink}
+                <p style="margin:12px 0 0 0;">${escapeHtml(where)}</p>
+                ${link ? `<p style="margin:8px 0 0 0;"><a href="${escapeHtml(link)}" style="color:#0f766e; font-weight:700;">Open the Lost &amp; Found page</a></p>` : ''}
             </div>
         `;
 
-        const info = await emailTransporter.sendMail({
-            from: `"RP Xperience Centre" <${SENDER_EMAIL}>`,
-            to: SENDER_EMAIL,
+        const info = await transporter.sendMail({ // <Jun Kai/>
+            from: `"RP Xperience Centre" <${senderEmail}>`, // <Jun Kai/>
+            to: senderEmail, // <Jun Kai/>
             subject: `Lost & Found report ${trackingCode}: ${type} item`,
-            text: `New Lost & Found report ${trackingCode}\nType: ${type}\nItem: ${item}\nLocation: ${location}\nContact: ${contact}\nPage: ${page}\nDetails: ${details}`,
+            text: `New Lost & Found report ${trackingCode}\nType: ${type}\nItem: ${item}\nLocation: ${location}\nPage: ${page}\nDetails: ${details}\n\n${where}${link && `\n${link}`}`, // <Jun Kai/>
             html
         });
 
@@ -1608,18 +1625,14 @@ async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found aler
 // <Jun Kai start> two small helpers for the emails of a forgotten admin password (backend/features/passwordReset):
 // whether email is set up on this PC (without a network check, so the answer is quick), and one plain send
 async function emailReady() {
-    try {
-        await useSavedAccount();
-    } catch (error) {
-        return false;
-    }
-    return !!(emailTransporter && SENDER_EMAIL);
+    try { return Boolean(currentAccount()); } catch { return false; }
 }
 
 async function sendAdminMail({ to, subject, text, html }) {
     try {
         if (!(await emailReady())) return { success: false, error: 'Email service not initialized' };
-        const info = await emailTransporter.sendMail({ from: '"RP Xperience Centre" <' + SENDER_EMAIL + '>', to, subject, text, html });
+        const { transporter, senderEmail } = currentAccount();
+        const info = await transporter.sendMail({ from: '"RP Xperience Centre" <' + senderEmail + '>', to, subject, text, html });
         return { success: true, messageId: info.messageId };
     } catch (error) {
         console.error('Error sending an admin account email:', error.message);
@@ -1640,7 +1653,7 @@ async function sendAdminMail({ to, subject, text, html }) {
 // - Social media sharing buttons added to all badge emails - done by XY
 const sendBadgeEmail = async (recipientEmail, userData) => {
     try {
-        await useSavedAccount(); // <Jun Kai/>
+        const { transporter, senderEmail } = currentAccount(); // <Jun Kai/>
 
         const badgeKeys = determineBadgeKeys(userData);
         const badgeConfigs = badgeKeys.map(key => BADGE_CONFIGS[key]).filter(Boolean);
@@ -1672,14 +1685,14 @@ const sendBadgeEmail = async (recipientEmail, userData) => {
         }
 
         const mailOptions = {
-            from: `"RP Xperience Centre" <${SENDER_EMAIL}>`,
+            from: `"RP Xperience Centre" <${senderEmail}>`, // <Jun Kai/>
             to: recipientEmail,
             subject,
             text,
             html
         };
 
-        const info = await emailTransporter.sendMail(mailOptions);
+        const info = await transporter.sendMail(mailOptions); // <Jun Kai/>
         console.debug(`🏆 Badge email sent to ${recipientEmail}: ${info.messageId}`);
         return {
             success: true,
@@ -1705,7 +1718,7 @@ async function sendThankYouEmailTraced(...args) {
     const isPreview = Boolean(args[4] && args[4].previewTransport);
     try {
         const result = isPreview ? await sendThankYouEmail(...args) : await visitorLimit.send(() => sendThankYouEmail(...args));
-        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success) });
+        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success), ...(result && result.switchedOff ? { none: true } : {}) });
         return result;
     } catch (error) {
         traceContext.note(trace, 'email_done', { success: false });
@@ -1715,6 +1728,7 @@ async function sendThankYouEmailTraced(...args) {
 // <Jun Kai end>
 
 module.exports = {
+    startEmail, // <Jun Kai/>
     initEmailService,
     reloadEmailService,
     checkMailAccount, // <Jun Kai/>

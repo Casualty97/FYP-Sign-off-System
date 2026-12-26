@@ -814,12 +814,7 @@ app.get('/api/test-email-service', signedInOrThisPc, (req, res) => { // <Jun Kai
 });
 
 // Initialize email service
-const emailInitialized = emailService.initEmailService();
-if (emailInitialized) {
-    console.log('📧 Email service initialized successfully');
-} else {
-    console.log('⚠️ Email service not initialized - check SMTP credentials');
-}
+emailService.startEmail({ linkBase: () => `${sslOptions ? 'https' : 'http'}://${addressNow()}:${PORT}` }); // <Jun Kai/>
 
 // Display help if requested
 const args = process.argv.slice(2);

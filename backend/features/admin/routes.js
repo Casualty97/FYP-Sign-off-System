@@ -296,6 +296,7 @@ const {
 } = require('../analysis/flagged');
 const badgeEmailTemplateStore = require('../email/templateStore');
 const parametersConfigStore = require('../parameters/store');
+const { checkedRules } = require('../parameters/visitorPage'); // <Jun Kai/> refuses what would stop visitors
 const { normalizeTree3dParameters, mergeTree3dParameters, MUSIC_TRACK_FOLDER: TREE3D_MUSIC_FOLDER,
     MUSIC_EXTENSIONS: TREE3D_MUSIC_EXTENSIONS, MUSIC_MAX_MB: TREE3D_MUSIC_MAX_MB } = require('../parameters/tree3d');
 const { normalizeTreeStageMode, normalizeLeafThresholds } = require('../parameters/treeStage');
@@ -6405,7 +6406,7 @@ router.put('/parameters', auth.requireAdmin, (req, res) => {
     if (normalizedCampaignSettings) config.campaignSettings = { ...config.campaignSettings, ...normalizedCampaignSettings };
     if (emailContent) config.emailContent = { ...config.emailContent, ...emailContent };
     if (featureFlags) config.featureFlags = { ...config.featureFlags, ...featureFlags };
-    if (validationRules) config.validationRules = { ...config.validationRules, ...validationRules };
+    if (validationRules) config.validationRules = checkedRules({ ...config.validationRules, ...validationRules }, config.contentSettings.pledgePresets); // <Jun Kai/>
     if (normalizedTreeParameters) config.treeParameters = { ...config.treeParameters, ...normalizedTreeParameters };
     if (treeTitle) {
       config.treeParameters.treeTitleBox = {
@@ -6499,6 +6500,8 @@ router.put('/parameters/:category', auth.requireAdmin, (req, res) => {
       normalizedUpdates = normalizeCampaignSettings(updates);
     } else if (category === 'archiveSettings') {
       normalizedUpdates = normalizeArchiveSettings(updates);
+    } else if (category === 'validationRules') {
+      normalizedUpdates = checkedRules({ ...config.validationRules, ...updates }, config.contentSettings.pledgePresets); // <Jun Kai/>
     } else if (category === 'feedbackPageStyle') {
       normalizedUpdates = normalizeFeedbackPageStyle(updates);
     } else if (category === 'tree3dParameters') {
@@ -6657,7 +6660,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
         await emailService.reloadEmailService(); // no restart
       } catch (reloadErr) {
         // <Jun Kai/> when the old file (a damaged one too) cannot be put back, the new one stays, so that is a change too
-        try { putBack(); } catch (err) { logChange(); throw new Error(`${err.message} The server uses the old ones until the next save or restart.`); } // keep the settings that worked
+        try { putBack(); } catch (err) { logChange(); throw new Error(`${err.message} The next email uses them, once the file can be read.`); } // keep the settings that worked
         await emailService.reloadEmailService().catch(() => {});
         return res.status(400).json({ success: false, error: `Not saved, the mail service rejected these settings: ${reloadErr.message}` });
       }
