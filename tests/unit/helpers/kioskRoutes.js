@@ -29,6 +29,7 @@ function standInMysql(kiosk) {
     const rowsFor = (sql, params) => {
         const own = kiosk.answer && kiosk.answer(sql, params);
         if (own !== undefined && own !== null) return own;
+        if (/^\s*INSERT INTO feedback /i.test(sql)) kiosk.metadata.set(kiosk.nextId, params[2]);
         if (/^\s*(INSERT|UPDATE|DELETE|CREATE|ALTER)/i.test(sql)) return { insertId: kiosk.nextId++, affectedRows: 1 };
         if (/information_schema\.COLUMNS/i.test(sql)) return [{ n: 3 }];
         if (/FROM questions/i.test(sql)) return QUESTIONS;
@@ -59,6 +60,18 @@ function standInMysql(kiosk) {
         release() {}
     });
     return {
+        // a connection outside the pool only asks how a commit without an answer ended (core/commitCheck.js):
+        // kiosk.look(id, metadata of that save, callback) gives the rows, an error or null (no answer, or the test gives it
+        // later to callback), and without it MySQL is away. kiosk.away: look() has no answer for the newest save, so the
+        // time of the visitor ends
+        createConnection: () => ({
+            on() {}, stream: { destroy() {} },
+            query(sql, [id], callback) {
+                kiosk.looks.push(id);
+                const rows = kiosk.look ? kiosk.look(id, kiosk.metadata.get(id), callback) : new Error('connect ECONNREFUSED');
+                if (rows) reply(callback, rows);
+            }
+        }),
         on() {},
         getConnection(callback) { if (kiosk.ready) setImmediate(() => callback(null, connection())); },
         query(sql, params, callback) {
@@ -83,7 +96,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
         if (file.startsWith(BACKEND + path.sep)) delete require.cache[file];
     }
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-routes-'));
-    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
+    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], metadata: new Map(), looks: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
 
     const paths = require('../../../backend/core/paths');
     fs.mkdirSync(path.join(folder, 'data'));
@@ -94,11 +107,17 @@ function create({ settings, answer, users = [], mysql } = {}) {
     const transport = { sendMail: async (mail) => { kiosk.mails.push(mail); return { messageId: 'test', accepted: [mail.to] }; }, verify: async () => true };
     const load = Module._load;
     Module._load = function (request, ...rest) {
-        if (request === 'mysql2') return mysql || { createPool: () => standInMysql(kiosk), format };
+        if (request === 'mysql2') return mysql || { createPool: () => standInMysql(kiosk), createConnection: () => standInMysql(kiosk).createConnection(), format };
         if (request === 'nodemailer') return { createTransport: () => transport };
         return load.call(this, request, ...rest);
     };
     try {
+        // only while MySQL is away somebody waits for the end of the time. An answer is waited for as long as this computer needs
+        const patient = (ms) => (kiosk.look && !kiosk.away ? 60000 : ms);
+        Object.assign(require('../../../backend/core/commitCheck').LIMITS, {
+            visitor: { get forMs() { return patient(40); }, everyMs: 5, get askMs() { return patient(20); } },
+            later: { forMs: 60000, everyMs: 5, get askMs() { return patient(40); } }
+        });
         const parameters = require('../../../backend/features/parameters/store');
         const config = parameters.readParametersConfig();
         if (settings) settings(config);

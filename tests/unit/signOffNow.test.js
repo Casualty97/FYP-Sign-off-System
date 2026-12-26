@@ -256,7 +256,7 @@ test('what became of the email', () => {
         [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
-        [{}, { outcome: 'error' }, 'not-started: None was sent, because the server hit an error right after the save.'],
+        [{}, { outcome: 'error' }, 'not-started: None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.'],
         [{}, { outcome: 'save_unknown', saved: 'unknown', ...unread }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
         [{}, { outcome: 'error', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved.'],
         [{}, { outcome: 'daily_limit', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved. Its email address had reached the daily limit.']
@@ -535,7 +535,8 @@ test('what became of the email that staff sent again: from its record or the Aud
     const written = rows.map((r) => (r.id === 25 ? { ...r, email_sent_at: date(NOW - MIN) } : r));
     assert.match((await email([press(5, 'RESEND_VISITOR_EMAIL')], {}, {}, written))[1], /^The mail server last took one at 10:18 am\./);
     assert.deepEqual(await email([], {}, { resent: () => { throw new Error('down'); } }), ['failed', FAILED + ' Whether staff sent it again could not be read.', undefined, true]);
-    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None was sent, because the server hit an error right after the save.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'save_unknown' }), ['not-started', 'None was sent, because the visitor was not told that the feedback is saved.' + BACK, NOW - 2 * MIN, true]);
     assert.deepEqual(await email([], { email_state: null }), ['not-recorded', 'Nothing is recorded about it, so it is not known whether one was sent.', undefined, true]);
     for (const email_state of ['sent', 'none']) assert.equal((await email([press(2)], { email_state }))[3], false, 'nobody can send that one again from here');
     // a number that another sign off has now: its emails say nothing about this one
@@ -587,8 +588,22 @@ test('"Send the email again" is refused while the first try can run, and when on
     assert.equal(await says(row, { own }), RUNS);
     later = EMAIL_TRY_MS + SEC;
     assert.equal(await says(row, { own, now: () => NOW + 2 * MIN }), null, 'and not once more after it has caught up');
+    // the visitor was told that it is not known, and tapped again 25 minutes later: only then the email began
+    for (const outcome of ['error', 'save_unknown']) {
+        const tap = (min) => says(first('queued', NOW - min * MIN - later, { outcome }), { own: { created_at: date(NOW - min * MIN - later) } });
+        later = 0;
+        assert.deepEqual([await tap(25), await tap(40), await tap(41)], [RUNS, RUNS, null], outcome);
+        later = 0;
+        const row9 = first('queued', NOW - 25 * MIN, { outcome, id: outcome }), own9 = { created_at: date(NOW - 25 * MIN) };
+        assert.equal(await says(row9, { own: own9 }), RUNS);
+        later = EMAIL_TRY_MS + SEC;
+        assert.equal(await says(row9, { own: own9 }), null);
+    }
+    assert.equal(await limit(25 * MIN), null, 'one that was told goes by the time of its save');
     const seen = (id) => emailNow(facts({ id, savedAt: NOW + MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
     assert.deepEqual([seen(5), seen(6)], ['queued', 'on-its-way'], 'the page offers the button when the server would send it');
+    const tapped = (outcome) => emailNow(facts({ outcome, savedAt: NOW - 25 * MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
+    assert.deepEqual([tapped('error'), tapped('saved')], ['on-its-way', 'queued']);
     const read = async (id) => (await ask(answers({ rows: rowsOf(39) }), { trace: trace({ ...row, id }) })).email.key;
     assert.deepEqual([await read(5), await read(7)], ['queued', 'on-its-way'], 'each row has its own time');
     assert.equal(await says(first('queued', NOW - 4 * MIN), young), null, 'a row of an older sign off with this number');

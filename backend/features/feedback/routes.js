@@ -89,6 +89,7 @@ const formUiFile = require('../../core/settingsFile').open('form-ui.json'); // t
 const formInput = require('./formInput'); // checks what the public forms sent before anything else reads it
 const photoOwner = require('./photoOwner'); // a sign off may only name this visitor's own photos
 const recentSignOff = require('./recentSignOff'); // the visitor passport is only for the device of a recent sign off
+const openSignOffs = require('./openSignOffs'); // the sign offs whose save nobody could check yet, so a second tap is not saved twice
 const boomerangLimits = require('./boomerangLimits'); // what a frame may be, and how many boomerangs are made at a time
 const crypto = require('crypto');
 const photoCode = () => crypto.randomBytes(8).toString('hex'); // so nobody can work out the name of a visitor's photo
@@ -680,13 +681,20 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
 
         // Use the connection address, never an address or VIP flag supplied by the form.
         const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
+        const asked = await openSignOffs.askAgain(userData); // <Jun Kai/> a second tap: is the first try saved?
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
+            // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
+            // saved after all, this answer, this visitor number and this email belong to it
+            const firstTry = openSignOffs.firstTry(userData, asked);
+            if (firstTry) return { dailyLimitCheck: { allowed: true }, visitorNumber: firstTry.visitorNumber, result: firstTry };
+            // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
             try {
                 const dailyLimitCheck = await checkDailySubmissionLimit(userData.email, validationRules);
                 if (!dailyLimitCheck.allowed) return { dailyLimitCheck };
 
                 const visitorNumber = await getActiveFeedbackCountForVisitorNumber();
+                userData.visitorNumber = visitorNumber; // <Jun Kai/> kept for a second tap (openSignOffs.js)
                 const result = await new Promise((resolve, reject) => {
                     db.withTransaction(
                         (tx, finish) => saveFeedbackToDatabase(tx, userData, device, theme, normalizedRetention, vipTablet, finish),
@@ -754,6 +762,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             responseData.data.combinedEmailQueued = true;
         }
         
+        if (!openSignOffs.firstThanks(result)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
         // The save is committed before the kiosk shows success.
         res.json(responseData);
         console.debug(`✅ Feedback saved and response sent in ${Date.now() - startTime}ms`);
@@ -818,6 +827,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     } catch (error) {
         console.error('❌ Error in submit-feedback:', error);
         if (res.headersSent) return; // <Jun Kai/> the visitor has the answer already, and a second one cannot be sent
+        if (error?.commitUnknown) openSignOffs.remember(userData, error); // <Jun Kai/> before the next save of the line starts
         const errorResponseTime = Date.now() - startTime;
         console.log(`⚠️ Error response sent in ${errorResponseTime}ms`);
         
@@ -1131,7 +1141,7 @@ function getActiveFeedbackCountForVisitorNumber() {
     return new Promise((resolve) => {
         // <Jun Kai start>
         // live feedback plus the feedback that archives and deletes removed, read in one statement (deletedCounts.js), so a
-        // visitor number is never handed out twice; without the deleted_record_counts table it falls back to the count below
+        // delete never hands a visitor number out twice; without the deleted_record_counts table it falls back to the count below
         db.get(deletedCounts.VISITOR_NUMBER_SQL, [], (totalErr, totalRow) => {
             const total = Number(totalRow?.count);
             if (!totalErr && Number.isFinite(total)) return resolve(total + 1);
@@ -1363,7 +1373,9 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
             pledgeAnalysis = { sentiment: 'neutral', moderationStatus: 'approved', source: 'fallback' };
         }
 
+        const saveId = crypto.randomUUID(); // <Jun Kai/> a new one for every save, so commitCheck.js knows this row again
         const metadata = JSON.stringify({
+            saveId, // <Jun Kai/>
             device: device,
             theme: theme,
             retention: retention,
@@ -1413,7 +1425,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                     console.debug(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
                     console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.length) + ' characters' : 'None'}`); // <Jun Kai/> never the words of a visitor
                     console.debug(`📅 Retention: ${retention}`);
-                    callback(null, { userId, feedbackId });
+                    callback(null, { userId, feedbackId, saveId }); // <Jun Kai/> saveId
                 });
             }
         );
