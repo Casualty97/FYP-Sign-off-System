@@ -69,8 +69,10 @@ test('when nobody knows what changed, or a job has no rule, the run is not fine'
 test('one green result for the smoke test is not enough: each system it had to run on must have reached the end', () => {
     assert.match(problemsOf({ smoke: { outputs: { Linux: 'done' } } }).join(), /did not reach its end on Windows/);
     assert.match(problemsOf({ smoke: { outputs: { Windows: 'done' } } }).join(), /did not reach its end on Linux/);
-    // a change of the pages only runs it on Linux
-    assert.deepEqual(problemsOf({ changes: { outputs: { backend: 'false', install: 'false' } }, smoke: { outputs: { Linux: 'done' } }, 'unit-windows': { result: 'skipped', outputs: {} } }), []);
+    // a change of the pages only runs it on Linux, and the unit tests on both all the same
+    const pages = { changes: { outputs: { backend: 'false', install: 'false' } }, smoke: { outputs: { Linux: 'done' } } };
+    assert.deepEqual(problemsOf(pages), []);
+    assert.match(problemsOf({ ...pages, 'unit-windows': { result: 'skipped', outputs: {} } }).join(), /unit-windows: SKIPPED BY SURPRISE/);
 });
 
 test('the parts of the unit tests have to be the whole', () => {
