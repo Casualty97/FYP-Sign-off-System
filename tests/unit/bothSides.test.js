@@ -226,6 +226,7 @@ test('a read that reached its limit says "At least", and one that did not get to
     assert.match(file(rows, one, { savedCut: T0 + 30 * MIN }).lead, /^At least 2 visitor/, 'the saved side is read from its newest end');
     assert.match(file(rows, [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 of 1/);
     assert.match(file(rows, one, { savedCut: T0 - MIN }).lead, /^2 visitor/);
+    assert.equal(file(rows, [], { savedCut: END + MIN }).r.both, null, 'a read that never got to this time is no read of it');
     const none = file([], [], { savedCut: T0 + 30 * MIN });
     assert.match(none.lead, /^The records that could be read show no saved or failed/);
     assert.match(none.all, /Not all records of this time could be read/);
