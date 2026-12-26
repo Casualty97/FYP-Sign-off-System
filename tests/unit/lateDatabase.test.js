@@ -232,6 +232,15 @@ test('a clock of the tablet that is set changes neither the 30 seconds before th
         await pass(t, 15 * 1000);
         assert.equal(page.cover && page.cover.dataset.kind, 'offline');
 
+        const alone = kioskPage();
+        alone.status = { startedAt: 'a' };
+        await pass(t, 60 * 1000);
+        Object.assign(alone, { set, status: null }); // nothing answers any more
+        await pass(t, 20 * 1000);
+        assert.equal(alone.cover, null, 'not yet');
+        await pass(t, 20 * 1000);
+        assert.equal(alone.cover && alone.cover.dataset.kind, 'offline');
+
         const visit = kioskPage();
         Object.assign(visit, { display: 'none', status: { startedAt: 'a' } }); // a visitor is in the form
         await pass(t, 20 * 1000);
