@@ -84,12 +84,12 @@ test('any other fault waits for the next normal run, and a normal run takes the 
     assert.equal(runs, 5);
 });
 
-test('two runs that meet no database at the same time leave one wait, and a wait keeps no program from its end', async (t) => {
+test('runs that meet no database at the same time leave one wait, and a wait keeps no program from its end', async (t) => {
     let runs = 0;
     const run = untilAnswered(async () => { runs++; return { code: 'ETIMEDOUT' }; });
-    await Promise.all([run(), run()]);
+    await Promise.all([run(), run(), run()]);
     await pass(t, 1 * MIN);
-    assert.equal(runs, 3);
+    assert.equal(runs, 4);
     const file = JSON.stringify(path.join(ROOT, 'backend', 'core', 'untilAnswered.js'));
     const script = spawnSync(process.execPath, ['-e', `require(${file}).untilAnswered(async () => ({ code: 'ETIMEDOUT' }))()`], { timeout: 30000 });
     assert.equal(script.status, 0, 'it ends long before the minute is over');
