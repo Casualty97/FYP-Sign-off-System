@@ -504,6 +504,9 @@ try {
     # ---- the small files that start the scripts
     New-Root; [IO.File]::Delete("$root\app\startAll.js"); $end = Invoke-Update
     Test-That 'a version without its start file can be repaired by an update' (-not (Get-Fault $end @('Ann', 'Ben')) -and (Get-Build) -eq 8) $end
+    New-Root; New-Version "$root\app.new" 8; [IO.File]::Delete("$root\app.new\runtime\node\node.exe"); [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root)
+    $overKept = $true; $end = Invoke-Repair; $overKept = $false
+    Test-That 'an uninstall was cut off while it deleted app.new: that half version is never taken for the kiosk' ($end -eq 'done' -and (Get-Build) -eq 8 -and (Test-Path "$root\app\runtime\node\node.exe") -and (Test-Own "$root\app")) $end
     New-Root; [IO.File]::Delete("$root\app\startAll.js"); $migration = 'fails half way'
     & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }; $noted = [IO.File]::Exists((Get-UnfinishedFile $root))
     $end = Invoke-Repair
