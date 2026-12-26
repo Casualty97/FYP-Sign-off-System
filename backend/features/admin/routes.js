@@ -1501,7 +1501,8 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
             const photos = photosOfDeleted([feedback]);
             deletedCounts.deleteWhere('feedback', 'id = ?', [feedback.id], (err, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(err);
-                if (refused || deletedCount === 0) photos.cancel();
+                if (refused && refused.unknown) logAudit('DELETE_FEEDBACK', username, 'feedback:not known if deleted', id, req);
+                else if (refused || deletedCount === 0) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
                 if (err) {
                     console.error('❌ Error deleting feedback:', err);
@@ -1510,10 +1511,6 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                 if (deletedCount === 0) {
                     return res.status(404).json({ error: 'Feedback not found or already deleted' });
                 }
-                deletedCounts.deleteWhere('users', 'id = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id)',
-                    [feedback.user_id], (userErr) => {
-                        if (userErr) console.error('⚠️ Could not remove the empty visitor row:', userErr.message);
-                    });
 
                 // Step 3: Delete associated photos from filesystem
                 // the audit line comes after them, because it says how many could not be deleted
@@ -1524,8 +1521,8 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                     photoNote: photos.answer(),
                     changes: deletedCount
                 }));
-                // <Jun Kai end>
-            });
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)');
+            // <Jun Kai end>
         });
     } catch (error) {
         console.error('❌ Unexpected error:', error);
@@ -2371,7 +2368,8 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
             deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
-                if (refused) photos.cancel();
+                if (refused && refused.unknown) logAudit('DELETE_ARCHIVE_SELECTED', username, 'archived_feedback:not known if deleted', deleteIds.length, req);
+                else if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -2381,16 +2379,6 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-
-                // Check for orphaned users and delete them
-                const userIds = [...new Set(feedbackData.map(f => f.user_id))];
-                // <Jun Kai start>
-                // a visitor with no active feedback left goes too, counted the same way
-                deletedCounts.deleteWhere('users', 'id IN (?) AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1)', [userIds], (userDeleteErr, usersDeleted) => {
-                    if (userDeleteErr) console.error('⚠️ Could not remove the visitors left without feedback:', userDeleteErr.message);
-                    else if (usersDeleted) console.debug(`🗑️ Deleted ${usersDeleted} orphaned user(s)`);
-                });
-                // <Jun Kai end>
 
                 // Log deletion after the photos, because the line says how many could not be deleted
                 const { left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_SELECTED', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
@@ -2404,7 +2392,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            });
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });
@@ -2505,7 +2493,8 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
             // by id, not by date again: the rows found above, without the VIP leaves
             deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
-                if (refused) photos.cancel();
+                if (refused && refused.unknown) logAudit('DELETE_ARCHIVE_BY_DATE', username, 'archived_feedback:not known if deleted', deleteIds.length, req);
+                else if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -2515,16 +2504,6 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-
-                // Check for orphaned users and delete them
-                const userIds = [...new Set(feedbackData.map(f => f.user_id))];
-                // <Jun Kai start>
-                // a visitor with no active feedback left goes too, counted the same way
-                deletedCounts.deleteWhere('users', 'id IN (?) AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1)', [userIds], (userDeleteErr, usersDeleted) => {
-                    if (userDeleteErr) console.error('⚠️ Could not remove the visitors left without feedback:', userDeleteErr.message);
-                    else if (usersDeleted) console.debug(`🗑️ Deleted ${usersDeleted} orphaned user(s)`);
-                });
-                // <Jun Kai end>
 
                 // Log deletion after the photos, because the line says how many could not be deleted
                 const { deleted: photosDeleted, left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_BY_DATE', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
@@ -2541,7 +2520,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            });
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });

@@ -4682,7 +4682,7 @@
                                 <span class="ui-fact-value" id="va-due-value"><span class="va-skel" style="width: 58%"></span></span>
                                 <span class="ui-fact-hint" id="va-due-hint"><span class="va-skel" style="width: 82%"></span></span>
                             </div>
-                            <div class="ui-card ui-fact va-tile">
+                            <div class="ui-card ui-fact va-tile" id="va-auto-fact">
                                 <span class="ui-fact-label">Automatic archiving<button type="button" class="va-link va-fact-change" onclick="vaGoToSetting('va-auto-enabled')" aria-label="Change automatic archiving">Change</button></span>
                                 <span class="ui-fact-value" id="va-auto-value"><span class="va-skel" style="width: 46%"></span></span>
                                 <span class="ui-fact-hint" id="va-auto-hint"><span class="va-skel" style="width: 70%"></span></span>
@@ -5155,7 +5155,7 @@
                                     <div class="va-cell-main" id="va-delete-name">Archive file</div>
                                     <div class="va-cell-sub" id="va-delete-detail"></div>
                                 </div>
-                                <div class="ui-note ui-note-warn" id="va-delete-warn" hidden>The records in this file were deleted from the database, so this file is the only copy left.</div>
+                                <div class="ui-note" id="va-delete-warn" role="status"></div>
                                 <input type="text" class="va-username" autocomplete="username" tabindex="-1" aria-hidden="true" hidden>
                                 <div class="ui-field va-password-field">
                                     <label class="ui-label" for="va-delete-password">Your password</label>

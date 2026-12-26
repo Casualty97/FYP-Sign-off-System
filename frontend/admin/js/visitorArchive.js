@@ -403,7 +403,10 @@ function vaRenderSummary() {
     const auto = d.automatic || {};
     const schedule = (d.settings && d.settings.automatic) || {};
     vaSetText('va-auto-value', vaScheduleText({ ...schedule, enabled: !!auto.enabled }));
-    vaSetText('va-auto-hint', !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${vaDateTime(auto.nextDueAt)}` : 'Next run not planned yet');
+    const failing = !!auto.enabled && !!auto.failingSince;
+    document.getElementById('va-auto-fact').classList.toggle('is-problem', failing);
+    const next = !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${vaDateTime(auto.nextDueAt)}` : 'Next run not planned yet';
+    vaSetText('va-auto-hint', failing ? `Not working since ${vaDateTime(auto.failingSince)}. ${vaSentence((auto.lastResult || {}).error || 'The records were not archived')} ${next}` : next);
 
     const last = d.lastRun;
     if (!last) {
@@ -955,12 +958,11 @@ function vaRenderExpiring() {
     if (line.textContent !== text) line.textContent = text;
 }
 
-// "Their records are no longer in the database" is only said for files whose run deleted the records
 function vaExpiringRecordsText(keep) {
     const files = vaExpiringFiles(keep);
     const kept = files.filter((f) => f.recordsDeleted === false).length;
-    if (!files.length || kept === files.length) return '';
-    return kept ? ' Some of their records are no longer in the database.' : ' Their records are no longer in the database.';
+    if (!files.length) return '';
+    return kept ? ' Some of their records may not be in the database any more.' : ' Their records are no longer in the database.';
 }
 
 function vaStartConfirm(settings, expiring) {
@@ -1016,7 +1018,7 @@ function vaRenderNextRun() {
     const result = auto.lastResult;
     let last = 'None yet';
     if (result && result.at) {
-        const words = { 'nothing-due': 'nothing was due', done: 'archived', saved: 'saved, records kept', failed: 'failed, it tries again later', interrupted: 'interrupted' };
+        const words = { 'nothing-due': 'nothing was due', done: 'archived', saved: 'saved, records kept', failed: 'did not work', interrupted: 'interrupted' };
         last = `${vaDateTime(result.at)}, ${words[result.status] || result.status}`;
     } else if (auto.lastAt) {
         last = vaDateTime(auto.lastAt);
@@ -1269,10 +1271,10 @@ function vaStartDownload(runId) {
     showNotification('The download has started', 'info');
 }
 
-// A run the server stopped in the middle of its delete step, without a good zip afterwards (recoverRow in
+// A run that stopped in the middle of its delete step, without a good zip afterwards (recoverRow in
 // visitorRunner.js): nobody knows whether its records were deleted, whatever its status is
 function vaDeleteUnknown(run) {
-    return String(run.error || '').startsWith('The server stopped during the delete step');
+    return /^The (server|archive) stopped during the delete step/.test(run.error || '');
 }
 
 function vaCheckWatched() {
@@ -1784,7 +1786,7 @@ function vaShowResult(run) {
     const total = vaRecordTotal(c);
     const [tone, word] = VA_STATUS[run.status] || ['muted', run.status];
     const titles = { done: 'Archive complete', saved: 'Archive saved', failed: 'Archive failed', interrupted: 'Archive interrupted' };
-    let lead = 'The server stopped before the file was checked. Nothing was deleted. You can start the archive again.';
+    let lead = 'The archive was interrupted.'; // its error says what is known about the records
     if (run.status === 'done') lead = `${total.text} ${total.n === 1 ? 'was' : 'were'} saved to the zip file, checked, and deleted from the database.`;
     else if (vaDeleteUnknown(run)) lead = 'It is not known whether the records were deleted.';
     else if (run.status === 'saved') lead = run.deleteRecords === false ? 'The archive was saved and checked. The records are still in the database, as chosen.' : 'The archive was saved and checked, but the records are still in the database.';
@@ -2120,11 +2122,29 @@ function vaOpenDelete(runId) {
     vaDeleteRunId = runId;
     vaSetText('va-delete-name', file.name || 'Archive file');
     vaSetText('va-delete-detail', [file.size ? vaBytes(file.size) : '', file.folder || ''].filter(Boolean).join(' · '));
-    document.getElementById('va-delete-warn').hidden = !(run.status === 'done' && run.deleteRecords !== false);
+    vaShowCopies(runId);
     document.getElementById('va-delete-password').value = '';
     vaPasswordReset('va-delete-password');
     document.getElementById('va-delete-error').hidden = true;
     vaOpenDialog('va-delete-dialog', 'va-delete-password');
+}
+
+// Asks the database whether the records of this file are still there, because they can be deleted in other ways later on.
+// The button waits for the answer
+async function vaShowCopies(runId) {
+    const note = document.getElementById('va-delete-warn');
+    const button = document.getElementById('va-delete-submit');
+    button.disabled = true;
+    note.className = 'ui-note';
+    note.textContent = 'Checking whether the records are still in the database.';
+    const { there, total } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
+    if (runId !== vaDeleteRunId) return; // the window shows another file by now
+    const all = there === total;
+    if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
+    else if (all) note.textContent = 'The records in this file are still in the database.';
+    else note.textContent = `${there ? `${total - there} of the ${total}` : 'The'} records in this file are not in the database any more, so this file is the only copy left.`;
+    note.classList.toggle('ui-note-warn', total === undefined || !all);
+    button.disabled = false;
 }
 
 async function vaSubmitDelete(event) {

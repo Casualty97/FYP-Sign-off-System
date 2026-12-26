@@ -20,13 +20,19 @@ const listSql = (archived) => `
     WHERE f.is_active = 1 AND f.archive_status = ?
     ORDER BY f.created_at DESC, f.id`;
 
+// The option that a choice answer names by its number. Only for an answer of digits alone and an option of that question,
+// and not when an option is called just that, because the kiosk saves the words of the option
+const CHOICE_JOIN = `LEFT JOIN question_options qo ON q.question_type = 'choice' AND fa.answer_value REGEXP '^[0-9]+$'
+        AND qo.question_id = fa.question_id AND qo.id = fa.answer_value
+        AND NOT EXISTS (SELECT 1 FROM question_options same WHERE same.question_id = fa.question_id AND same.option_label = fa.answer_value)`;
+
 // Starts at the submission, so one without an answer gives a row too, and one that gives no row is gone from the database
 const ANSWERS_SQL = `
     SELECT f.id AS feedback_id, q.id AS question_id, q.question_text, q.question_type, fa.answer_value, qo.option_label
     FROM feedback f
     LEFT JOIN feedback_answers fa ON fa.feedback_id = f.id
     LEFT JOIN questions q ON q.id = fa.question_id
-    LEFT JOIN question_options qo ON (q.question_type = 'choice' AND fa.answer_value = qo.id)
+    ${CHOICE_JOIN}
     WHERE f.id IN (?)
     ORDER BY f.id, q.display_order, fa.id`;
 
@@ -55,5 +61,5 @@ const list = (archived) => async (req, res) => {
     }
 };
 
-module.exports = { list };
+module.exports = { list, CHOICE_JOIN };
 // <Jun Kai end>

@@ -69,12 +69,12 @@ async function performFeedbackDeletion(feedbackId) {
     try {
         const response = await fetch(`/api/admin/feedback/${feedbackId}`, { method: 'DELETE' });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok || !data.success) return `The feedback could not be deleted: ${data.error || 'unknown error'}.`;
+        if (!response.ok || !data.success) return data.error || `The server answered with status ${response.status}. Load the page again to see whether the feedback is still there.`;
         deletePhotoNote = data.photoNote || '';
         return null;
     } catch (error) {
         console.error('Error deleting feedback:', error);
-        return `The feedback could not be deleted: ${error.message}.`;
+        return 'It is not known whether the feedback was deleted, because the server did not answer. Load the page again to see whether it is still there.';
     }
 }
 
