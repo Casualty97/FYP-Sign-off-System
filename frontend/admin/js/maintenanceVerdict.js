@@ -36,7 +36,7 @@ const maintenanceVerdict = (() => {
         start: 'The kiosk asks the admin server for the start screen, the same page visitors see on the tablets.',
         db: 'The kiosk saves a test record, reads it back and deletes it again. No visitor feedback is touched.',
         questions: 'The kiosk loads the questions of the feedback form, the way a tablet does. They come from the database.',
-        save: 'The kiosk saves a test sign off through the same code a tablet uses, then undoes it before it is kept. No visitor feedback is touched and no email is sent. A pass counts for an hour, and Check now always saves again.',
+        save: 'The kiosk saves a test sign off through the same code a tablet uses, then undoes it before it is kept, and writes a small test file into the two photo folders. No visitor feedback is touched and no email is sent. A pass counts for an hour, and Check now always saves again.',
         mail: 'Sends visitors their email after feedback. This step reads what the System Health mail check saw when it last signed in. Not timed, because the email goes out after the visitor leaves.'
     };
     // the box on the map that each step tries, from the one table of parts and steps (maintenanceDependencies.js,
@@ -74,12 +74,16 @@ const maintenanceVerdict = (() => {
 
     // the mail login and the test table are not needed for a sign off, so the other steps still say whether it works. '' when not
     const works = (o, step) => (o.state === 'warn' && step && ['mail', 'db'].includes(step.key) && ['start', 'questions', 'save'].every((key) => (stepOf(o, key) || {}).state === 'ok') ? able(readinessOf(o)) : '');
+    // the sign off itself was saved, and the photo folders took no file (saveCheck.js)
+    const noPhoto = (step) => step.key === 'save' && step.state === 'warn' && !!(step.detail && step.detail.photo);
+    const PHOTOS_FAIL = 'Photos fail';
     // the sentence about the step that failed or needs a look. A kiosk that is closed now has no visitors to stop yet
     function stepText(o, step) {
         const info = step && STEP[step.key], r = readinessOf(o), later = r.open === false ? ' when the kiosk opens' : '';
         if (o.state === 'down') return MAY_NOT + later + ': ' + (info ? lower(step.state === 'down' ? info.fault : info.warn) : 'the last check found a fault.');
         if (!info) return NOT_KNOWN + ': the last check found something to look at.';
         if (step.key === 'questions') return MAY_NOT + later + ': ' + lower(info.warn);
+        if (noPhoto(step)) return 'Visitors with a photo may not be able to sign off' + later + ': the photo cannot be saved. Without one it works.';
         if (works(o, step)) return works(o, step) + (step.key === 'mail' ? ', but emails may not be sent: ' + mailFault(step).text + '.' : ', but the database check cannot run: a table is missing.');
         return NOT_KNOWN + ': ' + (['mail', 'db'].includes(step.key) ? 'some checks gave no answer, and ' : '') + (step.key === 'mail' ? mailFault(step).text + '.' : lower(info.warn));
     }
@@ -127,7 +131,7 @@ const maintenanceVerdict = (() => {
     // be an incident of the System Health checks, so nothing is promised for them
     function alarmPart(o, step) {
         if (step.key === 'mail') return '';
-        if (['start', 'save'].includes(step.key) && step.state === 'warn') return 'This does not open an incident.';
+        if (['start', 'save'].includes(step.key) && step.state === 'warn' && !noPhoto(step)) return 'This does not open an incident.';
         if (o.alarms === 'detection-off') return 'Anomaly detection is off, so no incident opens.';
         if (o.alarms === 'detector-off') return 'The Visitor path check alarm is off, so no incident opens.';
         const fault = (o.faults || []).find((f) => f && f.step === step.key);
@@ -365,7 +369,10 @@ const maintenanceVerdict = (() => {
         else out.kiosk = { s: 'idle', line: openKnown ? 'Open now' : 'Not checked', title: '' };
         if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : '') }; }
         if (out.kiosk.s !== 'fail' && kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
-        out.database = stepBox(['db', 'questions', 'save'], 'Running');
+        // photos go onto the disk of the server PC and not into the database
+        const saving = stepOf(o, 'save'), photosFail = !!saving && noPhoto(saving);
+        if (photosFail && out.pc.s !== 'fail') out.pc = { s: 'warn', line: PHOTOS_FAIL, title: saving.summary };
+        out.database = stepBox(photosFail ? ['db', 'questions'] : ['db', 'questions', 'save'], 'Running');
         // only the database's own check (step 2) shows it down. A failed function that reads it (the questions, saving a
         // sign off) while step 2 passed only asks for a look: the fault can be in that one function, not the whole database
         const dbOwn = stepOf(o, 'db'), dbBad = out.database.s === 'fail' && pick(['questions', 'save']).find((x) => x.state === 'down');
@@ -422,7 +429,7 @@ const maintenanceVerdict = (() => {
             if (unread) say('idle', unread[0], unread[1]);
             else if (!st) say('idle', 'Not checked');
             else if (st.state === 'down') say('fail', info.down || 'Failed', st.summary);
-            else if (st.state === 'warn') say('warn', key === 'mail' ? mailFault(st).look : info.look || 'Needs a look', st.summary);
+            else if (st.state === 'warn') say('warn', key === 'mail' ? mailFault(st).look : noPhoto(st) ? PHOTOS_FAIL : info.look || 'Needs a look', st.summary);
             else if (st.state === 'skipped') say('idle', 'Not tried', st.summary);
             else if (st.state !== 'ok') say('idle', /not set up/i.test(st.summary) ? 'Not set up' : 'Not checked', st.summary);
             else if (key === 'start' && closedNow(o)) say('closed', 'Closed now', closedText(o));
