@@ -38,7 +38,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
         querySelectorAll: (selector) => {
             if (selector.startsWith('form')) return lists.form;
             if (selector.startsWith('#questions-container input')) return lists.hidden;
-            if (selector.startsWith('#confirm-pledge')) return selector.split(', ').map((part) => get(part.replace('#', '')));
+            if (selector.startsWith('#pledge-preview-category, ')) return selector.split(', ').map((part) => get(part.replace('#', '')));
             if (selector === '.selected') return lists.selected.concat(lists.frames).filter((element) => element.classList.contains('selected'));
             if (selector === '.theme-option') return lists.frames;
             if (selector.includes('[data-text-target')) return [get(selector.slice(1, selector.indexOf(',')))]; // setText()
@@ -119,7 +119,7 @@ function visitorA(page) {
     page.lists.frames[1].onclick();
     page.get('photo-input').value = 'a.jpg'; page.get('photo-preview').style.display = 'block'; page.get('uploaded-photo-preview').src = 'photo of A'; page.get('upload-continue-btn').disabled = false;
     page.get('preview-photo').src = 'photo of A'; page.get('celebration-photo').src = 'photo of A'; page.get('keepsake-download-btn').hidden = false; page.get('keepsake-download-btn').dataset.downloadUrl = '/uploads/a.png';
-    for (const id of ['confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary']) page.get(id).textContent = 'Visitor A';
+    for (const id of ['pledge-preview-text', 'confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary']) page.get(id).textContent = 'Visitor A';
 }
 
 // everything of visitor A that can still be found, by name
@@ -132,7 +132,7 @@ function leftOf(page) {
         beauty: value('beautyFilterStrength') !== 'medium' || value('userData.beautyFilterStrength') !== 'medium', mirror: value('isMirrored'), theme: value('selectedTheme') !== 'nature', frameLit: page.lists.frames[1].classList.contains('selected') || !page.lists.frames[0].classList.contains('selected'),
         file: page.get('photo-input').value, preview: page.get('photo-preview').style.display !== 'none', previewPicture: page.get('uploaded-photo-preview').src, continueOn: !page.get('upload-continue-btn').disabled, stylePicture: page.get('preview-photo').src,
         keepsake: page.get('celebration-photo').src, download: page.get('keepsake-download-btn').dataset.downloadUrl, video: page.get('video').srcObject, canvas: page.get('photo-canvas').width,
-        texts: ['confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary'].filter((id) => page.get(id).textContent).join()
+        texts: ['pledge-preview-text', 'confirm-name', 'confirm-email', 'confirm-pledge', 'confirm-questions', 'confirm-theme', 'passport-title', 'thankyou-message', 'visitor-milestone-panel', 'passport-recent-visits', 'passport-collected-badges', 'passport-summary'].filter((id) => page.get(id).textContent).join()
     };
     return Object.fromEntries(Object.entries(facts).filter(([, fact]) => fact));
 }

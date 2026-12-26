@@ -3,8 +3,8 @@
 // <Jun Kai start>
 
 // ==================== THE NEXT VISITOR ====================
-// The texts that say who was here (last check and thank you page). Each visit writes them again.
-const VISITOR_TEXTS = '#confirm-pledge, #confirm-name, #confirm-email, #confirm-questions, #confirm-theme, #thankyou-message, #visitor-milestone-panel, '
+// The texts that say who was here (chosen pledge, last check, thank you page). Each visit writes them again.
+const VISITOR_TEXTS = '#pledge-preview-category, #pledge-preview-text, #pledge-preview-focus, #confirm-pledge, #confirm-name, #confirm-email, #confirm-questions, #confirm-theme, #thankyou-message, #visitor-milestone-panel, '
     + '#celebration-badge-name, #celebration-keepsake-copy, #celebration-tree-leaves, #passport-title, #journey-passport small, #passport-summary, '
     + '#passport-collected-badges, #passport-recent-visits';
 
