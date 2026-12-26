@@ -4482,8 +4482,8 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                             // <Jun Kai start>
                             // The database takes each theme id once, so from here on these two names belong to this frame alone
                             const id = this.lastID;
-                            const moves = [[req.files.desktop_file[0], desktop_filename], [req.files.mobile_file[0], mobile_filename]]
-                                .map(([file, name]) => [file.path, path.join(path.dirname(file.path), path.basename(name))]);
+                            const moves = [['DesktopOverlay', req.files.desktop_file[0].path, desktop_filename], ['MobileOverlay', req.files.mobile_file[0].path, mobile_filename]]
+                                .map(([folder, ...names]) => names.map((name) => path.join(paths.ASSETS, 'overlays', folder, path.basename(name))));
                             try {
                                 moves.forEach(([from, to]) => fs.renameSync(from, to));
                             } catch (moveError) {
