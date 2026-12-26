@@ -139,7 +139,6 @@ function createLostFoundReport(payload, callback) {
                             report_type: type,
                             item_description: item,
                             location_text: location,
-                            contact_info: contact,
                             details,
                             item_photo_path: itemPhotoPath || null,
                             item_photo_original_name: itemPhotoOriginalName || null,

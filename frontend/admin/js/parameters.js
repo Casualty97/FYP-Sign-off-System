@@ -137,6 +137,9 @@ function showPreviewPart(preview, key, on) {
     preview.querySelectorAll(`[data-pa-show="${key}"]`).forEach((el) => { el.hidden = !on; });
 }
 
+// an emptied text is the kiosk's own one again (backend/features/parameters/visitorPage.js), which the box shows in grey
+const textOrOwn = (id) => getInputValue(id) || document.getElementById(id)?.placeholder || '';
+
 function updateParameterPreview() {
     const page = document.getElementById('parameter-adjustment-page');
     const preview = document.getElementById('pa-preview');
@@ -168,20 +171,18 @@ function updateParameterPreview() {
 
     const nameMin = getInputValue('rule-nameMinLength') || '0';
     const nameMax = getInputValue('rule-nameMaxLength') || '80';
-    setPreviewText(preview, 'details', getInputValue('param-detailsPrompt'));
+    setPreviewText(preview, 'details', textOrOwn('param-detailsPrompt'));
     setPreviewText(preview, 'name-need', getCheckedValue('rule-nameRequired') ? '(required)' : '(optional)');
     setPreviewText(preview, 'name-rule', `${nameMin} to ${nameMax} letters`);
     setPreviewText(preview, 'email-need', getCheckedValue('rule-emailRequired') ? '(required)' : '(optional)');
 
-    setPreviewText(preview, 'questions', getInputValue('param-feedbackPrompt'));
+    setPreviewText(preview, 'questions', textOrOwn('param-feedbackPrompt'));
     showPreviewPart(preview, 'questions-required', getCheckedValue('rule-requiredQuestionsEnabled'));
 
-    const campaignTitle = getInputValue('campaign-title');
     // <Jun Kai start> Zihan's work takes the pledge switch out of Kiosk Settings, so the pledge step is always on
     const pledgeOn = true;
     // <Jun Kai end>
-    setPreviewText(preview, 'pledge', getInputValue('param-pledgePrompt'));
-    setPreviewText(preview, 'coach', getCheckedValue('campaign-enabled') && campaignTitle ? `${campaignTitle}: Smart Pledge Coach` : 'Smart Pledge Coach');
+    setPreviewText(preview, 'pledge', textOrOwn('param-pledgePrompt'));
     setPreviewText(preview, 'pledge-need', '(required)'); // <Jun Kai/> a pledge is always required with Zihan's work
     setPreviewText(preview, 'pledge-rule', `${getInputValue('rule-pledgeMinLength') || '0'} to ${getInputValue('rule-pledgeMaxLength') || '500'} characters`);
     showPreviewPart(preview, 'pledge-topic', getCheckedValue('rule-pledgeTopicRequired'));
@@ -199,24 +200,25 @@ function updateParameterPreview() {
     setPreviewText(preview, 'beauty', `Beauty filter: ${getInputValue('param-beautyFilterStrength') || 'medium'}`);
     setPreviewText(preview, 'overlay', overlay ? `Overlay picked first: ${overlay}` : 'No overlay picked first');
 
-    const message = getInputValue('param-thankYouMessage');
-    const subtitle = getInputValue('param-thankYouSubtitle');
-    setPreviewText(preview, 'thanks-title', getInputValue('param-thankYouTitle'));
-    setPreviewText(preview, 'thanks-message', message || subtitle);
-    setPreviewText(preview, 'thanks-footer', getInputValue('param-thankYouFooter'));
-    showPreviewPart(preview, 'thanks-subtitle', !message && Boolean(subtitle));
+    setPreviewText(preview, 'thanks-title', textOrOwn('param-thankYouTitle'));
+    setPreviewText(preview, 'thanks-footer', textOrOwn('param-thankYouFooter'));
 
     const name = 'Alex';
     const personal = (value, fallback) => (value || fallback).replace(/\{name\}/g, name);
-    const mailOn = getCheckedValue('flag-thankYouEmailEnabled');
+    // the rule of the email itself (sendThankYouEmail in backend/features/email/service.js)
+    const mailPhoto = getCheckedValue('flag-thankYouEmailEnabled');
+    const mailOn = mailPhoto || getCheckedValue('flag-badgeEmailEnabled');
+    const intro = personal(getInputValue('param-thankYouIntro'), PARAMETER_EMAIL_DEFAULTS.intro);
     setPreviewText(preview, 'mail-subject', personal(getInputValue('param-thankYouSubject'), PARAMETER_EMAIL_DEFAULTS.subject));
     setPreviewText(preview, 'mail-from', personal(getInputValue('param-senderName'), PARAMETER_EMAIL_DEFAULTS.sender));
     setPreviewText(preview, 'mail-greeting', `Dear ${name},`);
-    setPreviewText(preview, 'mail-intro', personal(getInputValue('param-thankYouIntro'), PARAMETER_EMAIL_DEFAULTS.intro));
+    setPreviewText(preview, 'mail-intro', mailPhoto ? intro : intro.replace(/\s*Attached below is your commemorative photo from your visit\./i, ''));
     setPreviewText(preview, 'mail-closing', personal(getInputValue('param-thankYouClosing'), PARAMETER_EMAIL_DEFAULTS.closing));
     setPreviewText(preview, 'mail-footer', personal(getInputValue('param-footerNote'), PARAMETER_EMAIL_DEFAULTS.footer));
     showPreviewPart(preview, 'mail-badge', getCheckedValue('flag-badgeEmailEnabled'));
+    showPreviewPart(preview, 'mail-photo', mailPhoto);
     showPreviewPart(preview, 'mail-off', !mailOn);
+    showPreviewPart(preview, 'mail-no-photo', mailOn && !mailPhoto);
     showPreviewPart(preview, 'mail-on', mailOn);
     preview.querySelector('[data-pa-preview="email"] .pa-device')?.classList.toggle('is-off', !mailOn);
 }

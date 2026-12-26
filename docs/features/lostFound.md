@@ -25,13 +25,13 @@ Visitors report a lost item from the kiosk (with a photo); admins list, export a
 
 - New reports store the contact like visitor emails: `auth.encryptEmail` (AES-256-GCM, the same ENCRYPTION_KEY) into `contact_info_encrypted` (migration 010); `contact_info` stays empty.
 - The admin list never sends a contact, only `has_contact`. A System Admin sees it after typing their password again (`POST .../:id/contact`, audit VIEW_LOST_FOUND_CONTACT). The CSV export is a POST with the password and holds the decrypted contacts (audit DOWNLOAD_LOST_FOUND_CSV).
-- The staff alert email is sent at the kiosk with the contact the visitor typed, before it is saved.
+- The staff email about a new report has neither the contact nor the photo (26 Dec 2026). It names the tracking code, the item, the place and the details, says whether there is a photo, and leads to the Lost & Found page with the full address of the main server. Both servers pick that address in the same way (core/pcAddress.js). The page asks for a sign in, and the link works on the network of the kiosk. The details are the visitor's own words, so a contact typed there is in the email.
 - The visitor archive copies the encrypted value as it is.
 - Reports saved before the change: after a backup and `npm run db:migrate`, run `npm run lostfound:encrypt-contacts` (a dry run that names the database and counts the rows), then `npm run lostfound:encrypt-contacts -- --apply`. On a PC set up with the installer (no npm there), in `C:\RPXperienceKiosk\app`: `runtime\node\node.exe database\encrypt-lostfound-contacts.js`, then the same with `--apply` (the installer keeps backups in `C:\RPXperienceKiosk\data\backups`). Until then old reports are shown through the same password check.
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
-- The staff alert email's "View attached item photo" is a relative link and nothing is attached (feedback/routes.js 1535-1561 old).
+- Fixed 26 Dec 2026: the link to the photo in the staff email had no server in it, so it led nowhere.
 
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.
