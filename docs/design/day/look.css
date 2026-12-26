@@ -163,7 +163,7 @@ html[data-look="day"][data-look] #maintenance-page.mt-page.active {
     --day-fig: clamp(700px, calc(700px + (100vw - 1440px) * 0.42), 900px); --dm: 84px; --dl: 66px; --de: 47px;
     display: grid; gap: 0; padding: 0 0 64px; align-items: start; animation: none; font-size: 16px; line-height: 1.6;
     grid-template-columns: [all] 32px [m] var(--dm) [t] 200px [b] minmax(0, 280px) [te] 32px [f] var(--day-fig) [fe] minmax(var(--de), 1fr) [end];
-    grid-template-rows: [top] auto [say] auto [said] auto [sub] auto [go] auto [go2] auto [go3] auto [air] auto [local] auto [gap] var(--day-gap, 32px) [pic] auto [paper] auto [e2] auto [e3] auto [e4] auto [e5] auto [day] auto [rest] 1fr [time] auto [rel] auto [sign] auto;
+    grid-template-rows: [top] auto [say] auto [said] auto [sub] auto [go] auto [go2] auto [go3] auto [air] auto [local] auto [gap] var(--day-gap, 32px) [pic] auto [paper] auto [e2] auto [e3] auto [e4] auto [e5] auto [e6] auto [day] auto [rest] 1fr [time] auto [rel] auto [sign] auto;
 }
 html[data-look="day"][data-look] .mt-card { border: 0; border-radius: 0; background: none; box-shadow: none; }
 html[data-look="day"][data-look] .mt-page h3 { font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: 0; }
@@ -229,9 +229,16 @@ html[data-look="day"][data-look] .mt-page[data-day-panel="block"] :is(#mt-fault-
 html[data-look="day"][data-look] .mt-page[data-day-step="one"] :is(.mt-go, .mt-do) { display: contents; }
 /* every other help (steps to try, a fix that runs or failed) keeps its own form in the block */
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go { grid-area: go / t / air / fe; margin: 20px 0 0; padding: 0; background: none; color: var(--bi); }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go :is(.mt-go-k, .mt-go-q, .mt-go-why, p, .ui-link) { color: var(--bi); }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-btn { border-color: var(--bi); color: var(--bi); }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-btn.is-main { height: 48px; padding: 0 28px; background: var(--bi); color: var(--bb); font-size: 16px; font-weight: 600; }
+/* whatever stands in it (questions, steps, notes, a card of a tablet) has the ink of the block and no ground of its own */
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go :not(.is-main, .mt-bar, .mt-bar *, img, svg, svg *) { border-color: var(--bi); background-color: transparent; color: var(--bi); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-go-dont::before { border-color: var(--bi); color: var(--bi); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-bar { background: color-mix(in srgb, var(--bi) 25%, transparent); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-bar u { background: var(--bi); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-btn:hover { background: color-mix(in srgb, var(--bi) 14%, transparent); }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go :is(.mt-go-k, .mt-soft) { font-size: 13px; font-weight: 400; line-height: 18px; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-go-q { font-weight: 600; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-btns { align-items: center; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go .mt-btn.is-main { height: 48px; padding: 0 28px; border: 0; background: var(--bi); color: var(--bb); font-size: 16px; font-weight: 600; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"]  .mt-fault-tag { display: none; }
 html[data-look="day"][data-look] .mt-fault.has-arrow::before { content: none; }
 /* the panel says the next step, so the same words of the band are only read aloud */
@@ -262,7 +269,10 @@ html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-known > * 
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-open]) .mt-known > :not(h4) { display: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-flag { display: block; padding: 0; font-size: 16px; line-height: 24px; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-adv { padding: 0; border: 0; border-radius: 0; background: none; }
-html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-foot-links { grid-area: e5 / t / auto / te; margin-top: 4px; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-foot-links { grid-area: e6 / t / auto / te; margin-top: 4px; }
+/* what the step by step help says about all its checks, and its one line when it has no step */
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-fault-body > :not(.mt-eff, .mt-todo, .mt-known) { grid-area: e5 / t / auto / te; margin: 4px 0 0; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-todo > p { grid-area: air / t / auto / fe; margin: 12px 0 20px; padding: 0; background: none; font-size: 13px; line-height: 18px; color: var(--bi); }
 html[data-look="day"][data-look] .mt-known-list li { grid-template-columns: 16px minmax(0, 1fr); gap: 8px; padding: 4px 0; font-size: 16px; line-height: 24px; }
 html[data-look="day"][data-look] .mt-known-list svg { width: 16px; height: 16px; margin-top: 4px; padding: 0; border-radius: 0; background: none; }
 /* the panel of a step, of a part or of another fault: an entry of the day under Now */
@@ -271,7 +281,7 @@ html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-head {
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] #mt-f-title { grid-area: 1 / 2; padding-right: 32px; font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: 0; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-x { grid-area: 1 / 2; justify-self: end; position: static; width: 32px; height: 32px; margin: -4px -9px -4px 0; border-radius: 6px; background: none; color: var(--day-soft); }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-x:hover { background: var(--day-sheet); }
-html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-sub { grid-area: 1 / 1 / span 6; padding-top: 2px; line-height: 20px; }
+html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-sub { grid-area: auto / 2; line-height: 20px; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-tag { grid-area: 2 / 2; font-size: 13px; font-weight: 400; line-height: 20px; letter-spacing: 0; text-transform: none; color: var(--day-soft); }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-tag i { display: none; }
 html[data-look="day"][data-look] .mt-page[data-day-panel="day"] :is(.mt-eff, .mt-todo, .mt-known, .mt-fault-foot) { grid-area: auto / 2; margin-top: 12px; font-size: 16px; line-height: 24px; }
@@ -284,7 +294,7 @@ html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-flag { displ
 html[data-look="day"][data-look] .mt-flag > span { padding: 0; }
 html[data-look="day"][data-look] .mt-flag > span::before { content: none; }
 html[data-look="day"][data-look] .mt-flag b { font-weight: 600; }
-html[data-look="day"][data-look] .mt-page .mt-flag .mt-btn { display: inline; height: auto; margin-left: 6px; padding: 0; border: 0; background: none; color: var(--day-link); font-size: 16px; line-height: 24px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+html[data-look="day"][data-look] .mt-page .mt-flag .mt-btn { display: block; width: fit-content; height: auto; margin: 0; padding: 0; border: 0; background: none; color: var(--day-link); font-size: 16px; line-height: 24px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 /* lines that fold: an arrow behind the words, the same for all of them */
 html[data-look="day"][data-look] .mt-page :is(.mt-proc > summary, .mt-known > h4[role="button"]) { display: flex; align-items: center; gap: 6px; width: fit-content; min-height: 24px; margin: 0; list-style: none; cursor: pointer; font-size: 16px; font-weight: 400; line-height: 24px; letter-spacing: 0; text-transform: none; color: var(--day-ink); }
 html[data-look="day"][data-look] .mt-page :is(.mt-proc > summary, .mt-known > h4[role="button"])::after { content: ""; flex: 0 0 auto; width: 12px; height: 12px; background: var(--day-soft); -webkit-mask: var(--mk-fold) center / contain no-repeat; mask: var(--mk-fold) center / contain no-repeat; transition: rotate 240ms var(--day-ease); }
@@ -424,7 +434,8 @@ html[data-look="day"][data-look] .mt-page .mt-node strong { display: flex; align
 html[data-look="day"][data-look] .mt-page .mt-node strong::before { content: ""; flex: 0 0 auto; width: 16px; height: 16px; background: var(--mc, var(--day-idle)); -webkit-mask: var(--mk) center / 100% 100% no-repeat; mask: var(--mk) center / 100% 100% no-repeat; }
 html[data-look="day"][data-look] .mt-page .mt-node[data-day="fault"] strong::before { width: 20px; height: 20px; }
 html[data-look="day"][data-look] .mt-page .mt-node .mt-n-line { display: block; overflow: visible; font-size: 13px; font-weight: 400; line-height: 18px; color: var(--day-soft); }
-html[data-look="day"][data-look] .mt-page .mt-node[data-day="ok"] .mt-n-line { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* the step Email in the day has the same words */
+html[data-look="day"][data-look] .mt-page .mt-node:is([data-day="ok"], [data-node="email"][data-day="off"]) .mt-n-line { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 html[data-look="day"][data-look] .mt-page .mt-node:is([data-day="fault"], [data-day="warn"]) .mt-n-line { font-weight: 600; color: var(--mc); }
 html[data-look="day"][data-look] .mt-page .mt-node:hover strong { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 html[data-look="day"][data-look] .mt-page .mt-node::after { content: none; }
@@ -473,6 +484,7 @@ html[data-look="day"][data-look] .mt-views > .mt-twin .mt-twin-foot { position: 
 html[data-look="day"][data-look] .mt-views > .mt-twin .mt-twin-foot > * { pointer-events: auto; }
 html[data-look="day"][data-look] .mt-play-track { flex-basis: 380px; }
 html[data-look="day"][data-look] .mt-views > .mt-twin .mt-twin-foot > .mt-twin-more { margin-right: 128px; }
+html[data-look="day"][data-look] .mt-page[data-day-wide] .mt-views > .mt-twin .mt-twin-foot > .mt-twin-more { margin-right: 196px; }
 /* the strip of the playback stands under that line and gets its own room */
 html[data-look="day"][data-look] .day-fig:has(.mt-views > .mt-twin:not([hidden]) .mt-play:not([hidden])) { padding-bottom: 72px; }
 html[data-look="day"][data-look] :is(.mt-play-open, .mt-twin-more) { height: 24px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--day-soft); font-size: 13px; font-weight: 400; line-height: 24px; }
@@ -531,7 +543,8 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
 @media (max-width: 975px), (min-width: 1025px) and (max-width: 1199px) {
     html[data-look="day"][data-look] #maintenance-page.mt-page.active { grid-template-columns: [all] 32px [m] var(--dm) [t] 200px [b] minmax(0, 1fr) [te] 0 [f] 0 [fe] var(--de) [end]; }
     html[data-look="day"][data-look] .day-fig { grid-area: pic / m / paper / fe; margin-bottom: 32px; }
-    html[data-look="day"][data-look] .day-wider { display: none; }
+    html[data-look="day"][data-look] .day-cap .day-wider { display: none; }
+    html[data-look="day"][data-look] .day-cap .day-wider:not([hidden]) + [role="group"] { margin-left: auto; }
 }
 @media (max-width: 720px) {
     html[data-look="day"][data-look] #maintenance-page.mt-page.active { --de: 16px; --day-side: 16px; grid-template-columns: [all] 16px [m] var(--dm) [t] 200px [b] minmax(0, 1fr) [te] 0 [f] 0 [fe] 16px [end]; }
@@ -549,12 +562,15 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
     html[data-look="day"][data-look] .admin-header .header-right { gap: 12px; }
     html[data-look="day"][data-look] body:has(#maintenance-page.active) .day-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     html[data-look="day"][data-look] .nav-menu-btn { flex: 1 1 200px; height: 40px; }
+    html[data-look="day"][data-look] #nav-menu-page { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+    html[data-look="day"][data-look] .nav-menu-btn b { margin-right: auto; }
     html[data-look="day"][data-look] .nav-search { flex: 0 0 124px; height: 40px; }
     html[data-look="day"][data-look] .nav-search kbd { display: none; }
     html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header { grid-column: m / fe; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding-top: 12px; }
     html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header p.mt-tagline { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header h2 { font-size: 13px; line-height: 18px; }
-    html[data-look="day"][data-look] .mt-head-actions #mt-check { padding: 0 9px; }
+    html[data-look="day"][data-look] .mt-head-actions #mt-check.ui-btn { min-width: 0; padding: 0 9px; }
+    html[data-look="day"][data-look] .mt-views.is-twin > .mt-map { height: 380px; }
     html[data-look="day"][data-look] .mt-band-ic, html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-ic { grid-area: say / m; width: 40px; height: 40px; margin: 0; }
     html[data-look="day"][data-look] .mt-band-text #mt-verdict { grid-column: m / fe; padding-top: 48px; }
     html[data-look="day"][data-look] :is(.day-said, .mt-band-text #mt-verdict-sub, .mt-page .mt-band-act), html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-eff, html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go { grid-column: m / fe; }
@@ -563,12 +579,10 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
     html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-go-q { grid-area: go2 / m / auto / fe; margin: 0; }
     html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-btns { grid-area: go3 / m / auto / fe; align-self: auto; justify-self: stretch; margin: 12px 0 0; }
     html[data-look="day"][data-look] .mt-page[data-day-step="one"] .mt-go .mt-go-why { grid-area: air / m / auto / fe; margin: 8px 0 16px; }
-    html[data-look="day"][data-look] .mt-page :is(.mt-go .mt-btns .mt-btn.is-main, .mt-band-act) { width: 100%; }
-    html[data-look="day"][data-look] .mt-page:not([data-day-block]) .mt-band-act { width: auto; }
+    html[data-look="day"][data-look] .mt-page .mt-go .mt-btns .mt-btn.is-main, html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-act { width: 100%; }
     /* the soft line of the entry says the same time */
     html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .day-found { font-size: 0; }
     html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault:not([hidden]) { grid-template-columns: 0 minmax(0, 1fr); gap: 0 28px; }
-    html[data-look="day"][data-look] .mt-page[data-day-panel="day"] .mt-fault-sub { grid-area: auto / 2; }
     html[data-look="day"][data-look] .mt-page .day-part > h3, html[data-look="day"][data-look] .mt-page .day-part:not(.day-now) > h3 { grid-column: 2; line-height: 24px; }
     html[data-look="day"][data-look] .day-now::before { top: 40px; }
     html[data-look="day"][data-look] .mt-page .mt-step { text-align: left; }
@@ -985,7 +999,8 @@ html[data-look="day"][data-look] .hw-range-form { padding: 16px; border-color: v
     html[data-look="day"][data-look] #hardware-page .hw-key { padding-left: 26px; }
     html[data-look="day"][data-look] .hw-key:not(.hw-key-all)::before, html[data-look="day"][data-look] .hw-swatches { left: 0; }
     html[data-look="day"][data-look] #hardware-page > .hw-inc { margin: -12px 0 24px; }
-    html[data-look="day"][data-look] .ui-page-header .ui-row > .ui-pill { flex: 1 0 100%; }
+    html[data-look="day"][data-look] .ui-page-header .ui-row > .ui-pill { flex: 1 0 100%; justify-content: flex-start; }
+    html[data-look="day"][data-look] .ui-page-header .ui-row:has(> .ui-pill) { width: 100%; }
     html[data-look="day"][data-look] .hw-toolbar .hw-segment { gap: 0 16px; }
 }
 
@@ -1128,7 +1143,7 @@ html[data-look="day"][data-look] .ui-pill .ui-dot { --mk: var(--mk-closed); --mc
 html[data-look="day"][data-look] .ui-pill-ok .ui-dot { --mk: var(--mk-ok); --mc: var(--day-ok); }
 html[data-look="day"][data-look] .ui-pill-warn .ui-dot { --mk: var(--mk-warn); --mc: var(--day-warn); }
 html[data-look="day"][data-look] .ui-pill-down .ui-dot { --mk: var(--mk-fault); --mc: var(--day-fault); }
-html[data-look="day"][data-look] .ui-pill-info .ui-dot { --mk: var(--mk-checking); --mc: var(--day-busy); }
+html[data-look="day"][data-look] .ui-pill-info .ui-dot { --mk: var(--mk-expected); }
 /* what a page has to say on its own: the mark, then the words, without a ground */
 html[data-look="day"][data-look] :is(.ui-note, .inc-drawer-callout, .inc-drawer-admin) { padding: 0; border: 0; border-radius: 0; background: none; font-size: 13px; line-height: 20px; color: var(--day-soft); }
 html[data-look="day"][data-look] :is(.ui-note-warn, .inc-drawer-callout:not(.inc-drawer-callout-quiet)) { position: relative; padding-left: 26px; color: var(--day-ink); }
@@ -1139,4 +1154,174 @@ html[data-look="day"][data-look] .ui-switch-track::before { background: var(--da
 html[data-look="day"][data-look] .ui-switch input:checked + .ui-switch-track { background: var(--day-ok); }
 html[data-look="day"][data-look] .ui-switch input:focus-visible + .ui-switch-track { outline: 3px solid var(--day-focus); }
 html[data-look="day"][data-look] .inline-link-btn, html[data-look="day"][data-look] .health-card-link, html[data-look="day"][data-look] .ui-link { color: var(--day-link); font-weight: 600; }
+
+/* a part of a page: a thin line over it, no frame and no ground. Its words start at the line of the headline */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-card:not(.hw-main), .health-card, .asset-summary-card, .asset-empty-state, .dx-card, .va-type, .treeadj-fold, .fr-panel, .fr-trend, .fr-summary, .fr-chart) { padding-left: 0; padding-right: 0; border: 0; border-top: 1px solid var(--day-line); border-radius: 0; background: none; box-shadow: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-card-header, .fr-card-head, .be-card-head, .ai-card-head, .ui-card-body, .be-card-body, .ai-rows, .ai-row-master, .ui-filterbar, .ui-pager, .ui-selectbar, .ui-tabs, .audit-day, .audit-row, .audit-empty, .policy-head, .policy-row, .policy-empty, .users-note, .theme-row-head, .theme-settings-form, .pb-decide-empty, .pb-decide-row, .qs-row-main, .qs-preview-body, .email-preview-meta, .email-preview-body, .fr-results, .treeadj-fold-toggle, .treeadj-actions, .treeadj-fold > .section-body, .asset-section summary) { padding-left: 0; padding-right: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .treeadj-fold.is-open > .section-header > :not(h3) { padding: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-card-header, .fr-card-head, .be-card-head, .ai-card-head):not(.hw-main *) { padding-top: 20px; padding-bottom: 12px; border: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-card-header, .fr-card-head, .be-card-head, .ai-card-head) h3, html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-section-title, .health-group, .audit-day, .theme-group-title, .treeadj-fold-toggle, .inc-sum h3) { font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: 0; text-transform: none; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-card-header, .fr-card-head, .be-card-head, .ai-card-head) p { margin: 0; font-size: 13px; line-height: 20px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-card-body, .be-card-body) { padding-top: 8px; padding-bottom: 24px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-card-body + .ui-card-body { padding-top: 20px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-page-header, .page-header) ~ .ui-status-slot { margin-top: 4px; margin-bottom: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-page-header, .page-header):has(+ .ui-status-slot, + .ui-note + .ui-status-slot) { margin-bottom: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-grid-2, .qs-grid, .pa-work, .treeadj-layout, .be-grid, .dx-grid, .va-types, .email-grid, .dt-layout, .users-layout, .theme-layout) { column-gap: 32px; }
+/* a ground that stands in the element itself */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) [style*="background: #f8fafc"] { background: var(--day-sheet) !important; }
+/* a headline with a link in it, and a header whose sentence stands beside the title */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-page-header, .page-header) p :is(a, button) { font: inherit; letter-spacing: inherit; color: var(--day-link); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .page-header:has(> p) { display: block; }
+
+/* labels and numbers */
+html[data-look="day"][data-look] .ui-label { font-size: 13px; font-weight: 600; line-height: 18px; letter-spacing: 0; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-help, .ui-fact-hint, .ui-stat-note, .policy-tile-hint, .health-card-detail, .asset-summary-card small, .ui-info-text) { font-size: 13px; line-height: 18px; color: var(--day-soft); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-fact-label, .ui-stat-label, .policy-tile-label, .asset-summary-card span) { margin-bottom: 0; font-size: 13px; font-weight: 400; line-height: 18px; letter-spacing: 0; text-transform: none; color: var(--day-soft); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-stat-value, .policy-tile .policy-tile-value, .va-tile .ui-fact-value, .asset-summary-card strong) { font-size: 28px; font-weight: 700; line-height: 34px; letter-spacing: -0.02em; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-stat, .va-tile, .policy-tile, .asset-summary-card) { gap: 2px; padding-top: 12px; padding-bottom: 20px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-stat, .va-tile, .policy-tile, .asset-summary-card) { align-content: start; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-stat-label, .policy-tile-label, .ui-fact-label) .ui-info-btn { margin-top: -3px; margin-bottom: -3px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .theme-group-title::first-letter { text-transform: uppercase; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-stats, .va-top, .policy-tiles, .asset-summary-grid) { column-gap: 32px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .va-tile .va-fact-change { font-size: 13px; letter-spacing: 0; text-transform: none; }
+
+/* tables: the names of the columns are small and quiet, a thin line under each row */
+html[data-look="day"][data-look] :is(.ui-table, .fr-table) th { padding-top: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--day-edge); background: none; font-size: 13px; font-weight: 400; line-height: 18px; letter-spacing: 0; text-transform: none; color: var(--day-soft); }
+html[data-look="day"][data-look] :is(.ui-table, .fr-table) thead { background: none; }
+html[data-look="day"][data-look] :is(.ui-table, .fr-table) :is(th, td):first-child { padding-left: 0; }
+html[data-look="day"][data-look] :is(.ui-table, .fr-table) :is(th, td):last-child { padding-right: 0; }
+html[data-look="day"][data-look] .ui-table tbody tr:hover td { background: none; }
+html[data-look="day"][data-look] .ui-table tbody tr[tabindex]:hover b, html[data-look="day"][data-look] .ui-table tbody tr[tabindex]:hover .ui-strong { text-decoration: underline; text-underline-offset: 3px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-table td.ui-empty, .fr-table td.fr-empty, .policy-empty, .audit-empty, .asset-empty-state) { padding: 20px 0; font-size: 15px; line-height: 24px; text-align: left; color: var(--day-soft); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-empty { justify-items: start; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-empty { font-size: 15px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-head { border-bottom: 1px solid var(--day-edge); background: none; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+html[data-look="day"][data-look] .lf-table .lf-actions { box-shadow: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-filterbar { padding-top: 16px; padding-bottom: 16px; border: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-pager { padding-top: 12px; padding-bottom: 12px; }
+
+/* fields and filters */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-input, .ui-select, .ui-search input, .ui-filter, .ui-btn), html[data-look="day"][data-look] :is(.ui-dialog, .inc-drawer, .modal-content, .ui-sidepanel) :is(.ui-input, .ui-select, .ui-btn) { border-radius: 6px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-input, .ui-select, .ui-search input, .ui-filter, textarea) { border-color: var(--day-edge); }
+html[data-look="day"][data-look] .ui-search input { height: 36px; }
+html[data-look="day"][data-look] .ui-filter { height: 36px; padding-left: 12px; font-size: 13px; font-weight: 400; transition: none; }
+html[data-look="day"][data-look] .ui-filter:hover { background-color: var(--day-sheet); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-filter.is-set { border-color: var(--day-ink); background-color: var(--day-page); font-weight: 600; color: var(--day-ink); }
+html[data-look="day"][data-look] :is(.ui-input, .ui-select, .ui-search input, .audit-ip-input):focus { outline: 3px solid var(--day-focus); outline-offset: 0; border-color: var(--day-focus); box-shadow: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: var(--day-main); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-btn-danger, html[data-look="day"][data-look] .ui-btn-danger { border-color: var(--day-edge); color: var(--day-fault); }
+html[data-look="day"][data-look] .ui-btn-danger:hover:not(:disabled), html[data-look="day"][data-look] .ui-btn-icon.ui-danger:hover:not(:disabled) { background: var(--day-sheet); color: var(--day-fault); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .dx-download:disabled { border-color: transparent; }
+
+/* a choice out of a few: words, the open one underlined */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.treeadj-seg, .fr-modes, .ui-quick, .fr-ranges, .ui-tabs) { gap: 16px; padding-top: 0; padding-bottom: 0; border: 0; border-radius: 0; background: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.treeadj-seg button, .fr-modes button, .ui-quick button, .fr-ranges .btn-range, .ui-tab, .ui-chip:has(input[type="radio"]) span) { min-width: 0; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 13px; font-weight: 400; line-height: 32px; color: var(--day-soft); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.treeadj-seg button, .fr-modes button, .ui-quick button, .fr-ranges .btn-range, .ui-tab, .ui-chip span):hover { color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.treeadj-seg button[aria-pressed="true"], .fr-modes button[aria-checked="true"], .ui-quick button.is-set, .fr-ranges .btn-range.active, .ui-tab[aria-selected="true"]), html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-chip:has(input[type="radio"]) input:checked + span { background: none; box-shadow: none; font-weight: 600; color: var(--day-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-chips:has(input[type="radio"]) { gap: 16px; }
+/* two words with air between them get one line under both */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-chip:has(input[type="radio"]) input:checked + span, html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-tab.ui-tab.ui-tab[aria-selected="true"] { background: linear-gradient(var(--day-ink), var(--day-ink)) 0 26px / 100% 2px no-repeat; text-decoration: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-tabs { padding: 12px 0 8px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-chip input:focus-visible + span { outline: 3px solid var(--day-focus); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-tab-count, .pb-decide-count, .fr-count) { min-width: 0; height: auto; padding: 0; border-radius: 0; background: none; font-size: inherit; font-weight: 400; color: var(--day-soft); }
+/* the steps of a long form: a line over each, the open one has a thick line */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-steps { gap: 0 16px; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-step { gap: 8px; padding: 10px 0; border-top: 1px solid var(--day-line); background: none; box-shadow: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-step:hover { border-top-color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-step.is-active { border-top-color: var(--day-ink); box-shadow: inset 0 2px 0 var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .pa-step .pa-step-num { width: auto; height: auto; border: 0; border-radius: 0; background: none; font-size: 13px; font-weight: 400; line-height: 20px; color: var(--day-soft); }
+/* the bar that saves stands on the paper, a line over it */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.pa-savebar, .va-savebar) { bottom: 0; padding: 12px 0; border: 0; border-top: 1px solid var(--day-edge); border-radius: 0; background: var(--day-page); box-shadow: none; }
+
+/* small things: a tag is a quiet word, a name has no colour of its own */
+html[data-look="day"][data-look] .ui-tag { padding: 0; border-radius: 0; background: none; font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--day-soft); }
+html[data-look="day"][data-look] .ui-tag:is(.is-blue, .is-purple) { background: none; color: var(--day-soft); }
+html[data-look="day"][data-look] .ui-tag.is-green { background: none; color: var(--day-ok); }
+html[data-look="day"][data-look] .ui-tag.is-red { background: none; font-weight: 600; color: var(--day-fault); }
+html[data-look="day"][data-look] .ui-tag.is-amber { background: none; font-weight: 600; color: var(--day-warn); }
+html[data-look="day"][data-look] .ui-tag + .ui-tag { margin-left: 8px; }
+html[data-look="day"][data-look] :is(.ui-avatar, .pb-avatar) { background: var(--day-sheet); color: var(--day-ink); font-weight: 600; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .badge { padding: 0; border-radius: 0; background: none; font-size: 13px; font-weight: 600; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-pill .ui-dot { border-radius: 0; }
+
+/* what a page says about itself: the mark in the margin, the words like a headline. No ground */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status { --mk: var(--mk-unknown); --mc: var(--day-idle); position: relative; grid-template-columns: minmax(0, 1fr) auto auto; gap: 32px; padding-top: 20px; padding-bottom: 20px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status-ok { --mk: var(--mk-ok); --mc: var(--day-ok); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status-warn { --mk: var(--mk-warn); --mc: var(--day-warn); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status-down { --mk: var(--mk-fault); --mc: var(--day-fault); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status .health-status-mark { position: absolute; left: -84px; top: 20px; width: 44px; height: 44px; border-radius: 0; background: var(--mc); -webkit-mask: var(--mk) center / 100% 100% no-repeat; mask: var(--mk) center / 100% 100% no-repeat; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status .health-status-mark svg { display: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status-counts { padding: 0; border: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-card { padding-top: 16px; padding-bottom: 20px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-card-icon { display: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-grid { gap: 8px 32px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-group { margin: 16px 0 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-card-title { font-size: 15px; line-height: 24px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) p.health-card-warn { padding: 0 0 0 26px; font-size: 13px; line-height: 20px; color: var(--day-ink) !important; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .inc-sum { padding-top: 20px; padding-bottom: 16px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.inc-sum-empty, .inc-sum-more, .inc-sum-row) { padding-left: 0; padding-right: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .users-email-note { position: relative; padding: 4px 0 12px 26px; border: 0; background: none; line-height: 20px; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .users-email-note::before { content: ""; position: absolute; left: 0; top: 6px; width: 16px; height: 16px; background: var(--day-warn); -webkit-mask: var(--mk-warn) center / 100% 100% no-repeat; mask: var(--mk-warn) center / 100% 100% no-repeat; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .dx-unlock { padding: 20px 0; border: 0; border-top: 1px solid var(--day-line); border-radius: 0; background: none; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .dx-unlock strong { color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .dx-unlock :is(.dx-unlock-icon, .dx-card-icon) { width: 24px; height: 24px; background: none; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .dx-card { min-height: 0; padding-top: 12px; padding-bottom: 20px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ov-hint { padding: 12px 0; border: 0; border-top: 1px solid var(--day-line); border-radius: 0; background: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .overlay-card.ov-card { padding: 12px 0; border: 0; border-top: 1px solid var(--day-line); border-radius: 0; background: none; box-shadow: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .overlay-card.ov-card:hover { box-shadow: none; border-color: var(--day-edge); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .overlay-card.ov-card.is-open { border-top-color: var(--day-ink); box-shadow: inset 0 1px 0 var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .overlay-grid.ov-gallery { gap: 16px 32px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .be-badge { padding: 12px 0 12px 12px; border-left-width: 3px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .be-badge:hover { background: var(--day-sheet); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .be-badge.is-active { border-left-color: var(--day-ink); background: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .theme-saved-card { padding-top: 12px; padding-bottom: 16px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .theme-saved-card.active { border-top-color: var(--day-ink); box-shadow: inset 0 1px 0 var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .theme-saved-strip { border-radius: 2px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.theme-row-head:hover, .theme-row.open > .theme-row-head) { background: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .theme-swatch-button { border-radius: 6px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .theme-swatch-button.selected { border-color: var(--day-ink); box-shadow: 0 0 0 1px var(--day-ink); }
+/* the calendar of the policies: a line over each day, today with a thick one */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-cal-head { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-cal-head span { padding: 0; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.policy-cal-head, .policy-cal-grid) { gap: 0 16px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-cal-day { padding: 8px 0; border: 0; border-top: 1px solid var(--day-line); border-radius: 0; background: none; box-shadow: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) button.policy-cal-day:hover { border-top-color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-cal-day.is-today { border-top-color: var(--day-ink); box-shadow: inset 0 2px 0 var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-cal-day.is-today .policy-cal-n { font-weight: 700; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-cal-day.is-past { opacity: 1; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-cal-day.is-past .policy-cal-n { font-weight: 400; color: var(--day-soft); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-chip { border-radius: 2px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .policy-preview-note { padding: 0; background: none; font-size: 15px; line-height: 24px; }
+
+/* windows over the page: paper with a thin edge */
+html[data-look="day"][data-look] :is(.ui-dialog, .modal-content, .ui-sidepanel, .ui-filter-pop, .ui-menu, .ui-info-pop, .notification) { border: 1px solid var(--day-edge); border-radius: 6px; background: var(--day-page); box-shadow: none; }
+html[data-look="day"][data-look] .ui-sidepanel { top: 48px; right: 0; bottom: 0; border-width: 0 0 0 1px; border-radius: 0; }
+html[data-look="day"][data-look] .ui-menu button { border-radius: 4px; }
+html[data-look="day"][data-look] .ui-filter-presets button { border-color: var(--day-edge); border-radius: 6px; font-weight: 400; }
+html[data-look="day"][data-look] .ui-dialog::backdrop { background: rgba(18, 24, 21, 0.45); -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (max-width: 720px) {
+    html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-status .health-status-mark { position: static; width: 36px; height: 36px; }
+}
+
+/* what still had a colour or a tint of its own */
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .health-skel { background: var(--day-sheet); animation: none; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-sort svg, html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-sort svg * { color: var(--day-soft); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) [aria-sort]:not([aria-sort="none"]) .ui-sort, html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) [aria-sort]:not([aria-sort="none"]) .ui-sort svg { font-weight: 600; color: var(--day-ink); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.screen-size-panel, .tree-style-panel, #autoThresholdsContainer) { background: var(--day-sheet) !important; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .treeadj-fold :is(input[type="text"], input[type="number"], input[type="url"], select, textarea) { border-color: var(--day-edge) !important; border-radius: 6px !important; background-color: var(--day-page) !important; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .va-savebar-text::before { border-radius: 0; background: var(--day-warn); -webkit-mask: var(--mk-warn) center / 100% 100% no-repeat; mask: var(--mk-warn) center / 100% 100% no-repeat; width: 16px; height: 16px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .sort-indicator { margin-left: 4px; font-size: 12px; }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .sort-indicator::after { color: var(--day-soft); }
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .sort-indicator:is(.asc, .desc)::after { font-weight: 600; color: var(--day-ink); }
+@media (max-width: 720px) {
+    html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-filterbar .ui-search { flex: 1 1 100%; max-width: none; }
+    /* a table may be wider than a phone and then slides on its own: the words of an empty one stay in sight */
+    html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) :is(.ui-table td.ui-empty, .fr-table td.fr-empty) { padding: 20px max(0px, calc(100% - 100vw + 32px)) 20px 0; white-space: normal; }
+    html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-empty-words { position: static; width: auto; }
+    /* a head with a choice of words in it: the choice gets its own row */
+    html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-card-header:has(.hw-segment) { flex-wrap: wrap; }
+    html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .ui-card-header:has(.hw-segment) > * { flex: 1 1 100%; }
+}
+html[data-look="day"][data-look] #admin-dashboard .page:not(.mt-page) .users-no-email { color: var(--day-warn); }
 /* <Jun Kai end> */

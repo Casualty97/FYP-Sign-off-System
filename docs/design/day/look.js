@@ -138,7 +138,7 @@
         put(page, 'data-day-block', tone);
         put(page, 'data-day-panel', panel);
         // the simple next step is one row: the button and the words beside it. Every other help keeps its own form
-        put(page, 'data-day-step', panel === 'block' && $('.mt-do > .mt-go-q + .mt-go-why + .mt-btns .is-main', fault) ? 'one' : null);
+        put(page, 'data-day-step', panel === 'block' && $('.mt-do > .mt-go-q + .mt-go-why + .mt-btns .is-main, .mt-walk > .mt-go-q + .mt-go-why + .mt-btns:last-child > [data-act="guide-checks"]:only-child', fault) ? 'one' : null);
         const slot = byId('mt-fault-slot'), before = panel === 'block' ? D.found : D.now.parentElement;
         if (slot.previousElementSibling !== before) before.after(slot);
         const head = $('.mt-known > h4', fault);
@@ -221,7 +221,7 @@
         say(D.when, Number.isFinite(at) ? 'The centre at ' + clock(at) + '.' : '');
         const wide = page.hasAttribute('data-day-wide');
         // the live twin has a larger view of its own
-        say(D.wider, wide ? 'Smaller view' : 'Larger view');
+        say(D.wider, wide ? 'Smaller' : 'Larger');
         if (D.wider.hidden !== (!wide && !mt.el.twin.hidden)) D.wider.hidden = !wide && !mt.el.twin.hidden;
         D.view.forEach((b) => { const own = mt.el.view[b.dataset.view]; put(b, 'aria-pressed', own.getAttribute('aria-pressed')); if (b.disabled !== own.disabled) b.disabled = own.disabled; });
     }
@@ -236,7 +236,7 @@
         const most = innerWidth > 1024 ? 2 : innerWidth > 480 ? 3 : 4;
         for (const size of [null, 40, 32]) {
             put(page, 'data-day-size', size);
-            const high = parseFloat(getComputedStyle(h).lineHeight), lines = Math.round(h.offsetHeight / high), more = Math.round(D.said.offsetHeight / high);
+            const css = getComputedStyle(h), high = parseFloat(css.lineHeight), lines = Math.round((h.offsetHeight - parseFloat(css.paddingTop)) / high), more = Math.round(D.said.offsetHeight / high);
             if (lines <= most && lines + more <= most + 1) break;
         }
     }
@@ -742,9 +742,15 @@
         'rgba(16, 185, 129, 0.8)': 'ok', 'rgba(245, 158, 11, 0.8)': 'warn', 'rgba(239, 68, 68, 0.8)': 'fault' };
     const colour = (c) => (typeof c === 'string' && DRAWN[c] && ink[DRAWN[c]]) || c;
     const letters = (font) => String(font).replace(/(\d+(?:\.\d+)?)px.*$/, (all, size) => Math.max(12, Math.round(size)) + 'px ' + (ink.font || 'sans-serif'));
-    function dress(ctx) {
+    function dress(ctx, chart) {
         if (!ctx || ctx.dayDressed) return;
         ctx.dayDressed = true;
+        // the names of the two limits stand at the start of their lines: the newest reading, always at the end, ran through them
+        ctx.fillText = (text, x, y, ...more) => {
+            const limit = /^\d+% (amber|red)$/.test(text) && chart.chartArea;
+            if (limit) ctx.textAlign = 'left';
+            CanvasRenderingContext2D.prototype.fillText.call(ctx, text, limit ? limit.left + 6 : x, y, ...more);
+        };
         for (const [name, ours] of [['font', letters], ['strokeStyle', colour], ['fillStyle', colour]]) {
             const own = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, name);
             Object.defineProperty(ctx, name, { configurable: true, get() { return own.get.call(ctx); }, set(v) { own.set.call(ctx, ours(v)); } });
@@ -776,7 +782,7 @@
     function take(chart) {
         if (chart.dayTaken) return;
         chart.dayTaken = true;
-        dress(chart.ctx);
+        dress(chart.ctx, chart);
         const own = chart.update.bind(chart);
         chart.update = (mode) => { tune(chart); own(mode); };
     }
