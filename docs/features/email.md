@@ -73,9 +73,9 @@ Two servers send emails, the main server (server.js) and the kiosk server (kiosk
 | on | on | the email with the photo and the badge |
 | off | on | the email with the badge, without the photo |
 | on | off | the email with the photo, without the badge |
-| off | off | no email. The server log has a warning, and the sign off is saved as always |
+| off | off | no email, and the sign off is saved as always. Only an email that waited or is sent again leaves a warning in the server log |
 
-Both servers look at the switches when an email goes out, so an email that waited, or one that is sent again, follows them too. The preview on the Mail Account page is always built.
+Both servers look at the switches when an email goes out, so an email that waited, or one that is sent again, follows them too. Without the photo the built in sentence about it goes as well, but an introduction in staff's own words is sent as it is. The preview on the Mail Account page is always built.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
