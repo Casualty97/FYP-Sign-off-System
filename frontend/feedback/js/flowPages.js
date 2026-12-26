@@ -9,6 +9,7 @@ function hideLandingPages() {
 }
 
 function showLandingPages() {
+    clearVisitor(); // <Jun Kai/> nothing of this visitor stays for the next one (nextVisitor.js)
     if (flowSlideTransitionTimer) {
         clearTimeout(flowSlideTransitionTimer);
         flowSlideTransitionTimer = null;
