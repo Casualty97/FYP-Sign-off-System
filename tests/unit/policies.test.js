@@ -172,6 +172,7 @@ test('a clock that went back over the opening time is not called a policy change
     const later = weekdays({ schedule_name: 'hours', start_time: '09:00' });
     assert.equal(why([later], at(9, 8, 11), at(9, 8, 10)), 'a policy change, no policy keeps it on');
     assert.equal(why([later], at(9, 7, 10), at(9, 8, 10)), 'a policy change, no policy keeps it on', 'both at once');
+    assert.doesNotMatch(why([hours], at(9, 18, 10), at(9, 17, 55)), /set back/, 'a last check that lies behind');
     assert.equal(why([hours], at(9, 7, 10), null), 'a policy change, no policy keeps it on', 'without a last check nothing says otherwise');
 });
 

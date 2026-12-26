@@ -68,13 +68,14 @@ async function automaticArchive(settings, now) {
 async function tick(now = new Date()) {
     if (state.ticking) return;
     state.ticking = true;
+    const clockSure = !clockCheck.waitMs(); // asked with now: the recovery can take minutes, and the clock can be put right meanwhile
     try {
         await runner.ensureRecovered(); // tried again here when the database was not reachable at boot
         // nothing is deleted or archived by settings that nobody saved: the next tick reads the file again
         const { settings, problem } = settingsStore.forRun();
-        if (problem) return;
+        if (problem || !clockSure) return;
         try {
-            if (!clockCheck.waitMs()) await runner.expireFiles(settings.keepFiles, now);
+            await runner.expireFiles(settings.keepFiles, now);
         } catch (error) {
             console.debug(`Visitor archive: file expiry skipped (${error.message})`);
         }

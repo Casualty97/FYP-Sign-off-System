@@ -65,6 +65,19 @@ test('work that meets a database that does not answer runs again every minute un
     assert.equal(runs, 44);
 });
 
+test('work that is held asks every minute, runs once when it may, and is not left for the next normal run', async (t) => {
+    let runs = 0, held = 5 * MIN;
+    const run = untilAnswered(async () => { runs++; }, undefined, () => held);
+    await run();
+    await pass(t, 10 * MIN);
+    assert.equal(runs, 0);
+    held = 0;
+    await pass(t, 1 * MIN);
+    assert.equal(runs, 1);
+    await pass(t, 10 * MIN);
+    assert.equal(runs, 1);
+});
+
 test('any other fault waits for the next normal run, and a normal run takes the place of the one that waits', async (t) => {
     let runs = 0, error = { code: 'ER_NO_SUCH_TABLE' };
     const run = untilAnswered(() => { runs++; return error; });

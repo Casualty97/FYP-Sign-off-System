@@ -267,6 +267,8 @@ test('a last run or a switch-on that lies ahead is from a wrong clock: the archi
         assert.deepEqual(timer({ ...auto, enabledAt: AHEAD }, {}, NOW, days), runs, `the switch-on lies ahead, ${auto.frequency}`);
         assert.deepEqual(timer({ ...auto, enabledAt: AHEAD }, { lastAutomaticAt: PAST }, NOW, days), runs, `switched on ahead after an old run, ${auto.frequency}`);
     }
+    // the clock went back once more after it was written down: that time lies ahead now too, and it counts from now again
+    assert.deepEqual(timer({ ...daily, enabledAt: ON }, { lastAutomaticAt: AHEAD, countFrom: { at: '2027-01-01T00:00:00.000Z', from: AHEAD } }, NOW, 2), ['2026-11-09T18:02:00.000Z', '2026-11-10T18:02:00.000Z']);
     // the clock was only behind for a while: what was written down then changes nothing
     const kept = { lastAutomaticAt: '2026-11-08T18:05:00.000Z', countFrom: { at: '2020-01-01T00:00:00.000Z', from: '2026-11-08T18:05:00.000Z' } };
     assert.equal(iso(schedule.nextDueAt({ ...daily, enabledAt: ON }, kept, NOW)), '2026-11-09T18:00:00.000Z');

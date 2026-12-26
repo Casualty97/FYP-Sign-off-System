@@ -40,6 +40,7 @@ function pc({ up = HOUR, now = T } = {}) {
 test('a clock that goes on evenly never holds a clean up: also after a sleep, a small correction and a restart of the server', () => {
     const w = pc();
     assert.deepEqual([w.go(3 * HOUR), w.sleep(14 * HOUR), w.set(4 * MIN), w.go(MIN), w.set(-4 * MIN), w.sleep(80 * DAY)], [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual([w.set(4 * MIN), w.set(4 * MIN), w.set(4 * MIN)], [0, 0, 0], 'many small ones are no large one');
 });
 
 test('a clock that was set holds the clean ups, longer for a larger difference, and the wait always ends', () => {
@@ -73,6 +74,14 @@ test('over a restart of the PC, where nobody knows how long it was off', () => {
     let days = 0;
     do { short.off(DAY - 25 * MIN); short.go(25 * MIN); days++; } while (short.last.waitMs && days < 100);
     assert.equal(days, 3);
+    // also when the server starts late, so that the uptime is larger than the last one
+    const late = pc();
+    late.off(14 * HOUR);
+    late.go(25 * MIN);
+    late.now += DAY;
+    late.up = 50 * MIN;
+    late.look();
+    assert.ok(late.last.ranMs > 25 * MIN);
 });
 
 test('running with one wrong time does not count for the next one, and a sleep is no running', () => {
@@ -151,16 +160,16 @@ const CLEAN_UPS = {
         }).runNow();
         return deletes();
     },
-    'resolved incidents': async () => {
+    'resolved incidents': async (t, more = {}) => {
         const gone = [];
         const store = require('../../backend/features/aiops/incidents').memoryStore();
-        store.prune = async () => { gone.push('incidents'); };
+        store.prune = async (before) => { gone.push(before); };
         const kept = (name, make) => () => require(`../../backend/features/aiops/${name}`)[make]({ file: at(`${name}.json`) });
         await require('../../backend/features/aiops/engine').createRunner({
             db: () => ({ all: (sql, params, done) => done(null, []) }), store: () => store, audit: () => {}, files: () => [at('events.jsonl')],
             recorder: () => ({ start() {}, runs: () => [], latest: () => null, getStatus: () => ({}) }), hardware: () => ({ read: () => ({ intervalSeconds: 60 }) }),
             control: () => ({ readModeConfig: () => ({ mode: 'manual' }), readSchedulesConfig: () => ({ schedules: [] }) }), tabletNames: () => ({ all: () => ({}) }), pathCheck: null, history: null,
-            restarts: kept('starterRestarts', 'createRestarts'), putBacks: kept('updatePutBacks', 'createPutBacks'), outage: kept('outage', 'createOutage')
+            restarts: kept('starterRestarts', 'createRestarts'), putBacks: kept('updatePutBacks', 'createPutBacks'), outage: kept('outage', 'createOutage'), ...more
         }).runNow();
         return gone;
     },
@@ -222,6 +231,15 @@ for (const [name, cleanUp] of Object.entries(CLEAN_UPS)) {
     });
 }
 
+test('a check that began under the wrong clock deletes incidents by the time that is right again', async (t) => {
+    t.after(fresh);
+    fresh();
+    saveClock(0);
+    let looks = 0;
+    const [before] = await CLEAN_UPS['resolved incidents'](t, { now: () => new Date(Date.now() + (looks++ ? 0 : YEAR)) });
+    assert.ok(before < Date.now(), new Date(before).toISOString());
+});
+
 test('an hourly clean up goes on after the clock was set back, and not every time', (t) => {
     fresh();
     t.after(fresh);
@@ -241,7 +259,11 @@ test('the timer of the visitor archive deletes no old file while the clock is no
     saveClock(YEAR);
     await require('../../backend/features/archive/visitorScheduler').tick();
     assert.deepEqual(did, []);
-    saveClock(0);
+    // the clock is put right while the tick waits for the database: its own time is still the wrong one
+    const wrong = new Date(Date.now() + YEAR);
+    t.mock.method(runner, 'ensureRecovered', async () => { saveClock(0); });
+    await require('../../backend/features/archive/visitorScheduler').tick(wrong);
+    assert.deepEqual([did, clockCheck.waitMs()], [[], 0]);
     await require('../../backend/features/archive/visitorScheduler').tick();
     assert.deepEqual(did, ['expire']);
 });

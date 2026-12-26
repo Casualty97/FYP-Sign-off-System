@@ -554,9 +554,13 @@ test('a start after a clock that was wrong never says that the PC stayed on, and
 });
 
 test('Windows itself: no such event is an empty list and not "cannot be read"', { skip: process.platform !== 'win32' && 'needs the event log of Windows' }, async () => {
+    const { execFile } = require('child_process');
+    const read = (since, change = (script) => script) => new Promise((resolve) => { powerEvents.read(since, resolve, { tries: 1, run: (file, args, options, done) => execFile(file, args.map(change), options, done) }); });
     // no event of tomorrow stands in the log yet
-    const events = await new Promise((resolve) => { powerEvents.read(new Date(Date.now() + 24 * 60 * MIN), resolve, { tries: 1 }); });
-    assert.deepEqual(events, []);
+    assert.deepEqual(await read(new Date(Date.now() + 24 * 60 * MIN)), []);
+    // a log that cannot be opened, and a time from before the log begins with an event it does not have
+    assert.equal(await read(new Date(Date.now() - 60 * MIN), (script) => script.replace("LogName = 'System'", "LogName = 'NoSuchLog'")), null);
+    assert.equal(await read(new Date(0), (script) => script.replace(/Id = [\d,]+/, 'Id = 64999')), null);
 });
 
 test('the kiosk server as the main server sees it: only a change is written down', async () => {

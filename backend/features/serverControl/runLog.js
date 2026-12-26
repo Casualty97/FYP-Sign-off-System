@@ -135,7 +135,7 @@ function classifyStop({ state, note = null, summary = null, bootMs = null, upMs 
     const started = summary ? summary.started : null;
     const upKnown = Number.isFinite(state.up) && upMs !== null;
     const restarted = upKnown && upMs < state.up;
-    const clockMoved = nowMs !== null && (upKnown ? !restarted && Math.abs(nowMs - aliveMs - (upMs - state.up)) > MARGIN_MS : nowMs < aliveMs);
+    const clockMoved = nowMs !== null && (upKnown ? Math.abs(nowMs - aliveMs - (upMs - state.up)) > MARGIN_MS : nowMs < aliveMs);
     const pcWasOff = started || restarted ? true : summary ? false : (bootMs !== null && bootMs > aliveMs + MARGIN_MS);
     // a note from another moment belongs to another stop: an older one, or a start in between that failed
     const fresh = note && valid(note.at) && ms(note.at) >= aliveMs - NOTE_BEFORE_MS && ms(note.at) <= aliveMs + NOTE_AFTER_MS ? note : null;
