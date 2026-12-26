@@ -1504,6 +1504,7 @@ function fillHardwareDrawer() {
         hardwareDrawerStatus('Loading the saved settings', '');
         return;
     }
+    hardwareShown = { ...hardwareSaved, alerts: hardwareAlerts };
     for (const [name, field] of Object.entries(HARDWARE_SETTING_FIELDS)) {
         if (hardwareSaved[field.key] !== undefined) fillHardwareField(name, hardwareSaved[field.key]);
     }
@@ -1558,6 +1559,7 @@ async function refillHardwareDrawer() {
     fillHardwareDrawer();
 }
 
+let hardwareShown = {}; // what the drawer was filled with: only what was changed in it is saved (uiOnlyChanged in uiKit.js)
 async function saveHardwareSettings() {
     if (hardwareDrawerBusy || hardwareDrawerWaiting) return;
     const back = await uiFileIsBack('hardware-drawer-problem', '/api/admin/hardware/settings', refillHardwareDrawer);
@@ -1578,21 +1580,21 @@ async function saveHardwareSettings() {
         sampling[field.key] = result.value;
     }
     let alerts = null;
-    if (hardwareIsSystemAdmin() && (whole || hardwareAlertsDirty())) {
+    if (hardwareIsSystemAdmin() && (whole || hardwareAlertsDiffer(hardwareShown.alerts))) {
         const read = readHardwareAlerts();
         if (read.error) {
             hardwareDrawerStatus(read.error, 'error');
             if (read.input) { read.input.setAttribute('aria-invalid', 'true'); read.input.focus(); }
             return;
         }
-        alerts = read.alerts;
+        alerts = whole ? read.alerts : uiOnlyChanged(hardwareShown.alerts, read.alerts);
     }
-    const samplingChanged = Object.values(HARDWARE_SETTING_FIELDS).some((field) => sampling[field.key] !== hardwareSaved[field.key]);
+    const samplingChanged = Object.values(HARDWARE_SETTING_FIELDS).some((field) => sampling[field.key] !== hardwareShown[field.key]);
     if (!samplingChanged && !alerts) {
         closeHardwareSettings();
         return;
     }
-    await hardwareSaveAll(whole ? { sampling: { ...sampling, alerts }, alerts: null } : { sampling: samplingChanged ? sampling : null, alerts });
+    await hardwareSaveAll(whole ? { sampling: { ...sampling, alerts }, alerts: null } : { sampling: samplingChanged ? uiOnlyChanged(hardwareShown, sampling) : null, alerts });
 }
 
 // PUT one part; a refused alert line is marked in the drawer

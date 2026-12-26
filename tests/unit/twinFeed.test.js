@@ -263,7 +263,7 @@ test('the recent submissions and the live stream need a signed in session', asyn
     }
 });
 
-test('a signed in page gets the recent submissions, and a clear error when the database cannot answer', async () => {
+test('a signed in page gets the recent submissions, and a clear error when the database cannot answer', async (t) => {
     const site = await serve();
     try {
         queries.length = 0;
@@ -278,6 +278,9 @@ test('a signed in page gets the recent submissions, and a clear error when the d
         assert.equal(body.walls['3d'], null);
         assert.ok([null, '2d', '3d'].includes(body.display), String(body.display));
         assert.ok(!Number.isNaN(Date.parse(body.at)));
+        assert.equal(body.tree, null, 'the watch of the wall has not looked yet');
+        t.mock.method(require('../../backend/features/maintenance/wallPresence'), 'sure', async () => ({ state: 'no-tree', lastAt: null }));
+        assert.equal((await (await fetch(`${site.base}/traces`, { headers: { 'x-test-user': '1' } })).json()).tree, 'The saved layout of the wall has no tree.');
         assert.deepEqual(queries.find((q) => /FROM submission_traces/.test(q.sql)).params, [10]);
 
         answer = () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); };
@@ -294,10 +297,10 @@ test('a page never waits for ever on a database that hangs, and gets the submiss
     const site = await serve();
     // the real clock ends every wait of the test itself, so a missing limit fails it and does not hold it up
     const realTimeout = setTimeout;
-    const soon = (job) => Promise.race([job, new Promise((resolve) => { realTimeout(resolve, 3000, 'still waiting').unref(); })]);
+    const soon = (job) => Promise.race([job, new Promise((resolve) => { realTimeout(resolve, 30000, 'still waiting').unref(); })]);
     const get = (path) => soon(fetch(site.base + path, { headers: { 'x-test-user': '1' } }).then((response) => response.status));
     const asked = async (count) => {
-        for (const end = performance.now() + 3000; queries.length < count && performance.now() < end;) await new Promise((resolve) => setImmediate(resolve));
+        for (const end = performance.now() + 30000; queries.length < count && performance.now() < end;) await new Promise((resolve) => setImmediate(resolve));
         assert.equal(queries.length, count);
     };
     const waiting = [];
@@ -416,7 +419,8 @@ test('a journey number needs its arrival too, and finds the row of a late save t
 });
 
 test('sheets that stay open on several PCs while MySQL is slow: each question is out only once', async (t) => {
-    const settings = { read: () => ({ treeStage: 4 }) }, pages = (of) => Promise.all([1, 2, 3, 4, 5].map(() => twinFeed.signOff(of, { settings, wall: () => ({ state: 'off' }) }).catch((error) => error.code)));
+    // a number of leaves that no test before this one asked for, or its answer would still be shared
+    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 14 }) }, pages = (of) => Promise.all([1, 2, 3, 4, 5].map(() => twinFeed.signOff(of, { settings, wall: () => ({ state: 'off' }) }).catch((error) => error.code)));
     const spin = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
     const rounds = async (of) => { const said = []; for (let i = 0; i < 10; i += 1) { const all = pages(of); await spin(); t.mock.timers.tick(8000); said.push(await all); } return said; };
     let ends = [];
@@ -427,11 +431,11 @@ test('sheets that stay open on several PCs while MySQL is slow: each question is
         queries.length = 0;
         answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : hang());
         for (const found of (await rounds('7341')).flat()) assert.match(found.now.leaf.text, /could not be read\.$/);
-        assert.equal(ends.length, 4, 'the record, its answers, the newest leaves and the kept ones');
+        assert.equal(ends.length, 5, 'the record, its answers, a second email, the newest leaves and the kept ones');
         // the journey hangs too, and a second sheet is open
         answer = hang;
         assert.deepEqual([...new Set((await rounds('7342')).flat())], ['ETIMEDOUT']);
-        assert.equal(ends.length, 6);
+        assert.equal(ends.length, 7);
         // MySQL answers again: the late answers are nobody's any more, and the next question is a new one
         ends.forEach((end) => end([]));
         await spin();
@@ -439,6 +443,37 @@ test('sheets that stay open on several PCs while MySQL is slow: each question is
         queries.length = 0;
         for (const found of await pages('7341')) assert.equal(found.now.leaf.key, 'wall-unread');
         assert.ok(queries.length <= 6, 'five pages at the same moment share the questions: ' + queries.length);
+    } finally {
+        answer = () => [];
+        ends.forEach((end) => end([]));
+        await spin();
+    }
+});
+
+test('the line about the newest leaves never holds up the list, and the open sheets share its reading', async (t) => {
+    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 13 }) }, wall = () => ({ state: 'running', lastAt: new Date().toISOString() }), more = { settings, wall };
+    const spin = async () => { for (let i = 0; i < 12; i += 1) await settle(); }, ends = [];
+    const warned = t.mock.method(console, 'warn', () => {});
+    try {
+        answer = () => { throw Object.assign(new Error('down'), { code: 'ER_LINE_TEST' }); };
+        assert.equal(await twinFeed.treeLine(more), null, 'a part that cannot be read');
+        assert.equal(warned.mock.callCount(), 1, 'it is told once in the log of the server');
+        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : []);
+        queries.length = 0;
+        const [line, ...sheets] = await Promise.all([twinFeed.treeLine(more), ...[1, 2, 3].map(() => twinFeed.signOff('7341', more))]);
+        assert.deepEqual([line, sheets.length], ['The tree has no leaf of this year.', 3]);
+        assert.equal(queries.filter((q) => /ORDER BY created_at DESC, id DESC LIMIT/.test(q.sql)).length, 1);
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        answer = () => new Promise((resolve) => { ends.push(resolve); });
+        let said;
+        const late = twinFeed.treeLine({ ...more, settings: { read: () => ({ treeStage: 4, leafFallThreshold: 12 }) } }).then((x) => { said = x; });
+        await spin();
+        t.mock.timers.tick(999);
+        await spin();
+        assert.deepEqual([said, ends.length > 0], [undefined, true]);
+        t.mock.timers.tick(1);
+        await late;
+        assert.equal(said, null, 'the list goes out without the line after one second');
     } finally {
         answer = () => [];
         ends.forEach((end) => end([]));

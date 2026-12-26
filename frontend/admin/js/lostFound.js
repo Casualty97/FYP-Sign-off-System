@@ -103,6 +103,7 @@ function filterLostFoundReports() { // changes made by nick
     filteredLostFoundReports = allLostFoundReports.filter((report) => matchesSearchAndType(report) && (!statusFilter || report.status === statusFilter));
     // <Jun Kai/> newest first as the server sends them, or oldest first after a click on the Report heading
     if (lostFoundOldestFirst) filteredLostFoundReports.reverse();
+    filteredLostFoundReports.sort((a, b) => (a.status === 'resolved') - (b.status === 'resolved')); // <Jun Kai/> the open ones stand first
 
     // <Jun Kai start> the number on each status chip
     // without a search the older resolved reports count too, the ones that the list does not hold
@@ -229,16 +230,25 @@ async function updateLostFoundReportStatus(reportId, status, button) { // change
         const response = await fetch(`/api/admin/lost-found-reports/${encodeURIComponent(reportId)}/status`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status })
+            body: JSON.stringify({ status, from: report?.status }) // <Jun Kai/> only from the status that this page shows
         });
         const data = await response.json().catch(() => ({}));
+        // <Jun Kai start> somebody else was first: the list shows the report as it is now
+        if (data.now) {
+            await loadLostFoundReports();
+            const when = new Date(data.now.at).toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+            const text = `Nothing was changed: ${code} is ${data.now.status} now${data.now.who ? `, marked by ${data.now.who} on ${when}` : ''}.`;
+            lostFoundSay(text, true);
+            return showNotification(text, 'error'); // the line is under the list, so it can be out of view
+        }
+        // <Jun Kai end>
 
         if (!response.ok || !data.success) {
             throw new Error(data.error || 'Unable to update report status.');
         }
 
         await loadLostFoundReports();
-        lostFoundSay(`Marked ${code} as ${status}.`); // <Jun Kai/>
+        lostFoundSay(report?.status === 'resolved' ? `Opened ${code} again. It is ${status} now.` : `Marked ${code} as ${status}.`); // <Jun Kai/>
     } catch (error) {
         console.error('Error updating Lost & Found report:', error);
         lostFoundSay(`Could not mark ${code} as ${status}: ${error.message || 'no answer'}`, true); // <Jun Kai/>
@@ -402,7 +412,7 @@ function lostFoundStatusTag(status) {
     return `<span class="ui-tag is-${LOST_FOUND_STATUS_TONES[status] || 'grey'}">${escapeHtml(formatLostFoundStatus(status))}</span>`;
 }
 
-// a new report: Mark reviewed, and Mark resolved now in its ... menu; a reviewed one: Mark resolved; a resolved one: Done
+// a new report: Mark reviewed, and Mark resolved now in its ... menu; a reviewed one: Mark resolved; a resolved one: Open again
 function lostFoundNextStep(report, status, code) {
     const id = Number(report.id);
     if (status === 'new') {
@@ -411,7 +421,7 @@ function lostFoundNextStep(report, status, code) {
     if (status === 'reviewed') {
         return `<span class="lf-next"><button type="button" class="ui-btn ui-btn-secondary lf-step" data-lf-id="${id}" data-lf-status="resolved">Mark resolved</button></span>`;
     }
-    return '<span class="lf-done">Done</span>';
+    return `<button type="button" class="ui-link" data-lf-id="${id}" data-lf-status="reviewed" aria-label="Open ${escapeHtml(code)} again">Open again</button>`;
 }
 // <Jun Kai end>
 

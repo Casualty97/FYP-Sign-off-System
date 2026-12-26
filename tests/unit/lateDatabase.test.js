@@ -25,6 +25,7 @@ test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
 const { untilAnswered } = require('../../backend/core/untilAnswered');
 const keyCheck = require('../../backend/core/keyCheck');
 const retention = require('../../backend/features/archive/retention');
+const clockCheck = require('../../backend/core/clockCheck');
 
 const MIN = 60 * 1000, HOUR = 60 * MIN;
 const realTimeout = setTimeout;
@@ -41,6 +42,8 @@ test.beforeEach((t) => {
     printed.length = 0;
     for (const name of ['log', 'warn', 'error', 'debug']) t.mock.method(console, name, (...parts) => { if (name !== 'debug') printed.push(parts.join(' ')); });
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-12-23T04:00:00.000Z') });
+    clockCheck.reset();
+    t.mock.method(os, 'uptime', () => Date.now() / 1000); // the PC counts on with the clock
 });
 // the time goes on in steps of 5 seconds, and what each step starts comes to its end
 const pass = async (t, ms) => { for (let left = ms; left > 0; left -= 5000) { t.mock.timers.tick(Math.min(5000, left)); await settle(); } await new Promise((resolve) => realTimeout(resolve, 30)); };
@@ -66,6 +69,19 @@ test('work that meets a database that does not answer runs again every minute un
     fault = null;
     await pass(t, 2 * MIN);
     assert.equal(runs, 44);
+});
+
+test('work that is held asks every minute, runs once when it may, and is not left for the next normal run', async (t) => {
+    let runs = 0, held = 5 * MIN;
+    const run = untilAnswered(async () => { runs++; }, undefined, () => held);
+    await run();
+    await pass(t, 10 * MIN);
+    assert.equal(runs, 0);
+    held = 0;
+    await pass(t, 1 * MIN);
+    assert.equal(runs, 1);
+    await pass(t, 10 * MIN);
+    assert.equal(runs, 1);
 });
 
 test('any other fault waits for the next normal run, and a normal run takes the place of the one that waits', async (t) => {
