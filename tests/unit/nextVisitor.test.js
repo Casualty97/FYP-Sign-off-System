@@ -500,6 +500,174 @@ test('the visitor number of the thank you page before does not come up on the on
     assert.equal(text(), own);
 });
 
+// ---------------------------------------------------------------- the numbers of the thank you page
+// A kiosk whose server counts like the real one: a sign off is counted before it is answered. `adds` is what one sign off adds.
+const ADDRESS = { board: '/api/pledgeboard/pledges', leaves: '/api/tree', count: '/api/feedback/visitor-count' };
+function countingKiosk({ visitors = 0, pledges = 0, month = 0, leaves = 0, adds = {}, number = (own) => own } = {}) {
+    const page = openPage();
+    const server = page.server = { visitors, pledges, month, leaves };
+    page.save = (more = adds) => { for (const [what, by] of Object.entries({ visitors: 1, pledges: 1, month: 1, leaves: 1, ...more })) server[what] += by; return server.visitors; };
+    const reads = {
+        [ADDRESS.board]: () => ({ success: true, pledges: [...['1969-01-15', '1969-12-15', '1970-03-15'].map((day) => ({ created_at: day + 'T00:00:00.000Z' })), ...Array.from({ length: server.month }, () => ({ created_at: new Date(page.clock.now).toISOString() }))] }),
+        [ADDRESS.leaves]: () => Array.from({ length: server.leaves }, (_, id) => ({ id, archived: id % 2 === 0 })),
+        [ADDRESS.count]: () => ({ success: true, totalVisitors: server.visitors, totalPledges: server.pledges })
+    };
+    page.fault = () => null; // what a read gives instead: 'gone' (no connection), 'refused' (status 500) or an own answer
+    page.wait = async () => {};
+    page.answer = async (url) => {
+        if (url.endsWith('/submit-feedback')) { const own = page.save(); return { ok: true, json: async () => ({ success: true, data: { visitorNumber: number(own) } }) }; }
+        if (!reads[url]) return { ok: true, json: async () => ({}) };
+        const fault = page.fault(url), body = fault === 'refused' ? { success: false, error: 'no database' } : fault && fault !== 'gone' ? fault : reads[url]();
+        await page.wait(url);
+        if (fault === 'gone') throw new Error('no connection');
+        return { ok: fault !== 'refused', json: async () => body };
+    };
+    page.popups = [];
+    page.get('celebration-moment').style.setProperty = () => {};
+    page.run('document.body').appendChild = (popup) => page.popups.push(popup.innerHTML);
+    page.run("['setupBadgeReward', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; })");
+    page.signOff = async (skipped = false) => { page.run(`userData.pledgeSkipped = ${skipped}; showFlowPage('confirmation-page'); finalSubmit()`); await settle(); assert.equal(page.shown(), 'thankyou-page'); };
+    // "month / all / leaves", and the number and the sentence above them
+    page.counters = () => ['month-pledges', 'total-pledges', 'tree-count'].map((id) => page.get(`celebration-${id}`).textContent).join(' / ');
+    page.sentence = () => page.get('visitor-milestone-panel').innerHTML.replace(/<[^>]*>/g, ' ').split(' ').map((word) => word.trim()).filter(Boolean).join(' ').replace('Visitor milestone You are visitor ', '').replace('Thanks to you, our school has now ', '');
+    return page;
+}
+
+test('the thank you page shows the numbers of the server, which has counted the visitor already', async () => {
+    for (const [what, given, skipped, counters, sentence] of [
+        ['the first visitor ever', {}, false, '1 / 1 / 1', '#1! reached 1 pledge.'],
+        ['a later visitor', { visitors: 60, pledges: 40, month: 7, leaves: 30 }, false, '8 / 41 / 31', '#61! reached 41 pledges.'],
+        ['the pledge before the 50th', { visitors: 48, pledges: 48, month: 48, leaves: 48 }, false, '49 / 49 / 49', '#49! reached 49 pledges.'],
+        ['an archive that took old sign offs', { visitors: 1200, pledges: 1100, month: 3, leaves: 20 }, false, '4 / 1,101 / 21', '#1,201! crossed 1,100 pledges.'],
+        ['no pledge made', { visitors: 60, pledges: 40, month: 7, leaves: 30, adds: { pledges: 0, month: 0 } }, true, '7 / 40 / 31', '#61! reached 40 pledges.'],
+        ['a pledge that waits for approval', { visitors: 60, pledges: 40, month: 7, leaves: 30, adds: { month: 0 } }, false, '7 / 41 / 31', '#61! reached 41 pledges.'],
+        ['a leaf that is kept away, on an empty tree', { adds: { month: 0, leaves: 0 } }, false, '0 / 1 / 0', '#1! reached 1 pledge.']
+    ]) {
+        const page = countingKiosk(given);
+        await page.signOff(skipped);
+        assert.deepEqual([page.counters(), page.sentence()], [counters, sentence], what);
+        await page.pass(3000); // the second reading
+        assert.deepEqual([page.counters(), page.sentence()], [counters, sentence], `${what}, after the second reading`);
+    }
+});
+
+test('no number is made up while the answers are on their way or when they cannot be read', async () => {
+    const before = { visitors: 60, pledges: 40, month: 7, leaves: 30 };
+    const slow = countingKiosk(before);
+    slow.wait = () => new Promise((resolve) => { setImmediate(() => slow.context.setTimeout(resolve, 1500)); });
+    slow.run("['month-pledges', 'total-pledges', 'tree-count'].forEach((id) => { document.getElementById('celebration-' + id).textContent = '99'; })"); // of the visitor before
+    await slow.signOff();
+    assert.deepEqual([slow.counters(), slow.sentence()], ['-- / -- / --', '#61! reached -- pledges.']);
+    await slow.pass(1500);
+    assert.deepEqual([slow.counters(), slow.sentence()], ['8 / 41 / 31', '#61! reached 41 pledges.']);
+
+    for (const fault of ['gone', 'refused']) {
+        for (const [failing, counters, pledges] of [[Object.values(ADDRESS), '-- / -- / --', '--'], [[ADDRESS.board], '-- / 41 / 31', '41'], [[ADDRESS.leaves], '8 / 41 / --', '41'], [[ADDRESS.count], '8 / -- / 31', '--']]) {
+            const page = countingKiosk(before);
+            page.fault = (url) => (failing.includes(url) ? fault : null);
+            await page.signOff();
+            await page.pass(3000);
+            assert.deepEqual([page.counters(), page.sentence()], [counters, `#61! reached ${pledges} pledges.`], `${fault} ${failing}`);
+        }
+    }
+    // the total could not be counted by the server itself
+    const uncounted = countingKiosk(before);
+    uncounted.fault = (url) => (url === ADDRESS.count ? { success: true, totalVisitors: 61, totalPledges: null } : null);
+    await uncounted.signOff();
+    assert.deepEqual([uncounted.counters(), uncounted.sentence()], ['8 / -- / 31', '#61! reached -- pledges.']);
+    // an answer that breaks the page's own counting
+    const broken = countingKiosk(before);
+    broken.fault = (url) => (url === ADDRESS.board ? { success: true, pledges: [null] } : null);
+    await broken.signOff();
+    assert.equal(broken.counters(), '-- / -- / --');
+});
+
+test('the second reading corrects the first one, up and down, and one that fails changes nothing', async () => {
+    const page = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+    await page.signOff();
+    page.save({ month: 0 }); // another visitor, whose pledge waits
+    page.server.month = 0; // staff take the pledges off the board
+    await page.pass(3000);
+    assert.deepEqual([page.counters(), page.sentence()], ['0 / 42 / 32', '#61! reached 42 pledges.']);
+
+    const back = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+    back.fault = () => 'gone';
+    await back.signOff();
+    assert.equal(back.counters(), '-- / -- / --');
+    back.fault = () => null;
+    await back.pass(3000);
+    assert.deepEqual([back.counters(), back.sentence()], ['8 / 41 / 31', '#61! reached 41 pledges.']);
+
+    // it is asked for after the answer of the first one, however long that takes
+    const slow = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+    let first = 6;
+    slow.wait = () => (first-- > 0 ? new Promise((resolve) => { slow.context.setTimeout(resolve, 5000); }) : null);
+    await slow.signOff();
+    slow.save(); // another visitor
+    await slow.pass(5000);
+    assert.equal(slow.counters(), '8 / 41 / 31');
+    await slow.pass(2000);
+    assert.deepEqual([slow.counters(), slow.sentence()], ['9 / 42 / 32', '#61! reached 42 pledges.']);
+
+    // the sentence asks for itself at first. An answer that comes after the second reading is older than what is on the page
+    for (const fault of [null, 'gone']) {
+        const crossed = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+        const held = [];
+        let asked = 0;
+        const own = () => asked > 3 && asked <= 6;
+        crossed.fault = () => { asked += 1; return own() ? fault : null; };
+        crossed.wait = () => (own() ? new Promise((resolve) => held.push(resolve)) : null);
+        await crossed.signOff();
+        assert.deepEqual([held.length, crossed.counters(), crossed.sentence()], [3, '8 / 41 / 31', '#61! reached -- pledges.']);
+        crossed.save(); // another visitor
+        await crossed.pass(3000);
+        held.forEach((letGo) => letGo());
+        await settle();
+        assert.deepEqual([crossed.counters(), crossed.sentence()], ['9 / 42 / 32', '#61! reached 42 pledges.'], `${fault}`);
+    }
+
+    const lost = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+    await lost.signOff();
+    lost.fault = () => 'gone';
+    await lost.pass(3000);
+    assert.deepEqual([lost.counters(), lost.sentence()], ['8 / 41 / 31', '#61! reached 41 pledges.']);
+});
+
+test('numbers that were read for the visitor before never come up on the thank you page of the next one', async () => {
+    for (const [late, fault] of [['first', null], ['second', null], ['first', 'gone'], ['second', 'gone'], ['first', { pledges: [null] }], ['second', { pledges: [null] }]]) {
+        const page = countingKiosk();
+        const held = [];
+        let hold = late === 'first';
+        page.wait = () => (hold ? new Promise((resolve) => held.push(resolve)) : null);
+        page.fault = () => (hold ? fault : null);
+        await page.signOff();
+        hold = true;
+        await page.pass(2000);
+        hold = false;
+        assert.ok(held.length >= 3, late);
+        page.run('submitAnother()');
+        await page.signOff();
+        assert.equal(page.counters(), '2 / 2 / 2');
+        held.forEach((letGo) => letGo());
+        await settle();
+        assert.deepEqual([page.counters(), page.sentence()], ['2 / 2 / 2', '#2! reached 2 pledges.'], late);
+        page.save();
+        await page.pass(3000); // this visitor has an own second reading
+        assert.deepEqual([page.counters(), page.sentence()], ['3 / 3 / 3', '#2! reached 3 pledges.'], late);
+    }
+});
+
+test('a visitor number the server could not give stays unknown and opens no milestone', async () => {
+    const page = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30, number: () => null });
+    await page.signOff();
+    await page.pass(3000);
+    assert.deepEqual([page.sentence(), page.popups.length], ['#--! reached 41 pledges.', 0]);
+    const fiftieth = countingKiosk({ visitors: 49, pledges: 49 });
+    await fiftieth.signOff();
+    await fiftieth.pass(3000);
+    assert.deepEqual([fiftieth.sentence(), fiftieth.popups.length], ['#50! crossed 50 pledges.', 1]);
+});
+
 // ---------------------------------------------------------------- photos that end late
 test('a photo that is saved late, after its visitor chose to go on without one, is not sent', async () => {
     const page = openPage();
