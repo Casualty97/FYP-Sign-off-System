@@ -504,6 +504,21 @@ try {
     # ---- the small files that start the scripts
     New-Root; [IO.File]::Delete("$root\app\startAll.js"); $end = Invoke-Update
     Test-That 'a version without its start file can be repaired by an update' (-not (Get-Fault $end @('Ann', 'Ben')) -and (Get-Build) -eq 8) $end
+    # the repair of these two is cut off as well: the last leftover must not go before everything that hangs on it is done
+    $migration = 'none'; $state = Join-Path $work 'state'
+    foreach ($what in @('the new version is in app, but not in the record', 'an uninstall had only made its folder')) {
+        New-Root
+        if ($what -like 'the new*') { [IO.File]::WriteAllText("$root\app\version.json", '{"build":8,"commit":"c8"}'); New-Version "$root\app.old" 7 } else { [void][IO.Directory]::CreateDirectory("$root\data\kept\app") }
+        Copy-Folder $root $state
+        $cut = 0; $n = 0; [void](Invoke-Repair); $count = $n; $wrong = @()
+        for ($c = 1; $c -le $count; $c++) {
+            Use-Copy $state; $n = 0; $cut = $c; [void](Invoke-Repair); $first = $at
+            Use-Copy $frozen; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
+            if ($fault) { $wrong += "after '$first': $fault" }
+        }
+        Test-That "$what, and the repair is cut off anywhere: the next run finishes it" ($count -gt 2 -and -not $wrong.Count) "$count cuts, $($wrong -join ' / ')"
+    }
+    $migration = 'works'
     New-Root; New-Version "$root\app.new" 8; [IO.File]::Delete("$root\app.new\runtime\node\node.exe"); [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root)
     $overKept = $true; $end = Invoke-Repair; $overKept = $false
     Test-That 'an uninstall was cut off while it deleted app.new: that half version is never taken for the kiosk' ($end -eq 'done' -and (Get-Build) -eq 8 -and (Test-Path "$root\app\runtime\node\node.exe") -and (Test-Own "$root\app")) $end
