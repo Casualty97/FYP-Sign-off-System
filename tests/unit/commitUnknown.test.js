@@ -105,8 +105,8 @@ test('one question that MySQL never answers does not use up the time of the othe
     assert.ok(ms > 110 && ms < 290, ms + ' ms');
     // and the last question does not go on after the time of the visitor
     const from = performance.now(), silent = () => ({ on() {}, query() {}, stream: { destroy() {} } });
-    assert.equal(await commitCheck.find(silent, 7, from, { forMs: 200, everyMs: 5, askMs: 190 }), null);
-    assert.ok(performance.now() - from < 320, performance.now() - from + ' ms');
+    assert.equal(await commitCheck.find(silent, 7, from, { forMs: 300, everyMs: 5, askMs: 200 }), null);
+    assert.ok(performance.now() - from < 380, performance.now() - from + ' ms');
 });
 
 test('no answer in time: not known, the visitor waits no longer, and the end is found later', async () => {
