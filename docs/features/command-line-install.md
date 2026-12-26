@@ -352,7 +352,7 @@ again, always through `Invoke-Install` and `Invoke-Uninstall`, the functions beh
 run once, in one of the parts. `ci-summary` proves that the six parts together did every cut and those cases.
 
 CI job `package` (three more Windows runners, at the same time): each one builds the package, then runs its part of
-`tests/install/package-flow.ps1`. A part that needs an installed kiosk with a visitor installs one itself, so no runner
+`tests/install/package-flow.ps1`. A part that needs an installed kiosk with a visitor and older backups makes one itself, so no runner
 waits for another one, and `-Part` left out runs all parts one after another. Together they do: the one command install from a download, the MySQL service stopped and started
 again, a repair through the package's `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,

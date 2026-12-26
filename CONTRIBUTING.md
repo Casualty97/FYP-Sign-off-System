@@ -54,7 +54,7 @@ happened in 2 of the last 300 runs. Now they start side by side, and the unit te
 | --- | --- | --- |
 | pages only | about 3 min (worked out) | 1 min 19 s |
 | servers | 3 min 29 s | 2 min 8 s |
-| the installer | 12 min 43 s | 8 min 11 s |
+| the installer | 12 min 43 s | 8 min 11 s, and see "Changes of the installer" below |
 
 The numbers before are the middle values of green pull request runs from 23 to 25 December 2026: 42 runs that touched the
 servers without the package, and 8 with it. None of those runs changed only pages, so that number is worked out from the times of the
@@ -63,8 +63,12 @@ trial runs of one commit: three for the pages, three for the servers and two for
 The price is runner time: a change of the servers now uses about 2 and a half minutes more of it (13 instead of 11), because the
 unit tests also run on Windows. Runner time is free for a public repository.
 
-The package stays the longest job (about 8 minutes). Its test installs, updates and removes the real package step by step
-on one Windows runner, and every step needs what the one before it left, so it is not split.
+Changes of the installer: with the tests for power cuts and failed updates, a change of the installer needed three long jobs, and the way
+to a finished `ci-summary` took 9 min 37 s without the waiting for runners (the middle value of 18 runs of 26 December 2026,
+the slowest 11 min 48 s). Now `package` and `put-back` run in three parts each and `power-cut` in six, and it takes
+6 min 58 s (4 runs, from 6 min 34 s to 8 min 45 s, so a small sample). More parts would not help much: a part needs about
+3 and a half minutes to build the package and to install the kiosk it works on, and its own checks take 1 and a half to
+2 and a half. The price is about 13 minutes more on Windows runners for each run (61 instead of 48).
 
 How a job that did not run is kept from looking green:
 
