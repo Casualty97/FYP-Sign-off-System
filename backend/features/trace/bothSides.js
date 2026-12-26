@@ -13,6 +13,7 @@ const STILL_MS = LIMITS.later.forMs + MIN;      // the server looks this long fo
 const NEAR_MS = 5 * SEC;                        // so far apart are two clocks that are set by the network at most
 const CLOCK_MS = 10 * MIN;                      // MySQL can run on another PC, and its clock can be ahead by this much
 const MAX = 2001;
+const SURE_FROM = Date.parse('2026-12-27T00:00:00+08:00'); // up to 26 Dec 2026 a save that nobody saw end could be written as "error"
 
 const has = (v) => v !== null && v !== undefined;
 const msOf = (v) => (has(v) ? new Date(v).getTime() : null);
@@ -56,9 +57,9 @@ function aloneOf(journeys, saved) {
 function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     const own = journeys.filter((r) => r.t >= from && r.t <= to), isSaved = (r) => saveState(r) === 'saved';
     const alone = aloneOf(journeys, saved).filter((f) => f.t >= whole(from) && f.t <= to);
-    // A save that nobody saw end, and a feedback of that moment, can be one sign off. Before 26 Dec 2026 such a save was written
-    // as "error". Without step times it can have ended anywhere in STILL_MS
-    const unsure = own.filter((r) => !has(r.feedback_id) && (saveState(r) === 'unknown' || r.outcome === 'error')).map((r) => {
+    // A save that nobody saw end, and a feedback of that moment, can be one sign off. Without step times it can have ended
+    // anywhere in STILL_MS
+    const unsure = own.filter((r) => !has(r.feedback_id) && (saveState(r) === 'unknown' || (r.outcome === 'error' && r.t < SURE_FROM))).map((r) => {
         const steps = [r.line_ms, r.gate_ms, r.save_ms];
         return [whole(r.t) - NEAR_MS, r.t + (steps.every(has) ? steps.reduce((sum, ms) => sum + Number(ms), NEAR_MS) : STILL_MS)];
     });

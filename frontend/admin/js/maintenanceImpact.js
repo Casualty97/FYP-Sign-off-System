@@ -52,7 +52,7 @@ const maintenanceImpact = (() => {
         const out = { lead: '', lines: [], soft: [] };
         // the same time counted from both tables (backend/features/trace/bothSides.js). null: one of them could not be read
         const s = r.both, half = s === null;
-        if (half && (r.visitors === 'old' || r.visitors === 'before')) out.lead = 'The saved feedback of this time could not be read, so how many sign offs were saved is not known.';
+        if (half && (r.visitors === 'old' || r.visitors === 'before')) out.lead = 'Some records of this time could not be read, so how many sign offs were saved is not known.';
         else if (!s && r.visitors === 'old') out.lead = 'The sign off records of this time are not kept any more. The kiosk keeps them for 30 days.';
         else if (!s && r.visitors === 'before') out.lead = 'No sign off records go back to this time, so what visitors met is not known.';
         else if (!s && r.visitors === 'unrecorded') {
@@ -91,7 +91,7 @@ const maintenanceImpact = (() => {
             else if (!known) out.lines.push('A failed sign off of this time can be missing in the records.' + why);
             if (s && s.after && (alone || !known)) out.lines.push(plural(s.after, 'sign off') + ' that came in then' + be(s.after) + ' saved only after this time.');
             if (known) {
-                const rec = d.saved === 1 ? 'the one on record' : 'the ' + d.saved + ' on record';
+                const rec = d.saved === 1 ? 'the one on record as saved' : 'the ' + d.saved + ' on record as saved';
                 // one that waits in the memory of the server can be one of the saved ones
                 const rest = Math.max(0, n - alone);
                 if (alone && s.pairs) out.lines.push((s.pairs === 1 ? 'One' : 'Up to ' + s.pairs) + ' of the saved ones can be the same sign off as one below that failed or is not known to be saved.');
