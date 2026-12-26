@@ -157,12 +157,17 @@ test('the panel and the incident file show the same card, each line folded with 
         const { panel, file } = drawn(incident);
         assert.ok(cardIn(panel).length > 3000);
         assert.equal(cardIn(file), cardIn(panel));
+        assert.equal(cardIn(panel).split('<div class="inc-address"').length, 2);
         const names = [...cardIn(panel).matchAll(/<details class="inc-(?:case|more)" data-k="card:7:(\w+)"><summary data-act="fold" data-h="card-(\w+)">/g)].map((m) => { assert.equal(m[1], m[2]); return m[1]; });
         assert.deepEqual(names, ['dark', 'offline', 'warning', 'start', 'other', 'absent', 'more', 'name', 'still']);
         assert.doesNotMatch(panel + file, /undefined|\*\*|null/);
         // the file has the card in place of the button that leads to the panel
         assert.doesNotMatch(file, /data-act="to-panel"/);
     }
+    // another incident keeps its button and its list
+    const disk = drawn({ detector: 'disk', kind: 'full', subject: null, evidence: {} });
+    assert.match(disk.file, /data-act="to-panel"/);
+    assert.doesNotMatch(disk.file, /inc-steps/);
     assert.match(drawn({ evidence: { name: '<img src=x>' } }).panel, /Go to the tablet <strong>&lt;img src=x&gt;<\/strong>/);
 });
 
@@ -213,7 +218,8 @@ test('the card shows an address only when the server says a tablet can use it, a
     assert.equal(asked, 1);
     // the question stops after 10 seconds, so a server that hangs does not keep an old address on the card
     page.set({ setTimeout: (run, ms) => { if (ms === 10000) page.set({ stop: run }); return 1; } });
-    await ask(() => new Promise((ok, no) => { page.run('lastAsked[1].signal').addEventListener('abort', () => no(new Error('stopped'))); }));
+    await ask(async () => good);
+    assert.match(await ask(() => new Promise((ok, no) => { page.run('lastAsked[1].signal').addEventListener('abort', () => no(new Error('stopped'))); })), /data-s="yes"/);
     page.run('stop()');
     await new Promise((done) => setImmediate(done));
     assert.match(draw(), /data-s="unread"/);
