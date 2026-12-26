@@ -100,7 +100,8 @@ test('a page that did not open for ZAP is red and gets no second try, also when 
 });
 
 test('nothing of the first try passes for a result of the second one', async () => {
-    const r = await run({ two: [[3, 'html'], [3, false]] });
+    // a warning in the list of ZAP is not the reason why it stopped, so this first try has no answer
+    const r = await run({ two: [[3, 'html', 'Automation plan warnings:'], [3, false]] });
     assert.equal(r.code, 1);
     assert.equal(r.starts('two'), 2);
     assert.deepEqual(r.left.filter((name) => name.startsWith('two.')), ['two.exit', 'two.first']);
