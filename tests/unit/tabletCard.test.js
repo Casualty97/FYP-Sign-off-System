@@ -147,8 +147,8 @@ const cardOf = (incident) => ({ success: true, incident, events: [], guide: null
 const drawn = (over, status) => {
     const page = incidentPage(NOW), incident = row(over);
     if (status) { page.set({ status }); page.run('incidentsStatus = status'); }
-    page.show(incident, cardOf(incident));
-    return { page, panel: page.parts['mt-f-body'].innerHTML, file: page.parts['mt-file'].innerHTML };
+    const said = page.show(incident, cardOf(incident));
+    return { page, said, panel: page.parts['mt-f-body'].innerHTML, file: page.parts['mt-file'].innerHTML };
 };
 const cardIn = (html) => (html.match(/<div class="inc-card">.*?<\/button><\/div>/s) || [''])[0];
 
@@ -184,6 +184,10 @@ test('an incident that is over, or not found any more, sends nobody to a tablet'
         assert.match(file, /<dt>What to do<\/dt><dd>Nothing now\.<\/dd>/);
         assert.doesNotMatch(panel + file, /inc-card|before you touch it/);
     }
+    // the kiosk server is not checked then either, and its steps stay as they are
+    const { said } = drawn({ detector: 'services', kind: 'down', subject: 'kiosk', evidence: {}, look: 'old' }, checks({}, true));
+    assert.match(said.panel, /the kiosk server is not watched while it is closed/);
+    assert.doesNotMatch(said.panel, /finds the tablet silent/);
     // a pause with another reason leaves the card where it is, and so does a check that found the tablet silent
     for (const [look, status] of [['old', checks({ state: 'no-data' }, false)], ['found', checks({}, true)]]) assert.ok(cardIn(drawn({ look }, status).panel), look);
     const test = drawn({ test: true, evidence: { name: 'Entrance', test: true } });
