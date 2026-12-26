@@ -312,6 +312,28 @@ test('a sweep of the saved copies that began under the wrong clock removes none 
     assert.equal((await evidence.sweep({ store, dir, readingsDir: dir, now: Date.now() + 2 * YEAR })).removed, 1, 'the same time with a sure clock');
 });
 
+test('the timer of the visitor archive looks every minute while it waits for the clock, and every 15 minutes after that', async (t) => {
+    t.after(fresh);
+    const runner = require('../../backend/features/archive/visitorRunner');
+    const settings = require('../../backend/features/archive/visitorSettings');
+    let looks = 0;
+    t.mock.method(settings, 'forRun', () => { looks++; return { settings: { ...settings.DEFAULTS, automatic: { enabled: false } }, problem: null }; });
+    t.mock.method(runner, 'ensureRecovered', async () => {});
+    t.mock.method(runner, 'expireFiles', async () => {});
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const minutes = async (count) => { looks = 0; for (let i = 0; i < count; i++) { t.mock.timers.tick(MIN); await settle(); } return looks; };
+    fresh();
+    saveClock(YEAR);
+    require('../../backend/features/archive/visitorScheduler').start();
+    await settle();
+    assert.equal(await minutes(2), 1, 'the first look, 2 minutes after the start');
+    assert.equal(await minutes(5), 5);
+    saveClock(0);
+    assert.equal(await minutes(1), 1, 'the wait is over');
+    assert.equal(await minutes(15), 1);
+    t.mock.timers.reset();
+});
+
 test('an hourly clean up goes on after the clock was set back, and not every time', (t) => {
     fresh();
     t.after(fresh);

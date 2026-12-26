@@ -525,6 +525,9 @@ test('a pause is a sleep only when Windows recorded one that began in that time'
     assert.deepEqual(await after(10 * MIN, 10 * MIN, () => [[], null]), [['pause', 'The kiosk programs did not run for 10 min. Why is not known, because the Windows event log could not be read.', 0]]);
     const slept = (kind, from, minutes) => [['sleep', `The PC went into ${kind}. The kiosk programs were paused, not closed.`, from], ['wake', `The PC woke up after ${minutes} min and the kiosk programs carried on.`, from + minutes]];
     assert.deepEqual(await after(10 * MIN, 10 * MIN, (from) => [[sleepAt(from + 6 * MIN)]]), slept('hibernation', 6, 4), 'a sleep that began in the middle of it');
+    let script;
+    powerEvents.read(new Date(T0), () => {}, { platform: 'win32', tries: 1, run: (file, args, options, done) => { script = args.at(-1); done(null, ''); } });
+    assert.match(script, /Id = [\d,]*\b506\b/);
     // a PC with modern standby: the programs stop at the standby (506), and the hibernation (42) comes hours later
     const standbyAt = (at) => ({ ...sleepAt(at, '15'), id: 506 });
     assert.deepEqual(await after(50 * MIN, 50 * MIN, (from) => [[standbyAt(from + 4000), sleepAt(from + 30 * MIN)]]), slept('hibernation', 0, 50));
