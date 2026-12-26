@@ -153,7 +153,7 @@ function openSettings(more = {}) {
     const document = {
         createElement: () => { const box = {}; Object.defineProperty(box, 'textContent', { set(text) { box.innerHTML = String(text); } }); return box; },
         getElementById: (id) => fields.get(id) || (['pa-problem', 'treeadj-problem', 'parameter-status'].includes(id) ? plain(id) : null), addEventListener() {},
-        querySelectorAll: (selector) => (selector.startsWith('#parameter-adjustment-page [data-pa-group] :is(') ? [...page, ...treePage.filter((own) => own.id)] : selector.startsWith('#tree-adjustment-page input') ? treePage : []),
+        querySelectorAll: (selector) => (selector.startsWith('#parameter-adjustment-page [data-pa-group] :is(') ? [...page, ...treePage.filter((own) => own.id && !(selector.includes(':not([id^="tree3d-"])') && own.id.startsWith('tree3d-')))] : selector.startsWith('#tree-adjustment-page input') ? treePage : []),
         querySelector(selector) {
             const [, name, value] = selector.match(/^input\[name="([^"]+)"\](?:\[value="([^"]+)"\]|:checked)$/) || [];
             const radios = all.map(([, own]) => own).filter((own) => own.name === name && own.type === 'radio');
@@ -316,6 +316,41 @@ test('a file that is damaged after the page was opened is written new with every
     assert.deepEqual([page.sent.length, saved.feedbackMessages.thankYouTitle, saved.contentSettings.temporaryRetentionDays], [2, 'Ben', 44]);
 });
 
+test('a file with one value that cannot be used is not written new by a page that was opened before', async () => {
+    clean();
+    await anna('archiveSettings', 'archiveAfterDays', 30);
+    const page = openSettings();
+    await page.load();
+    await anna('feedbackMessages', 'thankYouTitle', 'Anna');
+    const file = read(PARAMS);
+    file.archiveSettings.autoArchiveEnabled = 'yes';
+    fs.writeFileSync(at(PARAMS), JSON.stringify(file));
+    forget(PARAMS); // the server was started again
+    page.set(DAYS, '90');
+    await page.save();
+    assert.deepEqual([page.sent.length, read(PARAMS)], [1, file]);
+    assert.match(page.says(), /Nothing was saved\. The kiosk settings file/);
+    assert.equal(page.fields.get(DAYS).value, '90');
+    await page.load(); // F5: the page says what is wrong, and its save writes the file new
+    assert.equal(page.made['pa-problem'].hidden, false);
+    page.set(DAYS, '90');
+    await page.save();
+    assert.deepEqual([read(PARAMS).feedbackMessages.thankYouTitle, read(PARAMS).archiveSettings.archiveAfterDays, typeof read(PARAMS).archiveSettings.autoArchiveEnabled], ['Anna', 90, 'boolean']);
+});
+
+test('what is typed while a save is on its way stays, and the next save takes it', async () => {
+    clean();
+    let typed = 'Ben again';
+    const page = openSettings({ fetch: async (...what) => { if (what[0] === 'PUT' && typed) { page.set(TITLE, typed); typed = ''; } return send(routes, ...what); } });
+    await page.load();
+    page.set(TITLE, 'Ben');
+    page.set(DAYS, '30');
+    await page.save();
+    assert.deepEqual([read(PARAMS).feedbackMessages.thankYouTitle, page.fields.get(TITLE).value, page.fields.get(DAYS).value], ['Ben', 'Ben again', '30']);
+    await page.save();
+    assert.deepEqual([read(PARAMS).feedbackMessages.thankYouTitle, page.asked, page.sent[1]], ['Ben again', [], { feedbackMessages: { thankYouTitle: 'Ben again' }, seen: { 'feedbackMessages.thankYouTitle': 'Ben' } }]);
+});
+
 test('Save without a change shows what is saved now', async () => {
     clean();
     const page = openSettings();
@@ -337,33 +372,69 @@ test('the leaf size is one slider that is saved in two places: a save makes them
     assert.equal(page.sent.length, 1, 'and then there is nothing to save');
 });
 
-test('Tree Settings: its save never puts back what somebody else saved, also not with a second click', async () => {
+// Save changes of Tree Settings on that page, with the groups that have a change (treeAdjPending is a stand in)
+function treeSave(page, groups) {
     const source = fs.readFileSync(path.join(FRONTEND, 'admin/js/treeAdjustment.js'), 'utf8').split('\r\n').join('\n');
     const part = (start) => source.slice(source.indexOf(start), source.indexOf('\n}\n', source.indexOf(start)) + 3);
+    vm.runInContext(`let treeAdjSaving = false; const folds = []; const treeAdjEl = (id) => document.getElementById(id); ${source.match(/const TREEADJ_TWINS = [^;]+;/)[0]}
+        const field3d = (id) => Number(treeAdjEl('tree3d-' + id).value);
+        const TREE = [{ id: 'leafPic', run: async () => populateParameterForm((await (await fetch('/api/admin/parameters')).json()).parameters) }, { id: 'canopy', run: () => saveParameters() },
+            { id: 'visual3d', run: () => fetch('/api/admin/parameters/treeParameters', { method: 'PUT', body: JSON.stringify({ leafFallThreshold: field3d('maxVisibleLeaves'), leafShowcaseSeconds: field3d('leafShowcaseSeconds') }) }) }];
+        const treeAdjPending = () => ({ groups: TREE.filter((group) => ${JSON.stringify(groups)}.includes(group.id)), folds }); const treeAdjFileIsBack = async () => null, treeAdjFileNote = async () => {}, treeAdjReadSaved = async () => {};
+        const treeAdjShowBar = () => {}, treeAdjChangeMap = () => ({}), treeAdjNamed = () => [];
+        ${['function treeAdjSnapshot(', 'function treeAdjRestore(', 'async function treeAdjSaveAll('].map(part).join('\n')}`, page.ctx);
+    return () => page.ctx.treeAdjSaveAll();
+}
+
+test('Tree Settings: its save never puts back what somebody else saved, also not with a second click', async () => {
     const WIDTH = 'param-ovalWidth', OPACITY = 'param-leafOpacity', SCENE = 'tree3d-camHeight';
     for (const [name, first, width, pick, want] of [['another setting', false, null, null, [900, 0.5]], ['after a save that fills the form again', true, null, null, [900, 0.5]],
         ['the same setting, and what is saved stays', false, '700', false, [900, 0.5]], ['the same setting, and mine is picked', false, '700', true, [700, 0.5]]]) {
         clean();
         const page = openSettings({ pick: (rows) => rows.map(() => pick) });
         await page.load();
-        const other = page.fields.get(SCENE) || [...page.fields.values()].find((field) => field.id.startsWith('tree3d-') && field.type === 'number');
-        vm.runInContext(`let treeAdjSaving = false; const folds = []; let withPicture = ${first};
-            const TREE = [{ id: 'leafPic', run: async () => populateParameterForm((await (await fetch('/api/admin/parameters')).json()).parameters) }, { id: 'canopy', run: () => saveParameters() }];
-            const treeAdjPending = () => ({ groups: TREE.filter((group) => withPicture || group.id === 'canopy'), folds }); const treeAdjFileIsBack = async () => null, treeAdjFileNote = async () => {}, treeAdjReadSaved = async () => {};
-            const treeAdjShowBar = () => {}, treeAdjChangeMap = () => ({}), treeAdjNamed = () => [];
-            ${['function treeAdjSnapshot(', 'function treeAdjRestore(', 'async function treeAdjSaveAll('].map(part).join('\n')}`, page.ctx);
+        const other = page.fields.get(SCENE) || [...page.fields.values()].find((field) => field.id.startsWith('tree3d-') && field.type === 'number' && !/threshold|maxVisible|Showcase/.test(field.id));
+        const save = treeSave(page, first ? ['leafPic', 'canopy'] : ['canopy']);
         await anna('treeParameters', 'ovalWidth', 900);
         await anna('treeParameters', 'vipLeafDisplayScale', 1.7); // a field of another card
         page.set(OPACITY, '0.5');
         if (width) page.set(WIDTH, width);
         other.value = '7'; // a change of another card, that its own save did not take
         for (const click of [1, 2]) {
-            await page.ctx.treeAdjSaveAll();
+            await save();
             const { ovalWidth, leafOpacity, vipLeafDisplayScale } = read(PARAMS).treeParameters;
             assert.deepEqual([ovalWidth, leafOpacity, page.fields.get(WIDTH).value, page.fields.get(OPACITY).value, other.value], [...want, ...want.map(String), '7'], `${name}, click ${click}`);
             assert.deepEqual([vipLeafDisplayScale, page.fields.get('param-vipLeafDisplayScale').value], [1.7, '1.7'], `${name}, the other card, click ${click}`);
         }
         assert.equal(page.asked.length, width ? 1 : 0, name);
+    }
+});
+
+test('Tree Settings: a setting that stands in the cards of both trees follows the answer too, and Go back saves none of them', async () => {
+    const LEAVES = ['param-leafFallThreshold', 'tree3d-maxVisibleLeaves'], SECONDS = ['param-leafShowcaseSeconds', 'tree3d-leafShowcaseSeconds'];
+    for (const [name, twins, typed, pick, leaves, seconds, asked] of [
+        ['only another setting was changed here', [], null, false, 80, 25, null],
+        ['both changed the leaves, and what is saved stays', LEAVES, '50', false, 80, 25, 'Maximum Visible Leaves'], ['both changed the leaves, and mine is picked', LEAVES, '50', true, 50, 25, 'Maximum Visible Leaves'],
+        ['both changed the seconds, and what is saved stays', SECONDS, '5', false, 80, 25, 'Time at the Bottom Middle (seconds)'], ['both changed the seconds, and mine is picked', SECONDS, '5', true, 80, 5, 'Time at the Bottom Middle (seconds)'],
+        ['Go back', LEAVES, '50', null, 80, 25, 'Maximum Visible Leaves']]) {
+        clean();
+        await anna('treeParameters', 'leafFallThreshold', 15);
+        await anna('treeParameters', 'leafShowcaseSeconds', 12);
+        const page = openSettings({ pick: (rows) => (pick === null ? null : rows.map(() => pick)) });
+        await page.load();
+        page.set(LEAVES[1], '15'); // the 3D form is filled by a script of its own
+        const save = treeSave(page, ['canopy', 'visual3d']);
+        await anna('treeParameters', 'leafFallThreshold', 80);
+        await anna('treeParameters', 'leafShowcaseSeconds', 25);
+        page.set('param-leafOpacity', '0.5');
+        for (const id of twins) page.set(id, typed);
+        await save();
+        const now = read(PARAMS).treeParameters, shown = (ids) => ids.map((id) => page.fields.get(id).value);
+        assert.deepEqual([now.leafFallThreshold, now.leafShowcaseSeconds], [leaves, seconds], name);
+        assert.deepEqual(page.asked.map((rows) => rows.map((row) => row.name.split(', ').pop())), asked ? [[asked]] : [], `${name}: one question`);
+        assert.equal(now.leafOpacity === 0.5, pick !== null, name);
+        if (pick === null) assert.deepEqual([shown(LEAVES), page.sent.length], [['50', '50'], 1], 'the typed value stays, and the 3D save is not sent');
+        else assert.deepEqual([shown(LEAVES), shown(SECONDS)], [[String(leaves), String(leaves)], [String(seconds), String(seconds)]], name);
     }
 });
 
@@ -407,7 +478,7 @@ test('the question shows the values as text, and what is saved stays picked', as
     assert.equal(shown.content, box);
     assert.deepEqual([shown.confirmText, shown.cancelText], ['Save these choices', 'Go back']);
     assert.doesNotMatch(box.innerHTML, /<i>|<img|Title <b>/);
-    assert.match(box.innerHTML, /When you opened this page: <b>&lt;i><\/b>[^]*Keep what is saved now: nothing[^]*Save yours: <b>&lt;img src=x><\/b>[^]*opened this page: <b>60<\/b>[^]*saved now: <b>30<\/b>[^]*Save yours: <b>0<\/b>/);
+    assert.match(box.innerHTML, /Before: <b>&lt;i><\/b>[^]*Keep what is saved now: nothing[^]*Save yours: <b>&lt;img src=x><\/b>[^]*Before: <b>60<\/b>[^]*saved now: <b>30<\/b>[^]*Save yours: <b>0<\/b>/);
     assert.deepEqual([...box.innerHTML.matchAll(/value="(\w+)"( checked)?/g)].map((m) => [m[1], !!m[2]]), [['now', true], ['mine', false], ['now', true], ['mine', false]]);
     page.ctx.uiConfirm = async () => false;
     assert.equal(await page.ctx.uiKeepWhich(rows), null);

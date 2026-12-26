@@ -224,13 +224,13 @@ function updateLostFoundReportStatus(id, status, from, callback) {
         `, [normalizedStatus, numericId, from], function(updateErr) { // <Jun Kai/>
             if (updateErr) return callback(updateErr);
             // <Jun Kai start> somebody else was first: what it is now, and who did that when the Audit Logs have it already
-            if (this.changes) return callback(null, { changes: this.changes });
-            db.get(`
+            if (!this.changes) return db.get(`
                 SELECT r.status, r.updated_at AS at, (SELECT a.admin_username FROM audit_logs a WHERE a.target_type = 'lost_found_report' AND a.target_id = r.id
                     AND a.action IN ('EDIT_LOST_FOUND_REPORT', 'REOPEN_LOST_FOUND_REPORT') AND a.created_at >= r.updated_at - INTERVAL 1 SECOND ORDER BY a.id DESC LIMIT 1) AS who
                 FROM lost_found_reports r WHERE r.id = ?
             `, [numericId], (err, now) => callback(err, { changes: 0, now }));
             // <Jun Kai end>
+            callback(null, { changes: this.changes });
         });
     });
 }

@@ -115,9 +115,8 @@ async function uiFileIsBack(id, url, load) {
     await uiAlert({ title: 'Nothing was saved', message: problem ? other : 'The settings file could not be read when this page was opened, so the page may have shown other settings. It shows the settings the server has now. Check them, then make your change again.' });
     return problem ? `Nothing was saved. ${other}` : 'Nothing was saved. This page now shows the saved settings, so make your change again.';
 }
-// <Jun Kai end>
 
-// <Jun Kai start> An older page never undoes what somebody else saved (backend/core/olderPage.js): a save sends only what was changed on
+// An older page never undoes what somebody else saved (backend/core/olderPage.js): a save sends only what was changed on
 // this page, and in seen what that was when it opened. before, now: the values of the form then and now. loaded: as the server gave them
 function uiOnlyChanged(before, now, loaded = before) {
     const names = Object.keys(now).filter((name) => JSON.stringify(now[name]) !== JSON.stringify(before[name]));
@@ -131,7 +130,7 @@ async function uiKeepWhich(rows) {
     content.className = 'va-dialog-body ui-clash';
     const words = (value) => (String(value ?? '') === '' ? 'nothing' : `<b>${escapeHtmlSafe(value)}</b>`);
     const choice = (i, value, text) => `<label><input type="radio" name="ui-clash-${i}" value="${value}"${value === 'now' ? ' checked' : ''}><span>${text}</span></label>`;
-    content.innerHTML = rows.map((row, i) => `<fieldset><legend>${escapeHtmlSafe(row.name)}</legend><p>When you opened this page: ${words(row.before)}</p>
+    content.innerHTML = rows.map((row, i) => `<fieldset><legend>${escapeHtmlSafe(row.name)}</legend><p>Before: ${words(row.before)}</p>
         ${choice(i, 'now', `Keep what is saved now: ${words(row.now)}`)}${choice(i, 'mine', `Save yours: ${words(row.mine)}`)}</fieldset>`).join('');
     const yes = await uiConfirm({ title: `The same ${rows.length > 1 ? 'settings were' : 'setting was'} changed somewhere else`, message: 'Nothing is saved yet. Choose what to keep. Go back leaves your changes on the page.',
         content, confirmText: 'Save these choices', cancelText: 'Go back' });

@@ -3050,8 +3050,7 @@ router.delete('/users/:id/permanent', auth.requireAuth, auth.requireAdmin, (req,
 
 router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, async (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
-    const { full_name, role, password } = req.body;
-    let { username } = req.body;
+    let { username, full_name, role, password } = req.body;
     const currentUsername = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     // <Jun Kai start> the email only changes when the request sends one; a new password follows the account rule
     const emailSent = Object.prototype.hasOwnProperty.call(req.body || {}, 'email');
@@ -5493,9 +5492,9 @@ setTimeout(() => {
 function onlySavedSettings(req, res, next) {
   const { rest } = req.params; // what comes after /parameters/
   const sent = rest ? {} : req.body || {};
-  const problem = String(rest) === 'tree-style-capture' ? null : parametersConfigStore.partProblem(sent); // that one saves a picture, no setting
-  if (problem) return res.status(409).json({ success: false, error: `Nothing was saved. ${problem}` });
   const parameters = parametersConfigStore.readParametersConfig();
+  const problem = String(rest) === 'tree-style-capture' ? null : parametersConfigStore.partProblem(sent); // that one saves a picture, no setting
+  if (problem) return res.status(409).json({ success: false, error: `Nothing was saved. ${problem}`, builtIn: parametersConfigStore.readNote().builtIn });
   if (!rest && changedMeanwhile(res, sent, parameters, { parameters })) return; // the page asks which value to keep
   next();
 }

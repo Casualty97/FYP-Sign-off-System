@@ -743,7 +743,11 @@ async function treeAdjSaveAll() {
         for (const group of back ? [] : groups) {
             treeAdjRestore(snapshot);
             try { await group.run(); } catch (error) { console.warn(`Tree Settings: the ${group.id} save failed.`, error); }
-            if (group.id === 'canopy') snapshot.forEach((entry) => { if (!entry[0].id.startsWith('tree3d-')) entry[1] = parameterControlValue(entry[0]); }); // as picked in its question
+            if (group.id === 'canopy') { // as picked in its question, also in the 3D field of the same setting. After Go back the 3D saves would save it
+                if (Object.keys(changedParameters().seen).length) break;
+                const shared = (field) => treeAdjEl(TREEADJ_TWINS.find(([own, twin]) => twin === field.id && own.startsWith('param-'))?.[0]) || field;
+                snapshot.forEach((entry) => { if (!shared(entry[0]).id.startsWith('tree3d-')) entry[1] = parameterControlValue(shared(entry[0])); });
+            }
             await treeAdjFileNote();
         }
         if (!back) treeAdjRestore(snapshot);

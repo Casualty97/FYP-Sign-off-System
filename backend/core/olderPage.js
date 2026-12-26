@@ -14,6 +14,5 @@ function changedMeanwhile(res, body, stored, more = {}) {
         error: 'This was changed somewhere else after the page was opened, so your change was not saved. Load the page again (F5) to see what is saved now, then make your change once more.' });
     return true;
 }
-
 module.exports = { changedMeanwhile };
 // <Jun Kai end>

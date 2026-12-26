@@ -59,7 +59,7 @@ function switchParameterTab(tabId) {
 let parameterSnapshot = new Map();
 
 function parameterControls() {
-    return [...document.querySelectorAll('#parameter-adjustment-page [data-pa-group] :is(input, select, textarea), #tree-adjustment-page :is(input, select, textarea)[id]')] // Tree Settings shares the save
+    return [...document.querySelectorAll('#parameter-adjustment-page [data-pa-group] :is(input, select, textarea), #tree-adjustment-page :is(input, select, textarea)[id]:not([id^="tree3d-"])')] // the 2D fields of Tree Settings share the save
         .filter((control) => control.type !== 'file');
 }
 
@@ -108,8 +108,8 @@ function parameterControlName(control) {
 
 // Somebody else saved in between: the form takes what is saved now and keeps the changes of this page. The admin is asked about
 // what both changed. Gives false when the admin goes back: then the form and what it was opened with are as before
-async function takeSavedParameters(saved) {
-    const older = [parameterSnapshot, parameterLoaded, parameterForm], before = parameterSnapshot, mine = parameterValues();
+async function takeSavedParameters(saved, before = parameterSnapshot) {
+    const older = [parameterSnapshot, parameterLoaded, parameterForm], mine = parameterValues();
     populateParameterForm(saved);
     const now = parameterSnapshot, at = (values, control) => values.get(parameterControlKey(control));
     const changed = parameterControls().filter((control) => at(mine, control) !== at(before, control));
@@ -1019,7 +1019,7 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
         const back = await uiFileIsBack('pa-problem', '/api/admin/parameters', loadParameters);
         if (back) return setParameterStatus(back, 'error');
         const whole = all || !document.getElementById('pa-problem').hidden; // a damaged file is written new, with every setting
-        const payload = whole ? collectParameterForm() : changedParameters();
+        const payload = whole ? collectParameterForm() : changedParameters(), sent = parameterValues();
         if (!whole && !Object.keys(payload.seen).length) {
             await loadParameters();
             return setParameterStatus(tries ? 'The settings that were saved before stay.' : 'Nothing was saved, because there is no change on this page.', 'info');
@@ -1033,10 +1033,10 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
         });
         const data = await response.json();
         if (data.changed && !(await takeSavedParameters(data.parameters))) return setParameterStatus('Nothing was saved. Your changes are still on this page.', 'info'); // <Jun Kai/>
-        if (response.status === 409 && !whole && tries < 3) return await sendParameters(tries + 1, !data.changed); // <Jun Kai/> not changed: the file was damaged after this page was opened
+        if ((data.changed || data.builtIn) && !whole && tries < 3) return await sendParameters(tries + 1, data.builtIn); // <Jun Kai/> builtIn: the file was damaged after this page was opened
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to save parameters');
 
-        populateParameterForm(data.parameters || {}); // <Jun Kai/> one request: it holds the layout of the start screen too
+        await takeSavedParameters(data.parameters || {}, sent); // <Jun Kai/> what was typed since the click stays, not saved yet
         for (const id of ['pa-problem', 'treeadj-problem']) uiFileProblem(id, null); // <Jun Kai/> the file is new now
         setParameterStatus('Parameters and start screen layout saved successfully.', 'success');
     } catch (error) {
