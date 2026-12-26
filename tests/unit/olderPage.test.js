@@ -2,6 +2,7 @@
 // An admin page that was opened some time ago never undoes what somebody else saved since. The real routes, the real settings
 // files in a temp folder and the real scripts of the pages. MySQL and the document are stand ins. Run: npm run test:unit
 // <Jun Kai start>
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

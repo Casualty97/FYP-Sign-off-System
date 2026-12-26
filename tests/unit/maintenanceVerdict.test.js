@@ -2,6 +2,7 @@
 // Unit tests for what the Maintenance page and the header dot say (frontend/admin/js/maintenanceVerdict.js). The page
 // script needs nothing from a browser, so it runs here as it is. Run: npm run test:unit
 // <Jun Kai start>
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
