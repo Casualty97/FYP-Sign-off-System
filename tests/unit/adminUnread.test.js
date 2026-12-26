@@ -34,12 +34,11 @@ function pageOf(files, answers = {}) {
 
 test('Operating Hours: a mode that could not be read is not "Automatic mode: on", and it is asked for again', async () => {
     const p = pageOf(['js/historyLines.js', 'js/serverControl.js']);
-    await p.page.loadServerMode();
+    await p.page.loadAutomationStatus();
     assert.deepEqual([p.text('mode-status'), p.text('mode-description'), p.parts['auto-mode-toggle'].disabled, p.parts['manual-controls'].hidden, p.parts['now-controls'].hidden],
         ['Mode not known', 'The mode could not be read. The page tries again every minute.', true, true, true]);
     // the next refresh of the page reads it
-    p.answers['/server/mode'] = { mode: 'manual' };
-    p.answers['/automation'] = { automation: { enabled: true, mode: 'manual', events: [] } };
+    p.answers['/automation'] = { automation: { enabled: true, mode: 'manual', events: [] }, list: { unknown: false, key: 'k', schedules: [] }, plan: { error: 'x' } };
     p.page.renderAutomationStatus = () => {};
     await p.page.loadAutomationStatus();
     await settle();
