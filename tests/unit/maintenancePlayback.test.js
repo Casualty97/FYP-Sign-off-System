@@ -382,17 +382,17 @@ test('the snapshot reader keeps a valid alarm state and reads a database without
 const fiveMin = (a, b) => { const out = []; for (let t = a; t <= b; t += 5 * MIN) out.push({ t }); return out; };
 const stopsOf = (list) => Object.fromEntries(list.map((s) => [s.key, s]));
 
-test('the incident stops land on a snapshot before it opened, at its worst moment and after it closed', () => {
+test('the incident stops land on a snapshot before it opened and after it closed, and on the failed check at its worst moment', () => {
     const now = T0 + 6 * 60 * MIN;
     const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now).map((x) => ({ t: x.t + 20000 })),
         health: [row('server', T0 + 10 * MIN, 'ok'), row('server', T0 + 20 * MIN, 'down'), row('server', T0 + 30 * MIN, 'warn')], walks: [] };
     const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 60 * MIN }), now));
     assert.deepEqual([s.before.state, s.worst.state, s.after.state], ['saved', 'saved', 'saved']);
-    // the last snapshot at or before 5 minutes before the opening, the snapshot of the down round, the first one at or
-    // after 5 minutes after the close
+    // the last snapshot at or before 5 minutes before the opening, the down round itself (the snapshot nearest to it can be
+    // from before the failure), the first snapshot at or after 5 minutes after the close
     assert.equal(s.before.t, T0 - 10 * MIN + 20000);
     assert.ok(s.before.t < T0);
-    assert.equal(s.worst.t, T0 + 20 * MIN + 20000);
+    assert.equal(s.worst.t, T0 + 20 * MIN);
     assert.equal(s.after.t, T0 + 65 * MIN + 20000);
     assert.ok(s.after.t > T0 + 60 * MIN);
 });

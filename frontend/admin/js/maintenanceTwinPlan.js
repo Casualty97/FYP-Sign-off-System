@@ -282,19 +282,20 @@ const maintenanceTwinPlan = (() => {
 
     // One feedback as far as it had come at a past moment: only the parts that had ended by then (at, from rfDotItem), so
     // the same moment reads the same later on. A part without a time is left out. The answer had not gone out by then when
-    // one of its times is later, or when the visitor's screen left and nobody ever got one
+    // one of its times is later, or when the visitor's screen left and nobody ever got one. slow is left out: it is only known
+    // for a feedback whose journey somebody opened, and the same moment has to read the same for everybody
     const MAIL_TRY_MS = 150 * 1000; // no try of the email lasts longer (signOffNow.js EMAIL_TRY_MS)
     function asOf(item, until) {
         const by = (at) => Number.isFinite(at) && at <= until, after = (at) => Number.isFinite(at) && at > until;
         const end = item.end || {}, em = item.email || {};
-        const stages = (item.stages || []).map((s) => (by(s.at) ? s : { ...s, ms: null }));
+        const stages = (item.stages || []).map((s) => ({ ...s, slow: false, ms: by(s.at) ? s.ms : null }));
         const waiting = item.left || after(item.savedAt) || (item.stages || []).some((s) => after(s.at));
         const sending = by(em.from) && (em.state ? after(em.at) : em.due && until - em.from < MAIL_TRY_MS);
         return {
             ...item, stages,
             end: by(end.at) ? end : by(item.savedAt) ? { kind: 'ok', saved: true, text: 'Saved' } : { kind: '', saved: null, text: waiting ? 'No answer by then' : 'When it ended is not recorded' },
-            email: by(em.at) ? em : sending ? { state: 'going', text: 'Email on its way' } : { state: '' },
-            walls: (item.walls || []).filter((w) => w && by(w.at))
+            email: by(em.at) ? { ...em, slow: false } : sending ? { state: 'going', text: 'Email on its way' } : { state: '' },
+            walls: (item.walls || []).filter((w) => w && by(w.at)).map((w) => ({ ...w, slow: false }))
         };
     }
 

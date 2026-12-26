@@ -117,15 +117,16 @@ function walkKnownAt(t, steps, detail) {
 }
 
 // What the events of an incident said at the time, one entry for each time it opened: its title and severity then, and when
-// it got worse. The row only keeps the worst and the newest. An outage, a restart or an update that was put back is written
-// down after it was over (past). foundAt: a database outage was found when a check reached the database again, the others
-// at a later check that no event names (null). spansOf decides when it was open, this only gives the words
+// it got worse (with the title it had by then, since 27 Dec 2026). The row only keeps the worst and the newest. An outage, a
+// restart or an update that was put back is written down after it was over (past). foundAt: when that was, for a database
+// outage when a check reached the database again, for the others not known (null). spansOf decides when it was open, this only
+// gives the words
 function stretchesOf(events) {
     const out = [];
     let open = null;
     for (const e of [...(events || [])].sort((a, b) => a.id - b.id || 0)) {
         const d = e.detail || {};
-        if (open && e.type === 'severity' && d.to) open.worse = (open.worse || []).concat({ at: e.t, severity: d.to });
+        if (open && e.type === 'severity' && d.to) open.worse = (open.worse || []).concat({ at: e.t, severity: d.to, ...(d.title ? { title: d.title } : {}) });
         else if (open && e.type === 'resolved') {
             open.to = e.t;
             if (open.past) open.foundAt = d.reason !== 'database-back' ? null : d.endKnown === false ? timeOf(d.answeredBy) : open.to;
@@ -141,7 +142,8 @@ function stretchesOf(events) {
 // A sign off that is not saved ('down', the database) and a photo that is not ('warn', the server PC) are one incident, and
 // its row only keeps the newest state. The events hold the state as a severity (detector.js RULES.save). A critical one that
 // changes writes no event: it takes the state of a longer row of failed checks (incidents.js mergeIncident), so that is
-// counted from the saved checks. The alarm looks after the check, so the stop of the check itself still has the old state
+// counted from the saved checks. The live one counts in memory and begins again when the server restarts or the alarms are
+// switched off, which no row says. The alarm looks after the check, so the stop of the check itself still has the old state
 const isSave = (r) => r.detector === 'path' && r.subject === 'save';
 const savesAs = (state) => ({ state, title: (state === 'warn' ? RULES.save.warn : RULES.save).title });
 function withSaveState(s, walks) {
@@ -150,7 +152,7 @@ function withSaveState(s, walks) {
     let now = s.severity === 'warn' ? 'warn' : 'down', critical = now === 'down', last = null, inRow = 0, longest = 0;
     for (const c of [...checks, ...(s.worse || [])].sort((a, b) => a.at - b.at)) {
         if (c.severity) {
-            worse.push({ ...c, ...savesAs('down') });
+            worse.push({ ...savesAs('down'), ...c });
             [now, critical, longest] = ['down', true, inRow];
             continue;
         }

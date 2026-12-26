@@ -74,22 +74,25 @@ const maintenancePlayback = (() => {
     function saidAt(inc, t) {
         const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && !(num(x.to) <= t)).pop();
         if (!s || !s.title || !s.severity) return { later: true };
-        const worse = list(s.worse).filter((w) => num(w.at) <= t).pop();
-        const { title = s.title, severity, state } = worse || s;
-        return { title, severity, past: !!s.past, foundAt: s.foundAt, evidence: { state } };
+        const worse = list(s.worse).filter((w) => num(w.at) <= t), { severity, state } = worse[worse.length - 1] || s;
+        const named = worse.filter((w) => w.title).pop(); // an older event has no title
+        return { title: (named || s).title, titleAt: named ? num(named.at) : null, severity, past: !!s.past, foundAt: s.foundAt, evidence: { state } };
     }
-    // the words for an incident of a past moment (from stateAt). The facts that are not from then stand first, where a long
-    // title does not push them out of the row
+    // the words for an incident of a past moment (from stateAt). A title can hold a number that grew without an event (a tablet
+    // offline for 11 min), so it always says from when it is. That stands first, where a long title does not push it out of the row
     function faultName(inc) {
-        const title = inc.title || 'Incident';
-        if (inc.later) return "Today's title: " + title;
-        if (!inc.past) return title;
-        return 'Found out ' + (Number.isFinite(num(inc.foundAt)) ? maintenanceVerdict.when(num(inc.foundAt), num(inc.openedAt)).replace(/^(?=\d)/, 'at ') : 'later (time not recorded)') + ': ' + title;
+        const title = ': ' + (inc.title || 'Incident');
+        const at = (time) => (Number.isFinite(num(time)) ? maintenanceVerdict.when(num(time), num(inc.openedAt)).replace(/^(?=\d)/, 'at ') : '');
+        if (inc.away) return 'Not open then' + title;
+        if (inc.later) return 'Title as it is today' + title;
+        if (inc.past) return 'Written down ' + (at(inc.foundAt) || 'later (time not recorded)') + title;
+        return (at(inc.titleAt).replace(/^a/, 'A') || 'When it opened') + title;
     }
-    // the chosen incident (pin, from stateAt) in the words of the stop t, or of the nearer end when it was not open then
+    // the chosen incident (pin, from stateAt) in the words of the stop t. away: it was not open then, and has the words of its nearer end
     function pinAt(data, pin, t) {
         const end = num(pin.closedAt), at = Math.max(num(pin.openedAt), Number.isFinite(end) ? Math.min(t, end - 1) : t);
-        return stateAt(data, at).incidents.find((inc) => inc.id === pin.id && inc.openedAt === pin.openedAt) || pin;
+        const inc = stateAt(data, at).incidents.find((x) => x.id === pin.id && x.openedAt === pin.openedAt) || pin;
+        return Object.assign({}, inc, { away: !stateAt(data, t).incidents.some((x) => x.id === pin.id) });
     }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
@@ -214,7 +217,7 @@ const maintenancePlayback = (() => {
         // the last snapshot at or before the aim, never a later one
         const out = [stop('before', before, () => snaps.filter((t) => t <= before && t >= before - STOP_NEAR_MS).pop())];
         // the worst saved check or walk while it was open (up to the end of the loaded stretch while it is still open),
-        // then the snapshot of that round, still inside the incident
+        // when a snapshot near it says how the kiosk was. The stop is the failed check, because the nearest snapshot can be from before it
         const end = Number.isFinite(closed) ? closed : to;
         const peak = Number.isFinite(opened) && Number.isFinite(from) ? worst(d, Math.max(opened, from), end, knownOf) : null;
         if (Number.isFinite(peak)) {
@@ -223,7 +226,7 @@ const maintenancePlayback = (() => {
                 for (const t of snaps) {
                     if (t >= opened && t <= end && Math.abs(t - peak) <= STOP_NEAR_MS && (best === null || Math.abs(t - peak) < Math.abs(best - peak))) best = t;
                 }
-                return best;
+                return best === null ? null : peak;
             }));
         } else {
             const gone = Number.isFinite(opened) && (Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
@@ -265,7 +268,7 @@ const maintenancePlayback = (() => {
         const tablets = snap && snap.tablets ? snapTablets(snap.tablets, t) : null;
         const health = tablets ? st.health.filter((c) => c.key !== 'tablets').concat([tablets]) : st.health;
         const walls = snap && snap.walls ? snap.walls : null;
-        const out = maintenanceTwinPlan.model({ o: st.o, nodes, chips, health, walls, display: walls ? snap.display : '', wallsLoaded: true, now: t, failed: false });
+        const out = maintenanceTwinPlan.model({ o: st.o, nodes, chips, health, walls, display: walls ? snap.display : '', wallsLoaded: true, now: snap ? num(snap.t) : t, failed: false }); // the walls are as old as the snapshot says
         const parts = out.parts;
         Object.keys(parts).forEach((k) => {
             if (!parts[k]) return;
@@ -316,7 +319,7 @@ const maintenancePlayback = (() => {
         if (!list(data.journeys).length) return 'No feedback was recorded in this stretch';
         const n = fb.items.length + fb.more;
         const now = n ? n + ' feedback since the ' + (fb.from === num(data.from) ? 'start of this stretch' : 'moment before') + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
-        const after = fb.later === null ? 'what came in after this moment was not counted' : fb.later ? fb.later + (n ? ' more' : '') + ' came in after this moment' : '';
+        const after = fb.later === null ? 'what feedback came in after this moment was not counted' : fb.later ? fb.later + (n ? ' more' : ' feedback') + ' came in after this moment' : '';
         return [now, after].filter(Boolean).join(', ');
     }
 

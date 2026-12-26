@@ -905,7 +905,7 @@ function mtPlayGo(want, stop) {
 // The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times, as
 // far as each had come by that moment, the chip saying when it came. Only a slider that is still open on the same moment plays them. A chip opens the
 // journey, by the number of its feedback, because the feedback can be older than the Recent feedback list. No amber
-// "slow" step shows here: that needs each step's usual time, which the playback does not load.
+// "slow" step shows here (maintenanceTwinPlan.past): that needs each step's usual time, which the playback does not load.
 const MT_PLAY_DOTS = 3;
 const MT_PLAY_SETTLE_MS = 350;
 function mtPlayDots(my, t) {
