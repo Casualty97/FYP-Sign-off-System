@@ -730,7 +730,7 @@ test('nothing in the request changes what is read', async () => {
     const plain = (await ask('GET', LOCAL, { cookie })).json.local;
     const pushed = (await ask('GET', `${LOCAL}?dir=..%2F..%2F&server=..%2Fsecret&file=C%3A%5Cx&from=0&to=9999999999999&minutes=100000&limit=50`, { cookie })).json.local;
     assert.deepEqual(pushed.live.servers.map((s) => [s.key, s.state, s.at]), plain.live.servers.map((s) => [s.key, s.state, s.at]));
-    assert.deepEqual(Object.keys(pushed).sort(), ['at', 'audit', 'database', 'live', 'preserved', 'unavailable']);
+    assert.deepEqual(Object.keys(pushed).sort(), ['at', 'audit', 'database', 'itSupport', 'live', 'preserved', 'unavailable']);
     // the copies are listed with the reader's own folder and its own limit of 20: nothing is handed to it
     assert.deepEqual([pushed.preserved, savedCalls], [plain.preserved, [[], []]]);
     assert.equal(readingCalls.length, 2);

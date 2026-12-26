@@ -16,6 +16,8 @@
   "faultEmails": false,
   "fixDelayMinutes": 5,
   "localAi": true,
+  "itName": "",
+  "itReach": "",
   "detectors": {
     "spike": { "enabled": true, "sensitivity": 3 },
     "timeOfDay": { "enabled": true, "sensitivity": 3 },
