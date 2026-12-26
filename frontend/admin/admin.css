@@ -10675,7 +10675,7 @@ html[data-theme="dark"] .mt-twin {
 /* the three stops of the incident open at the moment shown: before it, its worst moment and after it */
 .mt-play-inc { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .mt-play-inc[hidden] { display: none; }
-.mt-play-inc-name { flex: 0 1 auto; min-width: 0; max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; color: var(--wg-ink); }
+.mt-play-inc-name { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-size: 13px; font-weight: 650; color: var(--wg-ink); }
 .mt-play-inc button { flex: 0 0 auto; height: 22px; padding: 0 8px; border: 1px solid var(--wg-line); border-radius: 8px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 13px; cursor: pointer; }
 .mt-play-inc button:hover:not(:disabled) { background: var(--theme-card-bg); }
 .mt-play-inc button:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }

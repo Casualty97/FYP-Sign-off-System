@@ -892,14 +892,12 @@ function mtPlayGo(want, stop) {
     P.tag.textContent = 'Playback · ' + when;
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
     if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
-    const fb = maintenancePlayback.journeysAt(p.data, p.stops, t, MT_PLAY_DOTS), n = fb.items.length + fb.more;
-    const said = !fb.known ? (fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read')
-        : !(p.data.journeys || []).length ? 'No feedback was recorded in this stretch'
-            : n ? n + ' feedback since the moment before' + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
+    const said = maintenancePlayback.journeysSay(p.data, maintenancePlayback.journeysAt(p.data, p.stops, t, MT_PLAY_DOTS));
     const st = maintenancePlayback.stateAt(p.data, t), alarms = maintenancePlayback.alarmsSay(st.o.alarms);
     // a moment picked on the slider chooses the incident open then, unless the chosen one is still open in the same
     // stretch (a reopened incident is a new stretch, with its own three stops)
     if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
+    if (p.pin) p.pin = maintenancePlayback.pinAt(p.data, p.pin, t); // its title can change while it is open
     mtPlayStopsShow(p, stop);
     P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
@@ -912,10 +910,10 @@ function mtPlayGo(want, stop) {
     p.settle = setTimeout(() => mtPlayDots(p, t), MT_PLAY_SETTLE_MS);
 }
 
-// The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times,
-// the chip saying when it came. Only a slider that is still open on the same moment plays them. A chip opens the
+// The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times, as
+// far as each had come by that moment, the chip saying when it came. Only a slider that is still open on the same moment plays them. A chip opens the
 // journey, by the number of its feedback, because the feedback can be older than the Recent feedback list. No amber
-// "slow" step shows here: that needs each step's usual time, which the playback does not load.
+// "slow" step shows here (maintenanceTwinPlan.past): that needs each step's usual time, which the playback does not load.
 const MT_PLAY_DOTS = 3;
 const MT_PLAY_SETTLE_MS = 350;
 function mtPlayDots(my, t) {
@@ -924,7 +922,7 @@ function mtPlayDots(my, t) {
         const fb = maintenancePlayback.journeysAt(my.data, my.stops, t, MT_PLAY_DOTS);
         const items = fb.items.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
         const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
-        const plans = maintenanceTwinPlan.past(items, (it) => 'Then · ' + clock(it.receivedAt));
+        const plans = maintenanceTwinPlan.past(items, (it) => 'Then · ' + clock(it.receivedAt), t);
         const row = (id) => fb.items.find((t) => String(t.id) === id);
         if (plans.length) mt.twin.pulse(plans, (id) => { if (mt.play === my) { mtTwinSmaller(); rfOpen(id, row(id)); } });
     } catch (err) {
@@ -938,8 +936,7 @@ function mtPlayStopsShow(p, current) {
     const P = mt.el.play;
     P.inc.hidden = !p.pin;
     if (!p.pin) return;
-    P.incName.textContent = p.pin.title || 'Incident';
-    P.incName.title = p.pin.title || '';
+    P.incName.textContent = P.incName.title = maintenancePlayback.faultName(p.pin);
     maintenancePlayback.incidentStops(p.data, p.pin, mtPlayNow()).forEach((s) => {
         const b = P.inc.querySelector('[data-stop="' + s.key + '"]'), why = MT_STOP_WHY[s.state];
         if (!b) return;
