@@ -116,6 +116,8 @@ function holeText(hole, ref) {
 const soRecording = (recording) => (!recording ? 'Whether the kiosk was recording at that time could not be read just now.' : recording.known ? '' : 'Whether the kiosk was recording at that time is not known.');
 
 const SO_OFF = 'New sign offs are not recorded now, because that is switched off on the server.';
+// The row of a sign off is written when it is over, up to a minute after the screen of the visitor left
+const soSaving = ({ at, to, off }) => (!off && miMs(at) - to < 120000 ? 'A sign off that is still being saved is not listed yet. Search again in a minute.' : '');
 // The answer when no sign off is recorded between from and to, from the answer of the server (GET /api/admin/twin/find). It
 // tells what is recorded about that time, says what could not be read, and never that nobody came. moment: the time that was
 // asked for, or the end of a stretch
@@ -131,7 +133,7 @@ function noneText({ at, kept_days: days, from, to, before, after, recording, aro
         // the feedback can be saved without a journey: its row is written after it, into the same database
         todo: closed === true ? null : 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.',
         lines: [
-            ...kept, ...nearest, ...holes.map((h) => holeText(h, from)),
+            soSaving({ at, to, off }), ...kept, ...nearest, ...holes.map((h) => holeText(h, from)),
             soRecording(recording),
             !around ? 'Whether the kiosk was open then could not be read just now.' : closed === null ? 'Whether the kiosk was open then is not recorded.'
                 : closed ? 'The kiosk was closed ' + (closed === 'part' ? 'for a part of' : 'at') + ' that time.' : '',
