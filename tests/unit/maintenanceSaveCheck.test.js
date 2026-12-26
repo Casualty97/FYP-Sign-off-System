@@ -159,7 +159,8 @@ test('a disk that hangs is a photo fault, never a sign off that is down, and its
     waiting[0](); // the disk goes on
     await new Promise((resolve) => { setTimeout(resolve, 30); });
     const next = check.run({ trigger: 'button' });
-    while (waiting.length < 2) await new Promise(setImmediate);
+    for (let i = 0; i < 500 && waiting.length < 2; i++) await new Promise(setImmediate);
+    assert.equal(waiting.length, 2, 'a new write starts once the old one is over');
     waiting[1]();
     assert.equal((await next).state, 'ok');
 });
