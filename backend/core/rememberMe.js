@@ -70,6 +70,8 @@ function cookieOptions(req, maxAge) {
 function issue(req, res, user, done) {
     db().all('SELECT password_hash FROM admin_users WHERE id = ?', [user.id], (err, rows) => {
         if (err || !rows || !rows[0]) return done(err || new Error('Account not found'));
+        // the account was changed while its old password was checked: this sign-in ends, so nothing is kept for it
+        if (adminSessions.isEnded(req.session)) return done(new Error('The account was changed during the sign in'));
         const now = Date.now();
         const token = crypto.randomBytes(32).toString('base64url');
         const record = {

@@ -146,6 +146,15 @@ test('an admin who edits their own account stays signed in here, with the new na
     assert.equal(sessions.isEnded(old), true);
 });
 
+test('an own edit that was on its way while somebody else changed or deleted the account does not bring the sign-in back', () => {
+    sessions.reset();
+    const target = { id: 7, username: 'user7', role: 'system_admin' };
+    const own = request(signIn(7, { role: 'system_admin' }));
+    sessions.end(7); // root deleted the account, or gave it a new password or another role
+    sessions.accountChanged(own, target, { username: 'renamed' });
+    assert.deepEqual([sessions.isEnded(own.session), own.session.user.username], [true, 'user7']);
+});
+
 test('a kept sign-in that was checked before the change of the account ends, one after it goes on', async () => {
     sessions.reset();
     const ACCOUNT = { id: 7, username: 'staff', role: 'IT_staff', password_hash: 'stored' };
@@ -177,9 +186,10 @@ test('the sign in page: a password that was checked before the change of the acc
     await new Promise((resolve) => server.once('listening', resolve));
     t.after(() => server.close());
     const base = `http://127.0.0.1:${server.address().port}`;
-    const login = async () => {
-        const answer = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'staff', password: 'x' }) });
-        return [answer.status, answer.headers.get('set-cookie').split(';')[0]];
+    const login = async (more) => {
+        const answer = await fetch(`${base}/api/admin/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'staff', password: 'x', ...more }) });
+        const cookies = answer.headers.getSetCookie().map((one) => one.split(';')[0]);
+        return [answer.status, cookies.find((one) => one.startsWith('connect.sid')), cookies.some((one) => one.startsWith(`${rememberMe.COOKIE}=`))];
     };
     const me = async (cookie) => (await fetch(`${base}/me`, { headers: { cookie } })).status;
     const [status, first] = await login();
@@ -187,7 +197,13 @@ test('the sign in page: a password that was checked before the change of the acc
     between = () => sessions.end(7);
     const [, late] = await login();
     assert.deepEqual([await me(late), await me(first)], [401, 401]);
+    // the token of "keep me signed in" would carry the new password, although the old one was typed
+    db.all = (sql, params, done) => done(null, [{ password_hash: 'the new one' }]);
+    t.mock.method(console, 'warn', nothing);
+    const [, kept, token] = await login({ remember: true });
+    assert.deepEqual([await me(kept), token], [401, false]);
     between = nothing;
     assert.equal(await me((await login())[1]), 200, 'and the next one works');
+    assert.equal((await login({ remember: true }))[2], true, 'and is kept');
 });
 // <Jun Kai end>

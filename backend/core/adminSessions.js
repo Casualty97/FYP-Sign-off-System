@@ -48,8 +48,9 @@ function accountChanged(req, target, { username, role, passwordChanged } = {}) {
     const renamed = username !== undefined && username !== target.username;
     const newRole = role !== undefined && role !== target.role;
     if (!renamed && !newRole && !passwordChanged) return;
+    // a sign-in that somebody else ended while this edit was on its way stays ended
+    const own = req.session && req.session.user && key(req.session.user.id) === key(target.id) && !isEnded(req.session);
     end(target.id);
-    const own = req.session && req.session.user && key(req.session.user.id) === key(target.id);
     if (!own) return;
     if (renamed) req.session.user.username = username;
     if (newRole) req.session.user.role = role;
