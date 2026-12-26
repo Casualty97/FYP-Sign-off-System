@@ -111,7 +111,7 @@ test('a step that names a page only a System Admin can open says so', () => {
             }
         }
     }
-    assert.deepEqual([...named].sort(), ['Feedback QR Code', 'Mail Account', 'Operating Hours', 'Questions', 'Visitor Data Archive']);
+    assert.deepEqual([...named].sort(), ['Mail Account', 'Operating Hours', 'Questions', 'Visitor Data Archive']);
 });
 
 test('no answer of the rules or the local AI brings "Nothing to do yet" back to a visitor path fault', () => {

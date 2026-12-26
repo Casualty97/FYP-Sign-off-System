@@ -10918,6 +10918,37 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-local-do .mt-go-tell { margin: 12px 0 0; }
 .mt-next .inc-team { margin-top: 10px; font-size: 14px; line-height: 1.45; }
 .mt-next .inc-team li { margin-top: 4px; }
+/* the card of a silent tablet (incidentCard in incidents.js), in the fault panel and in the incident file */
+.inc-card { font-size: 14px; line-height: 1.45; }
+.inc-card p { margin: 6px 0 0; }
+.mt-next:has(> .inc-card) { margin-top: 0; padding-top: 0; border-top: 0; }
+.mt-next .inc-card h5, .inc-card h5 { margin: 12px 0 6px; font-size: 15px; font-weight: 700; line-height: 1.35; }
+.inc-card strong, .inc-card b, .inc-card .mt-go-q { font-weight: 700; }
+.mt-short .inc-card .mt-go-q { margin: 0; font-size: 16px; line-height: 1.35; }
+.inc-lead { display: grid; }
+.inc-lead > span { grid-area: 1 / 1; }
+.inc-lead > span[data-off] { visibility: hidden; }
+.inc-cases { border: 1px solid var(--wg-line); border-radius: 10px; background: var(--theme-card-bg); overflow: hidden; }
+.inc-case + .inc-case { border-top: 1px solid var(--wg-line); }
+.inc-case > summary, .inc-more > summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10px; align-items: center; gap: 2px 12px; min-height: 40px; padding: 6px 12px; cursor: pointer; list-style: none; }
+.inc-card summary::-webkit-details-marker { display: none; }
+.inc-case > summary::after, .inc-more > summary::after { content: ""; width: 7px; height: 7px; border: solid var(--wg-soft); border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.inc-card details[open] > summary::after { rotate: 225deg; }
+.inc-card summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: -2px; border-radius: 9px; }
+.inc-case > ul { margin: 0; padding: 2px 14px 12px 28px; }
+.inc-case li + li { margin-top: 5px; }
+.inc-more { margin-top: 12px; border: 1px solid var(--wg-line); border-radius: 10px; }
+.inc-more > summary > span { color: var(--wg-soft); }
+.inc-more > .inc-cases { margin: 4px 10px 0; }
+.inc-more > p { margin: 8px 12px; }
+/* as high with an answer as without one, so an answer that comes late moves nothing */
+.inc-address { display: flex; align-items: center; gap: 14px; box-sizing: border-box; min-height: 152px; margin-top: 12px; padding: 12px; border: 1px solid var(--wg-line); border-radius: 10px; background: var(--theme-card-bg); }
+.inc-address img { flex: none; border-radius: 4px; background: #fff; }
+.inc-address b { font-size: 15px; }
+.inc-url { overflow-wrap: anywhere; user-select: all; }
+.inc-card .inc-card-all { font-size: 14px; }
+.inc-card:has(details:not([open])) .inc-card-all > span + span, .inc-card:not(:has(details:not([open]))) .inc-card-all > span:first-child { display: none; }
+@media (max-width: 560px) { .inc-case > summary, .inc-more > summary { grid-template-columns: minmax(0, 1fr) 10px; } .inc-case > summary > span, .inc-more > summary > span { grid-row: 2; } .inc-case > summary::after, .inc-more > summary::after { grid-row: 1 / 3; grid-column: 2; } .inc-address { flex-direction: column; align-items: flex-start; min-height: 368px; } }
 .mt-walk-all { font-size: 14px; line-height: 1.5; }
 .mt-walk-all p { margin: 6px 0 0; }
 .mt-walk-all .mt-soft { font-size: 13px; color: var(--wg-soft); }
@@ -11230,7 +11261,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
    printed, over the full width of the paper, in black on white, without its buttons */
 @media print {
     html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; }
-    html.mt-print-file #mt-file .mt-x, html.mt-print-file #mt-file .mt-file-foot { display: none !important; }
+    html.mt-print-file #mt-file .mt-x, html.mt-print-file #mt-file .mt-file-foot, html.mt-print-file #mt-file .inc-card-all { display: none !important; }
+    html.mt-print-file #mt-file :is(.inc-case, .inc-address) { break-inside: avoid; }
     html.mt-print-file, html.mt-print-file :has(#mt-file) { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; border: 0 !important; background: #fff !important; box-shadow: none !important; transform: none !important; animation: none !important; color-scheme: light !important; }
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
     html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; animation: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
