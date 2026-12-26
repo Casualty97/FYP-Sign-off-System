@@ -141,6 +141,11 @@ test('sign offs that could not be recorded were not timed, so no cause is ruled 
     assert.ok(!(await verdicts({ notRecorded: 1 })).includes('ruled-out'));
     const { out } = await run(INC, data, archives, { notRecorded: 1 });
     assert.match(out.causes.find((c) => c.cause === 'queue').because, /Some sign offs are not in the records, so they were not timed\.$/);
+    // rows that waited for the database are lost when the server is started again meanwhile, and nobody can count those
+    assert.ok(!(await verdicts({ databaseDown: true })).includes('ruled-out'));
+    const down = (await run(INC, data, archives, { databaseDown: true })).out;
+    assert.match(cause(down, 'queue').because, /The database was down in this time, so some sign offs may be missing here, and those were not timed\.$/);
+    assert.doesNotMatch(cause(down, 'gate').because, /missing here/, 'what the others show still stands');
 });
 
 test('a read cut at its row limit never rules a cause out', async () => {
@@ -270,6 +275,7 @@ test('one very long wait in a short stretch is not ruled out (review finding d)'
     // a row limit makes ruled out into not checked, but a very long wait that was seen stays shown
     const cut = await run(DB_SLOW, data, {}, { journeysCut: true });
     assert.equal(cause(cut.out, 'save').verdict, 'not-widespread');
+    assert.match(cause(cut.out, 'save').because, / The read stopped at its row limit, so the later sign offs were not timed\.$/);
     // a long gate wait reads the archive runs and says what they show
     const gate = await run(INC, { journeys: rows(3, (i) => ({ gate_ms: i === 0 ? 900 : 3 })), health: [] }, { archives: [{ s: T0, f: T0 + 9 * MIN, status: 'done', delete_records: 1 }] });
     assert.equal(gate.used.archives, 1);

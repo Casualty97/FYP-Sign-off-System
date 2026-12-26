@@ -64,8 +64,9 @@ const maintenanceImpact = (() => {
                 // a sign off that nobody could check is not counted as lost
                 if ((d.unknown || n) && !d.saved && !r.journeysCut) out.lead = (all === 1 ? 'The one sign off' : 'None of the ' + all + ' sign offs') + ' sent ' + span + (all === 1 ? ' is not known to be saved.' : ' is known to be saved.');
                 else out.lead = (r.journeysCut || d.unknown || n ? 'At least ' : '') + d.saved + ' of ' + plural(all, 'sign off') + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved.';
+                // rows can be lost while the database is down. Said in this first sentence, because the top of the file shows only this one
+                if (r.databaseDown) out.lead = 'The database was down in this time, so only the sign offs that the server knows of are counted: ' + out.lead[0].toLowerCase() + out.lead.slice(1);
                 if (n) out.lines.push(plural(n, 'sign off') + (n === 1 ? ' is' : ' are') + ' not in the records, so this file cannot say whether ' + (n === 1 ? 'it was' : 'they were') + ' saved.' + (d.unknown ? '' : LOOK));
-                if (r.databaseDown) out.lines.push('The database was down in this time, so there may have been more sign offs than these.');
                 if (d.late) out.lines.push(plural(d.late, 'sign off') + (d.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
                 if (d.answeredError) out.lines.push((d.answeredError === d.saved ? (d.saved === 1 ? 'It' : 'All the saved ones') : d.answeredError + ' of the saved ones') + ' got an error as the answer after the save. No thank you email is recorded for ' + (d.answeredError === 1 ? 'it' : 'them') + ', and the visitor may think it was not saved or may have sent it again.');
                 if (d.unknown) out.lines.push('For ' + plural(d.unknown, 'sign off') + ' it is not known whether ' + (d.unknown === 1 ? 'it was' : 'they were') + ' saved: the connection to the database broke during the save, or the end of the save was not recorded.' + LOOK);
