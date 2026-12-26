@@ -144,6 +144,8 @@ function goBackToStyle() {
 function finalSubmit() {
     const submitBtn = document.querySelector('#confirmation-page .consent-button');
     const originalText = submitBtn.innerHTML;
+    const mine = userData; // <Jun Kai/> a late answer does nothing when this visitor has left
+    submitButtonContent = originalText; // <Jun Kai/> nextVisitor.js
     document.body.classList.add('submitting-feedback');
     
     submitBtn.innerHTML = `
@@ -161,12 +163,14 @@ function finalSubmit() {
         clearTimeout(inactivityTimer);
         inactivityTimer = null;
     }
+    startInactivityTimer(); // <Jun Kai/> a sign off that gets no answer does not keep the name on the screen for ever
     
     // Save photos and submit data only when user confirms
     Promise.all([
         saveOriginalPhoto(),
         saveProcessedPhoto()
     ]).then(() => {
+        if (mine !== userData) return new Promise(() => {}); // <Jun Kai/> never send the next visitor's data
         // Send final submission to server
         return fetch('/api/feedback/submit-feedback', {
             method: 'POST',
@@ -182,6 +186,7 @@ function finalSubmit() {
         });
     }).then(response => response.json())
     .then(data => {
+        if (mine !== userData) return; // <Jun Kai/>
         if (data.success === false) {
             const validationMessage = Array.isArray(data.errors)
                 ? data.errors.map(error => error.message).join('\n')
@@ -208,8 +213,10 @@ function finalSubmit() {
         submitBtn.disabled = false;
         document.body.classList.remove('submitting-feedback');
         setRpBearMood(null);
+        signOffSent(submissionData); // <Jun Kai/> nextVisitor.js
     })
     .catch(error => {
+        if (mine !== userData) return; // <Jun Kai/>
         console.error('Error submitting feedback:', error);
         showFormAlert('confirmation-form-alert', error.message || 'Error submitting feedback. Please try again.');
         
@@ -503,6 +510,7 @@ function launchVisitorMilestoneConfetti(visitorNumber) {
 }
 
 async function setupVisitorMilestone(data = {}) {
+    const mine = userData; // <Jun Kai/>
     let visitorNumber = Number(data.visitorNumber);
     const optimisticPledgeCount = userData.pledgeSkipped ? 0 : 1;
 
@@ -511,6 +519,7 @@ async function setupVisitorMilestone(data = {}) {
 
     try {
         const snapshot = await fetchCelebrationImpactSnapshot();
+        if (mine !== userData) return; // <Jun Kai/> the next visitor is here
         if (!Number.isFinite(visitorNumber) || visitorNumber <= 0) {
             // Fall back to the refreshed tree count if the submit response has no visitor number - changes made by nick
             visitorNumber = Math.max(1, Number(snapshot.treeLeaves || 0));
@@ -910,6 +919,7 @@ function refreshVisitorPassportHistory(data) {
             if (!response.ok || !result.success) {
                 throw new Error(result.error || 'Unable to load visitor passport');
             }
+            if ((userData.email || '').trim() !== email) return; // <Jun Kai/> the next visitor is here
             renderVisitorPassportHistory(result.passport, data);
         } catch (error) {
             console.warn('Visitor passport history unavailable:', error);
