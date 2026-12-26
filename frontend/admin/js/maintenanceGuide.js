@@ -78,7 +78,7 @@ const maintenanceGuide = (() => {
             'download-asked': (f, t) => 'A download was asked for at ' + t(f.at) + '. Whether it ran is not recorded.',
             'download-done': (f, t) => 'A download was done at ' + t(f.at) + '. Its start is not recorded.',
             'cleanup-started': (f, t) => 'A clean up was started at ' + t(f.at) + '. Its end is not recorded.',
-            'delete-done': (f, t) => 'A delete of archived records was done at ' + t(f.at) + '. Its start is not recorded.'
+            'delete-done': (f, t) => 'A delete of archived records ended at ' + t(f.at) + '. Its start is not recorded.'
         },
         cause: {
             pool: 'requests waited for a free database connection', blocked: 'a server was blocked and could not answer',
