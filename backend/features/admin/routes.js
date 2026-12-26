@@ -295,7 +295,7 @@ const {
 } = require('../analysis/flagged');
 const badgeEmailTemplateStore = require('../email/templateStore');
 const parametersConfigStore = require('../parameters/store');
-const { checkedRules } = require('../parameters/visitorPage'); // <Jun Kai/> refuses what would stop every visitor
+const { checkedRules } = require('../parameters/visitorPage'); // <Jun Kai/> refuses what would stop visitors
 const { normalizeTree3dParameters, mergeTree3dParameters, MUSIC_TRACK_FOLDER: TREE3D_MUSIC_FOLDER,
     MUSIC_EXTENSIONS: TREE3D_MUSIC_EXTENSIONS, MUSIC_MAX_MB: TREE3D_MUSIC_MAX_MB } = require('../parameters/tree3d');
 const { normalizeTreeStageMode, normalizeLeafThresholds } = require('../parameters/treeStage');
