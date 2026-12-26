@@ -98,6 +98,9 @@ function policyClock(time) {
     return Number.isFinite(Number(h)) && m ? `${Number(h) % 12 || 12}:${m} ${Number(h) % 24 < 12 ? 'am' : 'pm'}` : String(time);
 }
 
+// one period of the calendar: "9:00 am to midnight"
+const policySpan = (s) => `${policyClock(s.from)} to ${s.to === '24:00' ? 'midnight' : policyClock(s.to)}`;
+
 function policyHoursText(p) {
     if (policyIsAllDay(p)) return 'All day';
     return `${policyClock(p.start_time)} to ${policyClock(p.end_time)}${String(p.end_time) <= String(p.start_time) ? ' next day' : ''}`;
@@ -490,7 +493,7 @@ function policyCloseWarning(check) {
     if (check.days) {
         const day = (d) => policyDateText(d.date).replace(/ \d{4}$/, '');
         parts.push(['Open hours in the next 7 days with this change:',
-            ...check.days.map((d) => `${day(d)}: ${d.open.length ? d.open.map((p) => `${p.from} to ${p.to}`).join(', ') : 'closed'}`)].join('\n'));
+            ...check.days.map((d) => `${day(d)}: ${d.open.length ? d.open.map(policySpan).join(', ') : 'closed'}`)].join('\n'));
     }
     return parts.join('\n\n');
 }
@@ -866,9 +869,9 @@ function policyCalendarDay(day, preview) {
         if (last && last.endMin === s.startMin) { last.endMin = s.endMin; last.to = s.to; } else periods.push({ ...s });
     }
     let hours = '';
-    if (periods.length === 1) hours = `${periods[0].from} to ${periods[0].to}`;
-    else if (periods.length === 2) hours = `${periods[0].from} to ${periods[0].to}, ${periods[1].from} to ${periods[1].to}`;
-    else if (periods.length > 2) hours = `${periods.length} periods from ${periods[0].from}`;
+    if (periods.length === 1) hours = policySpan(periods[0]);
+    else if (periods.length === 2) hours = periods.map(policySpan).join(', ');
+    else if (periods.length > 2) hours = `${periods.length} periods from ${policyClock(periods[0].from)}`;
     else if (segments.length) hours = segments.reduce((sum, s) => sum + s.endMin - s.startMin, 0) >= 1440 ? 'Off hours all day' : 'Off hours'; // <Jun Kai/> a Stop time is only recorded for now
     const long = new Date(y, m - 1, d).toLocaleDateString('en-SG', { weekday: 'long', day: 'numeric', month: 'long' });
     const words = day.date < preview.today ? 'a past day.' : deciding.length ? `${deciding.map((s) => s.name).join(', ')}. ${hours}.` : 'No policy decides this day.'; // <Jun Kai/>
@@ -984,7 +987,7 @@ function renderPolicyPreview(preview) {
     const tip = document.getElementById('policy-tip');
     if (tip) tip.hidden = true; // <Jun Kai/> its bar goes away
     const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.slot : null;
-    const axis = ['00:00', '06:00', '12:00', '18:00', '24:00'].map((t, i) => `<span style="left:${i * 25}%">${t}</span>`).join('');
+    const axis = ['midnight', '6 am', 'noon', '6 pm', 'midnight'].map((t, i) => `<span style="left:${i * 25}%">${t}</span>`).join('');
     const rows = preview.days.map((day) => {
         const [y, m, d] = day.date.split('-').map(Number);
         const isToday = day.date === preview.today;
@@ -992,8 +995,8 @@ function renderPolicyPreview(preview) {
         // manual mode pauses the policies, so nothing is drawn
         const segments = preview.manual ? '' : day.segments.map((s) => {
             const what = s.on ? 'Active: the kiosk runs' : 'Stop: off hours'; // <Jun Kai/> a Stop time is only recorded for now
-            const when = `${s.from} to ${s.to}, priority ${s.position}`;
-            const words = `${label}, ${s.from} to ${s.to}: ${s.name}, ${s.on ? 'kiosk runs' : 'off hours'}, priority ${s.position}`;
+            const when = `${policySpan(s)}, priority ${s.position}`;
+            const words = `${label}, ${policySpan(s)}: ${s.name}, ${s.on ? 'kiosk runs' : 'off hours'}, priority ${s.position}`;
             return `<span class="policy-seg policy-seg-${s.on ? 'on' : 'stop'}" role="img" style="left:${(s.startMin / 14.4).toFixed(3)}%;width:${((s.endMin - s.startMin) / 14.4).toFixed(3)}%${s.on ? `;background:${policyColor(s)[1]}` : ''}" tabindex="0" data-slot="${day.date}-${s.startMin}" data-name="${escapeHtmlSafe(s.name)}" data-what="${escapeHtmlSafe(what)}" data-when="${escapeHtmlSafe(when)}" aria-label="${escapeHtmlSafe(words)}"><span class="policy-seg-label">${escapeHtmlSafe(s.name)}</span></span>`;
         }).join('');
         const now = isToday ? `<span class="policy-now" style="left:${(preview.nowMin / 14.4).toFixed(3)}%"></span>` : '';
