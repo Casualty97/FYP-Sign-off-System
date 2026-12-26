@@ -2305,6 +2305,8 @@ html[data-theme="dark"] .dt-screen-note { background: #1e293b; color: #cbd5e1; }
 .dt-vip-help { margin: 8px 0 0; }
 .ui-status-slot.dt-vip-status { margin-top: 10px; min-height: 0; }
 .ui-status-slot.dt-vip-status:empty { display: none; }
+.dt-vip-other { display: block; font-size: 14px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
+.dt-vip-other .ui-btn { display: flex; height: auto; min-height: 36px; margin-top: 8px; white-space: normal; overflow-wrap: anywhere; }
 .dt-vip-list { margin-top: 8px; }
 .dt-vip-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
 .dt-vip-row + .dt-vip-row { border-top: 1px solid var(--theme-border-color); }
@@ -8441,6 +8443,19 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 
 /* sidebar: stays in view while a long page scrolls, and scrolls by itself when every group is unfolded */
 /* no overscroll-behavior: contain, because Chrome then stops the mouse wheel over a sidebar that has little or nothing to scroll, and the page behind stays put */
+/* the way past the menu for the keyboard, out of sight until it is reached; the heading it leads to shows a ring */
+.nav-skip { position: fixed; top: 12px; left: 12px; z-index: 5000; }
+.nav-skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+.page.active:focus, .page.active :is(h1, h2)[tabindex="-1"]:focus { outline: none; }
+.page.active:focus-visible, .page.active :is(h1, h2)[tabindex="-1"]:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 4px; border-radius: 4px; }
+/* a field that gets the keyboard stops above the Save bar of its page or window, not behind it. The bar takes 74 px of the window,
+   109 with a second row, up to 168 in a narrow window, and 225 while it asks for the password */
+html:has(.page.active :is(.pa-savebar, .va-savebar:not([hidden]))) { scroll-padding-bottom: 128px; }
+html:has(.page.active .va-savebar:not([hidden]) .va-savebar-confirm:not([hidden])) { scroll-padding-bottom: 240px; }
+@media (max-width: 640px) { html:has(.page.active :is(.pa-savebar, .va-savebar:not([hidden]))) { scroll-padding-bottom: 184px; } }
+.policy-modal:has(.policy-modal-footer), .va-dialog-body:has(.users-dialog-error) { scroll-padding-bottom: 88px; }
+/* the buttons on the bar stand in that room themselves; Tab onto them moves nothing */
+:is(.pa-savebar, .va-savebar, .policy-modal-footer) :is(button, input) { scroll-margin-bottom: -240px; }
 .sidebar { position: sticky; top: 14px; align-self: flex-start; flex-shrink: 0; box-sizing: border-box; width: 248px; max-height: calc(100vh - 106px); margin: 14px 0 14px 14px; padding: 14px 0 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.45) transparent; border: 1px solid var(--l3-edge); border-radius: 20px; background: var(--l3-nav); box-shadow: var(--l3-shadow); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
 .sidebar-section { margin-bottom: 4px; }
 .sidebar-section[hidden], .sidebar-section.nav-section-miss { display: none; }
@@ -8454,9 +8469,9 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .nav-label { flex: 1; min-width: 0; }
 /* a page the search found by the name it had before the redesign shows that name on a second line */
 .nav-item.nav-hit-was { flex-wrap: wrap; row-gap: 2px; }
-.nav-item.nav-hit-was::after { content: "Was: " attr(data-was); flex-basis: 100%; padding-left: 29px; font-size: 12px; font-weight: 400; opacity: 0.8; }
+.nav-item.nav-hit-was::after { content: "Was: " attr(data-was); flex-basis: 100%; padding-left: 29px; font-size: 12px; font-weight: 400; }
 .nav-item.nav-hit-also { flex-wrap: wrap; row-gap: 2px; } /* <Jun Kai/> a search hit on something the page holds */
-.nav-item.nav-hit-also::after { content: "Has: " attr(data-also); flex-basis: 100%; padding-left: 29px; font-size: 12px; font-weight: 400; opacity: 0.8; }
+.nav-item.nav-hit-also::after { content: "Has: " attr(data-also); flex-basis: 100%; padding-left: 29px; font-size: 12px; font-weight: 400; }
 
 /* a group heading is a button that folds the group; folded, it shows how many pages it holds */
 .nav-group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 9px 12px; border: 0; border-radius: 10px; background: transparent; font: inherit; letter-spacing: inherit; color: inherit; text-align: left; cursor: pointer; transition: background-color 0.15s ease; }
@@ -9052,6 +9067,7 @@ html[data-theme="dark"] .theme-row-dots span { box-shadow: inset 0 0 0 1px rgba(
 #theme-settings-page .theme-control-label { grid-area: label; align-self: end; font-size: 14px; font-weight: 600; }
 #theme-settings-page .theme-control-description { grid-area: text; align-self: start; margin: 0; font-size: 13px; font-style: normal; color: var(--color-dark-gray); }
 #theme-settings-page .theme-control-input { grid-area: input; max-width: 440px; }
+#theme-settings-page .theme-control-hint { grid-column: 1 / -1; margin: 6px 0 0; font-size: 14px; }
 #theme-settings-page .selector-count { margin-left: 0; font-size: 12px; font-weight: 500; color: var(--color-muted); }
 #theme-settings-page .theme-swatch-button { width: 30px; height: 30px; border-color: var(--theme-border-color); background: var(--theme-card-bg); }
 #theme-settings-page .theme-swatch-button.selected { border-color: var(--l3-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--l3-focus) 25%, transparent); }
