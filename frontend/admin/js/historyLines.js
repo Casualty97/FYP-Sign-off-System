@@ -15,6 +15,7 @@ const HISTORY_STARTED = { 'pc-start': 'Started: PC switched on', restart: 'Start
 // type -> [label, dot, group]; group 'power' = starts and stops of the programs and the PC, 'schedule' = policies and mode
 const HISTORY_TYPES = {
     sleep: ['PC went to sleep', 'warn', 'power'], wake: ['PC woke up', 'ok', 'power'], pause: ['Programs paused', 'warn', 'power'],
+    clock: ['PC clock changed', 'warn', 'power'],
     'kiosk-down': ['Kiosk server not answering', 'down', 'power'], 'kiosk-up': ['Kiosk server answers again', 'ok', 'power'],
     hibernate: ['Hibernated the PC (Stop button)', 'warn', 'power'],
     off: ['Off hours started (recorded)', 'warn', 'schedule'], on: ['On hours started', 'ok', 'schedule'],
