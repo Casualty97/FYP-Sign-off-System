@@ -623,6 +623,22 @@ test('a photo that is still being read when its visitor leaves says nothing to t
     }
 });
 
+test('a second look into the camera app that brings no photo, or one that is not allowed, does not throw the first one away', async () => {
+    for (const second of [[], [{ name: 'a.txt', type: 'text/plain', size: 10, data: 'x' }]]) {
+        const page = openPage();
+        const waiting = slowFace(page);
+        page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+        pick(page, picked('a.jpg'));
+        await settle();
+        Object.assign(page.get('photo-input'), { files: second, value: '' });
+        page.run("handlePhotoUpload({ target: document.getElementById('photo-input') })");
+        waiting[0]({ box: { x: 1, y: 1, width: 5, height: 5 } });
+        await settle();
+        assert.equal(page.run('photoData'), 'photo a.jpg');
+        assert.equal(page.get('upload-continue-btn').disabled, false);
+    }
+});
+
 test('Continue Without a Photo sends no photo, also when the picked photo is still being checked', async () => {
     const page = openPage();
     const waiting = slowFace(page);
@@ -765,6 +781,16 @@ async function atCamera(page) {
     await settle();
     return camera;
 }
+
+test('the row of filters starts at its beginning for the next visitor, and stays where it is for a visitor who has a filter', async () => {
+    for (const [chosen, place] of [['none', 0], ['rp-tie', 300]]) {
+        const page = openPage();
+        page.run(`selectedFaceAccessory = '${chosen}'`);
+        page.get('face-filter-selector').scrollLeft = 300;
+        await atCamera(page);
+        assert.equal(page.get('face-filter-selector').scrollLeft, place, chosen);
+    }
+});
 
 test('the camera closes when its page is left, on every way', async () => {
     for (const way of ['goBackToPledge()', 'submitAnother()', 'returnToLandingPage()', "showFlowPage('style-page')", 'showLandingPages()']) {

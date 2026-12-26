@@ -29,6 +29,7 @@ async function handlePhotoUpload(event) {
     const continueBtn = document.getElementById('upload-continue-btn');
     const uploadFaceDetectionStatus = document.getElementById('upload-face-detection-status');
 
+    const mine = uploadAsk += 1; // <Jun Kai/> nextVisitor.js
     // Reset preview state before validation.
     photoData = null;
     previewContainer.style.display = 'none';
@@ -41,7 +42,7 @@ async function handlePhotoUpload(event) {
         reader.onerror = () => reject(new Error('Error reading the file. Please try again.'));
         reader.readAsDataURL(file);
     }).catch((error) => {
-        if (event.target.files[0] !== file) return null; // <Jun Kai/>
+        if (mine !== uploadAsk) return null; // <Jun Kai/>
         showFormAlert('upload-form-alert', error.message);
         updateFaceDetectionStatus('Could not read image. Please try again.', 'error', uploadFaceDetectionStatus);
         return null;
@@ -50,7 +51,7 @@ async function handlePhotoUpload(event) {
     if (!dataUrl) {
         return;
     }
-    if (event.target.files[0] !== file) return; // <Jun Kai/> this visitor has left, or picked another photo
+    if (mine !== uploadAsk) return; // <Jun Kai/> this visitor has left, or picked another photo
 
     try {
         const faceDetection = await detectFaceInImageData(dataUrl); // reuse face box for upload beauty filter done by nick
@@ -63,7 +64,7 @@ async function handlePhotoUpload(event) {
 
         // Apply the local beauty filter to uploaded mobile photos.
         const uploadedImage = await loadImageElement(dataUrl);
-        if (event.target.files[0] !== file) return; // <Jun Kai/>
+        if (mine !== uploadAsk) return; // <Jun Kai/>
         photoData = createBeautyFilteredPhotoDataUrl(uploadedImage, faceDetection);
         // Uploaded mobile photos are treated as normal photos - changes made by nick
         userData.photoSkipped = false;

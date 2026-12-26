@@ -59,7 +59,9 @@ function endSending() {
     document.body.classList.remove('submitting-feedback');
 }
 
+let uploadAsk = 0; // the newest photo that was picked: the check of an older one says nothing any more
 function emptyUploadPage() {
+    uploadAsk += 1;
     document.getElementById('photo-input').value = '';
     document.getElementById('photo-preview').style.display = 'none';
     document.getElementById('uploaded-photo-preview').removeAttribute('src');
@@ -95,7 +97,7 @@ function endsWith(name, owner) {
 }
 ['loadCountdownTimer', 'ensureFaceDetectionReady', 'detectFaceInCurrentFrame', 'getCurrentFaceAccessoryLandmarks', 'waitForBackgroundIfNeeded', 'wait']
     .forEach((name) => endsWith(name, () => stream)); // the steps of the camera page: `stream` is one stay on it
-endsWith('detectFaceInImageData', () => document.getElementById('photo-input').files[0]); // the photo that was picked
+endsWith('detectFaceInImageData', () => uploadAsk);
 
 // The camera app of a tablet can hand over its photo after the page went back to the start: that photo is nobody's.
 document.addEventListener('change', (event) => {
@@ -124,6 +126,7 @@ function leaveCamera() {
 // initializeCamera() (photo.js) opens the camera with this. A camera that opens after its visitor has left the page is
 // closed again, and nobody hears of it.
 async function openCamera(constraints) {
+    if (selectedFaceAccessory === 'none') document.getElementById('face-filter-selector').scrollLeft = 0; // the visitor before may have moved the row
     const mine = cameraAsk;
     let opened = null;
     try {
