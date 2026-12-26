@@ -536,6 +536,12 @@ async function archiveStep(cookie) {
         await expect('GET /api/admin/remember with only the token cookie signs the admin back in', `${BASE}/api/admin/remember`, (x) => x.body && x.body.success === true && x.body.user && x.body.user.username === ADMIN_USER || x.text.slice(0, 160), { headers: { cookie: token } });
         await expect('POST /api/admin/logout-audit ends the token', `${BASE}/api/admin/logout-audit`, (x) => x.status === 200, { method: 'POST', headers: { cookie: token, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: ADMIN_USER }) });
         await expect('GET /api/admin/remember with the ended token is refused', `${BASE}/api/admin/remember`, (x) => x.status === 401, { headers: { cookie: token } });
+        // a sign in without the tick ends the kept sign in of this browser
+        const kept = await fetch(`${BASE}/api/admin/login`, json({ username: ADMIN_USER, password: ADMIN_PASS, remember: true }));
+        const again = kept.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith('esg_admin_remember='));
+        const plain = json({ username: ADMIN_USER, password: ADMIN_PASS, remember: false });
+        await fetch(`${BASE}/api/admin/login`, { ...plain, headers: { ...plain.headers, cookie: again } });
+        await expect('GET /api/admin/remember is refused after a sign in without the tick in the same browser', `${BASE}/api/admin/remember`, (x) => (x.status === 401 && !!again) || `${x.status}, kept token ${again ? 'set' : 'missing'}`, { headers: { cookie: again || 'none=1' } });
       }
     } catch (e) { fail(`keep me signed in: ${e.message}`); }
     // <Jun Kai end>

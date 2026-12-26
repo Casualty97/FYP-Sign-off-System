@@ -1014,6 +1014,7 @@ async function handleLogin(event) {
 async function finishAdminSignIn(user, rememberUntil) {
     sessionStorage.setItem('loggedUser', user.username);
     sessionStorage.setItem('userRole', user.role);
+    sessionStorage.setItem('accountId', user.id); // signedInAs.js: whose page this is
     if (rememberUntil) {
         sessionStorage.setItem('rememberedUntil', rememberUntil);
         try { localStorage.setItem('adminRememberHint', JSON.stringify({ username: user.username, until: rememberUntil })); } catch { /* private window: fine */ }
@@ -1162,7 +1163,8 @@ function handleLogout() {
 }
 
 // Update UI for user role
-function updateUIForUser(username, role) {
+// <Jun Kai/> stay: the open page stays open, for an account that changed while its page was in use (signedInAs.js)
+function updateUIForUser(username, role, stay = false) {
     // Update user info in header
     document.getElementById('logged-username').textContent = username;
     document.getElementById('logged-role').textContent = formatRoleName(role);
@@ -1191,7 +1193,7 @@ function updateUIForUser(username, role) {
 
     // If current page is an admin page and user is not system admin, redirect to dashboard
     const currentPage = document.querySelector('.page.active');
-    if (currentPage && !currentPage.id.includes('dashboard') && role !== 'system_admin') {
+    if (!stay && currentPage && !currentPage.id.includes('dashboard') && role !== 'system_admin') { // <Jun Kai/> stay
         showPage('dashboard');
     }
 }
