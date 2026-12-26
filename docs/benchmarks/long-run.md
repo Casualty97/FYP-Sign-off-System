@@ -11,13 +11,13 @@ promise for the PC at the centre. Nothing was watched for longer than 5 hours an
 
 | What | Answer | Watched | Cause |
 | --- | --- | --- | --- |
-| Sessions of the main server | grew without an end, repaired | 4.7 h, two runs before and two after | express-session drops an old session only when the same browser comes back, and the phone of a visitor never does |
+| Sessions of the main server | grew without an end, repaired | 4.7 h, one run before and two after | express-session drops an old session only when the same browser comes back, and the phone of a visitor never does |
 | Memory of the main server | grows and levels off | 4.7 h, three runs | the list of the last warnings and errors, which ends at 50,000 lines or 7 days |
-| 3D buffers of the 3D wall | grows and levels off | 2.6 to 4.7 h, five runs | the view goes round the tree once a day, and each thing gets its buffers when it is seen for the first time |
+| 3D buffers of the 3D wall | grows and levels off | 2.6 to 4.7 h, five legs, and 2 h with a fast turn | the view goes round the tree once a day, and each thing gets its buffers when it is seen for the first time |
 | Elements and memory of the 2D wall | grows until the first fades are over, by default for 24 hours | 4.7 h, two runs, and 2 h with a short fade | the colour fade of a leaf waits 24 hours and holds the leaf, also after the leaf was taken off the page |
 | Memory of an admin tab that walks through the pages | grew with each list it loaded, repaired | 4.6 h, two runs | the page logged whole lists, and the browser keeps the last 1,000 things a page logged |
-| Memory of the 3D wall's page beside other pages | not known | 4.7 h, four runs | it crept up by 4 to 8 MB an hour, and stayed level when the wall was alone on its computer |
-| Time of one sign off | grows with the number of saved sign offs, no end seen | 4.7 h, three runs | not proven, the likely place is the search for a returning visitor |
+| Memory of the 3D wall's page beside other pages | not known | 4.7 h, four legs | it crept up by 4 to 8 MB an hour, and stayed level when the wall was alone on its computer |
+| Time of one visit, from the questions to the saved sign off | grows with the number of saved sign offs, no end seen | 4.7 h, three runs | not measured, three places that could do it are named below |
 
 Everything else that was measured either stayed level or has a limit that is written in the code. The tables are further down.
 
@@ -133,12 +133,12 @@ them. The tables grew by 2 KB a sign off. The main server has one timer for each
 Its own objects stayed level (13.2 MB), and alone on its computer the process stayed at 384 MB for 2.5 hours. Whether it ends was not
 seen. The same holds for the admin tabs (3.5 to 6.1 MB an hour with visitors, nothing without).
 
-**Time of one sign off.** In all three runs of `servers` the typical time rose in a straight line with the number of saved sign offs, by
-1.07 ± 0.05, 1.93 ± 0.08 and 1.95 ± 0.07 ms for each 1,000 more. It began at 18 to 30 ms and stood at 27 to 44 ms after 7,700. A pause of 40 minutes did
-not bring it down, so it follows what is saved and not how busy the server is. Something in a sign off therefore reads all earlier sign offs or
-visitors. The likely place was found by reading the code and was not measured: `backend/features/feedback/emailLookup.js` looks for a returning visitor
-by the hash of the email, or for a row whose hash is not up to date. MySQL can use no index for the second part, so it reads every
-visitor, and one sign off makes this search twice.
+**Time of one sign off.** The lab times a whole visit: the questions, the two photos and the sign off itself. In all three runs of `servers` the
+typical time rose in a straight line with the number of saved sign offs, by 1.07 ± 0.05, 1.93 ± 0.08 and 1.95 ± 0.07 ms for each 1,000 more.
+It began at 18 to 30 ms and stood at 27 to 44 ms after 7,700. A pause of 40 minutes did not bring it down. Which of the four steps gets
+slower was not measured. Reading the code gives these places that can grow with what is saved: the search for a returning visitor
+(`backend/features/feedback/emailLookup.js`), which reads every visitor because MySQL can use no index for its condition and which a sign off makes twice, the count for the
+visitor number, and the saving of a photo into a folder that holds thousands of them.
 
 ## What stayed level
 
