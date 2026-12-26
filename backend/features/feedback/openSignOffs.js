@@ -6,7 +6,7 @@
 // Only two hashes, that number, the id of the feedback and its trace are kept, in memory. The key of the hashes is made new
 // at every start. An entry ends when it is found not saved, after 15 minutes of looking, or 15 minutes after it was found
 // saved. Each one needs a save that nobody could check for 5 s, and saves go one at a time, so in these 30 minutes there
-// are never more than 400.
+// are never more than 400, a little over 1 MB.
 // <Jun Kai start>
 const crypto = require('crypto');
 const traceContext = require('../../core/traceContext');
