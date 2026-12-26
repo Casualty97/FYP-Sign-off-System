@@ -51,7 +51,7 @@ const startIfDown = safely('The kiosk server could not be started by the policie
     if (!state.dryRun) control.startKiosk(noteStart);
 });
 
-// Off hours that began while nothing was checked: this server was not running, or the PC slept. { key, text } or null.
+// Off hours that began while nothing was checked: this server was not running, or the PC slept. The words for the History, or null.
 // When they began is only known by the policies of now, and why the hours are other ones than at the last check is not
 // known at all. The search starts after the last line of the History that says what the kiosk did
 const PAUSE_MS = 90 * 1000;
@@ -62,10 +62,7 @@ function unseenOff(list, now, before) {
     if (!began && !state.lastOn) return null;
     if (policies.transitions(list, now, new Date(now.getTime() + 5 * 60 * 1000)).some((c) => c.on)) return null; // back in a few minutes, like in policies.decide
     const clock = (date) => date.toLocaleString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-    return {
-        key: `off|${(began ? began.at : now).toISOString()}`,
-        text: `off hours noticed now, at the first check after a pause: ${began ? `by the policies of now they began on ${clock(began.at)}` : `they began some time after ${clock(from)}`}`
-    };
+    return `off hours noticed now, at the first check after a pause: ${began ? `by the policies of now they began on ${clock(began.at)}` : `they began some time after ${clock(from)}`}`;
 }
 
 function tick(now = new Date()) {
@@ -87,8 +84,8 @@ function tick(now = new Date()) {
     // the last enabled policy was switched off: nothing decides the hours any more, so the kiosk is open
     if ((unseen || decision.switchedOff) && list.some(policies.isEnabled)) {
         // lastHibernateKey (name kept for saved files) marks this switch-off as recorded
-        control.setLastHibernateKey(unseen ? unseen.key : decision.key);
-        control.recordEvent('off', `${unseen ? unseen.text : `off hours started: ${policies.offReason(decision.due)}`} (the kiosk page shows the closed screen; the kiosk server keeps running)`, state.dryRun);
+        control.setLastHibernateKey(decision.key);
+        control.recordEvent('off', `${unseen || `off hours started: ${policies.offReason(decision.due)}`} (the kiosk page shows the closed screen; the kiosk server keeps running)`, state.dryRun);
         return;
     }
 
