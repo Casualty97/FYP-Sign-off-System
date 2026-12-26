@@ -1,14 +1,14 @@
 // Owner: Role 3, Jun Kai.
 // The sign offs whose COMMIT got no answer and that nobody could check in time (core/commitCheck.js). The visitor was told
-// so, and may tap Submit again. Each tap makes the server ask MySQL once more, and only the answer to that question counts,
+// so, and may tap Submit again. Each tap makes the server look again for up to 5 s, and only the answer of this look counts,
 // because staff can delete a sign off meanwhile. Still not known: nothing is saved. Found saved: it gets the answer and the
 // visitor number of the first one, and the first of these taps the thank you email too. Found not saved: it is saved.
 // Only two hashes, that number, the id of the feedback and its trace are kept, in memory. The key of the hashes is made new
 // at every start. An entry ends when it is found not saved, after about 15 minutes of looking, or 15 minutes after it was
 // found saved, so two taps at the same moment and a third one all get the same thank you. Each entry needs a save that
-// nobody could check for 5 s, and saves go one at a time, so in these 30 minutes there are about 400 at most, a little over
-// 1 MB. With an hour in which every commit breaks and no question gets an answer the looking takes longer, because the
-// questions wait for each other: about 540 entries, 1.5 MB.
+// nobody could check for 5 s, and saves go one at a time, so in these 30 minutes there are about 400 at most. With an hour
+// in which every commit breaks and no question gets an answer the looking takes longer, because the questions wait for each
+// other: about 540 entries. Both are less than 2 MB.
 // <Jun Kai start>
 const crypto = require('crypto');
 const traceContext = require('../../core/traceContext');
@@ -22,13 +22,13 @@ const hash = (parts) => crypto.createHmac('sha256', key).update(JSON.stringify(p
 const small = (value) => String(value || '').trim().toLowerCase();
 
 // The visitor is the email and the name, as in the save. The words also say whether there is a photo: a visitor who took it
-// out must not read that this version is saved. Its name says nothing, because the page saves the photo again at every tap
+// out must not read that this version is saved. Its name says nothing, because the page saves the raw photo again at every tap
 function hashesOf({ email, name, pledge, answers, q1, q2, q3, photoId, processedPhotoId }) {
     const words = hash([Boolean(photoId || processedPhotoId), pledge, ...[q1, q2, q3, ...Object.entries(answers || {}).flat()].map((value) => answerText(value))]);
     return { words, visitor: hash([small(email), small(name)]) };
 }
 
-// Asks MySQL now how the first try of this visitor ended. Called before the line of saves, so that nobody else waits for
+// Looks now how the first try of this visitor ended. Called before the line of saves, so that nobody else waits for
 // the answer. Gives { entry, answer } for firstTry(), or null when there is no first try
 async function askAgain(userData) {
     const entry = open.size ? open.get(hashesOf(userData).visitor) : null;
