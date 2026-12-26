@@ -172,9 +172,26 @@ test('a wall that would be said to have stopped is looked at once more first', a
     await w.go(12 * MIN);
     w.last = w.t; // somebody opens the page again
     const reads = w.reads;
-    assert.deepEqual([w.state(), (await w.watch.sure()).state, w.reads], ['silent', 'running', reads + 1]);
+    assert.deepEqual([w.state(), (await w.watch.sure()).state, w.reads], ['silent', 'running', reads + 2]);
     await w.watch.sure();
-    assert.equal(w.reads, reads + 1, 'one that runs is not asked again');
+    assert.equal(w.reads, reads + 2, 'one that runs is not asked again');
+    // it still does not run: many pages ask once in 5 seconds, and nothing that the looks have proved is lost
+    await w.go(12 * MIN);
+    w.reads = 0;
+    assert.deepEqual((await Promise.all([1, 2, 3].map(() => w.watch.sure()))).map((s) => s.state).concat(w.reads), ['silent', 'silent', 'silent', 1]);
+    w.pass(4999);
+    await w.watch.sure();
+    assert.equal(w.reads, 1);
+    w.pass(1);
+    w.broken = true;
+    assert.deepEqual([(await w.watch.sure()).state, w.reads], ['silent', 2], 'a reading that failed');
+    w.broken = false;
+    w.pass(5000);
+    const asks = w.watch.sure();
+    w.kiosk = false;
+    await asks;
+    w.kiosk = true;
+    assert.equal(w.state(), 'silent', 'the kiosk server was away for a moment');
 });
 
 test('a page that stops is found after ten minutes, and one that loads again ends it at once', async () => {

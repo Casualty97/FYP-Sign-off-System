@@ -64,7 +64,7 @@ test('thirteen sign offs that an earlier version of the answer got wrong', () =>
         ['the server has just started, so nothing is known about the wall yet', { wall: wall('waiting', null) }, 'Saved and emailed'],
         ['the database had not confirmed the save, and it was saved after all', { outcome: 'save_unknown', email: none }, 'Saved, but the visitor was told that it is not known' + TELL + ' | Send it'],
         ['the visitor gave up during a slow save', { outcome: 'client_gone', from: NOW - 17 * MIN - 38 * SEC }, "Saved after 38 s, but the visitor's screen left first" + TELL],
-        ['the server failed right after the save, so no email went out', { outcome: 'error', email: none }, 'Saved, but the server answered with an error | Send the email'],
+        ['the server failed right after the save, so no email went out', { outcome: 'error', email: none }, 'Saved, but the server answered with an error | Send the email So the visitor knows that the sign off is saved.'],
         ['the second try of a visitor whose first one was saved', { ...not, outcome: 'daily_limit' }, 'Not saved, because this email had already signed off today' + SEARCH],
         ['the same, read two days later', { ...not, outcome: 'daily_limit', savedAt: NOW - 2 * DAY }, 'Not saved, because this email had already signed off that day' + SEARCH],
         ['the wall is behind and the email failed: the title names both, and the line of the email keeps its link', { loaded: null, wall: wall('silent', 20), email: failed, fault: 412 }, 'Saved, but the wall has not loaded the leaf yet, and the email failed | See how to fix the wall | Send it again']
@@ -107,6 +107,7 @@ test('every other end: the worst thing that is true comes first, and there is ne
     for (const [more, want] of cases) assert.equal(told(more), want, JSON.stringify(more));
     mt.overview.state = 'down';
     assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
+    assert.match(told({ ...not, outcome: 'error', savedAt: NOW - 5 * DAY }), /\| Ask the visitor to sign off again, unless the name is on the Feedback page with a time near then\.$/, 'the checks of today say nothing about that day');
     mt.overview.state = 'ok';
     // "today" is the day in Singapore, also at its first minute, when it is still the day before in UTC
     const at = (iso) => page.answerOf({ outcome: 'daily_limit', received_at: '2026-12-24T16:00:00.000Z' }, { leaf: { key: 'not-saved' }, now: Date.parse(iso) }).title.split(' ').slice(-2).join(' ');
@@ -230,7 +231,8 @@ test('the route that sends it again: what it refuses, one at a time, and never t
     kiosk.auth.decryptEmail = () => 'siti@example.com';
     const press = async () => { const { status, body } = await request(kiosk, 'POST', '/api/feedback/feedback/7/retry-email', { body: {}, session: { user: { id: 1, username: 'staff', role: 'admin' } } }); return [status, body.success, body.refused, body.error ?? body.flagUpdated]; };
     const errors = console.error, logs = console.log;
-    console.error = console.log = () => {};
+    const printed = [];
+    console.error = console.log = (...all) => { printed.push(all.join(' ')); };
     try {
         const service = require('../../backend/features/email/service'), real = service.sendThankYouEmail;
         let end;
@@ -258,6 +260,8 @@ test('the route that sends it again: what it refuses, one at a time, and never t
         assert.deepEqual(await press(), [200, false, false, 'Nothing confirmed that it was sent.'], 'never the words of the mail server');
         service.sendThankYouEmail = () => { throw new Error('siti@example.com'); };
         assert.deepEqual(await press(), [500, false, undefined, 'The email could not be made.']);
+        assert.match(printed.at(-1), /The email could not be sent again: Error$/);
+        assert.doesNotMatch(printed.join(), /siti@/);
         service.sendThankYouEmail = real;
         kiosk.mails = mails;
         Object.assign(kiosk.config.featureFlags, { thankYouEmailEnabled: false, badgeEmailEnabled: false });

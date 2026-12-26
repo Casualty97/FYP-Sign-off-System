@@ -39,12 +39,12 @@ const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown
 // cannot sign off. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
 function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
-    const near = 'near ' + (soDay(miMs(t.received_at)) === soDay(now) ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
+    const today = soDay(miMs(t.received_at)) === soDay(now), near = 'near ' + (today ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
     const key = leaf ? leaf.key : { 'not-saved': 'not-saved', unknown: 'not-known' }[rfSaveState(t)] || '';
-    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (soDay(miMs(t.received_at)) === soDay(now) ? 'today' : 'that day'), soSearch('Look there for the sign off before this one, under the name of the visitor.'));
+    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (today ? 'today' : 'that day'), soSearch('Look there for the sign off before this one, under the name of the visitor.'));
     if (key === 'not-saved') {
         return say(t.outcome === 'client_gone' ? "Not saved, and the visitor's screen left first" : 'Not saved, because the server hit an error',
-            noSignOffs ? { label: 'See why visitors may not be able to sign off', to: 'band' } : 'Ask the visitor to sign off again, unless the name is on the Feedback page with a time ' + near + '.');
+            noSignOffs && today ? { label: 'See why visitors may not be able to sign off', to: 'band' } : 'Ask the visitor to sign off again, unless the name is on the Feedback page with a time ' + near + '.');
     }
     if (key === 'not-known') return say('It is not known whether this was saved', soSearch('If the name is listed there with a time ' + near + ', it was saved.'));
     if (!leaf) return say(failed ? 'Saved, but its leaf and its email could not be read' : 'Saved');
@@ -61,7 +61,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     }
     const tell = 'Tell the visitor that the sign off is saved.', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
     if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left", tell);
-    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome], t.outcome === 'error' && again ? { ...again, label: 'Send the email' } : tell); // that answer said "saved", but no email went out
+    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome], t.outcome === 'error' && again ? { ...again, label: 'Send the email', why: 'So the visitor knows that the sign off is saved.' } : tell);
     const on = leaf.ok ? 'Saved and on the tree' : 'Saved', total = rfTotal(t);
     if (lost) return say(on + ', but the email failed', again);
     if (email.key === 'queued') return say(on + ', but the email may not have gone out', again);

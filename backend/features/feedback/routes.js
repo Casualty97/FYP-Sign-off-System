@@ -983,7 +983,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 });
             }
         } catch (error) {
-            console.error('❌ The email could not be sent again:', forLog(error.message)); // <Jun Kai/>
+            console.error('❌ The email could not be sent again:', error.code || error.name); // <Jun Kai/> its text can hold the address
             res.status(500).json({
                 success: false,
                 error: 'The email could not be made.' // <Jun Kai/>
