@@ -547,11 +547,11 @@ function ensureHardwareCharts() {
 }
 
 // <Jun Kai start> what an empty graph says. "Waiting for samples" only when none was ever saved: a range without samples,
-// or samples without this part's reading, is something else
+// or samples without this part's reading, is something else. Old samples are deleted, their daily summaries stay
 function hardwareEmptyText(key) {
     if (hardwareLastPoints.length) return key === 'gpu' ? 'No GPU reading on this PC' : `No ${key === 'cpu' ? 'CPU' : key} reading in this range`;
     const stored = hardwareLastOverview && hardwareLastOverview.stored;
-    return stored && stored.total > 0 ? 'No samples in this range' : 'Waiting for samples';
+    return stored && (stored.total > 0 || (stored.daily && stored.daily.days > 0)) ? 'No samples in this range' : 'Waiting for samples';
 }
 // <Jun Kai end>
 

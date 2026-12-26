@@ -133,6 +133,10 @@ test('"Waiting for samples" stands on a Hardware graph only when no sample was e
     assert.deepEqual(await say({ overview: overview(3), series: series(points) }), same('graph'));
     assert.deepEqual(await say({ overview: overview(0), series: series([]) }), same('Waiting for samples'));
     assert.deepEqual(await say({ overview: overview(3), series: series([]) }), same('No samples in this range'));
+    // the samples are deleted after a while, the daily summaries stay: there were samples
+    const longAgo = overview(0);
+    longAgo.overview.stored.daily = { days: 12 };
+    assert.deepEqual(await say({ overview: longAgo, series: series([]) }), same('No samples in this range'));
     const holes = points.map((p) => ({ ...p, cpu: null, memory: null, gpu: null, disk: null }));
     assert.deepEqual(await say({ overview: overview(3), series: series(holes) }), { all: 'graph', cpu: 'No CPU reading in this range', memory: 'No memory reading in this range', gpu: 'No GPU reading on this PC', disk: 'No disk reading in this range' });
     // nothing is known when an answer failed, whichever of the two it was
