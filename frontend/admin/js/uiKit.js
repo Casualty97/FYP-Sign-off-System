@@ -249,7 +249,7 @@ window.addEventListener('resize', () => { if (uiInfoOpenButton) placeUiInfo(); }
 //   await uiAlert({ title: 'Could not save', message: 'The server did not answer.' }); // only when it must be read; else showNotification
 // Texts are set as plain text (line breaks kept), never as HTML.
 function uiDialog(options, input) {
-    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true } = options || {};
+    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false } = options || {};
     return new Promise((resolve) => {
         const opener = document.activeElement;
         const id = `ui-dialog-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -340,6 +340,9 @@ function uiDialog(options, input) {
         });
         document.body.appendChild(dialog);
         dialog.showModal();
+        // a dialog that opens by itself, while somebody types: the keyboard goes to its heading, so the next key presses nothing
+        const heading = dialog.querySelector('h3');
+        if (byItself) { heading.tabIndex = -1; heading.style.outline = 'none'; heading.focus(); return; }
         // a safe default: a dangerous step starts on Cancel, a question on its answer field, anything else on OK
         (field || (danger && cancelButton) || dialog.querySelector('[data-ui-ok]')).focus();
     });

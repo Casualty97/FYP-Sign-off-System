@@ -93,12 +93,11 @@ function issue(req, res, user, done) {
 // Logout: this browser's token goes
 function revoke(req, res) {
     const token = readCookie(req.headers.cookie);
-    if (token) {
-        const hash = sha256(token);
-        const records = load();
-        const kept = records.filter((r) => r.hash !== hash);
-        if (kept.length !== records.length) save(kept);
-    }
+    if (!token) return; // this browser keeps nobody signed in
+    const hash = sha256(token);
+    const records = load();
+    const kept = records.filter((r) => r.hash !== hash);
+    if (kept.length !== records.length) save(kept);
     res.clearCookie(COOKIE, cookieOptions(req, undefined));
 }
 

@@ -394,6 +394,7 @@ app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user 
 app.use(adminSessions.dropEnded);
 app.use('/api/admin', rememberRestore);
 app.use('/api/pledgeboard/admin', rememberRestore); // the admin page's pledge routes ask for a sign-in too
+app.use('/api', require('./core/signedInAs').watch); // a change from a page that was opened for another account stops here
 app.use(require('./core/auditActions').watch); // the Audit Logs rows of the admin actions that write none themselves
 app.use('/api/admin/remember', rememberRoutes);
 // sign-out after no activity: the minutes every admin page counts (backend/core/idleSignOut.js)
