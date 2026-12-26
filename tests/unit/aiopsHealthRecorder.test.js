@@ -115,6 +115,11 @@ test('the mail login is checked every 30 minutes, and an account that is not set
     const third = await recorder.runNow();
     assert.equal(third.results.some((r) => r.key === 'email'), true);
     assert.equal(calls.email, 2);
+    advance(-8 * 60 * 60 * 1000); // the clock of the PC is set back: the next check is not 8 hours away
+    await recorder.runNow();
+    assert.equal(calls.email, 3);
+    await recorder.runNow();
+    assert.equal(calls.email, 3);
 
     const timedOut = { key: 'email', status: 'down', summary: 'Cannot reach the mail server', detail: { error: 'SMTP check timed out after 15000 ms' }, latencyMs: null };
     const other = fakes({ email: timedOut });
@@ -335,6 +340,20 @@ test('a follow-up that fires late, after the PC slept, gives way to the full rou
         assert.deepEqual([calls.runAll.length, calls.database], [2, 0]);
         assert.equal(recorder.runs().some((r) => r.followUp), false);
         assert.equal(timers[timers.length - 1].ms, FOLLOW_UP_MS, 'the wake round was slow too, so it gets its own follow-up');
+    });
+});
+
+test('the PC clock is set back 2 hours while a follow-up waits: the next round comes after one interval, not after 2 hours', async () => {
+    await withTimers(async (timers, fireLast) => {
+        const readings = [820, 15];
+        const { recorder, calls, advance } = fakes({ settings: { healthEverySeconds: 300 }, latency: () => readings.shift() });
+        recorder.start();
+        advance(FIRST_RUN_DELAY_MS);
+        await fireLast();
+        advance(FOLLOW_UP_MS - 2 * 60 * 60 * 1000);
+        await fireLast();
+        assert.equal(calls.database, 1);
+        assert.equal(timers[timers.length - 1].ms, 300000);
     });
 });
 

@@ -116,6 +116,24 @@ test('status is unknown before the first run and when the last run is older than
     }
 });
 
+test('a clock that is set back does not stop the check until it is that late again', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(console, 'log', () => {});
+    let takes = () => {}; // reading the settings takes a moment, so two looks at the clock are never the same
+    const { runner, calls, tick } = fakes({ settings: { get pathCheckEverySeconds() { takes(1); return 60; } } });
+    takes = tick;
+    const pass = async (ms) => { tick(ms); t.mock.timers.tick(ms); for (let i = 0; i < 50; i++) await Promise.resolve(); };
+    tick(8 * 60 * 60 * 1000); // the clock of the PC is 8 hours ahead when it starts
+    runner.start();
+    await pass(60 * 1000);
+    assert.equal(calls.start, 1);
+    tick(-8 * 60 * 60 * 1000);
+    assert.ok(Date.parse(runner.status().nextRunAt) <= START + 2 * 60 * 1000, 'the page does not name a run in 8 hours');
+    for (let i = 0; i < 3; i++) await pass(60 * 1000);
+    assert.ok(calls.start >= 3, `${calls.start} runs`);
+    runner.stop();
+});
+
 test('the interval falls back to 5 minutes when the setting is missing or broken', () => {
     assert.equal(STEP_GUARD_MS, 6000, 'the guard sits 1 s after the 5 s limit of each step');
     assert.equal(fakes().runner.status().everySeconds, DEFAULT_EVERY_SECONDS);
