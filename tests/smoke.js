@@ -805,11 +805,12 @@ async function archiveStep(cookie) {
         (found ? pass : fail)('the new pledge appears on /api/pledgeboard/pledges');
         const tree = await get(`${BASE}/api/tree`);
         (/CI Smoke/.test(tree.text) ? pass : fail)('the new visitor appears on /api/tree');
-        // <Jun Kai start> where that leaf and its email are now: every read of the answer runs on this database
+        // <Jun Kai start> where that leaf and its email are now: every read of the answer runs on this database. Whether a wall
+        // has the leaf depends on the place where this runs, so only what the database knows is checked
         const leaf = (Array.isArray(tree.body) ? tree.body : []).filter((one) => one.name === 'CI Smoke').pop();
         if (cookie && leaf) await expect('the journey of the new visitor says where its leaf and its email are', `${BASE}/api/admin/twin/signoff?of=${leaf.id}`, (r) => {
           const now = r.body && r.body.trace && r.body.now, said = now && now.leaf && now.email ? `${now.leaf.text} ${now.email.text}` : '';
-          return (said !== '' && now.leaf.ok !== false && !/could not be read/.test(said)) || said || r.text.slice(0, 160);
+          return (said !== '' && !/could not be read|not in the database|word list|not saved|undefined/.test(said)) || said || r.text.slice(0, 160);
         }, { headers: { cookie } });
         // <Jun Kai end>
       }
