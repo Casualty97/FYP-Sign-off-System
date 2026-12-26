@@ -6,16 +6,19 @@
 // ends by itself once the start is over.
 //   const { ports, started, text } = startServer('kioskServer.js', { env: { KIOSK_PORT: '3193' }, watch: ['./core/auditSince'] });
 // watch: modules whose start() is only counted. started: { './core/auditSince': 1 }
+// refused: addresses that cannot be opened, with the error: { '::1': 'EAFNOSUPPORT' }. ended: the exit code of a server that
+// then stopped by itself, or null
 const path = require('path');
 const { spawnSync } = require('child_process');
 
 const BACKEND = path.join(__dirname, '..', '..', '..', 'backend');
 
-function inside(file, watch) {
+function inside(file, watch, refused) {
     const Module = require('module'), fs = require('fs'), os = require('os'), http = require('http'), https = require('https'), net = require('net'), child = require('child_process');
     const ports = [], started = {};
-    let told = false, broke = '';
-    const tell = () => { if (!told) { told = true; fs.writeSync(1, `\nSTART ${JSON.stringify({ ports, started, broke })}\n`); } process.exit(0); };
+    let told = false, broke = '', ended = null;
+    const tell = () => { if (!told) { told = true; fs.writeSync(1, `\nSTART ${JSON.stringify({ ports, started, ended, broke })}\n`); } process.exit(0); };
+    if (Object.keys(refused).length) process.on('exit', (code) => { if (!told) { ended = code; tell(); } });
     const connection = { query: (...a) => a.pop()(null, []), release() {} };
     const pool = { on() {}, getConnection: (done) => setImmediate(done, null, connection), query: (...a) => setImmediate(a.pop(), null, []), execute: (...a) => setImmediate(a.pop(), null, []), promise: () => ({ query: async () => [[]], execute: async () => [[]] }) };
     const load = Module._load;
@@ -34,7 +37,12 @@ function inside(file, watch) {
     fs.openSync = (at, flags = 'r', ...rest) => open(/[aw+]/.test(String(flags)) ? os.devNull : at, flags, ...rest);
     fs.createWriteStream = () => new (require('stream').Writable)({ write: (piece, encoding, done) => done() });
     // the callback of listen() is the second half of the start: it runs once everything of the file itself has run
-    const listen = function (port, host, done) { ports.push({ port, host }); setImmediate(done); return this; };
+    const listen = function (port, host, done) {
+        const code = refused[host];
+        ports.push({ port, host });
+        setImmediate(() => (code ? this.emit('error', Object.assign(new Error(`listen ${code}: ${host}:${port}`), { code })) : done()));
+        return this;
+    };
     http.Server.prototype.listen = listen;
     https.Server.prototype.listen = listen;
     process.on('uncaughtException', (e) => { broke = String((e && e.stack) || e).slice(0, 600); tell(); });
@@ -42,11 +50,11 @@ function inside(file, watch) {
     setTimeout(tell, 100);
 }
 
-function startServer(name, { env = {}, watch = [] } = {}) {
+function startServer(name, { env = {}, watch = [], refused = {} } = {}) {
     const own = { ...process.env, DB_HOST: '127.0.0.1', DB_PORT: '1', DB_NAME: 'dp_kiosk_db_citest', KIOSK_AUTOMATION: 'off', PLEDGE_SENTIMENT_MODE: 'rules', EMAIL_LOOKUP_FILL: 'off', SESSION_SECRET: 'only-for-this-test', ...env };
     // the runner of the unit tests marks its own children with this name, and this process is none of them
     delete own.NODE_TEST_CONTEXT;
-    const run = spawnSync(process.execPath, ['-e', `(${inside})(${JSON.stringify(path.resolve(BACKEND, name))}, ${JSON.stringify(watch)})`], { encoding: 'utf8', timeout: 60000, env: own, cwd: BACKEND });
+    const run = spawnSync(process.execPath, ['-e', `(${inside})(${JSON.stringify(path.resolve(BACKEND, name))}, ${JSON.stringify(watch)}, ${JSON.stringify(refused)})`], { encoding: 'utf8', timeout: 60000, env: own, cwd: BACKEND });
     const text = `${run.stdout}${run.stderr}`, found = /^START (.*)$/m.exec(run.stdout || '');
     const { broke, ...rest } = found ? JSON.parse(found[1]) : { broke: text.slice(-600) || 'it said nothing' };
     if (broke) throw new Error(`${name} did not get through its start: ${broke}`);
