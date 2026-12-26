@@ -73,7 +73,7 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
         fresh: alone.filter((f) => now - f.t < STILL_MS && now - f.t >= -2 * SEC).length, // now null gives 0: it is far below that
         pairs,
         early: savedIn.filter((r) => r.t < from).length,
-        after: own.filter((r) => isSaved(r) && end(r) > to).length
+        after: own.filter((r) => end(r) > to).length // only a saved one has its own end
     };
 }
 
