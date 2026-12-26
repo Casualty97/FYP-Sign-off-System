@@ -63,9 +63,18 @@
 
     // The places across, the same for the Maintenance page and the Dashboard at every width. In a narrow window the walls need
     // a larger share, so that their words stay on one line
-    const WIDEST = 1400;
+    const WIDEST = 1624;
+    // a window wider than that shares the rest between both sides. The style gets the same number
+    const side = (width) => Math.max(32, Math.round((width - WIDEST) / 2));
+    function followWidth() {
+        const box = q('#maintenance-page') && q('#maintenance-page').parentElement;
+        if (!box) return;
+        const set = () => { const s = side(box.clientWidth); if (s > 32) setVar(box, '--side', s + 'px'); else if (box.style.getPropertyValue('--side')) box.style.removeProperty('--side'); };
+        new ResizeObserver(set).observe(box);
+        set();
+    }
     function places(width) {
-        const left = 32, w = Math.min(width - 64, WIDEST), right = left + w, t = Math.max(0, Math.min(1, (w - 850) / 290)), at = (a, b) => Math.round(left + w * (a + (b - a) * t));
+        const left = side(width), w = Math.min(width - 64, WIDEST), right = left + w, t = Math.max(0, Math.min(1, (w - 850) / 290)), at = (a, b) => Math.round(left + w * (a + (b - a) * t));
         const x = { tablets: left + 10, start: at(0.14, 0.152), db: at(0.535, 0.585), mail: at(0.656, 0.713), tree: at(0.747, 0.808), pledge: right - 69 };
         // very narrow: the names stand without their small picture and the walls move closer
         const tight = w < 850;
@@ -152,7 +161,7 @@
     // The live twin takes the place of the drawing. The line of the visitors stays over it as a small row
     const HEAD = 60;
     function planRow(width, fault) {
-        const left = 32, w = Math.min(width - 64, WIDEST), right = left + w, x = { tablets: left + 10 }, y = { tablets: 42 }, first = left + Math.round(w * 0.135), step = (right - 60 - first) / 6;
+        const left = side(width), w = Math.min(width - 64, WIDEST), right = left + w, x = { tablets: left + 10 }, y = { tablets: 42 }, first = left + Math.round(w * 0.135), step = (right - 60 - first) / 6;
         [...PATH, ...WALLS].forEach((id, i) => { x[id] = Math.round(first + i * step); y[id] = 42; });
         const more = isTall() ? Math.max(0, Math.min(innerHeight - 900, fault ? 40 : 130)) : 0, high = (isTall() ? (fault ? 424 : 466) : fault ? 340 : 440) + more;
         return { f: { ground: HEAD, block: high, size: 0, pc: high, high }, x, y, left, right, width, row: true, tight: w < 850 };
@@ -1203,6 +1212,7 @@
     // ============ start ============
 
     followHeader();
+    followWidth();
     if (!start() && q('#mt-band')) {
         const wait = new MutationObserver(() => { if (start()) wait.disconnect(); });
         wait.observe(q('#mt-band'), { childList: true });

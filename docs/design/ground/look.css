@@ -208,8 +208,8 @@ html[data-look="ground"][data-look] .ui-card { border: 0; border-top: 1px solid 
 
 /* ============ Part 2: the Maintenance page ============ */
 
-html[data-look="ground"][data-look] #maintenance-page.mt-page.active { position: relative; gap: 0; min-height: calc(100vh - 56px); padding: 16px 32px 48px; overflow: clip; animation: none; }
-html[data-look="ground"][data-look] .mt-page > * { box-sizing: border-box; max-width: 1400px; }
+html[data-look="ground"][data-look] #maintenance-page.mt-page.active { position: relative; gap: 0; min-height: calc(100vh - 56px); padding: 16px var(--side, 32px) 48px; overflow: clip; animation: none; }
+html[data-look="ground"][data-look] .mt-page > * { box-sizing: border-box; }
 html[data-look="ground"][data-look] .mt-card { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 html[data-look="ground"][data-look] .mt-page h3 { font-size: 15px; font-weight: 600; line-height: 1.55; letter-spacing: 0; }
 /* said on the page already, kept for screen readers */
@@ -249,7 +249,7 @@ html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-act::after
 html[data-look="ground"][data-look] .mt-band[data-gl="back"] .mt-band-act:hover { background: none; color: var(--gl-link); text-decoration: underline; text-underline-offset: 3px; }
 
 /* Drawing or live twin: two words, the chosen one is underlined */
-html[data-look="ground"][data-look] .gl-view { display: flex; gap: 20px; align-self: flex-end; box-sizing: border-box; margin: -28px max(0px, 100% - 1400px) 0 0; height: 26px; }
+html[data-look="ground"][data-look] .gl-view { display: flex; gap: 20px; align-self: flex-end; box-sizing: border-box; margin: -28px 0 0; height: 26px; }
 html[data-look="ground"][data-look] .gl-view button { height: 26px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--gl-soft); font: inherit; font-size: 15px; line-height: 22px; cursor: pointer; }
 html[data-look="ground"][data-look] .gl-view button:hover { color: var(--gl-ink); }
 html[data-look="ground"][data-look] .gl-view button[aria-pressed="true"] { border-bottom-color: var(--gl-ink); color: var(--gl-ink); font-weight: 600; }
@@ -258,7 +258,7 @@ html[data-look="ground"][data-look] .gl-note { margin: 4px 0 0; font-size: 13px;
 html[data-look="ground"][data-look] .gl-note:empty { display: none; }
 
 /* the drawing: the page, the lime line, the band under it and the deepest layer that carries everything */
-html[data-look="ground"][data-look] .gl-scene { position: relative; height: var(--h); margin: 12px -32px 0; max-width: none; }
+html[data-look="ground"][data-look] .gl-scene { position: relative; height: var(--h); margin: 12px calc(var(--side, 32px) * -1) 0; }
 html[data-look="ground"][data-look] :is(.gl-soil, .gl-rock) { position: absolute; left: 0; right: 0; bottom: 0; }
 html[data-look="ground"][data-look] .gl-soil { top: var(--ground); background: var(--gl-deep); border-top: 2px solid var(--gl-lime); }
 html[data-look="ground"][data-look] .gl-rock { top: var(--rock); background: var(--gl-rock); }
@@ -277,7 +277,7 @@ html[data-look="ground"][data-look] .gl-root.is-quiet { stroke: var(--gl-quiet);
 html[data-look="ground"][data-look] .gl-root[data-gl="broken"] { stroke: var(--gl-cut); }
 html[data-look="ground"][data-look] .gl-lead-line { stroke: var(--gl-cut); stroke-width: 6px; }
 html[data-look="ground"][data-look] .gl-lead[data-gl="warn"] .gl-lead-line { stroke: var(--gl-cut-warn); }
-html[data-look="ground"][data-look] .gl-cap { position: absolute; left: 32px; margin: 0; font-size: 13px; line-height: 18px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .gl-cap { position: absolute; left: var(--side, 32px); margin: 0; font-size: 13px; line-height: 18px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] .gl-cap.is-up { top: calc(var(--ground) - 26px); }
 html[data-look="ground"][data-look] .gl-cap.is-low { top: calc(var(--ground) + 12px); color: var(--gl-soft-low); }
 
@@ -351,9 +351,9 @@ html[data-look="ground"][data-look] .gl-rest button { --gl-d: 20px; display: fle
 html[data-look="ground"][data-look] .gl-rest strong { font-size: 15px; line-height: 20px; }
 
 /* the help: the only sheet of the page. It lies in the deepest layer, and the line of the broken part leads into it */
-html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) { position: relative; z-index: 2; max-width: none; margin: 0 -32px; padding: 0 32px 48px; background: var(--gl-rock); }
+html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) { position: relative; z-index: 2; margin: 0 calc(var(--side, 32px) * -1); padding: 0 var(--side, 32px) 48px; background: var(--gl-rock); }
 html[data-look="ground"][data-look] #mt-part-slot:not(:has(> .mt-fault:not([hidden]))) { display: none; }
-html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) .mt-fault { --t: var(--gl-idle); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; gap: 0 48px; max-width: 1400px; margin: 0; padding: 22px 28px 20px; border: 0; border-radius: 4px; background: var(--gl-paper); box-shadow: none; animation: none; font-size: 15px; }
+html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) .mt-fault { --t: var(--gl-idle); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; gap: 0 48px; margin: 0; padding: 22px 28px 20px; border: 0; border-radius: 4px; background: var(--gl-paper); box-shadow: none; animation: none; font-size: 15px; }
 html[data-look="ground"][data-look] .mt-fault[hidden] { display: none !important; }
 html[data-look="ground"][data-look] .mt-fault::before { content: none; }
 html[data-look="ground"][data-look] .mt-fault[data-tone="red"] { --t: var(--gl-bad) !important; }
@@ -386,6 +386,7 @@ html[data-look="ground"][data-look] .mt-go { padding: 0; border-radius: 0; backg
 html[data-look="ground"][data-look] .mt-go + .mt-go { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--gl-hair); }
 html[data-look="ground"][data-look] .mt-go-k { font-size: 14px; font-weight: 600; line-height: 20px; color: var(--gl-link); }
 html[data-look="ground"][data-look] .mt-go .mt-go-q { margin: 2px 0 0; font-size: 24px; font-weight: 700; line-height: 32px; letter-spacing: -0.018em; }
+html[data-look="ground"][data-look] .mt-fault :is(.mt-go-why, .mt-eff li, .mt-known li, .mt-known p, .mt-proc, .mt-flag) { max-width: 570px; }
 html[data-look="ground"][data-look] .mt-go .mt-go-why { margin: 2px 0 0; line-height: 24px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] .mt-go .mt-btns { gap: 12px; margin-top: 16px; }
 html[data-look="ground"][data-look] .mt-go .mt-btns .mt-btn { height: 44px; min-height: 44px; padding: 0 22px; font-size: 15px; }
@@ -486,7 +487,7 @@ html[data-look="ground"][data-look] .mt-twin {
     inset: 0;
 }
 html[data-look="ground"][data-look] .mt-twin-stage { border-radius: 0; }
-html[data-look="ground"][data-look] .mt-twin-turn { top: 12px; right: 32px; font-size: 13px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-twin-turn { top: 12px; right: var(--side, 32px); font-size: 13px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] .mt-twin-wait { font-size: 15px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] .mt-twin .lab { padding: 4px 9px 5px; border-radius: 4px; box-shadow: none; font-family: var(--gl-text); font-size: 13px; }
 html[data-look="ground"][data-look] .mt-twin .lab > b { gap: 7px; font-family: var(--gl-sign); font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
@@ -498,7 +499,7 @@ html[data-look="ground"][data-look] .mt-twin .lab[data-s="warn"] { border-color:
 html[data-look="ground"][data-look] .mt-twin-stage.compact .lab, html[data-look="ground"][data-look] .mt-twin-stage.compact .lab .hw { font-size: 12px; }
 html[data-look="ground"][data-look] .mt-twin-stage.compact .lab > b { font-size: 14px; }
 /* the legend is one quiet line at the foot */
-html[data-look="ground"][data-look] .mt-twin-foot { gap: 4px 16px; min-height: 44px; padding: 0 32px; font-size: 13px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-twin-foot { gap: 4px 16px; min-height: 44px; padding: 0 var(--side, 32px); font-size: 13px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] .mt-twin-legend { flex: 1 1 0; min-width: 0; gap: 2px 14px; }
 html[data-look="ground"][data-look] .mt-twin-legend-cap { font-weight: 400; color: var(--gl-soft); opacity: 1; }
 html[data-look="ground"][data-look] :is(.mt-play-open, .mt-play-live) { height: 32px; padding: 0 12px; border: 1px solid var(--gl-edge); border-radius: 6px; background: transparent; color: var(--gl-ink); font-size: 14px; font-weight: 600; }
@@ -632,7 +633,7 @@ html[data-look="ground"][data-look] .gl-scene[data-narrow] .gl-hw em { line-heig
 html[data-look="ground"][data-look] .gl-scene[data-narrow] .gl-hw b { gap: 6px; font-size: 20px; line-height: 22px; }
 html[data-look="ground"][data-look] .gl-scene[data-narrow] .gl-hw > i { margin-top: 2px; }
 /* very low: the next step stands over the picture, so no line leads to it from below and its edge carries the colour */
-html[data-look="ground"][data-look] #mt-fault-slot[data-first] { margin-top: 12px; padding: 0 32px; background: transparent; }
+html[data-look="ground"][data-look] #mt-fault-slot[data-first] { margin-top: 12px; padding: 0 var(--side, 32px); background: transparent; }
 html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fix][data-live] { padding-left: 24px; border-left: 6px solid var(--gl-cut); border-radius: 0 4px 4px 0; }
 html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-tone="amber"][data-live] { border-left-color: var(--gl-cut-warn); }
 html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fix][data-live]::after { left: 24px; }
@@ -767,7 +768,7 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
 
 /* ---- the Dashboard: its title and the answer ---- */
 
-html[data-look="ground"][data-look] :is(#dashboard-page, #hardware-page).active { --pad: 32px; }
+html[data-look="ground"][data-look] :is(#dashboard-page, #hardware-page).active { --pad: var(--side, 32px); }
 html[data-look="ground"][data-look] #dashboard-page.active { min-height: calc(100vh - 56px); box-sizing: border-box; padding: 16px var(--pad) 48px; overflow: clip; animation: none; }
 html[data-look="ground"][data-look] .wg-header { gap: 24px; min-height: 48px; margin: 0; }
 html[data-look="ground"][data-look] #admin-dashboard .wg-header h2 { margin: 0; font-weight: 400; line-height: 26px; letter-spacing: -0.005em; color: var(--gl-soft) !important; }
@@ -1036,16 +1037,16 @@ html[data-look="ground"][data-look] #hardware-page .ui-pill-warn { --gl-c: var(-
 html[data-look="ground"][data-look] #hardware-page .ui-pill-down { --gl-c: var(--gl-cut); --gl-m: var(--gl-m-fault); font-weight: 600; color: var(--gl-bad); }
 html[data-look="ground"][data-look] #hardware-page .ui-pill .ui-dot { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; border-radius: 0; background: var(--gl-c); box-shadow: none; -webkit-mask: var(--gl-m) center / 100% 100% no-repeat; mask: var(--gl-m) center / 100% 100% no-repeat; }
 
-html[data-look="ground"][data-look] #hardware-page .hw-room { flex: 1 0 auto; grid-template-columns: 312px minmax(0, 1fr); align-items: stretch; gap: 0; margin: 16px calc(var(--pad) * -1) 0; }
+html[data-look="ground"][data-look] #hardware-page .hw-room { flex: 1 0 auto; grid-template-columns: calc(280px + var(--pad)) minmax(0, 1fr); align-items: stretch; gap: 0; margin: 16px calc(var(--pad) * -1) 0; }
 html[data-look="ground"][data-look] #hardware-page .hw-side { display: grid; align-content: start; gap: 0; padding: 0; border-top: 2px solid var(--gl-lime); background: var(--gl-rock); }
 html[data-look="ground"][data-look] #hardware-page :is(.hw-live, .hw-key-all) { background-color: var(--gl-deep); }
-html[data-look="ground"][data-look] #hardware-page .hw-live { min-height: 24px; margin: 0; padding: 12px 24px 4px 32px; font-size: 14px; line-height: 24px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] #hardware-page .hw-live { min-height: 24px; margin: 0; padding: 12px 24px 4px var(--pad); font-size: 14px; line-height: 24px; color: var(--gl-soft); }
 html[data-look="ground"][data-look] #hardware-page .hw-live-dot { width: 8px; height: 8px; border-radius: 0; background: var(--gl-soft); }
 html[data-look="ground"][data-look] #hardware-page .hw-live.is-live .hw-live-dot { background: var(--gl-ok); box-shadow: none; }
 html[data-look="ground"][data-look] #hardware-page .hw-live.is-error { color: var(--gl-bad); }
 html[data-look="ground"][data-look] #hardware-page .hw-live.is-error .hw-live-dot { background: var(--gl-bad); }
 html[data-look="ground"][data-look] #hardware-page .hw-keys { gap: 0; }
-html[data-look="ground"][data-look] #hardware-page .hw-key { --c: var(--gl-ink); position: relative; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; margin: 0; padding: 14px 24px 14px 32px; border: 0; border-radius: 0; background-color: transparent; box-shadow: none; color: var(--gl-ink); transition: background-color 120ms var(--gl-ease); }
+html[data-look="ground"][data-look] #hardware-page .hw-key { --c: var(--gl-ink); position: relative; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; margin: 0; padding: 14px 24px 14px var(--pad); border: 0; border-radius: 0; background-color: transparent; box-shadow: none; color: var(--gl-ink); transition: background-color 120ms var(--gl-ease); }
 html[data-look="ground"][data-look] #hardware-page .hw-key-cpu { --c: var(--gl-cpu); }
 html[data-look="ground"][data-look] #hardware-page .hw-key-memory { --c: var(--gl-mem); }
 html[data-look="ground"][data-look] #hardware-page .hw-key-gpu { --c: var(--gl-gpu); }
@@ -1076,7 +1077,7 @@ html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill:is(.ui-pill-
 html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill.ui-pill-warn::after { content: "Needs a look"; }
 html[data-look="ground"][data-look] #hardware-page .hw-key .ui-pill.ui-pill-down::after { content: "Fault"; }
 /* the bar lies between the value and its remark */
-html[data-look="ground"][data-look] #hardware-page .hw-key:not(.hw-key-all)::after { content: ""; position: absolute; left: 32px; right: 24px; top: 84px; height: 4px; background: linear-gradient(var(--c), var(--c)) 0 0 / var(--v, 0%) 100% no-repeat, #3f7561; }
+html[data-look="ground"][data-look] #hardware-page .hw-key:not(.hw-key-all)::after { content: ""; position: absolute; left: var(--pad); right: 24px; top: 84px; height: 4px; background: linear-gradient(var(--c), var(--c)) 0 0 / var(--v, 0%) 100% no-repeat, #3f7561; }
 
 html[data-look="ground"][data-look] #hardware-page .hw-main { margin: 0; padding: 14px var(--pad) 32px 32px; border: 0; }
 html[data-look="ground"][data-look] #hardware-page .hw-main .ui-card-header { align-items: flex-start; padding: 0; border: 0; background: none; }
