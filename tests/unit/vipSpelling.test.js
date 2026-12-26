@@ -1,0 +1,111 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// VIPs with an accent: the VIP list takes "Renée Lim" and "Renee Lim" for one name, the tree for two. The page (vips.js and
+// tree.js) runs against the real admin routes, with a stand in for the table that compares names the way MySQL does.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+let list = []; // the names in vip_management
+const plain = (name) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const db = {
+    run(sql, params, done) {
+        const at = list.findIndex((name) => plain(name) === plain(String(params[0])));
+        if (/^\s*INSERT INTO vip_management/.test(sql)) {
+            if (at >= 0) return done.call({}, Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }));
+            list.push(params[0]);
+            return done.call({ lastID: list.length }, null);
+        }
+        if (/^DELETE FROM vip_management/.test(sql) && at >= 0) list.splice(at, 1);
+        return done && done.call({ changes: at >= 0 ? 1 : 0 }, null);
+    },
+    get(sql, params, done) { const found = /FROM vip_management WHERE name = \?/.test(sql) && list.find((name) => plain(name) === plain(params[0])); done(null, found ? { name: found } : { name: 'vip_management' }); },
+    all(sql, params, done) { done(null, list.map((name, i) => ({ id: i, name }))); }
+};
+const file = require.resolve('../../backend/core/db');
+require.cache[file] = { id: file, filename: file, loaded: true, exports: { ...db, query: db.all, pool: { query() {}, promise: () => ({ query: async () => [[]] }), on() {} }, sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }), onNewPool() {} } };
+const routes = require('../../backend/features/admin/routes');
+
+const ask = (url, { method = 'GET', body } = {}) => new Promise((resolve, reject) => {
+    const req = { method, url: url.replace('/api/admin', ''), originalUrl: url, body: body ? JSON.parse(body) : {}, query: {}, headers: {}, ip: '127.0.0.1', connection: {}, session: { user: { id: 1, username: 'tester', role: 'system_admin' } }, get() {} };
+    const res = { statusCode: 200, set() { return res; }, setHeader() {}, getHeader() {}, status(code) { res.statusCode = code; return res; }, json(value) { resolve({ ok: res.statusCode < 400, status: res.statusCode, headers: { get: () => 'application/json' }, json: async () => value }); return res; } };
+    routes.handle(req, res, (error) => reject(error || new Error('no route ' + url)));
+});
+
+// the Tree Leaves page of a System Admin. leaves: names on the tree, or null when the tree could not be loaded
+function page(leaves) {
+    const parts = {};
+    const part = () => ({ innerHTML: '', textContent: '', value: '', dataset: {}, classList: { add() {} }, addEventListener() {}, focus() {}, querySelector() { const own = this; return { focus() {}, addEventListener(type, press) { own.press = press; } }; } });
+    const world = vm.createContext({
+        console: { log() {}, error() {}, warn() {} }, fetch: ask, setTimeout() {}, CustomEvent: class {}, localStorage: { setItem() {} }, sessionStorage: { getItem: () => 'system_admin' },
+        window: { addEventListener() {}, dispatchEvent() {} }, uiIcon: () => '', uiPill: (tone, text) => `[${tone}] ${text}`, showNotification() {},
+        document: { readyState: 'loading', addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], getElementById: (id) => (/^(vip-|dt-)/.test(id) ? parts[id] = parts[id] || part() : null) }
+    });
+    for (const name of ['tree.js', 'vips.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8'), world, { filename: name });
+    // the tree compares the letters as they are, only capitals do not matter (backend/features/tree/routes.js)
+    world.rows = leaves && leaves.map((name, id) => ({ id, name, hasPublicName: true, isVip: list.some((vip) => vip.toLowerCase() === name.toLowerCase()) }));
+    vm.runInContext('updateDigitalTreeTable(rows)', world);
+    const text = (id) => (parts[id] ? parts[id].innerHTML.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '');
+    const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise(setImmediate); };
+    return {
+        text, press: async (id) => { await parts[id].press(); await settle(); },
+        make: async (name) => { await world.makeVip(name, {}); await settle(); },
+        add: async (name) => { world.document.getElementById('vip-name-input').value = name; await world.addVip(); await settle(); },
+        remove(name) { const row = part(); row.dataset.vipIndex = 0; vm.runInContext(`vipData = [{ name: ${JSON.stringify(name)} }]`, world); world.vipListClick({ target: { closest: () => ({ dataset: { vipAction: 'ask' }, closest: () => row }) } }); return row.innerHTML.replace(/<[^>]*>/g, ' '); },
+        golden: () => vm.runInContext('treeVisitorRows.filter((row) => row.isVip).map((row) => row.name).join()', world)
+    };
+}
+
+test('Make VIP names the other spelling that is on the list, and does not call the leaf golden', async () => {
+    list = ['Renee Lim'];
+    const tree = page(['Renée Lim', 'Renee Lim', 'Tan Wei']);
+    await tree.make('Renée Lim');
+    assert.equal(tree.golden(), 'Renee Lim');
+    assert.match(tree.text('dt-status'), /The VIP list has Renee Lim\..* a leaf of Renée Lim stays green.* The golden leaf of Renee Lim turns green if you change it/);
+    await tree.press('dt-status');
+    assert.deepEqual(list, ['Renée Lim']);
+    assert.equal(tree.golden(), 'Renée Lim');
+    assert.match(tree.text('dt-status'), /Renée Lim is now a VIP, in place of Renee Lim/);
+    await tree.make('renée lim');
+    assert.match(tree.text('dt-status'), /renée lim is already a VIP/, 'capitals do not matter to either of them');
+});
+
+test('Add VIP says when no leaf shows the name, and which leaf is close', async () => {
+    list = [];
+    const tree = page(['Renée Lim', 'Tan Wei']);
+    await tree.add('Renee Lim');
+    assert.match(tree.text('vip-status'), /no leaf on the tree shows this name yet\. A leaf shows Renée Lim: press Make VIP on it/);
+    assert.equal(tree.golden(), '');
+    await tree.add('Siti');
+    assert.match(tree.text('vip-status'), /no leaf on the tree shows this name yet\.$/);
+    await tree.add('tan wei');
+    assert.match(tree.text('vip-status'), /^\[ok\] tan wei is now a VIP\.$/);
+    assert.equal(tree.golden(), 'Tan Wei');
+    await tree.add('RENÉE LIM');
+    assert.match(tree.text('vip-status'), /The VIP list has Renee Lim\./);
+    // a tree that could not be loaded has no answer about its leaves
+    const blind = page(null);
+    await blind.add('Mei');
+    assert.match(blind.text('vip-status'), /^\[ok\] Mei is now a VIP\.$/);
+});
+
+test('Remove only promises a green leaf that is there', () => {
+    list = ['Mei', 'Tan Wei'];
+    const tree = page(['Mei', 'mei', 'Tan Wei']);
+    assert.match(tree.remove('Mei'), /The 2 leaves turn green again\./);
+    assert.match(tree.remove('Tan Wei'), /The leaf turns green again\./);
+    assert.match(tree.remove('Siti'), /No leaf on the tree shows this name\./);
+    assert.match(page(null).remove('Mei'), /A golden leaf with this name turns green again\./);
+});
+
+test('a name over the limit gets a sentence', async () => {
+    list = [];
+    const tree = page([]);
+    await tree.add('x'.repeat(256));
+    assert.match(tree.text('vip-status'), /^\[down\] x+ was not added: a name can have at most 255 letters\.$/);
+    assert.deepEqual(list, []);
+    assert.equal((await ask('/api/admin/vips', { method: 'POST', body: JSON.stringify({ name: 'é'.repeat(255) }) })).status, 200);
+});
+// <Jun Kai end>

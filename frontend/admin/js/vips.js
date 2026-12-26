@@ -92,7 +92,55 @@ function signalTreeVipRefresh(name) {
     window.dispatchEvent(new CustomEvent('tree-vip-refresh', { detail: { timestamp: stamp, name } }));
 }
 
-// POST /api/admin/vips; answers { ok, already, error } instead of throwing
+// The list takes a name with and without its accents for the same one. The tree compares the letters as they are, only capitals
+// do not matter (backend/features/tree/routes.js), so a golden leaf needs the exact spelling.
+const vipSameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+const vipWithoutAccents = (name) => String(name || '').normalize('NFD').replace(/\p{M}/gu, '');
+
+// the leaves that show this name, or null while the tree is not loaded
+function vipLeaves(name) {
+    return treeRowsKnown ? treeVisitorRows.filter((row) => row.hasPublicName && !row.archived && vipSameName(row.name, name)) : null;
+}
+
+function vipAddedText(name) {
+    const leaves = vipLeaves(name);
+    if (!leaves || leaves.length) return ['ok', `${name} is now a VIP.`];
+    const close = treeVisitorRows.find((row) => row.hasPublicName && !row.archived && vipSameName(vipWithoutAccents(row.name), vipWithoutAccents(name)));
+    return ['info', `${name} is on the VIP list, but no leaf on the tree shows this name yet.${close ? ` A leaf shows ${close.name}: press Make VIP on it to use that spelling.` : ''}`];
+}
+
+// The name, or another spelling of it, is on the list already. say(tone, text) is the status line of the place that was used
+function vipAlready(name, existing, slotId, say) {
+    if (vipSameName(name, existing)) {
+        say('info', `${name} is already a VIP`);
+        markTreeVip(name, true);
+        loadVipData();
+        return;
+    }
+    const golden = (vipLeaves(existing) || []).length;
+    const text = `The VIP list has ${existing}. The tree goes by the exact letters, so a leaf of ${name} stays green.`
+        + (golden ? ` The golden ${golden === 1 ? 'leaf' : 'leaves'} of ${existing} ${golden === 1 ? 'turns' : 'turn'} green if you change it.` : '');
+    const slot = document.getElementById(slotId);
+    slot.innerHTML = `<span class="dt-vip-other">${escapeHtmlSafe(text)} <button type="button" class="ui-btn ui-btn-secondary">Change it to ${escapeHtmlSafe(name)}</button></span>`;
+    slot.querySelector('button').addEventListener('click', () => {
+        say('info', 'Changing the VIP list'); // the button is gone with the first click
+        return vipUseSpelling(name, existing, say);
+    });
+}
+
+async function vipUseSpelling(name, existing, say) {
+    const gone = await removeVipName(existing);
+    if (gone.error) { say('down', `The VIP list was not changed: ${gone.error}`); return; }
+    const added = await saveVipName(name);
+    markTreeVip(existing, false);
+    if (added.ok) markTreeVip(name, true);
+    if (added.ok) say('ok', `${name} is now a VIP, in place of ${existing}`);
+    else say('down', `${existing} is off the VIP list, but ${name} was not added: ${added.error || 'another spelling is on the list'}. Add the name again`);
+    signalTreeVipRefresh(name);
+    loadVipData();
+}
+
+// POST /api/admin/vips; answers { ok }, { existing: the name on the list } or { error } instead of throwing
 async function saveVipName(name) {
     try {
         const res = await fetch(VIP_API.create(), {
@@ -103,7 +151,7 @@ async function saveVipName(name) {
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.success !== false) return { ok: true };
-        if (res.status === 409) return { already: true };
+        if (res.status === 409 && data.existing) return { existing: data.existing };
         return { error: data.error || `The server answered ${res.status}` };
     } catch (err) {
         return { error: 'The server could not be reached' };
@@ -135,6 +183,13 @@ function renderVipList() {
     }).join('');
 }
 
+function vipRemovalText(name) {
+    const leaves = vipLeaves(name);
+    if (!leaves) return 'A golden leaf with this name turns green again.';
+    if (!leaves.length) return 'No leaf on the tree shows this name.';
+    return leaves.length === 1 ? 'The leaf turns green again.' : `The ${leaves.length} leaves turn green again.`;
+}
+
 // a click on a bin asks inside the row first; Remove then deletes, Keep puts the row back
 function vipListClick(event) {
     const button = event.target.closest('[data-vip-action]');
@@ -150,7 +205,7 @@ function vipListClick(event) {
     } else if (action === 'ask') {
         const name = escapeHtmlSafe(vip.name ?? '');
         row.classList.add('is-asking');
-        row.innerHTML = `<span class="dt-vip-name"><b title="${name}">Remove ${name}?</b><small>The leaf turns green again.</small></span>`
+        row.innerHTML = `<span class="dt-vip-name"><b title="${name}">Remove ${name}?</b><small>${vipRemovalText(vip.name)}</small></span>`
             + '<button type="button" class="ui-btn ui-btn-danger" data-vip-action="remove">Remove</button>'
             + '<button type="button" class="ui-btn ui-btn-secondary" data-vip-action="keep">Keep</button>';
         row.querySelector('[data-vip-action="keep"]').focus();
@@ -203,12 +258,12 @@ async function addVip() {
     if (button) button.disabled = false;
     if (result.ok) {
         if (input) input.value = '';
-        setVipStatus('ok', `${name} is now a VIP.`);
+        setVipStatus(...vipAddedText(name));
         signalTreeVipRefresh(name);
         if (typeof markTreeVip === 'function') markTreeVip(name, true);
         loadVipData();
-    } else if (result.already) {
-        setVipStatus('info', `${name} is already a VIP.`);
+    } else if (result.existing) {
+        vipAlready(name, result.existing, 'vip-status', setVipStatus);
     } else {
         setVipStatus('down', `${name} was not added: ${result.error}.`);
     }
@@ -224,23 +279,17 @@ async function makeVip(name, button) {
         signalTreeVipRefresh(name);
         markTreeVip(name, true);
         loadVipData();
-    } else if (result.already) {
-        setTreeLeavesStatus('info', `${name} is already a VIP`);
-        markTreeVip(name, true);
-        loadVipData();
+    } else if (result.existing) {
+        if (button) button.disabled = false;
+        vipAlready(name, result.existing, 'dt-status', setTreeLeavesStatus);
     } else {
         if (button) button.disabled = false;
         setTreeLeavesStatus('down', `${name} was not made a VIP: ${result.error}`);
     }
 }
 
-// Delete VIP (Done by Yu Kang); asked inside the row first since the redesign
-async function deleteVip(vipName) {
-    if (!vipName || typeof vipName !== 'string' || vipName.trim().length < 2) {
-        setVipStatus('down', 'That VIP name is not valid.');
-        return;
-    }
-
+// DELETE /api/admin/vips/:name (Done by Yu Kang); answers { ok } or { error }
+async function removeVipName(vipName) {
     try {
         const response = await fetch(`/api/admin/vips/${encodeURIComponent(vipName.trim())}`, {
             method: 'DELETE',
@@ -251,15 +300,29 @@ async function deleteVip(vipName) {
         if (!response.ok || !result.success) {
             throw new Error(result.error || 'Failed to delete VIP');
         }
-        setVipStatus('ok', `${vipName} is no longer a VIP.`);
-        signalTreeVipRefresh(vipName);
-        if (typeof markTreeVip === 'function') markTreeVip(vipName, false);
-        await loadVipData();
+        return { ok: true };
     } catch (err) {
         console.error('Delete VIP error:', err);
-        setVipStatus('down', `${vipName} was not removed: ${err.message || 'Failed to delete VIP'}.`);
-        renderVipList();
+        return { error: err.message || 'Failed to delete VIP' };
     }
+}
+
+// Remove on a VIP, asked inside the row first since the redesign
+async function deleteVip(vipName) {
+    if (!vipName || typeof vipName !== 'string' || vipName.trim().length < 2) {
+        setVipStatus('down', 'That VIP name is not valid.');
+        return;
+    }
+    const result = await removeVipName(vipName);
+    if (result.error) {
+        setVipStatus('down', `${vipName} was not removed: ${result.error}.`);
+        renderVipList();
+        return;
+    }
+    setVipStatus('ok', `${vipName} is no longer a VIP.`);
+    signalTreeVipRefresh(vipName);
+    if (typeof markTreeVip === 'function') markTreeVip(vipName, false);
+    await loadVipData();
 }
 
 // Expose for HTML onclick
