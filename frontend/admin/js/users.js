@@ -436,6 +436,7 @@ function closeAddUserModal() {
     usersCloseDialog('add-user-dialog'); // <Jun Kai/>
 }
 
+let usersShown = {}; // <Jun Kai/> the account as the open edit window showed it first
 // This is the MODIFIED VERSION that allows systemadmin to edit their own password
 function editUser(userId, username, currentRole, fullName, email = '') { // <Jun Kai/> email
     const currentUserRole = sessionStorage.getItem('userRole');
@@ -459,6 +460,7 @@ function editUser(userId, username, currentRole, fullName, email = '') { // <Jun
     const usernameHtml = escapeHtml(username);
     const fullNameHtml = escapeHtml(fullName || '');
     const emailHtml = escapeHtml(email || ''); // <Jun Kai/>
+    usersShown = { username, full_name: fullName || '', email: email || '', role: currentRole }; // <Jun Kai/>
     // <Jun Kai start> the same kit dialog as Add user; the root account keeps its username and role
     const fields = (usernameInput, passwordHelp) => `<div class="users-dialog-grid">
             ${usersField('edit-full-name', 'Full name', `<input class="ui-input" type="text" id="edit-full-name" value="${fullNameHtml || (isSystemAdminSelf ? 'System Administrator' : '')}" autocomplete="off" maxlength="100">`, 'Shown in the admin page.')}
@@ -534,12 +536,13 @@ async function handleEditUser(event, userId) {
     // <Jun Kai end>
 
     try {
-        const updateData = {
-            username,
-            full_name: fullName,
-            email: editEmail, // <Jun Kai/>
-            role
-        };
+        // <Jun Kai start> only what was changed in this window: a role that somebody else changed never comes back with a new name
+        const updateData = uiOnlyChanged(usersShown, { username, full_name: fullName, email: editEmail, role });
+        if (!password && !Object.keys(updateData.seen).length) {
+            closeEditUserModal();
+            return showNotification('Nothing was changed.', 'info');
+        }
+        // <Jun Kai end>
         
         // Only include password if provided
         if (password) {
