@@ -27,14 +27,23 @@ const time = (event) => new Date(event.at).getTime();
 const is = (event, provider, id) => Number(event.id) === id && String(event.provider || '').includes(provider);
 
 // Reads the wanted events since `since`, oldest first. callback(events | null): null when they cannot be read.
+// Get-WinEvent ends with an error when it finds nothing, and with the same one when it may not read the log. So "no such
+// event" is only the answer when the log can be read and goes back to `since`. Everything else is "cannot be read".
 function read(since, callback, { run = execFile, platform = process.platform, retryAfterMs = RETRY_AFTER_MS, tries = 2 } = {}) {
     if (platform !== 'win32') return callback(null);
     const ids = [...new Set(WANTED.map(([, id]) => id))].join(',');
     const providers = [...new Set(WANTED.map(([provider]) => provider))].join('|');
     const script = [
         `$since = [DateTimeOffset]::Parse('${new Date(since).toISOString()}').LocalDateTime`,
-        `Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = ${ids}; StartTime = $since } -ErrorAction SilentlyContinue |`,
-        `  Where-Object { $_.ProviderName -match '${providers}' } | Sort-Object TimeCreated | Select-Object -First ${MAX_EVENTS} |`,
+        `try { $found = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = ${ids}; StartTime = $since } -ErrorAction Stop) }`,
+        'catch { if ($_.FullyQualifiedErrorId -notlike \'NoMatchingEventsFound*\') { exit 1 }; $found = @() }',
+        `$wanted = @($found | Where-Object { $_.ProviderName -match '${providers}' } | Sort-Object TimeCreated | Select-Object -First ${MAX_EVENTS})`,
+        'if ($wanted.Count -eq 0) {',
+        '  try { $oldest = Get-WinEvent -LogName System -Oldest -MaxEvents 1 -ErrorAction Stop } catch { exit 1 }',
+        '  if ($oldest.TimeCreated -gt $since) { exit 1 }',
+        '  \'[]\'; exit 0',
+        '}',
+        '$wanted |',
         '  ForEach-Object { [pscustomobject]@{ at = $_.TimeCreated.ToUniversalTime().ToString(\'o\'); id = $_.Id; provider = $_.ProviderName; values = @($_.Properties | ForEach-Object { "$($_.Value)" }) } } |',
         '  ConvertTo-Json -Compress -Depth 3'
     ].join('\n');
