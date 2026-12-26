@@ -1036,7 +1036,7 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to save parameters');
 
         for (const id of ['pa-problem', 'treeadj-problem']) uiFileProblem(id, null); // <Jun Kai/> the file is new now
-        if ((await takeSavedParameters(data.parameters || {}, sent))?.length && tries < 3) return await sendParameters(tries + 1); // <Jun Kai/> what was typed since the click stays
+        if ((await takeSavedParameters(data.parameters || {}, sent))?.some(Boolean)) return await sendParameters(tries + 1); // <Jun Kai/> what was typed since the click stays
         setParameterStatus('Parameters and start screen layout saved successfully.', 'success');
     } catch (error) {
         console.error('Error saving parameters:', error);

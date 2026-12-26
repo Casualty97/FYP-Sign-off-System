@@ -98,9 +98,9 @@ test('Kiosk Settings: what somebody else saved stays, and the same setting is re
     const other = await send(routes, 'PUT', '/parameters', { feedbackMessages: { thankYouTitle: 'Bye' }, seen: { 'feedbackMessages.thankYouTitle': opened.feedbackMessages.thankYouTitle } });
     assert.equal(other.status, 200);
     assert.deepEqual([other.body.parameters.archiveSettings.archiveAfterDays, other.body.parameters.feedbackMessages.thankYouTitle], [30, 'Bye']);
-    const rounded = await send(routes, 'PUT', '/parameters', { contentSettings: { temporaryRetentionDays: 2.6 } });
-    assert.equal(rounded.body.parameters.contentSettings.temporaryRetentionDays, 3);
-    assert.deepEqual(rounded.body.parameters, await settingsNow(), 'the answer is what the page would load');
+    const empty = await send(routes, 'PUT', '/parameters', { feedbackMessages: { thankYouFooter: '' } });
+    assert.equal(empty.body.parameters.feedbackMessages.thankYouFooter, opened.feedbackMessages.thankYouFooter, 'an empty text becomes the built in one');
+    assert.deepEqual(empty.body.parameters, await settingsNow(), 'the answer is what the page would load');
     const bytes = fs.readFileSync(at(PARAMS));
     const same = await send(routes, 'PUT', '/parameters', { archiveSettings: { archiveAfterDays: 7 }, seen: { 'archiveSettings.archiveAfterDays': opened.archiveSettings.archiveAfterDays } });
     assert.deepEqual([same.status, same.body.changed, same.body.now, same.body.parameters], [409, ['archiveSettings.archiveAfterDays'], { 'archiveSettings.archiveAfterDays': 30 }, await settingsNow()]);
@@ -155,7 +155,7 @@ function openSettings(more = {}) {
     const document = {
         createElement: () => { const box = {}; Object.defineProperty(box, 'textContent', { set(text) { box.innerHTML = String(text); } }); return box; },
         getElementById: (id) => fields.get(id) || (['pa-problem', 'treeadj-problem', 'parameter-status'].includes(id) ? plain(id) : null), addEventListener() {},
-        querySelectorAll: (selector) => (selector.startsWith('#parameter-adjustment-page [data-pa-group] :is(') ? [...page, ...treePage.filter((own) => own.id && !(selector.includes(':not([id^="tree3d-"])') && own.id.startsWith('tree3d-')))] : selector.startsWith('#tree-adjustment-page input') ? treePage : []),
+        querySelectorAll: (selector) => (selector.startsWith('#parameter-adjustment-page [data-pa-group] :is(') ? [...page, ...treePage.filter((own) => own.id && selector.includes(', #tree-adjustment-page :is(') && !(selector.includes(':not([id^="tree3d-"])') && own.id.startsWith('tree3d-')))] : selector.startsWith('#tree-adjustment-page input') ? treePage : []),
         querySelector(selector) {
             const [, name, value] = selector.match(/^input\[name="([^"]+)"\](?:\[value="([^"]+)"\]|:checked)$/) || [];
             const radios = all.map(([, own]) => own).filter((own) => own.name === name && own.type === 'radio');
@@ -355,18 +355,22 @@ test('what is typed while a save is on its way stays, and the next save takes it
 });
 
 test('typed while a save is on its way: a setting that somebody else saved is asked about, and the answer is saved', async () => {
-    for (const pick of [true, false]) {
+    for (const pick of [true, false, null]) {
         clean();
         let typed = { [TITLE]: 'Ben', 'param-temporaryRetentionDays': '50' };
-        const page = openSettings({ pick: (rows) => rows.map(() => pick), fetch: async (...what) => { if (what[0] === 'PUT') { for (const [id, value] of Object.entries(typed)) page.set(id, value); typed = {}; } return send(routes, ...what); } });
+        const page = openSettings({ pick: (rows) => (pick === null ? null : rows.map(() => pick)), fetch: async (...what) => { if (what[0] === 'PUT') { for (const [id, value] of Object.entries(typed)) page.set(id, value); typed = {}; } return send(routes, ...what); } });
         await page.load();
         await anna('feedbackMessages', 'thankYouTitle', 'Anna');
         page.set('param-temporaryRetentionDays', '2.6'); // the server makes 3 of it: nobody else changed that one
         await page.save();
         assert.deepEqual(page.asked.map((rows) => rows.map((row) => [row.now, row.mine])), [[['Anna', 'Ben']]]);
         const now = read(PARAMS);
-        assert.deepEqual([now.feedbackMessages.thankYouTitle, now.contentSettings.temporaryRetentionDays, page.sent.length], [pick ? 'Ben' : 'Anna', 50, 2]);
-        assert.deepEqual([page.fields.get(TITLE).value, page.fields.get('param-temporaryRetentionDays').value], [pick ? 'Ben' : 'Anna', '50']);
+        assert.deepEqual([now.feedbackMessages.thankYouTitle, now.contentSettings.temporaryRetentionDays, page.sent.length], pick ? ['Ben', 50, 2] : ['Anna', 3, 1]);
+        assert.deepEqual([page.fields.get(TITLE).value, page.fields.get('param-temporaryRetentionDays').value], [pick === false ? 'Anna' : 'Ben', '50'], 'what was typed stays');
+        assert.match(page.says(), /saved successfully/);
+        await page.save(); // the next click takes the rest, and asks again after Go back
+        assert.deepEqual([page.asked.length, read(PARAMS).feedbackMessages.thankYouTitle, page.fields.get('param-temporaryRetentionDays').value], pick === null ? [2, 'Anna', '50'] : [1, pick ? 'Ben' : 'Anna', '50']);
+        assert.equal(read(PARAMS).contentSettings.temporaryRetentionDays, pick === null ? 3 : 50);
     }
 });
 
