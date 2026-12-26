@@ -9,8 +9,8 @@
 //  3. The time is cut into 12 equal blocks and each block counts with its middle value, so one odd reading moves nothing.
 //  4. A straight line through the 12 values gives the growth an hour and how far that can be wrong (95%, made wider when
 //     neighbouring blocks hang together).
-//  5. "grows" needs all four: the whole range of the line is above zero, the last third lies above the middle third by more
-//     than the blocks swing, it still rises in the second half, and the rise is big enough to be told from rounding.
+//  5. "grows" needs all three: the whole range of the line is above zero, the last third lies above the middle third by more
+//     than the blocks swing, and the rise is big enough to be told from rounding.
 //  6. "look again" is a rise that is no steady growth: it is over (the last four blocks are level), it is one step up, it goes on
 //     behind a step, or only the second half or the last two blocks climb. Such a run is too short to say which one it is.
 //  7. Everything else is "none seen". The smallest growth that would have shown is found by trying: a slope is laid on top of the
@@ -132,10 +132,10 @@ function look(readings, smallest) {
     // first and last are the middle values of the first and the last block, not two single readings
     Object.assign(out, { perHour: all.slope, within: all.within, middleThird: median(middle), lastThird: median(end), first: points[0][1], last: points.at(-1)[1], level: swing < smallest / 4 });
     const step = stepIn(points), short = (v) => `${v > 0 ? '+' : ''}${round(v)}`;
-    const rises = all.slope - all.within > 0, higher = out.lastThird - out.middleThird > swing, still = late.slope > all.slope / 3;
+    const rises = all.slope - all.within > 0, higher = out.lastThird - out.middleThird > swing;
     const big = all.slope * out.hours > smallest;
     const four = points.slice(-4), end4 = line(four);
-    if (rises && big && !step && higher && still) {
+    if (rises && big && !step && higher) {
         if (end4.slope + end4.within < all.slope / 3) return say('look again', `it rose by ${round(out.last - out.first)}, and the last ${Math.round((four.at(-1)[0] - four[0][0]) * 60)} minutes are level`);
         return say('grows', '', { inDay: all.slope * 24, inDays: all.slope * 24 * DAYS });
     }

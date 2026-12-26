@@ -106,7 +106,7 @@ test('live connections, observers and 3D objects are counted while they are ther
     const { window } = madeUpWindow(t);
     const live = new Set();
     const had = globalThis.WeakRef;
-    globalThis.WeakRef = class { constructor(object) { this.object = object; live.add(object); } deref() { return live.has(this.object) ? this.object : undefined; } };
+    globalThis.WeakRef = class { constructor(object) { if (!object) throw new TypeError('no object'); this.object = object; live.add(object); } deref() { return live.has(this.object) ? this.object : undefined; } };
     t.after(() => { globalThis.WeakRef = had; });
     class Source { constructor(route) { this.route = route; } }
     const kinds = () => ({ EventSource: Source, ResizeObserver: class {}, WebGL2RenderingContext: class { createTexture() { return {}; } createBuffer() { return null; } } });

@@ -100,7 +100,7 @@ test('a rise that is over, or that comes late, is neither growth nor nothing: lo
     assert.match(verdictOf((i) => 0.2 * Math.max(0, i - 220)), /^look again: the last two of the 12 blocks lie far above/);
 });
 
-test('each of the four rules for "grows" is needed on its own', () => {
+test('each of the rules for "grows" is needed on its own', () => {
     // high, then low, then high again: the line goes up and could as well go down
     const valley = judge(series(280, (i) => (i < 93 ? 70 : i < 187 ? 60 : 72)), HEAP);
     assert.ok(valley.perHour > 0 && valley.within > valley.perHour, JSON.stringify(valley));
@@ -205,7 +205,9 @@ test('every field of a row is judged under its own name', () => {
         db: { connected: 3003, prepared: 3004, mb: i % 10 ? undefined : 3005 }, signOff: { n: 2, typicalMs: 3006 },
         files: { logs: { mb: 3007 }, data: { mb: 3008, files: 3009 }, cache: { mb: 3010 }, output: { mb: 3011 }, uploads: { mb: 3012 } },
         page: { pulse: { started: 5, heapMb: 4001, nodes: 4002, listeners: 4003, intervals: 4004, timeouts: 100, eventSources: 4005, observers: 4006, canvases: 4007, images: 200, textures: 4008, buffers: 4009, rendererMb: 4010, gpuMb: 4011, handles: 4012, privateMb: 1, frames: i, signedIn: false } } });
-    const seen = Object.fromEntries(judgeRun(Array.from({ length: 280 }, (_, i) => row(i))).map((j) => [j.name, j.first]));
+    const judged = judgeRun(Array.from({ length: 280 }, (_, i) => row(i)));
+    assert.equal(find(judged, 'database: size of its tables').verdict, 'none seen', 'it is read in every tenth row on purpose');
+    const seen = Object.fromEntries(judged.map((j) => [j.name, j.first]));
     const ofServer = (name, n) => Object.fromEntries([['timers', 1], ['whole memory (rss)', 2], ['heap after a collection', 3], ['memory outside the heap', 4], ['open network handles', 5], ['other open handles', 6], ['sessions kept', 7],
         ['visitors pool, connections in use', 8], ['visitors pool, connections open', 9], ['event loop, latest 1%', 10], ['own memory in Windows', 11], ['handles in Windows', 12], ['threads', 13]].map(([what, at]) => [`${name} server: ${what}`, n + at]));
     assert.deepEqual(seen, { ...ofServer('main', 1000), ...ofServer('kiosk', 2000),
