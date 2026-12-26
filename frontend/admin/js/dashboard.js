@@ -248,9 +248,7 @@ function updateChartRange(range, button) {
 document.addEventListener('DOMContentLoaded', () => {
     // Check if Chart.js is loaded
     if (typeof Chart === 'undefined') {
-        console.warn('⚠️ Chart.js not loaded. Please add it to your HTML.');
-        console.warn('Add this line to your admin.html <head>:');
-        console.warn('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>');
+        console.warn('Chart.js did not load: frontend/admin/vendor/chart.umd.js is missing or was changed'); // <Jun Kai/>
     } else {
         console.log('✅ Chart.js is loaded and ready');
     }

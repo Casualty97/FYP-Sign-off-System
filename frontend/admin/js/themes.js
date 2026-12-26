@@ -944,36 +944,68 @@ function initThemeSettings() {
     }, 1000);
 }
 
-// Load theme settings from localStorage (USER-SPECIFIC)
+// <Jun Kai start> Colours that an account saved by hand stay in this browser until it picks another theme or resets them, also
+// after the next sign in. The note beside them says which saved theme they sit on (null: none) and whether they were saved
+// by hand (own) or are only a copy of that theme.
+let themeRead = '{}'; // the colours as this page last read or wrote them
+let themeWrites = 0; // how often this page wrote them
+
+const themeAccount = () => sessionStorage.getItem('userId') || sessionStorage.getItem('loggedUser');
+
+function themeNote(note) {
+    const key = `adminThemeNote_user_${themeAccount()}`;
+    if (note) localStorage.setItem(key, JSON.stringify(note));
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
 function loadThemeSettings() {
-    // Get current user ID from session
-    const currentUserId = sessionStorage.getItem('userId') || 
-                         sessionStorage.getItem('loggedUser');
-    
-    if (!currentUserId) {
-        console.log('⚠️ No user logged in - using default theme');
-        themeSettings = getDefaultThemeSettings();
-        return;
-    }
-    
-    // Create user-specific localStorage key
-    const storageKey = `adminThemeSettings_user_${currentUserId}`;
-    const saved = localStorage.getItem(storageKey);
-    
-    if (saved) {
-        try {
-            themeSettings = JSON.parse(saved);
-            migrateOldColors();
-            console.log(`✅ Loaded theme settings for user ${currentUserId}`);
-        } catch (e) {
-            console.error('Failed to parse theme settings:', e);
-            themeSettings = getDefaultThemeSettings();
-        }
-    } else {
-        console.log(`ℹ️ No saved settings for user ${currentUserId} - using defaults`);
-        themeSettings = getDefaultThemeSettings();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(`adminThemeSettings_user_${themeAccount()}`)); } catch (error) { console.error('The saved colours could not be read:', error); }
+    if (!(saved && saved.global && saved.global.colors)) saved = null;
+    themeSettings = saved || getDefaultThemeSettings();
+    if (saved) migrateOldColors();
+    loadIndividualPageSettings();
+    for (const id of ['global', 'admin-dashboard']) themeAdoptGlassFrame(themeSettings[id] && themeSettings[id].colors);
+    themeRead = JSON.stringify(themeSettings);
+    return Boolean(saved); // false: nothing there that can be used, so these are the default colours
+}
+
+// Another tab can have saved since this page read the colours: what was changed here goes on top of what is kept now
+function themeTakeKept() {
+    const mine = themeSettings, read = JSON.parse(themeRead);
+    loadThemeSettings();
+    for (const [id, own] of Object.entries(mine)) {
+        const before = { colors: {}, ...read[id] }, kept = themeSettings[id] = { colors: {}, ...themeSettings[id] };
+        if (own.useGlobal !== before.useGlobal) kept.useGlobal = own.useGlobal;
+        for (const [key, value] of Object.entries(own.colors || {})) if (value !== before.colors[key]) kept.colors[key] = value;
     }
 }
+
+function themeKeep(note) {
+    localStorage.setItem(`adminThemeSettings_user_${themeAccount()}`, JSON.stringify(themeSettings));
+    saveIndividualPageSettings();
+    themeNote(note);
+    themeRead = JSON.stringify(themeSettings);
+    themeWrites += 1;
+}
+
+// the saved theme in use: null when there is none, undefined when the server does not say or speaks of another account (signedInAs.js)
+async function themeInUse() {
+    try {
+        const response = await fetch('/api/admin/saved-themes/active', { credentials: 'include' });
+        const whose = response.headers.get('X-Signed-In-As'), page = sessionStorage.getItem('accountId');
+        if (!response.ok || (whose && page && !whose.startsWith(`${page}.`))) return undefined;
+        return (await response.json()).theme || null;
+    } catch { return undefined; }
+}
+
+// colours saved by hand on top of the theme in use: its card offers Apply again, which puts the theme itself back
+function themeHasOwnOnTop(theme) {
+    const note = themeNote(), kept = (JSON.parse(themeRead).global || {}).colors || {};
+    if (!theme.is_active || !note || !note.own || note.theme !== theme.id) return false;
+    return Object.entries(((theme.theme_data || {}).global || {}).colors || {}).some(([key, value]) => !themeSameColor(kept[key], value));
+}
+// <Jun Kai end>
 
 // Migrate old color values to new defaults
 function migrateOldColors() {
@@ -1185,7 +1217,7 @@ function loadIndividualPageSettings() {
                 
                 // Apply individual settings
                 themeSettings[sectionId].useGlobal = individualSettings[sectionId].useGlobal;
-                themeSettings[sectionId].colors = individualSettings[sectionId].colors || {};
+                if (!individualSettings[sectionId].useGlobal) themeSettings[sectionId].colors = individualSettings[sectionId].colors || {}; // <Jun Kai/> a page on the overall colours keeps its own ones for later
             });
             
             console.log(`✅ Loaded individual page settings for user ${currentUserId}`, individualSettings);
@@ -1208,18 +1240,24 @@ function saveThemeSettings() {
             return;
         }
         
-        // Save global theme settings
-        const storageKey = `adminThemeSettings_user_${currentUserId}`;
-        localStorage.setItem(storageKey, JSON.stringify(themeSettings));
-        
-        // ALSO save individual page settings separately
-        saveIndividualPageSettings();
-        
-        applyThemeSettings();
         // <Jun Kai start>
+        themeTakeKept();
+        themeKeep({ theme: null, ...themeNote(), own: true });
+        applyThemeSettings();
         themeMarkUnsaved(false);
-        themeSay('Your colour changes are saved.', 'ok');
+        themeSay('Your colour changes are saved in this browser. They stay until you pick another theme or reset the colours.', 'ok');
+        // the page can hold a colour of another tab now
         renderSectionList();
+        renderThemeControls(currentSection);
+        updateSectionTitle(currentSection);
+        updateSavedThemesUI();
+        // another browser can have picked a theme since: this save is the newer choice
+        themeInUse().then((theme) => {
+            const note = themeNote(), id = theme && theme.id;
+            if (theme === undefined || !note || note.theme === id) return;
+            themeNote({ ...note, theme: id });
+            loadSavedThemes(); // the cards say which one is in use
+        });
         // <Jun Kai end>
 
         console.log(`✅ Saved theme settings for user ${currentUserId}`);
@@ -1487,6 +1525,7 @@ function getThemeColorPresets(option) {
         if (id.includes('button-text') || id.includes('badge') || id.includes('login-card')) {
             return THEME_COLOR_PRESETS.textOnDark;
         }
+        if (THEME_PANEL_TEXTS[id]) return THEME_COLOR_PRESETS.textOnLight.concat(THEME_COLOR_PRESETS.textOnDark); // <Jun Kai/> a dark sidebar needs a light one
         return THEME_COLOR_PRESETS.textOnLight;
     }
 
@@ -1651,6 +1690,87 @@ function themeKitDark(colors, scope) {
 }
 // <Jun Kai end>
 
+// <Jun Kai start> The words on the top bar and the sidebar. Both are glass over the page, so what a word stands on is the panel's
+// colour mixed with the page behind it. A text colour nobody picked takes the nearest shade that can be read there (4.5:1).
+// A picked one stays, and the page says when it is hard to read.
+const THEME_PANELS = { 'admin-header-bg': 62, 'navbar-background': 55 }; // how solid admin.css makes them, in %
+const THEME_PANEL_TEXTS = { 'primary-header-text': 'admin-header-bg', 'secondary-header-text': 'admin-header-bg', 'navbar-primary-text': 'navbar-background', 'navbar-secondary-text': 'navbar-background' };
+const THEME_SOLID = 92;
+const THEME_WASH = '#D9F2E4'; // the lightest spot of the colour wash behind them (--l3-wash)
+
+// goal: the contrast to look for first, because the page names should be clearer than the group names above them
+function themeShade(color, backgrounds, goal = 5) {
+    for (const least of [goal, 5]) {
+        const shade = themeReadable(color, backgrounds, least, '#000000') || themeReadable(color, backgrounds, least, '#FFFFFF');
+        if (shade) return shade;
+    }
+    return ['#FFFFFF', '#000000'].find((most) => backgrounds.every((bg) => themeContrast(most, bg) >= 4.5)) || null;
+}
+
+// how solid a panel is, and its darkest and lightest spot. On a dark page the wash makes these so different that no single
+// text colour may fit; the panel is then made nearly solid, like a dark one
+function themePanel(colors, key) {
+    const tint = themeHex(colors[key]) || '#FFFFFF', overall = (themeSettings.global && themeSettings.global.colors) || {};
+    const page = themeHex(overall['page-background']) || themeHex(THEME_GLASS_PAGE);
+    const at = (share) => (isDarkThemeColor(page) ? [page, THEME_WASH] : [page]).map((spot) => themeMixHex(spot, tint, share / 100));
+    const share = isDarkThemeColor(tint) || !themeShade('#64748B', at(THEME_PANELS[key])) ? THEME_SOLID : THEME_PANELS[key];
+    return { share, spots: at(share) };
+}
+
+// one text on its panel, or on the pill of the open or the pointed row: its colour, whether staff picked it (a starter theme
+// is no pick of a single colour), and the lowest contrast of the colour as it was set
+function themePanelText(colors, option, pill) {
+    const value = colors[option] || THEME_GLASS_FRAME[option], alpha = pill && pill.length === 9 ? parseInt(pill.slice(7), 16) / 255 : 1;
+    const picked = Boolean(themeChosen(colors, option)) && !THEME_STARTERS.some((starter) => themeSameColor(starter.colors[option], value));
+    const row = pill && themeHex(pill.slice(0, 7)); // null: an old theme can hold a colour by its name
+    const spots = themePanel(colors, THEME_PANEL_TEXTS[option]).spots.map((spot) => (row ? themeMixHex(spot, row, alpha) : spot));
+    const low = Math.min(...spots.map((spot) => themeContrast(themeHex(value), spot)));
+    return { color: (picked && !pill) || low >= 4.5 ? value : themeShade(themeHex(value), spots, /^(primary-header|navbar-secondary)/.test(option) ? 7 : 5) || value, picked, low };
+}
+
+// Logout has the colours of the other buttons. A button text that cannot be read there is left out, as it is on them
+function themeLogout(colors) {
+    const kit = themeKitColours(colors), own = themeChosen(colors, 'button-text-color'), background = kit.accent || '#FFFFFF';
+    const low = own ? themeContrast(own, background) : 21;
+    return { background, color: kit.accent ? kit.onAccent : own && low >= 4.5 ? own : '#000000', low };
+}
+
+function themeFrameCss() {
+    const colors = themeEffectiveColors('admin-dashboard'), at = '#admin-dashboard ', logout = themeLogout(colors);
+    const text = (option, pill) => themePanelText(colors, option, pill).color;
+    const rule = (names, color) => `${names.map((name) => at + name).join(', ')} { color: ${color} !important; }\n`;
+    const open = text('navbar-secondary-text', colors['navbar-active-selection']);
+    let css = `:root { --l3-header-tint-share: ${themePanel(colors, 'admin-header-bg').share}%; --l3-nav-tint-share: ${themePanel(colors, 'navbar-background').share}%; }\n`
+        + rule(['.header-left h1', '.username', '.mt-status', '.theme-toggle'], text('primary-header-text')) + rule(['.header-left p', '.user-role'], text('secondary-header-text'))
+        + rule(['.sidebar-section h3'], text('navbar-primary-text')) + rule(['.nav-item'], text('navbar-secondary-text'))
+        + rule(['.nav-item.active'], open) + rule(['.nav-item:hover'], text('navbar-secondary-text', colors['navbar-hover']))
+        + `${at}.logout-btn { background-color: ${logout.background} !important; color: ${logout.color} !important; }\n`;
+    // the search box and its texts, the menu button of a narrow window and the ring of the keyboard read the kit's variables
+    const usual = { ...colors, ...THEME_GLASS_FRAME, 'navbar-background': colors['navbar-background'] };
+    const [heading, item] = [themePanelText(usual, 'navbar-primary-text').color, themePanelText(usual, 'navbar-secondary-text').color];
+    if (heading === THEME_GLASS_FRAME['navbar-primary-text'] && item === THEME_GLASS_FRAME['navbar-secondary-text']) return css;
+    const dark = isDarkThemeColor(item) ? '' : ` --l3-focus: ${item}; --l3-field: rgba(0, 0, 0, 0.22); --l3-field-edge: rgba(255, 255, 255, 0.45); --l3-nav-hover: rgba(0, 0, 0, 0.2);`;
+    css += `${at}.sidebar { --l3-nav-heading: ${heading}; --l3-nav-strong: ${item};${dark} }\n`;
+    if (dark) css += `${at}.nav-item.active { --l3-focus: ${open}; }\n`;
+    return css;
+}
+
+// the line under a picked text colour that cannot be read where it stands, or ''
+function themeTextHint(sectionId, option) {
+    if (sectionId !== 'global' && sectionId !== 'admin-dashboard') return '';
+    const elsewhere = sectionId === 'global' && (themeSettings['admin-dashboard'] || {}).useGlobal === false; // the menu, the top bar and Logout have colours of their own
+    const colors = themeEffectiveColors(sectionId), ratio = (low) => `${(Math.floor(low * 10) / 10).toFixed(1)} to 1, 4.5 is needed`;
+    if (option === 'button-text-color') {
+        const { background, low } = themeLogout(colors);
+        if (low >= 4.5 || (elsewhere && background === '#FFFFFF')) return '';
+        return background === '#FFFFFF' ? `This cannot be read on the white Logout button (${ratio(low)}), so Logout shows black letters.` : `This cannot be read on the button colour (${ratio(low)}), so the buttons show white letters.`;
+    }
+    if (!THEME_PANEL_TEXTS[option] || elsewhere) return '';
+    const { picked, low } = themePanelText(colors, option);
+    return picked && low < 4.5 ? `This is hard to read on the ${THEME_PANEL_TEXTS[option] === 'admin-header-bg' ? 'header' : 'sidebar'} (${ratio(low)}). Pick a lighter or a darker colour.` : '';
+}
+// <Jun Kai end>
+
 function applyBackgroundCompanionColors(sectionId, backgroundColor) {
     if (!themeSettings[sectionId]?.colors) return;
 
@@ -1690,6 +1810,7 @@ function createColorControl(option, sectionId, isDisabled) {
 
     const currentColor = themeSafeColor(normalizeThemeColor(themeSettings[sectionId]?.colors[option.id] || option.default), normalizeThemeColor(option.default)); // <Jun Kai/>
     
+    const hint = themeTextHint(sectionId, option.id); // <Jun Kai/>
     const selectors = getSelectorsForOption(sectionId, option.id);
     const selectorCount = selectors.length;
     
@@ -1716,6 +1837,7 @@ function createColorControl(option, sectionId, isDisabled) {
             ${selectorCount > 1 ? `<span class="selector-count">(${selectorCount} elements)</span>` : ''}
         </div>
         <div class="theme-control-description">${option.description || ''}</div>
+        ${hint ? `<div class="theme-status theme-control-hint" data-kind="warn">${hint}</div>` : ''}
         <div class="theme-control-input">
             <div class="theme-swatch-list" role="list" aria-label="${option.label} color presets">
                 ${swatches}
@@ -1814,7 +1936,7 @@ async function resetSectionToGlobal() { // <Jun Kai/> async: it waits for the ki
 // Reset all to defaults
 async function resetAllToDefaults() {
     // <Jun Kai/> the kit dialog instead of the browser box
-    if (!(await uiConfirm({ title: 'Reset all colours to the defaults?', message: 'Every page goes back to the default colours and no saved theme is in use. Your saved themes stay in the list.', confirmText: 'Reset all', danger: true }))) {
+    if (!(await uiConfirm({ title: 'Reset all colours to the defaults?', message: 'Every page goes back to the default colours in this browser, and no saved theme is in use. Your saved themes stay in the list.', confirmText: 'Reset all', danger: true }))) {
         return;
     }
     
@@ -1830,11 +1952,7 @@ async function resetAllToDefaults() {
             credentials: 'include'
         });
         
-        if (response.ok) {
-            console.log('✅ Active theme deactivated');
-        } else {
-            console.warn('⚠️ Failed to deactivate theme in database');
-        }
+        if (!response.ok) throw new Error('the theme in use could not be given up'); // <Jun Kai/> it would come back at the next sign in
         
         // Step 2: Reset themeSettings to defaults
         themeSettings = getDefaultThemeSettings();
@@ -1844,7 +1962,7 @@ async function resetAllToDefaults() {
                              sessionStorage.getItem('loggedUser');
         if (currentUserId) {
             localStorage.removeItem(`individualPageSettings_user_${currentUserId}`);
-            console.log('🗑️ Cleared individual page settings');
+            localStorage.removeItem(`adminThemeSettings_user_${currentUserId}`); // <Jun Kai/>
         }
         
         // Step 4: Save the reset state
@@ -1894,10 +2012,10 @@ function updatePreview(sectionId) {
     const title = themeChosen(colors, 'primary-text');
     const pageColour = themeHex(colors['page-background']) || '#F3F6FA';
     set('--preview-title', title && themeContrast(title, pageColour) >= 4.5 ? title : null, THEME_KIT.text);
-    set('--preview-header-bg', frame['admin-header-bg'], '#FFFFFF');
-    set('--preview-header-text', frame['primary-header-text'], '#1E293B');
-    set('--preview-nav-bg', frame['navbar-background'], '#FFFFFF');
-    set('--preview-nav-text', frame['navbar-text'] || frame['nav-text-color'], '#334155');
+    set('--preview-header-bg', themePanel(frame, 'admin-header-bg').spots[0], '#FFFFFF');
+    set('--preview-header-text', themePanelText(frame, 'primary-header-text').color, '#1E293B');
+    set('--preview-nav-bg', themePanel(frame, 'navbar-background').spots[0], '#FFFFFF');
+    set('--preview-nav-text', themePanelText(frame, 'navbar-secondary-text').color, '#334155');
     // in dark mode the preview is a dark admin page with only the theme's accent, as the real pages show it (themeKitDark)
     if (document.documentElement.dataset.theme === 'dark') {
         const dark = { '--preview-bg': '#0B1120', '--preview-header-bg': '#0F172A', '--preview-header-text': '#F1F5F9', '--preview-nav-bg': '#0F172A',
@@ -1969,10 +2087,7 @@ function applyThemeSettings() {
                 // and the overall page colour sits under the colour wash, so none of them is painted solid. A page
                 // with its own colours switched on is still painted in its own page colour.
                 if (THEME_GLASS_VARIABLES[optionId]) {
-                    // a dark colour stays nearly solid: mixed with the pale page it would turn pale, and the
-                    // light text picked for it could no longer be read
-                    const solid = isDarkThemeColor(cssValue) ? ` ${THEME_GLASS_VARIABLES[optionId]}-share: 92%;` : '';
-                    css += `:root { ${THEME_GLASS_VARIABLES[optionId]}: ${cssValue};${solid} }\n`;
+                    css += `:root { ${THEME_GLASS_VARIABLES[optionId]}: ${cssValue}; }\n`; // how solid it is: themeFrameCss
                     return;
                 }
                 // a page text colour that cannot be read on the page colour (below 4.5:1, like the old default grey
@@ -2072,6 +2187,7 @@ function applyThemeSettings() {
         document.head.appendChild(darkEl);
     }
     darkEl.textContent = dark;
+    css += themeFrameCss();
     // <Jun Kai end>
     styleEl.textContent = css;
 }
@@ -2191,10 +2307,11 @@ function renderStarterThemes() {
         const strip = extractPreviewColors({ global: { colors: starter.colors } })
             .map(color => `<span style="--theme-dot: ${themeSafeColor(color)};"></span>`).join('');
         let action = '';
-        if (saved && saved.is_active) action = '<span class="ui-tag is-green">In use</span>';
+        const onTop = saved && themeHasOwnOnTop(saved);
+        if (saved && saved.is_active && !onTop) action = '<span class="ui-tag is-green">In use</span>';
         else action = `<button type="button" class="ui-btn ui-btn-secondary theme-saved-apply" data-starter="${index}"${full ? ' disabled' : ''}>${saved ? 'Apply' : 'Use this theme'}</button>`;
         const note = saved
-            ? 'In your saved themes'
+            ? (onTop ? 'In use, with your colour changes on top' : 'In your saved themes')
             : (full ? 'All 6 places are used. Delete a saved theme first.' : 'Saved into your themes when you use it');
         card.innerHTML = `
             <div class="theme-saved-strip" aria-hidden="true">${strip}</div>
@@ -2237,7 +2354,7 @@ async function useStarterTheme(index) {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-        applyThemeData(themeData);
+        applyThemeData(themeData, data.theme_id);
         themeMarkUnsaved(false);
         renderSectionList();
         renderThemeControls(currentSection);
@@ -2294,6 +2411,7 @@ function createSavedThemeCard(theme) {
 
     const created = new Date(theme.created_at);
     const createdText = isNaN(created) ? '' : created.toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric' });
+    const onTop = themeHasOwnOnTop(theme);
     const strip = extractPreviewColors(theme.theme_data)
         .map(color => `<span style="--theme-dot: ${themeSafeColor(color)};"></span>`).join('');
 
@@ -2301,12 +2419,12 @@ function createSavedThemeCard(theme) {
         <div class="theme-saved-strip" aria-hidden="true">${strip}</div>
         <div class="theme-saved-foot">
             <div class="theme-saved-name"></div>
-            ${theme.is_active
+            ${theme.is_active && !onTop
                 ? '<span class="ui-tag is-green">In use</span>'
                 : '<button type="button" class="ui-btn ui-btn-secondary theme-saved-apply" data-theme-action="apply">Apply</button>'}
         </div>
         <div class="theme-saved-sub">
-            <span>${createdText ? 'Saved ' + escapeHtml(createdText) : ''}</span>
+            <span>${onTop ? 'In use, with your colour changes on top' : createdText ? 'Saved ' + escapeHtml(createdText) : ''}</span>
             <span class="theme-saved-links">
                 <button type="button" class="ui-link" data-theme-action="rename">Rename</button>
                 <button type="button" class="ui-link theme-link-danger" data-theme-action="delete">Delete</button>
@@ -2471,7 +2589,7 @@ async function saveCurrentTheme() {
         console.log('✅ Theme saved successfully:', data);
         // <Jun Kai start>
         if (isActive) {
-            applyThemeData(themeData); // stores and applies the colours the theme was made from
+            applyThemeData(themeData, data.theme_id); // stores and applies the colours the theme was made from
             themeMarkUnsaved(false);
             renderSectionList();
             renderThemeControls(currentSection);
@@ -2500,93 +2618,19 @@ function clearSaveThemeForm() {
 }
 
 
-// Apply theme data to color inputs
-// APPLIES: ONLY Admin Overall (global) colors
-// Individual page overrides remain untouched and apply automatically
-function applyThemeData(themeData) {
-    try {
-        console.log('🎨 Applying theme data (Global Only)...', themeData);
-        
-        if (!themeData || typeof themeData !== 'object') {
-            console.error('Invalid theme data:', themeData);
-            return;
-        }
-        
-        // Only process global section
-        if (!themeData.global || !themeData.global.colors) {
-            console.error('No global colors in theme data');
-            return;
-        }
-        
-        const globalColors = themeData.global.colors;
-        let appliedCount = 0;
-        
-        console.log('  📂 Applying global colors...');
-        
-        // Make sure themeSettings has global section
-        if (!themeSettings.global) {
-            themeSettings.global = { useGlobal: false, colors: {} };
-        }
-        
-        // Apply each color
-        Object.keys(globalColors).forEach(colorKey => {
-            const colorValue = globalColors[colorKey];
-            
-            // Update themeSettings (the actual data store)
-            themeSettings.global.colors[colorKey] = colorValue;
-            
-            // Update both the color picker and hex input
-            const colorPickerId = `color-global-${colorKey}`;
-            const hexInputId = `hex-global-${colorKey}`;
-            
-            const colorPicker = document.getElementById(colorPickerId);
-            const hexInput = document.getElementById(hexInputId);
-            
-            appliedCount++; // <Jun Kai/> a colour was applied to themeSettings above, with or without the old text boxes
-            if (colorPicker && hexInput) {
-                // Extract 6-digit hex for color picker (it doesn't support alpha)
-                const sixDigitHex = colorValue.length === 9 ? colorValue.substring(0, 7) : colorValue;
-                
-                // Set both inputs
-                colorPicker.value = sixDigitHex;
-                hexInput.value = colorValue.toUpperCase();
-                
-                console.log(`    ✓ ${colorKey} = ${colorValue}`);
-            }
-        });
-        
-        // Save to user-specific localStorage so it persists
-        const currentUserId = sessionStorage.getItem('userId') || 
-                             sessionStorage.getItem('loggedUser');
-        if (currentUserId) {
-            const storageKey = `adminThemeSettings_user_${currentUserId}`;
-            localStorage.setItem(storageKey, JSON.stringify(themeSettings));
-            console.log('💾 Saved applied theme to localStorage');
-        } else {
-            console.warn('⚠️ No user ID found - cannot save to localStorage');
-        }
-        
-        // Apply the theme to the actual page elements
-        // This respects individual page toggles automatically
-        if (typeof applyThemeSettings === 'function') {
-            console.log('🔧 Applying theme to page elements...');
-            applyThemeSettings();
-            console.log('ℹ️  Individual page overrides will apply on top if toggles are OFF');
-        } else {
-            console.error('applyThemeSettings function not found!');
-        }
-        
-        console.log(`✅ Theme applied successfully (${appliedCount} global colors)`);
-        
-        if (appliedCount === 0) {
-            console.warn('⚠️ No colors were applied - check if color input IDs match');
-        }
-        
-    } catch (error) {
-        console.error('❌ Error applying theme data:', error);
-        throw error;
+// <Jun Kai start> A theme sets the overall colours only, a colour it does not name is the default. The own colours of a page stay.
+// themeId: the saved theme these colours are a copy of, or null
+function applyThemeData(themeData, themeId = null) {
+    if (!themeData || !themeData.global || !themeData.global.colors) {
+        console.error('This theme holds no overall colours');
+        return;
     }
+    themeTakeKept();
+    themeSettings.global = { useGlobal: false, colors: { ...getDefaultThemeSettings().global.colors, ...themeData.global.colors } };
+    themeKeep({ theme: themeId, own: false });
+    applyThemeSettings();
 }
+// <Jun Kai end>
 
 // Set a saved theme as the active theme
 // This is now the ONLY way to apply a saved theme (Load button removed)
@@ -2625,7 +2669,8 @@ async function activateSavedTheme(themeId) {
         
         // Step 3: Apply the theme immediately to current page
         console.log('🎨 Applying theme to page...');
-        applyThemeData(theme.theme_data);
+        loadThemeSettings(); // <Jun Kai/> changes that were not saved go, as the question above said
+        applyThemeData(theme.theme_data, theme.id);
         
         // Step 4: Reload saved themes UI to show new active state
         await loadSavedThemes();
@@ -2802,59 +2847,22 @@ async function refreshSavedThemes() {
     showNotification('Saved themes refreshed!', 'success');
 }
 
-// Load and apply the user's active theme on page load
-// Call this function after successful login
+// <Jun Kai start> The colours after a sign in: the theme in use, unless the account saved colours on top of it in this browser.
+// When the server does not say which theme is in use, the page shows what this browser has and changes nothing.
 async function loadActiveThemeOnLogin() {
+    const writes = themeWrites, theme = await themeInUse();
+    if (themeUnsaved || writes !== themeWrites) return; // core.js calls this twice, and somebody can have picked, saved or applied something in between
     try {
-        console.log('🔍 Checking for active theme...');
-        
-        const response = await fetch('/api/admin/saved-themes/active', {
-            method: 'GET',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            credentials: 'include'
-        });
-        
-        const data = await response.json();
-        
-        if (!response.ok) {
-            console.warn('⚠️ Failed to load active theme:', data.error);
-            applyDefaultTheme();
-            // Still load individual page settings
-            loadIndividualPageSettings();
-            return;
-        }
-        
-        if (data.theme) {
-            console.log('✅ Active theme found:', data.theme.theme_name);
-            
-            // Apply theme data (global only)
-            applyThemeData(data.theme.theme_data);
-            
-            // Load individual page settings after theme
-            loadIndividualPageSettings();
-            
-            // Re-apply to ensure individual pages override
-            if (typeof applyThemeSettings === 'function') {
-                applyThemeSettings();
-            }
-            
-            console.log('🎨 Active theme applied with individual page overrides');
-        } else {
-            console.log('ℹ️ No active theme set - applying default colors');
-            applyDefaultTheme();
-            // Still load individual page settings
-            loadIndividualPageSettings();
-        }
-        
+        const note = loadThemeSettings() && themeNote();
+        if (theme && !(note && note.own && note.theme === theme.id)) applyThemeData(theme.theme_data, theme.id);
+        else if (theme === null && note && !note.own) applyThemeData(getDefaultThemeSettings()); // a copy of a theme that is not in use any more
+        applyThemeSettings();
     } catch (error) {
-        console.error('❌ Error loading active theme:', error);
+        console.error('The colours could not be loaded:', error);
         applyDefaultTheme();
-        // Still load individual page settings
-        loadIndividualPageSettings();
     }
 }
+// <Jun Kai end>
 
 function applyDefaultTheme() {
     try {

@@ -9,6 +9,7 @@ function hideLandingPages() {
 }
 
 function showLandingPages() {
+    clearVisitor(); // <Jun Kai/> nothing of this visitor stays for the next one (nextVisitor.js)
     if (flowSlideTransitionTimer) {
         clearTimeout(flowSlideTransitionTimer);
         flowSlideTransitionTimer = null;
@@ -25,11 +26,13 @@ function showLandingPages() {
     closeLostFoundModal();
     updateRpBearCompanion(null);
     updateLostFoundShortcut(null);
+    showStartPage(startPageWithQr); // <Jun Kai/> at once: the settings can come late, or not at all
     applyFormUIConfig();
     loadLandingVisitorCount(); // Refresh live visitor count on start screen (DONE BY NICK)
 }
 
 function showFlowPage(pageId) {
+    pageOpens(pageId); // <Jun Kai/> nextVisitor.js
     // Stop boomerang animation when leaving the style preview - changes made by nick
     if (pageId !== 'style-page') {
         stopBoomerangPreview();
