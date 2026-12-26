@@ -27,6 +27,9 @@ require('nodemailer').createTransport = (options) => {
         close() {}
     };
 };
+// and none may reach a real database: a MySQL that runs on this computer would keep this file from ending
+const db = require.resolve('../../backend/core/db');
+require.cache[db] = { id: db, filename: db, loaded: true, exports: { get: (sql, params, back) => setImmediate(back, null, { n: 0 }) } };
 const email = require('../../backend/features/email/service');
 
 // what the admin server does when an account is saved: the file changes, and this process is not told
