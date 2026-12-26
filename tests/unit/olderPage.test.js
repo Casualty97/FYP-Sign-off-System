@@ -449,7 +449,7 @@ test('Users: a change in the middle of a save is not undone, and a password is c
     accounts(MEI, { changes: 0 });
     const late = await send(routes, 'PUT', '/users/5', { full_name: 'Mei Lin', seen: { full_name: 'Mei Tan' } });
     assert.deepEqual([late.status, late.body.success], [409, undefined]);
-    assert.match(late.body.error, /this account was changed somewhere else just now\. Press Save again\./);
+    assert.match(late.body.error, /this account was changed somewhere else just now\. Load the page again \(F5\), then make your change once more\./);
     accounts({ ...MEI, username: 'longusername' });
     const password = await send(routes, 'PUT', '/users/5', { password: 'longusername', seen: {} });
     assert.deepEqual([password.status, update()], [400, undefined], 'the user name as the password is refused, though the page did not send the name');

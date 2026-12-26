@@ -111,8 +111,11 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 | Photo Timer, the sign out time, the offline time of the tablets, the AI switches | one value | the last save counts, as before |
 
 - The sentence says that the change was not saved and that F5 shows what is saved now. Load the page again and make the change once more.
-- Nothing changed on Kiosk Settings or in the edit window of a user: nothing is sent, and the page says so.
-- A settings file that is damaged is written new with every setting of the form, as before (docs/features/parameters.md). While it is damaged, a save of only some settings is refused, because the other ones would become the built in ones.
+- Nothing changed on Kiosk Settings or in the edit window of a user: nothing is sent, and the page says so. Kiosk Settings then shows what is saved now.
+- A second click on Save while the first save of Kiosk Settings is still on its way does nothing.
+- Tree Settings puts the typed values back after each of its saves, because a save fills the form again. It only puts back what was changed on the page, so the other fields show what is saved now. The 3D fields are still put back as they were.
+- The Detection settings window stays open after a save. The fields that were not saved still count as opened with the values that they show.
+- A settings file that is damaged is written new with every setting of the form, as before (docs/features/parameters.md). While it is damaged, a save of only some settings is refused, because the other ones would become the built in ones. When the file is damaged after Kiosk Settings was opened, its next save writes every setting as that page shows it. The Detection settings window has to be closed and opened again first.
 - In `frontend/admin/js/uiKit.js`, `uiOnlyChanged()` makes the list and `uiKeepWhich()` is the window that asks.
 - Not covered: the 2D and 3D display settings of the tree and the wall layout. They have a save of their own that still sends their whole group. The Questions page is not covered here either.
 
