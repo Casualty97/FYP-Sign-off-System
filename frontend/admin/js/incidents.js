@@ -415,7 +415,7 @@ function incidentAddressHtml(words) {
     void loadIncidentAddress();
     const { state, url, code } = incidentAddress, [title, more] = INCIDENT_ADDRESS_NOT[state] || [];
     if (title) return `<div class="inc-address" data-s="${state}"><div><b>${title}</b>${more ? `<p>${more}</p>` : ''}</div></div>`;
-    return `<div class="inc-address" data-s="yes"><img src="${code}" width="112" height="112" alt="The code of the kiosk page"><div><b class="inc-url">${escapeHtmlSafe(url)}</b><p>${incidentStepHtml(words)}</p></div></div>`;
+    return `<div class="inc-address" data-s="yes"><img src="${code}" width="112" height="112" alt="The code of the kiosk page"><div><b class="inc-url">${escapeHtmlSafe(url).replace('/feedback', '<wbr>/feedback')}</b><p>${incidentStepHtml(words)}</p></div></div>`;
 }
 
 async function loadIncidentAddress() {

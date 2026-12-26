@@ -180,7 +180,7 @@ test('the card shows an address only when the server says a tablet can use it, a
     const good = { success: true, qrSvg: '<svg a="#"></svg>', url: URL, forTablets: 'yes' };
     const shown = await ask(async () => good);
     assert.match(shown, /data-s="yes"><img src="data:image\/svg\+xml,%3Csvg%20a%3D%22%23%22%3E%3C%2Fsvg%3E"/);
-    assert.ok(shown.includes(`<b class="inc-url">${URL}</b><p>W</p>`));
+    assert.ok(shown.includes(`<b class="inc-url">${URL.replace('/feedback', '<wbr>/feedback')}</b><p>W</p>`));
     assert.deepEqual([page.run('lastAsked[0]'), page.run('painted')], ['/api/generate-qr', 1]);
     // every answer after a good one replaces it, and only a clear yes with a whole address and its code is one
     for (const [reply, state] of [[async () => ({ ...good, forTablets: 'none' }), 'none'], [async () => ({ ...good, forTablets: 'unsure' }), 'unsure'], [async () => { throw new Error('no answer'); }, 'unread'],

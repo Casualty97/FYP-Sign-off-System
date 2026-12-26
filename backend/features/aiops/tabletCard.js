@@ -75,7 +75,7 @@ function tabletSteps(incident, evidence) {
         { text: 'If somebody is using it, wait until they are done. After each step look at the screen again and take the line that fits then.' },
         table('What does it show?', SHOWS),
         { text: 'The kiosk page, with the address that the server PC has now. Type it in the browser of the tablet, or scan the code. An old bookmark or code can lead nowhere.', address: true },
-        { ...table('Not solved yet?', AFTER, FOR_IT), soft: 'When you have done the line that fits already.', fold: true },
+        { ...table('Not solved yet?', AFTER, FOR_IT), soft: 'The line that fits did not help.', fold: true },
         { text: `It works again when ${LIST} shows it as **Online**. ${all ? 'Then do the same on the other tablets. ' : ''}This incident closes by itself some 10 to 15 minutes later.` }
     ];
 }
