@@ -58,6 +58,20 @@ test('on main every job has to run, whatever changed', () => {
     assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' }, ...INSTALLER, changes: { outputs: {} } }, main), []);
 });
 
+test('a run by hand on a branch needs what its files can reach, and every other run by hand needs everything', () => {
+    const skipped = { 'pr-rules': { result: 'skipped' } }, hand = { event: 'workflow_dispatch', actor: 'a-person', ref: 'refs/heads/fix/a', scope: 'change' };
+    assert.deepEqual(problemsOf(skipped, hand), []);
+    const reached = problemsOf({ ...skipped, changes: { outputs: { backend: 'true', install: 'true' } } }, hand);
+    assert.deepEqual(reached.map((problem) => problem.split(':')[0]).sort(), ['installer-checks', 'package', 'power-cut', 'put-back']);
+    // on main, on a tag, with "everything", and when the workflow did not say what the run is, nothing may be left out
+    for (const change of [{ ref: 'refs/heads/main' }, { ref: 'refs/tags/build-1' }, { scope: 'everything' }, { scope: '' }, { scope: undefined }, { ref: undefined }]) {
+        assert.equal(problemsOf(skipped, { ...hand, ...change }).filter((problem) => /SKIPPED BY SURPRISE/.test(problem)).length, 4, JSON.stringify(change));
+    }
+    assert.match(problemsOf({ ...skipped, changes: { outputs: {} } }, hand).join(), /"install" changed/);
+    assert.match(problemsOf({ ...skipped, changes: { result: 'failure', outputs: {} } }, hand).join(), /changes: failed/);
+    assert.match(problemsOf({ ...skipped, unit: { result: 'failure' } }, hand).join(), /unit: failed/);
+});
+
 test('the pull request rules may only be skipped for Dependabot', () => {
     assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' } }, { event: 'pull_request', actor: 'dependabot[bot]' }), []);
     assert.equal(problemsOf({ 'pr-rules': { result: 'skipped' } }).length, 1);
@@ -130,6 +144,20 @@ test('the program itself ends red or green, and says that the scans could not be
     assert.notEqual(run('not a list')[0], 0);
     assert.notEqual(run('{}')[0], 0);
     assert.notEqual(run(goodRun(), 'other')[0], 0);
+});
+
+test('the program itself knows a run by hand on a branch from every other run by hand', () => {
+    const run = (ref, scope, change = {}) => {
+        const env = { ...process.env, NEEDS: JSON.stringify(goodRun({ 'pr-rules': { result: 'skipped' }, ...change })), EVENT: 'workflow_dispatch', ACTOR: 'a-person', REF: ref, SCOPE: scope, GITHUB_API_URL: 'http://127.0.0.1:1', GITHUB_STEP_SUMMARY: '' };
+        const r = spawnSync(process.execPath, [path.join(__dirname, '..', '..', '.github', 'scripts', 'ci-summary.js'), 'required'], { encoding: 'utf8', env });
+        return { red: r.status, note: /This run by hand had the scope "change"/.test(r.stdout), surprises: (r.stdout.match(/^::error::.*SKIPPED BY SURPRISE/gm) || []).length };
+    };
+    const narrow = ['refs/heads/fix/a', 'change'];
+    assert.deepEqual(run(...narrow), { red: 0, note: true, surprises: 0 });
+    // a failed job stays red in it, and so does an installer job that was left out although its list was touched
+    assert.deepEqual(run(...narrow, { unit: { result: 'failure' } }), { red: 1, note: true, surprises: 0 });
+    assert.deepEqual(run(...narrow, { changes: { outputs: { backend: 'true', install: 'true' } } }), { red: 1, note: true, surprises: 4 });
+    for (const other of [['refs/heads/main', 'change'], ['refs/tags/build-1', 'change'], ['refs/heads/fix/a', 'everything'], ['refs/heads/fix/a', '']]) assert.deepEqual(run(...other), { red: 1, note: false, surprises: 4 }, other.join());
 });
 
 test('a run of the unit tests is only whole when every file ran and every file ran a test', () => {

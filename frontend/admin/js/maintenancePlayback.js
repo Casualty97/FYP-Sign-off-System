@@ -32,12 +32,15 @@ const maintenancePlayback = (() => {
     const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
     const list = (v) => (Array.isArray(v) ? v : []);
 
-    // the newest item at or before t that is still fresh enough, or null
+    // when a saved row was known: a visitor path check when its last step had ended (known, from playback.js), others at their time
+    const knownOf = (r) => (Number.isFinite(num(r && r.known)) ? num(r.known) : num(r && r.t));
+
+    // the newest item known at t that is still fresh enough, or null
     function latest(items, t, maxMs) {
         let best = null;
         for (const it of items) {
             const at = num(it.t);
-            if (!Number.isFinite(at) || at > t || t - at > maxMs) continue;
+            if (!Number.isFinite(at) || knownOf(it) > t || t - at > maxMs) continue;
             if (!best || at > best.t) best = it;
         }
         return best;
@@ -65,6 +68,32 @@ const maintenancePlayback = (() => {
         }
         return null;
     }
+    // what the events said about an incident open at t: the title of its opening and how bad it had become by then (stretches,
+    // from playback.js). Without them only the row is left, with the title and the severity of today (later). The state is
+    // what miPartOf (maintenanceIncidents.js) reads to find the box of a sign off or a photo that is not saved
+    function saidAt(inc, t) {
+        const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && !(num(x.to) <= t)).pop();
+        if (!s || !s.title || !s.severity) return { later: true };
+        const worse = list(s.worse).filter((w) => num(w.at) <= t), { severity, state } = worse[worse.length - 1] || s;
+        const named = worse.filter((w) => w.title).pop(); // an older event has no title
+        return { title: (named || s).title, titleAt: named ? num(named.at) : null, severity, past: !!s.past, foundAt: s.foundAt, evidence: { state } };
+    }
+    // the words for an incident of a past moment (from stateAt). A title can hold a number that grew without an event (a tablet
+    // offline for 11 min), so it always says from when it is. That stands first, where a long title does not push it out of the row
+    function faultName(inc) {
+        const title = ': ' + (inc.title || 'Incident');
+        const at = (time) => (Number.isFinite(num(time)) ? maintenanceVerdict.when(num(time), num(inc.openedAt)).replace(/^(?=\d)/, 'at ') : '');
+        if (inc.away) return 'Not open then' + title;
+        if (inc.later) return 'Title as it is today' + title;
+        if (inc.past) return 'Written down ' + (at(inc.foundAt) || 'later (time not recorded)') + title;
+        return (at(inc.titleAt).replace(/^a/, 'A') || 'When it opened') + title;
+    }
+    // the chosen incident (pin, from stateAt) in the words of the stop t. away: it was not open then, and has the words of its nearer end
+    function pinAt(data, pin, t) {
+        const end = num(pin.closedAt), at = Math.max(num(pin.openedAt), Number.isFinite(end) ? Math.min(t, end - 1) : t);
+        const inc = stateAt(data, at).incidents.find((x) => x.id === pin.id && x.openedAt === pin.openedAt) || pin;
+        return Object.assign({}, inc, { away: !stateAt(data, t).incidents.some((x) => x.id === pin.id) });
+    }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
     // The state at t, in the shapes the live page uses: o (the overview: the last walk, the faults on the visitor path
@@ -86,7 +115,7 @@ const maintenancePlayback = (() => {
         const open = [];
         list(d.incidents).forEach((inc) => {
             const ep = inc && episodeAt(inc, t);
-            if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }));
+            if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }, saidAt(inc, t)));
         });
         // the same rules as the live faults (runner.js faults()): path incidents, one for each step
         const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall')
@@ -98,6 +127,7 @@ const maintenancePlayback = (() => {
         // step 1 carries whether the kiosk was meant to be open, the same shape as the live walk (probes.js)
         const stepOf = (s) => {
             const out = { key: s.key, state: s.state, summary: s.summary || '' };
+            if (s.detail) out.detail = s.detail;
             if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null,
                 byAdmin: snap.closedBy === 'admin' && !snap.opensAt }; // snapshots.js: 'admin', or the name of the policy
             return out;
@@ -118,10 +148,10 @@ const maintenancePlayback = (() => {
 
     // The moments the slider stops at: every round of System Health and every walk, oldest first. A free slider would
     // land mostly between rounds, where nothing was taken. A snapshot is saved just after the rows of its round, so it
-    // counts too and the stop of the round lands on it.
+    // counts too and the stop of the round lands on it. A walk counts when its answer was there, not when it began.
     function stops(data, from, to) {
         const d = data || {};
-        const times = list(d.health).concat(list(d.walks), list(d.snaps)).map((r) => num(r && r.t))
+        const times = list(d.health).concat(list(d.walks), list(d.snaps)).map(knownOf)
             .filter((t) => Number.isFinite(t) && t >= from && t <= to).sort((a, b) => a - b);
         // a stop sits on the last row of its round, the moment the whole round is known
         const out = [];
@@ -151,13 +181,14 @@ const maintenancePlayback = (() => {
     }
 
     // the worst moment in [from, to): the first stop where a check or a walk was at its worst, for a click on a block of
-    // the timeline. The state of a walk counts as much as a health check of the same colour.
-    function worst(data, from, to) {
+    // the timeline. The state of a walk counts as much as a health check of the same colour. A block holds the walks that began in
+    // it (checksLog.js); the answer is when the row was known. An incident asks by that time (timeOf)
+    function worst(data, from, to, timeOf = (r) => num(r && r.t)) {
         const d = data || {};
         let best = null;
         list(d.health).concat(list(d.walks)).forEach((r) => {
-            const t = num(r && r.t), rank = RANK[r && (r.status || r.state)];
-            if (!Number.isFinite(t) || t < from || t >= to || rank === undefined) return;
+            const at = timeOf(r), t = knownOf(r), rank = RANK[r && (r.status || r.state)];
+            if (!Number.isFinite(at) || at < from || at >= to || rank === undefined) return;
             if (!best || rank > best.rank || (rank === best.rank && t < best.t)) best = { t, rank };
         });
         return best ? best.t : null;
@@ -186,16 +217,16 @@ const maintenancePlayback = (() => {
         // the last snapshot at or before the aim, never a later one
         const out = [stop('before', before, () => snaps.filter((t) => t <= before && t >= before - STOP_NEAR_MS).pop())];
         // the worst saved check or walk while it was open (up to the end of the loaded stretch while it is still open),
-        // then the snapshot of that round, still inside the incident
+        // when a snapshot near it says how the kiosk was. The stop is the failed check, because the nearest snapshot can be from before it
         const end = Number.isFinite(closed) ? closed : to;
-        const peak = Number.isFinite(opened) && Number.isFinite(from) ? worst(d, Math.max(opened, from), end) : null;
+        const peak = Number.isFinite(opened) && Number.isFinite(from) ? worst(d, Math.max(opened, from), end, knownOf) : null;
         if (Number.isFinite(peak)) {
             out.push(stop('worst', peak, () => {
                 let best = null;
                 for (const t of snaps) {
                     if (t >= opened && t <= end && Math.abs(t - peak) <= STOP_NEAR_MS && (best === null || Math.abs(t - peak) < Math.abs(best - peak))) best = t;
                 }
-                return best;
+                return best === null ? null : peak;
             }));
         } else {
             const gone = Number.isFinite(opened) && (Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
@@ -233,11 +264,11 @@ const maintenancePlayback = (() => {
         // with no snapshot, whether the kiosk was open is not known: the Kiosk server box then only says what its own
         // check saw (Running), and step 1 shows on the Admin server box
         const snap = st.snap;
-        if (typeof tones === 'function') tones(nodes, st.incidents);
+        if (typeof tones === 'function') tones(nodes, st.incidents.map((inc) => Object.assign({}, inc, { title: faultName(inc) })));
         const tablets = snap && snap.tablets ? snapTablets(snap.tablets, t) : null;
         const health = tablets ? st.health.filter((c) => c.key !== 'tablets').concat([tablets]) : st.health;
         const walls = snap && snap.walls ? snap.walls : null;
-        const out = maintenanceTwinPlan.model({ o: st.o, nodes, chips, health, walls, display: walls ? snap.display : '', wallsLoaded: true, now: t, failed: false });
+        const out = maintenanceTwinPlan.model({ o: st.o, nodes, chips, health, walls, display: walls ? snap.display : '', wallsLoaded: true, now: snap ? num(snap.t) : t, failed: false }); // the walls are as old as the snapshot says
         const parts = out.parts;
         Object.keys(parts).forEach((k) => {
             if (!parts[k]) return;
@@ -263,21 +294,33 @@ const maintenancePlayback = (() => {
         return { state: st, nodes, chips, twin: out };
     }
 
-    // The feedback submissions that belong to the stop t: the ones received after the stop before it, up to t (the
-    // first stop also takes the ones before it, the last stop the ones after it, so none is left out). At most max play,
-    // the ones received last, and more counts the rest. known is false when the server could not read the submissions,
-    // so the page never says "none" for something it does not know.
+    // The feedback submissions that belong to the stop t: the ones received after the stop before it (at the first stop: from
+    // the start of the loaded stretch), up to t. from and to are these bounds, both included, as the server reads a stretch
+    // (twinFeed.js BETWEEN_SQL). At most max play, the ones received last, and more counts the rest. later: how many came in
+    // after the last stop, null when the read stopped at its limit. known is false when the server could not read the
+    // submissions, so the page never says "none" for something it does not know.
     function journeysAt(data, points, t, max = 3) {
         const d = data || {}, known = Array.isArray(d.journeys);
         const i = list(points).indexOf(t);
         if (!known || i < 0) return { known, items: [], more: 0 };
         // past the last feedback a too busy stretch kept, the count would be short, so it is not known
         if (Number.isFinite(d.journeysCut) && t > d.journeysCut) return { known: false, cut: true, items: [], more: 0 };
-        const lo = i === 0 ? -Infinity : points[i - 1], hi = i === points.length - 1 ? Infinity : t;
-        const all = d.journeys.filter((j) => { const at = num(j && j.t); return at > lo && at <= hi; })
+        const from = i === 0 ? num(d.from) : points[i - 1] + 1, last = i === points.length - 1;
+        const all = d.journeys.filter((j) => { const at = num(j && j.t); return at >= from && at <= t; })
             .sort((a, b) => num(a.t) - num(b.t));
         const items = all.slice(Math.max(0, all.length - max));
-        return { known, items, more: all.length - items.length };
+        const later = !last ? 0 : Number.isFinite(d.journeysCut) ? null : d.journeys.filter((j) => num(j && j.t) > t).length;
+        return { known, items, more: all.length - items.length, from, to: t, later };
+    }
+
+    // the words for them in the line under the twin (fb: from journeysAt), '' when there is nothing to say
+    function journeysSay(data, fb) {
+        if (!fb.known) return fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read';
+        if (!list(data.journeys).length) return 'No feedback was recorded in this stretch';
+        const n = fb.items.length + fb.more;
+        const now = n ? n + ' feedback since the ' + (fb.from === num(data.from) ? 'start of this stretch' : 'moment before') + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
+        const after = fb.later === null ? 'what feedback came in after this moment was not counted' : fb.later ? fb.later + (n ? ' more' : ' feedback') + ' came in after this moment' : '';
+        return [now, after].filter(Boolean).join(', ');
     }
 
     // the times of the feedback received in [from, to], for the marks on the slider's track
@@ -291,6 +334,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, journeysAt, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, faultName, pinAt, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>
