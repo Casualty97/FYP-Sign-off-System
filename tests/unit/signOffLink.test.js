@@ -367,7 +367,7 @@ test('where the leaf is and what became of the email: as the server sent it, and
     // the mark goes by the kind of the answer: good, to look at, soon to change, not known
     const line = (key, ok) => ({ key, ok, text: '<b>x</b>' });
     for (const [email, leaf, want] of [[line('failed', false), line('wall-away', false), ['is-bad', 'is-wait']], [line('on-its-way', null), line('wall-soon', null), ['is-wait', 'is-wait']],
-        [line('not-yet', null), line('made-room', null), ['is-wait', 'is-none']], [line('queued', null), line('unread', null), ['is-none', 'is-none']]]) {
+        [line('not-yet', null), line('made-room', null), ['is-wait', 'is-none']], [line('queued', null), line('unread', null), ['is-none', 'is-none']], ...['landing', 'room-soon'].map((key) => [line('queued', null), line(key, null), ['is-none', 'is-wait']])]) {
         p.run("rfAsk('7341', 'quiet')");
         await p.asks.at(-1).ok({ trace: row({ id: 1 }), now: { email, leaf } });
         assert.deepEqual(marks(p), want);

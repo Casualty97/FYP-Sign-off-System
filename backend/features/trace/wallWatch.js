@@ -115,7 +115,7 @@ function createWallWatch(store = traceStore.store, { now = Date.now, tracingOn =
         // come back one after the other like new ones, so it counts as a page that has just started. Never throws.
         failed(req) {
             try {
-                const kind = watching && tracingOn() && wallKind(req), screen = kind && screens[kind];
+                const kind = tracingOn() && wallKind(req), screen = kind && screens[kind];
                 if (!screen || screen.lost) return;
                 screen.lost = true;
                 traceStore.safely(() => store.wallLost(kind));

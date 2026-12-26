@@ -246,6 +246,7 @@ test('what became of the email', () => {
         [{ state: 'queued' }, { savedAt: NOW - 150 * SEC }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'something new' }, { savedAt: NOW - 29 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 29 * SEC }, 'not-yet: Nothing is recorded about it yet.'],
+        [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { outcome: 'error' }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
@@ -390,7 +391,9 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     assert.match(is.leaf.text, /The wall last loaded its leaves at 10:00 am, at about the time of the save\./);
     // the wall loaded it 13 s ago, or the other wall did. The leaf that takes its place is not on the wall yet
     const just = (settings_, more) => ask(answers({ rows: rowsOf(39) }), { trace: trace({ wall3d_at: date(NOW - 13 * SEC), ...more }), settings: settings(settings_) });
-    assert.deepEqual([(await just({ leafShowcaseSeconds: 0, leafFloatMs: 2000 })).leaf.key, (await just({ leafShowcaseSeconds: 12 })).leaf.key, (await just({ leafShowcaseSeconds: 0, leafFloatMs: 20000 })).leaf.key, (await just({})).leaf.key], ['on-tree', 'landing', 'landing', 'landing']);
+    assert.deepEqual([(await just({ leafShowcaseSeconds: 0, leafFloatMs: 2000 })).leaf.key, (await just({ leafShowcaseSeconds: 12 })).leaf.key, (await just({ leafShowcaseSeconds: 0, leafFloatMs: 20000 })).leaf.key, (await just({})).leaf.key, (await just({ leafFloatMs: 2000 })).leaf.key,
+        (await just({ leafShowcaseSeconds: 90, leafFloatMs: 2000 }, { wall3d_at: date(NOW - 60 * SEC) })).leaf.key, (await just({ leafShowcaseSeconds: -20, leafFloatMs: 2000 }, { wall3d_at: date(NOW - 5 * SEC) })).leaf.key],
+    ['on-tree', 'landing', 'landing', 'landing', 'landing', 'on-tree', 'landing'], 'a setting that is missing or out of its range counts as the wall counts it');
     assert.equal((await just({}, { wall2d_at: date(T + 9000) })).leaf.key, 'landing');
     const newer = rowsOf(41);
     newer[37].answers = ['We walked. '.repeat(120), 'An error'];

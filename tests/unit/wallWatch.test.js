@@ -205,12 +205,15 @@ test('a wall that got an error in place of its leaves starts again, and its next
     }
     watch.failed(page);
     assert.deepEqual(writes, [['lost', '2d']], 'the next error counts again');
-    const off = watcher({ tracingOn: () => false }), broken = createWallWatch({ wallScreen: () => { throw new Error('x'); } }, { now: () => 5000 });
+    let on = true;
+    const off = watcher({ tracingOn: () => on }), broken = createWallWatch({ wallScreen: () => { throw new Error('x'); } }, { now: () => 5000 });
+    off.watch.saw(page, [leaf(1)], true);
+    on = false;
     off.watch.failed(page);
     broken.watch();
     broken.saw(page, [leaf(1)], true);
     for (const req of [page, null, { get headers() { throw new Error('x'); } }]) assert.doesNotThrow(() => broken.failed(req));
-    assert.deepEqual(off.writes, []);
+    assert.deepEqual(off.writes, [['screen', '2d', true]], 'nothing is written while the recording is off');
 });
 
 test('saw() never throws and leaves no unhandled rejection, whatever goes wrong', async (t) => {
