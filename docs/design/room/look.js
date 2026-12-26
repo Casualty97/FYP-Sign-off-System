@@ -312,7 +312,7 @@
         put(E.dock, 'air', null);
         if (E.mode !== 'wide' || !box.clientHeight) return causes(E.open === true);
         const foot = q('.mt-fault:not([hidden]) .mt-fault-foot', box), last = foot && foot.offsetParent && foot.previousElementSibling, adv = q('.mt-known .mt-adv', box), full = () => box.scrollHeight > box.clientHeight + 1;
-        if (full()) { ['1', '1 2', '1 2 3'].some((level) => { put(E.dock, 'tight', level); return !full(); }); return causes(E.open === true); }
+        if (full()) { ['1', '1 2', '1 2 3', '1 2 3 4'].some((level) => { put(E.dock, 'tight', level); return !full(); }); return causes(E.open === true); }
         const free = () => (last ? foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom + (adv ? adv.offsetHeight : 0) : 0);
         if (free() > 130 + (E.open && adv ? adv.scrollHeight : 0)) put(E.dock, 'air', '');
         causes(E.open === undefined ? !!adv && free() > 150 && free() > adv.scrollHeight + 24 : E.open);
@@ -328,8 +328,6 @@
             const fix = /^the fix "(.+?)" waits/i.exec(t);
             if (fix) return dock.includes(flat(fix[1]));
             if (dock && dock.includes(flat(t))) return true;
-            // the row of these checks under the room says its time. An older time stays with the answer
-            if (/^checked (just now|\d+ min ago)\.$/i.test(t)) return qa('#mt-feed-list .mt-row:not([data-inc]) b').some((b) => /checks passed$/.test(b.textContent));
             const n = /^(\d+) tablets? (is|are) online\.$/i.exec(t);
             if (n) return words.tablets === n[1] + ' online';
             return /^email is not set up\.$/i.test(t) && words.email === 'Not set up';
@@ -371,6 +369,8 @@
             if (!has || has.key !== key || !el.matches(':hover, :focus-visible')) E.size[id] = { key, w: el.offsetWidth, h: el.offsetHeight };
             sizes[id] = { w: E.size[id].w, h: E.size[id].h };
         });
+        // the row under the room has the title "Server PC" and its numbers, so a server PC that works needs no second one
+        if (E.state.pc === 'ok') delete sizes.pc;
         const key = JSON.stringify([w, h, keepOut, sizes, E.focus, E.bad, E.loud]);
         if (E.key === key) return;
         E.key = key;
@@ -378,11 +378,13 @@
         const shot = scene && safe(() => shoot(scene, { w, h, keepOut, focus: E.focus, must: Object.keys(sizes).filter((id) => E.state[id] !== 'ok'), sign: E.bad || undefined }, sizes, phone), null), cam = shot && shot.cam;
         if (cam) q('.rs-cam', E.scene).style.transform = 'translate(' + cam.x.toFixed(1) + 'px,' + cam.y.toFixed(1) + 'px) scale(' + cam.k.toFixed(4) + ')';
         const at = shot ? shot.at : phone ? {} : plain(sizes, { w, h, keepOut });
+        // in a low picture a quiet name with a line across the drawing says less than it covers
+        if (h < 340) Object.keys(at).forEach((id) => { if (at[id].line && ['ok', 'unwatched', 'off'].includes(E.state[id])) delete at[id]; });
         nodes.forEach((el) => {
             const id = el.dataset.node, b = !at[id] && cam ? scene.box(cam, id) : null;
             // a name without a free place steps aside: it is still a button, and its part is still in the drawing
             put(el, 'lost', at[id] ? null : '');
-            const near = (v, max) => Math.max(4, Math.min(max - 4, v)), p = at[id] || (b && { x: near(b.x, w - sizes[id].w), y: near(b.y, h - sizes[id].h) });
+            const near = (v, max) => Math.max(4, Math.min(max - 4, v)), p = at[id] || (b && { x: near(b.x, w - E.size[id].w), y: near(b.y, h - E.size[id].h) });
             if (!p) return;
             el.style.setProperty('--rx', Math.round(p.x));
             el.style.setProperty('--ry', Math.round(p.y));
@@ -545,7 +547,7 @@
             const b = q('#mt-map .mt-hw[data-k="' + k + '"] b'), n = b ? parseInt(b.dataset.v || b.textContent, 10) : NaN, known = Number.isFinite(n);
             const s = !known ? null : n >= 95 ? 'fault' : n >= 85 ? 'look' : null;
             return '<div' + (s ? ' data-mark="' + s + '"' : '') + '><dt>' + NAME[k] + '</dt><dd' + (known ? '' : ' data-none') + '>' + (known ? n + '%' : 'Not known') + '</dd>' +
-                (known ? '<span class="rm-bar" aria-hidden="true"><u style="width:' + n + '%"></u></span>' : '<span class="rm-bar" data-none aria-hidden="true"></span>') + (s ? '<span class="rm-word">' + mark(s) + WORD[s] + '</span>' : '') + '</div>';
+                (known ? '<span class="rm-bar" aria-hidden="true"><u style="width:' + n + '%"></u></span>' : '<span class="rm-bar" data-none aria-hidden="true"></span>') + (s ? '<span class="rm-word" title="' + WORD[s] + '">' + mark(s) + WORD[s] + '</span>' : '') + '</div>';
         }).join(''));
     }
 
@@ -574,6 +576,9 @@
         if (dot) new MutationObserver(() => step(paintStates)).observe(dot, { attributes: true, subtree: true, childList: true, characterData: true, attributeFilter: ['data-s', 'hidden'] });
         step(arrange);
         window.addEventListener('resize', () => arrange());
+        // the shortcut is not printed in the field any more, so the field says it to the mouse
+        const find = q('.nav-search input') || q('.nav-search');
+        if (find && !find.title) find.title = 'Ctrl K';
         step(paintStates);
         let watch = null, timer = 0;
         const look = () => {

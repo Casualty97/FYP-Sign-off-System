@@ -200,8 +200,6 @@ html[data-look="room"][data-look] .rm-text :is(button, a, .ui-info, .mt-head-act
 html[data-look="room"][data-look] .rm-room .mt-header { position: static; display: block; margin: 0; }
 html[data-look="room"][data-look] .rm-room .mt-title { width: max-content; max-width: calc(100% - var(--rm-free-r)); }
 html[data-look="room"][data-look] .rm-room .mt-tagline { margin: 0 0 2px; font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: 0; color: var(--rm-soft); }
-/* a fault needs the height more than the line above the title */
-html[data-look="room"][data-look] .rm-room[data-fault] .mt-tagline { display: none; }
 html[data-look="room"][data-look] .rm-room .mt-title h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-room .mt-title h2 .ui-info { margin-left: 6px; vertical-align: -3px; }
 html[data-look="room"][data-look] .rm-room .ui-info-btn { width: 24px; height: 24px; border: 0; background: transparent; color: var(--rm-soft); }
@@ -419,6 +417,7 @@ html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag b { posi
 html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag > span { display: block; }
 html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag > span::first-letter { text-transform: uppercase; }
 /* "Check now" stands above, so its twin is a small round arrow in the line of what was found */
+html[data-look="room"][data-look] .rm-dock .mt-flag { text-wrap: pretty; }
 html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn { position: absolute; right: -6px; top: 12px; width: 28px; min-width: 0; height: 28px; min-height: 0; padding: 0; overflow: hidden; border: 0; border-radius: 8px; background: none; color: transparent; font-size: 0; }
 html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn::before { content: ""; position: absolute; inset: 6px; background: var(--rm-soft); -webkit-mask: var(--rm-i-again) center / contain no-repeat; mask: var(--rm-i-again) center / contain no-repeat; }
 html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn:hover { background: var(--rm-well); }
@@ -478,6 +477,13 @@ html[data-look="room"][data-look] .rm-dock[data-tight~="2"]:not([data-local]) :i
 html[data-look="room"][data-look] .rm-dock[data-tight~="3"] .rm-dock-in { padding-top: 10px; }
 html[data-look="room"][data-look] .rm-dock[data-tight~="3"] :is(.mt-known, .mt-local-do) { margin-top: 8px; padding-top: 8px !important; }
 html[data-look="room"][data-look] .rm-dock[data-tight~="3"] .mt-flag .mt-btn { top: 4px; }
+/* the tightest dock: the title of the findings is only read out, and the two folds share a line */
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known { display: flow-root; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known > h4 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known > .rm-causes { float: left; width: auto; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known > .mt-adv { clear: left; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"]:not([data-causes]) .mt-known > details:not([open]) { float: right; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known > details[open] { clear: both; }
 /* of the incident only its name, its fix when one waits, and the way to its file */
 html[data-look="room"][data-look] .rm-dock[data-two] #mt-fault-slot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--rm-line); background: #17413a; flex: none; }
 html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock[data-two] #mt-fault-slot:not(:has(.mt-btn.is-main)) { position: sticky; z-index: 1; bottom: 0; }
@@ -573,6 +579,9 @@ html[data-look="room"][data-look] .rm-pc-row [data-mark] .rm-bar u { background:
 html[data-look="room"][data-look] .rm-pc-row [data-mark] dd { color: var(--rm-c); }
 html[data-look="room"][data-look] .rm-pc-row .rm-word { position: absolute; right: 0; top: 4px; display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; color: var(--rm-c); }
 html[data-look="room"][data-look] .rm-pc-row .rm-word .room-mark { --rm-is: 16px; }
+/* beside a large number in a narrow column only the shape has room, the word is read out and shown by the mouse */
+html[data-look="room"][data-look] .rm-pc-row > div { container-type: inline-size; }
+@container (max-width: 209px) { html[data-look="room"][data-look] .rm-pc-row .rm-word { top: 7px; font-size: 0; gap: 0; } }
 
 /* the five steps as one plain line */
 html[data-look="room"][data-look] .rm-below { display: flex; flex-direction: column; padding: 0 var(--rm-pad) 48px; }
@@ -623,8 +632,9 @@ html[data-look="room"][data-look] .mt-fsec h4, html[data-look="room"][data-look]
 /* 10. Other windows. look.js writes data-mode and puts the parts in the order of the screen */
 @media (max-width: 1260px) { html[data-look="room"][data-look] { --rm-dock: 336px; } }
 @media (max-height: 760px) and (min-width: 1025px) {
-    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-tagline { display: none; }
-    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-band { margin-top: 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-text { padding-top: 12px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-tagline { margin: 0; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-band { margin-top: 8px; }
     html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-band-text strong { font-size: 28px; }
     html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock-in { padding: 12px 24px 10px; }
     html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-go .mt-btns { margin-top: 12px; }
@@ -661,11 +671,11 @@ html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low
 html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-go .mt-btns { margin-top: 12px; }
 
 /* a phone */
-html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-text { position: relative; padding-top: 10px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-text { position: relative; padding-top: 6px; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-title { width: auto; max-width: none; }
-html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-tagline { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-tagline { margin: 0; font-size: 12px; line-height: 16px; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-title h2 { font-size: 15px; line-height: 20px; white-space: normal; text-wrap: balance; }
-html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band { display: block; width: auto; max-width: none; margin-top: 8px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band { display: block; width: auto; max-width: none; margin-top: 6px; }
 /* the header right above shows the same shape */
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-ic { display: none; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-text strong { font-size: 22px; line-height: 27px; }
