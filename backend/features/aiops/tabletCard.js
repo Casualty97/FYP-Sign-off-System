@@ -77,7 +77,7 @@ function tabletSteps(incident, evidence) {
         { text: test ? `This is a test incident, so nobody has to go to a tablet. On a real one, ${go}` : upper(go), lead: true, test },
         { text: 'If somebody is using the tablet, wait until they are done. After each step look at the screen again and take the line that fits then.' },
         { text: 'Take the card with you: open all lines and take photos of it.', all: true },
-        table('What does it show?', SHOWS),
+        table('What does the tablet show?', SHOWS),
         { text: 'The kiosk page, with the address that the server PC has now. Type the whole address in the browser of the tablet, or scan the code with the camera of the tablet, not with your own phone. An old bookmark or code can lead nowhere.', address: true },
         { ...table('Not solved yet?', AFTER, FOR_IT), soft: 'The line that fits did not help.', fold: true },
         { text: `It works again when ${LIST} shows it as **Online**. ${all ? 'Then do the same on the other tablets. ' : ''}${closes}` }
