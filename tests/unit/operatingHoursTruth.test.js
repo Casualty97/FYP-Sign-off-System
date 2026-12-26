@@ -89,7 +89,6 @@ test('an edit made on an older policy is refused with who changed it and when, a
     const late = await send('PUT', `${P}/1`, { ...mine, color: 'rose', seen: keyOf(a, 1) });
     assert.deepEqual([late.status, late.body.error, late.body.changed, late.body.policy.end_time, late.body.policy.key], [409, 'Bob changed "Day" at 10:00 am, after this page had read it.', true, '16:30', keyOf(await read(), 1)]);
     assert.deepEqual([saved(1).end_time, saved(1).color], ['16:30', null]);
-    // with the newer state in hand the same change goes through
     assert.equal((await send('PUT', `${P}/1`, { ...late.body.policy, color: 'rose', seen: late.body.policy.key })).status, 200);
     assert.deepEqual([saved(1).end_time, saved(1).color], ['16:30', 'rose']);
     // a form from before "Disable all" does not switch its policy on again
@@ -98,7 +97,6 @@ test('an edit made on an older policy is refused with who changed it and when, a
     const on = await send('PUT', `${P}/1`, { ...form, color: 'teal', seen: form.key });
     assert.deepEqual([on.status, on.body.error, saved(1).is_active, saved(1).color], [409, 'Bob changed "Day" at 10:00 am, after this page had read it.', false, 'rose']);
     await send('POST', `${P}/enable-all`, { seen: (await read()).key }, 'Ann');
-    // a later day is named with its date
     t.mock.timers.setTime(moment(29, 9).getTime());
     assert.equal((await send('PUT', `${P}/1`, { ...mine, seen: keyOf(a, 1) })).body.error, 'Ann changed "Day" on 28 Dec at 10:00 am, after this page had read it.');
 });
@@ -409,14 +407,12 @@ test('page: another admin changes the mode and the hours, and every part follows
     await a.wait(10000);
     assert.deepEqual(a.says(), { tile: 'Automatic', switch: 'Automatic mode: on', buttons: [false, false], now: 'Closed (off hours)', stop: 'Today 9:00 pm', list: '9:30 am', calendar: '09:30' });
     assert.deepEqual([a.get('schedule-name').value, a.get('schedule-modal').style.display, copy(a.get('policy-calendar').focused)], ['Late, half typed', 'block', ['2026-12-30', { preventScroll: true }]]);
-    // nothing changed since: nothing is drawn again
     const drawn = ['policy-list', 'policy-calendar'].map((id) => a.get(id).drawn);
     await a.wait(60000);
     assert.deepEqual(['policy-list', 'policy-calendar'].map((id) => a.get(id).drawn), drawn);
     let calls = a.seen.calls.length;
     await a.wait(10000);
     assert.deepEqual(a.seen.calls.slice(calls), ['/server/status'], 'the short check is enough while nothing changes');
-    // the hours alone, then the mode alone
     t.mock.timers.setTime(moment(28, 20, 30).getTime());
     await a.wait(10000);
     assert.deepEqual([a.says().now, a.text('policy-now-hint')], ['Kiosk open', 'By the policy "Late"']);
@@ -488,7 +484,6 @@ test('page: the last policy goes while the kiosk is open, and nothing says off h
         assert.deepEqual([a.says().now, a.text('policy-now-hint'), a.seen.toasts.filter(([words]) => /off hours/i.test(words)), a.seen.windows.length], ['Kiosk open', 'No policy is enabled: open day and night', [], 1], kind);
         assert.match(a.seen.windows[0].message, /The kiosk stays open now, and nothing closes it again: with no enabled policy it is open day and night\.$/, kind);
     }
-    // real off hours are still said
     const b = await opened('Ann', t, { list: [DAY] });
     t.mock.timers.setTime(moment(28, 18, 1).getTime());
     await b.wait(60000);
@@ -539,6 +534,12 @@ test('page: a save on an older policy keeps what was typed, shows the newer valu
 });
 
 test('page: the answer to a save touches no form that was opened after it', async (t) => {
+    const c = await opened('Ann', t);
+    const form = (name) => { c.page.showAddScheduleModal(); c.get('schedule-name').value = name; return true; };
+    form('First');
+    Object.assign(c.seen, { gone: `${P}/check`, answer: () => form('Second') }); // a check that fails, so that it asks
+    await c.page.saveSchedule();
+    assert.deepEqual([c.get('schedule-modal').style.display, c.get('schedule-name').value, data(POLICIES).schedules.length], ['block', 'Second', 3]);
     for (const older of [false, true]) {
         const a = await opened('Ann', t);
         a.page.editSchedule(1);
@@ -625,7 +626,6 @@ test('page: the three switches say what happens now, when the next change comes,
     assert.deepEqual([stands, data(POLICIES).schedules.map((p) => p.id)], [['1', '6'], [1, 6]], 'the row goes back');
     assert.equal(await asks((a) => a.page.deleteSchedule(1), { list: [DAY], now: night }), 'This cannot be undone.\n\nThis opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.equal(await asks((a) => a.page.deleteSchedule(2)), 'This cannot be undone.');
-    // the check did not answer: the question says so
     const a = await opened('Ann', t);
     a.seen.gone = `${P}/check`;
     a.seen.answer = () => false;
@@ -655,11 +655,18 @@ test('page: a quick second change is made on the list that the first one gave, a
     a.page.restorePolicyOrder = () => {};
     await settle(await Promise.all([a.page.policySwitch(2, false), a.page.policySwitch(2, true), a.page.savePolicyOrder(['2', '1'], ['1', '2'], null), a.page.policySwitch(2, false)]));
     assert.deepEqual([data(POLICIES).schedules.map((p) => [p.id, p.is_active]), a.seen.windows], [[[2, false], [1, true]], []]);
+    const refused = () => a.seen.windows.splice(0).filter((w) => w.title.startsWith('Nothing was changed')).length;
+    for (const act of ['enableAllSchedules', 'disableAllSchedules', 'resetPolicyOrder']) {
+        const quick = a.page.policySwitch(2, act !== 'enableAllSchedules');
+        await a.page[act]();
+        await settle(await Promise.all([quick, a.page.policySwitch(2, false)]));
+        assert.equal(refused(), 0, act);
+    }
     // a change of somebody else in between is still refused
     const quick = a.page.policySwitch(2, true);
     await send('PUT', `${P}/2`, { ...saved(2), start_time: '19:00', seen: keyOf(await read(), 2) }, 'Bob');
     await settle(await quick);
-    assert.deepEqual([saved(2).is_active, a.seen.windows.length], [false, 1]);
+    assert.deepEqual([saved(2).is_active, refused()], [false, 1]);
 });
 
 test('page: a switch that was refused or not confirmed goes back to what the server has', async (t) => {
@@ -737,7 +744,6 @@ test('a planned opening more than 6 days away has its date on the Dashboard, on 
     page.window = page;
     vm.runInContext(`${admin('js/historyLines.js')}\n${admin('js/serverControl.js')}\n${admin('js/dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, page);
     const card = async (days) => { page.days = days; await page.widgets.load(page.widgets.needsOf({ type: 'kiosk', size: 'M' }), true, true); return /opens ([^<]*)/.exec(page.widgets.html({ type: 'kiosk', size: 'M' }, { w: 400, h: 500 }, 'Kiosk'))[1]; };
-    // the playback keeps 8 days
     const line = /const mtPlayClock = .*/.exec(admin('js/maintenance.js'))[0];
     const clock = vm.runInNewContext(`const mtPlayNow = () => ${NOW}; ${line}; mtPlayClock`);
     assert.deepEqual([clock(near - DAY_MS), clock(near - 7 * DAY_MS)], ['Sun 9:00 am', 'Mon, 21 Dec, 9:00 am']);
