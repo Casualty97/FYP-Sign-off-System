@@ -21,12 +21,8 @@ function answer(sql, p) {
     if (/questions|question_options|feedback_answers/.test(s)) table.log.push(s);
     if (/^SELECT \* FROM questions WHERE id = \?/.test(s)) return byId(p[0]) ? [{ ...byId(p[0]) }] : [];
     const answered = (id) => table.answers.filter((a) => id === undefined || a.question_id === Number(id)).length;
+    if (/^SELECT q\.\*, EXISTS .*feedback_answers.* FOR UPDATE$/.test(s) && table.between) table.between(); // what somebody else saved while this waited for the row
     if (/^SELECT q\.\*, EXISTS .*feedback_answers.* FOR UPDATE$/.test(s)) return byId(p[0]) ? [{ ...byId(p[0]), answered: answered(/WHERE question_id = q\.id/.test(s) ? p[0] : undefined) ? 1 : 0 }] : [];
-    if (/^SELECT COUNT\(\*\) as answer_count/.test(s)) {
-        const count = answered(p[0]);
-        if (table.between) table.between(); // what somebody else does after this look
-        return [{ answer_count: count }];
-    }
     if (/^SELECT id, question_type FROM questions/.test(s)) return table.questions.filter((q) => !/is_active = 1/.test(s) || q.is_active).map((q) => ({ ...q }));
     const insert = /^INSERT INTO questions \(([^)]*)\)/.exec(s);
     if (insert) {
@@ -148,7 +144,7 @@ test('a question that is gone is not saved and not called saved', async () => {
     assert.equal(table.questions.length, 1);
 });
 
-test('what comes in between the look and the Delete is not deleted with it', async () => {
+test('what somebody else does just before the Delete is not deleted with it', async () => {
     table.answers = [];
     const seen = seenOf(7), before = kiosk.rollbacks;
     table.between = () => { byId(7).question_text = 'Would you visit us again?'; }; // a colleague saves
@@ -156,11 +152,16 @@ test('what comes in between the look and the Delete is not deleted with it', asy
     assert.deepEqual([late.status, late.body.success, late.body.now.question_text, line(7)[0]], [409, false, 'Would you visit us again?', 'Would you visit us again?']);
     table.between = () => { table.answers.push({ question_id: 7, answer_value: 'Yes' }); }; // a visitor signs off
     const answered = await remove(7, seenOf(7));
-    assert.deepEqual([answered.status, answered.body.error, line(7)[4], table.answers.length], [409, 'A visitor has just answered it. Press Delete again to turn it off.', 1, 1]);
+    assert.deepEqual([answered.status, line(7)[4], table.answers.length], [200, 0, 1]);
+    assert.match(answered.body.message, /deactivated/, 'the page says that it is only turned off');
+    // the same when it had answers before, which was the way without a second look
+    byId(7).is_active = 1;
+    const words = seenOf(7);
+    table.between = () => { byId(7).question_text = NEW; };
+    const other = await remove(7, words);
+    assert.deepEqual([other.status, other.body.now.question_text, line(7)[4]], [409, NEW, 1], 'one of the two is told');
     assert.equal(kiosk.rollbacks - before, 2);
     table.between = null;
-    assert.match((await remove(7, seenOf(7))).body.message, /deactivated/);
-    assert.deepEqual([line(7)[4], table.answers.length], [0, 1]);
     table.answers = [{ question_id: 8, answer_value: 'The wall' }]; // an answer to another question keeps nobody
     assert.deepEqual([(await remove(7, seenOf(7))).status, byId(7)], [200, undefined]);
 });
@@ -173,12 +174,12 @@ test('a save that fails in the middle is rolled back and says so', async () => {
         assert.deepEqual([status, body.success, kiosk.commits - before[0], kiosk.rollbacks - before[1]], [500, false, 0, 1], String(step));
         table.fail = null;
     }
-    for (const [look, undone] of [[/^SELECT \* FROM questions/, 0], [/^SELECT q\.\*/, 1]]) { // the first look of a Delete, and the one with the row locked
-        table.fail = look;
-        table.answers = [];
-        const before = kiosk.rollbacks;
+    const { answers } = table;
+    for (const [step, given] of [[/^SELECT q\.\*/, []], [/^DELETE FROM question_options/, []], [/^DELETE FROM questions/, []], [/^UPDATE questions SET is_active = 0/, answers]]) { // the steps of a Delete
+        Object.assign(table, { fail: step, answers: given });
+        const before = [kiosk.commits, kiosk.rollbacks];
         assert.equal((await remove(7, seenOf(7))).status, 500, 'could not be read is not "gone"');
-        assert.equal(kiosk.rollbacks - before, undone, 'nothing stays locked');
+        assert.deepEqual([kiosk.commits - before[0], kiosk.rollbacks - before[1]], [0, 1], `nothing stays locked: ${step}`);
     }
     table.fail = null;
     table.role = 'IT_staff';
@@ -186,7 +187,7 @@ test('a save that fails in the middle is rolled back and says so', async () => {
     assert.deepEqual(line(7), [OLD, 'text', 2, 1, 1]);
 });
 
-test('only a fault of the database is printed, and a save that may have worked is not called failed', async () => {
+test('only a fault of the database is printed, and a save or a Delete that may have worked is not called failed', async (t) => {
     errors.length = 0;
     await put(7, { question_type: 'rating' });
     await put(7, { question_text: NEW }, { ...seenOf(7), is_active: 0 });
@@ -199,6 +200,11 @@ test('only a fault of the database is printed, and a save that may have worked i
     const told = {};
     require('../../backend/features/admin/questionChange').answerNo({ status: (code) => ({ json: (body) => Object.assign(told, body, { code }) }) }, Object.assign(new Error('Connection lost'), { commitUnknown: true }));
     assert.deepEqual([told.code, told.error], [500, 'It is not known whether this was saved. Load the page again to see.']);
+    t.mock.method(require('../../backend/core/db'), 'withTransaction', (work, done) => done(Object.assign(new Error('Connection lost'), { commitUnknown: true })));
+    const { body } = await remove(7, seenOf(7));
+    assert.deepEqual([body.error, body.unknown], ['It is not known whether this was deleted. Load the page again to see.', true]);
+    const added = await request(kiosk, 'POST', '/api/admin/questions', { body: { question_text: 'New?', question_type: 'text' }, session: ADMIN });
+    assert.deepEqual([added.status, added.body.error, added.body.unknown], [500, 'It is not known whether this was added. Load the page again to see.', true]);
 });
 
 test('a form that was open during the change signs off, and its answers stand under the question on its screen', async () => {
@@ -455,6 +461,66 @@ test('a list that is loaded again keeps what was typed and still knows what the 
     assert.equal(page.sent[0].seen.is_required, false, 'the save says what the card was opened with, so the server can refuse it');
 });
 
+test('a new question whose answer got lost is looked for in the list before it is sent again', async () => {
+    const page = editCard(SAVED), text = (value) => { page.part('question-text').value = value; }, press = () => page.handleAddQuestion({ preventDefault() {} });
+    vm.runInContext([one('QUESTION_LOST'), /let questionLost = null, questionAdding = false;/.exec(source)[0], pick('lostQuestionIsThere'), pick('closeAddQuestionModal'), pick('handleAddQuestion')].join('\n'), page);
+    page.part('questions-page').classList = { contains: () => true };
+    page.part('question-type').value = 'text';
+    const added = { id: 8, question_text: 'New?', question_type: 'text' }, list = (...rows) => { page.window.questionsDataMap = new Map([SAVED, ...rows].map((q) => [q.id, q])); };
+    const error = page.part('question-error'), LOST = 'It is not known whether the question was added, because no answer came back. Press Add question again: the page looks at the list first, so it does not stand there twice.';
+    const news = () => [page.sent.splice(0).map((q) => q.question_text), page.loads, page.told.splice(0), error.style.display === 'none' ? '' : error.textContent];
+    for (const reply of [null, { status: 500, success: false, error: 'It is not known.', unknown: true }]) {
+        page.loads = 0;
+        list();
+        text('New?');
+        page.reply = reply;
+        await press();
+        assert.deepEqual(news(), [['New?'], 0, [], LOST]);
+        page.unread = true;
+        await press();
+        assert.deepEqual(news(), [[], 1, [], LOST], 'nothing is sent while the list cannot be read');
+        page.unread = false;
+        page.during = () => list(added);
+        text('New words?');
+        await press();
+        assert.deepEqual(news(), [[], 3, [['success', 'The question "New?" was added at the first press.']], ''], 'it was saved: found, not sent again');
+        page.during = null;
+    }
+    list({ ...added, id: 6, question_type: 'rating' });
+    text('New?');
+    page.reply = null;
+    await press();
+    page.during = () => list({ ...added, id: 6, question_type: 'rating' }, { ...added, id: 9, question_type: 'rating' }, { ...added, id: 10, question_text: 'Other?' }); // the same words with another type, and other words
+    page.reply = { success: true };
+    page.sent.length = 0;
+    await press();
+    assert.deepEqual([page.sent.length, page.told.pop()], [1, ['success', 'Question added.']], 'it was not saved: sent again');
+    list(added); // the same question stood in the list before: only one that is new counts
+    page.during = null;
+    page.reply = null;
+    await press();
+    page.reply = { success: false, error: 'Option 1 has no label' };
+    page.sent.length = 0;
+    await press();
+    assert.equal(page.sent.length, 1, 'the one from before is not the one that got lost');
+    page.loads = 0;
+    page.sent.length = 0;
+    await press();
+    assert.deepEqual([page.sent.length, page.loads, error.textContent], [1, 0, 'Option 1 has no label'], 'the server said what became of it: nothing to look for');
+    page.reply = null;
+    await press();
+    await page.closeAddQuestionModal();
+    page.loads = 0;
+    page.sent.length = 0;
+    page.reply = { success: true };
+    let open;
+    page.wait = new Promise((resolve) => { open = resolve; });
+    const both = [press(), press()]; // a double click, on a card that was closed and opened again
+    open();
+    await Promise.all(both);
+    assert.deepEqual([page.sent.length, page.loads], [1, 1], 'one question, and only the load after it');
+});
+
 test('Delete sends what the list showed, and a refused one says why under the new list', async () => {
     const page = editCard(SAVED), seen = { question_text: OLD, display_order: 2, is_required: true, is_active: true };
     vm.runInContext(pick('deleteQuestion'), page);
@@ -464,6 +530,8 @@ test('Delete sends what the list showed, and a refused one says why under the ne
         [{ status: 409, success: false, now: { ...seen, question_text: NEW } }, `Not deleted. This question was changed in the meantime: it says "${NEW}" now.`, 1],
         [{ status: 404, success: false }, 'This question was already deleted.', 2],
         [{ status: 500, success: false, error: 'Database error: x' }, 'The question was not deleted: Database error: x', 2],
+        [{ status: 500, success: false, error: 'It is not known.', unknown: true }, 'It is not known.', 2],
+        [null, 'It is not known whether the question was deleted, because the server did not answer. Load the page again to see whether it is still there.', 2],
         [{ success: true, message: 'Question deactivated. Historical answers preserved.' }, 'The question already has answers, so it was turned off instead of deleted. Its answers are kept.', 3]
     ]) {
         page.reply = reply;
