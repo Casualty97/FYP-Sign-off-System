@@ -232,4 +232,18 @@ for (const [route, field, folder] of PICTURES) {
         assert.equal(stored().length, before, 'and nothing is stored for it');
     });
 }
+
+// The row of a sign off is on the disk the moment the visitor is thanked, so its photo has to be there too: without the
+// flush Windows writes the file some seconds later, and a power cut in between leaves a row with an empty photo
+test('every photo a visitor sends is written through to the disk before the answer', async (t) => {
+    const flushed = [], note = (file, options) => { if (String(file).startsWith(paths.UPLOADS)) flushed.push([path.basename(path.dirname(file)), !!(options && options.flush)]); };
+    const sync = fs.writeFileSync, later = fs.promises.writeFile;
+    t.mock.method(fs, 'writeFileSync', (file, data, options) => { note(file, options); return sync(file, data, options); });
+    t.mock.method(fs.promises, 'writeFile', (file, data, options) => { note(file, options); return later(file, data, options); });
+    const who = { photo: PNG, userName: 'Mei Lin', device: 'kiosk' };
+    assert.equal((await send('/api/feedback/save-photo', who)).status, 200);
+    assert.equal((await send('/api/feedback/save-processed-photo', { ...who, theme: 'nature' })).status, 200);
+    await send('/api/feedback/lost-found', { report: { ...REPORT, itemPhotoDataUrl: PNG } });
+    assert.deepEqual(flushed, [['photos', true], ['processed', true], ['lost-found', true]]);
+});
 // <Jun Kai end>
