@@ -116,7 +116,7 @@
     // and their height, the layer of the PC and the end of the drawing. An open fault changes only what lies under the ground,
     // so the line stays where the eye left it. A low window gets the tighter set, a phone its own way (planDown)
     const FORMS = {
-        tall: { wall: 78, line: 118, mail: 178, ground: 222, calm: { block: 288, size: 60, pc: 348, high: 466 }, fault: { block: 276, size: 56, pc: 332, high: 402 } },
+        tall: { wall: 78, line: 118, mail: 178, ground: 222, calm: { block: 288, size: 60, pc: 348, high: 466 }, fault: { block: 268, size: 56, pc: 324, high: 394 } },
         low: { wall: 74, line: 106, mail: 160, ground: 194, calm: { block: 242, size: 52, pc: 294, high: 382 }, fault: { block: 224, size: 48, pc: 272, high: 328 } }
     };
     const AIR = 4, PAIR = 5;
@@ -163,8 +163,12 @@
     function planRow(width, fault) {
         const left = side(width), w = Math.min(width - 64, WIDEST), right = left + w, x = { tablets: left + 10 }, y = { tablets: 42 }, first = left + Math.round(w * 0.135), step = (right - 60 - first) / 6;
         [...PATH, ...WALLS].forEach((id, i) => { x[id] = Math.round(first + i * step); y[id] = 42; });
-        const more = isTall() ? Math.max(0, Math.min(innerHeight - 900, fault ? 40 : 130)) : 0, high = (isTall() ? (fault ? 424 : 466) : fault ? 340 : 440) + more;
-        return { f: { ground: HEAD, block: high, size: 0, pc: high, high }, x, y, left, right, width, row: true, tight: w < 850 };
+        // the model fills its stage, so the stage gets the height: up to a strip under it, or with a fault up to the help, which is
+        // measured with its details closed. In a low window the scene keeps its size and only the next step stands in the window
+        const E = S.el, top = 56 + E.scene.getBoundingClientRect().top - E.page.getBoundingClientRect().top, sheet = q('#mt-fault');
+        if (fault && S.where === 'after' && !q('details[open]', sheet)) S.sheet = sheet.offsetHeight;
+        const rest = S.where === 'after' && fault ? S.sheet + 14 : 40, high = Math.round(Math.max(isTall() ? 424 : Math.min(400, innerHeight - top - 104), Math.min(innerHeight - top - rest, w * 0.75)));
+        return { f: { ground: HEAD, block: high, size: 0, pc: high, high }, x, y, left, right, width, row: true, tight: w < 850, narrow: w < 1000 };
     }
     // a phone has no room for the row, the answer stands over the twin anyway
     const planTwin = (width) => ({ f: { ground: 0, block: 520, size: 0, pc: 520, high: 520 }, x: {}, y: {}, left: 16, right: width - 16, width, down: true, row: true, shown: BLOCKS });
@@ -241,7 +245,7 @@
             '<svg class="gl-art" aria-hidden="true"><defs><clipPath id="gl-over"><rect x="-10" y="-10" width="4000"/></clipPath><clipPath id="gl-under"><rect x="-10" width="4000" height="4000"/></clipPath></defs>' +
             '<g clip-path="url(#gl-over)"></g><g class="gl-low" clip-path="url(#gl-under)"></g><g></g></svg><p class="gl-cap is-up">What visitors meet</p>' +
             '<button type="button" class="gl-fold" aria-expanded="false" hidden>' + mark + '<strong></strong><span class="gl-say">' + WORD.ok + '</span></button>' +
-            '<button type="button" class="gl-entry" data-part="tablets"><strong>' + name('tablets') + '</strong><span class="gl-say"></span>' + mark + '</button>' +
+            '<button type="button" class="gl-entry" data-part="tablets">' + uiIcon('tablet', 17) + '<strong>' + name('tablets') + '</strong><span class="gl-say"></span>' + mark + '</button>' +
             '<div class="gl-walls">' + WALLS.map(wall).join('') + '</div><p class="gl-cap is-low">What carries it</p>' +
             '<div class="gl-low">' + BLOCKS.map(block).join('') +
             '<button type="button" class="gl-pc gl-part" data-part="pc">' + mark + '<strong>' + name('pc') + '</strong>' +
@@ -271,6 +275,8 @@
         E.side = make('<div class="gl-side"></div>');
         q('.va-dialog-head', E.large).classList.add('gl-low');
         q('.va-dialog-head', E.large).after(E.row);
+        E.knot = make('<i class="gl-knot" aria-hidden="true" hidden></i>');
+        scene.append(E.knot);
         E.fold.firstElementChild.dataset.gl = 'ok';
         E.fold.addEventListener('click', () => { S.fold = !S.fold; sync(); });
         page.addEventListener('click', (event) => {
@@ -426,6 +432,14 @@
             const span = q('span', flag), fresh = words(span ? span.textContent.replace('Flagged:', '') : '').filter((w) => !known.has(w));
             setAttr(flag, 'data-same', fault && !fresh.length ? '' : null);
         }
+        // a low window shows the first sentence of a long step, the rest stands in the details of this help
+        const why = q('.mt-go > .mt-go-why', box), low = q('.mt-all .mt-walk-all', box);
+        if (why && low && !q('.gl-tail', box)) {
+            wrap(why, /(?<=\.) [A-Z][^]*$/, 'gl-tail');
+            const tail = q('.gl-tail', why);
+            if (tail) low.prepend(make('<p class="mt-soft gl-tail-low"></p>'));
+            if (tail) setText(q('.gl-tail-low', low), tail.textContent.trim());
+        }
         const more = fault ? others().length : 0;
         S.el.more.hidden = !more;
         setText(S.el.more, more ? more + ' more fault' + (more > 1 ? 's' : '') : '');
@@ -494,6 +508,8 @@
         S.hurt = !!fault;
         const twin = isTwin();
         S.row = twin;
+        // in this view the help is one low row, and the line reaches it from above
+        setAttr(E.slot, 'data-twin', twin && !phone && S.where === 'after' ? (width < 1160 || q('#mt-fault .mt-todo .mt-proc') ? 'row' : 'tall') : null);
         const P = twin ? (phone ? planTwin(width) : planRow(width, fault)) : phone ? planDown(width, fault) : plan(width, fault), f = P.f;
         E.path.classList.toggle('gl-hidden', !twin);
         setAttr(E.scene, 'data-view', twin ? 'twin' : null);
@@ -613,24 +629,66 @@
     // button of the next step, so the eye ends where the hand has to go
     function lead(P, fault) {
         const E = S.el, st = S.state, id = fault ? miPartOf(fault) : null, sheet = q('#mt-fault');
-        if (!fault || sheet.hidden || !sheet.offsetWidth) { setAttr(E.lead, 'data-gl', 'none'); return; }
+        if (!P.row) S.spot = null;
+        const knot = (on) => setAttr(E.knot, 'hidden', on ? null : '');
+        if (!fault || sheet.hidden || !sheet.offsetWidth) { knot(false); setAttr(E.lead, 'data-gl', 'none'); return; }
         const zero = E.scene.getBoundingClientRect(), s = sheet.getBoundingClientRect(), aim = q('.mt-go .mt-btns .mt-btn:not(:disabled)', sheet) || q('.mt-go-k, .mt-todo h4', sheet);
-        if (!aim) return;
+        if (!aim) { knot(false); return; }
         const a = aim.getBoundingClientRect(), L = Math.round(s.left - zero.left), T = Math.round(s.top - zero.top), r = 20, c = r * 0.45, y = Math.round(a.top - zero.top + a.height / 2), button = aim.matches('.mt-btn');
         const to = Math.round(a.left - zero.left) - (button ? 0 : 8), step = miStepOf(fault);
-        // over the live twin no line can start: its parts move. The edge of the sheet carries the colour then
-        setAttr(E.slot, 'data-edge', P.row ? '' : null);
-        if (S.where !== 'after' || P.row) { setAttr(E.lead, 'data-gl', 'none'); return; }
+        // along the upper edge of the help, round its corner and into the button
+        const round = ' H' + (L + r) + ' C' + (L + c) + ' ' + T + ' ' + L + ' ' + (T + c) + ' ' + L + ' ' + (T + r) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to;
+        const tone = sheet.dataset.tone === 'amber' ? 'warn' : 'fault', spot = P.row && !phoneRow(P) && S.where === 'after' ? spotOf(id) : null;
+        // over the live twin the line starts under the label of the broken part. Without one the edge of the sheet carries the colour
+        setAttr(E.slot, 'data-edge', P.row && spot === null ? '' : null);
+        knot(spot > 0);
+        if (S.where !== 'after' || (P.row && !spot)) { setAttr(E.lead, 'data-gl', 'none'); return; }
+        if (P.row) {
+            const goal = L + Math.round(a.left - s.left + (button ? a.width / 2 : 12)), top = Math.round(a.top - zero.top), at = Math.abs(spot - zero.left - goal) < 48 ? goal : Math.round(Math.max(L + 40, Math.min(L + s.width - 72, spot - zero.left)));
+            const way = Math.sign(at - goal), b = Math.min(r, top - T), k = b * 0.45;
+            put(E.knot, at, T);
+            setAttr(E.knot, 'data-gl', tone);
+            // the button stands under the words: the way of the drawing, else straight down into it
+            if (top - T > 60) draw('M' + at + ' ' + T + round); else draw('M' + at + ' ' + T + (way ? ' H' + (goal + way * b) + ' C' + (goal + way * k) + ' ' + T + ' ' + goal + ' ' + (T + k) + ' ' + goal + ' ' + (T + b) : '') + ' V' + top);
+            return;
+        }
         const hurt = !P.down && ['fault', 'warn'].includes(st[id]) && P.lane[id], x = hurt ? P.lane[id] : Math.max(L + 70, P.x[step] || P.x[id] || P.right - 70);
         const from = !hurt ? 'M' + x + ' ' + T : 'M' + x + ' ' + (id === 'pc' ? T - 12 : P.f.block + P.f.size) + ' V' + (T - r) + ' C' + x + ' ' + (T - c) + ' ' + (x - c) + ' ' + T + ' ' + (x - r) + ' ' + T;
         // on a phone the block stands right over its sheet: the line leaves the mark and runs down their left edge
         const own = P.down && P.shown !== BLOCKS && P.shown.includes(id) ? P.box[id].y + P.f.size / 2 : 0, h = 11;
-        const d = P.down ? (own ? 'M' + (L + 14) + ' ' + own + ' H' + (L + h) + ' C' + (L + h * 0.45) + ' ' + own + ' ' + L + ' ' + (own + h * 0.45) + ' ' + L + ' ' + (own + h) : 'M' + L + ' ' + T) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to : from + ' H' + (L + r) + ' C' + (L + c) + ' ' + T + ' ' + L + ' ' + (T + c) + ' ' + L + ' ' + (T + r) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to;
-        const fresh = E.lead.dataset.gl === undefined || E.lead.dataset.gl === 'none', p = line(E.lead, 'lead', 'gl-lead-line', d);
-        setAttr(E.lead, 'data-gl', sheet.dataset.tone === 'amber' ? 'warn' : 'fault');
-        if (!fresh || calm()) return;
-        const len = p.getTotalLength();
-        p.animate([{ strokeDasharray: '0 ' + len }, { strokeDasharray: len + ' 0' }], { duration: 600, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+        const d = P.down ? (own ? 'M' + (L + 14) + ' ' + own + ' H' + (L + h) + ' C' + (L + h * 0.45) + ' ' + own + ' ' + L + ' ' + (own + h * 0.45) + ' ' + L + ' ' + (own + h) : 'M' + L + ' ' + T) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to : from + round;
+        draw(d);
+        function draw(path) {
+            const fresh = E.lead.dataset.gl === undefined || E.lead.dataset.gl === 'none', p = line(E.lead, 'lead', 'gl-lead-line', path);
+            setAttr(E.lead, 'data-gl', tone);
+            if (!fresh || calm()) return;
+            const len = p.getTotalLength();
+            p.animate([{ strokeDasharray: '0 ' + len }, { strokeDasharray: len + ' 0' }], { duration: 600, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+        }
+    }
+
+    // Where the label of a part stands in the live twin. It is measured once when the view opens, and again after a new size or a
+    // new state, not while somebody turns the scene. 0: not measured yet, null: there is no label
+    const phoneRow = (P) => !!P.down;
+    let later = 0;
+    function spotOf(id) {
+        const stage = q('.mt-twin-stage'), key = [id, S.state[id], stage.clientWidth, stage.clientHeight].join(' ');
+        if (S.spot && S.spot.key === key) return S.spot.x;
+        S.spot = { key, x: 0 };
+        let tries = 0, last = -1;
+        const look = () => {
+            const own = Object.keys(MT_TWIN_PART).find((k) => MT_TWIN_PART[k] === id), el = own && q('#mt-twin-labels .lab[data-part="' + own + '"]'), r = el && el.getBoundingClientRect();
+            if (!isTwin()) { S.spot = null; return; }
+            // the labels wait at the left edge until the first picture is there: two looks have to find the same place
+            const x = r && r.width && q('.mt-twin-wait', stage).hidden && r.left >= stage.getBoundingClientRect().left ? Math.round(r.left + r.width / 2) : -1, sure = x >= 0 && Math.abs(x - last) < 3;
+            last = x;
+            if (!sure && own && ++tries < 20) { later = setTimeout(look, 300); return; }
+            S.spot.x = sure ? x : null;
+            soon();
+        };
+        clearTimeout(later);
+        later = setTimeout(look, 300);
+        return 0;
     }
 
     // ---- following the product ----
