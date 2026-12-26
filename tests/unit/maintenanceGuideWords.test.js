@@ -367,7 +367,7 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
     assert.deepEqual([all.count, all.jobs.map((j) => j.kind)], [6, ['export-started', 'download-asked', 'download-done', 'delete-done']]);
     // two with the same place in a row get its sentence once
     has(line(all), 'Possible cause, not proven An export was started at 06:12. Its end is not recorded. A download was asked for at 06:13. Whether it ran is not recorded. Whether that was before or after the slow answers began cannot be told.',
-        'A download was done at 06:16. Its start is not recorded.', 'A delete of archived records was done at 06:20. Its start is not recorded.',
+        'A download was done at 06:16. Its start is not recorded.', 'A delete of archived records ended at 06:20. Its start is not recorded.',
         '6 are recorded for this time, and 4 of them are shown.');
     // a job whose row was written at its end has no place against the slow answers, and gets no sentence about one
     hasNot(line(all), 'running', 'At least', 'only a part', 'DATA_EXPORT', guide.UNKNOWN, 'not recorded. That is');
