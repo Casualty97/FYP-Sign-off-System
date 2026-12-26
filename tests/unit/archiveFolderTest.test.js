@@ -182,14 +182,18 @@ test('a folder that says it can be written to and refuses each new file, as on W
 test('a folder with archive files that was moved away is not made again, so its files are not written off', async (t) => {
     await fresh();
     zip(1, OLD);
+    visitor();
     const keepFiles = { amount: 1, unit: 'years' };
     for (const folder of [OLD, path.join(OLD, 'inside')]) {
         fs.renameSync(OLD, at('away'));
-        const words = /it is not there any more, and it held archive files\. Connect its drive or put the folder back/;
+        const words = /old is not there any more, and it held archive files\. Connect its drive or put the folder back/;
         if (folder === OLD) assert.match((await check({ saved: true })).body.folder.problem, words);
         const { status, body } = await save({ folder, keepFiles });
         if (folder === OLD) assert.deepEqual([status, body.folder.failed, words.test(body.folder.problem)], [200, true, true]);
         else assert.deepEqual([status, words.test(body.error)], [400, true]);
+        const archived = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, folder, password: 'made up' });
+        if (archived.status === 202) await idle();
+        assert.deepEqual([archived.body.runId ? (await runner.getRunRow(archived.body.runId)).status : 'refused', String(archived.body.error).startsWith(`${OLD} is not there any more`)], ['refused', true], 'an archive does not make it either');
         await runner.expireFiles(keepFiles);
         assert.deepEqual([fs.existsSync(OLD), db.rows('SELECT file_state FROM visitor_archives')[0].file_state], [false, 'present']);
         fs.renameSync(at('away'), OLD);

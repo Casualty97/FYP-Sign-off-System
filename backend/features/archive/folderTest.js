@@ -49,9 +49,9 @@ async function look(folder) {
 }
 
 // For staff. The code is for the person who looks after the kiosk
-function whyNot(folder, { code = 'no code', late, gone }) {
+function whyNot(folder, { code = 'no code', message, late, gone }) {
     if (late) return `it ${SILENT}`;
-    if (gone) return 'it is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.';
+    if (gone) return message;
     if (['EEXIST', 'ENOTDIR'].includes(code)) return `the path leads to a file and not to a folder (${code}). Choose another folder.`;
     if (code === 'ENOSPC') return `the drive is full (${code}). Make room on it, or choose a folder on another drive.`;
     if (['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN'].includes(code)) return `the drive cannot be reached (${code}). Connect it and try again, or choose another folder.`;
@@ -60,19 +60,26 @@ function whyNot(folder, { code = 'no code', late, gone }) {
     return `something went wrong (${code}). Try again, or choose another folder.`;
 }
 
+// Before a run and for a test: makes the folder when it is not there, and writes a small file. An empty new folder in the place of one
+// that was moved away would make its archive files look deleted, and the timer would write that into the history
+const keptFolders = async () => (await db.pool.promise().query("SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL"))[0].map((row) => row.folder);
+async function prepare(target, kept) {
+    for (const folder of kept) if (files.isInside(target, folder) && !(await files.pathExists(folder))) {
+        throw Object.assign(new Error(`${folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`), { gone: true });
+    }
+    return files.prepareFolder(target);
+}
+
 // Writes a small file into the folder and deletes it. Never for a path that comes straight from a request. problem is for staff or
 // null, place says that no archive may be there, folder and error are for note()
 async function tryFolder(folder) {
     const target = targetOf(folder);
     let place = null;
-    const [kept] = await db.pool.promise().query("SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL");
+    const kept = await keptFolders();
     try {
         const free = await inTime(target, async (job) => {
             place = await files.folderRealProblem(folder);
-            // the test makes a folder that is not there. An empty one in the place of one that was moved away would make its archive
-            // files look deleted, and the timer would write that into the history
-            for (const row of place ? [] : kept) if (files.isInside(target, row.folder) && !(await files.pathExists(row.folder))) throw Object.assign(new Error('gone'), { gone: true });
-            return place || job.over ? null : files.prepareFolder(target);
+            return place || job.over ? null : prepare(target, kept);
         });
         return place ? { problem: place, place: true } : { problem: tooFull(target, free), folder: target };
     } catch (error) {
@@ -130,5 +137,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder) => inTime(folder, () => files.pathExists(folder)).catch(() => false);
 
-module.exports = { MIN_FREE, formatSize, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
+module.exports = { MIN_FREE, formatSize, keptFolders, prepare, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
 // <Jun Kai end>
