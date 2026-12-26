@@ -9,10 +9,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 let list = []; // the names in vip_management
+let broken = ''; // the kind of change that the database refuses
 const plain = (name) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const db = {
     run(sql, params, done) {
         const at = list.findIndex((name) => plain(name) === plain(String(params[0])));
+        if (broken && sql.trim().startsWith(broken)) return done.call({}, new Error('made up'));
         if (/^\s*INSERT INTO vip_management/.test(sql)) {
             if (at >= 0) return done.call({}, Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }));
             list.push(params[0]);
@@ -40,18 +42,18 @@ function page(leaves) {
     const part = () => ({ innerHTML: '', textContent: '', value: '', dataset: {}, classList: { add() {} }, addEventListener() {}, focus() {}, querySelector() { const own = this; return { focus() {}, addEventListener(type, press) { own.press = press; } }; } });
     const world = vm.createContext({
         console: { log() {}, error() {}, warn() {} }, fetch: ask, setTimeout() {}, CustomEvent: class {}, localStorage: { setItem() {} }, sessionStorage: { getItem: () => 'system_admin' },
-        window: { addEventListener() {}, dispatchEvent() {} }, uiIcon: () => '', uiPill: (tone, text) => `[${tone}] ${text}`, showNotification() {},
+        loadTreeStageSelection() {}, loadAvailableTreeBackgrounds() {}, window: { addEventListener() {}, dispatchEvent() {} }, uiIcon: () => '', uiPill: (tone, text) => `[${tone}] ${text}`, showNotification() {},
         document: { readyState: 'loading', addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], getElementById: (id) => (/^(vip-|dt-)/.test(id) ? parts[id] = parts[id] || part() : null) }
     });
     for (const name of ['tree.js', 'vips.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8'), world, { filename: name });
     // the tree compares the letters as they are, only capitals do not matter (backend/features/tree/routes.js)
-    world.rows = leaves && leaves.map((name, id) => ({ id, name, hasPublicName: true, isVip: list.some((vip) => vip.toLowerCase() === name.toLowerCase()) }));
+    world.rows = leaves && leaves.map((leaf, id) => ({ id, hasPublicName: true, ...(leaf.name ? leaf : { name: leaf, isVip: list.some((vip) => vip.toLowerCase() === leaf.toLowerCase()) }) }));
     vm.runInContext('updateDigitalTreeTable(rows)', world);
     const text = (id) => (parts[id] ? parts[id].innerHTML.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '');
     const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise(setImmediate); };
     return {
-        text, press: async (id) => { await parts[id].press(); await settle(); },
-        make: async (name) => { await world.makeVip(name, {}); await settle(); },
+        text, html: (id) => parts[id].innerHTML, load: async () => { world.loadTreePreview = () => {}; await world.loadDigitalTreeData(); }, press: async (id) => { await parts[id].press(); await settle(); },
+        make: async (name, button = {}) => { await world.makeVip(name, button); await settle(); },
         add: async (name) => { world.document.getElementById('vip-name-input').value = name; await world.addVip(); await settle(); },
         remove(name) { const row = part(); row.dataset.vipIndex = 0; vm.runInContext(`vipData = [{ name: ${JSON.stringify(name)} }]`, world); world.vipListClick({ target: { closest: () => ({ dataset: { vipAction: 'ask' }, closest: () => row }) } }); return row.innerHTML.replace(/<[^>]*>/g, ' '); },
         golden: () => vm.runInContext('treeVisitorRows.filter((row) => row.isVip).map((row) => row.name).join()', world)
@@ -72,6 +74,28 @@ test('Make VIP names the other spelling that is on the list, and does not call t
     assert.match(tree.text('dt-status'), /renée lim is already a VIP/, 'capitals do not matter to either of them');
 });
 
+test('a change of the spelling that stops half way says what the list holds now', async () => {
+    list = ['Renee Lim'];
+    const tree = page(['Renée Lim', 'Renee Lim']), button = {};
+    try {
+        await tree.make('Renée Lim', button);
+        assert.equal(button.disabled, false, 'Make VIP can be pressed again');
+        broken = 'DELETE';
+        await tree.press('dt-status');
+        assert.match(tree.text('dt-status'), /^\[down\] The VIP list was not changed: /);
+        assert.deepEqual([list, tree.golden()], [['Renee Lim'], 'Renee Lim']);
+        broken = '';
+        await tree.make('Renée Lim');
+        broken = 'INSERT';
+        await tree.press('dt-status');
+        assert.match(tree.text('dt-status'), /^\[down\] Renee Lim is off the VIP list, but Renée Lim was not added: .*\. Add the name again$/);
+        assert.deepEqual([list, tree.golden()], [[], '']);
+    } finally { broken = ''; }
+    list = ['<b>Ann'];
+    await tree.make('<b>Ánn');
+    assert.ok(!tree.html('dt-status').includes('<b>'), 'a name is text, never a part of the page');
+});
+
 test('Add VIP says when no leaf shows the name, and which leaf is close', async () => {
     list = [];
     const tree = page(['Renée Lim', 'Tan Wei']);
@@ -85,8 +109,15 @@ test('Add VIP says when no leaf shows the name, and which leaf is close', async 
     assert.equal(tree.golden(), 'Tan Wei');
     await tree.add('RENÉE LIM');
     assert.match(tree.text('vip-status'), /The VIP list has Renee Lim\./);
+    // a leaf without a name to show does not count, whatever is written on its row
+    const hidden = page([{ name: 'Anonymous visitor', hasPublicName: false }, { name: 'Ong Bee', archived: true }]);
+    for (const name of ['Anonymous visitor', 'Ong Bee']) {
+        await hidden.add(name);
+        assert.match(hidden.text('vip-status'), /no leaf on the tree shows this name yet\.$/);
+    }
     // a tree that could not be loaded has no answer about its leaves
-    const blind = page(null);
+    const blind = page(['Ong Bee']);
+    await blind.load();
     await blind.add('Mei');
     assert.match(blind.text('vip-status'), /^\[ok\] Mei is now a VIP\.$/);
 });
