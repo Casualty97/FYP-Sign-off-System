@@ -14,6 +14,8 @@ Look (12 Nov 2026, picked from mockups): Ready to archive, Automatic archiving, 
 
 Marks feedback as archived, previews and deletes by selection or date, exports Excel, CSV, PDF and photo zips after a password unlock, decrypts emails for display, and deletes expired data on a timer.
 
+The School Impact Report on the Data Export page measures the pledges of this month against the goal under Smart campaign mode in Kiosk Settings (26 Dec 2026). It names no goal and no percentage while Smart campaign is off, and it says so when the settings could not be read. The public pulse page uses the same goal, but without a campaign it still measures against PULSE_CAMPAIGN_GOAL or 100 (backend/features/pulse/routes.js).
+
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
 | Method | Path | Registered in |

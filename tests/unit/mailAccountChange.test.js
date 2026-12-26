@@ -71,7 +71,7 @@ test('as long as the account stays the same, no new login is made', async () => 
     assert.equal(made, 0);
 });
 
-test('a file that is damaged, gone or without an account does not stop the emails of a server that has a login', async () => {
+test('a file that is damaged, gone or names an unknown provider does not stop the emails of a server that has a login', async () => {
     for (const broken of ['{ "provider": "cust', null, { ...account('first'), provider: 'pigeon' }]) {
         savedElsewhere(account('first'));
         await email.reloadEmailService();
