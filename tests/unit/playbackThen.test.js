@@ -350,7 +350,7 @@ for (const [name, steps] of Object.entries(cases)) test('the playback colours th
 
 test('the row under the twin names the fault as it was at the stop, and outside of it as it was at its nearer end', async () => {
     const { rows } = await lived([...cases['the save, then photos'], 'ok', 'ok']), data = await loaded(rows), named = [];
-    const el = () => ({ setAttribute() {}, style: {} }), P = { range: el(), when: {}, tag: { hidden: false }, say: {} };
+    const el = () => ({ setAttribute() {}, style: {} }), P = { range: el(), when: {}, tag: { hidden: false }, say: {}, all: {} };
     const ctx = vm.createContext({ maintenancePlayback: pb, mt: { play: { data, stops: pb.stops(data, data.from, data.to), pin: null }, el: { play: P }, twin: null }, mtPlayClock: String, miStopAfter: () => '',
         MT_STOP_SAY: {}, MT_PLAY_DOTS: 3, MT_PLAY_SETTLE_MS: 0, mtTwinRepaint() {}, setTimeout() {}, clearTimeout() {}, mtPlayStopsShow: (p) => named.push(noCount(pb.faultName(p.pin)).replace(/^At [\d:]+ [ap]m/i, 'At')) });
     vm.runInContext(/function mtPlayGo\([\s\S]*?\n\}/.exec(read('maintenance'))[0], ctx);

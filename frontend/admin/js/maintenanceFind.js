@@ -11,23 +11,23 @@ const RF_MOST = 200;    // rows that are listed at once
 
 const rfFindFields = () => document.querySelectorAll('#mt-journey-in .rf-find input');
 
-// opener: the button that gets the keyboard back when the sheet closes
-function rfFindOpen(opener) {
+// opener: the button that gets the keyboard back when the sheet closes. kind, query: what is listed first (rfFindAsk)
+function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
     const dialog = document.getElementById('mt-journey'), now = rfNow(), today = soFields(now).day;
     if (!dialog) return;
     rf.html.delete(document.getElementById('mt-journey-in')); // the fields start empty again
     // asked: the question that is out. list: the last answer. row and scroll: the place in the list while a journey is open
     rf.find = {
-        opener, asked: null, list: null, timer: 0, row: null, scroll: 0, day: today, time: '',
+        opener, asked: null, list: null, timer: 0, row: null, scroll: 0, day: soFields(query.from || now).day, time: '',
         frame: rfHead('Find a sign off', '', 'Recent feedback', 'Close the search') + '<fieldset class="rf-find"><legend>When did the visitor sign off, about?</legend>'
             + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '" max="' + today + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><div class="rf-found" id="rf-found"></div>'
             + '<p class="rf-foot">No name is shown here. When the visitor gives a name, <button type="button" class="ui-link" data-rf="go" data-to="feedback-data">search for it on the Feedback page</button>.</p>'
     };
     Object.assign(rf, { openId: null, openTrace: null, asked: null, leaving: false });
     rfAloud('');
-    rfFindAsk('newest', { at: 'now' });
+    rfFindAsk(kind, query);
     dialog.showModal();
-    rfFindFields()[1].focus(); // the day is today already
+    rfFindFields()[1].focus(); // the day is there already
 }
 
 // Asks the server. Only the newest question counts, so an answer that comes after a newer question is dropped.

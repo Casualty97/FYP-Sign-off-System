@@ -75,6 +75,7 @@ function browser() {
         })
     });
     SCRIPTS.forEach((script) => script.runInContext(ctx));
+    p.ctx = ctx;
     p.run = (code) => vm.runInContext(code, ctx);
     p.inner = inner;
     p.found = () => words(inner.inside.innerHTML);
@@ -371,6 +372,29 @@ test('a row whose late save comes with the next page is there once', async () =>
 test('a row is amber once the try of its email must be over by the clock of the server', async () => {
     const kinds = async (ago) => { const p = await searched(T(10, 30), near(T(10, 30), [], { traces: [row(1, T(10, 40), { email_state: 'queued', committed_at: iso(NOW - ago) })], count: 1 })); return /data-kind="(\w+)"/.exec(p.html())[1]; };
     assert.deepEqual([await kinds(149999), await kinds(150000)], ['ok', 'person']);
+});
+
+test('the playback of the live twin opens all sign offs of its moment, with exactly the stretch it counted', async () => {
+    const p = browser(), code = fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenance.js'), 'utf8').replace(/\r\n/g, '\n'), P = { range: { setAttribute() {} }, when: {}, tag: {}, say: {}, all: p.document.getElementById('mt-find') };
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenancePlayback.js'), 'utf8'), p.ctx);
+    const data = { from: T(9, 0), to: NOW, journeys: [T(9, 0), ...list(39, (i) => T(9, 1) + i), T(9, 5), T(9, 5) + 1, T(9, 10)].map((t) => ({ t })) };
+    Object.assign(p.ctx, { mt: { play: { data, stops: [T(9, 5), T(9, 10), T(9, 15)] }, el: { play: P } }, mtPlayClock: String, MT_STOP_SAY: {}, MT_PLAY_DOTS: 3, MT_PLAY_SETTLE_MS: 0, mtPlayStopsShow() {}, mtTwinSmaller: () => p.went.push('smaller'), mtPlayDots() {} });
+    p.run(['mtPlayGo', 'mtPlayAll'].map((name) => new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`).exec(code)[0]).join('\n'));
+    const at = (t) => { p.run(`mtPlayGo(${t})`); return [P.all.hidden, P.all.textContent]; };
+    assert.deepEqual(at(T(9, 5)), [false, 'Show all 41']);
+    assert.deepEqual([at(T(9, 10))[0], at(T(9, 15))[0]], [true, true], 'up to three of them play in the twin');
+    at(T(9, 5));
+    p.run('mtPlayAll()');
+    assert.deepEqual([p.went, p.dialog.open, p.asks.map((a) => a.url)], [['smaller'], true, [`/api/admin/twin/find?from=${T(9, 0)}&to=${T(9, 5)}`]]);
+    await p.last().ok({ ...known, at: iso(NOW), from: T(9, 0), to: T(9, 5), count: 41, next: 'n20', traces: list(20, (i) => row(i + 1, T(9, 0) + i)) });
+    assert.match(p.found(), /^9:00 am to 9:05 am 20 of 41 are shown /);
+    assert.deepEqual(p.fields().map((field) => field.value), ['2026-12-26', '']);
+    assert.match(code, /P\.all\.addEventListener\('click', mtPlayAll\);/);
+    assert.match(/function mtPlayShow\([\s\S]*?\n\}/.exec(code)[0], /P\.all\.hidden = true;/, 'gone while another stretch loads, and with the playback');
+    // the day of an older stretch stands in the field, because the next question is often about the same day
+    const old = browser();
+    old.run(`rfFindOpen(document.getElementById('mt-find'), 'all', { from: ${T(-40, 0)}, to: ${T(-39, 0)} })`);
+    assert.equal(old.fields()[0].value, '2026-12-24');
 });
 
 test('nothing about the visitor is in the list, and the page has the two buttons and the script once', async () => {
