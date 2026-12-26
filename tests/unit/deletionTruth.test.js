@@ -204,7 +204,7 @@ test('the delete window asks the database before it lets a file go', async () =>
     const settled = () => wait(5);
     const ONLY = 'so this file may be the only copy left.';
     const cases = [
-        [(a) => a.give({ success: true, total: 3, there: 3 }), 'The records in this file are still in the database.', false],
+        [(a) => a.give({ success: true, total: 3, there: 3 }), 'The records in this file are still in the database. Photos and emails were not checked.', false],
         [(a) => a.give({ success: true, total: 3, there: 0 }), `The records in this file are not in the database any more, ${ONLY}`, true],
         [(a) => a.give({ success: true, total: 3, there: 1 }), 'Only 1 of the 3 records in this file is still in the database, so this file may be the only copy of the rest.', true],
         [(a) => a.give({ success: true, total: 3, there: 2 }), 'Only 2 of the 3 records in this file are still in the database, so this file may be the only copy of the rest.', true],
@@ -257,6 +257,15 @@ test('the slow delete of one file does not free the button of the window for ano
     answers.pop().give({ success: false, error: 'x' }, 500);
     await wait(5);
     assert.equal(button.disabled, false);
+});
+
+test('the result of a run that nobody has ended yet does not say "Finished"', () => {
+    const { context, part } = archivePage([]);
+    Object.assign(context, { uiPill: () => '', vaSetArchiveMode() {} });
+    context.vaShowResult({ id: 1, status: 'interrupted', error: 'x' });
+    assert.equal(part('va-archive-sub').textContent, 'Not finished yet.');
+    context.vaShowResult({ id: 1, status: 'done', finishedAt: '2026-12-24T04:00:00.000Z' });
+    assert.equal(part('va-archive-sub').textContent, `Finished ${context.vaDateTime('2026-12-24T04:00:00.000Z')}.`);
 });
 
 test('a shorter "Keep archive files" does not call the records safe because the archive kept them', () => {

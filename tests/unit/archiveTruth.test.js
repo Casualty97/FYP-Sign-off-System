@@ -257,6 +257,36 @@ test('a run that ended while the recovery looked at it is left as it is', async 
     assert.deepEqual([row(id).status, row(id).error_message, audits(), said.filter((line) => line.includes(`archive ${id} saved`)).length], ['saved', 'ended by the other server', [], 1], 'said once, by the run itself');
 });
 
+test('a run that another server ended while the photos were cleaned keeps the end it has', async () => {
+    fresh();
+    const id = await leftOver('cleaning');
+    db.before = (sql) => { if (/^SELECT photo_path AS path/.test(sql)) db.exec("UPDATE visitor_archives SET status = 'done', stage = 'finished', error_message = 'ended by the other server'"); return null; };
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).error_message], ['done', 'ended by the other server']);
+});
+
+test('a permanent deletion of many: every visitor goes along and is counted, and a save is looked for just before the end', async () => {
+    fresh(0);
+    db.exec('BEGIN');
+    for (let n = 1; n <= 1100; n++) {
+        db.add('users', { id: n, name: `Visitor ${n}`, created_at: OLD, last_visit: OLD });
+        db.add('feedback', { id: n, user_id: n, comment: 'x', metadata: '{}', created_at: OLD });
+    }
+    db.exec('COMMIT');
+    db.asked.length = 0;
+    db.onCommit = 'lost after';
+    const deletedCounts = require('../../backend/features/archive/deletedCounts');
+    const count = await new Promise((resolve, reject) => {
+        deletedCounts.deleteWhere('feedback', 'id > ?', [0], (error, deleted) => (error ? reject(error) : resolve(deleted)), 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)');
+    });
+    assert.deepEqual([count, left().records, left().visitors], [1100, 0, 0]);
+    const counted = db.asked.filter(({ sql }) => /^INSERT INTO deleted_record_counts/.test(sql)).flatMap(({ params }) => params[0]).filter(([, kind]) => kind === 'visitor');
+    assert.equal(counted.reduce((sum, [,, number]) => sum + number, 0), 1100);
+    const last = db.asked.findLastIndex(({ sql }) => /^DELETE FROM users/.test(sql)), next = db.asked[last + 1];
+    assert.ok(/^SELECT .* FROM visitor_save_gate/.test(next.sql) && next.params[0] === 'save', next.sql);
+    assert.equal(db.asked.find(({ sql }) => / FOR SHARE NOWAIT$/.test(sql)).timeout, 5000, 'a database that never answers does not hold the admin for ever');
+});
+
 test('a checked file is not thrown away when only the last line of the run was not saved', async () => {
     fresh();
     let id = await leftOver('running', { stage: 'verifying', deletes: false });
@@ -311,6 +341,7 @@ test('a run of this server is not a left over, and it holds its name until its e
     const id = await start();
     await until(() => go && db.names.has(nameOf(id)));
     const first = db.names.get(nameOf(id));
+    assert.ok(db.asked.filter(({ sql }) => /GET_LOCK/.test(sql)).every(({ sql }) => /CONCAT\(LEFT\(DATABASE\(\), 40\)/.test(sql)), 'a test copy with its own database on the same MySQL has other names');
     db.asked.length = 0;
     await runner.ensureRecovered();
     assert.deepEqual([row(id).status, row(id).stage], ['running', 'writing']);
@@ -391,6 +422,11 @@ test('the wait ends after its time, and an error of another kind is told at once
     const begin = performance.now();
     await assert.rejects(runLock.patient(async () => { asked++; throw errorOf('ECONNREFUSED'); }, 10000, 1000), { code: 'ECONNREFUSED' });
     assert.ok(asked > 3 && performance.now() - begin >= 10000, `${asked} questions`);
+    // a row that another transaction holds, a deadlock and an answer that takes too long are asked again
+    for (const code of ['ER_LOCK_NOWAIT', 'ER_LOCK_WAIT_TIMEOUT', 'ER_LOCK_DEADLOCK', 'PROTOCOL_SEQUENCE_TIMEOUT', 'PROTOCOL_CONNECTION_LOST']) {
+        asked = 0;
+        assert.equal(await runLock.patient(async () => { if (++asked < 3) throw errorOf(code); return 'an answer'; }), 'an answer', code);
+    }
     asked = 0;
     await assert.rejects(runLock.patient(async () => { asked++; throw errorOf('ER_NO_SUCH_TABLE'); }), { code: 'ER_NO_SUCH_TABLE' });
     assert.equal(asked, 1);

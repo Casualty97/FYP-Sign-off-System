@@ -27,7 +27,7 @@ const AUDIT_KEEP_DAYS = 365; // archive/retention.js deletes audit rows after 1 
 const LINES_BEFORE_MS = 3 * HOUR_MS;
 const WARM_UP_MS = 4.5 * 60 * 1000; // as in aiops/detectors.js: how long answers after a start can be slow for that alone
 // The recovery of visitorScheduler.js writes the end of an archive run that a restart cut off: at the start of the server,
-// 2 minutes later and then every 15 minutes. A row without an end after these three tries is one that nobody could end so far
+// and after a try that failed 2 and 17 minutes later. A row that has no end after that is one whose end was never saved
 const RECOVERY_MS = 20 * 60 * 1000;
 const ROUNDING_MS = 500; // MySQL rounds the times that this app fills in to the nearest second
 

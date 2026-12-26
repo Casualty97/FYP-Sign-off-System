@@ -454,8 +454,7 @@ router.post('/runs/:id/decrypt', auth.requireAuth, auth.requireAdmin, requireUnl
     } catch (error) { fail(res, error, 'decrypt'); }
 });
 
-// For the delete window: how many records of the file are still in the database, whatever the history says about them. By
-// number and time, because emptied tables give the same numbers again. A visitor counts alone only without a sign off here
+// How many records of the file are still in the database, by number and time (emptied tables give the same numbers again). A visitor counts alone only without a sign off here
 router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
         const row = await loadRun(req);

@@ -74,9 +74,9 @@ function archiveDb(folder) {
         connections: new Set()
     };
 
-    function ask(where, sql, params = []) {
+    function ask(where, sql, params = [], timeout = null) {
         const flat = sql.replace(/\s+/g, ' ').trim();
-        db.asked.push({ sql: flat, params });
+        db.asked.push({ sql: flat, params, timeout });
         if (db.away) throw errorOf('ECONNREFUSED', { fatal: true });
         const error = db.before(flat, params);
         if (error) throw error;
@@ -104,7 +104,7 @@ function archiveDb(folder) {
     }
 
     const later = (work) => new Promise((resolve, reject) => { setImmediate(() => { try { resolve(work()); } catch (error) { reject(error); } }); });
-    const query = (sql, params) => later(() => [ask(main, typeof sql === 'string' ? sql : sql.sql, params)]);
+    const query = (sql, params) => later(() => [ask(main, typeof sql === 'string' ? sql : sql.sql, params, sql.timeout)]);
 
     // a connection of the side pool that holds names, as GET_LOCK does it
     function nameQuery(connection, sql, params) {

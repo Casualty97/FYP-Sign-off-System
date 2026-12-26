@@ -1806,7 +1806,7 @@ function vaShowResult(run) {
     vaResultRun = (run.status === 'done' || run.status === 'saved') && file.state === 'present' && file.exists !== false ? run : null;
     vaSetArchiveMode('result');
     vaSetText('va-archive-title', titles[run.status] || 'Archive finished');
-    vaSetText('va-archive-sub', run.finishedAt ? `Finished ${vaDateTime(run.finishedAt)}.` : 'Finished.');
+    vaSetText('va-archive-sub', run.finishedAt ? `Finished ${vaDateTime(run.finishedAt)}.` : 'Not finished yet.');
     vaAnnounce(`${titles[run.status] || 'Archive finished'}. ${lead}`);
 }
 
@@ -2141,7 +2141,7 @@ async function vaShowCopies(runId) {
     const { there, total } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
     if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
-    else if (there === total) note.textContent = 'The records in this file are still in the database.';
+    else if (there === total) note.textContent = 'The records in this file are still in the database. Photos and emails were not checked.';
     else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
     note.classList.toggle('ui-note-warn', total === undefined || there !== total);
     button.disabled = false;
