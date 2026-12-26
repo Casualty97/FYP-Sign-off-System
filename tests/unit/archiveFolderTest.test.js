@@ -204,6 +204,18 @@ test('a folder with archive files that was moved away is not made again, so its 
     assert.equal(isReady((await check({ saved: true })).body.folder), true, 'a folder without archive files is made again');
 });
 
+test('while the database is away the same folder does not stop the other settings, and Check folder says why', async (t) => {
+    await fresh();
+    const { testedAt } = (await check({ saved: true })).body.folder;
+    const real = db.pool.promise;
+    t.mock.method(db.pool, 'promise', () => { const pool = real.call(db.pool); return { ...pool, query: async (sql, ...rest) => { if (/DISTINCT folder/.test(sql)) throw errorOf('ECONNREFUSED'); return pool.query(sql, ...rest); } }; });
+    const words = 'The folder could not be tested, because the database did not answer. Try again in a minute.';
+    assert.equal((await check({ saved: true })).body.folder.problem, words);
+    const { status, body } = await save({ includePhotos: false });
+    assert.deepEqual([status, settings.read().includePhotos, body.folder.testedNow, body.folder.testedAt], [200, false, false, testedAt], body.error);
+    assert.equal((await save({ folder: NEW })).body.error, `${words} Nothing was saved, so the archive folder is still ${OLD}.`);
+});
+
 test('a test that had to wait for something else is no failed test, and no test file is claimed', async (t) => {
     await fresh();
     const { testedAt } = (await check({ saved: true })).body.folder;
@@ -597,5 +609,6 @@ test('no timer is left, and an answer that came while the server stood still cou
     files.pathExists.mock.restore();
     await check({ folder: NEW });
     assert.deepEqual([fs.readdirSync(OLD), made.mock.callCount(), cleared.mock.callCount()], [[], 2, 2]);
+    assert.equal((await check({ folder: OLD })).body.folder.problem, null, 'the folder that answered late is no stuck one');
 });
 // <Jun Kai end>

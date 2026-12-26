@@ -31,10 +31,10 @@ async function inTime(folder, work) {
     if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
     lanes.set(folder, lane);
     const turn = lane.last.then(() => { job.began = true; return job.over ? null : work(job); });
-    lane.last = turn.catch(() => {}).then(() => { lane.stuck = false; });
+    lane.last = turn.catch(() => {}).then(() => { job.over = true; lane.stuck = false; });
     let timer;
     // setImmediate: when the server itself stood still, an answer that is there by now still counts
-    const limit = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { job.over = lane.stuck = true; refuse(silent()); }), LIMIT_MS).unref(); });
+    const limit = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { if (!job.over) { job.over = lane.stuck = true; refuse(silent()); } }), LIMIT_MS).unref(); });
     return Promise.race([turn, limit]).finally(() => clearTimeout(timer));
 }
 
@@ -75,7 +75,8 @@ async function prepare(target, kept) {
 async function tryFolder(folder) {
     const target = targetOf(folder);
     let place = null;
-    const kept = await keptFolders();
+    const kept = await keptFolders().catch(() => null);
+    if (!kept) return { problem: 'The folder could not be tested, because the database did not answer. Try again in a minute.' };
     try {
         const free = await inTime(target, async (job) => {
             place = await files.folderRealProblem(folder);

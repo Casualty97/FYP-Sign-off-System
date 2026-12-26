@@ -319,8 +319,10 @@ router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, re
         if (saved !== true) return res.json({ success: true, folder: await folderTest.look(folder) });
         const { settings, problem } = settingsStore.forRun();
         if (problem) throw httpError(503, problem);
-        folderTest.note(await folderTest.tryFolder(settings.folder));
-        res.json({ success: true, folder: await folderTest.savedReport() });
+        const tested = await folderTest.tryFolder(settings.folder);
+        folderTest.note(tested);
+        const report = await folderTest.savedReport();
+        res.json({ success: true, folder: { ...report, problem: report.problem || tested.problem } });
     } catch (error) { fail(res, error, 'folder check'); }
 });
 
