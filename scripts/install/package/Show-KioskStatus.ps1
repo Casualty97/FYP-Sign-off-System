@@ -10,20 +10,22 @@ Write-Host ''
 Write-Host 'RP Xperience Centre Kiosk status' -ForegroundColor White
 if (-not $info) { Write-Bad "no install record in $root\data"; exit 1 }
 $version = Read-JsonFile (Join-Path $app 'version.json')
-Write-Ok "build $($info.build) in $root ($($info.role)), installed $($info.installedAt), updated $($info.updatedAt)"
+Write-Ok "build $(if ($version) { $version.build } else { $info.build }) in $root ($($info.role)), installed $($info.installedAt), updated $($info.updatedAt)"
 if ($version) { Write-Info "Node.js $($version.node), MySQL $($info.mysqlVersion), commit $($version.commit)" }
 $unfinished = Get-UnfinishedUpdate $root
 if ($unfinished) { Write-Bad "$unfinished.$(if (Test-AppClosed (Join-Path $root 'app')) { ' The kiosk does not start until then' })" }
+elseif (Test-AppClosed $app) { Write-Bad 'an update or uninstall is running or stopped half way, and the kiosk is closed: start-kiosk.cmd says what to do' }
 if ($info.mode -eq 'service') {
     $state = Get-ServiceState
     if ($state -eq 'Running') { Write-Ok "MySQL service $ServiceName is running (port $($info.mysqlPort))" }
     elseif ($state) { Write-Bad "MySQL service $ServiceName is $state; start-kiosk.cmd starts it" }
     else { Write-Bad "MySQL service $ServiceName is missing: run install.cmd again to repair" }
 } elseif (Test-TcpOpen ([int]$info.mysqlPort)) { Write-Ok "MySQL answers on port $($info.mysqlPort) (a program of this user)" }
+elseif (-not (Test-Path -LiteralPath (Get-MySqlPaths $root).Mysqld)) { Write-Bad 'the program files of MySQL are missing: run install.cmd again to repair' }
 else { Write-Note "MySQL is not running; start-kiosk.cmd starts it" }
 $nodes = @(Get-KioskProcesses $root @('node.exe'))
 if ($nodes.Count -and (Test-TcpOpen ([int]$info.port))) { Write-Ok "the kiosk servers run ($($nodes.Count) node process(es)); admin page https://localhost:$($info.port)/admin" }
-else { Write-Note "the kiosk servers are not running; start them with $app\start-kiosk.cmd" }
+elseif (-not (Test-AppClosed $app)) { Write-Note "the kiosk servers are not running; start them with $app\start-kiosk.cmd" }
 # the Bluetooth asset scanner: what backend\.env says, and whether its Python is there
 $envValues = Read-EnvLines (Join-Path $app 'backend\.env')
 $scannerPython = Get-EnvValue $envValues 'BLUETOOTH_PYTHON' ''

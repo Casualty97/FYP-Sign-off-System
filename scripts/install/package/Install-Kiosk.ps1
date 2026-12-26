@@ -10,8 +10,8 @@
 # -AdminPasswordFile (or KIOSK_ADMIN_PASSWORD), -ImportData <file from export-data.cmd> (passphrase typed, or
 # KIOSK_DATA_PASSPHRASE), -NoService, -NoFirewall, -NoStart, -Update, -AllowDowngrade, -NonInteractive,
 # -Bluetooth on|off (the Bluetooth asset scanner: on by itself on a Wall PC, off on a laptop).
-# Exit codes: 0 done, 1 failed (what it made is undone), 2 done but an administrator step is missing, 3 refused or a
-# check failed (nothing changed).
+# Exit codes: 0 done, 1 failed, 2 an administrator step is missing, 3 refused, or a developer has to decide. The last
+# lines on the screen say what is there now.
 # <Jun Kai start>
 [CmdletBinding()]
 param(
@@ -87,7 +87,7 @@ function Get-LoginApp([string]$Root) {
 }
 function Stop-Undecided([string]$Root, [string]$Why = (Get-UnfinishedUpdate $Root)) {
     $copy = Join-Path $Root "data\backups\$((Read-UnfinishedNote $Root).backup)\before-put-back.sql"
-    $half = $(if (Test-Path -LiteralPath $copy) { " An earlier run was loading the backup, so rows can be missing in it now: $copy has the whole database from before that." })
+    $half = $(if (Test-Path -LiteralPath $copy) { " An earlier run saved $copy before it loaded the backup. When that was cut off, rows are missing in the present database, so compare the two." })
     Stop-Here "$Why. The database is left as it is, and the backups are in $Root\data\backups.$half Only to go on with the database as it is, delete $(Get-UnfinishedFile $Root) and run install.cmd again." $ExitRefused
 }
 # The database is only replaced by the backup of the note when that loses nobody: the backup is the right file, no visitor
@@ -103,7 +103,7 @@ function Confirm-PutBack([string]$Root, $Note, [bool]$WasOpen) {
     if ($Note.backup -and (Test-Path -LiteralPath $sql)) { $sum = Get-Sha256 $sql }
     if (-not $sum -or $sum -ne "$($Note.backupSha256)") {
         $so = "It can hold half of the changes of build $($Note.to). Put the right file back and run install.cmd again. Only to go on with the database as it is, delete $noteFile first."
-        if ($begun) { $so = "It can be empty, because that backup was being loaded. A developer has to load $copy, the whole database from before that, then delete $noteFile and run install.cmd again." }
+        if ($begun) { $so = "It can be empty, because an earlier run was loading that backup. A developer has to compare it with $copy, the whole database from before that, and load that file when rows are missing. Then delete $noteFile and run install.cmd again." }
         Stop-Here "the backup $sql is missing or is not the file that update made, so the database was left as it is. $so" $ExitRefused
     }
     $login = Get-LoginApp $Root
@@ -122,9 +122,10 @@ function Confirm-PutBack([string]$Root, $Note, [bool]$WasOpen) {
         Write-Ok "the present database is saved as $copy"
         if ($null -eq $newer) { Write-Note "it cannot be read whether visitors saved something after the backup. The kiosk was closed, so nobody should have. If somebody did, it is in that file" }
     } catch {
+        Remove-Item -LiteralPath "$copy.part" -Force -ErrorAction SilentlyContinue
         # without that copy it is only loaded when nothing can be lost: the kiosk was closed and nobody saved anything
-        if ($WasOpen -or ($null -eq $newer -and -not $begun)) { Stop-Here "the present database could not be copied ($($_.Exception.Message)), so it was left as it is and the backup was not loaded. The backup is safe in $folder" $ExitRefused }
-        Write-Note "the present database could not be saved ($($_.Exception.Message)). $(if ($begun) { 'The copy from before is there' } else { 'Nobody saved anything after the backup' }), so the backup is loaded anyway"
+        if ($WasOpen -or $null -eq $newer) { Stop-Here "the present database could not be copied ($($_.Exception.Message)), so it was left as it is and the backup was not loaded. The backup is safe in $folder. When the disk is full, make room and run install.cmd again" $ExitRefused }
+        Write-Note "the present database could not be saved ($($_.Exception.Message)). Nobody saved anything after the backup, so that one is loaded anyway"
     }
 }
 # An older package deletes app.old without a question. The list of its pictures is one of the first files that go then
@@ -169,9 +170,6 @@ function Move-App([string]$Root, [string]$From, [string]$To) {
 }
 
 # ---------------------------------------------------------------- leftovers of a run that did not finish
-function Test-WholeApp([string]$App) {
-    return (@(@('version.json', 'startAll.js', 'runtime\node\node.exe', 'backend\.env') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $App $_)) }).Count -eq 0)
-}
 # The PC went off while MySQL was being replaced: its folder is only ever renamed, so it is whole or missing
 function Repair-MySqlFiles([string]$Root) {
     $info = Get-InstallInfo $Root
@@ -266,7 +264,7 @@ function Repair-Leftovers([string]$Root) {
     }
 
     if (-not (Test-Path -LiteralPath $app)) {
-        if ((Test-WholeApp $new) -and -not (Test-Path -LiteralPath $noteFile)) {
+        if ((Test-Path -LiteralPath $new) -and -not (Test-Path -LiteralPath $noteFile)) {
             Write-Note 'an update stopped at its last step: it is finished now'
             if (Test-Path -LiteralPath $old) { Move-AppData $old $new $Root } # first, so it never runs without its photos
             Move-App $Root $new $app
@@ -338,7 +336,9 @@ function Test-Before($Plan, $Pkg) {
         $allowed = @('data', 'mysql-data')
         if ($script:Resume -or (Get-InstallInfo $full)) { $allowed += @('mysql', 'mysql.new', 'mysql.old') }
         $other = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $allowed -notcontains $_.Name })
-        if ($other.Count) { Write-Bad "$full already exists and holds other files; choose an empty or new folder"; $problems++ }
+        $settings = @(@('app', 'app.old', 'app.new', 'data\kept\app') | Where-Object { Test-Path -LiteralPath (Join-Path $full "$_\backend\.env") })
+        if ($settings.Count -and -not $script:Resume -and -not (Get-InstallInfo $full)) { Write-Bad "$full holds a kiosk with its data, but its record $(Get-InstallFile $full) is missing or cannot be read. A developer has to write that file again. Until then nothing in the folder is changed"; $problems++ }
+        elseif ($other.Count) { Write-Bad "$full already exists and holds other files; choose an empty or new folder"; $problems++ }
         elseif ($script:Resume) { Write-Ok "$full holds the install that stopped half way: it is finished now" }
         elseif (Test-Path -LiteralPath (Join-Path $full 'data\kept')) { Write-Ok "$full holds the data kept by an earlier uninstall: it is used again" }
     }
@@ -581,7 +581,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
     $pwFile = $null
     if ($script:Resume) {
         # the database can be loaded already, and the photos and the key are only in that file
-        if ($script:Resume.import -and -not $Import) { Stop-Here "the install that stopped half way was loading the data file of the old PC. Run install.cmd again and give that file (-ImportData), or start over: uninstall.cmd -RemoveData, then install.cmd" $ExitRefused }
+        if ($script:Resume.import -and -not $Import) { Stop-Here "the install that stopped half way was loading the data file of the old PC. $(if (-not (Test-Path -LiteralPath (Join-Path $root 'data\kept\app'))) { 'Run install.cmd again and give that file (-ImportData), or start' } else { 'Start' }) over: uninstall.cmd -RemoveData, then install.cmd" $ExitRefused }
         # what the install that stopped half way had already made stays on its list
         $earlier = Get-InstallInfo $root
         if ($earlier) { $info.items = @($earlier.items) }
@@ -672,7 +672,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
             Write-InstallState $root $appPassword $true
             Move-AppData $kept $new $root
             if ($TestFail -eq 'kill-after-kept') { [Environment]::Exit(9) }
-            $n = Copy-UserAssets $kept $new
+            $n = Copy-UserAssets $kept $new $root
             Write-Ok "the data kept by the earlier uninstall is back (settings, keys, visitor photos, $n uploaded picture(s))"
         }
 
@@ -963,6 +963,7 @@ function Install-Update($Plan, $Pkg, $Info) {
             # without database changes a full disk must not stop the way back: the folders are only renamed
             if ($inPlace) { try { Close-App $app } catch { if ($note) { throw } } }
             [void](Stop-KioskServers $root)
+            if ($inPlace -and -not (Test-OldApp $old)) { throw "the version from before is not whole any more in $old" }
             if ($note) {
                 Confirm-PutBack $root $note $inPlace
                 # the swap deleted it: for a power cut from here on
@@ -1054,8 +1055,10 @@ function Invoke-Install {
     $root = [IO.Path]::GetFullPath($root).TrimEnd('\')
     Write-Info "Install folder: $root"
 
-    if (-not $Check -and -not $DryRun -and (Test-Path -LiteralPath $root)) { Enter-UpdateLock $root; $script:RepairedRoot = $root; Repair-Leftovers $root }
-    elseif (Get-UnfinishedUpdate $root) { Write-Note "$(Get-UnfinishedUpdate $root), without -Check and -DryRun" }
+    # without a record of this installer the folder belongs to somebody else, or nobody knows what is in it
+    $ours = (Get-InstallInfo $root) -or (Test-Path -LiteralPath (Join-Path $root 'data\install-state.json'))
+    if ($ours -and -not $Check -and -not $DryRun) { Enter-UpdateLock $root; $script:RepairedRoot = $root; Repair-Leftovers $root }
+    elseif ($ours -and (Get-UnfinishedUpdate $root)) { Write-Note "$(Get-UnfinishedUpdate $root), without -Check and -DryRun" }
     $info = Get-InstallInfo $root
     if ($info -and -not (Test-Path -LiteralPath (Join-Path $root 'app'))) {
         Write-Note "an install record is in $root, but its program files are not: it is installed again (the data is kept)"
@@ -1081,7 +1084,7 @@ function Invoke-Install {
     if ($Update -and $action -eq 'fresh') { Stop-Here "nothing is installed in $root yet: run install.cmd (without -Update)" $ExitRefused }
     if ($ImportData -and $action -ne 'fresh') { Stop-Here "the kiosk is already installed in $root. Data from an old PC is only loaded into a new install: uninstall with -RemoveData first, or choose another -InstallDir." $ExitRefused }
     if ($action -eq 'older') {
-        if (-not $AllowDowngrade) { Stop-Here "build $($info.build) is installed and this package is the older build $($pkg.build): nothing changed. Add -AllowDowngrade to go back anyway." $ExitRefused }
+        if (-not $AllowDowngrade) { Stop-Here "build $($info.build) is installed and this package is the older build $($pkg.build): it was not installed. Add -AllowDowngrade to go back anyway." $ExitRefused }
         $action = 'update'
         Write-Note "going back from build $($info.build) to $($pkg.build) (-AllowDowngrade)"
     }
@@ -1091,7 +1094,7 @@ function Invoke-Install {
         if (-not $Check -and -not $DryRun) { [void](Start-KioskMySql $root ([int]$info.mysqlPort) $info.mode) }
         if (Test-TcpOpen ([int]$info.mysqlPort)) { $have = @(Get-AppliedMigrations $root (Join-Path $root 'app')) }
         $unknown = @($have | Where-Object { @($pkg.migrations) -notcontains $_ })
-        if ($unknown.Count) { Stop-Here "the database already has changes this package does not know ($($unknown -join ', ')): it is older than the data, so nothing changed" $ExitRefused }
+        if ($unknown.Count) { Stop-Here "the database already has changes this package does not know ($($unknown -join ', ')): it is older than the data, so it was not installed" $ExitRefused }
     }
     switch ($action) {
         'fresh' { Write-Ok 'nothing installed yet: a new install' }

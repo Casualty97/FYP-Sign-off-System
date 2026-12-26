@@ -166,7 +166,10 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
 7. Swap: `app` becomes `app.old`; the app's own data moves from there into `app.new` (`backend\data`, `backend\certs`,
    `backend\cache`, `uploads`, `logs`, the downloaded AI model, and `backend\.env` last); the note is deleted; `app.new`
    becomes `app`. Pictures uploaded on the admin page (every file in `assets` that the old build did not ship, from its
-   `.shipped-assets.txt`) were copied in step 6.
+   `.shipped-assets.txt`) were copied in step 6. When the new build has a picture of the same name, the uploaded one goes
+   into `data\backups\<time>-set-aside`, and the run says so. Photos and settings that are in two folders after a cut go there
+   too, when both have a file of the same name. An update deletes such a folder after 90 days, like the old backups, because
+   there can be photos of deleted visitors in it.
 8. Start, wait for the admin page and check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
    one more try puts the previous version back. A step that failed in step 1 too, or that the check could not run,
    keeps the new version with a note, because the update did not break it.
@@ -214,9 +217,13 @@ An update that follows a repair in the same run starts the repaired kiosk first.
 with the new one, and without that a build that had failed its check would stay.
 
 "Stays closed" means: the window and a message box say what stopped half way, and which file repairs it.
-`kiosk-status.cmd` shows the same. While an installer or uninstaller is still working, the window says so and ends by
-itself when it is done. `export-data.cmd`, and `uninstall.cmd` without `-RemoveData`, refuse to run while the note is
-there, because the database can be half changed.
+`kiosk-status.cmd` says that the kiosk is closed. While an installer or uninstaller is still working, the window says so and
+ends by itself when it is done. `export-data.cmd`, and `uninstall.cmd` without `-RemoveData`, refuse to run while the note is
+there, because the database can be half changed. `export-data.cmd` also refuses after an uninstall that stopped half way,
+because the settings and photos are in two folders then.
+
+When `data\install.json` itself is damaged or missing, for example after a disk error, the installer changes nothing and
+says so. A developer has to write that file again.
 
 ### Sign offs that are newer than the backup
 
@@ -267,6 +274,10 @@ logs and uploaded pictures go to `data\kept`, the database stays in `mysql-data`
 there. A later `install.cmd` in the same folder finds it and uses it again. Its package must not be older than the removed
 kiosk: a database with changes that the package does not know is refused, and the data stays as it is.
 
+When a program still uses one of the kiosk's two ports after its servers were stopped, `uninstall.cmd` stops there and names
+it. It can be a kiosk server that the automatic update started: that one runs as administrator, and Windows does not tell a
+normal window where it is from. Restart the PC and run `uninstall.cmd` again.
+
 After a power cut in an update, run `install.cmd` first and never the `uninstall.cmd` of an older package. A package
 without the file `installer/app-closed.js` does not know the states above, and in the seconds of the swap its uninstaller can
 delete the photos and the key.
@@ -297,7 +308,7 @@ tables, the old encryption key instead of a new one, and the admin accounts of t
 | version check | build number, database changes, MySQL version |
 | backup before every update | `data\backups` |
 | one run at a time | a system wide lock |
-| unattended use | every question has an option; exit codes 0 done, 1 failed and undone, 2 an administrator step is missing, 3 refused |
+| unattended use | every question has an option; exit codes 0 done, 1 failed, 2 an administrator step is missing, 3 refused or a developer has to decide; the last lines on the screen say what is there now |
 | health check | waits until the admin page and the kiosk screen server answer |
 | status | `app\kiosk-status.cmd` |
 | HTTPS certificate | `app\kiosk-cert.cmd show`, `trust`, `untrust` or `renew` (runs `scripts\cert.js` with the kiosk's own Node.js, because an installed PC has no npm); trust counts for the Windows user who runs it |

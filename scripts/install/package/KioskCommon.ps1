@@ -215,11 +215,8 @@ function Close-App([string]$App) {
 function Open-App([string]$App) { if (Test-AppClosed $App) { Move-File (Join-Path $App $PutAwayFile) (Join-Path $App $StartFile) } }
 
 function Get-UnfinishedFile([string]$Root) { return (Join-Path $Root 'data\update-unfinished.json') }
-# $null when it cannot be read or names no build. Then nobody knows what to do with the database, so nothing goes on
-function Read-UnfinishedNote([string]$Root) {
-    $note = Read-JsonFile (Get-UnfinishedFile $Root)
-    if ($note -and $note.to) { return $note }
-}
+# $null when it cannot be read. Then nobody knows what to do with the database, so nothing goes on
+function Read-UnfinishedNote([string]$Root) { return (Read-JsonFile (Get-UnfinishedFile $Root)) }
 # Why the update has to be taken back first, or $null
 function Get-UnfinishedUpdate([string]$Root) {
     $file = Get-UnfinishedFile $Root
@@ -229,7 +226,7 @@ function Get-UnfinishedUpdate([string]$Root) {
     $half = "the update to build $($note.to) stopped half way (was the PC turned off?)"
     # next to the note the kiosk is closed. Only something that does not know the note opens it, like an older package
     if (Test-AppOpen (Join-Path $Root 'app')) { return "$half, and then the kiosk was opened again, as an older package does it. A developer has to decide which database counts: the one of now or the backup $($note.backup)" }
-    return "$half, and the version and database from before it still have to be put back: run update.cmd, or install.cmd of a package of build $($note.to) or newer"
+    return "$half, and the version and database from before it still have to be put back: run $(if (Test-Path -LiteralPath (Join-Path $Root 'app\update.cmd')) { 'update.cmd, or ' })install.cmd of a package of build $($note.to) or newer"
 }
 
 # A file that only the running installer can open. Windows lets go of it when the installer ends, also after a crash,
@@ -372,15 +369,14 @@ function Merge-Folder([string]$From, [string]$Into, [string]$Aside) {
         if (Test-Path -LiteralPath (Join-Path $Into $rel)) { $same++; Move-PathItem $f.FullName (Join-Path $Aside $rel) }
         else { $moved++; Move-PathItem $f.FullName (Join-Path $Into $rel) }
     }
-    Write-Note "$From and $Into both had files: $moved of them were put together$(if ($same) { ", and $same with a name that was taken are in $Aside" })"
+    Write-Note "$From and $Into both had files: $moved of them were put together$(if ($same) { ", and $same with a name that was taken are in $Aside. An update deletes that folder after 90 days" })"
 }
 # Deletes an app folder that is not needed any more. Own data that is still in it goes to $KeepIn first, so no path
 # through the installer can delete the photos, the key or an uploaded picture together with the program files.
 function Remove-AppFolder([string]$Path, [string]$KeepIn, [string]$Root) {
     if (-not (Test-Path -LiteralPath $Path)) { return $true }
-    # the list goes first: a folder without it was cut off in here, so its own pictures are in the other one already
-    $list = Join-Path $Path '.shipped-assets.txt'
-    if (Test-Path -LiteralPath $list) { [void](Copy-UserAssets $Path $KeepIn); Remove-File $list }
+    # without that list a deletion was cut off in here, so its own pictures are in the other folder already
+    if (Test-Path -LiteralPath (Join-Path $Path '.shipped-assets.txt')) { [void](Copy-UserAssets $Path $KeepIn $Root) }
     Move-AppData $Path $KeepIn $Root
     return (Remove-Tree $Path)
 }
@@ -397,18 +393,25 @@ function Get-UserAssets([string]$App, [string]$ListFile) {
     $assets = (Get-Item -LiteralPath $assets).FullName
     foreach ($f in @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue)) {
         $rel = $f.FullName.Substring($assets.Length).TrimStart('\').Replace('\', '/')
-        if (-not $shipped.ContainsKey($rel.ToLowerInvariant())) { $out += $rel }
+        if (-not $shipped.ContainsKey($rel.ToLowerInvariant()) -and $rel -notlike '*.part') { $out += $rel }
     }
     return $out
 }
-function Copy-UserAssets([string]$FromApp, [string]$ToApp) {
+# $Root is given when $FromApp is deleted afterwards. Then a picture whose name the other version also has is kept aside
+function Copy-UserAssets([string]$FromApp, [string]$ToApp, [string]$Root) {
     $count = 0
+    $aside = $null
     foreach ($rel in @(Get-UserAssets $FromApp)) {
         $dst = Join-Path (Join-Path $ToApp 'assets') $rel
-        if (Test-Path -LiteralPath $dst) { continue }
+        if (Test-Path -LiteralPath $dst) {
+            if (-not $Root -or (Get-Sha256 $dst) -eq (Get-Sha256 (Join-Path (Join-Path $FromApp 'assets') $rel))) { continue }
+            if (-not $aside) { $aside = Get-StampedFolder $Root 'set-aside'; Write-Note "the installed version has its own picture under the name of an uploaded one. The uploaded one is kept in $aside, and an update deletes that folder after 90 days" }
+            $dst = Join-Path $aside "assets\$rel"
+        }
         $parent = Split-Path $dst -Parent
         if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-        Copy-Item -LiteralPath (Join-Path (Join-Path $FromApp 'assets') $rel) -Destination $dst -Force -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path (Join-Path $FromApp 'assets') $rel) -Destination "$dst.part" -Force -ErrorAction Stop
+        Move-File "$dst.part" $dst # a power cut in the copy must not leave half a picture under its name
         $count++
     }
     return $count
@@ -715,9 +718,9 @@ function Get-NewerRows([string]$Root, [string]$App, [string]$LastRows) {
     $sql = foreach ($t in $VisitorTables.Keys) { "SELECT '$t', COUNT(*), MIN(created_at) FROM $t WHERE $(if ($after[$t]) { $after[$t] } else { 'TRUE' });" }
     $found = @{}
     foreach ($line in @(Invoke-KioskQuery $Root $App ($sql -join ' '))) { $t, $count, $first = $line -split "`t"; $found[$t] = [pscustomobject]@{ Count = [int]$count; First = $first } }
-    if (-not $after['feedback'] -or @($after.Keys | Where-Object { -not $found[$_] }).Count) { return $null }
+    if (-not $after['feedback']) { return $null }
     $some = @($VisitorTables.Keys | Where-Object { $found[$_] -and $found[$_].Count })
-    if (-not $some.Count) { return '' }
+    if (-not $some.Count) { if (@($after.Keys | Where-Object { -not $found[$_] }).Count) { return $null }; return '' }
     return "$(@($some | ForEach-Object { "$($found[$_].Count) $($VisitorTables[$_])" }) -join ', '), the first on $(@($some | ForEach-Object { $found[$_].First } | Sort-Object)[0])"
 }
 
