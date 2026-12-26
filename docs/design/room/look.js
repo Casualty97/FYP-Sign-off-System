@@ -210,7 +210,7 @@ window.roomScene = (() => {
     const HOME = { tablets: ['b', 0], admin: ['b', 0], kiosk: ['a', 0.05], ai: ['b', 0], database: ['a', 0], pc: ['b', 0.62], archive: ['a', 1], email: ['a', 1], tree: ['l', 0.14], pledge: ['a', 1] };
     // what it costs to leave a name out. When there is no room, the archive goes first, then the email and the PC
     // a very low room has only place for the broken part and what suffers from it
-    const tiny = (area) => !!area.focus && area.h < 280, NONE = { archive: 90, email: 105, pc: 120, ai: 120 }, AIR = 12, GAP = 8;
+    const tiny = (area) => !!area.focus && area.h < 280, NONE = { archive: 90, email: 195, pc: 120, ai: 120 }, AIR = 12, GAP = 8;
     // parts keep 24 px from the left and right edge of the picture, a phone has no room for that. Names keep 24 px from the buttons at the right
     const edge = (area) => (area.w < 600 || area.small ? 8 : 24), TOP = 12, off = (r, k, area) => (k.l > area.w * 0.55 ? meet(r, k, 24) : meet(r, { ...k, r: k.r + 30 }, 10));
     // close to a fault only this counts: the part itself, what gets nothing because of it, and another part with a loud name
