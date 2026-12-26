@@ -52,6 +52,9 @@ test('one saved in the hour after the end is named, and is not called the first 
     const one = file([], [alone(END + 12 * MIN)]);
     assert.match(one.after, /^A visitor sign off was saved 12 min after it ended \(03:12\)\. How it was answered is not on record, so it does not show whether the visitor got the answer\./);
     assert.equal(one.r.after.firstSignOff, null);
+    // the newest one is read first, and one from before the end is not of this hour
+    const three = file([], [alone(END + 30 * MIN), alone(END + 12 * MIN), alone(END - MIN)]);
+    assert.deepEqual([three.r.after.alone, three.r.after.firstAlone.afterMs], [2, 12 * MIN]);
     const later = file([row(END + 20 * MIN)], [alone(END + 12 * MIN)]);
     assert.match(later.after, /^A visitor sign off was saved 20 min after it ended \(03:20\)\. 1 earlier sign off was saved too, but how it went is not on record\./);
     assert.match(file([row(END + 20 * MIN)], [alone(END + 22 * MIN)]).after, /^The first visitor sign off was saved 20 min after it ended/);
@@ -101,10 +104,12 @@ test('no journeys of that time (too old, from before, switched off, database dow
     assert.match(file([], [alone(END + 5 * MIN)], why.old[0]).after, /^A visitor sign off was saved 5 min after it ended/);
 });
 
-test('one sign off that stands twice counts once, and two servers in the same ms or two times under one number stay two', () => {
+test('one sign off that stands twice counts once, and two servers in the same ms or two times under one number stay two', async () => {
     const at = new Date(T0 + MIN), gone = { id: 1, server: 'main', received_at: at, feedback_id: null, outcome: 'client_gone' }, late = { ...gone, id: 2, feedback_id: 7, outcome: 'saved_late' };
     const ids = (rows) => both().onceEach(rows).map((r) => r.id);
     assert.deepEqual(ids([gone, late]), [2]);
+    const list = await require('../../backend/features/trace/twinFeed').recent(5, { run: async (sql) => (sql.includes('feedback_id') ? [gone, late] : []), display: () => null });
+    assert.deepEqual(list.traces.map((r) => r.id), [2], 'the list of recent feedback as well');
     assert.deepEqual(ids([{ ...gone, server: 'kiosk' }, late]), [1, 2]);
     assert.deepEqual(ids([{ ...gone, received_at: new Date(+at + 1) }, late]), [1, 2]);
     assert.deepEqual(ids([gone, { ...late, outcome: 'saved' }]), [1, 2]);
@@ -175,7 +180,8 @@ test('a read that reached its limit says "At least", and one that did not get to
     assert.match(file(rows, [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 of 1/);
     assert.match(file(rows, one, { savedCut: T0 - MIN }).lead, /^2 visitor/);
     assert.equal(file([row(T0 - MIN)], [], { cut: T0 - MIN }).lead, 'The sign off records of this time could not be read.');
-    assert.match(file([], [], { savedCut: END + MIN }).lead, /^The records that could be read show no/);
+    for (const said of [file([], [], { savedCut: END + MIN }).lead, file([], [], { savedCut: END + MIN }).after]) assert.match(said, /^The records that could be read show no/);
+    assert.match(file(rows, one, { cut: T0 + MIN, oldest: NOW }).lead, /^At least 2 visitor/, 'also for a time from before the recording');
 });
 
 test('test data and the test sign off of the path check are no visitors, and a full read says how far back it got', async () => {
