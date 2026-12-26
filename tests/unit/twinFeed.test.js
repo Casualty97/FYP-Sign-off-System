@@ -15,7 +15,7 @@ let answer = () => [];
 const dbPath = require.resolve('../../backend/core/db');
 require.cache[dbPath] = {
     id: dbPath, filename: dbPath, loaded: true,
-    exports: { sidePool: () => ({ promise: () => ({ query: async (sql, params) => { queries.push({ sql, params }); return [await answer(sql, params)]; } }) }) }
+    exports: { sidePool: (name, size) => ({ promise: () => ({ query: async (sql, params) => { const pool = `${name} ${size}`; queries.push({ sql, params, pool }); return [await answer(sql, params, pool)]; } }) }) }
 };
 
 const twinFeed = require('../../backend/features/trace/twinFeed');
@@ -443,6 +443,26 @@ test('sheets that stay open on several PCs while MySQL is slow: each question is
         answer = () => [];
         ends.forEach((end) => end([]));
         await spin();
+    }
+});
+
+test('the lists of all pages come through while many sheets of different sign offs wait for MySQL', async (t) => {
+    const ends = [];
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        queries.length = 0;
+        answer = (sql, params, pool) => (pool === 'twin-sheet 2' ? new Promise((resolve) => { ends.push(resolve); }) : []);
+        const sheets = Array.from({ length: 60 }, (_, i) => twinFeed.signOff(String(9000 + i)).catch((error) => error.code));
+        for (let i = 0; i < 12; i += 1) await settle();
+        assert.equal(ends.length, 100, 'two questions each, and over 100 none is sent');
+        assert.deepEqual((await recent()).traces, []);
+        assert.deepEqual([...new Set(queries.map((q) => q.pool))], ['twin-sheet 2', 'twin-feed 2']);
+        t.mock.timers.tick(8000);
+        assert.deepEqual([...new Set(await Promise.all(sheets))], ['ETIMEDOUT']);
+    } finally {
+        answer = () => [];
+        ends.forEach((end) => end([]));
+        for (let i = 0; i < 12; i += 1) await settle();
     }
 });
 

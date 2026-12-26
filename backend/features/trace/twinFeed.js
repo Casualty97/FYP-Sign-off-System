@@ -19,21 +19,26 @@ const LIST_MAX = 200;
 const { createOneRead } = require('../maintenance/oneRead');
 const signOffNow = require('./signOffNow');
 
-// Every query here runs on a small pool of its own, so the feed never takes a connection that a save is waiting for
-const query = async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0];
+// Every query here runs on a small pool of its own, so the feed never takes a connection that a save is waiting for. The open
+// sheets have another one, because one sheet asks up to nine questions and they would keep the lists of every page waiting
+const on = (pool) => async (sql, params) => (await require('../../core/db').sidePool(pool, 2).promise().query(sql, params))[0];
+const query = on('twin-feed');
 
 // The same for a page that waits for the answer. core/readGuard.js does not watch this pool, so the wait ends here when
 // MySQL hangs, after about the same time. A query cannot be stopped, so it counts as out until it ends, and over MAX_OUT
 // no new one is sent (20 pages can be connected, and all of them read at the same moment when the feedback changes)
 const READ_MS = 8000;
 const MAX_OUT = 100;
-let out = 0;
 const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
-async function send(sql, params) {
-    if (out >= MAX_OUT) throw noAnswer();
-    out += 1;
-    try { return await query(sql, params); } finally { out -= 1; }
+function sender(ask) {
+    let out = 0;
+    return async (sql, params) => {
+        if (out >= MAX_OUT) throw noAnswer();
+        out += 1;
+        try { return await ask(sql, params); } finally { out -= 1; }
+    };
 }
+const send = sender(query), sendSheet = sender(on('twin-sheet'));
 async function pageQuery(sql, params) {
     const answer = send(sql, params);
     let timer;
@@ -47,11 +52,11 @@ async function pageQuery(sql, params) {
 }
 
 // The same for an open sheet, which asks the same again every few seconds, on every PC that has it open. A question that is
-// still out is not sent a second time (maintenance/oneRead.js), or the slow ones would fill this pool: who asks in its
+// still out is not sent a second time (maintenance/oneRead.js), or the slow ones would fill their pool: who asks in its
 // first 8 s gets its answer too, and a later one hears at once that there is none
 const oneRead = createOneRead({ waitMs: READ_MS });
 async function onceQuery(sql, params) {
-    const rows = await oneRead(sql + JSON.stringify(params), () => send(sql, params).catch((error) => { reportOnce(error); throw error; }));
+    const rows = await oneRead(sql + JSON.stringify(params), () => sendSheet(sql, params).catch((error) => { reportOnce(error); throw error; }));
     if (!rows) throw noAnswer();
     return rows;
 }

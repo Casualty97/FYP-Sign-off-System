@@ -15,10 +15,16 @@ const SLACK_MS = 2000;               // created_at has whole seconds, and a list
 // a healthy wall asks at least every ASK_MS, and wallPresence.js looks once a minute, so it can know of a load a minute late
 const LATE_MS = ASK_MS + 65 * 1000;
 const EMAIL_SOON_MS = 30 * 1000;
+const EMAIL_TRY_MS = 150 * 1000;     // a mail server that does not answer keeps a try open for 2 minutes
+const EMAIL_QUICK_MS = 1000;
 const AGAIN_MS = 60 * 1000;          // email_sent_at is written right after the first email, so a later time is another one
 const LATE_WALL_MS = 60 * 60 * 1000; // a wall that was off loads the leaf when it is on again: then only the time is told
 const PART_MS = 3000;                // the wait for all parts together. The page gives up after 12 s, the journey may take 8
 const SPARE = 100;                   // so many of the newest sign offs may have no leaf before the count gives up
+// How the walls show new leaves (planLeafLandingFlight in frontend/tree/tree.js, startFlight in frontend/3dTree/feedback-leaves.js):
+// each stands at the bottom for "Time at the bottom middle" and then flies to the tree. free: from when it leaves until the next
+// one may stand there, at most, fly: the longest flight, both in ms
+const WALLS = { '2d': { free: 2500, fly: () => 6500 }, '3d': { free: 5500, fly: (floatMs) => floatMs * 1.17 } };
 
 const DAY_MS = 86400000;
 const inSingapore = (options) => new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', ...options });
@@ -42,7 +48,7 @@ const sameSignOff = (trace, record) => !record.created_at
 function recordNow(trace, { row, kept, deletions, bulk, runs }) {
     if (!trace.feedback_id) return { state: 'no-number' };
     if (row === null) return { state: 'unread' };
-    if (row && sameSignOff(trace, row)) return { state: Number(row.is_active) === 1 ? 'here' : 'off', createdAt: +row.created_at };
+    if (row && sameSignOff(trace, row)) return { state: Number(row.is_active) === 1 ? 'here' : 'off', createdAt: +row.created_at, page: row.archive_status === 'archived' ? 'Archived Feedback' : 'Feedback' };
     const saved = +(trace.committed_at || trace.received_at);
     // a kept leaf is not drawn once another record has its number (archivedLeaves.js)
     if (kept && sameSignOff(trace, kept)) return { state: 'archived', leafKept: !row, at: +kept.archived_at, createdAt: +kept.created_at };
@@ -76,13 +82,24 @@ function placeOf(leaf, leaves, max, until = 0) {
     if (madeRoom(leaf, oldestShown(leaves.filter((l) => l.sure), max))) return 'made-room';
     return leaf.createdAt <= until || madeRoom(leaf, oldestShown(leaves, max)) ? 'unsure' : 'shown';
 }
+// since when enough newer leaves are there that it makes room, null while there are too few
+const roomSince = (leaf, leaves, max) => leaves.filter((l) => l.sure && madeRoom(leaf, l)).at(-max)?.createdAt ?? null;
+// When a leaf that a wall loaded hangs on the tree at the latest: the ones before it take their turn first. A wall loads a leaf
+// at most ASK_MS after its save, and never later than one that came after it. holdMs, floatMs: the settings of the staff
+function restAt(leaf, load, leaves, { holdMs, floatMs }) {
+    const { free, fly } = WALLS[load.kind], turn = holdMs + free;
+    let turns = 1, end = load.at + turn;
+    for (const l of leaves) if (madeRoom(l, leaf)) { turns += 1; end = Math.max(end, Math.min(load.at, l.createdAt + ASK_MS) + turns * turn); }
+    return end + fly(floatMs);
+}
 
-const LIMIT = ' Its email address had reached the daily limit.';
+const LIMIT = ' Its email address had reached the daily limit.', RUNS = 'Whether a wall page runs now is not known.';
 
 // ok: true on the tree now, false something keeps it away, null an ordinary end or not known
 // f: { now, saved (saveState.js), outcome, from, savedAt, record (recordNow), drawn (true, false, 'cut'), place (placeOf), year,
 //      treeYear, max, bare, hidden (the 3D tree is shown without leaves), noTree (the layout of the 2D wall has none),
-//      loaded: { kind, at } (the first recorded load of this leaf by a wall), wall (wallPresence.state()) }.
+//      loaded: { kind, at } (the first recorded load of this leaf by a wall), restsAt (restAt), roomAt (roomSince),
+//      wall (wallPresence.state()) }.
 // drawn, place, max and bare are null when they could not be read
 function leafNow(f) {
     const say = (key, ok, text, more) => ({ key, ok, text, ...more });
@@ -107,7 +124,7 @@ function leafNow(f) {
     if (f.year !== f.treeYear) return say('last-year', null, `Not on the wall, which shows the leaves of ${f.treeYear}. It is on the tree of ${f.year}, which the Year Review of the wall can show.`);
     if (f.bare) return say('bare', false, 'Not on the tree, because the growth stage of the tree is 0. That is a bare trunk without leaves.');
     if (f.hidden) return say('hidden', false, 'Not on the wall, because "Show a leaf for each feedback on the 3D tree" is switched off in the tree settings.');
-    if (f.noTree || w.state === 'no-tree') return say('no-tree', false, 'Not on the wall, because the saved layout of the wall has no tree.');
+    if (f.noTree || w.state === 'no-tree') return say('no-tree', false, 'The saved layout of the wall has no tree for this leaf. A wall page that is still open keeps its tree until it is opened again.');
 
     const kept = r.state === 'archived' ? ` Its record was archived on ${day(r.at)}, and its leaf was kept.` : '';
     const gone = f.place === 'made-room', top = `the newest ${f.max === 1 ? 'leaf' : `${f.max} leaves`}`, newest = `The tree shows ${top}, and newer ones came after this one`;
@@ -120,24 +137,33 @@ function leafNow(f) {
         const ready = still || 'It is ready.';
         if (silent && gone) return say('made-room', null, `Not on the tree now. ${newest}. Whether a wall showed it is not known.${kept}`);
         if (silent) return say('wall-unread', null, `${ready} When a wall last loaded its leaves ${back ? 'is not known, because the clock of the server was put back since then' : w.state === 'off' ? 'is not recorded, because the recording is switched off' : w.state === 'unread' ? 'could not be read' : 'is not known yet'}.${kept}`);
-        if (w.state === 'running' && !gone && f.now - lastAt <= LATE_MS) return say('wall-soon', null, `${ready} The wall asks for new leaves every few minutes.${kept}`);
+        const asks = w.state === 'running' && f.now - lastAt <= LATE_MS;
+        if (asks && !gone && !w.young) return say('wall-soon', null, `${ready} The wall asks for new leaves every few minutes.${kept}`);
         const never = lastAt === null || w.state === 'unused' ? 'No wall page has loaded its leaves in the last 7 days.'
             : `The wall last loaded its leaves ${at(lastAt, f.now)}, ${lastAt < f.from ? 'before this sign off' : 'at about the time of the save'}.`;
         if (gone) return say('wall-missed', false, `Not on the tree, and no wall load of it is recorded. ${never} ${newest}.${kept}`);
+        if (asks) return say('wall-unsure', null, `${ready} ${never} ${RUNS}${kept}`);
         return say('wall-behind', false, `${still ? `No wall load of it is recorded. ${never} ${still}` : `It is ready for the wall, but no wall load of it is recorded. ${never}`}${w.state === 'closed' ? ' The kiosk is closed now.' : ''}${kept}`);
     }
-    // a wall gets all leaves of the year and shows the newest ones, so one that came later perhaps never showed this leaf
-    const had = own ? loaded : `A wall loaded its leaves after the save, ${f.place === 'shown' ? 'and this one was among them' : 'but whether it showed this one is not known'}`;
+    // a list can be read before the save and be noted after it, and a wall gets all leaves of the year but shows the newest ones
+    const had = own ? loaded : 'A wall loaded its leaves after the save. Whether this one was among them is not recorded';
     const asked = Math.max(lastAt, own && !back ? own.at : 0), late = lastAt !== null && f.now - asked > LATE_MS;
     // a wall that stopped shows its old picture or none, and no newer leaf reaches it. So this comes before "newer ones came"
     if (w.state === 'unused' && !(own && f.now - own.at < IN_USE_MS)) return say('wall-away', false, `${had}. No wall page has loaded its leaves in the last 7 days.${kept}`, took);
     if (w.state === 'silent' || w.state === 'not-seen') return say('wall-away', false, `${had}. The wall has not loaded its leaves since ${time(asked, f.now)}, so its page may be closed or frozen.${kept}`, took);
     if (late && w.state !== 'closed') return say('wall-late', false, `${had}. The wall asks for its leaves every few minutes, but the last time that is recorded was ${at(asked, f.now)}.${kept}`, took);
+    // the newer ones are not on the wall before it has loaded them
+    if (gone && own && f.roomAt > asked) return say('room-soon', null, `${had}. ${newest}, so it makes room as soon as the wall has loaded them.${kept}`, took);
     if (gone) return say('made-room', null, `Not on the tree now. ${newest}. ${had}.${kept}`, took);
     if (w.state === 'closed') return say('was-on', null, `${had}. The kiosk is closed now, so the wall may be off.${kept}`, took);
-    if (w.state !== 'running') return say('wall-unsure', null, `${had}. Whether a wall page runs now is not known.${kept}`, took);
+    if (w.state !== 'running') return say('wall-unsure', null, `${had}. ${RUNS}${kept}`, took);
     if (still) return say('place-unread', null, `${had}. ${still}${kept}`, took);
-    return say('on-tree', true, `On the tree. ${had}. It is ${f.max === 1 ? '' : 'among '}${top}, and the wall last asked for them ${at(asked, f.now)}.${kept}`, took);
+    if (own && f.now < f.restsAt) return say('landing', null, `${had}. New leaves first show at the bottom of the wall, one after the other, and then fly to the tree.${kept}`, took);
+    // a page that has not run for 10 minutes yet can be one that somebody opened for a look and closed again
+    if (w.young) return say('wall-unsure', null, `${had}. ${RUNS}${kept}`, took);
+    const among = `It is ${f.max === 1 ? '' : 'among '}${top}, and the wall last asked for them ${at(asked, f.now)}.`;
+    if (!own) return say('not-seen', null, `${among} Whether it got this one is not recorded.${kept}`);
+    return say('on-tree', true, `On the tree. ${had}. ${among}${kept}`, took);
 }
 
 // f: { now, saved, outcome, savedAt, record, email: { state, ms, sentAt }, systemAdmin }. "sent" means that the mail server took
@@ -145,25 +171,27 @@ function leafNow(f) {
 function emailNow(f) {
     const say = (key, ok, text) => ({ key, ok, text }), { state, ms, sentAt } = f.email, age = f.now - f.savedAt;
     if (f.saved === 'not-saved') return say('not-saved', null, `None was due, because this sign off was not saved.${f.outcome === 'daily_limit' ? LIMIT : ''}`);
-    // the Feedback page only lists the records that are there and switched on
-    const check = ` If it did not arrive, the visitor can look in the spam folder${f.record.state !== 'here' ? '' : `, ${f.systemAdmin ? 'and you' : 'or a system admin'} can check the address on the Feedback page`}.`;
+    // the pages with the addresses only list the records that are there and switched on
+    const check = ` If it did not arrive, the visitor can look in the spam folder${f.record.state !== 'here' ? '' : `, ${f.systemAdmin ? 'and you' : 'or a system admin'} can check the address on the ${f.record.page} page`}.`;
+    if (state === 'none' && sentAt !== null) return say('later', true, `None was due at the save, but the mail server took one for it ${at(sentAt, f.now)}.`);
     if (sentAt !== null && (state !== 'sent' || sentAt - f.savedAt - ms > AGAIN_MS)) return say('later', true, `The mail server last took one ${at(sentAt, f.now)}.${check}`);
     if (state === 'sent') return say('sent', true, `The mail server took it${ms > 0 ? ` after ${dur(ms)}` : ''}.${check}`);
     if (state === 'none') return say('none', null, 'None was due. The visitor gave no email address, or the thank you email is switched off.');
     const known = ['here', 'off'].includes(f.record.state) || f.saved !== 'saved';
     const later = known ? '' : f.record.state === 'unread' ? ' Whether one was sent later could not be read.' : ' Whether one was sent later is not known.';
     // it did not leave, the mail server did not answer in time, or the limit of the kiosk held it back (visitorLimit.js)
-    if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ms > 0 ? ` The try ended after ${dur(ms)}.` : ''}${later}`);
+    if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ms > 0 ? ` The try ended after ${dur(ms)}.` : ''}${ms !== null && ms < EMAIL_QUICK_MS ? ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.' : ''}${later}`);
     // the email starts only after the answer that the feedback is saved (feedback/routes.js)
     if (!state && (f.outcome === 'error' || f.outcome === 'save_unknown')) return say('not-started', null, `None was sent, because the visitor was not told that the feedback is saved.${later}`);
-    if (age >= -SLACK_MS && age < EMAIL_SOON_MS) return state === 'queued' ? say('on-its-way', null, 'On its way to the mail server.') : say('not-yet', null, 'Nothing is recorded about it yet.');
+    if (state === 'queued' && age >= -SLACK_MS && age < EMAIL_TRY_MS) return say('on-its-way', null, `On its way to the mail server.${age < EMAIL_SOON_MS ? '' : ' The end of the try is not recorded yet.'}`);
+    if (!state && age >= -SLACK_MS && age < EMAIL_SOON_MS) return say('not-yet', null, 'Nothing is recorded about it yet.');
     if (state === 'queued') return say('queued', null, `One was due, but whether it was sent is not recorded.${later}`);
     return say('not-recorded', null, `Nothing is recorded about it, so it is not known whether one was sent.${later}`);
 }
 
 // ---- the reads ----
 
-const RECORD_SQL = 'SELECT id, created_at, is_active, comment, email_sent_at FROM feedback WHERE id = ?';
+const RECORD_SQL = 'SELECT id, created_at, is_active, archive_status, comment, email_sent_at FROM feedback WHERE id = ?';
 // answer_values: joined as the tree joins them (tree/routes.js), so cut where the tree's text is cut. all_answers is never cut
 const TEXTS_SQL = `SELECT feedback_id, GROUP_CONCAT(answer_value SEPARATOR ' ') AS answer_values, JSON_ARRAYAGG(answer_value) AS all_answers
     FROM feedback_answers WHERE answer_value IS NOT NULL AND TRIM(answer_value) != '' AND feedback_id IN (?) GROUP BY feedback_id`;
@@ -175,7 +203,9 @@ const KEPT_LEAVES_SQL = `SELECT al.feedback_id AS id, al.created_at FROM archive
 const KEPT_SQL = 'SELECT created_at, archived_at FROM archived_leaves WHERE feedback_id = ?';
 const DELETED_SQL = `SELECT action, created_at FROM audit_logs WHERE action IN ('DELETE_FEEDBACK', 'DELETE_ARCHIVE_SELECTED', 'DELETE_ARCHIVE_BY_DATE')
     AND created_at >= ? AND (action != 'DELETE_FEEDBACK' OR target_id = ?)`;
-const RUNS_SQL = "SELECT finished_at, feedback_before FROM visitor_archives WHERE delete_records = 1 AND status = 'done' AND finished_at >= ?";
+// a run that is cleaning has deleted the records and is still at their photos (archive/visitorRunner.js)
+const RUNS_SQL = `SELECT finished_at, feedback_before FROM visitor_archives
+    WHERE delete_records = 1 AND ((status = 'done' AND finished_at >= ?) OR status = 'cleaning')`;
 
 // the newest leaves of the year as the tree draws them, newest first, with the ones that the archive kept. until: see placeOf.
 // live: how many of them have a record, at least and at most
@@ -199,7 +229,7 @@ const treeSettings = {
     read: () => {
         const config = require('../parameters/store').readParametersConfig(), mode = require('../parameters/treeDisplay').activeTreeDisplayMode();
         const tree3d = config.tree3dParameters;
-        return { ...config.treeParameters, hidden: mode === '3d' && !!tree3d && tree3d.showFeedbackLeaves === false, noTree: !treeShown(config, mode) };
+        return { ...config.treeParameters, leafFloatMs: tree3d && tree3d.leafFloatMs, hidden: mode === '3d' && !!tree3d && tree3d.showFeedbackLeaves === false, noTree: !treeShown(config, mode) };
     },
     count: async () => {
         const leaves = await oneRead('leaves', async () => require('../tree/routes').countLiveTreeLeaves());
@@ -207,6 +237,9 @@ const treeSettings = {
         return leaves;
     }
 };
+// the times of the arrival as the walls read them: a setting that is missing or no number counts as its default
+const within = (value, fallback, least, most) => (value === undefined || value === null || value === '' || !Number.isFinite(Number(value)) ? fallback : Math.min(most, Math.max(least, Number(value))));
+const arrival = (tree) => ({ holdMs: within(tree.leafShowcaseSeconds, 12, 0, 30) * 1000, floatMs: within(tree.leafFloatMs, 7200, 2000, 20000) });
 async function isBare(tree, newest, count) {
     const { normalizeTreeStageMode, stageForLeafCount } = require('../parameters/treeStage');
     if (normalizeTreeStageMode(tree.treeStageMode) !== 'auto') return Math.round(Number(tree.treeStage) || 0) <= 0;
@@ -239,15 +272,18 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = () => 
         const [rows, texts, leaves, bare, [kept, audit, runs]] = await Promise.all([mine, id ? part(() => run(TEXTS_SQL, [[id]])) : null, newest, tree && part(() => isBare(tree, newest, settings.count)), why()]);
         const row = rows && rows[0], there = isThere(rows);
         const times = (one) => audit && audit.filter((a) => (a.action === 'DELETE_FEEDBACK') === one).map((a) => +a.created_at);
+        const loads = ['2d', '3d'].filter((kind) => trace[`wall${kind}_at`]).map((kind) => ({ kind, at: +trace[`wall${kind}_at`] })).sort((a, b) => a.at - b.at);
         const is = there && texts ? drawn(row.comment, texts[0]) : there && drawn(row.comment, null) === false ? false : undefined;
         Object.assign(facts, {
-            record: recordNow(trace, { row: rows && row, kept: kept && kept[0], deletions: times(true), bulk: times(false), runs: runs && runs.map((r) => ({ finishedAt: +r.finished_at, before: +r.feedback_before })) }),
+            record: recordNow(trace, { row: rows && row, kept: kept && kept[0], deletions: times(true), bulk: times(false), runs: runs && runs.map((r) => ({ finishedAt: r.finished_at ? +r.finished_at : nowMs, before: +r.feedback_before })) }),
             bare, max, treeYear, hidden: !!tree && !!tree.hidden, noTree: !!tree && !!tree.noTree, wall: await part(async () => wall()) || { state: 'unread', lastAt: null },
-            loaded: ['2d', '3d'].filter((kind) => trace[`wall${kind}_at`]).map((kind) => ({ kind, at: +trace[`wall${kind}_at`] })).sort((a, b) => a.at - b.at)[0] || null
+            loaded: loads[0] || null
         });
-        const { createdAt, state } = facts.record;
+        const { createdAt, state } = facts.record, leaf = { id, createdAt };
         facts.drawn = state === 'archived' ? true : is === null ? 'cut' : is === undefined ? null : is; // only a leaf that was drawn is kept
-        if (createdAt) Object.assign(facts, { from: Math.min(arrived, createdAt), year: year(createdAt), place: leaves && placeOf({ id, createdAt }, leaves.list, max, leaves.until) });
+        if (createdAt) Object.assign(facts, { from: Math.min(arrived, createdAt), year: year(createdAt) });
+        // both walls can have loaded it, the second one later
+        if (createdAt && leaves) Object.assign(facts, { place: placeOf(leaf, leaves.list, max, leaves.until), roomAt: roomSince(leaf, leaves.list, max), restsAt: Math.max(...loads.map((load) => restAt(leaf, load, leaves.list, arrival(tree)))) });
         if (there && row.email_sent_at) facts.email.sentAt = +row.email_sent_at;
         return { leaf: leafNow(facts), email: emailNow(facts), row };
     } finally {
@@ -255,5 +291,5 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = () => 
     }
 }
 
-module.exports = { now, sameSignOff, recordNow, drawn, oldestShown, madeRoom, placeOf, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, treeSettings };
+module.exports = { now, sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, treeSettings };
 // <Jun Kai end>

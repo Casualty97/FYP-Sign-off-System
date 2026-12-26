@@ -9,7 +9,7 @@
 const RF_LIMIT = 20;
 const RF_ROWS = 3;               // rows of the card before "See all"
 const RF_NOW_MS = 30000;         // an open journey asks this often where its leaf is and what became of its email
-const RF_SOON = ['wall-soon', 'on-its-way', 'not-yet']; // the answers to that which change by themselves in a moment
+const RF_SOON = ['wall-soon', 'landing', 'room-soon', 'on-its-way', 'not-yet']; // the answers to that which change by themselves in a moment
 const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
 const RF_SLOW_POLL_MS = 30000;   // while the live stream is open, a fetch now and then still catches a missed message
 const RF_POLL_MS = 5000;         // without the stream, or while a journey is open (the walls' last load has no message)

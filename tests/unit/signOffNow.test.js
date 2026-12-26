@@ -9,10 +9,10 @@ const fs = require('fs');
 const path = require('path');
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const signOffNow = require('../../backend/features/trace/signOffNow');
-const { sameSignOff, recordNow, drawn, placeOf, leafNow, emailNow, now } = signOffNow;
+const { sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, now } = signOffNow;
 
 const source = (file) => fs.readFileSync(path.join(__dirname, '../..', file), 'utf8');
-const NOW = Date.parse('2026-12-25T02:19:20.000Z'), SEC = 1000, MIN = 60 * SEC, DAY = 24 * 60 * MIN;
+const NOW = Date.parse('2026-12-25T02:19:20.000Z'), SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const date = (ms) => new Date(ms);
 
 test('whether the record is still there, and what is known when it is not', () => {
@@ -73,6 +73,25 @@ test('the place on the tree: the newest leaves only, and not known while it depe
     const few = all.slice(0, 5), until = leaf(30).createdAt;
     assert.deepEqual([leaf(38), leaf(31), leaf(30), leaf(2)].map((one) => placeOf(one, few, 15, until)), ['shown', 'shown', 'unsure', 'unsure']);
     assert.equal(placeOf(leaf(2), all.slice(0, 15), 15, until), 'made-room', 'enough of them have one');
+    // it made room when the 15th newer one came
+    assert.deepEqual([leaf(25), leaf(10), leaf(26)].map((one) => roomSince(one, all, 15)), [leaf(40).createdAt, leaf(25).createdAt, null]);
+    assert.equal(roomSince(leaf(24), all.map((l) => leaf(l.id, l.id !== 30)), 15), leaf(40).createdAt);
+});
+
+test('a new leaf hangs on the tree when the ones before it had their turn at the bottom of the wall, for as long as the staff set', () => {
+    const leaf = (n, before) => ({ id: n, createdAt: NOW - before * SEC, sure: true }), own = leaf(50, 0), set = (seconds, floatMs = 7200) => ({ holdMs: seconds * SEC, floatMs });
+    const rests = (kind, leaves, settings) => (restAt(own, { kind, at: NOW + SEC }, [own, ...leaves], settings) - NOW) / SEC;
+    const ten = Array.from({ length: 10 }, (_, i) => leaf(49 - i, (i + 1) * 10));
+    const cases = [
+        ['2d', [], set(12), 22], ['3d', [], set(12), 26.9], ['2d', [], set(0), 10], ['2d', [], set(30), 40], ['3d', [], set(12, 20000), 41.9],
+        ['2d', ten, set(12), 167], ['3d', ten, set(12), 201.9], ['2d', ten, set(30), 365],
+        ['2d', [leaf(49, 3600), leaf(48, 7200)], set(12), 22], ['2d', [leaf(49, 195), leaf(51, -1)], set(12), 30.5]
+    ];
+    for (const [kind, leaves, settings, want] of cases) assert.equal(Math.round(rests(kind, leaves, settings) * 10) / 10, want, JSON.stringify([kind, leaves.length, settings]));
+    // the walls plan it so
+    const flat = (file) => source(file).replace(/\s+/g, ' '), two = flat('frontend/tree/tree.js'), three = flat('frontend/3dTree/feedback-leaves.js');
+    for (const text of ['LANDING_STAGE_CLEAR_MS = 2500;', ': Math.round(5600 + random() * 900);', 'this.landingStageFreeAt = now + delay + hold + LANDING_STAGE_CLEAR_MS;', 'this.leafShowcaseMs = 12000;', 'Math.min(30, Math.max(0, showcaseSeconds)) * 1000;']) assert.ok(two.includes(text), text);
+    for (const text of ['BATCH_SPREAD_MS = 2500;', 'STAGE_CLEAR_MS = 3000;', 'FLOAT_MS = 7200;', 'SHOWCASE_MS = 12000;', 'stageFreeAt = batch.appearAt + batch.showcase + BATCH_SPREAD_MS + STAGE_CLEAR_MS;', 'duration: float * (1 + random() * 0.17),', 'within(settings.leafFloatMs, FLOAT_MS, 2000, 20000)', 'SHOWCASE_MS, 0, 30000)']) assert.ok(three.includes(text), text);
 });
 
 test('a word in answers that the tree reads only in part is never told as a fact', () => {
@@ -86,27 +105,41 @@ test('a word in answers that the tree reads only in part is never told as a fact
 
 // a sign off of 17 minutes ago whose leaf is on the wall
 const T = NOW - 17 * MIN;
-const facts = (more) => ({ now: NOW, saved: 'saved', outcome: 'saved', from: T, savedAt: T, record: { state: 'here', createdAt: T }, drawn: true, place: 'shown', year: 2026, treeYear: 2026, max: 15, bare: false,
+const facts = (more) => ({ now: NOW, saved: 'saved', outcome: 'saved', from: T, savedAt: T, record: { state: 'here', createdAt: T, page: 'Feedback' }, drawn: true, place: 'shown', year: 2026, treeYear: 2026, max: 15, bare: false,
     loaded: { kind: '3d', at: T + 6 * SEC }, wall: { state: 'running', lastAt: date(NOW - 40 * SEC).toISOString() }, email: { state: 'sent', ms: 4100, sentAt: T + 5 * SEC }, systemAdmin: true, ...more });
 const wall = (state, before) => ({ wall: { state, lastAt: before === null ? null : date(NOW - before * MIN).toISOString() } });
+const young = (before) => ({ wall: { ...wall('running', before).wall, young: true } });
 const said = (more) => { const { key, text } = leafNow(facts(more)); return `${key}: ${text}`; };
 
 test('the true reason why a leaf is not on the wall, each as it would happen', () => {
-    const own = null, room = { place: 'made-room' };
+    const own = null, room = { place: 'made-room' }, NO_TREE = 'no-tree: The saved layout of the wall has no tree for this leaf. A wall page that is still open keeps its tree until it is opened again.';
     const cases = [
         [{}, 'on-tree: On the tree. The 3D wall loaded it at 10:02 am, 6.0 s after the save. It is among the newest 15 leaves, and the wall last asked for them at 10:18 am.'],
-        [{ loaded: own }, 'on-tree: On the tree. A wall loaded its leaves after the save, and this one was among them. It is among the newest 15 leaves, and the wall last asked for them at 10:18 am.'],
+        // a wall page that was opened after the save: its first list is not noted leaf by leaf
+        [{ loaded: own }, 'not-seen: It is among the newest 15 leaves, and the wall last asked for them at 10:18 am. Whether it got this one is not recorded.'],
+        // still at the bottom of the wall
+        ...[{}, { ...young(0.6) }].map((more) => [{ restsAt: NOW + 1, ...more }, 'landing: The 3D wall loaded it at 10:02 am, 6.0 s after the save. New leaves first show at the bottom of the wall, one after the other, and then fly to the tree.']),
+        [{ restsAt: NOW }, 'on-tree: On the tree. The 3D wall loaded it at 10:02 am, 6.0 s after the save. It is among the newest 15 leaves, and the wall last asked for them at 10:18 am.'],
+        [{ restsAt: NOW + 1, place: 'unsure' }, 'place-unread: The 3D wall loaded it at 10:02 am, 6.0 s after the save. Whether it is on the tree now is not known.'],
+        // somebody opened a wall page for some seconds
+        [young(3), 'wall-unsure: The 3D wall loaded it at 10:02 am, 6.0 s after the save. Whether a wall page runs now is not known.'],
+        [{ loaded: own, ...young(3) }, 'wall-unsure: A wall loaded its leaves after the save. Whether this one was among them is not recorded. Whether a wall page runs now is not known.'],
+        [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...young(0.6) }, 'wall-unsure: It is ready. The wall last loaded its leaves at 10:18 am, before this sign off. Whether a wall page runs now is not known.'],
+        // the wall has not loaded the leaf yet that takes its place
+        [{ ...room, roomAt: NOW - 39 * SEC }, 'room-soon: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The tree shows the newest 15 leaves, and newer ones came after this one, so it makes room as soon as the wall has loaded them.'],
+        [{ ...room, roomAt: NOW - 40 * SEC }, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. The 3D wall loaded it at 10:02 am, 6.0 s after the save.'],
+        [{ ...room, roomAt: NOW - 39 * SEC, loaded: own }, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. A wall loaded its leaves after the save. Whether this one was among them is not recorded.'],
         [{ max: 1 }, 'on-tree: On the tree. The 3D wall loaded it at 10:02 am, 6.0 s after the save. It is the newest leaf, and the wall last asked for them at 10:18 am.'],
         [room, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. The 3D wall loaded it at 10:02 am, 6.0 s after the save.'],
         [{ drawn: false }, 'flagged: Not on the tree. Its text has a word from the word list of the kiosk, and the tree leaves such sign offs out.'],
         [{ drawn: 'cut', loaded: own }, 'text-cut: Not known. Its answers hold a word from the word list of the kiosk. They are so long that the tree may not read as far as that word.'],
         [{ bare: true }, 'bare: Not on the tree, because the growth stage of the tree is 0. That is a bare trunk without leaves.'],
         [{ hidden: true }, 'hidden: Not on the wall, because "Show a leaf for each feedback on the 3D tree" is switched off in the tree settings.'],
-        ...['unused', 'closed', 'running'].map((state) => [{ noTree: true, loaded: own, ...wall(state, 5) }, 'no-tree: Not on the wall, because the saved layout of the wall has no tree.']),
+        ...['unused', 'closed', 'running'].map((state) => [{ noTree: true, loaded: own, ...wall(state, 5) }, NO_TREE]),
         [{ record: { state: 'here', createdAt: 0 } }, 'no-date: Not on the tree, because its record has no date.'],
         // a wall that came later has all leaves of the year and shows the newest: this one was perhaps never on it
-        [{ loaded: own, ...room }, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. A wall loaded its leaves after the save, but whether it showed this one is not known.'],
-        [{ loaded: own, ...room, ...wall('silent', 14) }, 'wall-away: A wall loaded its leaves after the save, but whether it showed this one is not known. The wall has not loaded its leaves since 10:05 am, so its page may be closed or frozen.'],
+        [{ loaded: own, ...room }, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. A wall loaded its leaves after the save. Whether this one was among them is not recorded.'],
+        [{ loaded: own, ...room, ...wall('silent', 14) }, 'wall-away: A wall loaded its leaves after the save. Whether this one was among them is not recorded. The wall has not loaded its leaves since 10:05 am, so its page may be closed or frozen.'],
         // a covered window asks every 3 minutes, and the watch looks once a minute
         [wall('running', 4.2), 'on-tree: On the tree. The 3D wall loaded it at 10:02 am, 6.0 s after the save. It is among the newest 15 leaves, and the wall last asked for them at 10:15 am.'],
         // its time is known, the row of the wall is not there
@@ -115,7 +148,7 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         [{ loaded: own, savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known, because the clock of the server was put back since then.'],
         // a wall had it in that hour and stopped since: that load is no sign that it runs now
         [{ savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN, loaded: { kind: '3d', at: NOW + 55 * MIN + 6 * SEC }, ...wall('running', 5) }, 'wall-late: The 3D wall loaded it at 11:14 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am.'],
-        [wall('no-tree', 12), 'no-tree: Not on the wall, because the saved layout of the wall has no tree.'],
+        [wall('no-tree', 12), NO_TREE],
         [{ year: 2025 }, 'last-year: Not on the wall, which shows the leaves of 2026. It is on the tree of 2025, which the Year Review of the wall can show.'],
         // a wall that stopped comes before the newer leaves, because none of them reaches it
         [{ ...wall('silent', 14), ...room }, 'wall-away: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall has not loaded its leaves since 10:05 am, so its page may be closed or frozen.'],
@@ -187,11 +220,19 @@ test('a wall that had the leaf before the server knew of the save is told with i
 test('what became of the email', () => {
     const mail = (email, more) => { const { key, text } = emailNow(facts({ ...more, email: { state: null, ms: null, sentAt: null, ...email } })); return `${key}: ${text}`; };
     const check = ' If it did not arrive, the visitor can look in the spam folder, and you can check the address on the Feedback page.', gone = { record: { state: 'gone', why: '' } }, unread = { record: { state: 'unread' } };
+    const quick = ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.';
     const cases = [
         [{ state: 'sent', ms: 4100, sentAt: T + 5 * SEC }, {}, 'sent: The mail server took it after 4.1 s.' + check],
         [{ state: 'sent', ms: null }, {}, 'sent: The mail server took it.' + check],
+        [{ state: 'sent', ms: null }, { record: { state: 'here', page: 'Archived Feedback' } }, 'sent: The mail server took it. If it did not arrive, the visitor can look in the spam folder, and you can check the address on the Archived Feedback page.'],
+        // the page that sends an email again can send it to another address
+        [{ state: 'none', sentAt: T + 9 * MIN }, {}, 'later: None was due at the save, but the mail server took one for it at 10:11 am.'],
         ...[unread, gone, { record: { state: 'deleted', at: NOW } }, { record: { state: 'off' } }].map((more) => [{ state: 'sent', ms: null }, more, 'sent: The mail server took it. If it did not arrive, the visitor can look in the spam folder.']),
-        [{ state: 'failed', ms: 0 }, {}, 'failed: Nothing confirmed that it was sent.'],
+        // the kiosk holds an email back within some ms (visitorLimit.js)
+        [{ state: 'failed', ms: 0 }, {}, 'failed: Nothing confirmed that it was sent.' + quick],
+        [{ state: 'failed', ms: 999 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 999 ms.' + quick],
+        [{ state: 'failed', ms: 1000 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 1.0 s.'],
+        [{ state: 'failed', ms: null }, {}, 'failed: Nothing confirmed that it was sent.'],
         [{ state: 'queued' }, { savedAt: NOW + 55 * MIN }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'sent', ms: 4100, sentAt: T + 9 * MIN }, {}, 'later: The mail server last took one at 10:11 am.' + check],
         [{ state: 'failed', ms: 12000, sentAt: T - 2 * DAY }, {}, 'later: The mail server last took one on 23 Dec, 10:02 am.' + check],
@@ -202,6 +243,9 @@ test('what became of the email', () => {
         [{ state: 'none' }, {}, 'none: None was due. The visitor gave no email address, or the thank you email is switched off.'],
         [{ state: 'queued' }, {}, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'queued' }, { savedAt: NOW - 29 * SEC }, 'on-its-way: On its way to the mail server.'],
+        ...[30, 149].map((s) => [{ state: 'queued' }, { savedAt: NOW - s * SEC }, 'on-its-way: On its way to the mail server. The end of the try is not recorded yet.']),
+        [{ state: 'queued' }, { savedAt: NOW - 150 * SEC }, 'queued: One was due, but whether it was sent is not recorded.'],
+        [{ state: 'something new' }, { savedAt: NOW - 29 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 29 * SEC }, 'not-yet: Nothing is recorded about it yet.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
@@ -224,25 +268,25 @@ test('no ending, no state of the wall and no part that is missing makes a line s
     const recorder = source('backend/features/trace/submissionTrace.js');
     const outcomes = [...recorder.slice(recorder.indexOf('function outcomeFor'), recorder.indexOf('function createTracer')).matchAll(/(?:return|outcome =) '([a-z_]+)'/g)].map((m) => m[1]);
     assert.deepEqual([...new Set([...outcomes, 'saved_late'])].sort(), [...new Set(ENDINGS.map(([, outcome]) => outcome).filter(Boolean))].sort(), 'a new ending needs a line here');
-    const RECORDS = [{ state: 'here', createdAt: T }, { state: 'off' }, { state: 'archived', leafKept: true, at: NOW - MIN }, { state: 'archived', leafKept: false, at: NOW - MIN }, { state: 'deleted', at: NOW - MIN }, { state: 'gone', why: '' }, { state: 'gone', why: 'bulk', at: NOW - MIN }, { state: 'unread' }, { state: 'no-number' }];
+    const RECORDS = [{ state: 'here', createdAt: T, page: 'Feedback' }, { state: 'off' }, { state: 'archived', leafKept: true, at: NOW - MIN }, { state: 'archived', leafKept: false, at: NOW - MIN }, { state: 'deleted', at: NOW - MIN }, { state: 'gone', why: '' }, { state: 'gone', why: 'bulk', at: NOW - MIN }, { state: 'unread' }, { state: 'no-number' }];
     const texts = new Set(), keys = new Set();
     let count = 0;
     // the leaf line looks at the ending only to say why nothing was saved
     const leafEndings = ENDINGS.filter(([saved], i) => saved !== 'saved' || i === 0);
     for (const [saved, outcome] of leafEndings) for (const record of RECORDS) for (const is of [true, false, 'cut', null]) for (const year of [2026, 2025]) for (const place of ['shown', 'made-room', 'unsure', null]) for (const [bare, hidden] of [[false, false], [true, false], [null, false], [false, true]])
-        for (const savedAt of [NOW - 20 * SEC, NOW - 13 * MIN, NOW - 30 * DAY]) for (const own of [null, -88 * SEC, 6 * SEC]) for (const [state, times] of Object.entries(WALLS)) for (const before of times) {
+        for (const savedAt of [NOW - 20 * SEC, NOW - 13 * MIN, NOW - 30 * DAY]) for (const own of [null, -88 * SEC, 6 * SEC]) for (const [state, times, isYoung] of [...Object.entries(WALLS), ['running', [0.6, 5], true]]) for (const before of times) {
             if ((saved !== 'saved' || !['here', 'archived'].includes(record.state)) && (state !== 'running' || year === 2025)) continue;
             count += 1;
-            const f = facts({ saved, outcome, record, drawn: is, year, place, bare, hidden, from: savedAt - 90 * SEC, savedAt, loaded: own === null ? null : { kind: '3d', at: savedAt + own }, ...wall(state, before) });
+            const f = facts({ saved, outcome, record, drawn: is, year, place, bare, hidden, from: savedAt - 90 * SEC, savedAt, loaded: own === null ? null : { kind: '3d', at: savedAt + own }, restsAt: savedAt + (own || 0) + 27 * SEC, ...(isYoung ? young(before) : wall(state, before)) });
             const { key, ok, text } = leafNow(f), where = JSON.stringify([outcome, record.state, is, year, place, bare, hidden, own, state, before, text]);
             texts.add(text);
             keys.add(key);
             const load = before === null ? null : NOW - before * MIN, there = saved === 'saved' && (record.state === 'here' || record.leafKept === true);
             const asked = Math.max(load || 0, own === null ? 0 : savedAt + own), has = own !== null || load > savedAt + 2000;
-            const proven = there && savedAt <= NOW && (is === true || (is === 'cut' && own !== null)) && year === 2026 && place === 'shown' && bare === false && !hidden && state === 'running' && has && NOW - asked <= 255 * SEC;
+            const proven = there && savedAt <= NOW && (is === true || (is === 'cut' && own !== null)) && year === 2026 && place === 'shown' && bare === false && !hidden && state === 'running' && NOW - asked <= 255 * SEC && own !== null && NOW - savedAt - own >= 27 * SEC && !isYoung;
             assert.equal(ok === true || /^On the tree/.test(text), proven, where);
             if (/wall loaded it (at|on)/.test(text)) assert.notEqual(own, null, where);
-            if (/this one was among them/.test(text)) assert.equal(place, 'shown', where);
+            if (/first show at the bottom/.test(text)) assert.ok(own !== null && NOW - savedAt - own < 27 * SEC, where);
             if (/newer ones came/.test(text)) assert.equal(place, 'made-room', where);
             if (/could not be read/.test(text)) assert.ok(record.state === 'unread' || is === null || !place || bare === null || state === 'unread', where);
             if (there && is === true && year === 2026 && bare !== true && !hidden && has && ['silent', 'not-seen', 'unused'].includes(state)) assert.match(text, state === 'unused' && own !== null && NOW - savedAt - own < 7 * DAY ? /Whether a wall page runs now|Whether it is on the tree now|newer ones came|the last time that is recorded/ : /The wall has not loaded its leaves since|No wall page has loaded/, where);
@@ -257,14 +301,21 @@ test('no ending, no state of the wall and no part that is missing makes a line s
         assert.doesNotMatch(text, /[\u2013\u2014]| - |undefined|NaN|null|\[object|Infinity|Invalid|[^\d]0 ms|-\d|^[^A-Z]/, text);
         for (const sentence of text.split(/(?<=[.:])\s/)) assert.ok(sentence.split(' ').length <= 26, sentence);
     }
-    assert.ok(count > 25000 && keys.size === 34, `${count} cases, ${keys.size} different answers`);
+    assert.ok(count > 25000 && keys.size === 36, `${count} cases, ${keys.size} different answers`);
 });
 
 // ---- the reads, with rows as the tables hold them
 
 const LITTER = 'I pledge to bin my litter.';
 const trace = (more) => ({ id: 9, feedback_id: 25, outcome: 'saved', received_at: date(T - 50), committed_at: date(T), save_ms: 40, email_state: 'sent', email_ms: 4000, wall2d_at: null, wall3d_at: date(T + 4000), ...more });
-const rowsOf = (n = 40) => Array.from({ length: n }, (_, i) => ({ id: i + 1, is_active: 1, comment: LITTER, answers: ['Fine', '5'], created_at: date(T + (i - 24) * MIN), email_sent_at: null }));
+const rowsOf = (n = 40) => Array.from({ length: n }, (_, i) => ({ id: i + 1, is_active: 1, comment: LITTER, answers: ['Fine', '5'], archive_status: 'not_archived', created_at: date(T + (i - 24) * MIN), email_sent_at: null }));
+// as MySQL: a row has only the columns that the question names, and a column that the table does not have is an error
+const only = (sql, rows) => rows.map((row) => Object.fromEntries(sql.slice(7, sql.search(/\sFROM\s/)).split(/,\s*(?![^(]*\))/).map((column) => {
+    const [, from, name] = /^(?:al\.)?(.+?)(?: AS (\w+))?$/.exec(column.trim());
+    const value = /^GROUP_CONCAT/.test(from) ? row.answers.join(' ').slice(0, 1024) : /^JSON_ARRAYAGG/.test(from) ? row.answers : row[from];
+    if (value === undefined) throw new Error('Unknown column ' + from);
+    return [name || from, value];
+})));
 const EMPTY = { kept: [], audit: [], runs: [] };
 function answers(tables, spoil = {}) {
     const t = { ...EMPTY, ...tables }, newest = (list) => [...list].sort((a, b) => b.created_at - a.created_at || (b.id ?? b.feedback_id) - (a.id ?? a.feedback_id));
@@ -277,15 +328,16 @@ function answers(tables, spoil = {}) {
         assert.equal(sql.split('?').length - 1, params.length, 'a value for each question mark: ' + sql);
         if (spoil[part]) return spoil[part]();
         if (part === 'journey') return t.journeys;
-        if (part === 'record') return t.rows.filter((r) => r.id === params[0]);
-        if (part === 'texts' || part === 'their texts') return t.rows.filter((r) => params[0].includes(r.id) && r.answers.length).map((r) => ({ feedback_id: r.id, answer_values: r.answers.join(' ').slice(0, 1024), all_answers: r.answers }));
+        if (part === 'record') return only(sql, t.rows.filter((r) => r.id === params[0]));
+        if (part === 'texts' || part === 'their texts') return only(sql, t.rows.filter((r) => params[0].includes(r.id) && r.answers.length).map((r) => ({ ...r, feedback_id: r.id })));
         const from = when('created_at >= ?', (r) => r.created_at >= params[0]), to = when('created_at < ?', (r) => r.created_at < params[1]);
         const sorted = (list, id) => (has(`created_at DESC, ${id} DESC`) ? newest(list) : list);
-        if (part === 'newest') return sorted(t.rows.filter(from).filter(to).filter(when('is_active = 1', (r) => r.is_active === 1)), 'id').slice(0, params[2]);
-        if (part === 'kept leaves') return sorted(t.kept.filter(from).filter(to).filter(when('NOT EXISTS (SELECT 1 FROM feedback f WHERE f.id = al.feedback_id)', (k) => !t.rows.some((r) => r.id === k.feedback_id))), 'al.feedback_id').slice(0, params[2]).map((k) => ({ id: k.feedback_id, created_at: k.created_at }));
-        if (part === 'kept') return t.kept.filter((k) => k.feedback_id === params[0]);
-        if (part === 'audit') return t.audit.filter(from).filter((a) => has(`'${a.action}'`) || !has('action IN (')).filter(when("(action != 'DELETE_FEEDBACK' OR target_id = ?)", (a) => a.action !== 'DELETE_FEEDBACK' || a.target_id === params[1]));
-        return t.runs.filter(when('finished_at >= ?', (r) => r.finished_at >= params[0])).filter(when('delete_records = 1', (r) => r.delete_records !== 0)).filter(when("status = 'done'", (r) => r.status !== 'failed'));
+        if (part === 'newest') return only(sql, sorted(t.rows.filter(from).filter(to).filter(when('is_active = 1', (r) => r.is_active === 1)), 'id').slice(0, params[2]));
+        if (part === 'kept leaves') return only(sql, sorted(t.kept.filter(from).filter(to).filter(when('NOT EXISTS (SELECT 1 FROM feedback f WHERE f.id = al.feedback_id)', (k) => !t.rows.some((r) => r.id === k.feedback_id))), 'al.feedback_id').slice(0, params[2]));
+        if (part === 'kept') return only(sql, t.kept.filter((k) => k.feedback_id === params[0]));
+        if (part === 'audit') return only(sql, t.audit.filter(from).filter((a) => has(`'${a.action}'`) || !has('action IN (')).filter(when("(action != 'DELETE_FEEDBACK' OR target_id = ?)", (a) => a.action !== 'DELETE_FEEDBACK' || a.target_id === params[1])));
+        const done = (r) => ['failed', 'cleaning'].every((s) => r.status !== s || !has("status = 'done'")) && (!has('finished_at >= ?') || r.finished_at >= params[0]);
+        return only(sql, t.runs.filter(when('delete_records = 1', (r) => r.delete_records !== 0)).filter((r) => done(r) || (has("OR status = 'cleaning')") && r.status === 'cleaning')));
     };
     run.asked = [];
     return run;
@@ -337,6 +389,16 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     first[24].created_at = date(T - 2 * MIN - 30 * SEC);
     is = await ask(answers({ rows: first }), { trace: trace({ wall3d_at: null }), wall: () => ({ state: 'closed', lastAt: date(T - 90 * SEC).toISOString() }) });
     assert.match(is.leaf.text, /The wall last loaded its leaves at 10:00 am, at about the time of the save\./);
+    // the wall loaded it 13 s ago, or the other wall did. The leaf that takes its place is not on the wall yet
+    const just = (settings_, more) => ask(answers({ rows: rowsOf(39) }), { trace: trace({ wall3d_at: date(NOW - 13 * SEC), ...more }), settings: settings(settings_) });
+    assert.deepEqual([(await just({ leafShowcaseSeconds: 0, leafFloatMs: 2000 })).leaf.key, (await just({ leafShowcaseSeconds: 12 })).leaf.key, (await just({ leafShowcaseSeconds: 0, leafFloatMs: 20000 })).leaf.key, (await just({})).leaf.key], ['on-tree', 'landing', 'landing', 'landing']);
+    assert.equal((await just({}, { wall2d_at: date(T + 9000) })).leaf.key, 'landing');
+    const newer = rowsOf(40);
+    newer[39].created_at = date(NOW - 20 * SEC);
+    assert.equal(await key({ rows: newer }), 'room-soon');
+    const inArchive = rowsOf(39);
+    inArchive[24].archive_status = 'archived';
+    assert.match((await ask(answers({ rows: inArchive }))).email.text, /on the Archived Feedback page\.$/);
     // another record has the number now, and its email is not the one of this sign off
     const other = rowsOf(39);
     other[24] = { ...other[24], created_at: date(NOW - 2 * MIN), email_sent_at: date(NOW - MIN) };
@@ -344,13 +406,14 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     assert.deepEqual([is.leaf.key, is.email.key], ['gone', 'failed']);
     // runs that took nothing: one that only made a file, one that failed, and other things in the audit log
     const took = { finished_at: date(NOW - MIN), feedback_before: date(NOW - 2 * MIN) };
-    for (const no of [{ delete_records: 0 }, { status: 'failed' }]) assert.equal(await key({ rows: old, runs: [{ ...took, ...no }] }), 'gone');
+    assert.equal(await key({ rows: old, runs: [{ ...took, finished_at: null, status: 'cleaning' }] }), 'archived', 'this one still deletes the photos');
+    for (const no of [{ delete_records: 0 }, { status: 'failed' }, { status: 'cleaning', finished_at: null, feedback_before: date(T - MIN) }]) assert.equal(await key({ rows: old, runs: [{ ...took, ...no }] }), 'gone');
     is = await ask(answers({ rows: old, audit: [{ action: 'LOGIN_SUCCESS', target_id: 25, created_at: date(NOW - MIN) }] }));
     assert.match(is.leaf.text, /Why is not recorded\.$/);
     // the audit log and the runs are only read from the time of the save on
     const read = [], tables = answers({ rows: old });
     await ask((sql, params) => { read.push([sql, params[0]]); return tables(sql, params); });
-    for (const part of [/audit_logs WHERE .* AND created_at >= \? AND/s, /visitor_archives WHERE .* AND finished_at >= \?/]) assert.equal(+read.find(([sql]) => part.test(sql))[1], T - 2000);
+    for (const part of [/audit_logs WHERE .* AND created_at >= \? AND/s, /visitor_archives\s+WHERE .* AND finished_at >= \?/]) assert.equal(+read.find(([sql]) => part.test(sql))[1], T - 2000);
     // the email went out later
     const again = rowsOf(39);
     again[24].email_sent_at = date(NOW - MIN);
@@ -402,9 +465,24 @@ test('the 3D tree without leaves is only a reason while the walls show the 3D tr
             assert.equal((await ask(answers({ rows: rowsOf(39) }), { settings: signOffNow.treeSettings })).leaf.key, key, mode + ' ' + kind);
         }
         config = {};
-        assert.deepEqual(signOffNow.treeSettings.read(), { hidden: false, noTree: false });
+        assert.deepEqual(signOffNow.treeSettings.read(), { leafFloatMs: undefined, hidden: false, noTree: false });
     } finally {
         files.forEach((file, i) => { if (was[i]) require.cache[file] = was[i]; else delete require.cache[file]; });
+    }
+});
+
+test('the year of the leaf and of the tree in Singapore, from its first second to its last', async () => {
+    const zone = process.env.TZ, newYear = Date.UTC(2026, 11, 31, 16);
+    try {
+        process.env.TZ = 'Asia/Singapore'; // as the PC of the kiosk
+        assert.equal(new Date(newYear).getFullYear(), 2027, 'this computer can change its zone');
+        for (const [saved, later, key] of [[0, MIN, 'on-tree'], [7 * HOUR, 7.9 * HOUR, 'on-tree'], [-SEC, MIN, 'last-year'], [-HOUR, -MIN, 'on-tree']]) {
+            const at = newYear + later, created = date(newYear + saved);
+            const { leaf } = await now(trace({ received_at: created, committed_at: created, wall3d_at: date(+created + SEC) }), { run: answers({ rows: [{ ...rowsOf(1)[0], id: 25, created_at: created }] }), now: () => at, settings: settings(), wall: () => ({ state: 'running', lastAt: date(at - SEC).toISOString() }) });
+            assert.equal(leaf.key, key, leaf.text);
+        }
+    } finally {
+        if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
     }
 });
 
@@ -492,22 +570,29 @@ test('each part that cannot be read costs only its own sentence, also when the d
 
 test('the list of the real tree route and the leaf line agree on the same rows', async () => {
     const year = new Date().getFullYear(), start = Date.UTC(year, 5, 1), words = ['Fine', 'An error', 'Not bad at all', 'so bad', 'Plastic is a threat to marine life'];
-    const rows = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, is_active: 1, comment: i % 13 === 5 ? 'You idiot' : LITTER, answers: i % 3 ? [words[i % 5]] : [], created_at: date(start + Math.floor(i / 2) * SEC), email_sent_at: null }));
-    const kiosk = create({ answer: (sql) => (/GROUP_CONCAT\(answer_value/.test(sql) ? [...rows].map((r) => ({ ...r, feedback_id: r.id, name: `V ${r.id}`, visit_count: 1, metadata: null, data_retention: 'longterm', answer_values: r.answers.join(' ') || null })) : undefined) });
+    const rows = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, is_active: 1, comment: i % 13 === 5 ? 'You idiot' : LITTER, answers: i % 3 ? [words[i % 5]] : [], archive_status: 'not_archived', created_at: date(start + Math.floor(i / 2) * SEC), email_sent_at: null }));
+    // the newest ones: switched off, of the year before, with a word that the tree does not read any more, and a record that the archive took
+    const newest = (id, more) => ({ ...rows[0], id, created_at: date(start + HOUR), ...more }), took = newest(64);
+    rows.push(newest(61, { is_active: 0 }), newest(62, { created_at: date(Date.UTC(year - 1, 11, 31, 15, 59, 59)) }), newest(63, { answers: ['We walked. '.repeat(120), 'An error'] }));
+    const kept = [{ feedback_id: 64, created_at: took.created_at, label: 'Visitor', badge_key: 'feedback-completer', badge_keys: null, is_vip: 0, archive_id: null, archived_at: date(start + DAY) }];
+    const inYear = (r) => r.created_at >= Date.UTC(year - 1, 11, 31, 16);
+    const kiosk = create({ answer: (sql) => (/GROUP_CONCAT\(answer_value/.test(sql) ? rows.filter((r) => (!/f\.is_active = 1/.test(sql) || r.is_active) && (!/YEAR\(/.test(sql) || inYear(r))).map((r) => ({ ...r, feedback_id: r.id, name: `V ${r.id}`, visit_count: 1, metadata: null, data_retention: 'longterm', answer_values: r.answers.join(' ').slice(0, 1024) || null })) : /FROM archived_leaves/.test(sql) ? kept : undefined) });
     delete require.cache[require.resolve('../../backend/features/tree/routes')];
     const tree = require('../../backend/features/tree/routes');
     tree.setDatabase(require('../../backend/core/db'));
     kiosk.app.use('/api/tree', tree.router);
     try {
         const list = (await request(kiosk, 'GET', '/api/tree', {})).body.map((leaf) => leaf.id), shown = new Set(list.slice(-15));
-        assert.ok(list.length > 30 && list.length < 50, `${list.length} of 60 have a leaf`);
-        const keys = { flagged: 0, 'made-room': 0, 'on-tree': 0 }, at = start + DAY;
-        for (const r of rows) {
-            const { leaf } = await now(trace({ feedback_id: r.id, received_at: r.created_at, committed_at: r.created_at, wall3d_at: null }), { run: answers({ rows }), now: () => at, settings: settings(), wall: () => ({ state: 'running', lastAt: date(at - SEC).toISOString() }) });
-            assert.equal(leaf.key, shown.has(r.id) ? 'on-tree' : list.includes(r.id) ? 'made-room' : 'flagged', `sign off ${r.id}`);
+        assert.ok(list.length > 30 && list.length < 50, `${list.length} of 64 have a leaf`);
+        const keys = { flagged: 0, 'made-room': 0, 'on-tree': 0, off: 0, 'last-year': 0 }, at = start + DAY;
+        for (const r of [...rows, took]) {
+            // a wall notes the leaves that the route gave it. The place of the 16th newest depends on the cut one
+            const { leaf } = await now(trace({ feedback_id: r.id, received_at: r.created_at, committed_at: r.created_at, wall3d_at: list.includes(r.id) ? date(+r.created_at + 4000) : null }), { run: answers({ rows, kept }), now: () => at, settings: settings(), wall: () => ({ state: 'running', lastAt: date(at - SEC).toISOString() }) });
+            assert.equal(leaf.key, shown.has(r.id) ? 'on-tree' : r.id === list.at(-16) ? 'place-unread' : list.includes(r.id) ? 'made-room' : { 61: 'off', 62: 'last-year' }[r.id] || 'flagged', `sign off ${r.id}`);
             keys[leaf.key] += 1;
         }
         assert.equal(keys['on-tree'], 15);
+        assert.ok(shown.has(63) && shown.has(64), 'the cut one and the kept one hang there');
     } finally {
         await settle();
         kiosk.remove();
