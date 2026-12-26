@@ -5706,3 +5706,6 @@ html:not(.kiosk-status-known) :is(#land-page-no-qrcode, #land-page-qrcode) {
 
 #rp-bear-progress[hidden],
 html:not(.kiosk-status-known) .rp-bear-companion.is-landing-guide { display: none; }
+
+/* <Jun Kai/> a sign off on its way cannot be left: its answer would open the thank you page for the next visitor */
+.submitting-feedback #confirmation-page .secondary-button { visibility: hidden; }

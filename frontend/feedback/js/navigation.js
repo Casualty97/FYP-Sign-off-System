@@ -208,6 +208,7 @@ function finalSubmit() {
         submitBtn.disabled = false;
         document.body.classList.remove('submitting-feedback');
         setRpBearMood(null);
+        signOffSent(); // <Jun Kai/> nextVisitor.js
     })
     .catch(error => {
         console.error('Error submitting feedback:', error);
@@ -910,6 +911,7 @@ function refreshVisitorPassportHistory(data) {
             if (!response.ok || !result.success) {
                 throw new Error(result.error || 'Unable to load visitor passport');
             }
+            if ((userData.email || '').trim() !== email) return; // <Jun Kai/> the next visitor is here
             renderVisitorPassportHistory(result.passport, data);
         } catch (error) {
             console.warn('Visitor passport history unavailable:', error);

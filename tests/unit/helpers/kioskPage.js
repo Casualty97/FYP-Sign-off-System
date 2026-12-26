@@ -11,7 +11,7 @@ const { request } = require('./kioskRoutes');
 const PAGE = path.join(__dirname, '..', '..', '..', 'frontend', 'feedback', 'js');
 const SCRIPTS = ['core', 'config', 'questions', 'submit', 'photo', 'navigation'];
 const DRAWING = ['showFlowPage', 'clearValidationMessages', 'resetInactivityTimer', 'startInactivityTimer', 'cheerRpBear', 'nudgeRpBear', 'setRpBearSpeech', 'setRpBearMood', 'stopBoomerangPreview',
-    'stopFaceAccessoryPreview', 'updateConfirmationDetails', 'setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'];
+    'stopFaceAccessoryPreview', 'updateConfirmationDetails', 'setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport', 'signOffSent'];
 
 // A browser with one cookie jar and the server's sessions the way express-session keeps them: a request without a cookie
 // gets a new session, a session is only kept once something was put in it, and the browser keeps the last cookie it was given.

@@ -82,6 +82,13 @@ endsWith('processFinalPhoto', () => userData);
 // After a reload or a Back the browser would fill in again what the visitor before had typed.
 document.querySelectorAll('form, #photo-input').forEach((element) => { element.autocomplete = 'off'; });
 
+// ==================== THE THANK YOU PAGE ====================
+// finalSubmit() (navigation.js) calls this when the sign off is saved: the page goes back to the start by itself like
+// every other page, with the same warning.
+function signOffSent() {
+    startInactivityTimer();
+}
+
 // The browser's Back from the pledge board can bring this page back as it was left, with its timers stopped.
 window.addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
