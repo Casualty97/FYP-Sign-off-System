@@ -57,7 +57,6 @@ function endSending() {
     submitButton.innerHTML = submitButtonContent;
     submitButton.disabled = false;
     document.body.classList.remove('submitting-feedback');
-    setRpBearMood(null);
 }
 
 function emptyUploadPage() {
