@@ -1211,7 +1211,7 @@ recovers.
 - Who: a teammate with a System Admin account, and a second person who watches the admin page on another device
   and writes down the times.
 - Where: drills A, B and C are done on the centre's devices (the wall PC that runs the kiosk, and one kiosk
-  tablet). Drill D stops the database and is done on the team's test VM only, never at the centre.
+  tablet). Drills D and E stop the database and are done on the team's test VM or a spare PC only, never at the centre.
 - When: while the centre is closed to visitors, but inside the operating hours of the kiosk. Drill A takes the wall
   screen down for several minutes.
 - Rehearse every drill on the test VM first. Go to the centre only after the rehearsal showed what this page says.
@@ -1317,7 +1317,7 @@ What should show, by the state you wrote down:
   about 5 and 11 minutes after step 2. The incident says "The wall screen on the server PC cannot load its pages."
   (`frontend/admin/js/maintenanceIncidents.js`).
 - `startAll.js` does not start the kiosk server again by itself in either state. It only does that for the admin
-  server (`startAll.js`, `backend/core/starter.js`).
+  server, and for a kiosk server that ended before it ever answered (`startAll.js`, `backend/core/starter.js`).
 
 What the History drawer on "Operating Hours" should show, in both states: the admin server asks the kiosk server
 once a minute and writes down a change (`KIOSK_WATCH_MS` in `backend/features/serverControl/runLog.js`). So within
@@ -1504,6 +1504,54 @@ the times of the incident, and whether N matches the minutes you measured.
 - Pass: the incident appears after the database is back, and its times match your two times to within one check.
 - Fail: no incident appears within 10 minutes after the database is back, or the kiosk needs a restart to reach
   the database again.
+
+### Drill E: start the kiosk while MySQL is stopped (test VM or spare PC only)
+
+This is what happens after a power cut when Windows is ready long before MySQL and the servers are started with
+`startAll.js`. Both servers have to wait for MySQL however long it takes (`backend/core/db.js`), and everything has to
+work once it is there.
+
+The drill does not cover `start-kiosk.cmd`, the start file of an installed kiosk. That file starts MySQL itself and
+waits for it for 90 seconds. When MySQL is not there by then, it says "The kiosk's database did not start" and waits for
+a key, and the two servers are not started at all.
+
+Steps, in PowerShell opened with "Run as administrator":
+
+1. Stop the kiosk with Ctrl+C. Then stop MySQL, note the time and start the two servers:
+
+   ```powershell
+   sc.exe stop RPXKioskMySQL
+   Get-Date -Format 'HH:mm:ss'
+   Set-Location C:\RPXperienceKiosk\app
+   .\runtime\node\node.exe startAll.js
+   ```
+
+2. Wait at least 10 minutes. Load the tablet page once in that time, and try to sign in on the admin page. For a
+   second try of the drill, let the PC sleep for 10 minutes instead (Start menu, Sleep) and wake it up.
+3. In a second PowerShell window that was opened with "Run as administrator", note the time and start MySQL:
+
+   ```powershell
+   Get-Date -Format 'HH:mm:ss'
+   sc.exe start RPXKioskMySQL
+   ```
+
+4. Touch nothing for 2 minutes. Then save one sign off on the tablet and look at the tree and at "System Health".
+
+What should show:
+
+- Before step 3: the window of the servers prints 3 lines "Error connecting to MySQL database" for each server and
+  then "Still waiting for MySQL" about once a minute. It never prints "Process ended". The tablet says "The kiosk is
+  offline" after 30 seconds, and the sign in says that the database is not answering.
+- After step 3: "Connected to MySQL database" once for each server, within about 10 seconds after MySQL takes
+  connections (MySQL needs some seconds for its own start, and longer after a power cut). The tablet loads its page
+  again by itself and shows the questions. The sign off is saved and its leaf shows on the tree. "System Health"
+  shows the MySQL card and the kiosk server card as working at the next check.
+
+Undo: step 3. Then stop the servers with Ctrl+C and start the kiosk with `start-kiosk.cmd` as usual.
+
+- Pass: both servers still run after step 2, and all of step 4 works without a restart of anything.
+- Fail: "Process ended" for one of the two servers, a tablet page without questions 2 minutes after step 3, or
+  anything that only works after a restart of the kiosk.
 
 ### Stop conditions and record for check 4
 
