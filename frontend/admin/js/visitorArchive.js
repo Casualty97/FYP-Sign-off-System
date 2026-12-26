@@ -899,9 +899,6 @@ async function vaConfirmRisk(settings) {
 async function vaPutSettings(settings, password) {
     const buttons = [document.getElementById('va-save-btn'), document.getElementById('va-confirm-btn')];
     for (const button of buttons) button.disabled = true;
-    const before = vaFolderCheck;
-    vaFolderCheck = { typed: settings.folder, folder: { checking: true } }; // a drive that hangs takes 5 seconds
-    vaShowFolder();
     try {
         const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', password ? { ...settings, password } : settings);
         const expired = data.expired ? Number(data.expired.count) || 0 : 0;
@@ -910,15 +907,13 @@ async function vaPutSettings(settings, password) {
         vaFillForm(vaData.settings);
         vaData.folder = data.folder;
         vaRenderFolderStatus(data.folder);
-        const { problem, testedAt } = data.folder || {};
-        const tested = problem ? ' The archive folder has a problem, see Storage.' : testedAt ? ' A test file was written into the archive folder.' : '';
+        const { problem, testedNow } = data.folder || {};
+        const tested = problem ? ' The archive folder has a problem, see Storage.' : testedNow ? ' A test file was written into the archive folder.' : '';
         const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
         showNotification(text, problem ? 'warning' : 'success');
         vaAnnounce(text);
         vaLoad();
     } catch (error) {
-        vaFolderCheck = before;
-        vaShowFolder();
         const target = vaFieldTarget(error.field);
         if (error.status === 409 && error.body && error.body.expiring) {
             vaStartConfirm(settings, error.body.expiring);
@@ -1079,9 +1074,8 @@ function vaRenderFolderStatus(folder) {
     text.textContent = state[2];
 }
 
-// While the server only has the built in settings, nobody knows which folder is saved
 function vaIsSavedFolder(typed) {
-    return !!vaData && !vaData.builtIn && typed === ((vaData.settings && vaData.settings.folder) || '');
+    return !!vaData && typed === ((vaData.settings && vaData.settings.folder) || '');
 }
 
 function vaShowFolder() {
@@ -1109,7 +1103,6 @@ async function vaCheckFolder() {
     try {
         folder = (await vaRequest('/api/admin/visitor-archive/folder-check', 'POST', saved ? { saved: true } : { folder: typed })).folder;
         if (saved) vaLoad();
-        if (saved && (folder.isDefault ? '' : folder.path) !== typed) folder = vaData.folder; // about the folder that somebody else saved meanwhile
     } catch (error) {
         folder = { ...vaData.folder, problem: `Could not check the folder: ${error.message}` }; // the Archive window still shows its path
     } finally {

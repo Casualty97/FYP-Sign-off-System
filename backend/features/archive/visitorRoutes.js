@@ -267,7 +267,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         // the same folder as before may fail: automatic archiving can be switched off while a drive is away
         const tested = await folderTest.testNew(settings.folder);
         if (tested.problem && (tested.place || settings.folder !== previous.folder)) {
-            throw httpError(400, `${tested.problem} Nothing was saved, so the archive folder is still ${previous.folder || `the default folder (${files.DEFAULT_FOLDER})`}.`, 'folder');
+            const still = settingsStore.note().problem ? '' : `, so the archive folder is still ${previous.folder || `the default folder (${files.DEFAULT_FOLDER})`}`;
+            throw httpError(400, `${tested.problem} Nothing was saved${still}.`, 'folder');
         }
         // a shorter "Keep archive files" deletes older zips for good, so it needs the admin's password
         const now = new Date();
@@ -291,7 +292,7 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         folderTest.note(tested);
-        const folder = await folderTest.savedReport();
+        const folder = { ...await folderTest.savedReport(), testedNow: !tested.problem };
         if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;

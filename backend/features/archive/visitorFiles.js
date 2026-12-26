@@ -193,6 +193,6 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
 
 module.exports = {
     DEFAULT_FOLDER, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
-    pathExists, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
+    pathExists, isInside, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
 };
 // <Jun Kai end>

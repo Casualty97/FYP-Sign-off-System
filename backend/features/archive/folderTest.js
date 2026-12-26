@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const paths = require('../../core/paths');
+const db = require('../../core/db');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const settingsStore = require('./visitorSettings');
 const files = require('./visitorFiles');
@@ -19,27 +20,22 @@ const tooFull = (folder, free) => (free !== null && free < MIN_FREE ? `Only ${fo
 const targetOf = (folder) => (folder ? path.resolve(folder) : files.DEFAULT_FOLDER);
 const savedTarget = () => targetOf(settingsStore.read().folder);
 
-// A job on a drive that hangs holds one of the 4 threads that the server has for all its files. So a lane does one job at a time, and
-// the saved folder has its own. The 5 seconds count from when the lane became busy: while a job is stuck, everybody after it hears so at once
-const newLane = (of) => ({ of, jobs: 0, last: Promise.resolve() });
-const typed = newLane(), history = newLane();
-let saved = newLane();
-async function inTime(other, folder, work) {
-    const isSaved = folder === savedTarget();
-    if (isSaved && saved.of !== folder) saved = newLane(folder); // staff chose another folder, and the old one may still hang
-    const lane = isSaved ? saved : other;
-    const tooLate = (late = lane.folder === folder) => Object.assign(new Error(late ? `The folder ${folder} ${SILENT}` : `The server still waits for ${lane.folder}, which does not answer. Try again in a minute.`), { late });
-    if (!lane.jobs) lane.since = performance.now();
-    const left = lane.since + LIMIT_MS - performance.now();
-    if (left <= 0) throw tooLate();
-    const job = { over: false };
-    const turn = lane.last.then(() => { if (!job.over) { lane.folder = folder; return work(job); } return null; });
-    lane.jobs++;
-    lane.last = turn.catch(() => {}).then(() => { lane.jobs--; });
+// One job at a time for each folder, and 5 seconds. A job on a drive that hangs holds one of the 4 threads that the server has for all
+// its files. So everybody after it is told at once, and while 3 folders are stuck no other one is asked
+const lanes = new Map(); // folder: { last, stuck }
+async function inTime(folder, work) {
+    const lane = lanes.get(folder) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
+    const silent = () => Object.assign(new Error(`The folder ${folder} ${SILENT}`), { late: true, began: job.began });
+    if (lane.stuck) throw silent();
+    const others = [...lanes].filter(([, one]) => one.stuck).map(([name]) => name);
+    if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
+    lanes.set(folder, lane);
+    const turn = lane.last.then(() => { job.began = true; return job.over ? null : work(job); });
+    lane.last = turn.catch(() => {}).then(() => { lane.stuck = false; });
     let timer;
     // setImmediate: when the server itself stood still, an answer that is there by now still counts
-    const over = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { job.over = true; refuse(tooLate()); }), left).unref(); });
-    return Promise.race([turn, over]).finally(() => clearTimeout(timer));
+    const limit = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { job.over = lane.stuck = true; refuse(silent()); }), LIMIT_MS).unref(); });
+    return Promise.race([turn, limit]).finally(() => clearTimeout(timer));
 }
 
 // What the page shows about a folder. Writes nothing. A \\server\share is refused by its text and never asked
@@ -47,14 +43,16 @@ async function look(folder) {
     const text = typeof folder === 'string' ? folder.trim() : '', target = targetOf(text);
     if (files.folderTextProblem(text)) return files.checkFolder(text);
     try {
-        const report = await inTime(typed, target, () => files.checkFolder(text));
+        const report = await inTime(target, () => files.checkFolder(text));
         return { ...report, problem: report.problem || tooFull(target, report.freeBytes) };
     } catch (error) { return { path: text || target, isDefault: !text, exists: false, writable: false, willCreate: false, freeBytes: null, totalBytes: null, problem: error.message }; }
 }
 
 // For staff. The code is for the person who looks after the kiosk
-function whyNot(folder, { code = 'no code', late }) {
+function whyNot(folder, { code = 'no code', late, gone }) {
     if (late) return `it ${SILENT}`;
+    if (gone) return 'it is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.';
+    if (['EEXIST', 'ENOTDIR'].includes(code)) return `the path leads to a file and not to a folder (${code}). Choose another folder.`;
     if (code === 'ENOSPC') return `the drive is full (${code}). Make room on it, or choose a folder on another drive.`;
     if (['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN'].includes(code)) return `the drive cannot be reached (${code}). Connect it and try again, or choose another folder.`;
     if (path.parse(folder).root === folder) return `this is the drive itself (${code}). Choose a folder on the drive, for example ${path.join(folder, 'Archives')}.`;
@@ -62,19 +60,23 @@ function whyNot(folder, { code = 'no code', late }) {
     return `something went wrong (${code}). Try again, or choose another folder.`;
 }
 
-// Writes a small file into the folder and deletes it. Never for a path that comes straight from a request. Never throws: problem is
-// for staff or null, place says that no archive may be there, folder and error are for note()
+// Writes a small file into the folder and deletes it. Never for a path that comes straight from a request. problem is for staff or
+// null, place says that no archive may be there, folder and error are for note()
 async function tryFolder(folder) {
     const target = targetOf(folder);
     let place = null;
+    const [kept] = await db.pool.promise().query("SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL");
     try {
-        const free = await inTime(typed, target, async (job) => {
+        const free = await inTime(target, async (job) => {
             place = await files.folderRealProblem(folder);
+            // the test makes a folder that is not there. An empty one in the place of one that was moved away would make its archive
+            // files look deleted, and the timer would write that into the history
+            for (const row of place ? [] : kept) if (files.isInside(target, row.folder) && !(await files.pathExists(row.folder))) throw Object.assign(new Error('gone'), { gone: true });
             return place || job.over ? null : files.prepareFolder(target);
         });
         return place ? { problem: place, place: true } : { problem: tooFull(target, free), folder: target };
     } catch (error) {
-        if (error.late === false) return { problem: error.message }; // nothing was tried
+        if (error.late && !error.began) return { problem: error.message }; // nothing was tried
         return { problem: error.late ? error.message : `The server could not use the folder ${target}: ${whyNot(target, error)}`, folder: target, error };
     }
 }
@@ -114,14 +116,19 @@ async function savedReport() {
     return { ...report, failed: true, problem: `On ${when} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };
 }
 
-// For files of the history: true, false, or null when nobody knows, because their folder did not answer. Each folder is read once
+// For files of the history: true, false, or null when nobody knows. Each folder is read once, one after the other, and none after
+// one that did not answer: old folders are often on the same drive
 async function filesThere(list) {
     const names = new Map(list.filter(Boolean).map((file) => [path.dirname(file), null]));
-    const ask = (folder) => inTime(history, folder, () => fs.promises.readdir(folder)).catch(({ code }) => (['ENOENT', 'ENOTDIR'].includes(code) ? [] : null));
-    await Promise.all([...names.keys()].map(async (folder) => { const found = await ask(folder); names.set(folder, found && new Set(found)); }));
+    for (const folder of names.keys()) {
+        try { names.set(folder, new Set(await inTime(folder, () => fs.promises.readdir(folder)))); } catch ({ code, late }) {
+            if (late) break;
+            if (['ENOENT', 'ENOTDIR'].includes(code)) names.set(folder, new Set());
+        }
+    }
     return list.map((file) => Boolean(file) && names.get(path.dirname(file)) && names.get(path.dirname(file)).has(path.basename(file)));
 }
-const folderThere = (folder) => inTime(history, folder, () => files.pathExists(folder)).catch(() => false);
+const folderThere = (folder) => inTime(folder, () => files.pathExists(folder)).catch(() => false);
 
 module.exports = { MIN_FREE, formatSize, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
 // <Jun Kai end>

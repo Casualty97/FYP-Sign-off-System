@@ -202,25 +202,6 @@ test('a refresh while the folder is tested does not bring back Ready', async () 
     assert.equal(page.part('va-folder-check').disabled, false);
 });
 
-test('the answer about a folder that somebody else saved meanwhile is not shown for this one', async () => {
-    const mine = overview('D:\\Archives', saved('D:\\Archives', { testedAt: null }));
-    let load;
-    const page = await opened('D:\\Archives', { [OVERVIEW]: [mine, () => new Promise((resolve) => { load = () => resolve(overview('E:\\Other')); })], [CHECK]: { success: true, folder: saved('E:\\Other') } });
-    await page.do('vaCheckFolder');
-    assert.equal(page.status()[0], 'muted Not tested yet');
-    load();
-    await page.settle();
-    assert.deepEqual([page.part('va-folder').value, page.status()], ['E:\\Other', READY], 'the page now shows the other folder');
-});
-
-test('with only the built in settings nobody knows the saved folder, so the box is only looked at', async () => {
-    const page = await opened('', { [CHECK]: { success: true, folder: look('') } }, saved(''), { builtIn: true, problem: 'The archive settings file could not be read.' });
-    assert.deepEqual(page.status(), NOT_CHECKED);
-    await page.do('vaCheckFolder');
-    assert.deepEqual(page.asked(CHECK), [{ folder: '' }]);
-    assert.deepEqual(page.status(), ['info Found', `Default folder. The folder is there. ${ROOM} It is tested when you save.`]);
-});
-
 test('a check that gets no answer says so, and the next refresh knows the saved folder again', async () => {
     const page = await opened('D:\\Archives', { [CHECK]: [new Error('offline'), { status: 503, success: false, error: 'The archive settings file could not be opened just now.' }] });
     await page.do('vaCheckFolder');
@@ -243,13 +224,14 @@ async function saveFolder(page, folder) {
 }
 
 test('a save that worked says that a test file was written, and shows the folder at once', async () => {
-    const answer = (more) => ({ success: true, settings: settingsWith('E:\\New'), warnings: [], folder: saved('E:\\New'), ...more });
+    const answer = (more) => ({ success: true, settings: settingsWith('E:\\New'), warnings: [], folder: saved('E:\\New', { testedNow: true }), ...more });
     for (const [more, text] of [
         [{}, 'Archive settings saved. A test file was written into the archive folder.'],
         [{ expired: { count: 1 } }, 'Archive settings saved. 1 archive file deleted. A test file was written into the archive folder.'],
         [{ expired: { count: 1200 } }, 'Archive settings saved. 1,200 archive files deleted. A test file was written into the archive folder.'],
         // a server from before this change says nothing about the folder, so neither does the page
-        [{ folder: undefined }, 'Archive settings saved.']
+        [{ folder: undefined }, 'Archive settings saved.'],
+        [{ folder: saved('E:\\New', { testedNow: false }) }, 'Archive settings saved.']
     ]) {
         const page = await opened('D:\\Archives', { [SETTINGS]: answer(more), [OVERVIEW]: [overview('D:\\Archives'), () => new Promise(() => {})] });
         await saveFolder(page, 'E:\\New');
@@ -269,22 +251,6 @@ test('settings that are kept while the same folder refuses the test file are no 
         const text = `Archive settings saved.${middle} The archive folder has a problem, see Storage.`;
         assert.deepEqual([page.toasts, page.said.at(-1)], [[['warning', text]], text]);
         assert.deepEqual(page.status(), ['down Problem', 'The server cannot write into D:\\Archives (EPERM). Choose another folder.']);
-    }
-});
-
-test('while a save tests the folder the page says so, also after a refresh, and a save that fails brings the old words back', async () => {
-    for (const [answer, words] of [[{ status: 500, success: false, error: 'It did not work.' }, FOUND], [{ status: 409, success: false, expiring: { count: 1, bytes: 5 } }, FOUND], [{ success: true, settings: settingsWith('E:\\New'), warnings: [], folder: saved('E:\\New') }, READY]]) {
-        let finish;
-        const page = await opened('D:\\Archives', { [CHECK]: { success: true, folder: look('E:\\New') }, [SETTINGS]: () => new Promise((resolve) => { finish = () => resolve(answer); }), [OVERVIEW]: [overview('D:\\Archives'), overview('D:\\Archives'), overview('E:\\New')] });
-        page.type('E:\\New');
-        await page.do('vaCheckFolder');
-        await page.do('vaSaveSettings');
-        assert.equal(page.status()[0], 'muted Checking');
-        await page.load();
-        assert.equal(page.status()[0], 'muted Checking');
-        finish();
-        await page.settle();
-        assert.deepEqual(page.status(), words, String(answer.status));
     }
 });
 
