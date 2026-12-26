@@ -105,6 +105,9 @@ function holeText(hole, ref) {
             : 'the kiosk recorded no check of itself. It may have been off or without its database, or its clock was changed, so a form sent then may have left no record.');
 }
 
+// what is not known about the stretches without a record
+const soRecording = (recording) => (!recording ? 'Whether the kiosk was recording at that time could not be read just now.' : recording.known ? '' : 'Whether the kiosk was recording at that time is not known.');
+
 const SO_OFF = 'New sign offs are not recorded now, because that is switched off on the server.';
 // The answer when no sign off is recorded between from and to, from the answer of the server (GET /api/admin/twin/find). It
 // tells what is recorded about that time, says what could not be read, and never that nobody came
@@ -117,7 +120,7 @@ function noneText({ at, kept_days: days, from, to, before, after, recording, aro
         title: 'No sign off is recorded between ' + soWhen(from, now) + ' and ' + soWhen(to, from), todo: holes.length ? 'Ask the visitor to sign off again.' : null,
         lines: [
             ...nearest, ...holes.map((h) => holeText(h, from)),
-            !recording ? 'Whether the kiosk was recording at that time could not be read just now.' : !recording.known && 'Whether the kiosk was recording at that time is not known.',
+            soRecording(recording),
             !around ? 'Whether the kiosk was open then could not be read just now.' : closed === null ? 'Whether the kiosk was open then is not recorded.'
                 : closed ? 'The kiosk was closed ' + (closed === 'part' ? 'for a part of' : 'at') + ' that time.' : '',
             closed !== true && tablets && tablets.online === 0 && (tablets.of === 1 ? 'The only tablet was not online at that time.' : 'None of the ' + tablets.of + ' tablets was online at that time.'),

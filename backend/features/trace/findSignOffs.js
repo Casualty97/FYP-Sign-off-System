@@ -35,7 +35,7 @@ const ROUNDS_SQL = `${round('< ? ORDER BY checked_at DESC')} AS b UNION ALL ${ro
     UNION ALL ${round('> ? ORDER BY checked_at')} AS a`;
 const OUTAGES_SQL = `SELECT i.id AS incident_id, i.opened_at, i.resolved_at, e.id, e.type, e.at FROM incidents i
     LEFT JOIN incident_events e ON e.incident_id = i.id AND e.type IN ('opened', 'reopened', 'resolved')
-    WHERE i.fingerprint = ? AND i.opened_at <= ? AND (i.resolved_at IS NULL OR i.resolved_at >= ? OR i.opened_at >= ?)`;
+    WHERE i.fingerprint = ? AND (i.resolved_at IS NULL OR i.resolved_at >= ? OR i.opened_at >= ?)`;
 const SNAPS_SQL = `SELECT taken_at, meant_open, tablets_online, tablets_known FROM maintenance_snapshots
     WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at`;
 
@@ -60,11 +60,11 @@ function askedFor({ at, from, to, after }, now) {
 // day is judged by its own rounds, and a setting that was changed since makes no gap. every: the setting now, where there are none
 function holesOf({ rounds, every, outages, now }, from, to) {
     const times = [...rounds, now], steps = times.slice(1).map((t, i) => t - times[i]), holes = [];
-    const usual = (first, end) => {
-        const near = steps.slice(Math.max(0, first), end).filter((ms) => ms > 0).sort((a, b) => a - b);
+    const usual = (first, end) => { // a click on Check now makes a round of its own, seconds after another one
+        const near = steps.slice(Math.max(0, first), end).filter((ms) => ms >= MIN / 2).sort((a, b) => a - b);
         return near.length ? near[Math.floor((near.length - 1) / 2)] : every;
     };
-    const limits = steps.map((_, i) => 1.5 * Math.max(MIN, usual(i - SIDE, i), usual(i + 1, Math.min(i + 1 + SIDE, steps.length - 1)))); // the last step ends now, not at a round
+    const limits = steps.map((_, i) => 1.5 * Math.max(usual(i - SIDE, i), usual(i + 1, Math.min(i + 1 + SIDE, steps.length - 1)))); // the last step ends now, not at a round
     // what is known about a time: the kiosk was recording then, or the database was away
     const told = steps.flatMap((ms, i) => (ms > 0 && ms <= limits[i] ? [[times[i], times[i + 1]]] : []));
     for (const [a, b] of outages) { holes.push({ from: a, to: b, why: 'database' }); told.push([a, b === null ? Infinity : b]); }
@@ -83,7 +83,7 @@ function outagesOf(rows) {
     const byId = new Map();
     for (const row of rows) byId.set(row.incident_id, [...(byId.get(row.incident_id) || []), row]);
     return [...byId.values()].flatMap((events) => {
-        const { opened_at: opened, resolved_at: resolved } = events[0], spans = actualEpisodes(events.filter((e) => e.type), resolved);
+        const { opened_at: opened, resolved_at: resolved } = events[0], spans = actualEpisodes(events, resolved);
         return spans.length ? spans.map((s) => [s.start, s.end]) : [[+opened, resolved && Math.max(opened, resolved)]];
     });
 }
@@ -122,7 +122,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     const parts = [
         part(async () => Number((await read(COUNT_SQL, date(q.from), date(q.to)))[0].n)),
         part(async () => {
-            const [rounds, outages] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(OUTAGES_SQL, OUTAGE_FINGERPRINT, date(to), date(from), date(from))]);
+            const [rounds, outages] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(OUTAGES_SQL, OUTAGE_FINGERPRINT, date(from), date(from))]);
             if (rounds.length > MAX_ROUNDS) throw new Error('too many health rounds in one day');
             return { rounds: rounds.sort((a, b) => a.id - b.id).map((r) => +r.checked_at), outages: outagesOf(outages), every: every() };
         }),

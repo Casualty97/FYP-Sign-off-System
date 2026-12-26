@@ -32,7 +32,7 @@ function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents
         CREATE TABLE maintenance_snapshots (id INTEGER PRIMARY KEY, taken_at INTEGER, meant_open INTEGER, tablets_online INTEGER, tablets_known INTEGER)`);
     const put = (table, all) => { for (const row of all) lite.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row)); };
     put('submission_traces', rows.map((row) => (typeof row === 'number' ? { received_at: row, outcome: 'saved', server: 'main' } : { server: 'main', ...row })));
-    put('health_check_results', [...rounds.map((t) => ({ checked_at: t, check_key: 'kiosk' })), ...extra.map((t) => ({ checked_at: t, check_key: 'database' }))]);
+    put('health_check_results', extra.length ? [...rounds.map((t) => ({ checked_at: t, check_key: 'kiosk' })), ...extra.map((t) => ({ checked_at: t, check_key: 'database' }))].sort((a, b) => a.checked_at - b.checked_at) : rounds.map((t) => ({ checked_at: t, check_key: 'kiosk' })));
     put('incidents', incidents.map((i) => ({ fingerprint: 'services:down:database', ...i })));
     put('incident_events', events);
     put('maintenance_snapshots', snaps);
@@ -92,8 +92,8 @@ test('a sign off whose late save was written again is there once, also while bot
         assert.equal((await ask({ at: T(9, 30) }, w)).traces[0].outcome, 'saved_late');
     }
     // another server, another arrival or an answer that says something else: these are two sign offs
-    const two = await ask({ at: T(9, 30) }, { rows: [{ ...gone, server: 'kiosk' }, { ...gone, received_at: T(9, 30) + 1 }, { ...late, outcome: 'saved' }, { ...late, feedback_id: 8 }] });
-    assert.equal(two.traces.length, 4);
+    const two = await ask({ at: T(9, 30) }, { rows: [{ ...gone, server: 'kiosk' }, { ...gone, received_at: T(9, 30) + 1 }, { ...late, outcome: 'saved' }, { ...late, feedback_id: 8 }, { ...gone, feedback_id: 9 }] });
+    assert.equal(two.traces.length, 5, 'one that was saved for a visitor who had left is a sign off of its own');
 });
 
 test('the stretches without a record: from the outages, and from the rounds of the health check alone', async () => {
@@ -117,12 +117,18 @@ test('the stretches without a record: from the outages, and from the rounds of t
         ['5 minutes then, 30 now', { rounds: [...every5(T(8, 0), T(9, 0)), T(9, 30), T(10, 0), T(10, 30)], every: 30 * MIN }, [T(8, 45), NOW], []],
         ['5 minutes then, 30 now, and the first of these', { rounds: every5(T(8, 0), T(10, 25)), every: 30 * MIN }, W, []],
         ['5 minutes then and one is missing, 30 now', { rounds: [...every5(T(8, 0), T(9, 0), [T(8, 20)]), T(9, 30), T(10, 0)], every: 30 * MIN }, [T(8, 10), T(8, 30)], [gap(T(8, 15), T(8, 25))]],
+        ['one round between two stretches', { rounds: [...every5(T(8, 0), T(9, 0)), T(9, 20), T(9, 40), ...every5(T(10, 0), NOW)] }, [T(9, 0), T(10, 0)], [gap(T(9, 0), T(9, 20)), gap(T(9, 20), T(9, 40)), gap(T(9, 40), T(10, 0))]],
+        ['off over night, and an outage before it', { rounds: [T(-6, 0), T(8, 10)], outages: [[T(-7, 0), T(-7, 20)]] }, [T(7, 15), T(7, 45)], [gap(T(-6, 0), T(8, 10))]],
+        ['a stretch, and an outage after it', { rounds: every5(T(10, 0), NOW, [T(10, 20), T(10, 40)]), outages: [[T(10, 38), T(10, 43)]] }, W, [gap(T(10, 15), T(10, 25)), H(T(10, 38), T(10, 43), 'database')]],
+        ['a round that came two minutes late', { rounds: [...every5(T(9, 0), T(10, 25)), T(10, 32), T(10, 37), T(10, 42), T(10, 47)] }, W, []],
+        ['5 minutes then, 30 now, and the last round was just now', { rounds: [...every5(T(8, 0), T(9, 15)), T(9, 45), T(10, 15), T(10, 45)], every: 30 * MIN }, [T(9, 0), NOW], []],
         // the clock of the PC was changed: the rounds come in the order in which they were written
         ['set back by 61 minutes', { rounds: [...every5(T(9, 0), T(10, 40)), ...every5(T(9, 44), T(10, 49))] }, [T(9, 0), NOW], []],
         ['set ahead by two hours, and it stays', { rounds: [...every5(T(7, 0), T(8, 0)), ...every5(T(10, 5), NOW)] }, [T(7, 0), NOW], [gap(T(8, 0), T(10, 5))]],
         ['set ahead by a year for a quarter of an hour, and then put right', { rounds: [...every5(T(9, 0), T(10, 0)), ...every5(NOW + 365 * DAY, NOW + 365 * DAY + 10 * MIN), ...every5(T(10, 20), NOW)] }, [T(9, 0), NOW], [gap(T(10, 0), T(10, 20))]],
         ['set back, and the PC was off at both times', { rounds: [...every5(T(9, 0), T(10, 40), [T(10, 0), T(10, 5)]), ...every5(T(9, 41), T(10, 46), [T(10, 1), T(10, 6)])] }, [T(9, 0), NOW], [gap(T(9, 56), T(10, 10))]],
-        ['somebody clicked on Check now a few times', { rounds: [...every5(T(10, 0), T(10, 25)), T(10, 25, 10), T(10, 25, 20), T(10, 25, 30), T(10, 30), T(10, 35), T(10, 40), T(10, 45), NOW] }, W, []]
+        ['somebody clicked on Check now a few times', { rounds: [...every5(T(10, 0), T(10, 25)), T(10, 25, 10), T(10, 25, 20), T(10, 25, 30), T(10, 30), T(10, 35), T(10, 40), T(10, 45), NOW] }, W, []],
+        ['clicked six times around each round', { rounds: every5(T(10, 0), T(10, 45)).flatMap((t) => list(6, (i) => t + i * 10000)) }, W, []]
     ];
     for (const [name, { outages = [], every = 5 * MIN, rounds }, [from, to], want] of cases) assert.deepEqual(holesOf({ rounds, outages, every, now: NOW }, from, to), want, name);
 });
@@ -141,7 +147,12 @@ test('the stretches come from the tables: the rounds of one check, and each time
     assert.deepEqual((await at({ from: T(8, 30), to: NOW }, { incidents: twice.incidents })).recording.holes, [{ from: T(9, 0), to: T(10, 33), why: 'database' }]);
     const back = [{ id: 1, opened_at: T(10, 20), resolved_at: T(9, 40) }], events = [['opened', T(10, 20)], ['resolved', T(9, 40)]].map(([type, t]) => ({ incident_id: 1, type, at: t }));
     for (const more of [{ incidents: back }, { incidents: back, events }]) assert.deepEqual((await at({ from: T(10, 0), to: NOW }, more)).recording.holes, [{ from: T(10, 20), to: T(10, 20), why: 'database' }], 'the clock was set back during the outage');
+    // off from 6 pm to 8:10 am: the rounds on both sides are needed, also when they are more than 12 hours away
+    const night = { rounds: [...every5(T(-8, 0), T(-6, 0)), ...every5(T(8, 10), NOW)] };
+    for (const query of [{ at: T(7, 30) }, { from: T(7, 15), to: T(7, 45) }]) assert.deepEqual((await at(query, night)).recording, { holes: [{ from: T(-6, 0), to: T(8, 10), why: 'nothing' }], known: true });
     // only what lies between the rows that are listed, or around the moment
+    const later = [[1, T(9, 25)], [2, T(10, 20)]].map(([id, t]) => ({ id, opened_at: t, resolved_at: t + 3 * MIN }));
+    assert.deepEqual((await at({ at: T(9, 0) }, { rows: [T(9, 40)], incidents: later })).recording.holes, [{ from: T(9, 25), to: T(9, 28), why: 'database' }]);
     assert.deepEqual((await at({ at: T(10, 30) }, twice)).recording.holes.length, 1);
     assert.deepEqual((await at({ at: T(10, 30) }, { ...twice, rows: [T(8, 40), T(10, 31)] })).recording.holes.length, 2);
     // the clock was set back at 10:40: read by their time alone, the rounds of both passes would look one minute apart
@@ -203,6 +214,8 @@ test('damaged numbers, a time to come and a stretch of more than a day are refus
     // the clock of the page can be a little ahead, a whole day is no more than a day, and the end of a stretch is now at the latest
     assert.equal((await ask({ at: NOW + MIN }, w)).to, NOW);
     assert.equal((await ask({ from: T(0, 0), to: T(24, 0) }, w)).to, NOW);
+    const ahead = await ask({ from: NOW + 30000, to: NOW + MIN }, w);
+    assert.deepEqual([ahead.from, ahead.to, ahead.around.closed], [NOW + 30000, NOW + 30000, null], 'nothing is known about a time that is not there yet');
     // 31 days ago nothing is kept any more, and just after midnight the evening before is still there
     const old = await ask({ at: NOW - 31 * DAY }, { rows: [NOW - 29 * DAY] });
     assert.deepEqual([old.count, old.before, old.after], [0, null, NOW - 29 * DAY]);
