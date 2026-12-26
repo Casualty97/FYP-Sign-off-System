@@ -14,7 +14,7 @@ const Module = require('module');
 
 const FILE = path.resolve(__dirname, '../../backend/features/admin/routes.js');
 const source = fs.readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n');
-const from = source.indexOf("\nrouter.get('/feedback-insight-summary'"), text = source.slice(from, source.indexOf('\n// Sentiment AI analysis of feedback answers', from));
+const from = source.indexOf("\nrouter.get('/feedback-insight-summary'"), text = source.slice(from, source.indexOf('\n// ==================== 8. ARCHIVE', from));
 const { REPLACED_TEXT, begin } = require('../../backend/features/admin/analysisRuns');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
