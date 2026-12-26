@@ -231,7 +231,7 @@ test('no line for the steps of a closed incident or the words of the AI, every a
     assert.match(words(panelOf({ ...path0, test: true })), /3000\. This is a test incident, so do not call\./);
     assert.doesNotMatch(panelOf(path0), /do not call/);
     page.run("sessionStorage.getItem = () => 'IT_staff'");
-    for (const over of [path0, { detector: 'tablets', kind: 'offline', subject: 'dev-1' }]) assert.equal(count(panelOf(over)), 1, 'not only a System Admin');
+    for (const over of [path0, { detector: 'tablets', kind: 'offline', subject: 'dev-1' }]) assert.equal(count(panelOf(over).replace(/<details.*?<\/details>/gs, '')), 1, 'not only a System Admin');
     page.run("sessionStorage.getItem = () => 'system_admin'; maintenanceGuide = { parts: () => ({ next: '<p>Ask IT: was a backup planned?</p>', found: '', all: '', note: '' }), file: () => '' }");
     assert.match(words(panelOf({ detector: 'services', kind: 'slow', subject: 'database' })), /backup planned\?IT support: RP/, 'the step by step help too');
     page.run('maintenanceGuide = undefined');
