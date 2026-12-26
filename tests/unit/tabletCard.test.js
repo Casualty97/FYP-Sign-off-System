@@ -223,7 +223,7 @@ test('an incident that is over, or not found any more, sends nobody to a tablet'
     // a pause with another reason leaves the card where it is, and so does a check that found the tablet silent
     for (const [look, status] of [['old', { ...checks({}, false), enabled: false }], ['found', checks({}, true)]]) assert.ok(cardIn(drawn({ look }, status).panel), look);
     const test = drawn({ test: true, evidence: { name: 'Entrance', test: true } });
-    for (const html of [test.panel, test.file]) assert.match(cardIn(html), /<p class="mt-go-q">This is a test incident, so nobody has to go to a tablet\. On a real one, go to the tablet/);
+    for (const html of [test.panel, test.file]) assert.match(cardIn(html), /<p class="mt-go-q inc-lead"><span>This is a test incident, so nobody has to go to a tablet\. On a real one, go to the tablet/);
 });
 
 test('the card shows an address only when the server says a tablet can use it, and takes an old one away', async () => {
@@ -247,8 +247,8 @@ test('the card shows an address only when the server says a tablet can use it, a
         assert.match(html, { none: /The server PC is on no network now, .*then call IT support\./, unsure: /It is not known which address the tablets can use now\..*call IT support: the kiosk has to be told its address \(SERVER_IP\)\./, unread: /The address could not be read just now\..*The page asks again by itself\./ }[state]);
         // without a network the way begins at the server PC, but a test sends nobody anywhere
         const first = (test) => page.run(`incidentCard([{ text: 'Go', lead: true, test: ${test} }], 7)`);
-        assert.equal(/Go to the server PC first/.test(first(false)), state === 'none');
-        assert.doesNotMatch(first(true), /server PC/);
+        assert.ok(first(false).startsWith(state === 'none' ? '<div class="inc-card"><p class="mt-go-q inc-lead"><span hidden>Go</span><span>Go to the server PC first: it is on no network now.</span></p>' : '<div class="inc-card"><p class="mt-go-q inc-lead"><span>Go</span><span hidden>Go to the server PC first: '), first(false));
+        assert.equal(first(true), '<div class="inc-card"><p class="mt-go-q inc-lead"><span>Go</span></p></div>');
     }
     // an answer from long ago is not the address of now, also when the clock was set back
     for (const age of [90001, -90001]) {

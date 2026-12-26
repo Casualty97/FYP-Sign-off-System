@@ -390,8 +390,9 @@ function incidentCard(steps, id) {
     const fold = (key, name, title, soft, inner) => `<details class="${name}" data-k="card:${escapeHtmlSafe(id)}:${escapeHtmlSafe(key)}"><summary data-act="fold" data-h="card-${escapeHtmlSafe(key)}"><b>${incidentStepHtml(title)}</b> <span>${incidentStepHtml(soft)}</span></summary>${inner}</details>`;
     const said = (text) => `<p>${incidentStepHtml(text)}</p>`;
     const part = (step) => {
-        // without a network no tablet can work, so the way begins at the server PC
-        if (step.lead) return `<p class="mt-go-q">${incidentStepHtml(!step.test && incidentAddressNow() === 'none' ? 'Go to the server PC first: it is on no network now.' : step.text)}</p>`;
+        // without a network no tablet can work, so the way begins at the server PC. Both sentences stand in one place, and the
+        // one that does not count is hidden, so the lines under it do not move when the answer comes
+        if (step.lead) return `<p class="mt-go-q inc-lead"><span${!step.test && incidentAddressNow() === 'none' ? ' hidden' : ''}>${incidentStepHtml(step.text)}</span>${step.test ? '' : `<span${incidentAddressNow() === 'none' ? '' : ' hidden'}>Go to the server PC first: it is on no network now.</span>`}</p>`;
         if (step.all) return `<p>${incidentStepHtml(step.text)} <button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines</span><span>Close all lines</span></button></p>`;
         if (step.address) return incidentAddressHtml(step.text);
         if (!step.cases) return said(step.text);

@@ -10923,6 +10923,9 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-next .inc-card h5, .inc-card h5 { margin: 12px 0 6px; font-size: 15px; font-weight: 700; line-height: 1.35; }
 .inc-card strong, .inc-card b, .inc-card .mt-go-q { font-weight: 700; }
 .mt-short .inc-card .mt-go-q { margin: 0; font-size: 16px; line-height: 1.35; }
+.inc-lead { display: grid; }
+.inc-lead > span { grid-area: 1 / 1; }
+.inc-lead > span[hidden] { display: block; visibility: hidden; }
 .inc-cases { border: 1px solid var(--wg-line); border-radius: 10px; background: var(--theme-card-bg); overflow: hidden; }
 .inc-case + .inc-case { border-top: 1px solid var(--wg-line); }
 .inc-case > summary, .inc-more > summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10px; align-items: center; gap: 2px 12px; min-height: 40px; padding: 6px 12px; cursor: pointer; list-style: none; }
