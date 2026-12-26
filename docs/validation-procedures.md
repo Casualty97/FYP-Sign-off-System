@@ -1117,8 +1117,9 @@ update goes on:
   it was before the update". Only then the update starts again and makes a new backup.
 - After a cut in the last moment of "Switch to the new version", when neither the note nor `app` is there: "an update
   stopped at its last step: it is finished now". The newer build is in `app`.
+- When the newer build is in `app` by then: "build Y stays, although its check was not finished or not passed".
 - Then, in every case: "the leftovers of the unfinished run are cleared". This line shows alone after a cut before the
-  database changes and after a cut once the newer build is in `app`.
+  database changes.
 
 The table "When an update fails or is cut off" in `docs/features/command-line-install.md` lists every state.
 
