@@ -2137,7 +2137,7 @@ async function vaShowCopies(runId) {
     const button = document.getElementById('va-delete-submit');
     button.disabled = true;
     note.className = 'ui-note';
-    note.textContent = 'Checking whether the records are still in the database.';
+    note.textContent = 'Checking whether the records in this file are still in the database. One moment.';
     const { there, total } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
     if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';

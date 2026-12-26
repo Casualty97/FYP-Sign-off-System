@@ -213,7 +213,7 @@ test('the delete window asks the database before it lets a file go', async () =>
     ];
     for (const [answer, text, warn] of cases) {
         context.vaOpenDelete(1);
-        assert.deepEqual([note.textContent, button.disabled], ['Checking whether the records are still in the database.', true]);
+        assert.deepEqual([note.textContent, button.disabled], ['Checking whether the records in this file are still in the database. One moment.', true]);
         const one = answers.pop();
         assert.equal(one.url, '/api/admin/visitor-archive/runs/1/copies');
         answer(one);
@@ -225,7 +225,7 @@ test('the delete window asks the database before it lets a file go', async () =>
     context.vaOpenDelete(2);
     answers[0].give({ success: true, total: 3, there: 3 });
     await settled();
-    assert.deepEqual([note.textContent, button.disabled], ['Checking whether the records are still in the database.', true]);
+    assert.deepEqual([note.textContent, button.disabled], ['Checking whether the records in this file are still in the database. One moment.', true]);
     answers[1].give({ success: true, total: 1, there: 0 });
     await settled();
     assert.deepEqual(seen(), [`The records in this file are not in the database any more, ${ONLY}`, true, false]);
@@ -246,7 +246,7 @@ test('the slow delete of one file does not free the button of the window for ano
     context.vaOpenDelete(2);
     slow.give({ success: true, run: { id: 1 } });
     await wait(5);
-    assert.deepEqual([part('va-delete-warn').textContent, button.disabled], ['Checking whether the records are still in the database.', true]);
+    assert.deepEqual([part('va-delete-warn').textContent, button.disabled], ['Checking whether the records in this file are still in the database. One moment.', true]);
     answers.pop().give({ success: true, total: 3, there: 0 });
     await wait(5);
     assert.equal(button.disabled, false);
