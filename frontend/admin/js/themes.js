@@ -2231,6 +2231,7 @@ async function useStarterTheme(index) {
         themeSay('All 6 places are used. Delete a saved theme first, then use the starter theme.', 'error');
         return;
     }
+    if (!(await themeMayReplace(starter.name))) return;
     const button = document.querySelector(`#starter-themes-list [data-starter="${index}"]`);
     if (button) button.disabled = true;
     const themeData = { global: { useGlobal: false, colors: { ...starter.colors } } };
@@ -2594,6 +2595,9 @@ function applyThemeData(themeData) {
     }
 }
 
+// <Jun Kai/> another theme replaces the overall colours and saves them, so changes that are not saved would be lost
+const themeMayReplace = async (name) => !themeUnsaved || uiConfirm({ title: `Apply ${name}?`, message: 'You have colour changes that are not saved. They are lost when another theme is applied.', confirmText: 'Apply anyway', danger: true });
+
 // Set a saved theme as the active theme
 // This is now the ONLY way to apply a saved theme (Load button removed)
 async function activateSavedTheme(themeId) {
@@ -2605,9 +2609,7 @@ async function activateSavedTheme(themeId) {
             return;
         }
         
-        // <Jun Kai start> Apply replaces the overall colours and saves them, so unsaved changes would be lost
-        if (themeUnsaved && !(await uiConfirm({ title: `Apply ${theme.theme_name}?`, message: 'You have colour changes that are not saved. They are lost when another theme is applied.', confirmText: 'Apply anyway', danger: true }))) return;
-        // <Jun Kai end>
+        if (!(await themeMayReplace(theme.theme_name))) return; // <Jun Kai/>
         // Step 1: Show user what's about to happen
         console.log('🔄 Activating theme:', theme.theme_name);
         showNotification(`Applying "${theme.theme_name}"...`, 'info');
@@ -2676,7 +2678,7 @@ async function renameSavedTheme(themeId) {
                 <button type="button" class="ui-btn ui-btn-secondary" data-rename="cancel">Cancel</button>
             </form>`;
         const input = foot.querySelector('#rename-theme-input');
-        input.value = theme.theme_name;
+        input.defaultValue = theme.theme_name; // unsaved.js compares with it
         foot.querySelector('form').addEventListener('submit', (event) => { event.preventDefault(); performRename(theme.id); });
         foot.querySelector('[data-rename="cancel"]').addEventListener('click', () => updateSavedThemesUI());
         input.addEventListener('keydown', (event) => { if (event.key === 'Escape') updateSavedThemesUI(); });
@@ -2823,6 +2825,7 @@ async function loadActiveThemeOnLogin() {
         });
         
         const data = await response.json();
+        if (themeUnsaved) return; // <Jun Kai/> a colour was picked while this was on its way
         
         if (!response.ok) {
             console.warn('⚠️ Failed to load active theme:', data.error);

@@ -15,6 +15,8 @@ let unsavedSeen = new Map(); // what a person last made of a field, for the load
 // drop: gives up what the page would keep by itself when it is left
 const UNSAVED_PAGES = {
     'timer-countdown': { fields: '#timer-countdown-seconds' },
+    'digital-tree': { fields: '#vip-name-input' },
+    health: { fields: '#health-tablets .health-rename input', names: (typed) => [typed.length && 'the tablet name'], drop: () => stopHealthRename() },
     'form-management': { fields: '#fm-bg, #fm-title, #fm-subtitle' },
     'Feedback-page-QR': { fields: '#qr-code-toggle' },
     'feedback-report': { fields: '#ai-cache-storage-mode' },
@@ -22,7 +24,7 @@ const UNSAVED_PAGES = {
     'badge-email-templates': { names: () => badgeTemplatesChanged(), drop: () => dropBadgeTemplates() },
     'parameter-adjustment': { fields: '#parameter-adjustment-page [data-pa-group] :is(input, select, textarea)' },
     'tree-adjustment': { fields: '#tree-adjustment-page :is(input, select, textarea)', names: (typed) => unsavedTree(typed) },
-    'theme-settings': { fields: '#new-theme-name', names: (typed) => [themeUnsaved && 'your colour changes', ...typed.map(unsavedLabel)] },
+    'theme-settings': { fields: '#new-theme-name, #rename-theme-input', names: (typed) => [themeUnsaved && 'your colour changes', ...typed.map(unsavedLabel)] },
     overlay: { names: () => [[...document.querySelectorAll('#ov-add-form input')].some((field) => field.value) && 'the new overlay'], drop: () => closeAddOverlayModal(true) },
     questions: { names: () => [questionEditIsDirty() && 'the question you are editing', questionAddIsDirty() && 'the new question'], drop: () => { closeEditQuestionModal(); closeAddQuestionModal(); } },
     'visitor-archive': { names: () => [vaIsDirty() && 'the archive settings'], drop: () => vaDiscardSettings() },
@@ -116,22 +118,34 @@ async function unsavedAsk(names, what = 'Leave') {
     return false;
 }
 
-// true: something is not saved, so the caller stops here, and again() runs after "Leave without saving". The page that is
+// true: something is not saved, so the caller stops here, and leave() runs after "Leave without saving". The page that is
 // open already just stays
-function unsavedHold(again, page) {
+function unsavedHold(leave, page, stay) {
     const names = unsavedNames();
     if (!names.length) return false;
-    if (page !== unsavedOpen) unsavedAsk(names).then((leave) => { if (leave) { unsavedDrop(); window.scrollTo(0, 0); again(); } });
+    if (page !== unsavedOpen) unsavedAsk(names).then((yes) => { if (yes) { unsavedDrop(); window.scrollTo(0, 0); leave(); } else if (stay) stay(); });
     return true;
 }
 
-// Back, Forward and a typed address: the address names the open page again while the question is open, and leaving goes back
-// to the one that was asked for
-function unsavedHoldAddress() {
-    if (!unsavedNames().length) return false;
-    history.pushState(null, '');
-    rememberAdminPage(unsavedOpen);
-    return unsavedHold(() => history.back());
+// Back, Forward and a typed address: the browser is at the other step already. Leaving opens what the address names, Stay goes
+// back to the step of the open page. Not before the answer: the frames of a preview are still on their way back until then,
+// and a step that is made meanwhile gets lost
+const unsavedPlace = () => window.navigation?.currentEntry?.index;
+let unsavedStep = unsavedPlace();
+window.addEventListener('hashchange', () => { unsavedStep = unsavedPlace(); });
+function unsavedHoldAddress(event) {
+    const { hash } = location, { oldURL, newURL } = event;
+    const held = unsavedHold(() => {
+        if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL }));
+        else location.hash = hash || '#dashboard';
+    }, '', () => {
+        if (location.hash !== hash) return; // a second Back in the meantime was answered by navigation.js
+        const by = unsavedStep - unsavedPlace();
+        if (by) history.go(by);
+        else rememberAdminPage(unsavedOpen);
+    });
+    if (held) event.stopImmediatePropagation(); // maintenanceIncidents.js waits too
+    return held;
 }
 
 // Reload, Refresh and Reset show the saved settings again, as Discard on Tree Settings does
@@ -201,7 +215,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // the library opens once the layout is loaded, and again after each save. Save stays grey only when that save worked
     new MutationObserver(() => { if (!library.disabled && (save.disabled || !unsavedWall)) unsavedWall = unsavedWallNow(); }).observe(library, { attributes: true, attributeFilter: ['disabled'] });
 });
-document.addEventListener('click', ({ target }) => { if (target.closest('#tree-adjustment-page :is([data-selected], .treeadj-reset-link)')) unsavedPicked = true; }, true);
+document.addEventListener('click', ({ target }) => { if (target.closest('#param-treeBackgroundList, #param-existingLeafList, #param-existingVipLeafList, .treeadj-reset-link')) unsavedPicked = true; }, true);
 
 // ---------- loads and saves of other files, watched from outside ----------
 function unsavedAround(name, around) {
@@ -214,6 +228,9 @@ for (const name of ['populateParameterForm', 'fillTree3dForm', 'showTree3dStage'
 for (const [name, id] of [['showTree3dMaxLeaves', 'tree3d-maxVisibleLeaves'], ['showTree3dShowcase', 'tree3d-leafShowcaseSeconds']]) {
     unsavedAround(name, (inner, args) => (String(args[0]) === document.getElementById(id)?.value ? inner(...args) : unsavedFilledBy(inner, args)));
 }
+
+// Refresh Data keeps what was typed, but it draws the pictures new
+unsavedAround('refreshTreeData', (inner) => (unsavedPicked && unsavedNames().length ? unsavedReload(inner) : inner()));
 
 // These two ask the server and fill the fields in one go, so nobody can stand between: what they wrote over is put back
 async function unsavedAfter(inner, args) {

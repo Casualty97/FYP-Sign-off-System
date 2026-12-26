@@ -663,7 +663,7 @@ window.addEventListener('hashchange', (event) => {
         if (box) box.append(document.querySelector('.notification')); // under a window nobody sees it
         return;
     }
-    if (page !== open && unsavedHoldAddress()) { event.stopImmediatePropagation(); return; } // maintenanceIncidents.js waits too
+    if (page !== open && unsavedHoldAddress(event)) return; // typed settings: the page asks first (unsaved.js)
     if (signOff) { openSignOff(location.hash.slice(9), page !== open); return; }
     if (incident) return; // maintenanceIncidents.js hears this event after this one and opens it
     if (/^#(incidents|schedule-history)$/.test(location.hash)) { openAdminLinkTarget(); return; }
