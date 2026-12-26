@@ -136,7 +136,7 @@ test('blocks that hang together make the line less sure of itself', () => {
 // ---------------------------------------------------------------- a whole run
 const rowOf = (i, more = {}) => ({
     t: i * MINUTE, minute: i, warm: i < 45,
-    server: { main: { upSeconds: i * 60 + 30, before: { rssMb: 180 }, after: { heapMb: 60 + (i < 45 ? 5 * i : 0) + (more.leak || 0) * i, externalMb: 5 }, kinds: { Timeout: 12, TCPSocketWrap: 3 },
+    server: { main: { started: i < (more.again || 0) ? 900 : 901, upSeconds: i * 60 + 30, timers: 12, before: { rssMb: 180 }, after: { heapMb: 60 + (i < 45 ? 5 * i : 0) + (more.leak || 0) * i, externalMb: 5 }, kinds: { TCPSocketWrap: 3 },
         sessions: i, pools: { main: { open: 6, inUse: more.held ? Math.floor(i / 60) : 0 } }, loop: { p99Ms: 12 } } },
     page: { wall: i < (more.dies || Infinity) ? { heapMb: 40, nodes: 900, listeners: 50, intervals: 3, timeouts: 1, started: 5 } : { gone: 'the page crashed' } },
     db: { connected: 9, prepared: 30, signOffs: i }, files: { logs: { mb: 0.1 }, data: { mb: 0.2, files: 9 } }, signOff: { n: 1, typicalMs: 220 },
@@ -155,6 +155,12 @@ test('a whole run: the warm up does not count, a thing that grows is found, and 
     assert.equal(find(bad, 'main server: heap after a collection').verdict, 'grows');
     assert.equal(find(bad, 'main server: main pool, connections in use').verdict, 'grows');
     assert.equal(find(bad, 'page wall: heap after a collection').verdict, 'not measurable');
+    // a server that started again after 80 minutes of the measurement: only the longer part after it counts
+    const again = judgeRun(Array.from({ length: 325 }, (_, i) => rowOf(i, { again: 125 })));
+    assert.ok(find(again, 'main server: timers').hours < 3.4 && find(again, 'main server: timers').hours > 3.2);
+    assert.match(find(again, 'main server: timers').note, /started again 1 time, the longest stretch counts/);
+    assert.ok(find(again, 'page wall: listeners').hours > 4.6);
+
     const text = report(Array.from({ length: 325 }, (_, i) => rowOf(i, { leak: 0.05 })), { leg: 'day', warmUpMinutes: 45 });
     assert.match(text, /\| main server: heap after a collection \| 62\.3 MB \| 76\.2 MB \| \+3 ± 0 \| grows \| if it goes on like this: 72 MB in a day, 1008 MB in 14 days/);
     assert.match(text, /280 rows over 4\.65 hours after a warm up of 45 minutes, 324 sign offs/);

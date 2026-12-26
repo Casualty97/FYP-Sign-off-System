@@ -129,7 +129,7 @@ function things(rows) {
     const add = (name, get, start, unit, smallest, matters) => { if (rows.some((r) => Number.isFinite(get(r)))) out.push({ name, get, start, unit, smallest, matters }); };
     for (const server of ['main', 'kiosk']) {
         const s = (r) => (r.server && r.server[server]) || {}, os = (r) => (r.os && r.os[server]) || {};
-        const start = (r) => (Number.isFinite(s(r).upSeconds) ? Math.round((r.t / 1000 - s(r).upSeconds) / 90) : undefined);
+        const start = (r) => s(r).started;
         const label = `${server} server`;
         add(`${label}: heap after a collection`, (r) => (s(r).after || {}).heapMb, start, 'MB', 0.5, 2 * GB);
         add(`${label}: memory outside the heap`, (r) => (s(r).after || {}).externalMb, start, 'MB', 0.5, 2 * GB);
@@ -137,7 +137,7 @@ function things(rows) {
         add(`${label}: own memory in Windows`, (r) => os(r).privateMb, start, 'MB', 3, 4 * GB);
         add(`${label}: handles in Windows`, (r) => os(r).handles, start, '', 5, 10000);
         add(`${label}: threads`, (r) => os(r).threads, start, '', 1.5, 500);
-        add(`${label}: timers`, (r) => ((s(r).kinds || {}).Timeout), start, '', 1.5, 10000);
+        add(`${label}: timers`, (r) => s(r).timers, start, '', 1.5, 10000);
         add(`${label}: open network handles`, (r) => (s(r).kinds ? Object.entries(s(r).kinds).filter(([k]) => /TCP|TLS|Pipe/.test(k)).reduce((n, [, c]) => n + c, 0) : undefined), start, '', 2, 5000);
         add(`${label}: other open handles`, (r) => (s(r).kinds ? Object.entries(s(r).kinds).filter(([k]) => !/TCP|TLS|Pipe|Timeout|Immediate/.test(k)).reduce((n, [, c]) => n + c, 0) : undefined), start, '', 2, 5000);
         add(`${label}: sessions kept`, (r) => s(r).sessions, start, '', 1.5, 1e6);

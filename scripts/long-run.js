@@ -31,12 +31,14 @@ const ADMIN_PAGES = ['dashboard', 'maintenance', 'twin', 'walk'];
 const LEGS = {
     // about 30 times the visitors of a busy day and an admin who asks for everything: what grows with each request
     servers: { load: 'busy', pages: [] },
-    // the screens of the centre with about one sign off a minute, a burst every half hour and a quiet stretch
-    day: { load: 'day', wall: '3d', pages: ['wall', 'tablet', 'pulse', ...ADMIN_PAGES] },
-    // the same screens without a single visitor: what grows with time alone
-    idle: { load: 'none', wall: '3d', pages: ['wall', 'tablet', 'pulse', ...ADMIN_PAGES] },
-    // the 2D wall, because one kiosk shows either the 2D or the 3D tree
-    wall2d: { load: 'day', wall: '2d', pages: ['wall', 'tablet', 'pulse'] },
+    // the screens of the centre with about one sign off a minute, a burst every half hour and a quiet stretch. Three runs, because
+    // a runner draws the pages with its processors: the 3D wall and the tablet, the 2D wall (a kiosk shows either of the two) and
+    // the pulse page, and the pages of an admin
+    day: { load: 'day', wall: '3d', pages: ['wall', 'tablet'] },
+    wall2d: { load: 'day', wall: '2d', pages: ['wall', 'pulse'] },
+    admin: { load: 'day', wall: '3d', pages: ADMIN_PAGES },
+    // screens without a single visitor: what grows with time alone
+    idle: { load: 'none', wall: '3d', pages: ['wall', 'tablet', 'dashboard', 'maintenance'] },
     // one hour over the last day of the year: the kiosk opens by its policy, a UTC day ends (8 am in Singapore), then the PC
     // is found at a quarter to twelve at night, the policy closes the kiosk, and midnight brings a new day, month and year
     newyear: { load: 'brisk', wall: '3d', pages: ['wall', 'tablet', 'pulse', 'dashboard'], clock: [[0, '2026-12-31T07:40:00+08:00'], [30, '2026-12-31T23:45:00+08:00']],
@@ -131,10 +133,20 @@ function fromWindows(pids) {
     });
 }
 
+const powershell = (script) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true });
+
+// The browsers get half of the processors and no more, or the drawing would leave nothing for the servers and the database. A
+// program takes over the processors of the one that starts it, so this process has them for the moment of the start
+async function onHalfTheProcessors(start) {
+    const n = os.cpus().length, all = 2 ** n - 1, half = all - (2 ** Math.floor(n / 2) - 1);
+    const use = (mask) => powershell(`(Get-Process -Id ${process.pid}).ProcessorAffinity = ${mask}`).status === 0;
+    if (n < 2 || !use(half)) throw new Error('the browser could not be kept to half of the processors');
+    try { return start(); } finally { use(all); }
+}
+
 // only on the runner, which is thrown away afterwards (main refuses every other computer)
 function setClock(at) {
-    const script = `Stop-Service w32time -Force -ErrorAction SilentlyContinue; Set-Date -Date ([DateTimeOffset]::FromUnixTimeMilliseconds(${Math.round(at)}).LocalDateTime) | Out-Null`;
-    const done = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true });
+    const done = powershell(`Stop-Service w32time -Force -ErrorAction SilentlyContinue; Set-Date -Date ([DateTimeOffset]::FromUnixTimeMilliseconds(${Math.round(at)}).LocalDateTime) | Out-Null`);
     if (done.status !== 0 || Math.abs(Date.now() - at) > 60000) throw new Error(`the clock could not be set: ${String(done.stderr).slice(0, 200)}`);
 }
 
@@ -174,7 +186,7 @@ async function makeAdmin(conn) {
 }
 
 async function openAdminPage(page, name, account) {
-    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE });
+    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE, around: onHalfTheProcessors });
     if (!await page.until("!!document.getElementById('login-form') && typeof handleLogin === 'function'", 60000)) throw new Error('the sign in card did not show');
     await sleep(1500);
     await page.evaluate(`(() => { document.getElementById('username').value = ${JSON.stringify(account.username)}; document.getElementById('password').value = ${JSON.stringify(account.word)};
@@ -319,7 +331,7 @@ async function main() {
                 else {
                     const [width, height] = SIZES[name];
                     const url = { wall: leg.wall === '2d' ? `${kiosk.base}/tree` : `${kiosk.base}/3dTree`, tablet: `${mainServer.base}/feedback`, pulse: `${kiosk.base}/pulse` }[name];
-                    await page.start({ url, width, height, scale: SCALE, leak: (leg.pageLeak || []).includes(name) });
+                    await page.start({ url, width, height, scale: SCALE, around: onHalfTheProcessors, leak: (leg.pageLeak || []).includes(name) });
                 }
                 say(`page ${name} is open`);
             } catch (e) { page.gone = page.gone || `it did not open: ${e.message}`; meta.notes.push(`${name}: ${page.gone}`); say(`page ${name}: ${page.gone}`); }

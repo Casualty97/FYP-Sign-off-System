@@ -58,6 +58,13 @@ function inPage(LEAK, GAP) {
     // the two clear calls stop either kind
     window.clearInterval = (id) => { lab.intervals.delete(id); lab.timeouts.delete(id); stopEvery(id); };
     window.clearTimeout = (id) => { lab.intervals.delete(id); lab.timeouts.delete(id); stopLater(id); };
+    // the blur behind a panel is painted again with every frame that moves under it: without a graphics card that alone takes three
+    // processors for the pulse page. It is a look only, no script of the pages asks for it
+    try {
+        const plain = new window.CSSStyleSheet();
+        plain.replaceSync('*, *::before, *::after { backdrop-filter: none !important; }');
+        window.document.adoptedStyleSheets = [...window.document.adoptedStyleSheets, plain];
+    } catch { /* a page that takes no style sheet keeps its blur */ }
     if (LEAK) every(() => { const rows = new Array(2000).fill(performance.now()); window.addEventListener('resize', () => rows.length); }, 1000);
 }
 
@@ -75,9 +82,10 @@ class Page {
     }
 
     // scale: the page is laid out for its real size and painted with fewer pixels
-    async start({ url, width, height, scale = 1, gapMs = 100, leak = false }) {
+    // around: gets the call that starts the browser, and may do something before and after it
+    async start({ url, width, height, scale = 1, gapMs = 100, around = (run) => run(), leak = false }) {
         this.profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
-        this.chrome = spawn(findChrome(), [
+        this.chrome = await around(() => spawn(findChrome(), [
             '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
             '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-component-update', '--disable-background-networking',
             '--disable-sync', '--mute-audio', '--hide-scrollbars',
@@ -87,9 +95,7 @@ class Page {
             '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
             '--ignore-certificate-errors', // the kiosk makes its own certificate
             'about:blank',
-        ], { stdio: 'ignore', windowsHide: true });
-        // before it starts its own processes, which take this over: a page never keeps the servers waiting
-        try { os.setPriority(this.chrome.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it ended already */ }
+        ], { stdio: 'ignore', windowsHide: true }));
         this.chrome.on('exit', (code) => { this.gone = this.gone || `its browser ended (code ${code})`; this.fail('the browser ended'); });
         const file = path.join(this.profile, 'DevToolsActivePort');
         let address = null;

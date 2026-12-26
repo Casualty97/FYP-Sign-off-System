@@ -17,6 +17,8 @@ const channel = require('diagnostics_channel');
 
 v8.setFlagsFromString('--expose-gc');
 const collect = vm.runInNewContext('gc');
+const STARTED = Date.now(); // the same in every reading, so a server that started again is told apart from a late reading
+const Timeout = (() => { const one = setTimeout(() => {}, 0); clearTimeout(one); return one.constructor; })();
 const LEAKS = String(process.env.LOAD_LAB_LEAK || '').split(',').filter(Boolean);
 const mb = (bytes) => Math.round(bytes / 10485.76) / 100;
 const memory = () => {
@@ -72,7 +74,9 @@ function reading() {
     for (const name of process.getActiveResourcesInfo()) kinds[name] = (kinds[name] || 0) + 1;
     const cpu = process.cpuUsage();
     const out = {
-        upSeconds: Math.round(process.uptime()), before, after, kinds, requests, sessions: sessions(), pools: pools(),
+        started: STARTED, upSeconds: Math.round(process.uptime()), before, after, kinds, requests,
+        // all timers in memory: Node's own list of open things leaves out the ones that do not keep the process alive
+        timers: v8.queryObjects(Timeout, { format: 'count' }), sessions: sessions(), pools: pools(),
         loop: { typicalMs: ms(loop.percentile(50)), p99Ms: ms(loop.percentile(99)), maxMs: ms(loop.max) },
         cpuSeconds: Math.round((cpu.user + cpu.system) / 1e4) / 100,
     };

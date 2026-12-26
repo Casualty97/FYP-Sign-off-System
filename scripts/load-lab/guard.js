@@ -108,7 +108,7 @@ const deadChild = (error, callback) => {
     });
     return child;
 };
-const READERS = ['powershell.exe', 'nvidia-smi', 'nvidia-smi.exe', 'typeperf', 'typeperf.exe'];
+const READERS = ['powershell', 'powershell.exe', 'nvidia-smi', 'nvidia-smi.exe', 'typeperf', 'typeperf.exe'];
 for (const name of ['spawn', 'exec', 'execFile', 'fork']) {
     const original = childProcess[name];
     childProcess[name] = function blockedRun(command, ...rest) {
