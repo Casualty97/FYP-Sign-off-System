@@ -78,7 +78,7 @@ How a job that did not run is kept from looking green:
   the asset scanner needs Python and skips itself without it.
 - The three long install tests are shared the same way. `tests/install/parts.ps1` counts their sections in every part, and
   `ci-summary` checks that the parts together did all of them, so a part that is red, was cancelled or did nothing shows.
-- Now and then the download of the code stands still for minutes (11 of about 5,500 from 23 to 26 December 2026, and three
+- Now and then the download of the code stands still for minutes (11 of about 6,400 from 23 to 26 December 2026, and three
   runs turned red because of it). Two settings at the top of `ci.yml` make git give up such a download after 30 seconds, and
   the checkout step tries it again.
 - Now and then the page scanner stops without a report (4 of about 1,480 scans from 23 to 26 December 2026). `.github/scripts/scan-pages.js` then
