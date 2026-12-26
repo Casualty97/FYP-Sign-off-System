@@ -64,7 +64,8 @@ gets the matching step (the rule since 12 Nov 2026: keep the installer in step w
    listens on this PC only (`backend/kioskServer.js`), so it gets no rule. When the rule is already right, nothing asks
    for administrator rights; a rule of an earlier install that opened other ports is replaced. If Windows counts the
    PC's network as Public, the installer says that tablets cannot reach the kiosk until the network is set to Private
-   (it does not change that setting itself).
+   (it does not change that setting itself). Give this PC a fixed address in the router too: after a new address every tablet
+   needs the kiosk page opened again and can count as a new one.
 
 ## What uninstall does, in order
 

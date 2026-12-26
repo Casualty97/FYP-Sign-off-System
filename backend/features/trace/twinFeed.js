@@ -16,28 +16,46 @@ const RETRY_MS = 3000;            // how soon a browser connects again after the
 const LIST_DEFAULT = 50;
 const LIST_MAX = 200;
 
-// Every query here runs on a small pool of its own, so the feed never takes a connection that a save is waiting for
-const query = async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0];
+const { createOneRead } = require('../maintenance/oneRead');
+const signOffNow = require('./signOffNow');
+
+// Every query here runs on a small pool of its own, so the feed never takes a connection that a save is waiting for. The open
+// sheets have another one, because one sheet asks up to nine questions and they would keep the lists of every page waiting
+const on = (pool) => async (sql, params) => (await require('../../core/db').sidePool(pool, 2).promise().query(sql, params))[0];
+const query = on('twin-feed');
 
 // The same for a page that waits for the answer. core/readGuard.js does not watch this pool, so the wait ends here when
 // MySQL hangs, after about the same time. A query cannot be stopped, so it counts as out until it ends, and over MAX_OUT
 // no new one is sent (20 pages can be connected, and all of them read at the same moment when the feedback changes)
 const READ_MS = 8000;
 const MAX_OUT = 100;
-let out = 0;
-async function pageQuery(sql, params) {
-    const noAnswer = Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
-    if (out >= MAX_OUT) throw noAnswer;
+const noAnswer = () => Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' });
+const sender = (ask, out = 0) => async (sql, params) => {
+    if (out >= MAX_OUT) throw noAnswer();
     out += 1;
-    const answer = query(sql, params).finally(() => { out -= 1; });
+    try { return await ask(sql, params); } finally { out -= 1; }
+};
+const send = sender(query), sendSheet = sender(on('twin-sheet'));
+async function pageQuery(sql, params) {
+    const answer = send(sql, params);
     let timer;
     // when the PC slept, the answer can have come in as well: it is read first, and only then the wait ends
-    const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer), READ_MS); });
+    const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer()), READ_MS); });
     try {
         return await Promise.race([answer, waited]);
     } finally {
         clearTimeout(timer);
     }
+}
+
+// The same for an open sheet, which asks the same again every few seconds, on every PC that has it open. A question that is
+// still out is not sent a second time (maintenance/oneRead.js), or the slow ones would fill their pool: who asks in its
+// first 8 s gets its answer too, and a later one hears at once that there is none
+const oneRead = createOneRead({ waitMs: READ_MS });
+async function onceQuery(sql, params) {
+    const rows = await oneRead(sql + JSON.stringify(params), () => sendSheet(sql, params).catch((error) => { reportOnce(error); throw error; }));
+    if (!rows) throw noAnswer();
+    return rows;
 }
 
 // The submissions of the past 7 days, newest first. Rows that only a wall screen wrote (their submission's own row has
@@ -61,11 +79,10 @@ const BETWEEN_SQL = `SELECT ${COLUMNS} FROM submission_traces
 const BETWEEN_MAX = 2000;
 const between = (from, to, { run = pageQuery } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
 
-// One sign off, for a link to it: by its feedback number, or by the moment it arrived
-const BY_FEEDBACK_SQL = `SELECT ${COLUMNS} FROM submission_traces WHERE feedback_id = ? AND received_at IS NOT NULL`;
-const BY_ARRIVAL_SQL = `SELECT ${COLUMNS} FROM submission_traces WHERE received_at = ? ORDER BY id`;
-const RECORD_SQL = 'SELECT created_at FROM feedback WHERE id = ?';
-const SLACK_MS = 2000; // created_at has whole seconds
+// One sign off, for a link to it: by its feedback number, or by the moment it arrived. With the time of each wall's load
+// itself, because a wall can have the leaf before the server hears that the save went through
+const BY_FEEDBACK_SQL = `SELECT ${COLUMNS}, wall2d_at, wall3d_at FROM submission_traces WHERE feedback_id = ? AND received_at IS NOT NULL`;
+const BY_ARRIVAL_SQL = `SELECT ${COLUMNS}, wall2d_at, wall3d_at FROM submission_traces WHERE received_at = ? ORDER BY id`;
 const { KEEP_DAYS } = require('./traceStore');
 
 // One row that changes whenever one of the newest rows is added, removed or changed. Each column goes in as text, an
@@ -139,33 +156,32 @@ function wallsOf(screens) {
 // ("t9912-1766628372123"), for one that was not saved. Numbers start over when a table is emptied, so the time has to fit
 const LINK = /^(?:([1-9]\d{0,9})|t([1-9]\d{0,9})-(\d{13}))$/;
 
-// The journey a link names while its row is kept, with the walls as in the list. null when the text names no sign off;
-// trace: null when no such journey is there. saved_at tells then whether the feedback itself is still there. Every part
-// has to be read, so a read that failed is an error and never "not there".
-async function signOff(asked, { run = pageQuery, now = Date.now, display = chosenTree } = {}) {
-    const link = LINK.exec(asked);
+// The journey a link names while its row is kept, and where its leaf and its email are now (signOffNow.js). null when the
+// text names no sign off; trace: null when no such journey is there. saved_at tells then whether the feedback itself is
+// still there. A read that failed is an error and never "not there", only a journey that was found opens without its record.
+async function signOff(asked, { run = onceQuery, now = Date.now, ...more } = {}) {
+    const link = LINK.exec(asked), at = new Date(now()).toISOString(); // before the reads, or an older reading can count as the newer one
     if (!link) return null;
     const [, number, id, arrived] = link;
-    const [traces, records, screens] = await Promise.all([
-        number ? run(BY_FEEDBACK_SQL, [Number(number)]) : run(BY_ARRIVAL_SQL, [new Date(Number(arrived))]),
-        number ? run(RECORD_SQL, [Number(number)]) : [],
-        run(WALLS_SQL)
-    ]);
-    const record = records[0] || null;
-    let trace;
-    if (number) {
-        trace = traces.find((t) => !record || sameSignOff(t, record)) || null;
-    } else {
+    const read = number ? run(signOffNow.RECORD_SQL, [Number(number)]) : null;
+    if (read) read.catch(() => {}); // told below
+    const traces = await (number ? run(BY_FEEDBACK_SQL, [Number(number)]) : run(BY_ARRIVAL_SQL, [new Date(Number(arrived))]));
+    let trace = traces[0] || null, record = null, state = null;
+    if (!number) {
         // the row of a late save takes the place of the first one (traceStore.savedLate) and keeps its arrival
         const late = traces.filter((t) => t.outcome === 'saved_late');
         trace = traces.find((t) => t.id === Number(id)) || (late.length === 1 ? late[0] : null);
     }
-    return { at: new Date(now()).toISOString(), trace, saved_at: record && record.created_at, kept_days: KEEP_DAYS, walls: wallsOf(screens), display: readDisplay(display) };
+    if (trace) {
+        const { row, ...found } = await signOffNow.now(trace, { run, now, record: read, failed: reportOnce, ...more });
+        state = found;
+        if (number) record = row || null;
+        if (record && !signOffNow.sameSignOff(trace, record)) trace = state = null;
+    } else if (number) {
+        record = (await read)[0] || null;
+    }
+    return { at, trace, saved_at: record && record.created_at, kept_days: KEEP_DAYS, now: state };
 }
-
-// A record that is younger than the end of the save is another feedback with the same number. It can be older than the
-// arrival, when the visitor sent a sign off again that was saved the first time
-const sameSignOff = (t, record) => record.created_at <= +t.committed_at + SLACK_MS;
 
 async function readFingerprint() {
     return (await query(FINGERPRINT_SQL))[0] || null;

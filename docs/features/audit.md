@@ -14,7 +14,7 @@
 
 **What it does**
 
-Every admin action that changes something leaves a row, and the page lists the rows with filters and a CSV export. A row says who did it, what was done, when, and from which address and browser. A text id goes into target_type.
+Every admin action that changes something leaves a row, and the page lists the rows with filters. The whole log as a CSV file is on the Data Export page. A row says who did it, what was done, when, and from which address and browser. A text id goes into target_type.
 
 Logged:
 
@@ -25,7 +25,7 @@ Logged:
 
 Not logged, because nothing is changed: opening a page, a preview, a check before a save, Check now, Translate, and Close kiosk while it is closed already. A save has its row also when the values were the same as before. What visitors and tablets send is no admin action. A start or stop by the operating hours is in the History list of the Operating Hours page. The retention clean up that runs by itself writes no row, only the one an admin starts does. A visitor archive has its row when the run ends. The full list with the reason for each route is in tests/unit/auditRoutes.test.js, and a new route fails that test until it is on it.
 
-What a row never holds: a password, a login, the name or email of a visitor or a VIP, or the text of a question. An added VIP shows its number, a removed one only that it happened. The username that was typed at a failed sign in is shown.
+What a row never holds: a password, a login, the name or email of a visitor or a VIP, or the text of a question. When the text of a question was saved as a new question, the row shows both numbers. When it was saved as the same question in better words, the row says that. An added VIP shows its number, a removed one only that it happened. The username that was typed at a failed sign in is shown.
 
 **The list**
 

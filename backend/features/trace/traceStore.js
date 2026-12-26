@@ -83,6 +83,10 @@ const store = {
     wallScreen(kind, restarted) {
         return query(WALL_SCREEN_SQL, [kind, restarted ? 1 : 0]);
     },
+    // the page got an error in place of its leaves: its last load stays, and it starts after that
+    wallLost(kind) {
+        return query('UPDATE twin_wall_screens SET watching_since = NOW(3) WHERE kind = ?', [kind]);
+    },
     cleanUp() {
         return query(CLEAN_UP_SQL);
     }

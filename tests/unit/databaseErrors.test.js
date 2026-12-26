@@ -20,7 +20,7 @@ const fault = { at: /^INSERT INTO people/, error: null }; // the statement that 
 const kiosk = create({ mysql: memoryMysql((sql) => {
     if (fault.at.test(sql.trim())) return fault.error;
     if (/COUNT\(/.test(sql)) return [{ n: 3, count: 0 }];
-    if (/FROM questions WHERE is_active/.test(sql)) return [{ id: 2, question_type: 'text' }];
+    if (/question_type FROM questions/.test(sql)) return [{ id: 2, question_type: 'text' }];
     return /^\s*(SELECT|SHOW)/i.test(sql) ? [] : null;
 }) });
 const db = require('../../backend/core/db');

@@ -31,4 +31,4 @@ Owners keep their page current (CI does not check this, the reviewer does).
 - [Install and uninstall scripts](install.md): owner Role 3, Jun Kai, no routes (install.cmd, uninstall.cmd, scripts/install)
 - [Command line install, update and uninstall (offline package)](command-line-install.md): owner Role 3, Jun Kai, no routes (scripts/install/build-package.js, the package scripts, release.yml)
 
-Routes not yet on any page: `GET /api/generate-qr`, `GET /`, `GET /api/feedback`
+Routes not yet on any page: `GET /`, `GET /api/feedback`

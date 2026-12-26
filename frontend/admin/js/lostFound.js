@@ -31,7 +31,7 @@ function updateNickUsageAnalytics() { // Render Nick usage analytics cards (DONE
 
     const setMetric = (id, value) => {
         const element = document.getElementById(id);
-        if (element) element.textContent = String(value);
+        if (element) element.textContent = nickUsageAnalytics ? String(value) : '--'; // <Jun Kai/> not read is not 0
     };
 
     setMetric('nick-analytics-captures', captureTotal);
@@ -53,27 +53,33 @@ async function loadLostFoundReports() {
 
     loadNickUsageAnalytics();
 
+    const turn = ++lostFoundTurn; // <Jun Kai/>
     try {
         const response = await fetch('/api/admin/lost-found-reports');
         const data = await response.json().catch(() => ({}));
+        if (turn !== lostFoundTurn) return; // <Jun Kai/> a newer load answers, this one holds the status of before
 
         if (!response.ok || !data.success) {
             throw new Error(data.error || 'Unable to load Lost & Found reports.');
         }
 
         allLostFoundReports = data.reports || [];
+        lostFoundCounts = data.counts || null; // <Jun Kai/>
         lostFoundLoadError = ''; // <Jun Kai/>
+        lostFoundLoaded = true; // <Jun Kai/>
         filterLostFoundReports();
     } catch (error) {
+        if (turn !== lostFoundTurn) return; // <Jun Kai/>
         console.error('Error loading Lost & Found reports:', error);
         allLostFoundReports = [];
         filteredLostFoundReports = [];
         lostFoundLoadError = error.message || 'no answer'; // <Jun Kai/> the table says the load failed instead of "no reports"
-        updateLostFoundReportTable();
+        filterLostFoundReports();
     }
 }
 
 function filterLostFoundReports() { // changes made by nick
+    if (!lostFoundLoaded && !lostFoundLoadError) return; // <Jun Kai/> before the first answer there is nothing to count, also not 0
     const searchTerm = document.getElementById('lost-found-search-input')?.value.toLowerCase() || '';
     const typeFilter = document.getElementById('lost-found-type-filter')?.value || '';
     const statusFilter = document.querySelector('input[name="lost-found-status"]:checked')?.value || ''; // <Jun Kai/> the status chips
@@ -99,16 +105,17 @@ function filterLostFoundReports() { // changes made by nick
     if (lostFoundOldestFirst) filteredLostFoundReports.reverse();
 
     // <Jun Kai start> the number on each status chip
-    const counts = { all: 0, new: 0, reviewed: 0, resolved: 0 };
-    for (const report of allLostFoundReports) {
-        if (!matchesSearchAndType(report)) continue;
+    // without a search the older resolved reports count too, the ones that the list does not hold
+    const older = searchTerm ? 0 : lostFoundNotListed(typeFilter);
+    const counts = { all: older, new: 0, reviewed: 0, resolved: older };
+    for (const report of allLostFoundReports.filter(matchesSearchAndType)) {
         counts.all++;
         const status = String(report.status || 'new').toLowerCase();
         if (status in counts) counts[status]++;
     }
     for (const [key, value] of Object.entries(counts)) {
         const chip = document.getElementById(`lost-found-count-${key}`);
-        if (chip) chip.textContent = String(value);
+        if (chip) chip.textContent = lostFoundLoadError ? '?' : value.toLocaleString('en-SG');
     }
     // <Jun Kai end>
 
@@ -164,9 +171,13 @@ function updateLostFoundReportTable() { // changes made by nick
     if (!tbody) return;
 
     if (summary) {
-        const total = allLostFoundReports.length;
+        // <Jun Kai start> when the list is cut, the line says what is not in it
+        const older = lostFoundNotListed();
+        const total = allLostFoundReports.length + older;
         const shown = filteredLostFoundReports.length;
-        summary.textContent = `${shown} of ${total} report${total === 1 ? '' : 's'} shown`;
+        const number = (n) => n.toLocaleString('en-SG');
+        summary.textContent = lostFoundLoadError ? 'The reports could not be loaded' : `${number(shown)} of ${number(total)} report${total === 1 ? '' : 's'} shown${older ? `. ${number(older)} older resolved report${older === 1 ? ' is' : 's are'} not listed here and not searched. Export CSV has every report.` : ''}`;
+        // <Jun Kai end>
     }
 
     // <Jun Kai start> one line in the redesign; a load that failed says so, with Try again
@@ -175,7 +186,7 @@ function updateLostFoundReportTable() { // changes made by nick
             ? `Could not load the reports: ${escapeHtml(String(lostFoundLoadError).replace(/\.$/, ''))}. <button type="button" class="ui-link" onclick="loadLostFoundReports()">Try again</button>`
             : allLostFoundReports.length === 0
                 ? 'Reports that visitors send from the feedback form will show here.'
-                : 'No report matches the search and filters.';
+                : `No ${lostFoundNotListed() ? 'listed report' : 'report'} matches the search and filters.`;
         tbody.innerHTML = `<tr><td colspan="9" class="ui-empty">${text}</td></tr>`;
         return;
     }
@@ -299,6 +310,16 @@ async function exportLostFoundCsvWithPassword() {
 // <Jun Kai end>
 
 // <Jun Kai start> Lost & Found A (admin redesign)
+let lostFoundCounts = null; // how many reports the database has of each status and type
+// how many resolved reports are too old for the list. The open ones are always in it
+function lostFoundNotListed(type) {
+    const resolved = (one) => one.status === 'resolved' && (!type || one.report_type === type);
+    const listed = allLostFoundReports.filter(resolved).length;
+    const all = (lostFoundCounts || []).filter(resolved).reduce((sum, group) => sum + Number(group.reports), 0);
+    return Math.max(0, all - listed);
+}
+let lostFoundTurn = 0; // the number of the newest load
+let lostFoundLoaded = false; // the first good answer is here
 let lostFoundLoadError = ''; // the reason the last load failed, empty after a good load
 let lostFoundPageReady = false;
 let lostFoundSayTimer = null;

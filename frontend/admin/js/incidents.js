@@ -359,8 +359,9 @@ function incidentBusiestList(list, kind) {
 
 // One ordered list; the step with the busiest programmes is left out when they cannot be read (and on a resolved
 // incident, where "right now" means nothing). What to say to visitors who wait (tell) stands above the list, and what
-// only a technician can use (team) is folded under it
-function incidentStepsList(steps, live = true) {
+// only a technician can use (team) is folded under it. id: the incident, for a card that keeps its lines open
+function incidentStepsList(steps, live = true, id = '') {
+    if (Array.isArray(steps) && steps.some((step) => step && Array.isArray(step.cases))) return incidentCard(steps, id);
     const items = [], team = [];
     let tell = '';
     for (const step of Array.isArray(steps) ? steps : []) {
@@ -381,6 +382,66 @@ function incidentStepsList(steps, live = true) {
     }
     const folded = team.length ? `<details class="mt-proc inc-team"><summary>For the technical team</summary><ul>${team.join('')}</ul></details>` : '';
     return items.length || tell || folded ? `${tell}${items.length ? `<ol class="inc-steps">${items.join('')}</ol>` : ''}${folded}` : '';
+}
+
+// The card of a silent tablet (backend/features/aiops/tabletCard.js): what its screen shows and what to do then. A line shows
+// the short words, and opens to its whole sentences
+function incidentCard(steps, id) {
+    const fold = (key, name, title, soft, inner) => `<details class="${name}" data-k="card:${escapeHtmlSafe(id)}:${escapeHtmlSafe(key)}"><summary data-act="fold" data-h="card-${escapeHtmlSafe(key)}"><b>${incidentStepHtml(title)}</b> <span>${incidentStepHtml(soft)}</span></summary>${inner}</details>`;
+    const said = (text) => `<p>${incidentStepHtml(text)}</p>`;
+    const part = (step) => {
+        // without a network no tablet can work, so the way begins at the server PC. Both sentences stand in one place, and the
+        // one that does not count is hidden, so the lines under it do not move when the answer comes
+        if (step.lead) return `<p class="mt-go-q inc-lead"><span${!step.test && incidentAddressNow() === 'none' ? ' data-off' : ''}>${incidentStepHtml(step.text)}</span>${step.test ? '' : `<span${incidentAddressNow() === 'none' ? '' : ' data-off'}>Go to the server PC first: it is on no network now.</span>`}</p>`;
+        if (step.all) return `<p>${incidentStepHtml(step.text)} <button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines</span><span>Close all lines</span></button></p>`;
+        if (step.address) return incidentAddressHtml(step.text);
+        if (!step.cases) return said(step.text);
+        const rows = step.cases.map((row) => fold(row.key, 'inc-case', row.sees, row.short, `<ul>${row.lines.map((line) => `<li>${incidentStepHtml(line.text)}</li>`).join('')}</ul>`)).join('');
+        const inner = `<div class="inc-cases">${rows}</div>${step.more.map(said).join('')}`;
+        return step.fold ? fold('more', 'inc-more', step.title, step.soft, inner) : `<h5>${incidentStepHtml(step.title)}</h5>${inner}`;
+    };
+    return `<div class="inc-card">${steps.map(part).join('')}</div>`;
+}
+
+// The address of the kiosk page and its code on that card. The PC can lose its network, or get another address, while the
+// card is open, so it is asked again with the repaint every 30 seconds, and an answer that fails takes the old address away
+const INCIDENT_ADDRESS_FRESH_MS = 25000;
+const incidentAddress = { at: 0, asking: false, url: '', code: '', state: 'wait' };
+const INCIDENT_ADDRESS_NOT = {
+    wait: ['Asking the server PC for its address.', ''],
+    none: ['The server PC is on no network now, so no tablet can reach it.', 'Is its network cable in, or is its Wi-Fi on? If both are fine, look whether the Wi-Fi router has power, then call IT support. The address comes back here by itself. Until then, do not go past a warning on a tablet.'],
+    unsure: ['It is not known which address the tablets can use now.', 'Look at the server PC: is its network cable in, or is its Wi-Fi on? If both are fine, call IT support: the kiosk has to be told its address (SERVER_IP). Until an address stands here, do not go past a warning on a tablet.'],
+    unread: ['The address could not be read just now.', 'The page asks again by itself. Until an address stands here, do not go past a warning on a tablet.']
+};
+
+// an answer from long ago (another page was open meanwhile) is not shown as the address of now. The clock can be set back too
+const incidentAddressAge = () => Math.abs(Date.now() - incidentAddress.at);
+const incidentAddressNow = () => (incidentAddressAge() > 90000 ? 'wait' : incidentAddress.state);
+
+function incidentAddressHtml(words) {
+    void loadIncidentAddress();
+    const { url, code } = incidentAddress, state = incidentAddressNow(), [title, more] = INCIDENT_ADDRESS_NOT[state] || [];
+    if (title) return `<div class="inc-address" data-s="${state}"><div><b>${title}</b>${more ? `<p>${more}</p>` : ''}</div></div>`;
+    return `<div class="inc-address" data-s="yes"><img src="${code}" width="112" height="112" alt="The code of the kiosk page"><div><b class="inc-url">${escapeHtmlSafe(url).replace('/feedback', '<wbr>/feedback')}</b><p>${incidentStepHtml(words)}</p></div></div>`;
+}
+
+async function loadIncidentAddress() {
+    const kept = incidentAddress;
+    if (kept.asking || incidentAddressAge() < INCIDENT_ADDRESS_FRESH_MS) return;
+    kept.asking = true;
+    let next = { state: 'unread', url: '', code: '' }, timer = null;
+    try {
+        const stop = new AbortController();
+        timer = setTimeout(() => stop.abort(), 10000);
+        const data = await incidentsFetch('/api/generate-qr', { cache: 'no-store', signal: stop.signal });
+        const whole = /^https?:\/\/\d{1,3}(\.\d{1,3}){3}:\d{1,5}\/feedback$/.test(data.url) && /^<svg[\s>]/.test(data.qrSvg);
+        // only an answer that says so is an address for the tablets
+        if (data.forTablets === 'yes' && whole) next = { state: 'yes', url: data.url, code: `data:image/svg+xml,${encodeURIComponent(data.qrSvg)}` };
+        else if (data.forTablets === 'none' || data.forTablets === 'unsure') next = { state: data.forTablets, url: '', code: '' };
+    } catch { /* it stays "could not be read" */ }
+    clearTimeout(timer);
+    Object.assign(kept, next, { asking: false, at: Date.now() });
+    renderIncidents();
 }
 
 // Under the local AI's own words wherever they are drawn (maintenanceIncidents.js), because nothing checks what a model

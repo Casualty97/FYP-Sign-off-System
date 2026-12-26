@@ -81,7 +81,7 @@ function standInMysql(kiosk) {
             });
         },
         promise: () => ({ query: async (sql, params) => {
-            const rows = ask(sql, params);
+            const rows = ask(sql.sql || sql, params); // { sql, timeout } is a statement too
             if (rows instanceof Error) throw rows;
             return [rows];
         } })

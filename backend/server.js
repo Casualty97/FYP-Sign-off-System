@@ -134,22 +134,6 @@ const emailService = require('./features/email/service');
 const auth = require('./core/auth');
 const parametersConfigStore = require('./features/parameters/store');
 
-function isMobileUserAgent(userAgent) {
-    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent || '');
-}
-
-function requireMobileTokenForPledgeboard(req, res, next) {
-    if (!isMobileUserAgent(req.get('user-agent'))) {
-        return next();
-    }
-
-    if (req.session && req.session.mobileAccessGranted) {
-        return next();
-    }
-
-    return res.redirect('/feedback');
-}
-
 // Import tree routes and wire them to the shared DB
 const { router: treeRoutes, setDatabase: setTreeDatabase, countLiveTreeLeaves } = require('./features/tree/routes');
 const { withAutoTreeStage } = require('./features/parameters/treeStage');
@@ -520,7 +504,11 @@ app.get('/api/server-info', signedInOrThisPc, (req, res) => { // <Jun Kai/> a si
 app.get('/api/generate-qr', async (req, res) => {
     try {
         const protocol = sslOptions ? 'https' : 'http';
-        const url = `${protocol}://${addressNow()}:${PORT}/feedback`; // <Jun Kai/> the address the PC has now
+        // <Jun Kai start> the address the PC has now, and whether a tablet can use it (core/pcAddress.js)
+        const address = addressNow(), chosen = address === process.env.SERVER_IP || process.argv.includes(`--ip=${address}`);
+        const forTablets = require('./core/pcAddress').forTablets(getAllNetworkIPs(), address, chosen);
+        const url = `${protocol}://${address}:${PORT}/feedback`;
+        // <Jun Kai end>
         
         
         const qrSvg = await QRCode.toString(url, {
@@ -540,7 +528,8 @@ app.get('/api/generate-qr', async (req, res) => {
             url: url,
             ip: localIP,
             interface: interfaceName,
-            port: PORT
+            port: PORT,
+            forTablets // <Jun Kai/>
         });
     } catch (error) {
         console.error('Error generating QR code:', error);
@@ -594,7 +583,7 @@ app.get('/feedback', (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, 'feedback', 'feedback.html'));
 });
 
-app.get('/pledgeboard', requireMobileTokenForPledgeboard, (req, res) => {
+app.get('/pledgeboard', (req, res) => { // <Jun Kai/> phones and tablets too, as on the kiosk server
     res.sendFile(path.join(paths.FRONTEND, 'Pledgeboard', 'Pledgeboard.html'));
 });
 

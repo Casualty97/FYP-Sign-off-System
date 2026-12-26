@@ -9,6 +9,7 @@ const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { logAudit } = require('../../core/audit');
 const { withoutVisitor } = require('../../core/log');
+const { comesBack } = require('../../core/dbErrors');
 const cacheStore = require('../analysis/cacheStore');
 const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
@@ -19,6 +20,8 @@ const deletedCounts = require('./deletedCounts');
 const { photosOfDeleted } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const saveGate = require('./saveGate');
+const { patient, hold, isFree, whenLeftOver } = require('./runLock');
+const { CHOICE_JOIN } = require('../admin/feedbackList');
 
 const STATE_FILE = 'visitor-archive-state.json';
 const ACTIVE_STATUSES = ['running', 'deleting', 'cleaning'];
@@ -27,6 +30,12 @@ const MB = 1024 * 1024;
 const RECENT_VISIT_MS = 60 * 1000;
 const CHANGED_MESSAGE = 'Some records changed while the archive was being written, so nothing was deleted. Run the archive again.';
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
+// a run that no server works on any more, by the last status it saved
+const NOT_ENDED = {
+    running: 'The archive stopped before its end was saved. Nothing was deleted.',
+    deleting: 'It is not known yet whether the records were deleted, because that has not been read from the database yet.',
+    cleaning: 'The records were deleted, but the clean-up of their photos has not finished.'
+};
 // compared before the delete; archive_status, email_sent and email_sent_at change on their own and are left out
 const FEEDBACK_COLUMNS = ['comment', 'admin_notes', 'metadata', 'is_active', 'data_retention', 'photo_path', 'processed_photo_path'];
 
@@ -50,18 +59,25 @@ function httpError(status, message, field) {
     return error;
 }
 
-// UPDATE visitor_archives SET <fields> for one run
+const takenOver = () => Object.assign(new Error('Another server has taken this archive over.'), { takenOver: true });
+
+// Changes the row of the run this server works on. Waits while the database is away, and leaves a run that was taken over alone
 function updateRun(id, fields) {
-    return query('UPDATE visitor_archives SET ? WHERE id = ?', [fields, id]);
+    return patient(async () => {
+        const { affectedRows } = await query("UPDATE visitor_archives SET ? WHERE id = ? AND status IN (?) AND stage <> 'recovering'", [fields, id, ACTIVE_STATUSES]);
+        const row = affectedRows ? null : await getRunRow(id); // saved already, when only the answer to it was lost
+        if (!affectedRows && !(row && row.stage === fields.stage && row.status === (fields.status || row.status) && !(Math.abs(fields.finished_at - row.finished_at) > 1000))) throw takenOver();
+    });
 }
 
 function readAutomationState() {
     const saved = readJson(paths.dataFile(STATE_FILE), {});
-    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    return { ...saved, failingSince: saved.failingSince > settingsStore.read().automatic.enabledAt ? saved.failingSince : null }; // an older one is over: it was switched off and on
 }
 
 function writeAutomationState(next) {
-    writeJsonAtomic(paths.dataFile(STATE_FILE), { lastAutomaticAt: next.lastAutomaticAt || null, lastAutomaticResult: next.lastAutomaticResult || null, failures: next.failures || null });
+    writeJsonAtomic(paths.dataFile(STATE_FILE), { lastAutomaticAt: next.lastAutomaticAt || null, lastAutomaticResult: next.lastAutomaticResult || null, failures: next.failures || null, failingSince: next.failingSince || null });
 }
 
 // A visitor seen in the minute before the records were collected, or later, is never deleted (a kiosk save takes
@@ -105,7 +121,7 @@ async function collectRows(criteria, collectedAt) {
             `SELECT fa.id, fa.feedback_id, fa.question_id, fa.answer_value, fa.created_at, q.question_text, q.question_type, qo.option_label
              FROM feedback_answers fa
              LEFT JOIN questions q ON q.id = fa.question_id
-             LEFT JOIN question_options qo ON q.question_type = 'choice' AND qo.question_id = fa.question_id AND qo.id = fa.answer_value
+             ${CHOICE_JOIN}
              WHERE fa.feedback_id IN (?) ORDER BY fa.feedback_id, fa.id`, [part]));
         raw.likes.push(...await query('SELECT id, feedback_id, user_identifier, created_at FROM pledge_likes WHERE feedback_id IN (?) ORDER BY id', [part]));
     }
@@ -254,10 +270,11 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
             req: req ? { ip: req.ip, headers: { 'user-agent': req.headers['user-agent'] } } : null
         };
         started = true;
+        const letGo = hold(runId);
         console.log(`Visitor archive ${runId} started (${trigger}): ${c.feedback} feedback, ${c.lostFound} lost & found, ${c.visitors} visitor${c.visitors === 1 ? '' : 's'}`);
         runJob(job)
             .catch((error) => console.error(`Visitor archive ${runId} stopped: ${error.message}`))
-            .finally(() => { state.busy = false; state.progress = null; });
+            .finally(() => { letGo(); state.busy = false; state.progress = null; });
         return runId;
     } finally {
         if (!started) state.busy = false;
@@ -276,6 +293,8 @@ async function runJob(job) {
         await setStage(job.runId, 'deleting', { status: 'deleting' });
         visitorsDeleted = await deleteRecords(job);
     } catch (error) {
+        // the commit got no answer: the row of the run tells whether the records went with it
+        if (error.commitUnknown) return patient(() => recoverRow({ id: job.runId }, job)).catch((notRead) => endLater(job, notRead));
         // the transaction rolled back, so nothing was deleted
         if (error.recordsChanged) return finishRun(job, 'saved', CHANGED_MESSAGE);
         if (error.kioskBusy) return finishRun(job, 'saved', error.message);
@@ -288,6 +307,7 @@ async function runJob(job) {
         await setStage(job.runId, 'cleaning', { status: 'cleaning', visitors_deleted: visitorsDeleted });
         warning = await cleanUp(job.selection.photoSources, job.selection.records.feedback);
     } catch (error) {
+        if (comesBack(error)) return endLater(job, error);
         warning = `The records were deleted, but the clean-up stopped early (${error.message}).`;
     }
     return finishRun(job, 'done', warning, { visitors_deleted: visitorsDeleted });
@@ -295,9 +315,9 @@ async function runJob(job) {
 
 // write <name>.partial -> check it -> rename -> sidecar; any error removes every file of this run
 async function writeAndCheck(job) {
-    const finalPath = path.join(job.folder, job.fileName);
+    let finalPath = path.join(job.folder, job.fileName);
     const partial = `${finalPath}.partial`;
-    const sidecar = `${finalPath}.sha256`;
+    let sidecar = `${finalPath}.sha256`;
     try {
         await setStage(job.runId, 'writing');
         const meta = {
@@ -315,6 +335,8 @@ async function writeAndCheck(job) {
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
         job.fileSize = written.size;
     } catch (error) {
+        // another server may have finished the file by now, so only the unfinished one of this server goes
+        if (error.takenOver) finalPath = sidecar = partial;
         for (const file of [partial, finalPath, sidecar]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
         throw error;
     }
@@ -358,6 +380,7 @@ async function recordsChanged(all, job) {
 // again from the top when a save starts (error.kioskBusy after too many tries).
 // With "Leaves on the tree" on keep or initials, the leaf of every feedback row the tree was drawing is written to
 // archived_leaves in this transaction, just before the row is deleted, and is not counted as a deleted leaf.
+// The row of the run goes to 'cleaning' in this transaction too, so it always tells whether the records are gone.
 function deleteRecords(job) {
     const { ids, records } = job.selection;
     const leafOptions = archivedLeaves.keeps(job.leaves.mode)
@@ -374,6 +397,7 @@ function deleteRecords(job) {
                 return new Promise((ok, fail) => tx.all(sql, params, (error, rows) => (error ? fail(error) : ok(rows))));
             };
             (async () => {
+                if (!(await all("SELECT id FROM visitor_archives WHERE id = ? AND status = 'deleting' AND stage = 'deleting' FOR UPDATE", [job.runId])).length) throw takenOver();
                 if (await recordsChanged(all, job)) throw Object.assign(new Error(CHANGED_MESSAGE), { recordsChanged: true });
                 await deletedCounts.deleteCounted({ all, run }, 'feedback', ids.feedback, { keepLeaves: leafOptions ? archivedLeaves.keeper(leafOptions) : null });
                 let visitorsDeleted = 0;
@@ -384,6 +408,7 @@ function deleteRecords(job) {
                     visitorsDeleted += await deletedCounts.deleteCounted({ all, run }, 'users', due.map((user) => user.id));
                 }
                 await deletedCounts.deleteCounted({ all, run }, 'lost_found_reports', ids.lostFound);
+                await run("UPDATE visitor_archives SET status = 'cleaning', stage = 'cleaning', visitors_deleted = ? WHERE id = ?", [visitorsDeleted, job.runId]);
                 await checkpoint(); // last look just before the commit
                 return visitorsDeleted;
             })().then((count) => { finish(null, count); }, (error) => { finish(error); });
@@ -405,14 +430,16 @@ async function purgeAnalysisCache(feedbackRecords) {
     if (texts.size) await cacheStore.purgeTexts(texts);
 }
 
-// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null
+// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. Waits while the
+// database is away and throws when it stays away, because then all of it has to be done again
 async function cleanUp(photoSources, feedbackRecords) {
     const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
-    const { note } = await photos.finish(query);
+    let { note } = await photos.finish((sql, params) => patient(() => query(sql, params)));
     try {
-        await purgeAnalysisCache(feedbackRecords || []);
+        await patient(() => purgeAnalysisCache(feedbackRecords || []));
     } catch (error) {
-        console.debug(`Visitor archive: analysis cache purge skipped (${error.message})`);
+        if (comesBack(error)) throw error;
+        note = `${note ? `${note} Also, ` : ''}their pledge texts could not be removed from the analysis cache (${error.code || error.message}).`;
     }
     return note ? `The records were deleted, but ${note}` : null;
 }
@@ -422,14 +449,24 @@ async function finishRun(job, status, message, extra = {}) {
     try {
         await updateRun(job.runId, { status, stage: 'finished', finished_at: new Date(), error_message: error, ...extra });
     } catch (updateError) {
-        console.error(`Visitor archive ${job.runId}: the history row could not be updated (${updateError.message})`);
+        return endLater(job, updateError);
     }
-    if (status !== 'failed') {
+    ended(job, status, error);
+}
+
+// The end of a run is not known or could not be saved: its row stays as it is, and recover() ends it
+function endLater(job, error) {
+    console.error(`Visitor archive ${job.runId}: its end is not saved yet, the server looks again by itself (${error.message})`);
+    if (job.onFinish) job.onFinish({ runId: job.runId, status: 'interrupted', error: 'Its end could not be saved yet.' });
+}
+
+function ended(job, status, error, audit = true) {
+    if (audit && (status === 'done' || status === 'saved')) {
         if (job.trigger === 'automatic') logAudit('VISITOR_ARCHIVE_AUTO', 'system', 'visitor_archive', job.runId, null);
         else logAudit('VISITOR_ARCHIVE_RUN', job.startedBy, 'visitor_archive', job.runId, job.req);
     }
     const c = job.selection.counts;
-    if (status === 'failed') console.log(`Visitor archive ${job.runId} failed: ${error}`);
+    if (status === 'failed' || status === 'interrupted') console.log(`Visitor archive ${job.runId} ${status}: ${error}`);
     else console.log(`Visitor archive ${job.runId} ${status === 'done' ? 'done, records deleted' : 'saved, records kept'}: ${job.fileName} (${formatSize(job.fileSize || 0)}), ${c.feedback} feedback, ${c.lostFound} lost & found${error ? `. ${error}` : ''}`);
     if (job.onFinish) {
         try { job.onFinish({ runId: job.runId, status, error }); } catch (callbackError) { console.debug(`Visitor archive ${job.runId}: ${callbackError.message}`); }
@@ -452,18 +489,30 @@ async function stillInDatabase(ids) {
     return (await countVisitorsLeft(visitors)) === visitors.length;
 }
 
-// A run the server stopped in the middle of (restart, crash, power cut): never delete anything without a checked manifest
-async function recoverRow(row) {
-    const end = (status, message, extra = {}) => updateRun(row.id, { status, stage: 'finished', finished_at: new Date(), error_message: message ? message.slice(0, 500) : null, ...extra });
+// Ends a run that was cut off (restart, crash, power cut, a database that went away): never delete anything without a
+// checked manifest. job: the run of this server when its commit got no answer
+async function recoverRow({ id }, job = null) {
+    // Taken over first, so a server that still works on it stops. This waits for a delete transaction that is still open:
+    // afterwards 'cleaning' means deleted, and 'deleting' means that nothing was
+    const { affectedRows } = await query("UPDATE visitor_archives SET stage = 'recovering' WHERE id = ? AND status IN (?)", [id, ACTIVE_STATUSES]);
+    const row = await getRunRow(id);
+    if (!affectedRows) return job && ended(job, row.status, row.error_message, false); // another server has ended it, with its line in the audit log
+    const end = async (status, message, extra = {}) => {
+        const error = message ? message.slice(0, 500) : null;
+        await patient(() => query("UPDATE visitor_archives SET ? WHERE id = ? AND stage = 'recovering'", [{ status, stage: 'finished', finished_at: new Date(), error_message: error, ...extra }, id]));
+        const counts = { feedback: row.feedback_count, lostFound: row.lost_found_count };
+        ended(job || { runId: id, trigger: row.trigger_type, startedBy: row.started_by, fileName: row.file_name, fileSize: row.file_size, selection: { counts } }, status, error);
+    };
     const finalPath = row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
+    const check = (row.status !== 'running' || row.file_state === 'present') && finalPath && (await files.pathExists(finalPath)) ? await writer.verifyArchive(finalPath) : null;
     if (row.status === 'running') {
+        if (check && check.ok) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
         if (finalPath) for (const file of [`${finalPath}.partial`, finalPath, `${finalPath}.sha256`]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
-        return end('interrupted', 'The server stopped before the archive file was finished. Nothing was deleted.', { file_state: 'none' });
+        return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: 'none' });
     }
-    const check = finalPath && (await files.pathExists(finalPath)) ? await writer.verifyArchive(finalPath) : null;
     if (!check || !check.ok) {
         const why = check ? `the archive file did not pass the check (${check.problems[0]})` : 'the archive file is missing';
-        if (row.status === 'deleting') return end(check ? 'saved' : 'failed', `The server stopped during the delete step and ${why}. Check whether the records are still in the database before archiving again.`);
+        if (row.status === 'deleting') return end(check ? 'saved' : 'failed', `The archive stopped during the delete step and ${why}. Check whether the records are still in the database before archiving again.`);
         return end('done', `The records were deleted, but ${why}, so the photo clean-up was not finished.`);
     }
     const ids = check.manifest.ids || {};
@@ -479,23 +528,19 @@ async function recoverRow(row) {
 
 async function recover() {
     const rows = await query('SELECT * FROM visitor_archives WHERE status IN (?) ORDER BY id', [ACTIVE_STATUSES]);
-    let failed = false;
     for (const row of rows) {
         try {
-            await recoverRow(row);
-            console.log(`Visitor archive ${row.id}: finished after a restart (it was ${row.status})`);
+            if (!progressFor(row.id)) await whenLeftOver(row.id, () => recoverRow(row));
         } catch (error) {
-            failed = true;
             const key = `${row.id}: ${error.message}`;
             if (!reportedRecoveryErrors.has(key)) console.error(`Visitor archive ${row.id}: recovery failed (${error.message})`);
             reportedRecoveryErrors.add(key);
         }
     }
-    // a row left running, deleting or cleaning blocks every run: try again at the next tick or run
-    if (failed) state.recovering = null;
+    state.recovering = null; // the next tick or run looks again
 }
 
-// Runs recovery once per process (the scheduler calls it at boot; a run started first waits for it)
+// Ends the runs that were cut off, one look at a time: at the start, at every tick and before a new run
 function ensureRecovered() {
     if (!state.recovering) state.recovering = recover().catch((error) => { state.recovering = null; throw error; });
     return state.recovering;
@@ -514,7 +559,7 @@ function toRun(row, exists = false, leaves = null) {
         trigger: row.trigger_type,
         startedBy: row.started_by,
         status: row.status,
-        stage: row.stage,
+        stage: row.stage === 'recovering' ? row.status.replace('running', 'verifying') : row.stage,
         deleteRecords: !!row.delete_records,
         photosIncluded: !!row.photos_included,
         feedbackBefore: isoOf(row.feedback_before),
@@ -540,6 +585,10 @@ const mayKeepLeaves = (row) => row.status === 'done' && !!row.delete_records;
 // The run object with its file looked up on disk (fs.promises, so a missing drive never blocks the server).
 // leavesByRun: the kept-leaf counts when the caller already read them for several runs.
 async function describeRun(row, leavesByRun = null) {
+    if (ACTIVE_STATUSES.includes(row.status) && !progressFor(row.id) && await isFree(row.id).catch(() => false)) {
+        row = await getRunRow(row.id) || row; // read again, because it may have ended a moment ago
+        if (NOT_ENDED[row.status]) row = { ...row, status: 'interrupted', error_message: `${NOT_ENDED[row.status]} The server looks again by itself, within 15 minutes and before the next archive.` };
+    }
     const file = archivePath(row);
     const counts = leavesByRun || (mayKeepLeaves(row) ? await archivedLeaves.countsForRuns([row.id]) : null);
     return toRun(row, row.file_state === 'present' && !!file && await files.pathExists(file), counts ? counts.get(row.id) || null : null);
@@ -569,7 +618,7 @@ async function removeArchiveFile(row, fileState) {
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
-    await updateRun(row.id, { file_state: fileState, file_deleted_at: new Date() });
+    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'); });
 }
 
 // Finished runs whose zip is past the keep period (keepFiles.amount 0 keeps them forever)
@@ -630,6 +679,9 @@ async function overview() {
     const present = await query("SELECT id, finished_at, file_size, status, delete_records, folder, file_name FROM visitor_archives WHERE file_state = 'present' ORDER BY id DESC LIMIT 1000");
     const [last] = await query('SELECT * FROM visitor_archives ORDER BY id DESC LIMIT 1');
     const automation = readAutomationState();
+    const lastAuto = automation.lastAutomaticResult || {};
+    const autoRow = lastAuto.runId ? await getRunRow(lastAuto.runId) : null; // a run that was ended later tells its real end here
+    const { status, error } = autoRow ? await describeRun(autoRow) : lastAuto;
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
     return {
         settings: s,
@@ -648,7 +700,8 @@ async function overview() {
             enabled: s.automatic.enabled,
             nextDueAt: isoOf(schedule.nextDueAt(s.automatic, automation, now)),
             lastAt: automation.lastAutomaticAt || null,
-            lastResult: automation.lastAutomaticResult || null
+            lastResult: lastAuto.at ? { ...lastAuto, status, error } : null,
+            failingSince: status === 'done' ? null : automation.failingSince || null
         },
         running: state.progress ? { ...state.progress } : null,
         lastRun: last ? await describeRun(last) : null,

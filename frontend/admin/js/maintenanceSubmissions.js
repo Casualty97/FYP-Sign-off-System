@@ -8,9 +8,8 @@
 
 const RF_LIMIT = 20;
 const RF_ROWS = 3;               // rows of the card before "See all"
-const RF_EMAIL_WAIT_MS = 30000;  // no email recorded this long after the save means none was sent
-const RF_WALL_WAIT_MS = 20000;   // a wall that has not asked for the leaves this long after the save is reported
-const RF_FRESH_MS = 15000;       // a wall screen opened this soon after the save still times the leaf (wallWatch.js)
+const RF_NOW_MS = 30000;         // an open journey asks this often where its leaf is and what became of its email
+const RF_SOON = ['wall-soon', 'landing', 'room-soon', 'on-its-way', 'not-yet']; // the answers to that which change by themselves in a moment
 const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
 const RF_SLOW_POLL_MS = 30000;   // while the live stream is open, a fetch now and then still catches a missed message
 const RF_POLL_MS = 5000;         // without the stream, or while a journey is open (the walls' last load has no message)
@@ -27,7 +26,8 @@ const rf = {
     stageSeen: new Map(), stagePlays: [],
     all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
-    asked: null, look: null, way: '', // a journey that is not in the list: the question to the server, the walls of its answer, and how it was opened
+    asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
+    now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
 };
 
@@ -136,8 +136,8 @@ function rfTake(data) {
     const list = Array.isArray(data.traces) ? data.traces : [];
     const traces = new Map();
     list.forEach((t) => { if (t && t.id !== null && t.id !== undefined) traces.set(String(t.id), t); });
-    // the open journey has left the list: it stays with the walls of its last reading, not with the ones of now
-    if (rf.openId && !rf.look && !traces.has(rf.openId)) rf.look = { at: rf.at, walls: rf.walls, display: rf.display };
+    // the open journey has left the list: it stays with the time of its last reading
+    if (rf.openId && !rf.look && !traces.has(rf.openId)) rf.look = { at: rf.at };
     rf.traces = traces;
     rf.order = Array.from(traces.keys());
     rf.walls = data.walls && typeof data.walls === 'object' ? data.walls : {};
@@ -183,7 +183,8 @@ function rfDotItem(t) {
         : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '' };
     const walls = ['2d', '3d'].map((kind) => {
         const ms = rfMs(t['wall' + kind + '_ms']);
-        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms) };
+        // 0: the wall had it before the server knew that the save went through, so there is no time after the save
+        return ms === null ? null : { kind, text: timed(kind.toUpperCase() + ' wall loaded it', ms === 0 || ms > RF_LATE_WALL_MS ? null : ms), slow: slow('wall' + kind, ms) };
     }).filter(Boolean);
     return {
         id, server: t.server, receivedAt: miMs(t.received_at),
@@ -250,6 +251,7 @@ function rfOpen(id, past) {
     if (!t) { rfAsk(link, how); return; }
     rf.asked = null;
     rfShow(id, t, how, link);
+    rfAsk(link, 'quiet');
 }
 
 // opens the sheet, with t null while the row is still being read. The address holds the link of the open journey
@@ -261,6 +263,7 @@ function rfShow(id, t, how, link) {
     rf.openId = id;
     rf.openTrace = t;
     rf.look = null;
+    rf.now = null;
     rf.way = how;
     rf.leaving = false;
     rf.replay = null;
@@ -465,15 +468,14 @@ function rfUsualNote(steps) {
 // the connection to the visitor's screen ended before the answer had gone out
 const rfLeft = (t) => t.outcome === 'client_gone' || t.outcome === 'saved_late' || (['save_unknown', 'daily_limit'].includes(t.outcome) && rfMs(t.reply_ms) === null);
 
-// section 2: the visitor's screen, the thank you email and the two walls
+// section 2: the visitor's screen, the thank you email and the leaf
 function rfNext(t, o) {
     const items = [];
     // a fourth item is the step against its usual time: its line goes under the text, with a tag when it was slower
-    const add = ([cls, label, text, j]) => {
-        const slow = j && j.state === 'slow', usual = rfUsualText(j);
+    const add = ([cls, label, text, j, note]) => {
+        const slow = j && j.state === 'slow', usual = rfUsualText(j), small = (line) => (line ? '<small class="rf-usual">' + miEsc(line) + '</small>' : '');
         items.push('<li' + (cls ? ' class="' + cls + '"' : '') + (slow ? ' data-usual="slow"' : '') + '><i></i><em>' + miEsc(label) + '</em><span>'
-            + miEsc(text) + (slow ? '<b class="rf-slow">slower than usual</b>' : '') + (usual ? '<small class="rf-usual">' + miEsc(usual) + '</small>' : '')
-            + '</span></li>');
+            + miEsc(text) + (slow ? '<b class="rf-slow">slower than usual</b>' : '') + small(usual) + small(note) + '</span></li>');
     };
     // only what the server sent is known, not what the screen showed
     const screen = rfLeft(t) ? ['is-wait', 'Its connection ended before the answer had gone out, so it probably did not show one.'] : {
@@ -484,56 +486,19 @@ function rfNext(t, o) {
     }[t.outcome] || ['is-none', 'Not recorded.'];
     add([screen[0], "Visitor's screen", screen[1]]);
     if (t.outcome === 'save_unknown' && o.saved === null) add(['is-wait', 'To check', "Search the visitor's name on the Feedback page. If it is listed there, the feedback was saved."]);
-    if (o.saved === false) {
-        add(['is-none', 'Email and walls', 'None, because nothing was saved.']);
-    } else {
-        const from = miMs(t.committed_at) ?? miMs(t.received_at);
-        const since = from === null ? Infinity : (rf.look || rf).at - from; // up to the last reading, so nothing newer is claimed
-        add(rfEmail(t, since));
-        if (o.saved) {
-            add(rfWall(t, '2d', since));
-            add(rfWall(t, '3d', since));
-        } else {
-            add(['is-none', 'Walls', t.outcome === 'client_gone' ? "Not followed, because the end of the save was not recorded after the visitor's screen left."
-                : 'Not followed, because it is not known whether the feedback was saved.']);
-        }
-    }
+    const { email, leaf } = rf.now || {}, took = leaf && leaf.took;
+    add(rfNowItem('Email', email, 'is-bad', email && email.key === 'sent' ? rfUsual(rf.openId, t, 'email', rfMs(t.email_ms)) : null));
+    add(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null));
     return '<section class="mt-fsec"><h4><i>2</i>What happened next</h4><ul class="mt-log is-steps rf-next">' + items.join('') + '</ul></section>';
 }
 
-// 'none' and 'queued' are what the server's answer said, 'sent' and 'failed' how the email ended. 'sent' means that the mail
-// server took it, not that it arrived. No state at all means that it was not recorded: an error came first, or the row is
-// an old one from when only the end of an email was kept
-function rfEmail(t, since) {
-    const ms = rfMs(t.email_ms);
-    if (t.email_state === 'sent') return ['', 'Email', 'The mail server took the thank you email' + (ms !== null ? ' after ' + rfDur(ms) : '') + '.', rfUsual(rf.openId, t, 'email', ms)];
-    if (t.email_state === 'failed') return ['is-bad', 'Email', 'The thank you email failed: nothing confirmed that it was sent' + (ms !== null ? ' (' + rfDur(ms) + ' spent trying)' : '') + '.'];
-    if (t.email_state === 'none') return ['is-none', 'Email', 'No thank you email. The visitor left no email address, or the email is switched off in settings.'];
-    // the email starts only after the answer that the feedback is saved (backend/features/feedback/routes.js)
-    if (!t.email_state && (t.outcome === 'error' || t.outcome === 'save_unknown')) return ['is-none', 'Email', 'No thank you email was sent, because the visitor was not told that the feedback is saved.'];
-    if (since < RF_EMAIL_WAIT_MS) return ['is-wait', 'Email', t.email_state === 'queued' ? 'The thank you email is on its way to the mail server.' : 'No thank you email recorded yet.'];
-    if (t.email_state === 'queued') return ['is-none', 'Email', 'A thank you email was due, but whether it was sent was not recorded.'];
-    return ['is-none', 'Email', 'No thank you email recorded, so it is not known whether one was sent.'];
-}
-
-// how long after the save each wall loaded the leaf, or the plain reason it was not timed. The walls show one tree at a
-// time (Display 2D/3D Tree), so the line of the tree that is not chosen says which one is, instead of waiting for it
-function rfWall(t, kind, since) {
-    const name = kind === '2d' ? '2D wall' : '3D wall';
-    const ms = rfMs(t['wall' + kind + '_ms']);
-    if (ms > RF_LATE_WALL_MS) return ['', name, 'The ' + name + ' loaded it on ' + miStamp(new Date(miMs(t.committed_at) + ms).toISOString()) + '.'];
-    if (ms !== null) return ['', name, 'The ' + name + ' loaded it ' + rfDur(ms) + ' after the save.', rfUsual(rf.openId, t, 'wall' + kind, ms)];
-    const now = rf.look || rf, screen = now.walls[kind];
-    const other = now.display && now.display !== kind ? ' The walls are set to show the ' + now.display.toUpperCase() + ' tree.' : '';
-    if (!screen) return ['is-none', name, 'No ' + name + ' screen has been seen yet.' + other];
-    const saved = miMs(t.committed_at), last = miMs(screen.last_load_at), watching = miMs(screen.watching_since);
-    if (saved === null) return ['is-none', name, 'Not timed, because the save time was not recorded.'];
-    if (last === null || last < saved) {
-        return since < RF_WALL_WAIT_MS && !other ? ['is-wait', name, 'Waiting for the ' + name + ' to load it.']
-            : ['is-none', name, 'No ' + name + ' screen has asked for the leaves since the save.' + other];
-    }
-    if (watching !== null && watching > saved + RF_FRESH_MS) return ['is-none', name, 'No ' + name + ' load of this leaf is recorded.' + other]; // the wall started again since, and what it did before is not kept
-    return ['is-none', name, 'The ' + name + ' has loaded the leaves since the save, but this leaf was not in its list.'];
+// one of the two lines that the server works out (backend/features/trace/signOffNow.js), from the last reading that worked.
+// ok: true for a good end, false for one to look at, null for the rest
+function rfNowItem(label, line, bad, usual) {
+    const { failed, at } = rf.now || {};
+    if (!line) return ['is-none', label, failed === 'gone' ? 'Not known, because this journey is not kept any more.' : failed ? 'Could not be read. It tries again by itself.' : 'Reading…'];
+    return [line.ok ? '' : line.ok === false ? bad : RF_SOON.includes(line.key) ? 'is-wait' : 'is-none', label, line.text, usual,
+        failed ? 'Read at ' + miClock(new Date(at).toISOString()) + '. ' + (failed === 'gone' ? 'This journey is not kept any more.' : 'A newer reading did not work.') : ''];
 }
 
 // the live stream, and the fetches that stand in for it
