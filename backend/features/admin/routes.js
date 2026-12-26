@@ -282,6 +282,7 @@ const bcrypt = require('bcrypt');
 const lostFoundStore = require('../lostFound/store'); // changes made by nick
 const db = require('../../core/db');
 const multer = require('multer');
+const { pictureStorage, saveWithPicture, hasContent, whyRefused } = require('./pictureUpload'); // <Jun Kai/>
 const path = require('path');
 const paths = require('../../core/paths');
 const fs = require('fs');
@@ -752,7 +753,7 @@ router.patch('/lost-found-reports/:id/status', auth.requireAdmin, (req, res) => 
 // ==================== 3. FILE UPLOAD CONFIGURATION ====================
 
 // Configure multer for file uploads
-const storage = multer.diskStorage({
+const storage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         let destFolder;
         if (file.fieldname === 'desktop_file') {
@@ -808,7 +809,7 @@ function handleOverlayUploadErrors(err, req, res, next) {
     console.error('❌ Overlay upload failed:', err.message);
     return res.status(400).json({
         success: false,
-        error: err.message || 'Overlay upload failed'
+        error: whyRefused(err) || 'Overlay upload failed' // <Jun Kai/>
     });
 }
 
@@ -818,7 +819,7 @@ function handleOverlayUploadErrors(err, req, res, next) {
 const PICTURE_ENDINGS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
 // <Jun Kai end>
 
-const parameterBackgroundStorage = multer.diskStorage({
+const parameterBackgroundStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'backgrounds');
         if (!fs.existsSync(destFolder)) {
@@ -847,7 +848,7 @@ const uploadParameterBackground = multer({
 });
 
 // Storage for custom leaf image uploads
-const leafStorage = multer.diskStorage({
+const leafStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'leaf');
         console.debug('📂 Destination folder:', destFolder);
@@ -891,7 +892,7 @@ const uploadParameterLeaf = multer({
 });
 
 // Storage for custom tree background image uploads
-const treeBackgroundStorage = multer.diskStorage({
+const treeBackgroundStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'background');
         try {
@@ -3839,8 +3840,9 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                     
                     // Generate filenames from the saved upload names so PNG and GIF overlays are both supported.
                     // <Jun Kai start>
-                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop${path.extname(req.files.desktop_file[0].filename)}`;
-                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile${path.extname(req.files.mobile_file[0].filename)}`;
+                    const stamp = Date.now(); // <Jun Kai/> never the name of a frame that comes with the kiosk: an update puts that picture back
+                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop-${stamp}${path.extname(req.files.desktop_file[0].filename)}`;
+                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile-${stamp}${path.extname(req.files.mobile_file[0].filename)}`;
                     // <Jun Kai end>
                     
                     // Get next display order
@@ -5571,7 +5573,7 @@ router.post('/parameters/background', auth.requireAdmin, uploadParameterBackgrou
       ...normalizeFeedbackPageStyle({ backgroundCss, backgroundDescription: req.body?.backgroundDescription })
     };
 
-    const success = parametersConfigStore.writeParametersConfig(config);
+    const success = saveWithPicture(config, req.file); // <Jun Kai/>
     if (!success) {
       return res.status(500).json({ success: false, error: 'Failed to save uploaded background setting' });
     }
@@ -5616,7 +5618,7 @@ router.post('/parameters/leaf', auth.requireAdmin, uploadParameterLeaf.single('l
         }
         config.visualAssets = { ...config.visualAssets, leafImage: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             console.error('❌ Failed to save parameters config');
             return res.status(500).json({ success: false, error: 'Failed to save leaf image setting' });
@@ -5708,7 +5710,7 @@ router.get('/parameters/leaf/list', auth.requireAdmin, (req, res) => {
         
         files.forEach(file => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(leafDir, file)) { // <Jun Kai/>
                 leafImages.push({
                     filename: file,
                     path: `/assets/Tree/leaf/${file}`,
@@ -5802,7 +5804,7 @@ router.get('/parameters/tree-background/list', auth.requireAuth, (req, res) => {
 
         files.forEach((file) => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(backgroundDir, file)) { // <Jun Kai/>
                 backgroundImages.push({
                     filename: file,
                     path: `/assets/Tree/background/${file}`,
@@ -5880,7 +5882,7 @@ function handleTreeBackgroundUploadErrors(err, req, res, next) {
     console.error('❌ Upload rejected:', err.message);
     return res.status(400).json({
         success: false,
-        error: err.message || 'Upload failed'
+        error: whyRefused(err) || 'Upload failed' // <Jun Kai/>
     });
 }
 
@@ -5899,7 +5901,7 @@ router.post('/parameters/tree-background/upload', auth.requireAdmin, uploadTreeB
         const config = parametersConfigStore.readParametersConfig();
         config.visualAssets = { ...config.visualAssets, treeBackground: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             console.error('❌ Failed to save parameters config');
             return res.status(500).json({ success: false, error: 'Failed to save tree background setting' });
@@ -7065,7 +7067,7 @@ function resolveHealthDetails() {
 
 // POST /api/admin/parameters/vip-leaf - Upload a custom VIP leaf image and activate it
 // Storage for custom VIP leaf image uploads
-const vipLeafStorage = multer.diskStorage({
+const vipLeafStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'vip-leaf');
         console.debug('📂 VIP leaf destination folder:', destFolder);
@@ -7125,7 +7127,7 @@ router.post('/parameters/vip-leaf', auth.requireAdmin, uploadParameterVipLeaf.si
 
         config.visualAssets = { ...config.visualAssets, vipLeafImage: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             return res.status(500).json({ success: false, error: 'Failed to save VIP leaf image setting' });
         }
@@ -7197,7 +7199,7 @@ router.get('/parameters/vip-leaf/list', auth.requireAdmin, (req, res) => {
         const files = fs.readdirSync(vipLeafDir);
         files.forEach(file => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(vipLeafDir, file)) { // <Jun Kai/>
                 vipLeafImages.push({
                     filename: file,
                     path: `/assets/Tree/vip-leaf/${file}`,
