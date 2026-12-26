@@ -117,6 +117,11 @@ test('the stretches without a record: from the outages, and from the rounds of t
         ['5 minutes then, 30 now', { rounds: [...every5(T(8, 0), T(9, 0)), T(9, 30), T(10, 0), T(10, 30)], every: 30 * MIN }, [T(8, 45), NOW], []],
         ['5 minutes then, 30 now, and the first of these', { rounds: every5(T(8, 0), T(10, 25)), every: 30 * MIN }, W, []],
         ['5 minutes then and one is missing, 30 now', { rounds: [...every5(T(8, 0), T(9, 0), [T(8, 20)]), T(9, 30), T(10, 0)], every: 30 * MIN }, [T(8, 10), T(8, 30)], [gap(T(8, 15), T(8, 25))]],
+        // the clock of the PC was changed: the rounds come in the order in which they were written
+        ['set back by 61 minutes', { rounds: [...every5(T(9, 0), T(10, 40)), ...every5(T(9, 44), T(10, 49))] }, [T(9, 0), NOW], []],
+        ['set ahead by two hours, and it stays', { rounds: [...every5(T(7, 0), T(8, 0)), ...every5(T(10, 5), NOW)] }, [T(7, 0), NOW], [gap(T(8, 0), T(10, 5))]],
+        ['set ahead by a year for a quarter of an hour, and then put right', { rounds: [...every5(T(9, 0), T(10, 0)), ...every5(NOW + 365 * DAY, NOW + 365 * DAY + 10 * MIN), ...every5(T(10, 20), NOW)] }, [T(9, 0), NOW], [gap(T(10, 0), T(10, 20))]],
+        ['set back, and the PC was off at both times', { rounds: [...every5(T(9, 0), T(10, 40), [T(10, 0), T(10, 5)]), ...every5(T(9, 41), T(10, 46), [T(10, 1), T(10, 6)])] }, [T(9, 0), NOW], [gap(T(9, 56), T(10, 10))]],
         ['somebody clicked on Check now a few times', { rounds: [...every5(T(10, 0), T(10, 25)), T(10, 25, 10), T(10, 25, 20), T(10, 25, 30), T(10, 30), T(10, 35), T(10, 40), T(10, 45), NOW] }, W, []]
     ];
     for (const [name, { outages = [], every = 5 * MIN, rounds }, [from, to], want] of cases) assert.deepEqual(holesOf({ rounds, outages, every, now: NOW }, from, to), want, name);
@@ -137,6 +142,8 @@ test('the stretches come from the tables: the rounds of one check, and each time
     // only what lies between the rows that are listed, or around the moment
     assert.deepEqual((await at({ at: T(10, 30) }, twice)).recording.holes.length, 1);
     assert.deepEqual((await at({ at: T(10, 30) }, { ...twice, rows: [T(8, 40), T(10, 31)] })).recording.holes.length, 2);
+    // the clock was set back at 10:40: read by their time alone, the rounds of both passes would look one minute apart
+    assert.deepEqual((await at({ from: T(8, 30), to: NOW }, { rounds: [...every5(T(8, 0), T(10, 40)), ...every5(T(9, 41), T(10, 46))] })).recording, { holes: [], known: true });
     // the rounds do not reach back to that day, so nobody knows whether something is missing
     assert.deepEqual((await at({ at: T(10, 30) - 20 * DAY }, {})).recording, { holes: [], known: false });
     assert.deepEqual((await at({ at: T(10, 30) }, { rounds: [] })).recording, { holes: [], known: false });

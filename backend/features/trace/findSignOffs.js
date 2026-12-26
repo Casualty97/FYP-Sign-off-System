@@ -17,7 +17,7 @@ const NEAR_MS = 15 * MIN;      // a visitor who says "about half past ten"
 const WIDE_MS = DAY_MS / 2;    // so far around that moment the list can tell when nothing was recorded
 const PART_MS = 3000;          // the wait for the parts once the list is there. The page gives up after 12 s, the list may take 8
 const MAX_ROUNDS = 3000;       // a day has 1,440 rounds at the shortest distance that can be set
-const SIDE = 5;                // the rounds on each side of a gap that tell how far apart they usually are
+const SIDE = 5;                // the distances on each side of a gap that tell how far apart the rounds usually are
 
 // The same columns as the list of the card, so the page draws a row the same way. While a late save is written again both of
 // its rows are there (traceStore.savedLate), and only the new one counts
@@ -30,7 +30,7 @@ const BACK_SQL = `${COLUMNS}FROM submission_traces t WHERE t.received_at < ? ${O
 const COUNT_SQL = `SELECT COUNT(*) AS n ${WITHIN} ${ONCE}`;
 // The kiosk check marks a full round. A slow database is checked again a minute later, alone (aiops/healthRecorder.js). With the
 // rounds around the stretch, which tell how far apart they were
-const round = (which) => `SELECT * FROM (SELECT checked_at FROM health_check_results WHERE check_key = 'kiosk' AND checked_at ${which} LIMIT ?)`;
+const round = (which) => `SELECT * FROM (SELECT id, checked_at FROM health_check_results WHERE check_key = 'kiosk' AND checked_at ${which} LIMIT ?)`;
 const ROUNDS_SQL = `${round('< ? ORDER BY checked_at DESC')} AS b UNION ALL ${round('>= ? AND checked_at <= ? ORDER BY checked_at')} AS d
     UNION ALL ${round('> ? ORDER BY checked_at')} AS a`;
 const OUTAGES_SQL = `SELECT i.id AS incident_id, i.opened_at, i.resolved_at, e.id, e.type, e.at FROM incidents i
@@ -53,26 +53,28 @@ function askedFor({ at, from, to, after }, now) {
 }
 
 // The stretches between from and to in which a form can have been refused without leaving a row, because its row goes into the
-// same database. rounds: when the health check ran, oldest first. outages: [from, to] of each time the database was away, to is
-// null while nobody saw the end. When fault alarms were off, the missing rounds alone say it: a gap counts when it is longer than
-// one and a half times the usual distance on both sides of it. A day is judged by its own rounds, so a setting that was changed
-// since makes no gap. every: the setting now, for a side without any
+// same database. outages: [from, to] of each time the database was away, to is null while nobody saw the end. When fault alarms
+// were off, the missing rounds alone say it. rounds: when the health check ran, in the order it was written down: after the clock
+// of the PC was set back the same hour comes twice, and read by their time alone two rounds would stand one minute apart. A
+// distance to the next one counts as a gap when it is longer than one and a half times the usual one before it and after it. So a
+// day is judged by its own rounds, and a setting that was changed since makes no gap. every: the setting now, where there are none
 function holesOf({ rounds, every, outages, now }, from, to) {
-    const gaps = rounds.slice(1).map((t, i) => t - rounds[i]), ends = [...rounds, now], holes = [];
-    const usual = (near) => (near.length ? near.sort((a, b) => a - b)[Math.floor((near.length - 1) / 2)] : every);
-    const away = [...outages].sort((a, b) => a[0] - b[0]);
-    for (const [a, b] of away) holes.push({ from: a, to: b, why: 'database' });
-    for (let i = 1; i < ends.length; i += 1) {
-        const limit = 1.5 * Math.max(MIN, usual(gaps.slice(Math.max(0, i - 1 - SIDE), i - 1)), usual(gaps.slice(i, i + SIDE)));
-        let start = ends[i - 1];
-        const gap = (end) => { if (end - start > limit) holes.push({ from: start, to: end, why: 'nothing' }); };
-        // what an outage explains is not told twice, and what is left after it counts on its own: the PC can have slept then
-        for (const [a, b] of away.filter((o) => o[0] < ends[i] && (o[1] === null || o[1] > ends[i - 1]))) {
-            gap(a);
-            start = Math.max(start, b === null ? ends[i] : b);
-        }
-        gap(ends[i]);
-    }
+    const times = [...rounds, now], steps = times.slice(1).map((t, i) => t - times[i]), holes = [];
+    const usual = (first, end) => {
+        const near = steps.slice(Math.max(0, first), end).filter((ms) => ms > 0).sort((a, b) => a - b);
+        return near.length ? near[Math.floor((near.length - 1) / 2)] : every;
+    };
+    const limits = steps.map((_, i) => 1.5 * Math.max(MIN, usual(i - SIDE, i), usual(i + 1, Math.min(i + 1 + SIDE, steps.length - 1)))); // the last step ends now, not at a round
+    // what is known about a time: the kiosk was recording then, or the database was away
+    const told = steps.flatMap((ms, i) => (ms > 0 && ms <= limits[i] ? [[times[i], times[i + 1]]] : []));
+    for (const [a, b] of outages) { holes.push({ from: a, to: b, why: 'database' }); told.push([a, b === null ? Infinity : b]); }
+    steps.forEach((ms, i) => {
+        if (ms <= limits[i]) return;
+        let start = times[i];
+        const gap = (end) => { if (end - start > limits[i]) { holes.push({ from: start, to: end, why: 'nothing' }); told.push([start, end]); } };
+        for (const [a, b] of [...told].sort((x, y) => x[0] - y[0])) if (a < times[i + 1] && b > start) { gap(a); start = b; }
+        gap(times[i + 1]);
+    });
     return holes.filter((h) => h.from < to && (h.to === null || h.to > from)).sort((a, b) => a.from - b.from);
 }
 
@@ -122,7 +124,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
         part(async () => {
             const [rounds, outages] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(OUTAGES_SQL, OUTAGE_FINGERPRINT, date(to), date(from))]);
             if (rounds.length > MAX_ROUNDS) throw new Error('too many health rounds in one day');
-            return { rounds: rounds.map((r) => +r.checked_at).sort((a, b) => a - b), outages: outagesOf(outages), every: every() };
+            return { rounds: rounds.sort((a, b) => a.id - b.id).map((r) => +r.checked_at), outages: outagesOf(outages), every: every() };
         }),
         part(async () => {
             const holdMs = 2 * Math.max(every(), 5 * MIN); // as long as one snapshot counts in the impact of an incident
@@ -133,7 +135,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     const apart = (row) => Math.abs(row.received_at - q.at), time = (row) => (row ? +row.received_at : null);
     const page = near ? { at, traces: [...later, ...earlier].sort((a, b) => apart(a) - apart(b)).slice(0, PAGE), before: time(earlier[0]), after: time(later[0]) } : pageOf(later);
     // the stretches without a record stand between the rows of the list, so none is told that lies outside of it
-    const times = near ? page.traces.map(time) : [], known = seen && seen.rounds.length > 0 && seen.rounds[0] <= q.from;
+    const times = near ? page.traces.map(time) : [], known = seen && seen.rounds.some((t) => t <= q.from);
     return {
         ...page, from: q.from, to: q.to, count, around, kept_days: KEEP_DAYS, off: !recording(),
         recording: seen && { known, holes: holesOf({ ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times))) }
