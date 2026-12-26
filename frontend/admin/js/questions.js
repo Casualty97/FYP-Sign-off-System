@@ -738,11 +738,11 @@ async function deleteQuestion(questionId) {
                 if (await loadQuestionManagementData()) setQuestionStatus('error', data.now ? 'Not deleted. ' + questionNews(seen, data.now) : 'This question was already deleted.');
                 // <Jun Kai end>
             } else {
-                setQuestionStatus('error', 'The question was not deleted: ' + (data.error || 'unknown error')); // <Jun Kai/>
+                setQuestionStatus('error', data.unknown ? data.error : 'The question was not deleted: ' + (data.error || 'unknown error')); // <Jun Kai/>
             }
         } catch (error) {
             console.error('Error deleting question:', error);
-            setQuestionStatus('error', 'The question was not deleted: ' + error.message); // <Jun Kai/>
+            setQuestionStatus('error', 'It is not known whether the question was deleted, because the server did not answer. Load the page again to see whether it is still there.'); // <Jun Kai/>
         }
     }
 }
