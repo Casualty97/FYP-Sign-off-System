@@ -192,6 +192,7 @@ class Page {
         out.layouts = metric('LayoutCount');
         Object.assign(out, await this.evaluate(`({ at: location.pathname + location.hash, started: Math.round(performance.timeOrigin), frames: __lab.frames,
             intervals: __lab.intervals.size, timeouts: __lab.timeouts.size, elements: document.getElementsByTagName('*').length,
+            inside: [...document.querySelectorAll('iframe')].map((f) => { try { return f.contentWindow.location.pathname; } catch { return 'closed to us'; } }).filter((at) => at !== 'blank'),
             signedIn: typeof sessionStorage === 'object' && !!sessionStorage.getItem('loggedUser') })`));
         const alive = await this.living(['EventSource', 'MutationObserver', 'ResizeObserver', 'IntersectionObserver', 'WebGLTexture', 'WebGLBuffer', 'WebGLProgram', 'HTMLCanvasElement', 'HTMLImageElement', 'AbortController']);
         out.eventSources = alive.EventSource;
