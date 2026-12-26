@@ -98,7 +98,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | health | a failed health poll kept the previous green pill and "Checked at" time on screen | health.js 120 | PR #4 |
 | fixed | admin page | showNotification rendered server messages as raw HTML (a duplicate schedule name echoed the typed name) | serverControl.js 740 | PR #4 |
 | fixed | analysis | the qwen, gemma and localgpt engines hard-coded localhost:11434 while the health card reads OLLAMA_URL | routes.js 1881, 1909, 1940 | PR #4 |
-| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices not seen for 30 days make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
+| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices without a name that were quiet for an hour make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
 
 ## Role 1, Zihan (feedback screen, feedback routes, questions, overlays, form UI, pledgeboard)
 
