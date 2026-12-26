@@ -480,10 +480,10 @@ test('the side panel of a visitor has the link, and keeps the keyboard on it whe
 
 test('the email preview adds no step of its own to Back and Forward, and the newest one is shown', async () => {
     const made = (name) => { const frame = { name, hidden: true, cloneNode: () => made(name + ' copy'), replaceWith(next) { if (page.frame === frame) page.frame = next; } }; return frame; };
-    const page = { frame: made('frame') }, first = page.frame, waits = [];
+    const page = { frame: made('frame'), empty: {} }, first = page.frame, waits = [];
     let answer = () => ({ success: true, preview: { html: '<p>Hello</p>' } });
     const ctx = vm.createContext({ console: { ...console, error() {} }, fetch: async () => ({ ok: true, json: async () => answer() }),
-        document: { addEventListener() {}, getElementById: (id) => (id === 'email-preview-frame' ? page.frame : null) } });
+        document: { addEventListener() {}, getElementById: (id) => ({ 'email-preview-frame': page.frame, 'email-preview-empty': page.empty }[id] || null) } });
     ctx.window = ctx;
     vm.runInContext(read('email') + ';globalThis.load = loadEmailPreview', ctx);
     await ctx.load();
@@ -499,7 +499,7 @@ test('the email preview adds no step of its own to Back and Forward, and the new
         await settle();
         for (const i of order) { waits[i]([older, newest][i]); await settle(); }
         await Promise.all(both);
-        assert.equal(page.frame.hidden ? null : page.frame.srcdoc, shown, order.join() + ' ' + shown);
+        assert.deepEqual([page.frame.hidden ? null : page.frame.srcdoc, page.empty.hidden], [shown, shown !== null], order.join() + ' ' + shown);
     }
 });
 
