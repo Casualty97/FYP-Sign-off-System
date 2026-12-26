@@ -177,10 +177,11 @@ test('how many of them are shown is always said, up to 200 rows', async () => {
     // all of the 30 minutes: 20 more with each click, and the keyboard stays on the button or goes to the first new row
     const all = async (n) => {
         const p = await searched(at, near(at, list(20, step), { count: n })), page = (from, more) => ({ at: iso(NOW), traces: list(Math.min(20, n - from), (i) => row(from + i + 1, T(10, 15) + (from + i) * 700)), next: from + 20 < n ? 'n' + (from + 20) : null, ...more });
+        p.inner.scrollTop = 900; // the button is under the list
         await p.press('[data-rf="all"]');
         assert.equal(p.last().url, `/api/admin/twin/find?from=${T(10, 15)}&to=${T(10, 45)}`);
         await p.last().ok(page(0, { ...known, from: T(10, 15), to: T(10, 45), count: n }));
-        assert.equal(p.focused(), 'h4');
+        assert.deepEqual([p.focused(), p.inner.scrollTop], ['h4', 0], 'another list begins at its top');
         const heads = [p.found().split(' 10:15:00 am')[0]];
         for (let from = 20; p.html().includes('data-rf="more"'); from += 20) {
             p.inner.scrollTop = 700;

@@ -58,6 +58,7 @@ async function rfFindAsk(kind, query) {
     rfPaintSheet();
     if (rf.openId) return; // a journey was opened from the list meanwhile
     // the button that was pressed is gone: the keyboard goes on at the first new row, or at the top of the new list
+    if (had && last === null) document.getElementById('mt-journey-in').scrollTop = 0;
     if (had && !box.contains(document.activeElement)) ((last !== null && box.querySelector('[data-trace="' + CSS.escape(last) + '"] ~ [data-trace]')) || box.querySelector('h4'))?.focus({ preventScroll: true });
     rfAloud(rfFoundHead(f.list).filter(Boolean).join('. '));
 }
