@@ -120,7 +120,7 @@ function undo(id, who, { file = FILE, at = Date.now() } = {}) {
     } catch (error) {
         return { status: error.status || 500, error: error.forStaff || 'The policies could not be saved.' };
     }
-    openState.reset();
+    openState.noteChange({ readPolicies: () => change.after }, () => `${who} put back the policies from before a change: ${summary(change.after, change.before)}`);
     try {
         return { status: 200, change: record({ who, before: change.after, after: change.before, at, undoOf: change.id, file }) };
     } catch (error) {
@@ -148,6 +148,57 @@ function keep(id, who, { file = FILE, at = Date.now() } = {}) {
 // The page sends this back with the button, so the button never saves another list than the one it was shown for
 const keyOf = (schedules) => crypto.createHash('sha256').update(JSON.stringify(schedules)).digest('hex').slice(0, 16);
 
+// A page sends the key of what it had read with every change, so a change made on an older state is refused instead of
+// taking back the change of somebody faster. The key is made of what the policies say, not of the date of a save: dates
+// have whole seconds, and a policy that says the same again is the same. It is cleaned like a save cleans it, and a policy
+// without a colour has the one that the page draws, because the form saves that one
+function contentOf(p) {
+    const said = policies.normalize({ ...p, all_day: p.all_day === true || p.start_time === p.end_time }).policy || p;
+    const colour = said.color || policies.COLORS[Math.abs(Number(p.id) || 0) % policies.COLORS.length];
+    return [p.id, colour, policies.actionOf(p), policies.isEnabled(p), ...policies.FIELDS.filter((f) => !['action', 'is_active', 'color'].includes(f)).map((f) => said[f] || null)];
+}
+const policyKey = (p) => (p ? keyOf(contentOf(p)) : null);
+const listKey = (list) => keyOf(list.map(contentOf));
+const forPage = (list) => ({ key: listKey(list), schedules: list.map((p) => ({ ...p, action: policies.actionOf(p), key: policyKey(p) })) });
+
+const OLD_PAGE = 'This page is older than the last update of the kiosk, so nothing was changed. Load it again (F5), then make the change once more.';
+
+// null while `seen`, the key the page had, is still the key of the policy with this id (without an id: of the whole list).
+// If not: { status, body } of the refusal, with who was faster when the list of changes above leads up to the state of now
+function newer(list, seen, id) {
+    const find = (from) => from.find((p) => Number(p.id) === id);
+    const keyIn = (from) => (id === undefined ? listKey(from) : policyKey(find(from)));
+    const now = keyIn(list);
+    const gone = now === null;
+    if (!gone && typeof seen !== 'string') return { status: 409, body: { error: OLD_PAGE } };
+    if (!gone && now === seen) return null;
+    const since = [];
+    let at = now;
+    for (const c of readAll().reverse()) {
+        const known = areObjects(c.before) && areObjects(c.after) && c.who && !Number.isNaN(new Date(c.at).getTime());
+        if (!known || keyIn(c.after) !== at) { since.length = 0; break; } // changed without a record in between
+        if (keyIn(c.before) === at) continue;
+        since.unshift(c);
+        at = keyIn(c.before);
+        if (id !== undefined || at === seen) break;
+    }
+    if (id === undefined && at !== seen) since.length = 0;
+    const when = (c) => {
+        const date = new Date(c.at);
+        const time = date.toLocaleString('en-SG', { hour: 'numeric', minute: '2-digit' });
+        return policies.localYmd(date) === policies.localYmd(new Date()) ? `at ${time}` : `on ${date.toLocaleString('en-SG', { day: 'numeric', month: 'short' })} at ${time}`;
+    };
+    const [last] = since;
+    if (gone) return { status: 404, body: { gone: true, error: last ? `${last.who} deleted "${find(last.before).schedule_name}" ${when(last)}.` : 'This policy is not in the list any more.' } };
+    if (id !== undefined) {
+        const name = `"${find(list).schedule_name}"`;
+        return { status: 409, body: { changed: true, policy: forPage([find(list)]).schedules[0],
+            error: last ? `${last.who} ${find(last.before) ? `changed ${name}` : `put ${name} back`} ${when(last)}, after this page had read it.` : `${name} was changed after this page had read it. Who changed it is not known.` } };
+    }
+    const told = since.slice(-3).map((c) => `${c.who} ${c.summary} ${when(c)}`).join(', ') + (since.length > 3 ? `, and ${since.length - 3} more before that` : '');
+    return { status: 409, body: { changed: true, error: `The list was changed after this page had read it${told ? `: ${told}.` : '. Who changed it is not known.'}` } };
+}
+
 // What a System Admin can save while the policy file is damaged or gone, for the button under its note: { label, ask,
 // schedules, key }, or null. The policies this server read last, or after a restart the ones after the newest change here.
 // When that is not known either, nothing is offered: an empty list would look like a repair and lose every policy.
@@ -170,14 +221,24 @@ function saveAgain({ file = FILE } = {}) {
 
 // in front of the policy routes: the list before, and the change once the save answered with success
 function middleware(req, res, next) {
-    if (req.method === 'GET' || req.url === '/again') return next(); // putting the policies back is no change of them
+    if (req.method === 'GET' || ['/again', '/check'].includes(req.url)) return next(); // putting the policies back is no change of them, and a check saves nothing
     const { schedules, unknown } = control.readSchedulesConfig();
     if (unknown) return next(); // the list before is not known
     const before = copy(schedules);
+    let after = before;
+    const json = res.json.bind(res);
+    const who = (req.session && req.session.user && req.session.user.username) || 'unknown';
+    // read before anybody else can change it. The list goes back with the answer, for the next change of the same page
+    res.json = (body) => {
+        if (!body || !body.success) return json(body);
+        after = copy(control.readSchedulesConfig().schedules);
+        openState.noteChange({ readPolicies: () => before }, () => `${who} ${summary(before, after)}`);
+        return json({ ...body, ...forPage(after) });
+    };
     res.on('finish', () => {
         if (res.statusCode < 200 || res.statusCode >= 300) return;
         try {
-            const entry = record({ who: req.session && req.session.user && req.session.user.username, before, after: control.readSchedulesConfig().schedules });
+            const entry = record({ who, before, after });
             if (entry) console.log(`🕒 Operating Hours: ${entry.who} ${entry.summary}`);
         } catch (error) {
             console.error('⚠️ Could not record the Operating Hours change:', error.message);
@@ -186,5 +247,5 @@ function middleware(req, res, next) {
     next();
 }
 
-module.exports = { record, pending, lastUndo, undo, keep, saveAgain, middleware, summary, readAll, FILE };
+module.exports = { record, pending, lastUndo, undo, keep, saveAgain, middleware, summary, readAll, forPage, newer, FILE };
 // <Jun Kai end>

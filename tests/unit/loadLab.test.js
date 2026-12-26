@@ -397,7 +397,7 @@ test('run options take whole numbers in range and refuse anything else instead o
     assert.deepEqual(given.options, { steps: [1, 8, 40], perTablet: 50, repeat: 3, warmUp: 0, recovery: false });
     assert.deepEqual(from({ full: true }).options.steps, lab.STEPS_FULL);
     assert.deepEqual(from({ 'per-tablet': '100' }).options.perTablet, 100);
-    for (const [name, raw] of [['per-tablet', '0'], ['per-tablet', '101'], ['per-tablet', 'abc'], ['per-tablet', '2.5'], ['per-tablet', true], ['per-tablet', ''],
+    for (const [name, raw] of [['per-tablet', '0'], ['per-tablet', '501'], ['per-tablet', 'abc'], ['per-tablet', '2.5'], ['per-tablet', true], ['per-tablet', ''],
         ['per-tablet', '1e1'], ['per-tablet', '0x10'], ['per-tablet', ' 5'], ['per-tablet', '+5'],
         ['repeat', '0'], ['repeat', '6'], ['warm-up', '-1'], ['warm-up', '21']]) {
         const { problems } = from({ [name]: raw });
