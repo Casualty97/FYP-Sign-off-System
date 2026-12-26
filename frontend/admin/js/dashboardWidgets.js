@@ -745,8 +745,9 @@ const dashboardWidgets = (function () {
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
         onChange: (fn) => { changed = fn; },
         signOff: (said) => { signOff = said; changed('signOff', true); },
-        // how long ago an entry last came back (Infinity before its first load), and whether a load was answered 401
-        age: (name) => (held[name] && held[name].at ? Date.now() - held[name].at : Infinity),
+        // how long ago an entry last came back, and whether a load was answered 401. Infinity before its first load and
+        // after a failed one, so the slow numbers are asked for again at the next refresh and not 5 minutes later
+        age: (name) => (held[name] && held[name].at && !held[name].failed ? Date.now() - held[name].at : Infinity),
         signedOut: () => signedOut,
         setDailyKind: (kind) => { if (kind === 'bar' || kind === 'line') dailyKind = kind; },
         setMayOpen: (fn) => { mayOpen = fn; }
