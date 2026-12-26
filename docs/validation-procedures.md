@@ -1507,10 +1507,15 @@ the times of the incident, and whether N matches the minutes you measured.
 
 ### Drill E: start the kiosk while MySQL is stopped (test VM or spare PC only)
 
-This is what happens after a power cut when Windows is ready long before MySQL. Both servers have to wait for MySQL
-however long it takes (`backend/core/db.js`), and everything has to work once it is there.
+This is what happens after a power cut when Windows is ready long before MySQL and the servers are started with
+`startAll.js`. Both servers have to wait for MySQL however long it takes (`backend/core/db.js`), and everything has to
+work once it is there.
 
-Steps, in PowerShell opened with "Run as administrator". `start-kiosk.cmd` is not used, because it starts MySQL first:
+The drill does not cover `start-kiosk.cmd`, the start file of an installed kiosk. That file starts MySQL itself and
+waits for it for 90 seconds. When MySQL is not there by then, it says "The kiosk's database did not start" and waits for
+a key, and the two servers are not started at all.
+
+Steps, in PowerShell opened with "Run as administrator":
 
 1. Stop the kiosk with Ctrl+C. Then stop MySQL, note the time and start the two servers:
 
@@ -1537,7 +1542,8 @@ What should show:
 - Before step 3: the window of the servers prints 3 lines "Error connecting to MySQL database" for each server and
   then "Still waiting for MySQL" about once a minute. It never prints "Process ended". The tablet says "The kiosk is
   offline" after 30 seconds, and the sign in says that the database is not answering.
-- After step 3: "Connected to MySQL database" once for each server, within about 10 seconds. The tablet loads its page
+- After step 3: "Connected to MySQL database" once for each server, within about 10 seconds after MySQL takes
+  connections (MySQL needs some seconds for its own start, and longer after a power cut). The tablet loads its page
   again by itself and shows the questions. The sign off is saved and its leaf shows on the tree. "System Health"
   shows the MySQL card and the kiosk server card as working at the next check.
 
