@@ -140,7 +140,7 @@ function miLook(inc) {
 const MI_NO_READING = {
     services: ['There is no new System Health check to compare.', 'Open System Health to see when it last ran.'],
     path: ['There is no new check of the sign off to compare.', 'Press Check now.'],
-    tablets: ['No tablet has a name now, and only named tablets are watched.', 'Give the tablet a name on System Health.'],
+    tablets: ['No tablet has a name now, and only named tablets are watched.', 'A tablet that is still in use needs a name on System Health.'],
     logs: ['There is no log of the servers to read yet.', '']
 };
 function miWhyOld(inc) {
@@ -166,6 +166,14 @@ function miWhyOld(inc) {
     if (own.state === 'muted' && (own.key === 'spike' || own.key === 'timeOfDay')) return ['The server PC started or woke up a short while ago, and its readings settle first.', 'Nothing to do now. The checks go on by themselves.'];
     if (own.key === 'tablets' && /^Watching again/.test(own.note || '')) return ['The checks went on a short while ago, and a tablet counts as offline only after some quiet minutes.', 'Nothing to do now. The next checks tell.'];
     return null;
+}
+
+// A silent tablet while the checks pause by themselves (the kiosk is closed, or has just opened) or while no tablet has a name
+// (the last one is not in use any more): nobody watches it now, so the panel sends nobody to it either
+function miTabletRests(inc) {
+    if (inc.detector !== 'tablets' || miLook(inc) !== 'old') return false;
+    const why = miWhyOld(inc) || ['', ''];
+    return why === MI_NO_READING.tablets || /^Nothing to do now/.test(why[1]);
 }
 
 // The time of a System Health check that found the kiosk server down again after the checks of a fix had passed, or 0. The
@@ -458,8 +466,11 @@ function miFixResult(inc, data) {
 // ---- what a fault means ----
 
 // The feedback form asks for its questions once, when it opens. A tablet that opened it during the fault stays without them, also
-// after the server gives them again, and no check sees that. Said until a day after the end; '' for every other incident
+// after the server gives them again, and no check sees that. Said until a day after the end. The other sentence
+// is for the incident of all tablets; '' for every other incident
 function miTabletsAfter(inc) {
+    // the incident for all tablets is over with the first one that reports
+    if (inc.detector === 'tablets' && inc.kind === 'all-offline' && !miDone(inc) && miLook(inc) === 'gone') return 'At least one tablet reports again. Each one that is still silent has an incident of its own.';
     const lost = inc.detector === 'path' && inc.subject === 'questions' && !inc.test && inc.verdict !== 'false-alarm' && !(miDone(inc) && Date.now() - miMs(inc.resolved_at) > MI_DAY);
     return lost ? 'Open the kiosk page again on each tablet where the questions are missing.' : '';
 }
@@ -619,8 +630,10 @@ function miStepsOf(data, afterFail) {
     const help = data && data.help;
     if (!help) return '';
     const fallback = help.fallback && Array.isArray(help.fallback.steps) && help.fallback.steps.length ? help.fallback.steps : null;
-    return incidentStepsList((afterFail && fallback ? fallback : Array.isArray(help.steps) ? help.steps : []).filter((step) => !step || step.means !== true));
+    return incidentStepsList((afterFail && fallback ? fallback : Array.isArray(help.steps) ? help.steps : []).filter((step) => !step || step.means !== true), true, data.incident ? data.incident.id : '');
 }
+// the card of a silent tablet stands in the incident file too, '' for every other help
+const miCardOf = (data) => (data && data.help && (data.help.steps || []).some((step) => step && step.cases) ? miStepsOf(data, false) : '');
 
 // under a start or checks that failed: what a person can try, and when the fix runs again by itself (fix null: it does not)
 function miNextHtml(steps, fix) {
@@ -678,6 +691,7 @@ function miFixHtml(inc, data) {
         const tablets = miTabletsAfter(inc);
         return '<div class="mt-do"><p class="mt-go-q">' + (tablets ? 'Look at each tablet' : 'Nothing to do now') + '</p><p class="mt-go-why">' + (tablets ? tablets + ' ' : '') + 'The newest check did not find the fault any more.' + (inc.look === 'gone' ? ' When it stays that way, the incident closes by itself.' : '') + '</p></div>';
     }
+    if (miTabletRests(inc)) return '<div class="mt-do"><p class="mt-go-q">Nothing to do now</p><p class="mt-go-why">What to do stands here again when a check finds the tablet silent.</p></div>';
     if (fix && fix.state === 'offer') {
         let say = miNextWords(fix, admin);
         if (fix.test) say += admin ? ' This is a test incident, so approving it starts nothing.' : ' This is a test incident, so nothing is started.';
@@ -1985,13 +1999,13 @@ function miFileShort(key, inc, extra, end) {
     const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
     const effect = miEffectRows(inc)[0][1];
     const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
-    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over', none = (done || rest) && miTabletsAfter(inc) || 'Nothing now.';
+    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over' || miTabletRests(inc), none = (done || rest) && miTabletsAfter(inc) || 'Nothing now.';
     const rows = [
         ['What happened', effect + (cause ? ' ' + cause : '')],
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
         test ? null : ['What visitors met', extra.error ? 'It could not be read.' : !extra.file ? 'Counting the sign offs.' : met ? met.lead : ''],
         ['What to do', done ? none + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 2.' : '')
-            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? none : '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
+            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? none : miCardOf(miData(key)) || '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
     ].filter((row) => row && row[1]);
     return '<dl class="mt-short">' + rows.map(([name, text, html]) => '<div><dt>' + name + '</dt><dd>' + (html ? text : miEsc(text)) + '</dd></div>').join('') + '</dl>';
 }
@@ -2148,6 +2162,11 @@ function miAct(event) {
         case 'open-inc': if (el.dataset.inc) miShowFault(el.dataset.inc); break;
         case 'again': mtCheckNow().then(() => loadIncidents(true)); break;
         case 'ask': if (id) askIncidentAdvice(id, el); break;
+        case 'card-all': {
+            const lines = [...el.closest('.inc-card').querySelectorAll('details')], open = lines.some((line) => !line.open);
+            lines.forEach((line) => { line.open = open; });
+            break;
+        }
         case 'approve': if (id) openIncidentApprove(id); break;
         case 'false': if (id) miAskFalse(id, el); break;
         case 'file': if (id) miOpenFile(id); break;
