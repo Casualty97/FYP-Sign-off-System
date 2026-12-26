@@ -97,7 +97,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     page.frames = Object.fromEntries(frames.map(([id, name]) => [id, { desktop_filename: `${id}.png`, mobile_filename: `${id}.png`, display_name: name }]));
     run('overlayData = given.frames');
     for (const [id, name] of frames) {
-        const frame = Object.assign(makeElement(id), { querySelector: () => ({ textContent: name }) });
+        const frame = Object.assign(makeElement(id), { dataset: { themeId: id }, querySelector: () => ({ textContent: name }) });
         frame.onclick = () => { context.given.picked = [id, frame]; run('selectTheme(given.picked[0], given.picked[1])'); };
         lists.frames.push(frame);
     }
@@ -231,6 +231,21 @@ test('a beauty filter that the settings switch off stays off for the next visito
         const page = openPage({ settings: { photoSettings, featureFlags } });
         page.run("setBeautyFilterSetting('strong'); submitAnother()");
         assert.deepEqual([page.run('beautyFilterEnabled'), page.run('beautyFilterStrength')], [on, 'medium']);
+    }
+});
+
+test('two photo frames with the same name are told apart, in the list as the page builds it', async () => {
+    for (const [wanted, first] of [['second', 'second'], ['gone', 'first'], [undefined, 'first']]) {
+        const page = openPage({ frames: [], settings: { visualAssets: { defaultOverlayTheme: wanted } } });
+        const overlays = ['first', 'second'].map((id) => ({ theme_id: id, display_name: 'RP Theme', desktop_filename: `${id}.png`, mobile_filename: `${id}.png` }));
+        page.answer = async () => ({ ok: true, json: async () => ({ success: true, overlays }) });
+        page.get('overlay-options').appendChild = (frame) => page.lists.frames.push(frame);
+        page.run('kioskParametersLoadPromise = null; buildThemeThumbnail = () => ""; loadOverlayOptions()');
+        await page.pass(200);
+        assert.equal(page.run('selectedTheme'), first);
+        page.lists.frames[wanted === 'second' ? 0 : 1].onclick();
+        page.run('submitAnother()');
+        assert.equal(page.run('selectedTheme'), first);
     }
 });
 

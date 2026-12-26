@@ -36,6 +36,7 @@ async function loadOverlayOptions() {
                 const themeOption = document.createElement('div');
                 themeOption.className = 'theme-option';
                 themeOption.onclick = () => selectTheme(overlay.theme_id, themeOption);
+                themeOption.dataset.themeId = overlay.theme_id; // <Jun Kai/> nextVisitor.js
                 
       
                  // Thumbnail of the real frame image for this device (replaces the plain colour box) - zihan
