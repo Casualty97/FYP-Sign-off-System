@@ -95,7 +95,7 @@ test('the totals add down time over watched time and count hours only for days w
     assert.deepEqual([t.days, t.known, t.notKept, t.unwatched], [7, 6, 1, 1]);
     assert.equal(t.watched, 4 * 86400 + 43200);
     assert.equal(Math.round(t.uptime * 1000) / 1000, Math.round(((t.watched - 1200) / t.watched) * 100000) / 1000);
-    assert.equal(card.line(t), 'Up 99.7% of the time watched in the past 7 days (108 h of 144 h). No faults.');
+    assert.equal(card.line(t, '8 am today'), 'Up 99.7% of the time watched in the 7 days up to 8 am today (108 h of 144 h). No new faults.');
     assert.ok(card.notes(t).includes('Down for 20 min in all.'));
     const notes = card.notes(t);
     assert.ok(notes.some((s) => s.startsWith('1 day had no watched time kept')));
@@ -112,7 +112,7 @@ test('days worked out by older rules are shown but left out of the totals', () =
 test('the line never claims more than the stored days hold', () => {
     assert.equal(card.line(totals([])), 'No day counted by the current rules yet.');
     // days whose faults were not kept say nothing about faults, and never "No faults"
-    assert.equal(card.line({ ...totals(week({})), faultsKnown: 0, faults: 0 }), 'No down time seen in the time watched in the past 7 days (168 h of 168 h).');
+    assert.equal(card.line({ ...totals(week({})), faultsKnown: 0, faults: 0 }, '8 am today'), 'No down time seen in the time watched in the 7 days up to 8 am today (168 h of 168 h).');
     const unkept = { watched_seconds: null, down_seconds: null, uptime_pct: null };
     assert.equal(card.line(totals(week(Object.fromEntries(['09', '10', '11', '12', '13', '14', '15'].map((d) => [d, unkept]))))),
         'The watched time of these days was not kept.');
@@ -121,14 +121,34 @@ test('the line never claims more than the stored days hold', () => {
         'No health check was saved on these days.');
 });
 
+test('the line says up to when it counts, that only new faults are in it, and which days are missing', () => {
+    // a fault that began at 9 am today, or a tablet offline since before these days, is in none of them
+    assert.equal(card.line(totals(week({}).slice(0, 6)), '8 am today'), 'No down time seen in the time watched in the 7 days up to 8 am today (144 h of 144 h). No new faults. 1 day is not counted yet.');
+    const zone = process.env.TZ;
+    process.env.TZ = 'Asia/Singapore';
+    try {
+        const at = (now) => card.upTo(card.pick(week({}), now), now);
+        assert.equal(at(Date.parse('2026-12-16T02:00:00Z')), '8 am today', '10 am in Singapore');
+        assert.equal(at(Date.parse('2026-12-16T17:00:00Z')), '8 am on Wed 16 Dec', '1 am the next day: the UTC day is not over yet');
+        process.env.TZ = 'Asia/Kolkata';
+        assert.equal(at(Date.parse('2026-12-16T02:00:00Z')), '5:30 am today');
+    } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+    assert.match(src, /R\.line\(t, R\.upTo\(days, Date\.now\(\)\)\)/);
+});
+
 test('the line says how many faults have a recover time and the notes say the same for detect', () => {
     const t = totals(week({
         11: { faults_opened: 1, detect_n: 1, detect_sum_seconds: 40, recover_n: 1, recover_sum_seconds: 900, recover_max_seconds: 900 },
         14: { faults_opened: 2, recover_n: 1, recover_sum_seconds: 842, recover_max_seconds: 842 }
     }));
-    assert.equal(card.line(t), 'No down time seen in the time watched in the past 7 days (168 h of 168 h). 3 faults.');
+    assert.equal(card.line(t, '8 am today'), 'No down time seen in the time watched in the 7 days up to 8 am today (168 h of 168 h). 3 new faults.');
     const notes = card.notes(t);
-    assert.ok(notes.includes('It took 15 min on average to recover from a fault.'));
+    assert.ok(notes.includes('It took 15 min of watched time on average until a fault counted as recovered, the longest 15 min.'));
+    // most of that time can be the wait before an incident closes, so the wait is named
+    assert.ok(card.notes(t, 10).includes('It took 15 min of watched time on average until a fault counted as recovered, the longest 15 min. That includes the wait at the end: an incident only closes once the fault has stayed away for 10 minutes (as it is set now).'));
+    assert.ok(card.notes(t, 1).some((s) => s.includes('stayed away for 1 minute (as')));
+    assert.equal(rel.getState().quietMinutes, require('../../backend/features/aiops/settings').DEFAULTS.clearAfterMinutes, 'the server names the wait');
+    assert.match(src, /R\.notes\(t, mtr\.data\.recorder && mtr\.data\.recorder\.quietMinutes\)/);
     assert.ok(notes.includes('Time to recover is known for 2 of 3 faults: a fault that is still open, or that was written after it was over, has none.'));
     assert.ok(notes.some((s) => s.startsWith('Time to detect is known for 1 of 3 faults (40 s on average)')));
 });
