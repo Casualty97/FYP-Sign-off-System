@@ -37,7 +37,7 @@ test('a stretch without a record names its times, and never claims more than wha
         ['it ended before the window', { rounds: every5(T(9, 0), NOW, [T(9, 30)]), outages: [[T(9, 30), T(9, 34)]] }, W, []],
         ['an outage and a second stretch', { rounds: every5(T(10, 10), NOW, [T(10, 20), T(10, 40)]), outages: [[T(10, 18), T(10, 23)]] }, W, ['10:18 am to 10:23 am: ' + AWAY, '10:35 am to 10:45 am: ' + OFF]],
         ['less than a minute, or the clock was set back meanwhile', { rounds: every5(T(10, 10), NOW), outages: [[T(10, 25, 5), T(10, 25, 50)], [T(10, 40), T(10, 40)]] }, W, ['Around 10:25 am: ' + AWAY, 'Around 10:40 am: ' + AWAY]],
-        ['the admin server was started again', { rounds: every5(T(9, 0), NOW), outages: [[T(10, 21, 30), T(10, 25, 10), 'restart']] }, W, ['10:21 am to 10:25 am: the kiosk was starting again, and the tablets could not reach it. A form sent then did not arrive.']],
+        ['the admin server was started again', { rounds: every5(T(9, 0), NOW), outages: [[T(10, 21, 30), T(10, 25, 10), 'restart']] }, W, ['10:21 am to 10:25 am: the kiosk was starting again, and the tablets could not reach it. A form sent from a tablet then did not arrive.']],
         ['an update was put back', { rounds: every5(T(9, 0), NOW), outages: [[T(10, 21), T(10, 26), 'update']] }, W, ['10:21 am to 10:26 am: an update ran and was put back. The kiosk was stopped for a part of it, and a form sent while it was stopped did not arrive.']]
     ];
     for (const [name, { rounds, every = 5 * MIN, outages = [] }, [from, to], want] of cases) {
