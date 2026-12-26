@@ -251,7 +251,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: refused ? { ...anomaly.evidence, refused: true } : anomaly.evidence });
         if (worse) {
             fields.severity = anomaly.severity;
-            await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity }, at);
+            await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity, title: anomaly.title }, at);
             seenAt.set(incident.id, ms(at));
         }
         const lastSeen = ms(incident.last_seen_at), age = ms(at) - ms(incident.opened_at);
