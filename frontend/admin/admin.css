@@ -11358,6 +11358,21 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* part 7 of the incident file, what staff checked with the step by step help below */
 .mt-checked .mt-walk-list, .mt-checked .mt-log { margin: 5px 0; }
 .mt-checked .mt-walk-read { background: var(--wg-well); }
+/* "Find a sign off" in the sheet of the journey (maintenanceFind.js): the day and the time, and the list under them */
+.rf-find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; min-width: 0; margin: 2px 0 12px; padding: 0; border: 0; }
+.rf-find legend { margin-bottom: 6px; padding: 0; font-size: 14px; }
+.rf-found { padding: 10px 13px; border: 1px solid var(--wg-line); border-radius: 12px; }
+.rf-found[aria-busy="true"] > .rf-list { opacity: 0.55; }
+.rf-found h4 { margin: 0 0 4px; font-size: 14px; font-weight: 700; line-height: 1.45; }
+.rf-found h4:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; border-radius: 4px; }
+.rf-found h4 small { margin-left: 5px; font-size: 14px; font-weight: 400; color: var(--wg-soft); }
+.rf-found p { margin: 6px 0; font-size: 14px; line-height: 1.45; text-wrap: pretty; }
+.rf-found .rf-hole { margin: 0; padding: 8px 0 8px 20px; border-top: 1px solid var(--wg-line); color: var(--wg-soft); }
+.rf-found .rf-row small { display: block; font-size: 13px; font-weight: 400; color: var(--wg-soft); }
+.rf-found .mt-btn { margin: 6px 0 2px; }
+.rf-foot .ui-link, .rf-back { font-size: 14px; }
+.rf-back { justify-self: start; }
+@media (min-width: 561px) { .rf-found .rf-row { grid-template-columns: 8px 92px minmax(0, 1fr) auto 10px; } }
 /* the step by step help for a slow database (maintenanceGuide.js). A lead is amber and never red. A check without a
    result is an outline, so it never reads like a finding. A check that found nothing keeps the grey tag: green would
    read as ruled out, and it only says what is recorded */
@@ -11374,19 +11389,4 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* what the server said to a press, under the buttons, and the results of a step that was not saved for sure */
 .mt-walk-note { margin-top: 7px; padding: 5px 9px; border-radius: 8px; background: color-mix(in srgb, var(--wg-amber) 16%, transparent); font-size: 13px; line-height: 1.38; }
 .mt-walk-unsaved { margin-top: 7px; padding: 6px 9px 7px; border: 1px dashed color-mix(in srgb, var(--wg-graphite) 35%, transparent); border-radius: 10px; }
-/* "Find a sign off" in the sheet of the journey (maintenanceFind.js): the day and the time, and the list under them */
-.rf-find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; min-width: 0; margin: 2px 0 12px; padding: 0; border: 0; }
-.rf-find legend { margin-bottom: 6px; padding: 0; font-size: 14px; }
-.rf-found { padding: 10px 13px; border: 1px solid var(--wg-line); border-radius: 12px; }
-.rf-found[aria-busy="true"] > .rf-list { opacity: 0.55; }
-.rf-found h4 { margin: 0 0 4px; font-size: 14px; font-weight: 700; line-height: 1.45; }
-.rf-found h4:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; border-radius: 4px; }
-.rf-found h4 small { margin-left: 5px; font-size: 14px; font-weight: 400; color: var(--wg-soft); }
-.rf-found p { margin: 6px 0; font-size: 14px; line-height: 1.45; text-wrap: pretty; }
-.rf-found .rf-hole { margin: 0; padding: 8px 0 8px 20px; border-top: 1px solid var(--wg-line); color: var(--wg-soft); }
-.rf-found .rf-row small { display: block; font-size: 13px; font-weight: 400; color: var(--wg-soft); }
-.rf-found .mt-btn { margin: 6px 0 2px; }
-.rf-foot .ui-link, .rf-back { font-size: 14px; }
-.rf-back { justify-self: start; }
-@media (min-width: 561px) { .rf-found .rf-row { grid-template-columns: 8px 92px minmax(0, 1fr) auto 10px; } }
 /* <Jun Kai end> */
