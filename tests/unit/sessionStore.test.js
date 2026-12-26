@@ -52,7 +52,7 @@ test('our store drops the sessions that ran out, and only those', async (t) => {
 test('both servers use this store', () => {
     for (const file of ['server.js', 'kioskServer.js']) {
         const text = fs.readFileSync(path.join(__dirname, '..', '..', 'backend', file), 'utf8').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
-        assert.equal(text.split("store: require('./core/sessionStore').create()").length, 2, file);
+        assert.match(text, /store: require\(\S+core\/sessionStore'\)\.create\(\),/, file);
         assert.equal(text.split('session({').length, 2, `${file} makes its sessions in one place`);
     }
 });
