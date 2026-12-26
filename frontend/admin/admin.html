@@ -518,7 +518,7 @@
                         </div>
 
                         <div class="ui-pager">
-                            <span><span id="feedback-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="feedback-status" role="status"></span></span>
+                            <span><span id="feedback-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="feedback-status" role="status"></span><span class="ui-pager-status" id="feedback-loading" role="status"></span></span>
                             <span class="ui-pager-buttons">
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="prevFeedbackPage()" id="prev-feedback-btn" disabled>Previous</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="nextFeedbackPage()" id="next-feedback-btn" disabled>Next</button>
@@ -2568,7 +2568,7 @@
                         </div>
 
                         <div class="ui-pager">
-                            <span><span id="archive-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="archive-status" role="status"></span></span>
+                            <span><span id="archive-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="archive-status" role="status"></span><span class="ui-pager-status" id="archive-loading" role="status"></span></span>
                             <span class="ui-pager-buttons">
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="prevArchivePage()" id="prev-archive-btn" disabled>Previous</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="nextArchivePage()" id="next-archive-btn" disabled>Next</button>
@@ -2634,7 +2634,7 @@
                             <label class="ui-search">
                                 <span class="ui-sr-only">Search the audit log</span>
                                 <span class="ui-search-icon" data-fb-icon="search"></span>
-                                <input type="search" id="audit-search-input" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
+                                <input type="search" id="audit-search-input" maxlength="200" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
                             </label>
                             <button type="button" class="ui-filter" id="audit-date-button" popovertarget="audit-date-pop" aria-haspopup="dialog">
                                 <span data-fb-icon="calendar"></span><span id="audit-date-label">Any date</span>
@@ -3084,7 +3084,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Badge Emails</h2>
-                            <p>The email a visitor gets with each badge.</p>
+                            <p>The email a visitor gets with each badge. The kiosk names the badge in the thank you email instead, so visitors do not see these texts at the moment.</p>
                         </div>
                         <div class="be-actions">
                             <button class="ui-btn ui-btn-secondary" type="button" onclick="loadBadgeEmailTemplates()">Reset</button>
@@ -3609,7 +3609,7 @@
                                             <input type="text" id="param-footerNote" class="ui-input" maxlength="220">
                                         </div>
                                     </div>
-                                    <p class="ui-note">The badge message itself is in <button type="button" class="ui-link" onclick="showPage('badge-email-templates')">Badge Emails</button>.</p>
+                                    <p class="ui-note">The kiosk writes the badge part itself. Visitors do not see the texts of <button type="button" class="ui-link" onclick="showPage('badge-email-templates')">Badge Emails</button> at the moment.</p>
                                 </div>
                             </section>
 
@@ -5349,7 +5349,7 @@
                     </div>
 
                     <!-- <Jun Kai start> History (17 Nov 2026): the automation state and what it did, behind the button at the top.
-                         The ids are the ones of the old Automation card, so loadAutomationStatus fills them as before. -->
+                         The ids are the ones of the old Automation card, so renderAutomationStatus fills them as before. -->
                     <dialog class="inc-drawer" id="schedule-history-drawer" aria-labelledby="schedule-history-title" aria-describedby="schedule-history-sub">
                         <div class="inc-drawer-inner">
                             <div class="inc-drawer-head">
@@ -5669,6 +5669,7 @@
     <script src="/admin/js/maintenanceTimeline.js"></script>
     <script src="/admin/js/maintenanceReliability.js"></script>
     <script src="/admin/js/maintenanceSubmissions.js"></script>
+    <script src="/admin/js/maintenanceSignOff.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->
     <script src="/admin/js/hardware.js"></script>
     <script src="/admin/js/visitorArchive.js"></script>

@@ -22,9 +22,10 @@ const starter = require('./backend/core/starter').createStarter({ root: __dirnam
 function startScript(scriptName) {
 	const child = spawn(process.execPath, [path.join(__dirname, scriptName), ...passedOn], { // <Jun Kai/> passedOn
 		cwd: __dirname,
-		stdio: 'inherit',
+		stdio: ['inherit', 'inherit', 'inherit', 'ipc'], // <Jun Kai/> ipc: the kiosk server says when it answers
 		env: process.env,
 	});
+	child.on('message', (message) => { if (message === 'answers') starter.answered(scriptName); }); // <Jun Kai/>
 
 	child.on('exit', (code, signal) => {
 		// <Jun Kai start>

@@ -748,7 +748,8 @@ function mtTwinReplayNow() {
 const MT_PLAY_SPAN_MS = 24 * 60 * 60 * 1000;
 // a saved moment further than this from a clicked moment is not "that time" any more
 const MT_PLAY_NEAR_MS = 15 * 60 * 1000;
-const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+// 8 days are kept, so a weekday can be there twice: the older one has its date
+const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'short', ...(mtPlayNow() - ms > 6 * 86400000 ? { day: 'numeric', month: 'short' } : {}), hour: 'numeric', minute: '2-digit' });
 // The three stops of an incident (maintenancePlayback.incidentStops), for the incident open at the moment shown. The
 // incident stays chosen while its stops are used, so the row does not vanish once "5 min before" lands outside it.
 const MT_STOP_KEYS = ['before', 'worst', 'after'];
@@ -905,8 +906,8 @@ function mtPlayGo(want, stop) {
 
 // The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times,
 // the chip saying when it came. Only a slider that is still open on the same moment plays them. A chip opens the
-// journey only for a feedback that is still in the Recent feedback list, because the journey reads it from there. No
-// amber "slow" step shows here: that needs each step's usual time, which the playback does not load.
+// journey, by the number of its feedback, because the feedback can be older than the Recent feedback list. No amber
+// "slow" step shows here: that needs each step's usual time, which the playback does not load.
 const MT_PLAY_DOTS = 3;
 const MT_PLAY_SETTLE_MS = 350;
 function mtPlayDots(my, t) {
@@ -916,7 +917,8 @@ function mtPlayDots(my, t) {
         const items = fb.items.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
         const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
         const plans = maintenanceTwinPlan.past(items, (it) => 'Then · ' + clock(it.receivedAt));
-        if (plans.length) mt.twin.pulse(plans, (id) => { if (mt.play === my && rf.traces.has(id)) { mtTwinSmaller(); rfOpen(id); } });
+        const row = (id) => fb.items.find((t) => String(t.id) === id);
+        if (plans.length) mt.twin.pulse(plans, (id) => { if (mt.play === my) { mtTwinSmaller(); rfOpen(id, row(id)); } });
     } catch (err) {
         // a past dot is extra: the playback keeps working without it
         console.error('Playback dots:', err);

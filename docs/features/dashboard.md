@@ -27,7 +27,7 @@ The Dashboard is one board of widgets. Each admin arranges their own board and i
 
 **The widgets and where their numbers come from**
 
-Every widget reads the route its own page already uses, so the Dashboard and that page always show the same numbers.
+Every widget reads a route of the admin pages, most of them the route its own page uses, so both show the same numbers.
 
 | Group | Widgets | Routes |
 |---|---|---|
@@ -39,6 +39,24 @@ Every widget reads the route its own page already uses, so the Dashboard and tha
 | Shortcuts | Quick actions | none |
 
 The Hardware widget uses the colours of the Hardware page for each part (CPU, memory, disk, GPU). The System Health widget leaves out the checks the admin removed on the System Health page, so both pages count the same checks.
+
+The Visitors widget counts two things and its words say which: the visitors who left feedback are people, and the other three numbers count sign offs, so somebody who came twice is one visitor with two sign offs. A sign off is not a proof that somebody was in the centre at that time.
+
+**What counts as feedback of a day** (backend/features/admin/signOffDays.js, tests in tests/unit/signOffDays.test.js)
+
+Feedback today, This month, Feedback trends, Leaves, Pledges and Daily leaves and pledges use one rule: a sign off counts on the day it was made, in Singapore time. It still counts after its feedback was archived, and after it was deleted, because the table deleted_record_counts keeps how many records of a day were deleted. The visitor number of the kiosk follows the same rule. Before 26 Dec 2026 these widgets left out archived feedback, so the curve of the year dropped to 0 for a month whose feedback had moved to Archived Feedback.
+
+These count something else on purpose: the Feedback page lists what is not archived, so its "This month" can show fewer rows than the widget. Feedback breakdown, Visitors, Journey Passport and Most stamps also leave out archived feedback.
+
+**The intervention alerts** (getInterventionAlerts in backend/features/admin/routes.js, numbers from backend/features/admin/alertCounts.js, tests in tests/unit/alertCounts.test.js)
+
+- The database counts every sign off of today, of this week and of last week that was not deleted. Weeks begin on Monday in Singapore. Before 26 Dec 2026 the alerts read the newest 800 answers, so from about 27 visitors a day on last week was cut short and a topic seemed to grow although the same number of visitors wrote about it.
+- A topic grew when at least 2 answers of this week are about it and at least half as many again as in all of last week. Archived feedback counts for this. The words are read by the rules of Feedback Reports (docs/features/analysis.md), and pledges are not read.
+- Negative feedback needs review: the share is negative answers out of the answers with an opinion. Archived answers are left out of the three numbers of its text (negative, opinions, answers read), because somebody has dealt with them.
+- Pledges wait for a decision: as many as the Pledgeboard lists as pending, however old they are (formatPledgeRow in backend/features/pledgeboard/routes.js decides).
+- The photo alert stays silent while the camera is switched off on Parameters, because a visitor at the kiosk has no photo step then, even when phones may still upload a photo. A folder that cannot be written is told all the same.
+- A question that fails gives an error, and the widget keeps its last alerts with the time they are from.
+- With 21,000 sign offs in two weeks the alerts took about 1.2 seconds on the test PC, with 60 sign offs a day under 0.1 seconds.
 
 **Roles**
 
@@ -56,7 +74,7 @@ The Hardware widget uses the colours of the Hardware page for each part (CPU, me
 **The numbers refresh by themselves**
 
 - Every 30 seconds the widgets on the board load their numbers again. This only happens while the tab is in front, the Dashboard is the page on screen, the gallery is closed and the admin is not editing, holding or resizing a widget.
-- The slow numbers (a year of feedback, 30 days of hardware readings, the archive, the audit log, and the hardware and health settings) load at most every 5 minutes.
+- The slow numbers (a year of feedback, 30 days of hardware readings, the archive, the audit log, and the hardware and health settings) load at most every 5 minutes. One whose last load failed is asked for again at the next refresh, 30 seconds later, so a tile does not say "could not be loaded" for minutes after the database is back.
 - A number that changed is drawn straight away, without the count up. A widget whose numbers did not change is not drawn again. New numbers wait while the right click menu is open, while a widget is held, or while the tip of that widget is open.
 - A refresh that fails keeps the numbers on the screen, and the "updated" time under the title stays at the last refresh that worked. An answer of 401 (signed out) stops the refresh for good.
 - Back in the tab after more than 30 seconds, the numbers catch up once and the 30 second timer starts again. The Refresh button loads every number and also starts the timer again.

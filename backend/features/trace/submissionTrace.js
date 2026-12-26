@@ -18,6 +18,7 @@
 // reply and any problem is reported once and ignored.
 const traceStore = require('./traceStore');
 const traceContext = require('../../core/traceContext');
+const { untilAnswered } = require('../../core/untilAnswered');
 
 const GONE_WAIT_MS = 60 * 1000;       // a submission whose tablet left is followed this long for its save to end
 const CLEAN_UP_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -197,7 +198,11 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
 
     // Deletes rows older than traceStore.KEEP_DAYS days, a minute after start and then every 6 hours (main server only)
     function startCleanup(everyMs = CLEAN_UP_EVERY_MS) {
-        const run = () => traceStore.safely(() => store.cleanUp());
+        const run = untilAnswered(() => {
+            let job;
+            traceStore.safely(() => (job = store.cleanUp())); // tells about any fault once
+            return job;
+        });
         const first = setTimeout(run, 60 * 1000);
         const timer = setInterval(run, everyMs);
         if (first.unref) first.unref();

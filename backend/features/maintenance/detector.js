@@ -3,6 +3,7 @@
 // turns the findings into incidents (detector 'path' in aiops/detectors.js) and the Maintenance page lists them.
 // Pure functions with no clock, database or network, unit-tested in tests/unit/maintenanceDetector.test.js.
 // <Jun Kai start>
+const { clock: sgtTime } = require('../../core/clock');
 const { MISSING_TABLE, NO_QUESTIONS } = require('./probes');
 
 // failed runs in a row, and seconds from the first to the last of them, per sensitivity level. High (4) takes 2 runs
@@ -11,7 +12,6 @@ const STREAK = { 1: 4, 2: 3, 3: 2, 4: 2, 5: 1 };
 const SPAN = { 1: 180, 2: 120, 3: 60, 4: 0, 5: 0 };
 const DEFAULT_EVERY_SECONDS = 300;
 const STALE_GRACE_MS = 30 * 1000;
-const SGT_OFFSET = 8 * 60 * 60 * 1000;
 const HEALTH_SLACK_MS = 60 * 1000;        // a health run that began just after the path run still saw the same database
 const HEALTH_MAX_AGE_MS = 15 * 60 * 1000; // an older health run says nothing about the database at that path run
 
@@ -67,13 +67,8 @@ function addWall(wall, { findings, held, still, unread }) {
     else if (state !== 'running' || wall.young) held.push(WALL);
 }
 
-const pad = (n) => String(n).padStart(2, '0');
 const level = (s) => Math.min(5, Math.max(1, Math.round(Number(s) || 3)));
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text);
-const sgtTime = (ms) => {
-    const d = new Date(ms + SGT_OFFSET);
-    return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-};
 function toMs(t) {
     if (t instanceof Date) return t.getTime();
     if (typeof t === 'number') return t;

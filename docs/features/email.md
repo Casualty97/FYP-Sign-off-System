@@ -52,7 +52,7 @@ What this does not cover:
 - A tablet reports without a sign in, with a random id that its browser made. A device that knows the id of a named tablet counts as that tablet.
 - When a log cannot be written (a full disk), held back emails of that time are missing from the number on the Email page.
 
-Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns.
+Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns. The badge is a part of the thank you email. Nothing sends an email of its own for a badge at the moment (sendBadgeEmail has no caller), so visitors do not see the texts of the Badge Emails page, and the page says so.
 
 When the file with the mail account (backend/data/emailConfig.json) is damaged, the page says that the saved account cannot be read, and not that no account is set up. Both servers go on with the login that worked last. Only a server that starts while the file is damaged has none. A copy of the damaged file is kept before a new account is saved (see "A settings file that is cut off or damaged" in [parameters.md](parameters.md)). That copy can hold the old login, so it stays in backend/data: git ignores it and the data export leaves it out. A change of the mail account leaves a line in Audit Logs with who and when, never the account itself.
 
@@ -61,7 +61,7 @@ When the file with the mail account (backend/data/emailConfig.json) is damaged, 
 Two servers send emails, the main server (server.js) and the kiosk server (kioskServer.js), and the Mail Account page saves in the main server only. So each server looks before every email whether the file with the mail account is another one now, and reads it again only then. It compares the size and the times of the file, never its contents.
 
 - A saved account is used by both servers from the next email on, without a restart.
-- A file that cannot be read, or that is cut off, keeps the login that worked last. The next good file is used.
+- A file that cannot be read, that is cut off, or that names a provider the kiosk does not know, keeps the login that worked last. The next good file is used.
 - An account that was emptied sends nothing any more, until there is one again.
 - An email that is on its way ends with the login it started with.
 - The line in the log at the start of a server says whether a mail account is loaded. Whether the mail server accepts it is shown on System Health and on the Mail Account page.

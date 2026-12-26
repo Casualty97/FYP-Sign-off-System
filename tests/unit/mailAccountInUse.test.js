@@ -130,6 +130,7 @@ test('a file that cannot be read keeps the login in use, and the next good file 
         'half written': () => otherServerSaves(whole.slice(0, whole.length / 2)),
         empty: () => otherServerSaves(''),
         'not an account': () => otherServerSaves('[]'),
+        'an unknown provider': () => otherServerSaves(whole.replace('"custom"', '"pigeon"')),
         gone: () => fs.unlinkSync(FILE),
         'not to be opened': () => { fs.unlinkSync(FILE); fs.mkdirSync(FILE); }
     };

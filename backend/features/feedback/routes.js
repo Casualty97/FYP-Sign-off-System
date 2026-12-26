@@ -133,7 +133,7 @@ function normalizePledgeTopics(userData = {}) {
 function parseFeedbackMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -319,7 +319,7 @@ async function saveLostFoundItemPhoto(report) { // Optional Lost & Found item ph
     const safeBaseName = sanitizeLostFoundPhotoName(report.itemPhotoName || report.photoName);
     const filename = `${safeBaseName}_${Date.now()}.${parsedPhoto.extension}`;
     const filepath = path.join(lostFoundUploadsDir, filename);
-    await fs.promises.writeFile(filepath, photoBuffer);
+    await fs.promises.writeFile(filepath, photoBuffer, { flush: true }); // <Jun Kai/>
 
     return {
         itemPhotoPath: `/uploads/lost-found/${filename}`,
@@ -469,7 +469,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
         // Save the file
-        fs.writeFileSync(filepath, buffer);
+        fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/> on the disk before the sign off is saved: a power cut must not leave a row with an empty photo
 
         console.debug(`Photo saved (${buffer.length} bytes)`); // <Jun Kai/> its name holds the name of the visitor
         uploadsGate.remember(req, `photos/${filename}`); // <Jun Kai/> for the photo download on the thank-you page
@@ -552,7 +552,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
         // Save the processed file
-        fs.writeFileSync(filepath, buffer);
+        fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/>
 
         console.debug(`Processed photo saved (${buffer.length} bytes)`); // <Jun Kai/>
         uploadsGate.remember(req, `processed/${filename}`); // <Jun Kai/>
@@ -910,7 +910,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
         try {
             let metadata = {};
             try {
-                metadata = feedback.metadata ? JSON.parse(feedback.metadata) : {};
+                metadata = feedback.metadata ? Object(JSON.parse(feedback.metadata)) : {}; // <Jun Kai/> a damaged one can hold the word null
             } catch {
                 metadata = {};
             }

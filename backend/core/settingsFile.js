@@ -95,7 +95,7 @@ const FILES = {
         keeps: true
     },
     'emailConfig.json': {
-        what: 'mail account file', valid: isSettings,
+        what: 'mail account file', valid: (data) => isSettings(data) && /^(gmail|outlook|custom)?$/i.test(data.provider ?? ''),
         now: 'After a restart the kiosk has no mail login', cold: 'The kiosk has no mail login',
         until: 'the account is entered again on the Mail Account page',
         check: 'Check the mail account and send a test email.'

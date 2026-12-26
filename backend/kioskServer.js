@@ -376,6 +376,7 @@ app.get('/api/status', (req, res) => {
     // <Jun Kai start> for the kiosk page (frontend/feedback/js/heartbeat.js): when this server started, and whether
     // the policies have the kiosk open now ({ open, opensAt, closedBy })
     startedAt: STARTED_AT,
+    ready: db.reached(), // false: the database has not answered since this server started
     ...kioskOpenState.current()
     // <Jun Kai end>
   });
@@ -439,6 +440,7 @@ function startServer() {
     });
     server.listen(PORT, host, () => {
       if (!printed) { printed = true; printServerInfo(); } // <Jun Kai/> no https flag: this server is plain http
+      if (process.send) process.send('answers', () => {}); // <Jun Kai/> for startAll.js: a kiosk server that ends before this is started again
     });
   });
 }

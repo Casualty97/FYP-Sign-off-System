@@ -12,7 +12,7 @@ const { execFile } = require('child_process');
 const { createOneRead } = require('./oneRead');
 
 const READ_MS = 2500; // for all the reads together. The page waits 8 s for the whole answer
-const JUST_ON_MS = 10 * 60 * 1000; // after a power cut MySQL can need minutes to start (core/db.js waits 5 for it)
+const JUST_ON_MS = 10 * 60 * 1000; // after a power cut MySQL can need minutes to start (core/db.js waits for it)
 const BOOTING_MS = 3 * 60 * 1000; // so soon after the PC came on, a service that is stopped may still be waiting its turn
 const NO_ROOM_BYTES = 500 * 1024 * 1024;
 

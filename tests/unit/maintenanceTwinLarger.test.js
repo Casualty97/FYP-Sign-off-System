@@ -49,9 +49,9 @@ test('a 3D view that stops, or the Map button, closes the window too', () => {
 
 test('a click on a part or on a new feedback closes the window before its card opens on the page', () => {
     assert.match(code, /mtTwinSmaller\(\); miShowPart\(node\);/);
-    const opens = code.match(/rfOpen\(id\)/g).length;
+    const opens = code.match(/rfOpen\(id\b/g).length;
     assert.ok(opens >= 3, `${opens} places open a journey`);
-    assert.equal(code.match(/mtTwinSmaller\(\); rfOpen\(id\);/g).length, opens);
+    assert.equal(code.match(/mtTwinSmaller\(\); rfOpen\(id\b/g).length, opens);
     // Escape closes a dialog without a click, so the way back hangs on its close event
     assert.match(code, /addEventListener\('close', \(\) => \{\n {8}E\.map\.after\(E\.twin\);/);
 });

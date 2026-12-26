@@ -432,7 +432,8 @@ const dashboardWidgets = (function () {
                 const holders = (got('passport').value.summary || {}).passportHolders;
                 if (it.size === 'S') return stat('S', value(holders), 'who left feedback');
                 const stats = got('feedback').value;
-                return '<div class="wg-stats">' + [[holders, 'Visitors'], [stats.withEmail, 'Left an email'], [stats.withPhoto, 'Took a photo'], [stats.longterm, 'Kept long term']]
+                // the first number counts people, the others sign offs: somebody who came twice is one visitor with two sign offs
+                return '<div class="wg-stats">' + [[holders, 'Visitors with feedback'], [stats.withEmail, 'Sign offs with an email'], [stats.withPhoto, 'Sign offs with a photo'], [stats.longterm, 'Sign offs kept long term']]
                     .map((s) => '<div><strong data-count="' + count(s[0]) + '">' + num(s[0]) + '</strong><span>' + s[1] + '</span></div>').join('') + '</div>';
             }
         },
@@ -502,7 +503,7 @@ const dashboardWidgets = (function () {
                     // while the kiosk page shows its closed screen (kiosk: the kiosk pages' own answer)
                     const running = Boolean(entry.value.kiosk_running), kiosk = entry.value.kiosk || { open: running }, open = running && Boolean(kiosk.open);
                     const closed = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
-                        : kiosk.opensAt ? 'closed in off hours, opens ' + new Date(kiosk.opensAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+                        : kiosk.opensAt ? 'closed in off hours, opens ' + formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to') // like on Operating Hours: a day has its date
                         : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '"'
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
@@ -744,8 +745,9 @@ const dashboardWidgets = (function () {
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
         onChange: (fn) => { changed = fn; },
         signOff: (said) => { signOff = said; changed('signOff', true); },
-        // how long ago an entry last came back (Infinity before its first load), and whether a load was answered 401
-        age: (name) => (held[name] && held[name].at ? Date.now() - held[name].at : Infinity),
+        // how long ago an entry last came back, and whether a load was answered 401. Infinity before its first load and
+        // after a failed one, so the slow numbers are asked for again at the next refresh and not 5 minutes later
+        age: (name) => (held[name] && held[name].at && !held[name].failed ? Date.now() - held[name].at : Infinity),
         signedOut: () => signedOut,
         setDailyKind: (kind) => { if (kind === 'bar' || kind === 'line') dailyKind = kind; },
         setMayOpen: (fn) => { mayOpen = fn; }

@@ -1211,7 +1211,7 @@ recovers.
 - Who: a teammate with a System Admin account, and a second person who watches the admin page on another device
   and writes down the times.
 - Where: drills A, B and C are done on the centre's devices (the wall PC that runs the kiosk, and one kiosk
-  tablet). Drill D stops the database and is done on the team's test VM only, never at the centre.
+  tablet). Drills D and E stop the database and are done on the team's test VM or a spare PC only, never at the centre.
 - When: while the centre is closed to visitors, but inside the operating hours of the kiosk. Drill A takes the wall
   screen down for several minutes.
 - Rehearse every drill on the test VM first. Go to the centre only after the rehearsal showed what this page says.
@@ -1317,7 +1317,7 @@ What should show, by the state you wrote down:
   about 5 and 11 minutes after step 2. The incident says "The wall screen on the server PC cannot load its pages."
   (`frontend/admin/js/maintenanceIncidents.js`).
 - `startAll.js` does not start the kiosk server again by itself in either state. It only does that for the admin
-  server (`startAll.js`, `backend/core/starter.js`).
+  server, and for a kiosk server that ended before it ever answered (`startAll.js`, `backend/core/starter.js`).
 
 What the History drawer on "Operating Hours" should show, in both states: the admin server asks the kiosk server
 once a minute and writes down a change (`KIOSK_WATCH_MS` in `backend/features/serverControl/runLog.js`). So within
@@ -1505,6 +1505,54 @@ the times of the incident, and whether N matches the minutes you measured.
 - Fail: no incident appears within 10 minutes after the database is back, or the kiosk needs a restart to reach
   the database again.
 
+### Drill E: start the kiosk while MySQL is stopped (test VM or spare PC only)
+
+This is what happens after a power cut when Windows is ready long before MySQL and the servers are started with
+`startAll.js`. Both servers have to wait for MySQL however long it takes (`backend/core/db.js`), and everything has to
+work once it is there.
+
+The drill does not cover `start-kiosk.cmd`, the start file of an installed kiosk. That file starts MySQL itself and
+waits for it for 90 seconds. When MySQL is not there by then, it says "The kiosk's database did not start" and waits for
+a key, and the two servers are not started at all.
+
+Steps, in PowerShell opened with "Run as administrator":
+
+1. Stop the kiosk with Ctrl+C. Then stop MySQL, note the time and start the two servers:
+
+   ```powershell
+   sc.exe stop RPXKioskMySQL
+   Get-Date -Format 'HH:mm:ss'
+   Set-Location C:\RPXperienceKiosk\app
+   .\runtime\node\node.exe startAll.js
+   ```
+
+2. Wait at least 10 minutes. Load the tablet page once in that time, and try to sign in on the admin page. For a
+   second try of the drill, let the PC sleep for 10 minutes instead (Start menu, Sleep) and wake it up.
+3. In a second PowerShell window that was opened with "Run as administrator", note the time and start MySQL:
+
+   ```powershell
+   Get-Date -Format 'HH:mm:ss'
+   sc.exe start RPXKioskMySQL
+   ```
+
+4. Touch nothing for 2 minutes. Then save one sign off on the tablet and look at the tree and at "System Health".
+
+What should show:
+
+- Before step 3: the window of the servers prints 3 lines "Error connecting to MySQL database" for each server and
+  then "Still waiting for MySQL" about once a minute. It never prints "Process ended". The tablet says "The kiosk is
+  offline" after 30 seconds, and the sign in says that the database is not answering.
+- After step 3: "Connected to MySQL database" once for each server, within about 10 seconds after MySQL takes
+  connections (MySQL needs some seconds for its own start, and longer after a power cut). The tablet loads its page
+  again by itself and shows the questions. The sign off is saved and its leaf shows on the tree. "System Health"
+  shows the MySQL card and the kiosk server card as working at the next check.
+
+Undo: step 3. Then stop the servers with Ctrl+C and start the kiosk with `start-kiosk.cmd` as usual.
+
+- Pass: both servers still run after step 2, and all of step 4 works without a restart of anything.
+- Fail: "Process ended" for one of the two servers, a tablet page without questions 2 minutes after step 3, or
+  anything that only works after a restart of the kiosk.
+
 ### Stop conditions and record for check 4
 
 Stop the drill and do its undo when: a visitor arrives, the admin page itself stops answering, a second incident
@@ -1519,7 +1567,7 @@ down is not proven.
 
 ### What the load lab is
 
-`npm run load:lab` (`scripts/load-lab.js`, with `scripts/load-lab/lab.js`, `guard.js` and `report.js`) answers one
+`npm run load:lab` (`scripts/load-lab.js`, with `lab.js`, `steady.js`, `guard.js` and `report.js` in `scripts/load-lab`) answers one
 question: how many tablets can sign visitors off at the same time before the kiosk slows down or fails, and which
 part slows down first.
 
@@ -1530,6 +1578,15 @@ part slows down first.
 - Without options it runs 1, 2 and 4 tablets at once, with 10 visitors on each. `--full` goes up to 40 tablets.
   `--steps`, `--per-tablet`, `--repeat`, `--warm-up` and `--no-recovery` are explained at the top of
   `scripts/load-lab.js`.
+- A tablet of the lab signs off one visitor after another without a pause. The kiosk stops a real device after 120
+  saved photos and sign offs in 10 minutes, so a tablet of the lab goes on from a new address after 30 visitors
+  (`addressOf` in `scripts/load-lab/lab.js`). A result says how many sign offs at the same time the kiosk can do. It does
+  not say that one device may send that many.
+- At the end it compares the answers the tablets got with the rows in the database: accepted sign offs without a row,
+  saved twice, incomplete, or saved although the tablet was not told so. The lab ends with an error when one is lost,
+  double or incomplete.
+- A longer step (`--per-tablet=400`) also gives the slowest 1% (from 500 sign offs on), the first third of the step next
+  to the last one, and how busy the whole PC was.
 - For each step it reports how many sign offs worked and failed, the typical time of a sign off (p50), the slowest
   5% (p95), and readings of the lab's server taken every 250 milliseconds: the CPU of the server process, its
   memory, how long the server was blocked, and how many database connections were in use or waiting.
@@ -1537,6 +1594,27 @@ part slows down first.
 - A typical time needs at least 10 sign offs in a step and a slowest 5% needs at least 100. Below that no time is
   given. The terminal shows how many sign offs there were instead (`n=` and the number), and the report page says
   "too few samples" with the number (`scripts/load-lab.js`, `scripts/load-lab/report.js`).
+
+### The same lab on GitHub
+
+The workflow Capacity (`.github/workflows/capacity.yml`, on GitHub under Actions, "Run workflow") runs the lab on a Windows
+computer of GitHub with its own MySQL and an empty test database, so no PC with a real kiosk is put under load. First it
+climbs from 1 to 8 tablets and goes back to 1, then 5 tablets sign off 400 visitors each. The report stands on the summary
+page of the run. It is started by hand only and never stops a merge. Its numbers describe that computer and not the kiosk PC
+at the centre.
+
+Two runs of 26 December 2026 on Windows computers of GitHub. The second one had 4 cores (AMD EPYC 7763), 16 GB of memory,
+Node 22.24 and MySQL 8.4.13; the log of the first one does not name its computer. One sign off is everything a visitor sends:
+the questions are loaded, a photo of 1280 by 720 is saved, then the framed photo, then the form.
+
+| Step | Sign offs | Lost, double or incomplete | Per minute | Typical sign off | Slowest 5% took at least |
+| --- | --- | --- | --- | --- | --- |
+| Climb, 8 tablets | 104 of 104, twice | 0 | 675 and 673 | 0.7 s and 0.6 s | 1.0 s and 1.2 s |
+| Steady, 5 tablets | 2,000 of 2,000, twice | 0 | 607 and 611 | 0.4 s in both runs | 0.8 s in both runs |
+
+In the second steady run a typical sign off took 0.4 s in the first third and 0.4 s in the last third, so it did not get
+slower over about 3 minutes. The run is too short to say anything about a whole day. The server was held up for up to 0.6 s
+at a time with 5 tablets.
 
 ### What its guards refuse
 
@@ -1841,8 +1919,9 @@ Device recovery:
 
 Load benchmark:
 
-- No other page of `docs` describes the load lab, and `docs/benchmarks/load-lab.md` does not exist yet. No
-  benchmark result is recorded in the repository.
+- No other page of `docs` describes the load lab, and `docs/benchmarks/load-lab.md` does not exist yet. The two
+  recorded runs were on computers of GitHub ([The same lab on GitHub](#the-same-lab-on-github)). No result of a PC
+  like the one at the centre is recorded.
 - The three gaps listed under
   [How the test records are kept apart from real visitors](#how-the-test-records-are-kept-apart-from-real-visitors).
 - The lab only accepts MySQL on port 3306, so it cannot use the MySQL of an installed kiosk, which listens on

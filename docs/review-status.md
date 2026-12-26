@@ -60,10 +60,10 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | core | backend/.env was never loaded by startAll.js | server.js, kioskServer.js | 02240df |
 | fixed | themes | Save Theme always failed: it read hex-* inputs that no longer exist; card swatches always grey. The colours now come from themeSettings (a colour never changed is saved with its default), and the swatches use colour names a theme has today | themes.js | 19 Nov 2026 |
 | fixed | users | soft-deleted admins could still log in, and one that was signed in stayed signed in. The login now refuses an account in Deleted Users, and `backend/core/adminSessions.js` signs an account out at its next request when it is deleted, or when another admin changes its username, role or password | core/auth.js, core/adminSessions.js | 19 Nov 2026 |
-| open | audit | several routes write the audit row before the role or password check (since 19 Nov 2026 only for a signed-in admin, under the session's name). EDIT_USER named the target as the actor: fixed 19 Nov 2026, it names the admin who made the edit | old 3545, 3647, 4182, 4368, 4516, 4738, 5090, 3850 | |
+| fixed | audit | several routes write the audit row before the role or password check (since 19 Nov 2026 only for a signed-in admin, under the session's name). EDIT_USER named the target as the actor: fixed 19 Nov 2026, it names the admin who made the edit | old 3545, 3647, 4182, 4368, 4516, 4738, 5090, 3850 | be3d18f8 |
 | fixed | archive | archive hard-delete unlinks the photos before the SQL DELETE and has no transaction (now one transaction with its deleted counts; photos go after it, only for the rows deleted) | old 3053, 3203 | feat/role3-archive |
 | open | archive | /archive/delete-selected and the export downloads answer 401 on a wrong password (should be 403) | routes.js, exportRoutes.js | |
-| open | analysis | engine failures are cached as "neutral" forever; Ollama failures show nothing in the admin page | old 2426 | |
+| fixed | analysis | engine failures are cached as "neutral" forever; Ollama failures show nothing in the admin page | old 2426 | 19dab8f2 |
 | open | analysis | cacheStore never persists hit statistics and rewrites the whole JSON cache every run | analysis/cacheStore.js 404 | |
 | open | analysis | /feedback-sentiment-analysis downloads a 164 MB model (it asks for a system admin sign-in since 19 Nov 2026, and no page calls it) | routes.js | |
 | fixed | admin routes | three queries used a `feedback.rating` column that does not exist: the count in GET /api/admin/test-db always failed, and the two old CSV downloads had a Rating column that was always empty. Both are gone | routes.js | 19 Nov 2026 |
@@ -75,7 +75,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | email | custom provider insists on user and password | email/service.js | |
 | fixed | email | the visitor name was inserted raw into the thank-you HTML. It is escaped since the email was redone on 12 Nov 2026 (confirmed on 19 Nov 2026 by building the email with a name full of tags) | email/service.js 1266 | 12 Nov 2026 |
 | fixed | parameters | settings files were written straight over the old file; a corrupt parametersConfig.json was silently replaced by the defaults. The kiosk settings, mail account, badge emails, form texts and pledge topics are swapped in whole now, and a damaged file is copied first and named on System Health (docs/features/parameters.md). Since 24 Dec 2026 a running server also goes on with the settings it read last, for the kiosk, archive, detection and sign in settings, and no archive starts while its settings cannot be used | core/settingsFile.js | 23 and 24 Dec 2026 |
-| open | assets, analysis | the Bluetooth assets file and the cache settings file are still written straight over the old file | assets/store.js 15 and 54, analysis/cacheStore.js 189 | |
+| open | assets | the Bluetooth assets file is still written straight over the old file | assets/store.js 15 and 54 | |
+| fixed | analysis | the cache settings file was written straight over the old file | analysis/cacheStore.js | 26 Dec 2026 |
+| fixed | feedback routes | the photos of a sign off and of a lost item were not flushed to the disk before the row was saved, so a power cut in the next seconds could leave a row with an empty photo | feedback/routes.js | 26 Dec 2026 |
 | fixed | server control | schedules were CRUD only; nothing executed them on Windows. Now: scheduler + Windows wake timer (feature A) | backend/features/serverControl/ | hibernation feature, 31 Oct |
 | fixed | server control | the page rejected overnight schedules (stop before start now means the next day) | serverControl.js | hibernation feature, 31 Oct |
 | fixed | parameters | the email-pattern setting is hidden from the Parameter Adjustment form (task-sheet item) | admin.html | hibernation feature, 31 Oct |
@@ -99,7 +101,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | health | a failed health poll kept the previous green pill and "Checked at" time on screen | health.js 120 | PR #4 |
 | fixed | admin page | showNotification rendered server messages as raw HTML (a duplicate schedule name echoed the typed name) | serverControl.js 740 | PR #4 |
 | fixed | analysis | the qwen, gemma and localgpt engines hard-coded localhost:11434 while the health card reads OLLAMA_URL | routes.js 1881, 1909, 1940 | PR #4 |
-| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices not seen for 30 days make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
+| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices without a name that were quiet for an hour make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
 
 ## Role 1, Zihan (feedback screen, feedback routes, questions, overlays, form UI, pledgeboard)
 
@@ -120,7 +122,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | 26 Dec 2026, in the answer of the server |
 | fixed | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | 26 Dec 2026, in the answer of the server |
 | closed | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | a photo stays the visitor's choice. The rule only counts while taking photos is switched off, and Kiosk Settings says so |
-| open | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails | old 1018 | |
+| fixed | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails | old 1018 | f4f4e1cf |
 | open | kiosk page | camera has no in-flight guard; Back during getUserMedia leaves the camera on | old 3648 | |
 | open | kiosk page | capture countdown is never cancelled on navigation | old 3740 | |
 | open | kiosk page | Android tablets are treated as "mobile": in-page camera and filters unreachable, upload opens the rear camera | old 2066 | |
@@ -134,7 +136,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | idle warning and timeout toast appear on the landing page | old 2165 | |
 | open | kiosk page | confirmStyle error on a hidden page; "N questions answered" counts blanks | old 4590, 4629 | |
 | open | kiosk page | no touch-reachable language switcher | feedback.html 147 | |
-| open | kiosk page | with pledge disabled, Back from the photo choice reaches the disabled pledge page | old 5783 | |
+| closed | kiosk page | with pledge disabled, Back from the photo choice reaches the disabled pledge page | old 5783 | the pledge is always asked now, no page reads that switch any more |
 | open | kiosk page | Lost and Found openers are inside HTML comments | feedback.html 155, 944 | |
 | open | kiosk page | overlaySettings, photoSettings.maxPhotoFileSize and photoSettings.supportedFormats are in the settings file but read by nothing (the Upload limits card of Kiosk Settings is gone) | parameters.js | |
 | fixed | feedback routes | submit-feedback answered "success" before anything was saved; DB failures were only logged | old 718 | 586b308 |
@@ -147,12 +149,12 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | feedback routes | every new sign off is saved as long term, so temporaryRetentionDays only counts for older temporary ones, and nothing removes a new sign off by itself while the automatic archive is off (the default) | old 634 | |
 | open | feedback routes | required questions are enforced client-side only | validationRules.js | |
 | open | feedback routes | unmatched data URLs decoded as garbage and saved as .png; allowedPhotoFormats never enforced server-side | old 282 | |
-| open | overlays | the required Display Order field is discarded on save | overlays.js 723 | |
-| open | overlays | Preview onclick breaks on names with an apostrophe | overlays.js 131 | |
-| open | overlays | POST /overlays overwrites the live files when the theme id already exists | old routes 759, 4657 | |
+| closed | overlays | the required Display Order field is discarded on save | overlays.js 723 | a8499e5d: the field is gone, the server gives the next place |
+| fixed | overlays | Preview onclick breaks on names with an apostrophe | overlays.js 131 | 99d88841 |
+| fixed | overlays | POST /overlays overwrites the live files when the theme id already exists | old routes 759, 4657 | 26 Dec 2026: an upload gets its theme name only after the frame is saved |
 | open | pledgeboard | phones are always bounced off /pledgeboard: req.session.mobileAccessGranted is set by nothing | server.js 140 | |
 | open | pledgeboard | unlimited likes: the identity is a browser-made string sent in the body | Pledgeboard.js 65, routes 161 | |
-| open | pledgeboard | the public /pledges API returns every visitor's survey answers and photo ids | pledgeboard/routes.js 62 | |
+| fixed | pledgeboard | the public /pledges API returns every visitor's survey answers and photo ids | pledgeboard/routes.js 62 | 550a6e8b |
 | open | pledgeboard | one request per pledge on every search keystroke | Pledgeboard.js 386 | |
 | fixed | pledgeboard | moderation and topic routes had no auth (also on the kiosk server, port 3003). The four `/admin` routes now start with `auth.requireAuth`, "moderated by" is the admin of the session, and `tests/unit/adminSignIn.test.js` covers them. Fixed by Role 3 because the admin page calls them | pledgeboard/routes.js | 19 Nov 2026 |
 
@@ -167,16 +169,16 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | closed | 3D tree | the 3D page never draws a leaf: the tree-image line is commented out | 3dTree.js 112, 865 | old 3D page replaced by the Ketapang River scene |
 | closed | 3D tree | title box and VIP settings ignored; VIP folder `vip_leaf` should be `vip-leaf` | 3dTree.js 315, 1133 | old 3D page replaced by the Ketapang River scene |
 | closed | 3D tree | model-viewer only from a Google CDN, no fallback | 3dTree.html 7 | old 3D page replaced by the Ketapang River scene |
-| open | tree | live tree polls every 5 s regardless of leafRefreshInterval, 4 requests and a full rebuild each time | tree.js 2042 | |
-| open | tree admin | auto growth stage is computed once at save time; nothing re-evaluates it as leaves arrive | admin/js/tree.js, routes.js | |
-| open | tree admin | empty number boxes save 0 and the wall uses hidden defaults | parameters.js, tree.js 411 | |
-| open | tree admin | "Last Visit" column is always N/A | admin/js/tree.js 607 | |
+| fixed | tree | live tree polls every 5 s regardless of leafRefreshInterval, 4 requests and a full rebuild each time | tree.js 2042 | ed4c9652; every 5 s only while the live connection is down |
+| fixed | tree admin | auto growth stage is computed once at save time; nothing re-evaluates it as leaves arrive | admin/js/tree.js, routes.js | ed4c9652 |
+| closed | tree admin | empty number boxes save 0 and the wall uses hidden defaults | parameters.js, tree.js 411 | an empty box saves its default now (tried on 26 Dec 2026) |
+| closed | tree admin | "Last Visit" column is always N/A | admin/js/tree.js 607 | no table has this column any more |
 | open | tree routes | the tree keeps archived rows that pulse and pledgeboard hide | tree/routes.js 112 | |
-| open | parameters | default treeBackground path is wrong (black wall on a fresh install) | parameters/store.js 185 | |
-| open | tree admin | param-tintDurationHours input is missing, so the badge tint duration is always 0 | admin.html | |
-| open | pulse | "Digital Leaves" is the length of a LIMIT 80 query | pulse/routes.js 226 | |
-| open | pulse | shows pledges that moderation rejected | pulse/routes.js 193 | |
-| open | pulse | badge earners print names regardless of consent | pulse/routes.js 203 | |
+| fixed | parameters | default treeBackground path is wrong (black wall on a fresh install) | parameters/store.js 185 | ed4c9652 |
+| fixed | tree admin | param-tintDurationHours input is missing, so the badge tint duration is always 0 | admin.html | ed4c9652 |
+| fixed | pulse | "Digital Leaves" is the length of a LIMIT 80 query | pulse/routes.js 226 | 26 Dec 2026: the number that the trees load (`countLiveTreeLeaves`) |
+| fixed | pulse | shows pledges that moderation rejected | pulse/routes.js 193 | 26 Dec 2026: only approved pledges whose words do not keep their leaf off the tree |
+| fixed | pulse | badge earners print names regardless of consent | pulse/routes.js 203 | 26 Dec 2026: only visitors whose name may be kept |
 
 ## Role 4, Ryan (Bluetooth assets, alerts, canvas)
 
