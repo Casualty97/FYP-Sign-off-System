@@ -49,6 +49,7 @@ async function open(storage, themes, { name = 'kai', signIn = true } = {}) {
     await settle();
     return {
         run, says: () => parts['theme-status'],
+        show: (id, element) => { parts[id] = element; },
         page: () => run('initThemeSettings()'), // Style & Theme is opened
         pick: (option, value, section = 'global') => run(`updateColor('${section}', '${option}', '${value}')`),
         save: async () => { run('saveThemeSettings()'); await settle(); },
