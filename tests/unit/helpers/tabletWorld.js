@@ -53,10 +53,11 @@ const ACT = {
     name: (s) => (reports(s) ? { ...s, id: 'known' } : s),
     clear: (s) => (s.present ? s : { ...s, removed: true })
 };
-// when a sentence of the card fits, from what the person has seen and done
+// when a sentence of the card fits, from what the person has seen and done. The page that says it is offline is opened again only
+// after a look at the Wi-Fi or the router, and a warning is left only when the address is another one
 const FITS = {
     power: (n) => !n.did.power, wifi: (n) => !n.wifi, join: (n) => n.wifi === 'listed', router: (n) => !n.router && ['missing', 'locked'].includes(n.wifi), lamp: (n) => n.router === 'off',
-    open: (n) => (n.look === 'warning' ? n.compare === 'other' : !n.opened), compare: (n) => !n.compare, accept: (n) => n.compare === 'same', clear: (n) => !n.did.clear,
+    open: (n) => (n.look === 'warning' ? n.compare === 'other' : !n.opened && (n.look !== 'offline' || n.wifi === 'on' || n.router === 'on')), compare: (n) => !n.compare, accept: (n) => n.compare === 'same', clear: (n) => !n.did.clear,
     find: (n) => !n.find, name: (n) => n.find === 'one' && !n.did.name, pc: (n) => !n.pc && !n.did.pcjoin, pcjoin: (n) => ['no', 'other'].includes(n.pc), it: () => true
 };
 // after a step that changed something, what was seen before it does not count any more
@@ -68,10 +69,13 @@ function play(steps, from, locked = false) {
     let s = from; const n = { look: look(s), did: {} }, log = [];
     for (;;) {
         if (solved(s)) return { end: 'solved', s, log };
-        if (log.length > 30) return { end: 'loop', s, log };
+        if (log.length > 40) return { end: 'loop', s, log };
         const rest = n.look === 'start' ? 'name' : n.look === 'dark' || n.look === 'absent' ? '' : 'still';
-        const what = [...row(n.look), ...row(rest)].find((does) => { if (!FITS[does]) throw new Error('the card tells a step that nobody knows: ' + does); return FITS[does](n); });
+        const fits = (does) => { if (!FITS[does]) throw new Error('the card tells a step that nobody knows: ' + does); return FITS[does](n); };
+        const near = row(n.look).find(fits), what = near || row(rest).find(fits);
         if (!what || what === 'it') return { end: what || 'none', s, log };
+        // "Not solved yet?" has to be opened first, once
+        if (!near && !log.includes('more')) log.push('more');
         log.push(what);
         n.did[what] = true;
         if (CHECK[what]) { n[what] = CHECK[what](s, locked); continue; }

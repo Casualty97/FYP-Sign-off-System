@@ -20,9 +20,9 @@ const SHOWS = [
     { key: 'offline', sees: '"The kiosk is offline"', short: 'Look at its Wi-Fi first.', lines: [
         ['wifi', 'Do not open the page again yet: it comes back by itself once it reaches the server PC. Look in **Settings**, **Wi-Fi** on the tablet.'],
         ['join', 'It is not on the Wi-Fi of the kiosk: join it.'],
-        ['router', 'The Wi-Fi of the kiosk is not in the list: look whether the Wi-Fi router has power.'],
+        ['router', 'The Wi-Fi of the kiosk is not in the list, or you cannot open the settings: look whether the Wi-Fi router has power.'],
         ['lamp', 'No lamp on the router is on: switch it on.'],
-        ['open', `It is on the Wi-Fi of the kiosk already: ${OPEN}`]
+        ['open', `It is on the Wi-Fi of the kiosk already, or the router has power: ${OPEN}`]
     ] },
     { key: 'warning', sees: 'A warning, such as "not private"', short: 'Compare the address first.', lines: [
         ['compare', 'Look at the address in the bar of the browser.'],

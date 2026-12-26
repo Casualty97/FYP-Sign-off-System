@@ -17,11 +17,11 @@ function likeMainServer(ips) {
 
 // picked: the address the main server hands out. chosen: a person set it for this PC (--ip or SERVER_IP).
 // yes: it is of a real network. none: the PC is on no network a tablet can reach. unsure: only a virtual adapter has an
-// address, and with Hyper-V that can be the real network, or another address than the picked one fits better
+// address (with Hyper-V that can be the real network), or one whose name does not tell what it is, such as the one of a VPN
 function forTablets(ips, picked, chosen = false) {
     const real = ({ address }) => !/^(127|169\.254|0)\./.test(address);
     const own = ips.find(({ address }) => address === picked);
-    if (own && real(own) && (chosen || !VIRTUAL.test(own.interface) || own.interface.toLowerCase() === (process.env.PREFERRED_INTERFACE || '').toLowerCase())) return 'yes';
+    if (own && real(own) && (chosen || (/wi-?fi|wlan|ethernet/i.test(own.interface) && !VIRTUAL.test(own.interface)) || own.interface.toLowerCase() === (process.env.PREFERRED_INTERFACE || '').toLowerCase())) return 'yes';
     return ips.some(real) ? 'unsure' : 'none';
 }
 

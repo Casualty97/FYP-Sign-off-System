@@ -31,7 +31,7 @@ function playAll(steps) {
 
 test('who follows the card gets every tablet back, or ends at IT support where nobody else can help', () => {
     assert.equal(world.worlds.length, 135);
-    for (const incident of [ONE, ALL]) assert.deepEqual(playAll(stepsOf(incident)), { runs: 270, solved: 196, it: 74, bad: [], steps: 1152, most: 10 });
+    for (const incident of [ONE, ALL]) assert.deepEqual(playAll(stepsOf(incident)), { runs: 270, solved: 196, it: 74, bad: [], steps: 1335, most: 11 });
     // no line is there for nothing: without any one of them a person ends worse, or walks another way
     const steps = stepsOf(ONE), whole = JSON.stringify(playAll(steps));
     let lines = 0;
@@ -46,7 +46,7 @@ test('who follows the card gets every tablet back, or ends at IT support where n
 test('a new address of the server PC needs the warning line and then the name', () => {
     const play = (steps) => world.play(steps, { ...world.HEALTHY, asks: 'old' });
     const steps = stepsOf(ONE);
-    assert.deepEqual(play(steps).log, ['wifi', 'open', 'compare', 'accept', 'find', 'name']);
+    assert.deepEqual(play(steps).log, ['wifi', 'open', 'compare', 'accept', 'more', 'find', 'name']);
     const without = (...keys) => steps.map((step) => (step.cases ? { ...step, cases: step.cases.filter((row) => !keys.includes(row.key)) } : step));
     assert.equal(play(without('name')).end, 'none');
     assert.notEqual(play(without('warning')).end, 'solved');
@@ -104,6 +104,8 @@ test('an address counts for the tablets only when it is of a real network of the
         assert.equal(forTablets(of([MADE]), '169.254.7.7'), 'none');
         assert.equal(forTablets(of([['Loop', '127.0.0.2']]), '127.0.0.2'), 'none');
         assert.equal(forTablets(of([HYPER]), '172.28.0.1'), 'unsure');
+        assert.equal(forTablets(of([['ProtonVPN', '10.2.0.2']]), '10.2.0.2'), 'unsure');
+        for (const name of ['Ethernet 2', 'WiFi', 'WLAN']) assert.equal(forTablets(of([[name, '10.0.0.5']]), '10.0.0.5'), 'yes', name);
         assert.equal(forTablets(of([MADE, REAL]), '169.254.7.7'), 'unsure');
         assert.equal(forTablets(of([REAL]), 'localhost'), 'unsure');
         assert.equal(forTablets(of([HYPER]), '172.28.0.1', true), 'yes'); // a person set this address
