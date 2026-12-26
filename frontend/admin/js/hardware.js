@@ -99,7 +99,7 @@ function hardwareTheme() {
 
 function hardwareTimeLabel(ms, withDate) {
     const d = new Date(ms);
-    const time = d.toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const time = d.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
     return withDate ? `${d.toLocaleDateString('en-SG', { day: 'numeric', month: 'short' })} ${time}` : time;
 }
 
