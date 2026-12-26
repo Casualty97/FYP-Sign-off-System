@@ -184,9 +184,8 @@ test('a whole run lets other programs go first, and its test files do too', () =
         const order = path.join(folder, 'order'), env = { ...process.env, ORDER: order, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' };
         delete env.NODE_TEST_CONTEXT;
         const seen = (...args) => { fs.writeFileSync(order, ''); assert.equal(spawnSync(process.execPath, [path.join(folder, 'tests', 'run-unit.js'), ...args], { env, timeout: 60000 }).status, 0); return Number(fs.readFileSync(order, 'utf8') || NaN); };
-        const low = os.constants.priority.PRIORITY_BELOW_NORMAL, mine = os.getPriority();
-        assert.equal(seen(), Math.max(mine, low));
-        assert.equal(seen('--part', '1/2'), mine, 'a part has a runner of its own');
+        assert.equal(seen('--part', '1/2'), os.getPriority(), 'a part has a runner of its own');
+        assert.equal(seen(), os.constants.priority.PRIORITY_BELOW_NORMAL);
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 

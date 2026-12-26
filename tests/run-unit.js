@@ -93,8 +93,7 @@ const nodeArgs = (part, out, cores = os.availableParallelism()) => ['--require',
 function main() {
     const part = readPart(process.argv.slice(2)), found = findTests();
     // on a PC other programs go first: the person who works on it, and the kiosk that may run on it. The test files take this over
-    const low = os.constants.priority.PRIORITY_BELOW_NORMAL;
-    if (part.total === 1 && os.getPriority() < low) try { os.setPriority(low); } catch { /* then it runs like any other program */ }
+    if (part.total === 1) try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* then it runs like any other program */ }
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-unit-')), out = path.join(folder, 'report.jsonl');
     let run, lines = [], broken = null;
     try {
