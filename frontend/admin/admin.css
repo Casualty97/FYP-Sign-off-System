@@ -8948,6 +8948,7 @@ html[data-theme="dark"] .dx-unlock-error { color: #fca5a5; }
 @media (max-width: 640px) { #badge-email-templates-page { padding: 20px; } }
 .be-actions { display: flex; gap: 10px; align-items: center; }
 .be-status { margin: 0 0 12px; }
+.be-status .ui-pill { white-space: normal; }
 .be-grid { display: grid; grid-template-columns: minmax(240px, 280px) minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .be-grid > .ui-card + .ui-card { margin-top: 0; }
 .be-card { overflow: hidden; }
@@ -9168,7 +9169,7 @@ html[data-theme="dark"] { --l3-link: #60a5fa; }
 .users-root-role { padding: 12px 14px; border: 1px solid var(--theme-border-color); border-radius: 12px; }
 .users-root-role p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--color-dark-gray); }
 .users-root-role strong { color: var(--theme-text-color); }
-.users-dialog-error { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #fef2f2; font-size: 13px; line-height: 1.5; color: #b91c1c; }
+.users-dialog-error { position: sticky; bottom: 0; margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #fef2f2; font-size: 13px; line-height: 1.5; color: #b91c1c; }
 @media (max-width: 560px) { .users-dialog-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .users-role-card { transition: none; } }
 /* <Jun Kai end> */
@@ -9197,8 +9198,7 @@ html[data-theme="dark"] { --l3-link: #60a5fa; }
 .va-dialog.ui-dialog .va-dialog-body { padding-top: 8px; }
 .va-dialog.ui-dialog .va-dialog-foot { border-top: 0; padding-top: 10px; padding-bottom: 18px; }
 .ui-dialog-error { margin: 8px 0 0; color: #b91c1c; }
-/* uiKeepWhich: long texts stay in the window */
-.ui-clash { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.ui-clash { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; } /* uiKeepWhich: long texts stay in the window */
 .ui-clash fieldset { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
 .ui-clash legend { padding: 0; font-weight: 700; }
 .ui-clash p { margin: 2px 0 6px; color: var(--color-dark-gray); }
