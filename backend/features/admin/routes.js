@@ -4213,10 +4213,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
                 insertNext();
             });
         }, (err, questionId) => {
-            if (err) {
-                console.error('❌ Error adding question:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
+            if (err) return require('./questionChange').answerNo(res, err, 'added'); // <Jun Kai/> it can be saved all the same
             console.debug(`✅ Question added with ID: ${questionId}`);
             res.json({
                 success: true,
@@ -4228,7 +4225,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
 });
 
 // Delete question with soft-delete logic when answers exist
-router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./questionChange').sameAsSeen, (req, res) => { // <Jun Kai/> system admins only, and not from an older page
+router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
@@ -4247,60 +4244,8 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./
             return res.status(403).json({ error: 'Insufficient permissions. System Admin required.' });
         }
         
-        // Check if question has existing answers
-        const checkAnswersQuery = 'SELECT COUNT(*) as answer_count FROM feedback_answers WHERE question_id = ?';
-        
-        db.get(checkAnswersQuery, [id], (err, result) => {
-            if (err) {
-                console.error('❌ Error checking question answers:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
-            
-            const hasAnswers = result && result.answer_count > 0;
-            
-            if (hasAnswers) {
-                // Soft delete keep question for historical data
-                const softDeleteQuery = 'UPDATE questions SET is_active = 0 WHERE id = ?';
-                
-                db.run(softDeleteQuery, [id], function(err) {
-                    if (err) {
-                        console.error('❌ Error soft-deleting question:', err);
-                        return res.status(500).json({ error: 'Database error: ' + err.message });
-                    }
-                    
-                    console.debug(`✅ Question ID ${forLog(id)} soft-deleted, historical answers preserved`); // <Jun Kai/>
-                    
-                    res.json({
-                        success: true,
-                        message: 'Question deactivated. Historical answers preserved.',
-                        changes: this.changes
-                    });
-                });
-            } else {
-                // No answers safe to hard delete (question and options)
-                db.withTransaction(require('./questionChange').untouched(req, (tx, finish) => { // <Jun Kai/>
-                    tx.run('DELETE FROM question_options WHERE question_id = ?', [id], (optionErr) => {
-                        if (optionErr) return finish(optionErr);
-                        tx.run('DELETE FROM questions WHERE id = ?', [id], function(questionErr) {
-                            if (questionErr) return finish(questionErr);
-                            finish(null, this.changes);
-                        });
-                    });
-                }), (err, changes) => { // <Jun Kai/>
-                    if (err && err.status) return require('./questionChange').answerNo(res, err); // <Jun Kai/>
-                    if (err) {
-                        console.error('❌ Error deleting question:', err);
-                        return res.status(500).json({ error: 'Database error: ' + err.message });
-                    }
-                    console.debug(`✅ Question completely deleted (no historical answers): ${forLog(id)}`); // <Jun Kai/>
-                    res.json({
-                        success: true,
-                        message: 'Question and associated options deleted successfully (no historical answers)',
-                        changes: changes
-                    });
-                });
-            }
-        });
+        // <Jun Kai/> with answers it is turned off, without them it is deleted. One look with its row locked decides
+        require('./questionChange').remove(req, res);
     });
 });
 
