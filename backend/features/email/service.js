@@ -993,10 +993,10 @@ RP Xperience Centre Team`;
 // ==================== EMAIL CONFIGURATION ====================
 let account = null; // <Jun Kai/> the login in use: { transporter, senderEmail, provider, mark }
 
-// <Jun Kai start> a visitor email ends in a known time, also when the mail server never answers. The library waits 10 minutes for a
-// silent one, and for ever for a slow one. "Send the email again" needs a real end, or the visitor gets two (trace/signOffNow.js).
-// A large photo on a slow line ends here too: 10 MB need about 0.5 Mbit/s, for each email that is on its way at the same time
-const SENDING_MS = 4 * 60 * 1000;
+// <Jun Kai start> a visitor email ends in a known time, also when the mail server never comes to an end. "Send the email again" needs
+// that, or the visitor gets two (trace/signOffNow.js). So long as the library waits for a silent mail server, because one that took
+// the whole email may need up to 10 minutes for its answer (RFC 5321, 4.5.3.2.6). A shorter wait would send it twice
+const SENDING_MS = 10 * 60 * 1000;
 const EMAIL_TRY_MS = SENDING_MS + 30 * 1000; // from the save until the end of its email is written down: with the count of visitorLimit.js
 // <Jun Kai end>
 

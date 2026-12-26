@@ -60,7 +60,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
         return say('Saved, but ' + text + (lost ? ', and the email failed' : ''), help || (lost ? again : null)); // a lost email is never hidden
     }
     // who has left can only be reached by email. One that went out told the visitor, so nobody has to do it any more
-    const tell = 'Tell the visitor that the sign off is saved.', later = email.key === 'later', told = later || email.key === 'sent', why = 'So the visitor knows that the sign off is saved.', left = told ? null : lost && again ? { ...again, why } : tell;
+    const tell = 'Tell the visitor that the sign off is saved.', later = email.key === 'later', told = later || email.key === 'sent', why = 'So the visitor knows that the sign off is saved.', left = told ? null : (lost || email.key === 'queued') && again ? { ...again, why } : tell;
     const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
     if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left" + end, left);
     if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again ? { ...again, label: 'Send the email', why } : left);

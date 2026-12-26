@@ -184,13 +184,20 @@ function leafNow(f) {
     return say('on-tree', true, `On the tree. ${had}. ${among}${kept}`, took);
 }
 
-// The first email can still be on its way: its end is not written down yet, and a try can take that long. A negative age (the
-// clock was put back since the save) does not end the try, but a save that lies further ahead than that keeps nobody waiting for it
-const firstTryRuns = (state, age) => state === 'queued' && Math.abs(age) < EMAIL_TRY_MS;
+// The first email can still be on its way: its end is not written down yet, and a try can take that long. A save that lies ahead of
+// the clock (it was put back since) says nothing about how old it is. Then the time counts from the first look at it, by a timer
+// that the clock does not change, so nobody waits for the clock to catch up. id: of the row in submission_traces
+const aheadSince = new Map();
+function firstTryRuns(state, age, id) {
+    if (state !== 'queued') return false;
+    if (age >= -SLACK_MS && !aheadSince.has(id)) return age < EMAIL_TRY_MS;
+    if (!aheadSince.has(id)) aheadSince.set(id, performance.now());
+    return performance.now() - aheadSince.get(id) < EMAIL_TRY_MS;
+}
 // the newest of these times, null when there is none
 const lastOf = (audit, action, ...more) => Math.max(...more, ...(audit || []).filter((a) => a.action === action).map((a) => +a.created_at)) || null;
 
-// f: { now, saved, outcome, savedAt, record, email: { state, ms, sentAt, tried, stored (is there an address) }, systemAdmin }. tried: when staff
+// f: { id, now, saved, outcome, savedAt, record, email: { state, ms, sentAt, tried, stored (is there an address) }, systemAdmin }. tried: when staff
 // last sent it again and nothing confirmed that it went out, null when that could not be read. "sent" means that the mail server took
 // it, not that it arrived. sentAt is written for every email of this sign off that the mail server took, the newest one stays.
 // again: true when nothing says that it went out and staff can send it (POST /api/feedback/feedback/:id/retry-email)
@@ -211,21 +218,21 @@ function emailNow(f) {
     if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ms > 0 ? ` The try ended after ${dur(ms)}.` : ''}${ms !== null && ms < 1000 ? ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.' : ''}${later}`, again);
     // the email starts only after the answer that the feedback is saved (feedback/routes.js)
     if (!state && (f.outcome === 'error' || f.outcome === 'save_unknown')) return say('not-started', null, `None was sent, because ${f.outcome === 'error' ? 'the server hit an error right after the save' : 'the visitor was not told that the feedback is saved'}.${later}`, again);
-    if (firstTryRuns(state, age)) return say('on-its-way', null, `On its way to the mail server.${age >= -SLACK_MS && age < EMAIL_SOON_MS ? '' : ' The end of the try is not recorded yet.'}`);
+    if (firstTryRuns(state, age, f.id)) return say('on-its-way', null, `On its way to the mail server.${age >= -SLACK_MS && age < EMAIL_SOON_MS ? '' : ' The end of the try is not recorded yet.'}`);
     if (!state && age >= -SLACK_MS && age < EMAIL_SOON_MS) return say('not-yet', null, 'Nothing is recorded about it yet.');
     if (state === 'queued') return say('queued', null, `One was due, but whether it was sent is not recorded.${later}`, again);
     return say('not-recorded', null, `Nothing is recorded about it, so it is not known whether one was sent.${later}`, again);
 }
 
 // Why "Send the email again" must not send one now: [status, reason], or null. Both servers can have started the first email, so the
-// database is asked and not the memory of one of them. record: the row of feedback. noneKnown: the page that asks knew of no email
-// that went out. An older page does not say so, and then only the first try counts. The time of an email can be missing when the end
+// database is asked and not the memory of one of them. record: the row of feedback. The button is only there while no email is known
+// to have gone out, so one that did was sent by somebody else, or its page is an old one. Its time can be missing when only the end
 // of the first try says that it was sent
-async function noResend(record, { run = (...ask) => require('./twinFeed').pageQuery(...ask), noneKnown = false, now: clockNow = Date.now } = {}) {
-    const [[trace], audit] = await Promise.all([run(FIRST_SQL, [record.id]), noneKnown ? run(RESENT_SQL, [new Date(+record.created_at - SLACK_MS), record.id]) : null]);
+async function noResend(record, { run = (...ask) => require('./twinFeed').pageQuery(...ask), now: clockNow = Date.now } = {}) {
+    const [[trace], audit] = await Promise.all([run(FIRST_SQL, [record.id]), run(RESENT_SQL, [new Date(+record.created_at - SLACK_MS), record.id])]);
     const nowMs = clockNow(), sentAt = lastOf(audit, 'RESEND_VISITOR_EMAIL', +record.email_sent_at), own = !!trace && sameSignOff(trace, record);
-    if (own && firstTryRuns(trace.email_state, nowMs - (trace.committed_at || trace.received_at))) return [409, 'The first try may still be running'];
-    return noneKnown && (sentAt || (own && trace.email_state === 'sent')) ? [409, `The mail server already took one${sentAt ? ` ${at(sentAt, nowMs)}` : ''}`] : null;
+    if (own && firstTryRuns(trace.email_state, nowMs - (trace.committed_at || trace.received_at), trace.id)) return [409, 'The first try may still be running'];
+    return sentAt || (own && trace.email_state === 'sent') ? [409, `The mail server already took one${sentAt ? ` ${at(sentAt, nowMs)}` : ''}`] : null;
 }
 
 // ---- the reads ----
@@ -244,7 +251,7 @@ const KEPT_LEAVES_SQL = `SELECT al.feedback_id AS id, al.created_at FROM archive
 const KEPT_SQL = 'SELECT created_at, archived_at FROM archived_leaves WHERE feedback_id = ?';
 const DELETED_SQL = `SELECT action, created_at FROM audit_logs WHERE action IN ('DELETE_FEEDBACK', 'DELETE_ARCHIVE_SELECTED', 'DELETE_ARCHIVE_BY_DATE')
     AND created_at >= ? AND (action != 'DELETE_FEEDBACK' OR target_id = ?)`;
-const FIRST_SQL = 'SELECT email_state, received_at, committed_at FROM submission_traces WHERE feedback_id = ?';
+const FIRST_SQL = 'SELECT id, email_state, received_at, committed_at FROM submission_traces WHERE feedback_id = ?';
 // what became of "Send the email again" (core/auditActions.js)
 const RESENT_SQL = `SELECT action, created_at FROM audit_logs WHERE action IN ('RESEND_VISITOR_EMAIL', 'RESEND_VISITOR_EMAIL_FAILED')
     AND created_at >= ? AND target_id = ?`;
@@ -317,7 +324,7 @@ async function treeLine({ run, now: clockNow = Date.now, wall = wallNow, setting
 // when it was asked for already
 async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNow, settings = treeSettings, systemAdmin = false, failed = () => {} }) {
     const saved = saveState(trace), nowMs = clockNow(), arrived = +trace.received_at, savedAt = trace.committed_at ? +trace.committed_at : arrived;
-    const facts = { now: nowMs, saved, outcome: trace.outcome, savedAt, from: arrived, systemAdmin, record: { state: 'unread' }, email: { state: trace.email_state, ms: trace.email_ms ?? null, sentAt: null, stored: false } };
+    const facts = { id: trace.id, now: nowMs, saved, outcome: trace.outcome, savedAt, from: arrived, systemAdmin, record: { state: 'unread' }, email: { state: trace.email_state, ms: trace.email_ms ?? null, sentAt: null, stored: false } };
     if (saved !== 'saved') return { leaf: leafNow(facts), email: emailNow(facts) };
 
     let timer;

@@ -80,7 +80,7 @@ test('a mail server that is late, silent, slow or never comes to an end: each tr
     assert.deepEqual(limits, [undefined, service.SENDING_MS], 'the other emails of the account keep the patience of the library');
     assert.deepEqual({ ...await (await send({}, () => visitor('big.jpg'))).end(), ms: 0 }, good, 'a photo of 10 MB on a line that is quick enough');
 
-    faster = 60;
+    faster = 120;
     const SENDING = service.SENDING_MS / faster, most = SENDING + 6000;
     const tries = [
         // the email was handed over whole and nothing came back: nobody can say whether it goes out
