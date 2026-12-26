@@ -454,7 +454,7 @@ test('a page asks for one sign off signed in, and a read that fails or hangs is 
         assert.deepEqual([ok.status, ok.headers.get('cache-control'), body.success, body.trace.id, body.trace.received_at], [200, 'no-store', true, 9, '2026-12-25T02:00:00.000Z']);
         // the address of a visitor can only be read by a system admin
         answer = (sql) => (/FROM submission_traces/.test(sql) ? [row({ email_state: 'sent', email_ms: 900 })] : []);
-        for (const [role, end] of [['system_admin', /and check the address on the Feedback page\.$/], ['IT_admin', /or ask a system admin to check the address on the Feedback page\.$/]]) assert.match((await (await get('7341', { 'x-test-user': '1', 'x-test-role': role })).json()).now.email.text, end);
+        for (const [role, end] of [['system_admin', /and you can check the address on the Feedback page\.$/], ['IT_admin', /or a system admin can check the address on the Feedback page\.$/]]) assert.match((await (await get('7341', { 'x-test-user': '1', 'x-test-role': role })).json()).now.email.text, end);
         // the journey was found and its record cannot be read: it opens, and only the lines that need the record say so
         answer = (sql) => { if (/FROM submission_traces/.test(sql)) return [row()]; throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); };
         const part = await get('7341');

@@ -156,7 +156,7 @@ test('a wall that had the leaf before the server knew of the save is told with i
 
 test('what became of the email', () => {
     const mail = (email, more) => { const { key, text } = emailNow(facts({ ...more, email: { state: null, ms: null, sentAt: null, ...email } })); return `${key}: ${text}`; };
-    const check = ' If it did not arrive, ask the visitor to look in the spam folder, and check the address on the Feedback page.', gone = { record: { state: 'gone', why: '' } }, unread = { record: { state: 'unread' } };
+    const check = ' If it did not arrive, the visitor can look in the spam folder, and you can check the address on the Feedback page.', gone = { record: { state: 'gone', why: '' } }, unread = { record: { state: 'unread' } };
     const cases = [
         [{ state: 'sent', ms: 4100, sentAt: T + 5 * SEC }, {}, 'sent: The mail server took it after 4.1 s.' + check],
         [{ state: 'sent', ms: null }, unread, 'sent: The mail server took it.' + check],
@@ -178,7 +178,7 @@ test('what became of the email', () => {
         [{}, { outcome: 'daily_limit', saved: 'not-saved' }, 'not-saved: This try sent no email. The email belongs to the sign off that was saved before.']
     ];
     for (const [email, more, want] of cases) assert.equal(mail(email, more), want);
-    assert.match(mail({ state: 'sent', ms: 4100 }, { systemAdmin: false }), /or ask a system admin to check the address on the Feedback page\.$/);
+    assert.match(mail({ state: 'sent', ms: 4100 }, { systemAdmin: false }), /or a system admin can check the address on the Feedback page\.$/);
 });
 
 // every state that wallPresence.js can answer with, and the last load that goes with it (minutes before now)
@@ -259,7 +259,7 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     const run = answers({ rows: rowsOf(39) });
     let is = await ask(run);
     assert.equal(is.leaf.text, 'On the tree. The 3D wall loaded it at 10:02 am, 4.0 s after the save. It is among the newest 15 leaves, and the wall last asked for them at 10:18 am.');
-    assert.match(is.email.text, /^The mail server took it after 4\.0 s\. .* or ask a system admin/);
+    assert.match(is.email.text, /^The mail server took it after 4\.0 s\. .* or a system admin can/);
     assert.deepEqual(run.asked.sort(), ['kept leaves', 'newest', 'record', 'texts', 'their texts'], 'the archive and the audit log are only asked when the record is gone');
     const key = async (tables, more) => (await ask(answers(tables), more)).leaf.key;
     assert.equal(await key({ rows: rowsOf(40) }), 'made-room', '15 newer ones');
