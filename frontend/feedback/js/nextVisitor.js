@@ -32,6 +32,8 @@ function clearVisitor() {
     document.querySelectorAll('#questions-container input[type="hidden"], #pledge-topic').forEach((input) => { input.value = ''; });
     document.querySelectorAll('.selected').forEach((element) => element.classList.remove('selected'));
     clearValidationMessages();
+    clearLostFoundPhoto();
+    sessionStorage.removeItem(LOST_FOUND_PROGRESS_KEY); // a copy of the answers, written when Lost & Found opens
     document.querySelectorAll(VISITOR_TEXTS).forEach((element) => element.replaceChildren());
 
     emptyUploadPage();
@@ -67,7 +69,7 @@ function pageOpens(pageId) {
     if (pageId !== 'photo-page') leaveCamera();
     // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
     if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();
-    if (pageId === 'details-page' && Date.now() - questionsAskedAt > QUESTIONS_PAUSE_MS) askForQuestions();
+    if (pageId === 'details-page' && performance.now() - questionsAskedAt > QUESTIONS_PAUSE_MS) askForQuestions();
 }
 
 // An answer that comes when its visitor is gone reaches nobody: the step that waits for it does not go on.
@@ -124,7 +126,7 @@ const loadQuestionsOnce = loadFeedbackQuestions; // questions.js
 const questionsButton = document.querySelector('#feedback-page .consent-button');
 const questionsButtonContent = questionsButton.innerHTML; // showNoQuestionsMessage() writes over it
 let questionsPause = QUESTIONS_PAUSE_MS;
-let questionsAskedAt = 0;
+let questionsAskedAt = 0; // counted from the load of the page, so a clock that is set changes nothing
 let questionsAsking = false;
 let questionsTimer = null;
 
@@ -135,7 +137,7 @@ async function askForQuestions() {
     if (questionsAsking || hasQuestions()) return;
     clearTimeout(questionsTimer);
     questionsAsking = true;
-    questionsAskedAt = Date.now();
+    questionsAskedAt = performance.now();
     await loadQuestionsOnce();
     questionsAsking = false;
     if (!hasQuestions()) {

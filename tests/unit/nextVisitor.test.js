@@ -10,7 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const JS = path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js');
-const SCRIPTS = ['core', 'flowPages', 'faceDetect', 'faceFilters', 'inactivity', 'questions', 'submit', 'photo', 'overlays', 'navigation', 'backNavigation', 'config', 'language', 'nextVisitor'];
+const SCRIPTS = ['core', 'lostFound', 'flowPages', 'faceDetect', 'faceFilters', 'inactivity', 'questions', 'submit', 'photo', 'overlays', 'navigation', 'backNavigation', 'config', 'language', 'nextVisitor'];
 const settle = async () => { for (let i = 0; i < 30; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
 function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null } = {}) {
@@ -22,7 +22,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
             id, value: '', textContent: '', innerHTML: '', src: '', disabled: false, hidden: false, files: [], style: {}, dataset: {}, width: 640, height: 480, className: '',
             classList: { add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), contains: (name) => classes.has(name),
                 toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); } },
-            addEventListener() {}, setAttribute() {}, scrollIntoView() {}, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, children: [], append: (...parts) => element.children.push(...parts), remove() {}, replaceWith: (other) => elements.set(id, other), cloneNode: () => Object.assign(makeElement(id), { src: element.src }),
+            addEventListener() {}, setAttribute() {}, scrollIntoView() {}, focus() {}, reset() {}, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, children: [], append: (...parts) => element.children.push(...parts), remove() {}, replaceWith: (other) => elements.set(id, other), cloneNode: () => Object.assign(makeElement(id), { src: element.src }),
             getContext: () => ({ clearRect() {} }), removeAttribute: (name) => { element[name] = ''; }, replaceChildren: () => { element.textContent = ''; element.innerHTML = ''; }
         };
         return element;
@@ -50,18 +50,19 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     const clock = { now: 1000000, next: 1 };
     const later = (work, ms = 0, every = null) => { timers.set(clock.next, { at: clock.now + ms, work, every }); return clock.next++; };
     const requests = [];
-    const page = { get, lists, clock, requests, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
+    const page = { get, lists, clock, requests, kept: {}, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
     const context = vm.createContext({
         document, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortController, AbortSignal: { timeout: (ms) => ({ ms }) },
         navigator: { mediaDevices: { getUserMedia: (wanted) => page.camera(wanted) } }, location: { search: '' },
         localStorage: { getItem: (key) => (key === 'kioskLanguage' ? language : null), setItem() {} },
+        sessionStorage: { setItem: (key, text) => { page.kept[key] = text; }, removeItem: (key) => { delete page.kept[key]; } }, performance: { now: () => clock.now - 1000000 },
         Date: class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } },
         Math: Object.assign(Object.create(Math), { random }),
         setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
         fetch: (url, options) => { requests.push({ url, options, at: clock.now }); return page.answer(url, options); },
         FileReader: class { readAsDataURL(file) { const read = () => this.onload({ target: { result: file.data } }); if (page.reading) page.reading.push(read); else read(); } },
         // the parts of the page that only draw
-        ...Object.fromEntries(['updateRpBearCompanion', 'updateLostFoundShortcut', 'closeLostFoundModal', 'loadLandingVisitorCount', 'cheerRpBear', 'nudgeRpBear', 'setRpBearSpeech', 'setRpBearMood', 'updateProgressIndicator', 'clearFlowSlideClasses',
+        ...Object.fromEntries(['updateRpBearCompanion', 'loadLandingVisitorCount', 'cheerRpBear', 'nudgeRpBear', 'setRpBearSpeech', 'setRpBearMood', 'updateProgressIndicator', 'clearFlowSlideClasses',
             'buildPledgeDropdown', 'initializeProgressIndicators', 'updatePledgeCoach'].map((name) => [name, () => {}])), getPledgePresets: () => [], resetBackgroundSelection: () => { page.background = 'none'; },
         waitForBackgroundIfNeeded: async () => {}, getBackgroundCompositeCanvas: () => null, getVisibleFlowPageId: () => null, shouldSkipFlowSlideTransition: () => true, getFlowPageOrderIndex: () => 0, BACKGROUND_IN_BOOMERANG: true
     });
@@ -126,6 +127,7 @@ function visitorA(page) {
         boomerangFrames = ['1', '2']; selectedFaceAccessory = 'rp-tie'; userData.selectedFaceAccessory = 'rp-tie'; setBeautyFilterSetting('strong'); toggleMirror(); document.getElementById('video').srcObject = 'the last picture'; restorableBoomerangFrames = ['1', '2']; updateCaptureModeButtons(); updateFaceAccessoryButtons();
         showFormAlert('upload-form-alert', 'No face detected.');`);
     page.background = 'beach';
+    page.run("openLostFoundModal(); lostFoundPhotoDataUrl = 'photo of an item'; closeLostFoundModal()");
     page.lists.frames[1].onclick();
     page.get('photo-input').value = 'a.jpg'; page.get('photo-preview').style.display = 'block'; page.get('uploaded-photo-preview').src = 'photo of A'; page.get('upload-continue-btn').disabled = false;
     page.get('preview-photo').src = 'photo of A'; page.get('celebration-photo').src = 'photo of A'; page.get('keepsake-download-btn').hidden = false; page.get('keepsake-download-btn').dataset.downloadUrl = '/uploads/a.png';
@@ -139,7 +141,7 @@ function leftOf(page) {
         name: page.get('user-name').value, email: page.get('user-email').value, rating: page.get('q1').value, topic: page.get('pledge-topic').value,
         ratingButton: page.get('rating button').classList.contains('selected'), data: Object.keys(value('userData')).filter((key) => !['selectedFaceAccessory', 'beautyFilterStrength'].includes(key)).join(),
         photo: value('photoData'), mode: value('captureMode') !== 'photo', modeButton: page.get('capture-photo-text').textContent !== 'Capture Photo', frames: value('boomerangFrames.length'), restorable: value('restorableBoomerangFrames.length'), filter: value('selectedFaceAccessory') !== 'none' || value('userData.selectedFaceAccessory') !== 'none',
-        filterLabel: page.get('face-filter-active').textContent !== page.noFilter, background: page.background !== 'none', alert: page.get('upload-form-alert').textContent,
+        filterLabel: page.get('face-filter-active').textContent !== page.noFilter, background: page.background !== 'none', lostFound: Object.keys(page.kept).join(), lostFoundPhoto: value('lostFoundPhotoDataUrl'), alert: page.get('upload-form-alert').textContent,
         beauty: value('beautyFilterStrength') !== 'medium' || value('userData.beautyFilterStrength') !== 'medium', mirror: value('isMirrored'), theme: value('selectedTheme') !== 'nature', frameLit: page.lists.frames[1].classList.contains('selected') || !page.lists.frames[0].classList.contains('selected'),
         file: page.get('photo-input').value, preview: page.get('photo-preview').style.display !== 'none', previewPicture: page.get('uploaded-photo-preview').src, continueOn: !page.get('upload-continue-btn').disabled, stylePicture: page.get('preview-photo').src,
         keepsake: page.get('celebration-photo').src, download: page.get('keepsake-download-btn').dataset.downloadUrl, video: page.get('video').srcObject, canvas: page.get('photo-canvas').width,
@@ -190,6 +192,24 @@ test('Back inside the steps keeps everything of the visitor who is still here', 
         assert.equal(page.shown(), to);
         assert.equal(JSON.stringify(leftOf(page)), before);
     }
+});
+
+test('a Lost & Found report in the middle of a visit takes nothing out of the sign off', async () => {
+    const page = openPage();
+    page.run("showFlowPage('pledge-page')");
+    visitorA(page);
+    const { lostFound, lostFoundPhoto, ...before } = leftOf(page);
+    assert.deepEqual([lostFound, lostFoundPhoto], ['rpLostFoundFeedbackProgress', 'photo of an item']);
+    for (const id of ['lost-found-item', 'lost-found-location', 'lost-found-contact']) page.get(id).value = 'a bottle';
+    page.answer = async () => ({ ok: true, text: async () => JSON.stringify({ success: true, trackingCode: 'LF1' }) });
+    page.run('openLostFoundModal(); submitLostFoundReport({ preventDefault() {} })');
+    await settle();
+    page.run('closeLostFoundModal()');
+    assert.match(page.get('lost-found-status').textContent, /LF1/);
+    const after = leftOf(page);
+    assert.equal(after.lostFoundPhoto, undefined); // the report took its own photo with it
+    delete after.lostFound;
+    assert.deepEqual(after, before);
 });
 
 test('the next visitor starts with the photo frame and the beauty filter of the settings', () => {
