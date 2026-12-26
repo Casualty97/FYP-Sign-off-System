@@ -129,6 +129,13 @@ async function prepareFolder(dir) {
     return stats.bavail * stats.bsize;
 }
 
+function photoEntryName(table, id, column, dbPath) {
+    const ext = path.extname(String(dbPath || '')).slice(1).toLowerCase();
+    const safeExt = /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'bin';
+    if (table === 'lost_found_reports') return `photos/lost-found/${id}.${safeExt}`;
+    return `photos/feedback/${id}-${column === 'processed_photo_path' ? 'processed' : 'raw'}.${safeExt}`;
+}
+
 // The button "Check folder". Windows answers access() from the read only mark alone and never from the permissions, so
 // only a real file proves that the server may write. A folder that does not exist yet is not made by the check
 async function testFolder(folder) {
@@ -136,13 +143,6 @@ async function testFolder(folder) {
     if (report.problem || !report.exists) return report;
     return prepareFolder(report.path).then(() => ({ ...report, tested: true }),
         () => ({ ...report, tested: true, writable: false, problem: 'The server cannot write to this folder.' }));
-}
-
-function photoEntryName(table, id, column, dbPath) {
-    const ext = path.extname(String(dbPath || '')).slice(1).toLowerCase();
-    const safeExt = /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'bin';
-    if (table === 'lost_found_reports') return `photos/lost-found/${id}.${safeExt}`;
-    return `photos/feedback/${id}-${column === 'processed_photo_path' ? 'processed' : 'raw'}.${safeExt}`;
 }
 
 // Every photo path of the selected rows: which files exist, which go into the zip, which are missing
