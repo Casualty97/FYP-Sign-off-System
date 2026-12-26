@@ -6583,7 +6583,7 @@ router.post('/retention-cleanup/run', auth.requireAdmin, (req, res) => {
 // ==================== 22. EMAIL MANAGEMENT ====================
 // Get/Update SMTP config (Gmail / Outlook / Custom) without restarting server
 
-router.get('/email-config', auth.requireAuth, (req, res) => {
+router.get('/email-config', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     // Optional: return safe config (no real passwords)
     const safe = emailConfigStore.getSafeEmailConfig

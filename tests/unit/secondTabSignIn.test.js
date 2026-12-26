@@ -30,13 +30,14 @@ function tab(session) {
     };
     const localNotes = { getItem: () => page.notes.at(-1) || null, setItem: (key, text) => page.notes.push(text), removeItem: () => {} };
     const ctx = vm.createContext({
-        window, location: { hash: '#hardware', pathname: '/admin', search: '' }, history: { replaceState: () => {} }, localStorage: localNotes, ADMIN_SIGNOUT_NOTE_KEY: 'note',
+        window, adminOtherAccount: null, location: { hash: '#hardware', pathname: '/admin', search: '' }, history: { replaceState: () => {} }, localStorage: localNotes, ADMIN_SIGNOUT_NOTE_KEY: 'note',
         sessionStorage: { getItem: (key) => store[key] || null, clear: () => { delete store.loggedUser; } }, console: { log: () => {} }, setTimeout: (run) => { page.later = run; },
         adminSignOutNote: (text) => page.notes.push(text), clearAdminRememberHint: () => { page.hint = null; }, fetch: (...args) => window.fetch(...args)
     });
     vm.runInContext(`${WATCH}\n${LOGOUT}`, ctx);
     page.ask = async () => { await window.fetch('/api/admin/stats'); await new Promise(setImmediate); };
     page.signOut = () => vm.runInContext('handleLogout()', ctx);
+    page.browserIsNow = (id) => { ctx.adminOtherAccount = id; };
     return page;
 }
 
@@ -61,6 +62,13 @@ test('the Logout button still ends the session on the server and forgets the 1 d
     assert.equal(page.server.session, null);
     assert.equal(page.hint, null);
     assert.equal(page.reloads, 1);
+});
+
+test('Logout on a page of another account leaves the sign in the browser holds now', async () => {
+    const page = tab('of ben');
+    page.browserIsNow('9'); // signedInAs.js saw it
+    page.signOut();
+    assert.deepEqual([page.audit, page.server.session, page.hint, page.reloads], [[], 'of ben', 'until tomorrow', 1]);
 });
 
 test('a refusal with another reason, such as a wrong unlock, signs nobody out', async () => {

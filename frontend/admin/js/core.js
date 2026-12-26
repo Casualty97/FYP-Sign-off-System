@@ -1014,6 +1014,7 @@ async function handleLogin(event) {
 async function finishAdminSignIn(user, rememberUntil) {
     sessionStorage.setItem('loggedUser', user.username);
     sessionStorage.setItem('userRole', user.role);
+    sessionStorage.setItem('accountId', user.id); // signedInAs.js: whose page this is
     if (rememberUntil) {
         sessionStorage.setItem('rememberedUntil', rememberUntil);
         try { localStorage.setItem('adminRememberHint', JSON.stringify({ username: user.username, until: rememberUntil })); } catch { /* private window: fine */ }
@@ -1134,7 +1135,7 @@ function handleLogout() {
     
     // <Jun Kai start> The server said that the session of this page ended, so there is nothing to sign out of. By now the
     // browser can hold a new session, from a sign in in another tab, and a sign out here would end that one
-    const ended = sessionExpiredHandled;
+    const ended = sessionExpiredHandled || adminOtherAccount !== null; // the second one: signedInAs.js
     // <Jun Kai end>
     
     // Log the logout
