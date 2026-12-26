@@ -540,8 +540,8 @@ try {
     function Stop-OnTheWayBack([string]$Changes) { New-Root; $script:migration = $Changes; $script:TestFail = 'after-start'; & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }; $script:TestFail = ''; $script:loads = 0 }
 
     Stop-OnTheWayBack 'works'; $end = Invoke-Repair; $up = $false; $asks = @()
-    & { function Test-TcpOpen { return $up }; function Start-Kiosk { $script:up = $true }; function Invoke-UpdateCheck { $script:asks += $args[1][0]; return 0 }; [void](Invoke-Update) }
-    Test-That 'the update that follows a repair starts the kiosk first, so the new version is compared with it' ($end -eq 'done' -and "$asks" -eq 'before after') "$end, checks: $asks"
+    & { function Test-TcpOpen { return $up }; function Start-Kiosk { $script:up = $true }; function Invoke-UpdateCheck { $script:asks += "$($args[1][0]) $StartAfter"; return 0 }; [void](Invoke-Update) }
+    Test-That 'the update that follows a repair starts the kiosk first and only once, so the new version is compared with it' ($end -eq 'done' -and "$asks" -eq 'before False after False') "$end, checks and whether it is started again later: $asks"
 
     foreach ($rest in @('nothing', 'the version that failed')) {
         Stop-OnTheWayBack 'none'; [IO.Directory]::Delete("$root\app.old", $true); [IO.File]::WriteAllText("$root\app\version.json", '{"build":7,"commit":"c7"}')
