@@ -158,6 +158,26 @@ test('an answer without words, or one that was cut off, is not told as "not dele
     }
 });
 
+test('the window of a permanent deletion offers to save the records first, and its tick asks for nothing untrue', async () => {
+    const parts = {}, listeners = {};
+    const part = (name) => (parts[name] ||= { textContent: '', checked: false, value: '', focus() {}, addEventListener(what, work) { listeners[name + what] = work; } });
+    const dialog = { setAttribute() {}, querySelector: part, querySelectorAll: () => [], addEventListener() {}, showModal() {}, classList: { contains: () => false } };
+    const context = vm.createContext({ console, setTimeout, sessionStorage: { getItem: () => 'staff' },
+        document: { getElementById: () => null, createElement: () => dialog, body: { appendChild() {} }, querySelectorAll: () => [], addEventListener() {} } });
+    vm.runInContext(script('archiveDeletion.js'), context);
+    let sent = 0;
+    context.showDeletionConfirmationModal(2, 'selected').onconfirm = () => { sent++; };
+    assert.match(dialog.innerHTML, /Save the records first on <button [^>]*data-close onclick="[^"]*showPage\('visitor-archive'\)">Visitor Data Archive<\/button> if they may be needed later\./);
+    assert.match(dialog.innerHTML, /<span>I have a copy, or no copy is needed<\/span>/);
+    part('#delete-password').value = 'made up';
+    await listeners.formsubmit({ preventDefault() {} });
+    assert.deepEqual([sent, part('#archive-delete-error').textContent], [0, 'Tick the box to confirm that you have a copy, or that no copy is needed.']);
+    part('#backup-confirm').checked = true;
+    dialog.open = false;
+    await listeners.formsubmit({ preventDefault() {} });
+    assert.equal(sent, 1);
+});
+
 // ---- the window that deletes an archive file ----
 
 function archivePage(answers) {
