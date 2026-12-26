@@ -6,6 +6,7 @@ const schedule = require('./visitorSchedule');
 const runner = require('./visitorRunner');
 const saveGate = require('./saveGate');
 const { comesBack } = require('../../core/dbErrors');
+const clockCheck = require('../../core/clockCheck');
 
 const FIRST_TICK_MS = 2 * 60 * 1000;
 const TICK_MS = 15 * 60 * 1000;
@@ -71,7 +72,7 @@ async function tick(now = new Date()) {
         const { settings, problem } = settingsStore.forRun();
         if (problem) return;
         try {
-            await runner.expireFiles(settings.keepFiles, now);
+            if (!clockCheck.waitMs()) await runner.expireFiles(settings.keepFiles, now);
         } catch (error) {
             console.debug(`Visitor archive: file expiry skipped (${error.message})`);
         }

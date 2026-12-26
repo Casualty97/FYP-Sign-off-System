@@ -21,6 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { performance } = require('perf_hooks');
+const clockCheck = require('../../core/clockCheck');
 const { isTest } = require('../aiops/fixes');
 const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const readingFiles = require('../aiops/serverReadings');
@@ -346,8 +347,9 @@ async function prune(dir, now, limits = LIMITS, slot) {
     let count = files.length;
     let bytes = files.reduce((sum, f) => sum + f.size, 0);
     const going = [];
+    const clockSure = !clockCheck.waitMs();
     for (const f of files) {
-        const why = f.start < now - limits.maxAgeDays * DAY_MS ? 'age' : count > limits.maxFiles || bytes > limits.maxBytes ? 'limit' : null;
+        const why = clockSure && f.start < now - limits.maxAgeDays * DAY_MS ? 'age' : count > limits.maxFiles || bytes > limits.maxBytes ? 'limit' : null;
         if (!why) break;
         going.push({ ...f, why });
         count -= 1;

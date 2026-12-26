@@ -9,6 +9,7 @@ const detectors = require('./detectors');
 const incidents = require('./incidents');
 const input = require('./input');
 const log = require('../../core/log');
+const clockCheck = require('../../core/clockCheck');
 const { createLogReader } = require('./logReader');
 const { createAdvisor } = require('./advisor');
 const learning = require('./learning');
@@ -410,7 +411,7 @@ function createRunner(overrides = {}) {
     // cannot be used: the saved number of days may be longer than the one in use then
     async function prune(nowMs, conf) {
         if (settings.note().problem) return;
-        if (nowMs - state.lastPrune < PRUNE_EVERY_MS) return;
+        if (!clockCheck.due(state.lastPrune, nowMs, PRUNE_EVERY_MS)) return;
         state.lastPrune = nowMs;
         await store.prune(nowMs - (Number(conf.keepIncidentsDays) || settings.DEFAULTS.keepIncidentsDays) * DAY);
     }

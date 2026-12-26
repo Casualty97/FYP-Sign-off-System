@@ -26,6 +26,7 @@ const { spawn } = require('child_process');
 const paths = require('../../core/paths');
 const { writeJsonAtomic } = require('../../core/jsonFile');
 const stopNote = require('../../core/stopNote');
+const clockCheck = require('../../core/clockCheck');
 const { withoutVisitor } = require('../../core/log');
 const control = require('./control');
 const policies = require('./policies');
@@ -280,11 +281,11 @@ function recover({ url, openTarget = (page) => page, deps, kioskWasUp, env = pro
 }
 
 // ---------------------------------------------------------------- the running server
-const run = { begun: false, startedAt: null, lastBeat: 0, lastUp: null, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE };
+const run = { begun: false, startedAt: null, lastBeat: 0, lastUp: null, clock: null, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE };
 
 function writeState(nowMs) {
     try {
-        writeJsonAtomic(run.stateFile, { pid: process.pid, startedAt: run.startedAt.toISOString(), aliveAt: new Date(nowMs).toISOString(), kioskUp: run.kioskUp, up: run.lastUp });
+        writeJsonAtomic(run.stateFile, { pid: process.pid, startedAt: run.startedAt.toISOString(), aliveAt: new Date(nowMs).toISOString(), kioskUp: run.kioskUp, up: run.lastUp, clock: run.clock });
         run.beatFailed = false;
     } catch (error) {
         if (!run.beatFailed) console.error(`⚠️ Could not write ${run.stateFile}: ${error.message}`);
@@ -322,6 +323,7 @@ function beat(deps) {
     }
     run.lastBeat = nowMs;
     run.lastUp = upMs;
+    if (upMs !== null) run.clock = clockCheck.look(run.clock, nowMs, upMs);
     writeState(nowMs);
 }
 
@@ -397,6 +399,7 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
     stopNote.clear(noteFile);
     const restart = ownRestart(note, { parentPid: deps.parentPid(), bornMs: deps.bornMs() });
     run.startedAt = deps.now();
+    run.clock = clockCheck.lookOf(state, deps.up ? deps.up() : 0);
     beat(deps);
     const upMs = run.lastUp; // the uptime at this start: the answer about the events comes later
     if (!given.noTimers) {
@@ -436,7 +439,7 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
 // for the tests: forget the run, so begin can be called again
 function reset() {
     run.timers.forEach((timer) => { clearTimeout(timer); clearInterval(timer); });
-    Object.assign(run, { begun: false, startedAt: null, lastBeat: 0, lastUp: null, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE });
+    Object.assign(run, { begun: false, startedAt: null, lastBeat: 0, lastUp: null, clock: null, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE });
 }
 
 module.exports = {

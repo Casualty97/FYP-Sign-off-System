@@ -25,6 +25,7 @@ test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
 const { untilAnswered } = require('../../backend/core/untilAnswered');
 const keyCheck = require('../../backend/core/keyCheck');
 const retention = require('../../backend/features/archive/retention');
+const clockCheck = require('../../backend/core/clockCheck');
 
 const MIN = 60 * 1000, HOUR = 60 * MIN;
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve)); };
@@ -35,6 +36,8 @@ test.beforeEach((t) => {
     printed.length = 0;
     for (const name of ['log', 'warn', 'error', 'debug']) t.mock.method(console, name, (...parts) => { if (name !== 'debug') printed.push(parts.join(' ')); });
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-12-23T04:00:00.000Z') });
+    clockCheck.reset();
+    t.mock.method(os, 'uptime', () => Date.now() / 1000); // the PC counts on with the clock
 });
 // the time goes on in steps of 5 seconds, and what each step starts comes to its end
 const pass = async (t, ms) => { for (let left = ms; left > 0; left -= 5000) { t.mock.timers.tick(Math.min(5000, left)); await settle(); } await new Promise((resolve) => realTimeout(resolve, 30)); };

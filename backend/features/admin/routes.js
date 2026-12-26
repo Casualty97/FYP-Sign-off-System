@@ -254,6 +254,7 @@ const logWrongPassword = (err, username, req) => { if (err && loginLimit.isWrong
 const auth = require('../../core/auth');
 // <Jun Kai start>
 const rememberMe = require('../../core/rememberMe');
+const clockCheck = require('../../core/clockCheck'); // <Jun Kai/> nothing is archived by itself while the clock is not sure
 const adminSessions = require('../../core/adminSessions'); // <Jun Kai/> ends the sign-ins of a deleted or changed account
 const { forLog } = require('../../core/log'); // <Jun Kai/> request values are printed without line breaks
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
@@ -5499,7 +5500,7 @@ function runAutoArchiveIfEnabled(now = new Date()) {
     const config = parametersConfigStore.readParametersConfig();
     const archiveSettings = config.archiveSettings || {};
 
-    if (archiveSettings.autoArchiveEnabled !== true || Date.now() - autoArchiveCheck.startedAt < AUTO_ARCHIVE_STALE_MS) {
+    if (archiveSettings.autoArchiveEnabled !== true || clockCheck.waitMs() || Date.now() - autoArchiveCheck.startedAt < AUTO_ARCHIVE_STALE_MS) {
       return;
     }
     const today = toSgtDay(now);
