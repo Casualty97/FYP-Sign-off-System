@@ -120,7 +120,7 @@ function leafNow(f) {
         const ready = still || 'It is ready.';
         if (silent && gone) return say('made-room', null, `Not on the tree now. ${newest}. Whether a wall showed it is not known.${kept}`);
         if (silent) return say('wall-unread', null, `${ready} When a wall last loaded its leaves ${back ? 'is not known, because the clock of the server was put back since then' : w.state === 'off' ? 'is not recorded, because the recording is switched off' : w.state === 'unread' ? 'could not be read' : 'is not known yet'}.${kept}`);
-        if (w.state === 'running' && !gone && f.now - lastAt <= LATE_MS) return say('wall-soon', null, `${ready} The wall asks for new leaves at least every 3 minutes.${kept}`);
+        if (w.state === 'running' && !gone && f.now - lastAt <= LATE_MS) return say('wall-soon', null, `${ready} The wall asks for new leaves every few minutes.${kept}`);
         const never = lastAt === null || w.state === 'unused' ? 'No wall page has loaded its leaves in the last 7 days.'
             : `The wall last loaded its leaves ${at(lastAt, f.now)}, ${lastAt < f.from ? 'before this sign off' : 'at about the time of the save'}.`;
         if (gone) return say('wall-missed', false, `Not on the tree, and no wall load of it is recorded. ${never} ${newest}.${kept}`);
@@ -128,11 +128,11 @@ function leafNow(f) {
     }
     // a wall gets all leaves of the year and shows the newest ones, so one that came later perhaps never showed this leaf
     const had = own ? loaded : `A wall loaded its leaves after the save, ${f.place === 'shown' ? 'and this one was among them' : 'but whether it showed this one is not known'}`;
-    const asked = Math.max(lastAt, own ? own.at : 0), late = lastAt !== null && f.now - asked > LATE_MS;
+    const asked = Math.max(lastAt, own && !back ? own.at : 0), late = lastAt !== null && f.now - asked > LATE_MS;
     // a wall that stopped shows its old picture or none, and no newer leaf reaches it. So this comes before "newer ones came"
     if (w.state === 'unused' && !(own && f.now - own.at < IN_USE_MS)) return say('wall-away', false, `${had}. No wall page has loaded its leaves in the last 7 days.${kept}`, took);
     if (w.state === 'silent' || w.state === 'not-seen') return say('wall-away', false, `${had}. The wall has not loaded its leaves since ${time(asked, f.now)}, so its page may be closed or frozen.${kept}`, took);
-    if (late && w.state !== 'closed') return say('wall-late', false, `${had}. The wall asks for its leaves at least every 3 minutes, but the last time that is recorded was ${at(asked, f.now)}.${kept}`, took);
+    if (late && w.state !== 'closed') return say('wall-late', false, `${had}. The wall asks for its leaves every few minutes, but the last time that is recorded was ${at(asked, f.now)}.${kept}`, took);
     if (gone) return say('made-room', null, `Not on the tree now. ${newest}. ${had}.${kept}`, took);
     if (w.state === 'closed') return say('was-on', null, `${had}. The kiosk is closed now, so the wall may be off.${kept}`, took);
     if (w.state !== 'running') return say('wall-unsure', null, `${had}. Whether a wall page runs now is not known.${kept}`, took);

@@ -113,12 +113,14 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         [wall('unused', null), 'wall-unsure: The 3D wall loaded it at 10:02 am, 6.0 s after the save. Whether a wall page runs now is not known.'],
         // the clock was an hour ahead at the save
         [{ loaded: own, savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known, because the clock of the server was put back since then.'],
+        // a wall had it in that hour and stopped since: that load is no sign that it runs now
+        [{ savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN, loaded: { kind: '3d', at: NOW + 55 * MIN + 6 * SEC }, ...wall('running', 5) }, 'wall-late: The 3D wall loaded it at 11:14 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am.'],
         [wall('no-tree', 12), 'no-tree: Not on the wall, because the saved layout of the wall has no tree.'],
         [{ year: 2025 }, 'last-year: Not on the wall, which shows the leaves of 2026. It is on the tree of 2025, which the Year Review of the wall can show.'],
         // a wall that stopped comes before the newer leaves, because none of them reaches it
         [{ ...wall('silent', 14), ...room }, 'wall-away: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall has not loaded its leaves since 10:05 am, so its page may be closed or frozen.'],
-        [wall('running', 5), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves at least every 3 minutes, but the last time that is recorded was at 10:14 am.'],
-        [wall('waiting', 12), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves at least every 3 minutes, but the last time that is recorded was at 10:07 am.'],
+        [wall('running', 5), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am.'],
+        [wall('waiting', 12), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:07 am.'],
         [{ ...wall('unused', null), loaded: { kind: '3d', at: NOW - 8 * DAY }, savedAt: NOW - 8 * DAY - 6 * SEC }, 'wall-away: The 3D wall loaded it on 17 Dec, 10:19 am, 6.0 s after the save. No wall page has loaded its leaves in the last 7 days.'],
         [wall('closed', 12), 'was-on: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The kiosk is closed now, so the wall may be off.'],
         [wall('off', null), 'wall-unsure: The 3D wall loaded it at 10:02 am, 6.0 s after the save. Whether a wall page runs now is not known.'],
@@ -131,8 +133,8 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         [{ loaded: own, ...wall('unread', null) }, 'wall-unread: It is ready. When a wall last loaded its leaves could not be read.'],
         [{ loaded: own, ...wall('unread', null), ...room }, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. Whether a wall showed it is not known.'],
         [{ loaded: own, ...wall('waiting', null) }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known yet.'],
-        [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...wall('running', 0.6) }, 'wall-soon: It is ready. The wall asks for new leaves at least every 3 minutes.'],
-        [{ loaded: own, from: NOW - 150 * SEC, savedAt: NOW - 150 * SEC, ...wall('running', 3) }, 'wall-soon: It is ready. The wall asks for new leaves at least every 3 minutes.'],
+        [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...wall('running', 0.6) }, 'wall-soon: It is ready. The wall asks for new leaves every few minutes.'],
+        [{ loaded: own, from: NOW - 150 * SEC, savedAt: NOW - 150 * SEC, ...wall('running', 3) }, 'wall-soon: It is ready. The wall asks for new leaves every few minutes.'],
         [{ loaded: own, from: NOW - 255 * SEC, savedAt: NOW - 255 * SEC, ...wall('running', 4.3) }, 'wall-behind: It is ready for the wall, but no wall load of it is recorded. The wall last loaded its leaves at 10:15 am, before this sign off.'],
         // a sign off of 20 s ago waits for the next question of the wall only while one is due
         ...[[wall('closed', 0.6), 'wall-behind: It is ready for the wall, but no wall load of it is recorded. The wall last loaded its leaves at 10:18 am, before this sign off. The kiosk is closed now.'],
