@@ -224,7 +224,8 @@ there, because the database can be half changed. `export-data.cmd` also refuses 
 because the settings and photos are in two folders then.
 
 When `data\install.json` itself is damaged or missing, for example after a disk error, the installer changes nothing and
-says so. A developer has to write that file again.
+says so. A developer has to write that file again. After a finished uninstall that kept the data that file is not needed: the
+next install uses the kept data.
 
 ### Sign offs that are newer than the backup
 
