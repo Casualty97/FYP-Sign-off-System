@@ -135,6 +135,8 @@ test('reports that could not be read are never shown as 0', async () => {
     assert.deepEqual([look().rows, look().chips[0], elements['nick-analytics-captures'].textContent], [530, '730', '1200']);
 });
 
+// the tiles above the list count the reports too: without them the first question is the one of the list
+const noTiles = (url) => (/usage/.test(url) ? new Promise(() => {}) : undefined);
 test('a report that is resolved between the two questions to the database is not named as left out', async () => {
     const all = TABLE.splice(0, TABLE.length, ...TABLE.slice(0, 40));
     between = () => { TABLE[0].status = 'resolved'; };
@@ -143,7 +145,8 @@ test('a report that is resolved between the two questions to the database is not
         const listed = reports.filter((report) => report.status === 'resolved').length, counted = counts.filter((group) => group.status === 'resolved').reduce((sum, group) => sum + group.reports, 0);
         assert.deepEqual([listed, counted], [11, 10]);
         // the page: the numbers, the rows and the line say the same, also when a new report came in between
-        const { show, look } = await page();
+        const { show, look, context } = await page();
+        context.wait = noTiles;
         let left = 1;
         between = () => { if (left-- > 0) { TABLE[1].status = 'resolved'; TABLE.push({ ...TABLE[2], id: 9000, tracking_code: 'LF-09000' }); } };
         await show();
@@ -153,7 +156,8 @@ test('a report that is resolved between the two questions to the database is not
 });
 
 test('a report that comes in between does not make the number of older resolved ones smaller', async () => {
-    const { show, look } = await page();
+    const { show, look, context } = await page();
+    context.wait = noTiles;
     let left = 1;
     between = () => { if (left-- > 0) TABLE.push({ ...TABLE[2], id: 9001, tracking_code: 'LF-09001' }); };
     try {
