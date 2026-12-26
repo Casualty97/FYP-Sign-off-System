@@ -132,7 +132,7 @@ async function uiKeepWhich(rows) {
     const choice = (i, value, text) => `<label><input type="radio" name="ui-clash-${i}" value="${value}"${value === 'now' ? ' checked' : ''}><span>${text}</span></label>`;
     content.innerHTML = rows.map((row, i) => `<fieldset><legend>${escapeHtmlSafe(row.name)}</legend><p>Before: ${words(row.before)}</p>
         ${choice(i, 'now', `Keep what is saved now: ${words(row.now)}`)}${choice(i, 'mine', `Save yours: ${words(row.mine)}`)}</fieldset>`).join('');
-    const yes = await uiConfirm({ title: `The same ${rows.length > 1 ? 'settings were' : 'setting was'} changed somewhere else`, message: 'Nothing is saved yet. Choose what to keep. Go back leaves your changes on the page.',
+    const yes = await uiConfirm({ title: `The same ${rows.length > 1 ? 'settings were' : 'setting was'} changed somewhere else`, message: 'Not saved yet: choose what to keep. Go back leaves your changes on the page.',
         content, confirmText: 'Save these choices', cancelText: 'Go back' });
     return yes ? rows.map((row, i) => content.querySelector(`[name="ui-clash-${i}"][value="mine"]`).checked) : null;
 }

@@ -351,6 +351,22 @@ test('what is typed while a save is on its way stays, and the next save takes it
     assert.deepEqual([read(PARAMS).feedbackMessages.thankYouTitle, page.asked, page.sent[1]], ['Ben again', [], { feedbackMessages: { thankYouTitle: 'Ben again' }, seen: { 'feedbackMessages.thankYouTitle': 'Ben' } }]);
 });
 
+test('typed while a save is on its way: a setting that somebody else saved is asked about, and the answer is saved', async () => {
+    for (const pick of [true, false]) {
+        clean();
+        let typed = { [TITLE]: 'Ben', 'param-temporaryRetentionDays': '50' };
+        const page = openSettings({ pick: (rows) => rows.map(() => pick), fetch: async (...what) => { if (what[0] === 'PUT') { for (const [id, value] of Object.entries(typed)) page.set(id, value); typed = {}; } return send(routes, ...what); } });
+        await page.load();
+        await anna('feedbackMessages', 'thankYouTitle', 'Anna');
+        page.set('param-temporaryRetentionDays', '2.6'); // the server makes 3 of it: nobody else changed that one
+        await page.save();
+        assert.deepEqual(page.asked.map((rows) => rows.map((row) => [row.now, row.mine])), [[['Anna', 'Ben']]]);
+        const now = read(PARAMS);
+        assert.deepEqual([now.feedbackMessages.thankYouTitle, now.contentSettings.temporaryRetentionDays, page.sent.length], [pick ? 'Ben' : 'Anna', 50, 2]);
+        assert.deepEqual([page.fields.get(TITLE).value, page.fields.get('param-temporaryRetentionDays').value], [pick ? 'Ben' : 'Anna', '50']);
+    }
+});
+
 test('Save without a change shows what is saved now', async () => {
     clean();
     const page = openSettings();

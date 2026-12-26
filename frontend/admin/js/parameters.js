@@ -107,19 +107,19 @@ function parameterControlName(control) {
 }
 
 // Somebody else saved in between: the form takes what is saved now and keeps the changes of this page. The admin is asked about
-// what both changed. Gives false when the admin goes back: then the form and what it was opened with are as before
+// what both changed. Gives null when the admin goes back: then the form and what it was opened with are as before
 async function takeSavedParameters(saved, before = parameterSnapshot) {
     const older = [parameterSnapshot, parameterLoaded, parameterForm], mine = parameterValues();
     populateParameterForm(saved);
     const now = parameterSnapshot, at = (values, control) => values.get(parameterControlKey(control));
     const changed = parameterControls().filter((control) => at(mine, control) !== at(before, control));
-    const both = changed.filter((control) => ![at(before, control), at(mine, control)].includes(at(now, control)));
+    const both = changed.filter((control) => at(before, control) === at(older[0], control) && ![at(before, control), at(mine, control)].includes(at(now, control)));
     const words = (control, values) => [...(control.options || [])].find((option) => option.value === at(values, control))?.textContent.trim() ?? at(values, control);
     changed.forEach((control) => setParameterControl(control, mine));
     const yours = both.length ? await uiKeepWhich(both.map((control) => ({ name: parameterControlName(control), before: words(control, before), now: words(control, now), mine: words(control, mine) }))) : [];
     if (!yours) [parameterSnapshot, parameterLoaded, parameterForm] = older;
     (yours ? both.filter((control, i) => !yours[i]) : parameterControls()).forEach((control) => setParameterControl(control, yours ? now : mine));
-    return Boolean(yours);
+    return yours;
 }
 
 function updateParameterChanges() {
@@ -1036,8 +1036,8 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
         if ((data.changed || data.builtIn) && !whole && tries < 3) return await sendParameters(tries + 1, data.builtIn); // <Jun Kai/> builtIn: the file was damaged after this page was opened
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to save parameters');
 
-        await takeSavedParameters(data.parameters || {}, sent); // <Jun Kai/> what was typed since the click stays, not saved yet
         for (const id of ['pa-problem', 'treeadj-problem']) uiFileProblem(id, null); // <Jun Kai/> the file is new now
+        if ((await takeSavedParameters(data.parameters || {}, sent))?.length && tries < 3) return await sendParameters(tries + 1); // <Jun Kai/> what was typed since the click stays
         setParameterStatus('Parameters and start screen layout saved successfully.', 'success');
     } catch (error) {
         console.error('Error saving parameters:', error);
