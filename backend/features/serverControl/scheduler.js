@@ -13,7 +13,7 @@ const control = require('./control');
 const policies = require('./policies');
 const openState = require('./openState');
 
-const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null };
+const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null, lastKnown: null };
 // startAll.js starts the kiosk server at the same moment as this server, and a cold start can take half a minute. A
 // second copy started from here in that time would fight it for port 3003. The copy that loses ends with an error
 // that shows in the server window for no real reason (startAll.js keeps this server running when its own copy
@@ -51,24 +51,44 @@ const startIfDown = safely('The kiosk server could not be started by the policie
     if (!state.dryRun) control.startKiosk(noteStart);
 });
 
+// Off hours that began while nothing was checked: this server was not running, or the PC slept. { key, text } or null.
+// When they began is only known by the policies of now, and why the hours are other ones than at the last check is not
+// known at all. The search starts after the last line of the History that says what the kiosk did
+const PAUSE_MS = 90 * 1000;
+function unseenOff(list, now, before) {
+    const known = [before, ...control.readAutomation().events.filter((e) => ['on', 'off', 'opened', 'closed', 'mode'].includes(e.type)).map((e) => new Date(e.at))].filter((d) => d && d < now);
+    const from = known.length ? new Date(Math.max(...known)) : new Date(now.getTime() - 14 * 86400000);
+    const began = policies.transitions(list, from, now).filter((c) => !c.on).pop();
+    if (!began && !state.lastOn) return null;
+    if (policies.transitions(list, now, new Date(now.getTime() + 5 * 60 * 1000)).some((c) => c.on)) return null; // back in a few minutes, like in policies.decide
+    const clock = (date) => date.toLocaleString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    return {
+        key: `off|${(began ? began.at : now).toISOString()}`,
+        text: `off hours noticed now, at the first check after a pause: ${began ? `by the policies of now they began on ${clock(began.at)}` : `they began some time after ${clock(from)}`}`
+    };
+}
+
 function tick(now = new Date()) {
     state.lastTick = now.toISOString();
     const { schedules: list, unknown } = control.readSchedulesConfig();
     if (unknown) return; // policies that are not known switch nothing on or off
+    const before = state.lastKnown;
+    state.lastKnown = now;
     // worked out in manual mode too, so switching back to automatic at night is not mistaken for a switch-off
     const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn });
     // lastOn is null on the first tick after a start: that is not a switch
     const switchedOn = decision.on && state.lastOn === false;
+    const unseen = (!before || now - before > PAUSE_MS) && !decision.on ? unseenOff(list, now, before) : null;
     state.lastOn = decision.on;
     if (control.readModeConfig().mode !== 'auto') return;
 
     if (switchedOn) control.recordEvent('on', `on hours started: "${decision.winner.policy.schedule_name}" is in force`, state.dryRun);
 
     // the last enabled policy was switched off: nothing decides the hours any more, so the kiosk is open
-    if (decision.switchedOff && list.some(policies.isEnabled)) {
+    if ((unseen || decision.switchedOff) && list.some(policies.isEnabled)) {
         // lastHibernateKey (name kept for saved files) marks this switch-off as recorded
-        control.setLastHibernateKey(decision.key);
-        control.recordEvent('off', `off hours started: ${policies.offReason(decision.due)} (the kiosk page shows the closed screen; the kiosk server keeps running)`, state.dryRun);
+        control.setLastHibernateKey(unseen ? unseen.key : decision.key);
+        control.recordEvent('off', `${unseen ? unseen.text : `off hours started: ${policies.offReason(decision.due)}`} (the kiosk page shows the closed screen; the kiosk server keeps running)`, state.dryRun);
         return;
     }
 
