@@ -6,7 +6,7 @@
 // sending the answer back (reply_ms). The middle time of each step in the stretch is compared with the usual time of
 // the 30 days before it, with the same rule the journey sheet uses (usualTimes.js, maintenanceTwinPlan.js usual()).
 // Each possible cause then gets one verdict: supported, weakened, not widespread (a usual step with one or more very
-// long waits), ruled out (only for the sign offs that were timed), or not checked. Nothing here starts a probe: it reads what was already recorded, and while the database is slow or
+// long waits), ruled out (only for the sign offs that were timed, and never while others ended in that step), or not checked. Nothing here starts a probe: it reads what was already recorded, and while the database is slow or
 // down at its last check it reads nothing new at all.
 const usual = require('../trace/usualTimes');
 
@@ -18,6 +18,10 @@ const TAIL_CHANCE = 0.05;            // more sign offs over the usual 9 in 10 ti
 // A chosen size, not one worked out from data: a single wait at least this many times the usual 9 in 10 time (and at
 // least the step's floor over the usual middle time) is called very long, even when the count over is within chance.
 const LONG_WAIT_TIMES = 3;
+// The same trouble earlier in the 30 days puts its own times into the usual 9 in 10 time, and then hides under it. A middle
+// time of so many times the usual middle one is slow, whatever 9 in 10 took. Another chosen size: 3 would call a kiosk slow
+// too often on which 4 in 10 sign offs always take that long.
+const MUCH_SLOWER = 5;
 
 const all = (sql, params) => new Promise((resolve, reject) => require('../../core/db').all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 // archive runs that overlap the stretch; a run with no end counts only while its state says it is still going
@@ -30,7 +34,7 @@ const kept = new Map();
 async function usualBefore(fromMs, readUsual, now) {
     const key = new Date(fromMs).toISOString();
     const hit = kept.get(key);
-    if (hit && now - hit.at < CACHE_MS) return hit.answer;
+    if (hit && now >= hit.at && now - hit.at < CACHE_MS) return hit.answer; // not when the clock was set back
     const answer = await readUsual(key);
     kept.set(key, { at: now, answer });
     while (kept.size > CACHE_MAX) kept.delete(kept.keys().next().value);
@@ -45,20 +49,21 @@ function middleOf(rows, key) {
 }
 
 // one step against its usual time: 'none' (too few timed here), 'few' (the usual time is not known yet), 'slow' or
-// 'usual'. Slow is the journey sheet's rule: above the usual 9 in 10 time and at least the step's floor over the usual.
+// 'usual'. Slow is the journey sheet's rule: above the usual 9 in 10 time and at least the step's floor over the usual. For
+// a whole stretch also MUCH_SLOWER times the usual middle time.
 function judge(here, step, min = usual.MIN_TIMES) {
     if (!here || here.n < MIN_TIMED) return { state: 'none', n: here ? here.n : 0 };
     const known = step && step.n >= min && Number.isFinite(step.median) && Number.isFinite(step.p90);
     if (!known) return { state: 'few', n: here.n, usualN: step ? step.n : 0 };
-    const diff = here.median - step.median;
-    const out = { state: here.median > step.p90 && diff >= (Number.isFinite(step.floor) ? step.floor : 0) ? 'slow' : 'usual', n: here.n, ms: here.median, median: step.median, p90: step.p90 };
-    // a usual middle time can hide a slow tail: count the sign offs over the usual 9 in 10 time, and the very long ones
+    const floor = Number.isFinite(step.floor) ? step.floor : 0, long = (ms) => ms - step.median >= floor;
+    const out = { state: (here.median > step.p90 || here.median >= MUCH_SLOWER * step.median) && long(here.median) ? 'slow' : 'usual', n: here.n, ms: here.median, median: step.median, p90: step.p90 };
+    // a usual middle time can hide a slow tail: count the sign offs over the usual 9 in 10 time, and the very long ones. At
+    // least one must be the step's floor over the usual: 3 ms in a queue that takes 2 is no slow tail
     if (out.state === 'usual' && Array.isArray(here.times)) {
-        const floor = Number.isFinite(step.floor) ? step.floor : 0;
         out.over = here.times.filter((ms) => ms > step.p90).length;
-        out.tail = out.over > 0 && overChance(out.over, here.n) < TAIL_CHANCE;
+        out.tail = here.times.some((ms) => ms > step.p90 && long(ms)) && overChance(out.over, here.n) < TAIL_CHANCE;
         out.longest = here.times.length ? Math.max(...here.times) : null;
-        out.far = here.times.filter((ms) => ms >= LONG_WAIT_TIMES * step.p90 && ms - step.median >= floor).length;
+        out.far = here.times.filter((ms) => ms >= LONG_WAIT_TIMES * step.p90 && long(ms)).length;
     }
     return out;
 }
@@ -73,6 +78,18 @@ function overChance(over, n) {
         if (k >= over) sum += Math.exp(log);
     }
     return Math.min(1, sum);
+}
+
+// The sign offs that were not seen to finish a step. They are not among its times, so a usual middle time of the others
+// says nothing about them. One that was not saved ended in the first step without a time, or else in the save. A saved
+// one without a success answer has no answer time. One over the daily limit got its answer, so it ended nowhere
+function endedIn(rows) {
+    const out = { line: 0, gate: 0, save: 0, reply: 0 };
+    for (const r of rows) {
+        if (r.outcome === 'saved' || r.outcome === 'daily_limit') continue;
+        out[usual.saved(r) ? 'reply' : usual.wholeMs(r.line_ms) === null ? 'line' : usual.wholeMs(r.gate_ms) === null ? 'gate' : 'save'] += 1;
+    }
+    return out;
 }
 
 const signOffs = (n) => (n === 1 ? '1 timed sign off' : n + ' timed sign offs');
@@ -112,6 +129,7 @@ function table({ steps, archives, health, rows }) {
     const out = [];
     const add = (cause, claim, verdict, because) => out.push({ cause, claim, verdict, because });
     const { gate, line, save, reply } = steps;
+    const ended = endedIn(rows);
 
     const archiveClaim = 'An archive delete held the saves at the save gate';
     if (gate.state === 'none' || gate.state === 'few') add('gate', archiveClaim, 'not-checked', notJudged(gate));
@@ -157,6 +175,16 @@ function table({ steps, archives, health, rows }) {
     if (reply.state === 'none' || reply.state === 'few') add('reply', replyClaim, 'not-checked', notJudged(reply));
     else if (reply.state === 'slow') add('reply', replyClaim, 'supported', 'Sending the answer ' + took(reply) + '.');
     else usualStep(add, 'reply', replyClaim, 'Sending the answer', reply);
+
+    // a step is not ruled out, and no widespread delay is denied, while other sign offs ended in it
+    for (const [cause, key] of [['gate', 'gate'], ['queue', 'line'], ['save', 'save'], ['reply', 'reply']]) {
+        const n = ended[key], row = out.find((c) => c.cause === cause);
+        if (!n) continue;
+        if (row.verdict === 'ruled-out' || row.verdict === 'not-widespread') row.verdict = 'not-checked';
+        row.because += ' ' + n + (n === 1 ? ' more sign off was' : ' more sign offs were') + (key === 'reply'
+            ? ' saved without a normal answer (an error, or the visitor\'s screen had left), so this step is not ruled out for '
+            : ' not seen to get through this step (an error, or the visitor\'s screen left first), so it is not ruled out for ') + (n === 1 ? 'it.' : 'them.');
+    }
 
     add('hidden', 'Database connections all in use, lock waits or long open transactions', 'not-checked',
         'The kiosk has no reading of these, so they were not checked. Nothing here rules them out.');
@@ -209,5 +237,5 @@ async function forStretch(incident, receipt, data, win, {
     return { ...base, state: 'judged', anySlow, anyTail, causes };
 }
 
-module.exports = { forStretch, table, judge, middleOf, overChance, forget, CAUSES, MIN_TIMED, LONG_WAIT_TIMES };
+module.exports = { forStretch, table, judge, endedIn, middleOf, overChance, forget, CAUSES, MIN_TIMED, LONG_WAIT_TIMES };
 // <Jun Kai end>

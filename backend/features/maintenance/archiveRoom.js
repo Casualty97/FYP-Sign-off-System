@@ -174,7 +174,8 @@ function reader({
             cache = { at: -Infinity, value: null };
             return { state: 'busy', measuredAt: new Date(clock()).toISOString() };
         }
-        if (clock() - cache.at < CACHE_MS) return atNow(cache.value, clock());
+        const kept = clock() - cache.at; // below 0: the clock was set back
+        if (kept >= 0 && kept < CACHE_MS) return atNow(cache.value, clock());
         if (!running) {
             running = load()
                 .then((value) => { if (!busy()) cache = { at: clock(), value }; return value; })
