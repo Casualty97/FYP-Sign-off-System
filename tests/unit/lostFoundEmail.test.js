@@ -92,7 +92,7 @@ test('both servers link to the main server, at the address and with the scheme t
     const linkOf = (server, picker, { names, https, env }) => {
         const code = codeOf(server);
         const pc = vm.createContext({
-            console: { log() {}, warn() {} }, process: { env, argv: [] }, localIP: 'localhost', certsDir: 'certs', sslOptions: https ? {} : null, PORT: Number(env.PORT) || 3000,
+            console: { log() {}, warn() {} }, process: { env, argv: [] }, localIP: 'localhost', certsDir: 'certs', sslOptions: https ? {} : null, PORT: server === 'server.js' ? Number(env.PORT) || 3000 : 3003,
             os: { networkInterfaces: () => Object.fromEntries(names.map((name) => [name, [{ family: 'IPv4', internal: false, address: adapters[name] }]])) },
             require: (name) => (name === './core/httpsCert' ? { loadOnly: (dir) => (dir === 'certs' && https ? {} : null) } : require(path.join(__dirname, '../../backend', name)))
         });

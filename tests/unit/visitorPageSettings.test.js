@@ -124,7 +124,9 @@ test('rules that let visitors through are saved as they are', async () => {
     assert.deepEqual(await put('/parameters/validationRules', { pledgeMaxLength: LONGEST }), [200, undefined]);
     // the page compares the ending of the file name, in small letters and without the dot
     assert.deepEqual(await put('/parameters/validationRules', { allowedPhotoFormats: ['.JPG', ' png ', 'jpg'] }), [200, undefined]);
-    assert.deepEqual(visitors().validationRules.allowedPhotoFormats, ['jpg', 'png']);
+    assert.deepEqual([saved(), visitors()].map((settings) => settings.validationRules.allowedPhotoFormats), [['jpg', 'png'], ['jpg', 'png']]);
+    assert.deepEqual(await put('/parameters/validationRules', { allowedPhotoFormats: 'png, webp' }), [200, undefined]); // one text with commas, as the box has it
+    assert.deepEqual(visitors().validationRules.allowedPhotoFormats, ['png', 'webp']);
 });
 
 test('an emptied text is the built in one again, for visitors and on the admin page', async () => {
