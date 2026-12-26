@@ -128,8 +128,9 @@ test('what was saved while it was open counts by when it was saved, not by when 
 });
 
 test('the clock of MySQL can be ahead of the one of the server, and then a sign off still counts once', () => {
-    const at = T0 + MIN, own = row(at, 'saved', { feedback_id: 5 }), lead = (ahead) => file([own], [alone(at + ahead, { id: 5 })]).lead;
+    const at = T0 + MIN, lead = (ahead, extra) => file([row(at, 'saved', { feedback_id: 5, ...extra })], [alone(at + ahead, { id: 5 })]).lead;
     for (const ahead of [0, 3 * SEC, 9 * MIN]) assert.equal(lead(ahead), '1 of 1 sign off sent while this incident was open was saved.');
+    assert.match(lead(0, { committed_at: null }), /^1 of 1/, 'a journey without its commit time');
     assert.match(both().ALONE_SQL, /f\.created_at > t\.committed_at \+ INTERVAL 600 SECOND/);
 });
 
@@ -191,8 +192,10 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN), alone(T0 + MIN + 9)]).r.both.pairs, 1);
     assert.equal(file([row(T0 + MIN, 'error', { feedback_id: 5, committed_at: new Date(T0 + MIN + 46) })], [alone(T0 + MIN)]).r.both.pairs, 0);
     // the same in the hour after the end
-    const after = (t) => file([row(END + 5 * MIN, 'save_unknown')], [alone(t)]).after;
+    const after = (t, outcome = 'save_unknown', more) => file([row(END + 5 * MIN, outcome)], [alone(t)], more).after;
     assert.match(after(END + 5 * MIN), /For 1 sign off it is not known whether it was saved\. Two of these can be the same sign off\./);
+    assert.match(after(END + 5 * MIN, 'error'), /1 sign off failed in that time\. Two of these can be the same sign off\./);
+    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { incident: kiosk }), /Two of/, 'one of the main server is not named there');
     assert.match(after(END + 7 * MIN), /For 1 other sign off it is not known whether it was saved\.(?! Two)/);
     assert.match(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 31 * MIN)]).lead, /^At least 1 visitor .*, of at least 2 that were sent\.$/);
 });
