@@ -15,6 +15,7 @@ const os = require('os');
 const path = require('path');
 const v8 = require('v8');
 const { monitorEventLoopDelay, performance } = require('perf_hooks');
+const clockCheck = require('../../core/clockCheck');
 
 const EVERY_MS = 30 * 1000;
 const KEEP_DAYS = 3;
@@ -169,7 +170,7 @@ async function tick() {
     state.lastAt = now;
     state.lastMono = mono;
     const { dir, server } = state;
-    if (now - state.lastPrune >= PRUNE_EVERY_MS) {
+    if (clockCheck.due(state.lastPrune, now, PRUNE_EVERY_MS)) {
         state.lastPrune = now;
         prune(dir, server, now).catch(() => {});
     }

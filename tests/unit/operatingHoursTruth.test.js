@@ -338,6 +338,20 @@ test('off hours that nobody saw begin are noticed later, without a cause that no
     put(POLICIES, { schedules: [{ ...DAY, end_time: '09:00' }] });
     tick(scheduler, moment(28, 12));
     assert.deepEqual(lines(), ['off: off hours noticed now, at the first check after a pause: they began some time after Mon, 28 Dec, 10:00 am']);
+    // the clock went on by more than the PC counted: there was no pause
+    for (const [passed, after] of [[60 * 1000, 'the clock of the PC was set ahead'], [31 * 60 * 1000, 'a pause']]) {
+        scene(t, { list: [DAY], now: moment(28, 17, 59) });
+        scheduler = start();
+        for (const [now, up] of [[moment(28, 17, 59), 5000], [moment(28, 18, 30), 5000 + passed]]) { t.mock.timers.setTime(now.getTime()); control.noteStartAttempt(); scheduler.tick(now, up); }
+        assert.deepEqual(lines(), [NOTICED.replace('a pause', after)]);
+    }
+    // the clock went back over the opening time, and nobody changed a policy
+    scene(t, { list: [DAY], now: moment(28, 8, 10) });
+    scheduler = start();
+    for (const now of [moment(28, 8, 10), moment(28, 7, 12), moment(28, 7, 13)]) tick(scheduler, now);
+    assert.deepEqual(lines(), ['off: off hours started: the clock of the PC was set back, no policy keeps it on']);
+    tick(scheduler, moment(28, 8, 14));
+    assert.deepEqual(history().map((line) => line.split(':')[0]).sort(), ['off', 'on']);
     // without a pause the cause is known, and what the History has already is not told again
     for (const [now, over, why] of [[moment(28, 18), {}, '"Day" ends'], [moment(28, 17, 59), { end_time: '09:00' }, 'a policy change, no policy keeps it on']]) {
         scene(t, { list: [DAY], now: moment(28, 17, 58) });

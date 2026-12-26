@@ -70,6 +70,8 @@ function cookieOptions(req, maxAge) {
 function issue(req, res, user, done) {
     db().all('SELECT password_hash FROM admin_users WHERE id = ?', [user.id], (err, rows) => {
         if (err || !rows || !rows[0]) return done(err || new Error('Account not found'));
+        // the account was changed while its old password was checked: this sign-in ends, so nothing is kept for it
+        if (adminSessions.isEnded(req.session)) return done(new Error('The account was changed during the sign in'));
         const now = Date.now();
         const token = crypto.randomBytes(32).toString('base64url');
         const record = {
@@ -124,6 +126,7 @@ function restore(req, res, next) {
         next();
     };
     const timer = setTimeout(() => { if (!done) unchecked(); }, restoreWait.ms);
+    const place = adminSessions.place(); // before the account is read: a change of it from here on ends this sign-in
     const answered = (err, rows) => {
         // an answer after the limit changes nothing: the request went on without it and its answer may be sent already
         if (done) return;
@@ -143,7 +146,7 @@ function restore(req, res, next) {
         req.session.regenerate((regenErr) => {
             if (regenErr) return next();
             req.session.user = { id: user.id, username: user.username, role: user.role };
-            adminSessions.stamp(req.session);
+            adminSessions.stamp(req.session, place);
             req.session.rememberUntil = record.expiresAt;
             next();
         });
