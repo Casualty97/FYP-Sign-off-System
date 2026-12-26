@@ -492,8 +492,7 @@ function populateBadgeTemplatePicker() {
     renderBadgeTemplateBadgeList();
 }
 
-// <Jun Kai start>
-// The texts of every badge stand behind one form. A part of one is changed when it differs from what this page got last
+// <Jun Kai start> The texts of every badge stand behind one form. A part of one is changed when it differs from what this page got last
 const badgeTemplateText = (template, part) => [template?.[part] || []].flat().map(line => line.trim()).filter(Boolean).join('\n');
 const badgeTemplateChanged = (mine, was) => ['subject', 'message', 'highlights'].filter(part => badgeTemplateText(mine, part) !== badgeTemplateText(was, part));
 function badgeTemplatesChanged() {
@@ -551,7 +550,7 @@ async function saveBadgeEmailTemplates() {
         if (back) return setBadgeTemplateStatus('error', back);
         // <Jun Kai end>
 
-        const sent = { ...badgeTemplateState.templates }; // <Jun Kai/>
+        const sent = { ...badgeTemplateState.templates }, visit = unsavedSeen; // <Jun Kai/>
         const res = await fetch('/api/admin/badge-email-templates', {
             method: 'PUT',
             credentials: 'include',
@@ -565,7 +564,7 @@ async function saveBadgeEmailTemplates() {
             return;
         }
 
-        takeBadgeTemplates(data.templates || sent, sent); // <Jun Kai/> what was typed since the click stays
+        takeBadgeTemplates(data.templates || sent, visit === unsavedSeen ? sent : badgeTemplateState.loaded); // <Jun Kai/> what was typed since the click stays, or since the page was opened again
         renderBadgeTemplateForm(badgeTemplateState.selectedKey); // <Jun Kai/> the server cuts a text that is too long
         uiFileProblem('be-problem', null); // <Jun Kai/>
         setBadgeTemplateStatus('success', data.message || 'Badge email templates saved.');

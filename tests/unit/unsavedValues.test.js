@@ -290,6 +290,25 @@ test('Badge Emails: a late load and a save keep what is typed meanwhile', async 
     assert.deepEqual([p.value('badge-template-message'), p.names()], ['While it saves', ['Climate']]);
 });
 
+test('Badge Emails: left while a save runs and opened again: the old text does not come back as a change', async () => {
+    const p = open(BADGES);
+    await p.show('badge-email-templates');
+    p.type('badge-template-subject', 'New');
+    p.late = 1;
+    const saving = p.run('saveBadgeEmailTemplates()');
+    await settle();
+    p.late = 0;
+    p.answer = true;
+    await p.show('audit');
+    await p.show('badge-email-templates');
+    p.type('badge-template-message', 'Typed on the second visit');
+    await p.answers();
+    await saving;
+    assert.deepEqual([p.value('badge-template-subject'), p.value('badge-template-message'), p.names()], ['New', 'Typed on the second visit', ['Climate']]);
+    p.type('badge-template-message', 'Hello');
+    assert.deepEqual(p.names(), []);
+});
+
 test('Tree Leaves: the next VIP name, typed while the first one is saved, stays in the box', async () => {
     const p = open({}, { signalTreeVipRefresh() {}, loadVipData() {}, setVipStatus() {}, vipAddedText: () => [] });
     await p.show('digital-tree');
@@ -357,6 +376,25 @@ test('Kiosk Settings: a save that ends after the page was left touches no value 
     p.type('timer-countdown-seconds', '4');
     await p.run('takeSavedParameters(true)');
     assert.deepEqual(p.names(), ['timer-countdown-seconds']);
+});
+
+test('Kiosk Settings: a save compares with what it sent only while its page stays open', async () => {
+    const before = [];
+    const p = kiosk({ changedParameters: () => ({ seen: { a: 1 } }), setParameterStatus() {}, takeSavedParameters: async (now, sent) => { before.push(sent); return []; } });
+    p.element('pa-problem', { hidden: true });
+    await p.show('parameter-adjustment');
+    p.ctx.parameterControls = () => [];
+    for (const leave of [false, true]) {
+        p.type('param-title', 'Typed');
+        p.late = 1;
+        const saving = p.run('saveParameters()');
+        await settle();
+        p.answer = true;
+        if (leave) await p.show('audit');
+        await p.answers();
+        await saving;
+    }
+    assert.deepEqual(before.map((one) => one !== undefined), [true, false]);
 });
 
 test('Kiosk Settings: when a save finds no change, the field goes back and nothing is asked', async () => {

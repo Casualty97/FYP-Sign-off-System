@@ -219,7 +219,7 @@ document.removeEventListener('DOMContentLoaded', window.loadTreeTitleSettings);
 for (const { load = '' } of Object.values(UNSAVED_PAGES)) for (const name of load.split(' ')) unsavedAround(name, unsavedAfter);
 document.addEventListener('DOMContentLoaded', () => loadTreeTitleSettings());
 // Between its parts a save of Tree Settings puts back what the form held at the click: also what was typed since then
-let unsavedAgain;
+let unsavedAgain, unsavedVisit;
 unsavedAround('treeAdjSnapshot', (inner) => { const kept = inner(); unsavedAgain = () => kept.splice(0, kept.length, ...inner()); return kept; });
 window.addEventListener('input', ({ isTrusted }) => { if (isTrusted && treeAdjSaving) unsavedAgain(); });
 // These saves fill their form again when they end, so its fields are locked until then
@@ -243,11 +243,12 @@ unsavedAround('treeAdjReadSaved', async (inner, args) => {
     }
 });
 // Kiosk Settings puts back by itself what was typed after the click on Save. "Go back" in its question leaves all as before
-unsavedAround('takeSavedParameters', async (inner, args) => {
+unsavedAround('sendParameters', (inner, args) => { unsavedVisit = unsavedSeen; return inner(...args); });
+unsavedAround('takeSavedParameters', async (inner, [now, sent]) => {
     const older = unsavedBase;
     unsavedBase = new Map(older);
     for (const field of unsavedFields()) if (field.closest('[data-pa-group], [data-treeadj-fold="canopy"]')) unsavedBase.set(parameterControlKey(field), unsavedValue(field));
-    const yours = await inner(...args);
+    const yours = await inner(now, unsavedVisit === unsavedSeen ? sent : undefined); // the page was left since the click: then it goes by what it loaded last
     if (!yours) unsavedBase = older;
     return yours;
 });
