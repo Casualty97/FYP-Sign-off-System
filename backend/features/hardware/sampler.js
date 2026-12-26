@@ -79,7 +79,7 @@ async function prune() {
 // The first sample of a new UTC day sums up the days that are over (and, after a long sleep, every day missed)
 async function rollUpDays() {
     const today = new Date().toISOString().slice(0, 10);
-    if (state.lastRollUp === today) return;
+    if (state.lastRollUp === today || clockCheck.waitMs()) return; // the days before the newest summary are never looked at again
     try {
         await daily.rollUp();
         state.lastRollUp = today;
@@ -145,5 +145,5 @@ function getStatus() {
     };
 }
 
-module.exports = { start, applySettings, getStatus, prune }; // prune: for the tests
+module.exports = { start, applySettings, getStatus, prune, rollUpDays }; // the last two: for the tests
 // <Jun Kai end>

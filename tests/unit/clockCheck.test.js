@@ -24,6 +24,7 @@ const runLog = require('../../backend/features/serverControl/runLog');
 
 const MIN = 60 * 1000, HOUR = 60 * MIN, DAY = 24 * HOUR, YEAR = 365 * DAY;
 const T = Date.UTC(2026, 11, 26, 9, 0);
+const need = (ms) => Math.min(7 * DAY, Math.max(HOUR, ms / 72)); // 20 minutes per day
 
 // the admin server, saving every 20 seconds; the PC runs since up. go() lets time pass, set() changes the clock, off()
 // switches the PC off for a while and gives the clock that it starts with
@@ -45,7 +46,7 @@ test('a clock that goes on evenly never holds a clean up: also after a sleep, a 
 
 test('a clock that was set holds the clean ups, longer for a larger difference, and the wait always ends', () => {
     const wait = {
-        'an hour ahead': [HOUR, HOUR], 'a day ahead': [DAY, HOUR], '30 days ahead': [30 * DAY, 5 * HOUR], 'a year ahead': [YEAR, 7 * DAY],
+        'an hour ahead': [HOUR, HOUR], 'a day ahead': [DAY, HOUR], '30 days ahead': [30 * DAY, 10 * HOUR], 'a year ahead': [YEAR, need(YEAR)],
         'an hour back': [-HOUR, HOUR], 'a day back': [-DAY, HOUR], 'six years back': [-6 * YEAR, 7 * DAY]
     };
     for (const [name, [moved, needed]] of Object.entries(wait)) {
@@ -66,17 +67,30 @@ test('over a restart of the PC, where nobody knows how long it was off', () => {
     assert.ok(Math.abs(night.off(14 * HOUR) - HOUR) <= MIN);
     assert.equal(night.go(HOUR), 0, 'an hour in the morning');
     const holiday = pc();
-    assert.ok(Math.abs(holiday.off(42 * DAY) - 7 * HOUR) <= MIN);
-    assert.ok(Math.abs(pc().off(14 * HOUR, YEAR) - 7 * DAY) <= MIN, 'it starts with a clock a year ahead');
+    assert.ok(Math.abs(holiday.off(42 * DAY) - 14 * HOUR) <= MIN);
+    assert.ok(Math.abs(pc().off(14 * HOUR, YEAR) - need(YEAR + 14 * HOUR)) <= MIN, 'it starts with a clock a year ahead');
     const steady = pc();
     steady.go(8 * DAY);
-    assert.ok(Math.abs(steady.off(14 * HOUR, YEAR) - 7 * DAY) <= MIN, 'the days it ran with the right time count for nothing');
+    assert.ok(Math.abs(steady.off(14 * HOUR, YEAR) - need(YEAR + 14 * HOUR)) <= MIN, 'the days it ran with the right time count for nothing');
     assert.ok(Math.abs(pc().off(14 * HOUR, -6 * YEAR) - 7 * DAY) <= MIN, 'an empty battery: it starts in 2020');
     // the wait goes on over a start, and a PC that runs only 25 minutes a day gets its clean up too
     const short = pc();
     let days = 0;
     do { short.off(DAY - 25 * MIN); short.go(25 * MIN); days++; } while (short.last.waitMs && days < 100);
     assert.equal(days, 3);
+    // off for days, then so many minutes a day: the nights in between do not make the wait longer
+    for (const [away, minutes, most] of [[42, 30, 28], [59.5, 600, 2], [61, 600, 3], [70, 60, 24], [1, 5, 13]]) {
+        const w = pc();
+        w.off(away * DAY);
+        w.go(minutes * MIN);
+        for (days = 1; w.last.waitMs && days < 400; days++) { w.off(DAY - minutes * MIN); w.go(minutes * MIN); }
+        assert.ok(days <= most, `${away} days off, then ${minutes} min a day: ${days}`);
+    }
+    // the battery is empty: every start is in the year 2020 again
+    const empty = pc();
+    empty.off(14 * HOUR, -6 * YEAR);
+    for (days = 1; empty.go(10 * HOUR) && days < 400; days++) empty.off(0, -10 * HOUR);
+    assert.ok(days <= 18, String(days));
     // also when the server starts late, so that the uptime is larger than the last one
     const late = pc();
     late.off(14 * HOUR);
@@ -91,41 +105,72 @@ test('running with one wrong time does not count for the next one, and a sleep i
     const w = pc();
     w.set(YEAR);
     w.go(20 * HOUR);
-    assert.ok(w.set(-YEAR + 60 * DAY - HOUR) > 9 * HOUR, 'put back to a day in February: 10 hours from now');
+    assert.ok(Math.abs(w.set(-YEAR + 60 * DAY) - 20 * HOUR) <= MIN, 'put back to a day in February: 20 hours from now');
+    // whatever lies between the two looks: a server that was stopped, a sleep, a restart of the PC
+    for (const between of [(x) => x.sleep(5 * MIN), (x) => { x.now += 5 * MIN - 335 * DAY; x.up += 5 * MIN; x.look(); x.now += 335 * DAY; }, (x) => x.off(5 * MIN)]) {
+        const twice = pc();
+        twice.set(YEAR);
+        twice.go(20 * HOUR);
+        between(twice);
+        twice.set(-YEAR + 30 * DAY);
+        assert.ok(twice.last.waitMs >= 10 * HOUR - MIN, String(twice.last.waitMs / HOUR));
+    }
+    const other = pc();
+    other.set(-2 * YEAR);
+    other.go(100 * HOUR);
+    assert.ok(Math.abs(other.set(3 * YEAR) - need(YEAR)) <= MIN, 'from behind to ahead');
+    const larger = pc();
+    larger.set(30 * DAY);
+    larger.go(9 * HOUR);
+    assert.ok(Math.abs(larger.set(60 * DAY) - 20 * HOUR) <= MIN, 'and further ahead');
     const slept = pc();
     slept.set(30 * DAY);
-    assert.ok(slept.sleep(12 * HOUR) > 4 * HOUR);
+    assert.ok(slept.sleep(12 * HOUR) > 9 * HOUR);
 });
 
 // ---------------------------------------------------------------- the file that the admin server saves
 const save = (record) => fs.writeFileSync(at('run-state.json'), typeof record === 'string' ? record : JSON.stringify(record));
 const UP = () => Math.round(os.uptime() * 1000);
 // aheadMs: how far the clock is ahead of the time it should be now; ranMs: how long the server ran with it already
-const saveClock = (aheadMs, ranMs = 0) => { clockCheck.reset(); save({ aliveAt: new Date().toISOString(), up: UP() - 1000, clock: { expected: Date.now() - 1000 - aheadMs, ranMs } }); };
+const saveClock = (aheadMs, ranMs = 0) => { clockCheck.reset(); save({ aliveAt: new Date().toISOString(), up: UP() - 1000, clock: { expected: Date.now() - 1000 - aheadMs, needMs: aheadMs && need(aheadMs), ranMs } }); };
 const fresh = () => { clockCheck.reset(); fs.rmSync(at('run-state.json'), { force: true }); };
 
 test('every process reads the time from the file of the admin server, and goes by its own looks when that is not saved any more', (t) => {
     fresh();
     t.after(fresh);
     assert.equal(clockCheck.waitMs(T, HOUR), 0, 'the first start ever: nothing to compare with');
-    assert.equal(clockCheck.waitMs(T + YEAR, HOUR + MIN) > 6 * DAY, true, 'but a change after that is seen');
+    assert.equal(clockCheck.waitMs(T + YEAR, HOUR + MIN) > 5 * DAY, true, 'but a change after that is seen');
     clockCheck.reset();
     save({ aliveAt: new Date(T).toISOString(), startedAt: null, kioskUp: true });
     assert.equal(clockCheck.waitMs(T + MIN, 3 * DAY), 0, 'a file of an older version');
     clockCheck.reset();
-    assert.ok(clockCheck.waitMs(T + YEAR, 3 * DAY) > 6 * DAY);
+    assert.ok(clockCheck.waitMs(T + YEAR, 3 * DAY) > 5 * DAY);
     clockCheck.reset();
-    save({ aliveAt: new Date(T).toISOString(), up: 5 * HOUR, clock: { expected: T, ranMs: 0 } });
+    save({ aliveAt: new Date(T).toISOString(), up: 5 * HOUR, clock: { expected: T, needMs: 0, ranMs: 0 } });
     assert.equal(clockCheck.waitMs(T + HOUR, 6 * HOUR), 0);
-    assert.ok(clockCheck.waitMs(T + YEAR, 6 * HOUR) > 6 * DAY, 'between two saves');
-    // the PC started again and the admin server does not save: the kiosk server asks every minute, and the wait ends
-    clockCheck.reset();
-    let minutes = 0;
-    while (clockCheck.waitMs(T + 20 * HOUR + minutes * MIN, 3 * MIN + minutes * MIN) && minutes < 500) minutes++;
-    assert.ok(minutes >= 58 && minutes <= 61, String(minutes));
+    assert.ok(clockCheck.waitMs(T + YEAR, 6 * HOUR) > 5 * DAY, 'between two saves');
+    // the admin server does not save, and the PC starts again every day: each start of the kiosk server begins with the
+    // same old file. It asks every minute, and 20 minutes later the clean ups run, on every day
+    const minutesOn = (day, from, up) => {
+        let minutes = 0;
+        while (clockCheck.waitMs(from + minutes * MIN, up + minutes * MIN) && minutes < 500) minutes++;
+        assert.ok(minutes >= 19 && minutes <= 21, `day ${day}: ${minutes}`);
+    };
+    for (const day of [1, 30, 300]) {
+        clockCheck.reset();
+        minutesOn(day, T + day * DAY, 3 * MIN);
+        for (const later of [5 * HOUR - MIN, 5 * HOUR + MIN]) assert.equal(clockCheck.waitMs(T + day * DAY + later - 3 * MIN, later), 0, 'also when the PC runs for as long as the file says');
+    }
+    // a clock that is set after that holds them once more
+    minutesOn('set', T + 300 * DAY + YEAR, 5 * HOUR + 2 * MIN);
     // the admin server saves again: its record is newer, and says that the time is wrong
-    save({ aliveAt: new Date(T + 30 * HOUR).toISOString(), up: 5 * HOUR, clock: { expected: T - YEAR, ranMs: 0 } });
-    assert.ok(clockCheck.waitMs(T + 30 * HOUR, 5 * HOUR) > 6 * DAY);
+    save({ aliveAt: new Date(T + 30 * HOUR).toISOString(), up: 5 * HOUR, clock: { expected: T - YEAR, needMs: need(YEAR), ranMs: 0 } });
+    assert.ok(clockCheck.waitMs(T + 30 * HOUR, 5 * HOUR) > 5 * DAY);
+    // and while it saves, the wait is as long as it says
+    for (let i = 1; i < 60; i++) {
+        save({ aliveAt: new Date(T + 30 * HOUR + i * MIN).toISOString(), up: 5 * HOUR + i * MIN, clock: { expected: T - YEAR + i * MIN, needMs: need(YEAR), ranMs: i * MIN } });
+        assert.ok(clockCheck.waitMs(T + 30 * HOUR + i * MIN, 5 * HOUR + i * MIN) > 4 * DAY);
+    }
 });
 
 test('the admin server saves what it saw, and goes on from it after a start', (t) => {
@@ -196,6 +241,15 @@ const CLEAN_UPS = {
         fs.writeFileSync(evidence.fileOf(dir, 5, Date.UTC(2020, 0, 1)), '{}');
         return Array(await evidence.prune(dir, Date.now())).fill('copy');
     },
+    'hardware day summaries': async () => { await require('../../backend/features/hardware/sampler').rollUpDays(); return asked.filter((sql) => /^INSERT INTO hardware_daily/.test(sql)); },
+    'audit entries that were set aside': async () => {
+        const dir = at('pending-audit');
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, `${Date.now() - 31 * DAY}-00000000-0000-4000-8000-000000000001.json.damaged`), '{}');
+        const pending = require('../../backend/core/pendingAudit').createPendingAudit({ dir, pool: () => ({}), log: { warn() {}, log() {} } });
+        await pending.run();
+        return fs.readdirSync(dir).length ? [] : ['file'];
+    },
     'sign offs that move to the archived ones': async (t) => {
         t.mock.method(require('../../backend/features/parameters/store'), 'readParametersConfig', () => ({ archiveSettings: { autoArchiveEnabled: true, archiveAfterDays: 90 } }));
         const file = require.resolve('../../backend/features/admin/routes');
@@ -242,6 +296,20 @@ test('a check that began under the wrong clock deletes incidents by the time tha
     const [before] = await CLEAN_UPS['resolved incidents'](t, { now: () => new Date(Date.now() + ahead), recorder: () => ({ start() {}, runs: () => { ahead = 0; return []; }, latest: () => null, getStatus: () => ({}) }) });
     assert.equal(ahead, 0);
     assert.ok(before < Date.now(), new Date(before).toISOString());
+});
+
+test('a sweep of the saved copies that began under the wrong clock removes none by age when the clock is put right meanwhile', async (t) => {
+    t.after(fresh);
+    const evidence = require('../../backend/features/maintenance/incidentEvidence');
+    const dir = at('swept');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(evidence.fileOf(dir, 5, Date.now() - 20 * DAY), '{}');
+    fresh();
+    saveClock(YEAR);
+    const store = { list: async () => { saveClock(0); return []; } };
+    const out = await evidence.sweep({ store, dir, readingsDir: dir, now: Date.now() + 2 * YEAR });
+    assert.deepEqual([out.ok, out.removed, clockCheck.waitMs()], [true, 0, 0]);
+    assert.equal((await evidence.sweep({ store, dir, readingsDir: dir, now: Date.now() + 2 * YEAR })).removed, 1, 'the same time with a sure clock');
 });
 
 test('an hourly clean up goes on after the clock was set back, and not every time', (t) => {
