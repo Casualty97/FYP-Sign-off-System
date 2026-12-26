@@ -10,13 +10,18 @@ const FILE = path.join(__dirname, '../../../frontend/admin/js/themes.js');
 
 // the saved themes of one account; every browser of the account uses the same ones
 function server() {
-    const own = { themes: [], down: false };
+    const own = { themes: [], down: false, late: null, account: null }; // late: what an answer waits for, account: whose sign in the browser holds
     own.use = (id) => own.themes.forEach((theme) => { theme.is_active = theme.id === id; });
     own.add = (name, colors) => own.themes.push({ id: own.themes.length + 1, theme_name: name, theme_data: { global: { colors } } });
     own.answer = async (url, options = {}) => {
-        const give = (body, status = 200) => ({ ok: status === 200, status, json: async () => structuredClone(body) });
+        const give = (body, status = 200) => ({ ok: status === 200, status, headers: { get: () => own.account && `${own.account}.system_admin.x` }, json: async () => structuredClone(body) });
+        if (own.down === 'lost') throw new TypeError('Failed to fetch');
         if (own.down) return give({ error: 'down' }, 500);
-        if (url.endsWith('/active')) return give({ theme: own.themes.find((theme) => theme.is_active) || null });
+        if (url.endsWith('/active')) {
+            const answer = give({ theme: structuredClone(own.themes.find((theme) => theme.is_active) || null) });
+            await own.late;
+            return answer;
+        }
         if (url.endsWith('/deactivate-all')) { own.use(null); return give({}); }
         if (url.endsWith('/activate')) { own.use(Number(url.split('/').at(-2))); return give({}); }
         if (options.method !== 'POST') return give({ themes: own.themes });
@@ -38,7 +43,7 @@ async function open(storage, themes, { name = 'kai', signIn = true } = {}) {
     const world = vm.createContext({
         console: { log() {}, warn() {}, error() {} }, setTimeout() {}, escapeHtml: String, uiConfirm: async () => true, showNotification() {},
         fetch: themes.answer, window: { addEventListener() {} },
-        sessionStorage: { getItem: (key) => (key === 'loggedUser' ? name : null) },
+        sessionStorage: { getItem: (key) => ({ loggedUser: name, accountId: name === 'kai' ? '1' : '2' }[key] || null) },
         localStorage: { getItem: (key) => (storage.has(key) ? storage.get(key) : null), setItem: (key, value) => { storage.set(key, String(value)); }, removeItem: (key) => { storage.delete(key); } },
         document: { getElementById: (id) => parts[id] || null, createElement: element, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, head: { appendChild: (made) => { parts[made.id] = made; } }, documentElement: { dataset: {} } }
     });

@@ -1684,7 +1684,8 @@ function themePanel(colors, key) {
 function themePanelText(colors, option, pill) {
     const value = colors[option] || THEME_GLASS_FRAME[option], alpha = pill && pill.length === 9 ? parseInt(pill.slice(7), 16) / 255 : 1;
     const picked = Boolean(themeChosen(colors, option)) && !THEME_STARTERS.some((starter) => themeSameColor(starter.colors[option], value));
-    const spots = themePanel(colors, THEME_PANEL_TEXTS[option]).spots.map((spot) => (pill ? themeMixHex(spot, themeHex(pill.slice(0, 7)), alpha) : spot));
+    const row = pill && themeHex(pill.slice(0, 7)); // null: an old theme can hold a colour by its name
+    const spots = themePanel(colors, THEME_PANEL_TEXTS[option]).spots.map((spot) => (row ? themeMixHex(spot, row, alpha) : spot));
     const low = Math.min(...spots.map((spot) => themeContrast(themeHex(value), spot)));
     return { color: (picked && !pill) || low >= 4.5 ? value : themeShade(themeHex(value), spots, /^(primary-header|navbar-secondary)/.test(option) ? 7 : 5) || value, picked, low };
 }
@@ -1719,13 +1720,14 @@ function themeFrameCss() {
 // the line under a picked text colour that cannot be read where it stands, or ''
 function themeTextHint(sectionId, option) {
     if (sectionId !== 'global' && sectionId !== 'admin-dashboard') return '';
+    const elsewhere = sectionId === 'global' && (themeSettings['admin-dashboard'] || {}).useGlobal === false; // the menu, the top bar and Logout have colours of their own
     const colors = themeEffectiveColors(sectionId), ratio = (low) => `${(Math.floor(low * 10) / 10).toFixed(1)} to 1, 4.5 is needed`;
     if (option === 'button-text-color') {
         const { background, low } = themeLogout(colors);
-        if (low >= 4.5) return '';
+        if (low >= 4.5 || (elsewhere && background === '#FFFFFF')) return '';
         return background === '#FFFFFF' ? `This cannot be read on the white Logout button (${ratio(low)}), so Logout shows black letters.` : `This cannot be read on the button colour (${ratio(low)}), so the buttons show white letters.`;
     }
-    if (!THEME_PANEL_TEXTS[option]) return '';
+    if (!THEME_PANEL_TEXTS[option] || elsewhere) return '';
     const { picked, low } = themePanelText(colors, option);
     return picked && low < 4.5 ? `This is hard to read on the ${THEME_PANEL_TEXTS[option] === 'admin-header-bg' ? 'header' : 'sidebar'} (${ratio(low)}). Pick a lighter or a darker colour.` : '';
 }
