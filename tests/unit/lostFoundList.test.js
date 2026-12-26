@@ -159,6 +159,13 @@ test('a search during the first load shows no 0, and an older load that answers 
     const all = TABLE.splice(0, TABLE.length, TABLE[0]);
     try { open(); await first; await settle(); } finally { TABLE.splice(0, TABLE.length, ...all); }
     assert.equal(look().chips[0], '730', 'the answer of the older load is not used');
+    // nor its failure
+    let fail; held = false;
+    context.wait = (url) => (/lost-found-reports$/.test(url) && !held ? (held = true, new Promise((resolve, reject) => { fail = reject; })) : undefined);
+    const second = context.loadLostFoundReports();
+    await show();
+    fail(new Error('the connection broke')); await second; await settle();
+    assert.deepEqual([look().rows, look().chips[0]], [530, '730']);
 });
 
 test('an answer without counts still shows the list and counts its rows', async () => {

@@ -348,7 +348,8 @@ test('the school report says what it counts, every topic of a pledge, and a clas
     assert.doesNotMatch(csv + pdf.all, /stupid/);
     for (const text of [csv, pdf.all]) assert.match(text, /Class 1[^]*Not provided/);
     // but the name that staff gave a topic stays, whatever words it has
-    fs.writeFileSync(path.join(HOME, 'pledge-topics.json'), JSON.stringify([{ value: 'climate-change', label: 'Help the poor' }]));
+    feedback = [signOff('I pledge', { pledgeTopic: 'help-the-poor' })];
+    fs.writeFileSync(path.join(HOME, 'pledge-topics.json'), JSON.stringify([{ value: 'help-the-poor', label: 'Help the poor' }]));
     try { assert.equal(numberOf(await csvReport(), 'Help the poor'), 1); } finally { fs.rmSync(path.join(HOME, 'pledge-topics.json')); }
 });
 
