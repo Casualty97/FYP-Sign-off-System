@@ -709,7 +709,7 @@ const dashboardBoard = (function () {
     // Every 30 seconds the widgets on the board load their numbers again (not the gallery's), but only while this tab
     // is in front, the Dashboard is the page on screen, and the admin is not editing or holding a widget. The slow
     // numbers (a year of feedback, 30 days of hardware, the archive, the audit log and two settings) load every 5
-    // minutes. A refresh that fails keeps the numbers on screen, and a 401 (signed out) stops it.
+    // minutes, or at the next refresh when their last load failed. A refresh that fails keeps the numbers on screen, and a 401 (signed out) stops it.
     const EVERY = 30000, SLOW_EVERY = 300000;
     const SLOW = ['trends:year', 'hwSeries', 'overview', 'archive', 'audit', 'healthLayout', 'hwLines'];
     let poll = 0, ticking = false, lastLoad = 0;

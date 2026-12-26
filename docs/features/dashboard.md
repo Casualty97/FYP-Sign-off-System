@@ -74,7 +74,7 @@ These count something else on purpose: the Feedback page lists what is not archi
 **The numbers refresh by themselves**
 
 - Every 30 seconds the widgets on the board load their numbers again. This only happens while the tab is in front, the Dashboard is the page on screen, the gallery is closed and the admin is not editing, holding or resizing a widget.
-- The slow numbers (a year of feedback, 30 days of hardware readings, the archive, the audit log, and the hardware and health settings) load at most every 5 minutes.
+- The slow numbers (a year of feedback, 30 days of hardware readings, the archive, the audit log, and the hardware and health settings) load at most every 5 minutes. One whose last load failed is asked for again at the next refresh, 30 seconds later, so a tile does not say "could not be loaded" for minutes after the database is back.
 - A number that changed is drawn straight away, without the count up. A widget whose numbers did not change is not drawn again. New numbers wait while the right click menu is open, while a widget is held, or while the tip of that widget is open.
 - A refresh that fails keeps the numbers on the screen, and the "updated" time under the title stays at the last refresh that worked. An answer of 401 (signed out) stops the refresh for good.
 - Back in the tab after more than 30 seconds, the numbers catch up once and the 30 second timer starts again. The Refresh button loads every number and also starts the timer again.
