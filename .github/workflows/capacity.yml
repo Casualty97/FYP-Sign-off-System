@@ -1,0 +1,115 @@
+# Owner: Role 3, Jun Kai.
+# Capacity measurement, started by hand only (Actions, Capacity, Run workflow). It is not part of ci-summary and never
+# stops a merge. The visitor load lab (scripts/load-lab.js) runs on a hosted Windows runner with its own MySQL and an
+# empty test database, so no PC that runs a real kiosk is put under load.
+# The numbers describe this runner. They are not a promise for the kiosk PC at the centre. The job fails only when the
+# lab could not run or when accepted sign offs and rows in the database do not match, never because a number is slow.
+# <Jun Kai start>
+name: Capacity
+
+on:
+  push:
+    branches: [test/steady-load]
+  workflow_dispatch:
+    inputs:
+      steps:
+        description: 'Climb: tablets signing off at the same time, one step after another'
+        default: '1,2,4,8'
+      per_tablet:
+        description: 'Climb: visitors for each tablet (8 tablets with 13 visitors give the 100 a slowest 5% needs)'
+        default: '13'
+      steady_tablets:
+        description: 'Steady run: tablets, with 100 visitors each (5 tablets give the 500 a slowest 1% needs)'
+        default: '5'
+
+concurrency:
+  group: capacity
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_COLOR: '0'
+
+jobs:
+  capacity:
+    runs-on: windows-latest
+    timeout-minutes: 22
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USER: kiosk_user
+      DB_NAME: kiosk_loadlab # the lab refuses a name that does not end in _loadlab or _citest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            backend
+            database
+            tests
+            scripts
+            docs
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # the MySQL 8.4 that the runner image ships, started the way ci.yml does it. The kiosk's own MySQL is 8.4 on Windows too
+      - name: Start MySQL and make a login for this run only
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:ProgramFiles 'MySQL\MySQL Server 8.4\bin'
+          if (-not (Test-Path (Join-Path $bin 'mysqld.exe'))) { throw 'this runner image has no MySQL 8.4 any more: nothing was measured' }
+          $data = Join-Path $env:RUNNER_TEMP 'mysql-data'
+          & (Join-Path $bin 'mysqld.exe') --no-defaults --initialize-insecure "--datadir=$data" --console
+          if ($LASTEXITCODE -ne 0) { throw "mysqld --initialize-insecure failed ($LASTEXITCODE)" }
+          $ini = Join-Path $env:RUNNER_TEMP 'my.ini'
+          $tmp = $env:RUNNER_TEMP -replace '\\', '/'
+          # max_connections and the event scheduler as the installer sets them (Write-MySqlIni in KioskCommon.ps1)
+          @('[mysqld]', "datadir=$($data -replace '\\', '/')", 'port=3306', 'bind-address=127.0.0.1', 'mysqlx=OFF', 'event_scheduler=ON', 'max_connections=60', "log-error=$tmp/mysql.err") | Set-Content $ini
+          & (Join-Path $bin 'mysqld.exe') --install MySQL "--defaults-file=$ini"
+          if ($LASTEXITCODE -ne 0) { throw "mysqld --install failed ($LASTEXITCODE)" }
+          net start MySQL
+          if ($LASTEXITCODE -ne 0) { Get-Content "$tmp/mysql.err"; throw "net start MySQL failed ($LASTEXITCODE)" }
+          for ($i = 0; $i -lt 60; $i++) { if ((& (Join-Path $bin 'mysqladmin.exe') --protocol=tcp -uroot ping 2>&1) -match 'alive') { break }; Start-Sleep 1 }
+          if ($i -ge 60) { Get-Content "$tmp/mysql.err"; throw 'MySQL did not answer within 60 s' }
+          "DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" >> $env:GITHUB_ENV
+      - run: npm ci
+      - name: Empty test database with every migration
+        run: |
+          node tests/ci-db-setup.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node database/migrate.js up
+      # 1 to 8 tablets, then the first step again after 10 s: throughput, where the waiting starts, and the way back
+      - name: Climb and the way back to normal
+        id: climb
+        timeout-minutes: 7
+        env:
+          STEPS: ${{ inputs.steps || '1,2,4,8' }}
+          PER_TABLET: ${{ inputs.per_tablet || '13' }}
+        run: node scripts/load-lab.js "--steps=$env:STEPS" "--per-tablet=$env:PER_TABLET"
+      # the same load for a few minutes: the slowest 1%, and whether times or memory climb
+      - name: Steady run
+        if: ${{ !cancelled() && (steps.climb.outcome == 'success' || steps.climb.outcome == 'failure') }}
+        timeout-minutes: 12
+        env:
+          TABLETS: ${{ inputs.steady_tablets || '5' }}
+        run: node scripts/load-lab.js "--steps=$env:TABLETS" --per-tablet=100 --no-recovery
+      - name: Results on the summary page
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          node scripts/load-lab/report.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "> Measured on a hosted Windows runner in the cloud, with an empty database. In the report, ""this PC"" is that runner and not a PC at the centre.`n" >> $env:GITHUB_STEP_SUMMARY
+          Get-Content docs/benchmarks/load-lab.md >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: capacity-${{ github.run_number }}
+          path: |
+            backend/data/load-lab/*.json
+            docs/benchmarks/load-lab.md
+          retention-days: 90
+          if-no-files-found: warn
+# <Jun Kai end>

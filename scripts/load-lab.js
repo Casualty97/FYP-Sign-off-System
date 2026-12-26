@@ -26,6 +26,7 @@ const https = require('https');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const lab = require('./load-lab/lab');
+const steady = require('./load-lab/steady');
 
 const ROOT = path.resolve(__dirname, '..');
 const GUARD = path.join(__dirname, 'load-lab', 'guard.js');
@@ -193,7 +194,7 @@ async function visitor(ctx, { name, email, localAddress, agent }) {
     }
     ms.total = Date.now() - started;
     ctx.wall.replied(name, Date.now());
-    return { ok: true, name, ms };
+    return { ok: true, name, ms, doneAt: Date.now() };
 }
 
 async function tablet(ctx, { seq, index, count }) {
@@ -238,6 +239,12 @@ async function tracesOf(conn, prefix) {
         const [rows] = await conn.query('SELECT feedback_id, line_ms, gate_ms, save_ms, reply_ms, waited_behind FROM submission_traces WHERE feedback_id IN (?)', [ids]);
         return rows;
     } catch { return []; }
+}
+// every feedback row of the run with its number of answers and whether both photos are named in it
+async function savedRows(conn, prefix) {
+    const [rows] = await conn.query('SELECT u.name, f.id AS feedbackId, (SELECT COUNT(*) FROM feedback_answers a WHERE a.feedback_id = f.id) AS answers, '
+        + '(f.photo_path IS NOT NULL AND f.processed_photo_path IS NOT NULL) AS photos FROM users u LEFT JOIN feedback f ON f.user_id = u.id WHERE u.name LIKE ?', [`${prefix}%`]);
+    return rows;
 }
 async function cleanUp(conn, prefix) {
     const rows = await visitorsOf(conn, prefix);
@@ -290,6 +297,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
     let copy = null;
     const servers = [];
     let wall = null;
+    let pcTimer = null;
     let exitCode = 0;
     try {
         conn = await labDb(env);
@@ -391,6 +399,15 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         console.log(`Steps: ${steps.join(', ')} tablets at once, ${perTablet} visitors each, one after another without a pause${options.repeat > 1 ? `, the whole list ${options.repeat} times` : ''}.`);
         console.log(`A p50 needs at least ${lab.MIN_P50_SAMPLES} numbers and a p95 at least ${lab.MIN_P95_SAMPLES}; with fewer the column shows how many there were (n=...).\n`);
         console.log('round     tablets  signed off  failed  per min  sign off p50/p95   save line p95  db save p95  wall p95  peak CPU  loop delay  db waiting  visitors in db');
+        // the whole PC once a second: the servers, MySQL and the tablets of the lab share it
+        const pcReadings = [];
+        let cpusBefore = os.cpus();
+        pcTimer = setInterval(() => {
+            const now = os.cpus();
+            pcReadings.push({ t: Date.now(), cpu: steady.cpuShare(cpusBefore, now), freeMb: Math.round(os.freemem() / 1048576) });
+            cpusBefore = now;
+        }, 1000);
+        const everyVisitor = [];
         // one round: its tablets at once, then the wall, the traces and the server samples of that round only
         const runRound = async (round) => {
             const startedAt = Date.now();
@@ -398,11 +415,15 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
             const lists = await Promise.all(Array.from({ length: round.tablets }, (_, index) => tablet(ctx, { seq: round.seq, index, count })));
             const endedAt = Date.now();
             const visitors = lists.flat();
+            everyVisitor.push(...visitors);
             if (!stopping) await waitFor(() => !wall.pending(), LEAF_WAIT_MS, 250);
             for (const v of visitors) if (v.ok) v.leafMs = wall.leafMs(v.name);
             const traces = await tracesOf(conn, `${prefix}s${round.seq}t`);
             const samples = readLines(files.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && s.cpu !== undefined);
             const step = lab.summariseStep({ tablets: round.tablets, visitors, startedAt, endedAt, traces, samples });
+            step.tail = steady.tail(step.totalsMs);
+            step.overTime = steady.overTime({ visitors, samples, startedAt, endedAt });
+            step.pc = steady.pcLoad(pcReadings, startedAt, endedAt);
             step.leavesMissing = visitors.filter((v) => v.ok && !Number.isFinite(v.leafMs)).length;
             step.kioskPeakCpuPercent = readLines(kioskFiles.samples).filter((s) => s.t >= startedAt && s.t <= endedAt && Number.isFinite(s.cpu))
                 .reduce((m, s) => Math.max(m, s.cpu), 0);
@@ -414,6 +435,9 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
             fmtP95(step.leafMs).padEnd(9), `${step.peak.cpuPercent}%`.padEnd(9), `${step.peak.loopDelayMs} ms`.padEnd(11), String(step.peak.dbWaiting).padEnd(11), String(step.visitorsInDb ?? ''),
         ].join(' '));
         await lab.runRounds({ schedule, repeat: options.repeat, runRound, sleep, isStopping: () => stopping, onRow: printRow, into: result });
+        // at the very end, so a save that was still running when its tablet gave up is in the table by now
+        try { result.rows = steady.rowsCheck({ visitors: everyVisitor, rows: await savedRows(conn, prefix), answersSent: Object.keys(answers).length }); } catch (e) { result.rows = { ok: false, error: e.message }; }
+        if (!result.rows.ok) exitCode = 1;
         result.verdict = lab.verdict(result.steps, { recovery: result.recovery || null });
         const limit = readLines(files.samples).find((s) => Number.isFinite(s.dbLimit));
         result.dbPoolLimit = limit ? limit.dbLimit : null;
@@ -434,6 +458,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         exitCode = 1;
         console.error(`\nThe load lab stopped: ${error.message}`);
     } finally {
+        clearInterval(pcTimer);
         if (wall) wall.close();
         if (conn) {
             try { result.cleanUp = await cleanUp(conn, prefix); } catch (e) { result.cleanUp = { error: e.message }; exitCode = 1; }
@@ -452,6 +477,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         fs.writeFileSync(outFile, JSON.stringify(result, null, 2));
         if (result.verdict) console.log(`\n${result.verdict}`);
         if (result.stoppedBecause) console.log(result.stoppedBecause);
+        if (result.steps.length) console.log(steady.rowsLine(result.rows));
         if (result.cleanUp) console.log(result.cleanUp.error ? `Clean up failed: ${result.cleanUp.error}` : `Clean up: ${result.cleanUp.signOffs} sign offs and ${result.cleanUp.users} visitors deleted, ${result.cleanUp.left} left.`);
         if (result.mailRecorded !== undefined) console.log(`Mail recorded, not sent: ${result.mailRecorded}. Connections blocked: ${result.blockedConnections.length}${result.blockedConnections.length ? ` (${[...new Set(result.blockedConnections)].join(', ')})` : ''}.`);
         console.log(`Lab copy: ${result.copy}. Result: ${path.relative(ROOT, outFile)}`);
