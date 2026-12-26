@@ -7201,7 +7201,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
         await emailService.reloadEmailService(); // no restart
       } catch (reloadErr) {
         // <Jun Kai/> when the old file (a damaged one too) cannot be put back, the new one stays, so that is a change too
-        try { putBack(); } catch (err) { logChange(); throw new Error(`${err.message} The server uses the old ones until the next save or restart.`); } // keep the settings that worked
+        try { putBack(); } catch (err) { logChange(); throw new Error(`${err.message} The next email uses them, once the file can be read.`); } // keep the settings that worked
         await emailService.reloadEmailService().catch(() => {});
         return res.status(400).json({ success: false, error: `Not saved, the mail service rejected these settings: ${reloadErr.message}` });
       }

@@ -644,7 +644,7 @@ test('a mail account the mail service refuses is taken back, and one that could 
         saved = true;
     });
     const stays = await put();
-    assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved. The server uses the old ones until the next save or restart.']);
+    assert.deepEqual([stays.status, stays.body.error], [500, 'The mail account file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved. The next email uses them, once the file can be read.']);
     assert.equal(MAIL.read(), 'other@example.com');
     assert.equal(audits(), 1);
 });
