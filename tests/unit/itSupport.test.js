@@ -112,6 +112,16 @@ test('a text is never taken for HTML, and only a number alone is a link', () => 
     for (const text of ['6510 3000 (office hours)', 'ext. 12', '6510 3000 / 6510 3001', '6510 3000 9123 4567', '+', '- 1', '65+10', '12']) assert.doesNotMatch(drawn('Desk', text), /<a/, text);
 });
 
+test('the settings page sends the two texts as they are typed, and an old page without the fields sends none', () => {
+    page.run('document.querySelectorAll = () => []');
+    const sent = () => { const all = page.run('readIncidentSettings()'); return ['itName', 'itReach'].map((key) => (key in all ? all[key] : 'not sent')); };
+    assert.deepEqual(sent(), ['not sent', 'not sent']);
+    Object.assign(page.parts, { 'incidents-it-name': { value: ' Desk ' }, 'incidents-it-reach': { value: '' } });
+    assert.deepEqual(sent(), ['Desk', '']);
+    const html = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.html'), 'utf8');
+    for (const [key, id] of [['itName', 'incidents-it-name'], ['itReach', 'incidents-it-reach']]) assert.match(html, new RegExp(`<input type="text" class="ui-input" id="${id}" maxlength="${settings.TEXTS[key]}"`));
+});
+
 // Every sentence of the code that names IT either tells to ask them, or is listed here with what it is
 const NOT_ASKED = [/department: .*'IT'/, /and IT knows the times of the backups/, /somebody from IT is working on this PC, ask them first/, /Leave the start to IT: another/, /If IT has told you since/, /^\s*'For IT support: tell them/, /inc-drawer-title">IT support</, /const CALL_IT|\$\{CALL_IT\}/];
 test('a new sentence that names IT is found by the page, or it is known why not', () => {
