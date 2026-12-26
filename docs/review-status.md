@@ -74,7 +74,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | email | transport reloads only in the server.js process; the kiosk server keeps stale credentials; custom provider insists on user and password | email/service.js | |
 | fixed | email | the visitor name was inserted raw into the thank-you HTML. It is escaped since the email was redone on 12 Nov 2026 (confirmed on 19 Nov 2026 by building the email with a name full of tags) | email/service.js 1266 | 12 Nov 2026 |
 | fixed | parameters | settings files were written straight over the old file; a corrupt parametersConfig.json was silently replaced by the defaults. The kiosk settings, mail account, badge emails, form texts and pledge topics are swapped in whole now, and a damaged file is copied first and named on System Health (docs/features/parameters.md). Since 24 Dec 2026 a running server also goes on with the settings it read last, for the kiosk, archive, detection and sign in settings, and no archive starts while its settings cannot be used | core/settingsFile.js | 23 and 24 Dec 2026 |
-| open | assets, analysis | the Bluetooth assets file and the cache settings file are still written straight over the old file | assets/store.js 15 and 54, analysis/cacheStore.js 189 | |
+| open | assets | the Bluetooth assets file is still written straight over the old file | assets/store.js 15 and 54 | |
+| fixed | analysis | the cache settings file was written straight over the old file | analysis/cacheStore.js | 26 Dec 2026 |
+| fixed | feedback routes | the photos of a sign off and of a lost item were not flushed to the disk before the row was saved, so a power cut in the next seconds could leave a row with an empty photo | feedback/routes.js | 26 Dec 2026 |
 | fixed | server control | schedules were CRUD only; nothing executed them on Windows. Now: scheduler + Windows wake timer (feature A) | backend/features/serverControl/ | hibernation feature, 31 Oct |
 | fixed | server control | the page rejected overnight schedules (stop before start now means the next day) | serverControl.js | hibernation feature, 31 Oct |
 | fixed | parameters | the email-pattern setting is hidden from the Parameter Adjustment form (task-sheet item) | admin.html | hibernation feature, 31 Oct |
@@ -98,7 +100,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | health | a failed health poll kept the previous green pill and "Checked at" time on screen | health.js 120 | PR #4 |
 | fixed | admin page | showNotification rendered server messages as raw HTML (a duplicate schedule name echoed the typed name) | serverControl.js 740 | PR #4 |
 | fixed | analysis | the qwen, gemma and localgpt engines hard-coded localhost:11434 while the health card reads OLLAMA_URL | routes.js 1881, 1909, 1940 | PR #4 |
-| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices not seen for 30 days make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
+| fixed | health | POST /api/health/heartbeat had no limit, so anyone on the LAN could add endless device rows (one per made-up id). A known device is never limited; one address adds 5 new devices an hour and the table holds 200 (devices without a name that were quiet for an hour make room first) | health/heartbeatLimit.js | 19 Nov 2026 |
 
 ## Role 1, Zihan (feedback screen, feedback routes, questions, overlays, form UI, pledgeboard)
 
