@@ -323,8 +323,8 @@ function showDeletionConfirmationModal(count, type, date = null) {
             confirmBtn.disabled = false;
             confirmBtn.textContent = 'Delete permanently';
             passwordInput.select();
-            const lost = error instanceof TypeError; // the browser's word for a request without an answer
-            showProblem(lost ? 'It is not known whether the records were deleted, because the server did not answer. Load the page again to see whether they are still there.' : error.message, passwordInput);
+            // a TypeError is the browser's word for a request without an answer
+            showProblem(error instanceof TypeError ? 'It is not known whether the records were deleted, because the server did not answer. Load the page again to see whether they are still there.' : error.message, passwordInput);
         }
     });
     dialog.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', closeWindow));

@@ -404,7 +404,7 @@ function vaRenderSummary() {
     const schedule = (d.settings && d.settings.automatic) || {};
     vaSetText('va-auto-value', vaScheduleText({ ...schedule, enabled: !!auto.enabled }));
     const failing = !!auto.enabled && !!auto.failingSince;
-    document.getElementById('va-auto-fact').classList.toggle('is-problem', failing);
+    document.getElementById('va-auto-value').parentElement.classList.toggle('is-problem', failing);
     const next = !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${vaDateTime(auto.nextDueAt)}` : 'Next run not planned yet';
     vaSetText('va-auto-hint', failing ? `Not working since ${vaDateTime(auto.failingSince)}. ${vaSentence((auto.lastResult || {}).error || 'The records were not archived')} ${next}` : next);
 
@@ -1271,7 +1271,7 @@ function vaStartDownload(runId) {
     showNotification('The download has started', 'info');
 }
 
-// A run that stopped in the middle of its delete step, without a good zip afterwards (recoverRow in
+// A run the server stopped in the middle of its delete step, without a good zip afterwards (recoverRow in
 // visitorRunner.js): nobody knows whether its records were deleted, whatever its status is
 function vaDeleteUnknown(run) {
     return /^The (server|archive) stopped during the delete step/.test(run.error || '');

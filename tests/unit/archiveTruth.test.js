@@ -1,0 +1,386 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for what a run of the Visitor Data Archive says about the records (visitorRunner.js, runLock.js,
+// visitorScheduler.js): after a commit without an answer, after the database was away, after a restart and beside a second
+// server. The real code and its real SQL run on a small SQLite file, see helpers/archiveDb.js. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { performance } = require('node:perf_hooks');
+
+const { archiveDb, errorOf, fasterClock } = require('./helpers/archiveDb');
+const wait = fasterClock(200); // the two minutes of the code are 600 ms here
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-truth-'));
+const db = archiveDb(folder);
+const dbFile = require.resolve('../../backend/core/db');
+require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: db };
+const paths = require('../../backend/core/paths');
+paths.UPLOADS = path.join(folder, 'uploads');
+paths.DATA = path.join(folder, 'data');
+paths.dataFile = (name) => path.join(paths.DATA, name);
+const ZIPS = path.join(folder, 'zips');
+for (const dir of [ZIPS, paths.DATA, path.join(paths.UPLOADS, 'photos')]) fs.mkdirSync(dir, { recursive: true });
+
+const said = [];
+for (const name of ['log', 'warn', 'error', 'debug']) console[name] = (line) => { said.push(`${name}: ${line}`); };
+
+const settings = require('../../backend/config/defaults/visitor-archive-settings.json');
+const cacheStore = require('../../backend/features/analysis/cacheStore');
+const runner = require('../../backend/features/archive/visitorRunner');
+const writer = require('../../backend/features/archive/visitorWriter');
+const runLock = require('../../backend/features/archive/runLock');
+const scheduler = require('../../backend/features/archive/visitorScheduler');
+
+cacheStore.purgeTexts = async () => 0;
+test.after(() => db.end());
+
+const OLD = new Date('2020-06-10T03:00:00Z');
+const photo = (n) => path.join(paths.UPLOADS, 'photos', `Mei_${n}.png`);
+const settle = (more = {}) => fs.writeFileSync(paths.dataFile('visitor-archive-settings.json'), JSON.stringify({ ...settings, folder: ZIPS, leaves: 'remove', ...more }));
+
+function fresh(visitors = 2) {
+    db.comeBack();
+    db.before = () => null;
+    db.onCommit = null;
+    db.gate.save = false;
+    db.names.clear();
+    db.exec('DELETE FROM visitor_archives; DELETE FROM feedback; DELETE FROM users; DELETE FROM lost_found_reports; DELETE FROM audit_logs');
+    fs.rmSync(paths.dataFile('visitor-archive-state.json'), { force: true });
+    for (const name of fs.readdirSync(ZIPS)) fs.rmSync(path.join(ZIPS, name));
+    settle();
+    for (let n = 1; n <= visitors; n++) {
+        fs.writeFileSync(photo(n), 'photo');
+        db.add('users', { id: n, name: `Visitor ${n}`, created_at: OLD, last_visit: OLD });
+        db.add('feedback', { id: n, user_id: n, comment: `pledge ${n}`, metadata: '{}', photo_path: `photos/Mei_${n}.png`, created_at: OLD });
+    }
+    said.length = 0;
+}
+const CRITERIA = { types: ['feedback'], feedbackBefore: new Date('2021-01-01T00:00:00Z'), lostFoundBefore: null, onlyResolved: false, includePhotos: true };
+const start = (more = {}) => runner.startRun({ trigger: 'manual', startedBy: 'staff', criteria: CRITERIA, deleteAfter: true, folder: ZIPS, ...more });
+const until = async (what, forMs = 20000) => { for (const end = Date.now() + forMs; !await what(); await wait(5)) if (Date.now() > end) throw new Error(`waited too long: ${what}`); };
+const idle = async () => { await until(() => !runner.isBusy()); await wait(5); }; // the audit line is written on its own
+const row = (id) => db.rows('SELECT * FROM visitor_archives WHERE id = ?', id)[0];
+const left = () => ({ records: db.rows('SELECT id FROM feedback').length, visitors: db.rows('SELECT id FROM users').length, photos: [1, 2].filter((n) => fs.existsSync(photo(n))).length });
+const NOTHING_LEFT = { records: 0, visitors: 0, photos: 0 }, ALL_LEFT = { records: 2, visitors: 2, photos: 2 };
+const audits = () => db.rows('SELECT action, admin_username, target_id FROM audit_logs').map((a) => `${a.action} ${a.admin_username} ${a.target_id}`);
+const zips = () => fs.readdirSync(ZIPS).filter((name) => name.endsWith('.zip')).length;
+const told = async (id) => { const run = await runner.describeRun(await runner.getRunRow(id)); return [run.status, run.error]; };
+const KEPT = 'Stopped before the records were deleted; they are still in the database.';
+const AGAIN = 'The server looks again by itself, within 15 minutes and before the next archive.';
+
+test('a commit without an answer: the run says what really became of the records', async () => {
+    fresh();
+    let id = await start();
+    await idle();
+    assert.deepEqual([row(id).status, row(id).visitors_deleted, left(), audits()], ['done', 2, NOTHING_LEFT, [`VISITOR_ARCHIVE_RUN staff ${id}`]], 'without a fault');
+
+    fresh();
+    db.onCommit = 'lost after';
+    id = await start();
+    await idle();
+    assert.deepEqual([row(id).status, row(id).stage, row(id).error_message, row(id).visitors_deleted], ['done', 'finished', null, 2], 'they went, so the photos go too');
+    assert.deepEqual([left(), audits(), zips()], [NOTHING_LEFT, [`VISITOR_ARCHIVE_RUN staff ${id}`], 1]);
+
+    fresh();
+    db.onCommit = 'lost before';
+    id = await start();
+    await idle();
+    assert.deepEqual([row(id).status, row(id).error_message, left(), zips()], ['saved', KEPT, ALL_LEFT, 1]);
+});
+
+test('an old transaction that is still open: nothing is said before it has ended', async () => {
+    for (const [ends, status, records] of [['commit', 'done', NOTHING_LEFT], ['rollback', 'saved', ALL_LEFT]]) {
+        fresh();
+        let end;
+        db.onCommit = (commit, rollback) => { end = { commit, rollback }[ends]; };
+        const id = await start();
+        await until(() => end);
+        await wait(100); // 20 seconds for the code
+        assert.deepEqual([runner.isBusy(), row(id).status, (await told(id))[0], left().photos], [true, 'deleting', 'deleting', 2], 'it waits');
+        end();
+        await idle();
+        assert.deepEqual([row(id).status, left()], [status, records]);
+    }
+});
+
+test('the database stays away after the commit: neither kept nor deleted, and the next look finds out', async () => {
+    for (const [how, status, records] of [['lost after', 'done', NOTHING_LEFT], ['lost before', 'saved', ALL_LEFT]]) {
+        fresh();
+        const ends = [];
+        db.onCommit = (commit, rollback) => { (how === 'lost after' ? commit : rollback)(); db.goAway(); };
+        const id = await start({ onFinish: (end) => ends.push([end.status, end.runId]) });
+        await idle(); // it gives up after two minutes of its own time
+        assert.deepEqual([ends, audits()], [[['interrupted', id]], []]);
+        db.comeBack();
+        // the row went to "cleaning" in the same transaction, so with the database it is known again
+        const known = how === 'lost after' ? 'The records were deleted, but the clean-up of their photos has not finished.' : 'It is not known yet whether the records were deleted, because the database could not be read.';
+        assert.deepEqual([row(id).status, row(id).error_message], [how === 'lost after' ? 'cleaning' : 'deleting', null]);
+        assert.deepEqual(await told(id), ['interrupted', `${known} ${AGAIN}`]);
+        assert.ok(!said.some((line) => /records kept|records deleted|could not be deleted/.test(line)), said.join('\n'));
+        await runner.ensureRecovered();
+        await wait(5);
+        assert.deepEqual([row(id).status, left(), audits()], [status, records, [`VISITOR_ARCHIVE_RUN staff ${id}`]]);
+    }
+});
+
+test('the database is away for a while: the run waits and goes on', async () => {
+    for (const moment of [/SET `?stage`? = |SET \? WHERE id = \? AND status IN/, /^SELECT photo_path AS path/]) {
+        fresh();
+        let cut = false;
+        db.before = (sql, params) => {
+            if (cut || !moment.test(sql) || (/^UPDATE/.test(sql) && params[0].stage !== 'verifying')) return null;
+            cut = true;
+            db.goAway();
+            wait(150).then(db.comeBack); // 30 seconds for the code
+            return errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true });
+        };
+        const id = await start();
+        await idle();
+        assert.deepEqual([cut, row(id).status, row(id).error_message, left()], [true, 'done', null, NOTHING_LEFT], String(moment));
+    }
+});
+
+test('an answer that is lost on the last update: the run is ended once', async () => {
+    fresh();
+    let lostOne = false;
+    db.before = (sql, params) => {
+        if (lostOne || !/^UPDATE visitor_archives SET \? WHERE id = \? AND status IN/.test(sql) || params[0].stage !== 'finished') return null;
+        lostOne = true;
+        db.exec(`UPDATE visitor_archives SET status = 'done', stage = 'finished' WHERE id = ${params[1]}`);
+        return errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true });
+    };
+    const id = await start();
+    await idle();
+    assert.deepEqual([lostOne, row(id).status, audits()], [true, 'done', [`VISITOR_ARCHIVE_RUN staff ${id}`]]);
+});
+
+test('the clean up stays open while the database is away, and says when the pledge texts could not be removed', async (t) => {
+    fresh();
+    t.mock.method(cacheStore, 'purgeTexts', async () => { throw errorOf('ER_NO_SUCH_TABLE'); });
+    let id = await start();
+    await idle();
+    assert.deepEqual([row(id).status, row(id).error_message], ['done', 'The records were deleted, but their pledge texts could not be removed from the analysis cache (ER_NO_SUCH_TABLE).']);
+
+    fresh();
+    cacheStore.purgeTexts.mock.mockImplementation(async () => { throw errorOf('PROTOCOL_CONNECTION_LOST'); });
+    id = await start();
+    await idle();
+    assert.equal(row(id).status, 'cleaning');
+    assert.deepEqual(await told(id), ['interrupted', `The records were deleted, but the clean-up of their photos has not finished. ${AGAIN}`]);
+    cacheStore.purgeTexts.mock.mockImplementation(async () => 0);
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).error_message, left()], ['done', null, NOTHING_LEFT]);
+});
+
+// a run that a server left behind: the row and its file as they were when it stopped
+async function leftOver(status, { stage = status, fileState = 'present', trigger = 'manual', deletes = true } = {}) {
+    const id = await start({ deleteAfter: false });
+    await idle();
+    db.exec(`DELETE FROM audit_logs; UPDATE visitor_archives SET status = '${status}', stage = '${stage}', finished_at = NULL, file_state = '${fileState}', trigger_type = '${trigger}', delete_records = ${deletes ? 1 : 0} WHERE id = ${id}`);
+    return id;
+}
+const nameOf = (id) => id; // the stand in keeps the names by the number of the run
+
+test('a run that no server works on is ended without a restart, at the next look', async () => {
+    fresh();
+    let id = await leftOver('running', { stage: 'writing', fileState: 'none' });
+    assert.deepEqual(await told(id), ['interrupted', `The archive stopped before its end was saved. Nothing was deleted. ${AGAIN}`]);
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).file_state, row(id).error_message, zips(), audits()], ['interrupted', 'none', 'The archive stopped before its file was finished. Nothing was deleted.', 0, []]);
+    // the next run looks by itself first
+    fresh();
+    id = await leftOver('running', { stage: 'writing', fileState: 'none' });
+    const next = await start();
+    await idle();
+    assert.deepEqual([row(id).status, row(next).status], ['interrupted', 'done']);
+    // and so does every later look, not only the first one of the process
+    fresh();
+    for (let n = 0; n < 2; n++) {
+        id = await leftOver('deleting', { trigger: 'automatic' });
+        await runner.ensureRecovered();
+        await wait(5);
+        assert.deepEqual([row(id).status, row(id).error_message, audits()], ['saved', KEPT, [`VISITOR_ARCHIVE_AUTO system ${id}`]]);
+    }
+});
+
+test('a checked file is not thrown away when only the last line of the run was not saved', async () => {
+    fresh();
+    let id = await leftOver('running', { stage: 'verifying', deletes: false });
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).error_message, row(id).file_state, zips()], ['saved', null, 'present', 1]);
+    id = await leftOver('running', { stage: 'verifying' });
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).error_message, zips()], ['saved', KEPT, 2]);
+    // but a file that does not pass the check is
+    id = await leftOver('running', { stage: 'verifying' });
+    fs.appendFileSync(path.join(ZIPS, row(id).file_name), 'damage');
+    fs.truncateSync(path.join(ZIPS, row(id).file_name), 200);
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, zips()], ['interrupted', 2]);
+});
+
+test('a run that another server works on is never touched, whatever its clock says', async () => {
+    fresh();
+    const id = await leftOver('running', { stage: 'writing' });
+    db.exec("UPDATE visitor_archives SET started_at = '2001-01-01 00:00:00'"); // years old by the clock of this PC
+    const other = {};
+    db.names.set(nameOf(id), other);
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).stage, zips(), (await told(id))[0]], ['running', 'writing', 1, 'running']);
+    await assert.rejects(start(), { status: 409, message: 'An archive is already running.' });
+    // MySQL was away for a moment: the name is free at the first look and taken again at the second
+    db.names.clear();
+    const look = runner.ensureRecovered();
+    wait(10).then(() => db.names.set(nameOf(id), other)); // 2 of the 5 seconds
+    await look;
+    assert.deepEqual([row(id).status, row(id).stage, zips()], ['running', 'writing', 1]);
+    db.names.clear();
+    await runner.ensureRecovered();
+    assert.equal(row(id).status, 'saved', 'nobody works on it any more');
+});
+
+test('a run of this server is not a left over, and it holds its name until its end', async (t) => {
+    fresh();
+    let go;
+    const write = writer.writeArchive;
+    t.mock.method(writer, 'writeArchive', async (...given) => { await new Promise((resolve) => { go = resolve; }); return write(...given); });
+    const id = await start();
+    await until(() => go && db.names.has(nameOf(id)));
+    const first = db.names.get(nameOf(id));
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).stage], ['running', 'writing']);
+    // its connection breaks, so the name is free, and it is taken again
+    first.destroy();
+    assert.equal(db.names.has(nameOf(id)), false);
+    await until(() => db.names.has(nameOf(id)), 2000);
+    go();
+    await idle();
+    assert.equal(row(id).status, 'done');
+    await until(() => !db.names.has(nameOf(id)));
+    await wait(30);
+    assert.equal(db.names.has(nameOf(id)), false, 'let go for good');
+});
+
+test('a server whose run was taken over stops: it deletes nothing, changes nothing and leaves the files alone', async (t) => {
+    const write = writer.writeArchive;
+    for (const moment of ['writing', 'deleting']) {
+        fresh();
+        const ends = [];
+        t.mock.method(writer, 'writeArchive', async (selection, meta, ...rest) => {
+            const result = await write(selection, meta, ...rest);
+            if (moment === 'writing') db.exec("UPDATE visitor_archives SET stage = 'recovering'");
+            return result;
+        });
+        // taken over between "deleting" and the first line of the delete, while it asks the save gate
+        db.before = (sql) => { if (moment === 'deleting' && sql.startsWith('INSERT INTO visitor_save_gate')) db.exec("UPDATE visitor_archives SET stage = 'recovering'"); return null; };
+        const id = await start({ onFinish: ({ status }) => ends.push(status) });
+        await idle();
+        assert.deepEqual([row(id).stage, row(id).error_message, left(), audits(), ends], ['recovering', null, ALL_LEFT, [], ['interrupted']], moment);
+        assert.ok(fs.readdirSync(ZIPS).some((name) => name.startsWith(row(id).file_name)), `${moment}: the file belongs to the other server now`);
+        t.mock.restoreAll();
+    }
+});
+
+test('a run that ends while the page asks for it is not called cut off', async () => {
+    fresh();
+    const id = await leftOver('deleting');
+    const old = await runner.getRunRow(id);
+    db.exec("UPDATE visitor_archives SET status = 'done', stage = 'finished'");
+    assert.deepEqual((await runner.describeRun(old)).status, 'done');
+});
+
+test('the wait ends after its time, and an error of another kind is told at once', async () => {
+    let asked = 0;
+    const begin = performance.now();
+    await assert.rejects(runLock.patient(async () => { asked++; throw errorOf('ECONNREFUSED'); }, 10000, 1000), { code: 'ECONNREFUSED' });
+    assert.ok(asked > 3 && performance.now() - begin >= 10000, `${asked} questions`);
+    asked = 0;
+    await assert.rejects(runLock.patient(async () => { asked++; throw errorOf('ER_NO_SUCH_TABLE'); }), { code: 'ER_NO_SUCH_TABLE' });
+    assert.equal(asked, 1);
+});
+
+const AUTO = { automatic: { ...settings.automatic, enabled: true, frequency: 'daily', enabledAt: '2026-01-01T00:00:00.000Z' }, lostFound: { ...settings.lostFound, enabled: false } };
+const at = (hour, minute = 0) => new Date(Date.UTC(2026, 11, 24, hour, minute));
+const auto = () => runner.readAutomationState();
+const overview = async () => (await runner.overview()).automatic;
+
+test('the page knows why and since when the automatic archive does not work', async (t) => {
+    fresh();
+    settle(AUTO);
+    db.goAway();
+    await scheduler.tick(at(4));
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.error, auto().failures], [at(4).toISOString(), 'The database did not answer.', null], 'not one of the three tries');
+    db.comeBack();
+    // another archive is running, in another server
+    const id = await leftOver('running', { stage: 'writing' });
+    db.names.set(nameOf(id), {});
+    await scheduler.tick(at(4, 15));
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.error, auto().failures], [at(4).toISOString(), 'An archive is already running.', null], 'since the first time');
+    assert.equal(row(id).status, 'running');
+    db.names.clear();
+    db.exec('DELETE FROM visitor_archives');
+    // the records changed, so they were kept: a try that failed
+    db.before = (sql) => (/FOR UPDATE$/.test(sql) && /FROM feedback WHERE/.test(sql) ? errorOf('ER_NO_SUCH_TABLE') : null);
+    await scheduler.tick(at(4, 30));
+    await idle();
+    db.before = () => null;
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.status, auto().failures.count], [at(4).toISOString(), 'saved', 1]);
+    assert.deepEqual([(await overview()).failingSince, (await overview()).lastResult.status], [at(4).toISOString(), 'saved']);
+    // it works again
+    fs.writeFileSync(paths.dataFile('visitor-archive-state.json'), JSON.stringify({ ...auto(), failures: null }));
+    await scheduler.tick(at(6));
+    await idle();
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.status, left().records], [null, 'done', 0]);
+    assert.equal((await overview()).failingSince, null);
+    // nothing to archive counts as working too
+    fs.writeFileSync(paths.dataFile('visitor-archive-state.json'), JSON.stringify({ failingSince: at(4).toISOString() }));
+    await scheduler.tick(at(7));
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.status], [null, 'nothing-due']);
+    // and an archive that is not due did not fail
+    db.goAway();
+    await scheduler.tick(at(8));
+    assert.equal(auto().failingSince, null);
+    settle({ automatic: { ...AUTO.automatic, enabled: false } });
+    fs.rmSync(paths.dataFile('visitor-archive-state.json'));
+    await scheduler.tick(at(9));
+    assert.equal(auto().failingSince, undefined, 'and one that is switched off neither');
+});
+
+test('an automatic run that was ended later tells its real end', async () => {
+    fresh();
+    settle(AUTO);
+    db.onCommit = (commit) => { commit(); db.goAway(); };
+    await scheduler.tick(at(4));
+    await idle();
+    db.comeBack();
+    let seen = await overview();
+    assert.deepEqual([seen.lastResult.status, seen.failingSince !== null], ['interrupted', true]);
+    assert.match(seen.lastResult.error, /^The records were deleted, but the clean-up of their photos has not finished/);
+    await runner.ensureRecovered();
+    seen = await overview();
+    assert.deepEqual([seen.lastResult.status, seen.lastResult.error, seen.failingSince], ['done', null, null]);
+});
+
+test('an option is looked up by its number only for an answer of digits, and only in its own question', async () => {
+    fresh(1);
+    db.exec(`DELETE FROM questions; DELETE FROM question_options;
+        INSERT INTO questions VALUES (1, 'How old are you?', 'choice', 1), (2, 'How many?', 'choice', 2), (3, 'Why?', 'text', 3);
+        INSERT INTO question_options VALUES (5, 1, 'Under 18', 1), (12, 1, '18 to 25', 2), (13, 2, '12', 1), (14, 2, '5', 2), (15, 2, 'more', 3)`);
+    const answers = [[1, '18 to 25'], [1, '5'], [1, '5 and a half'], [1, '12'], [1, '13'], [1, '99'], [2, '5'], [2, '15'], [2, '14'], [3, '5']];
+    answers.forEach(([question, value], n) => db.add('feedback_answers', { id: n + 1, feedback_id: 1, question_id: question, answer_value: value }));
+    const shown = ['18 to 25', 'Under 18', '5 and a half', '18 to 25', '13', '99', '5', 'more', '5', '5'];
+    const { CHOICE_JOIN } = require('../../backend/features/admin/feedbackList');
+    const rows = db.rows(`SELECT fa.id, COALESCE(qo.option_label, fa.answer_value) AS shown FROM feedback_answers fa LEFT JOIN questions q ON q.id = fa.question_id ${CHOICE_JOIN} ORDER BY fa.id`);
+    assert.deepEqual(rows.map((one) => one.shown), shown);
+
+    // the archive writes the same words into its file
+    const id = await start({ deleteAfter: false });
+    await idle();
+    const data = await writer.readArchiveData(path.join(ZIPS, row(id).file_name));
+    assert.deepEqual(data.feedback[0].answers.map((one) => one.answer_text), shown);
+});
+
+// <Jun Kai end>
