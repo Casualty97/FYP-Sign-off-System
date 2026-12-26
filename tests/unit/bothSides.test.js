@@ -52,6 +52,7 @@ test('one saved feedback without a journey counts as saved, and the file says th
     const errors = [1, 2].map((n) => row(T0 + n * MIN, 'error', { feedback_id: n, committed_at: new Date(T0 + n * MIN + 46) }));
     assert.match(file(errors, []).all, /All the saved ones got an error/);
     assert.match(file(errors, [alone(T0 + 9 * MIN)]).all, /2 of the 2 on record got an error/);
+    assert.match(file(errors.slice(1), [alone(T0 + 9 * MIN)]).all, /\. The one on record got an error/);
     for (const got of [file(errors, null), file(errors, [], { cut: T0 + 2 * MIN })]) assert.match(got.all, /2 of the saved ones got an error/);
     assert.match(file(rows, []).all, /Thank you emails: 2 sent\. The slowest saved sign off took 0\.1 s/);
 });
