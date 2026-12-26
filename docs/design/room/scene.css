@@ -1,0 +1,60 @@
+/* Owner: Role 3, Jun Kai. */
+/* <Jun Kai start> */
+/* The drawing of the centre (scene.js). The room is the same in light and dark. */
+html[data-look="room"][data-look] .rs { display: block; width: 100%; height: 100%; overflow: hidden; background: #0f3329; container-type: size; --rs-edge: 1.25px; }
+html[data-look="room"][data-look] .rs [hidden] { display: none; }
+html[data-look="room"][data-look] .rs-cam { transform-origin: 0 0; transition: transform 600ms cubic-bezier(0.2, 0, 0, 1); }
+html[data-look="room"][data-look] .rs :is(path, rect, ellipse) { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+html[data-look="room"][data-look] .rs-floor { fill: #143d31; }
+html[data-look="room"][data-look] .rs-skirt { fill: #184638; }
+html[data-look="room"][data-look] .rs-spill { fill: #2f7a55; opacity: 0.2; }
+html[data-look="room"][data-look] .rs-shade { fill: #061d17; opacity: 0.34; }
+html[data-look="room"][data-look] .rs-seat { fill: #061d17; opacity: 0.4; }
+html[data-look="room"][data-look] .rs :is(.rs-body, .rs-lid) { stroke: #7fb39c; stroke-width: var(--rs-edge); }
+html[data-look="room"][data-look] .rs :is(.rs-body, .rs-lid).rs-stage { stroke: #4f8a74; }
+html[data-look="room"][data-look] .rs :is(.rs-body, .rs-lid).rs-quiet { stroke: #2f6350; }
+html[data-look="room"][data-look] .rs :is(.rs-body, .rs-lid).rs-bare { stroke: none; }
+html[data-look="room"][data-look] .rs-rim { fill: none; stroke: #2a6350; stroke-width: 1px; }
+html[data-look="room"][data-look] .rs-slot { fill: #3f7a65; }
+html[data-look="room"][data-look] .rs-in { fill: #1d4c3d; }
+html[data-look="room"][data-look] .rs-mark { fill: #7fb39c; }
+html[data-look="room"][data-look] .rs-fin { fill: #5f9a82; }
+html[data-look="room"][data-look] .rs-soft { fill: #3d7864; }
+html[data-look="room"][data-look] .rs-tape { fill: #4a8c75; }
+html[data-look="room"][data-look] .rs-die { fill: #7fb39c; }
+html[data-look="room"][data-look] .rs-line { fill: none; stroke: #9cc9b4; stroke-width: var(--rs-edge); stroke-linecap: round; }
+html[data-look="room"][data-look] .rs-faint { stroke: #5f9a82; }
+html[data-look="room"][data-look] .rs-screen { fill: #0a241d; }
+html[data-look="room"][data-look] .rs-ghost path { fill: none; stroke: #346a56; stroke-width: 1px; }
+html[data-look="room"][data-look] .rs-board { fill: #123c2f; }
+html[data-look="room"][data-look] .rs-n0 { fill: #8fc3a4; }
+html[data-look="room"][data-look] .rs-n1 { fill: #6da78b; }
+html[data-look="room"][data-look] .rs-n2 { fill: #d3e8d0; }
+html[data-look="room"][data-look] .rs-pen { fill: #2a6350; opacity: 0.7; }
+html[data-look="room"][data-look] .rs-lit { fill: #eef6e2; }
+html[data-look="room"][data-look] .rs-ink { fill: #2a6350; }
+html[data-look="room"][data-look] .rs-ink2 { fill: #a5c7b2; }
+/* the rails lie on the floor, so they grow with the room */
+html[data-look="room"][data-look] .rs :is(.rs-bed, .rs-band) { fill: none; vector-effect: none; }
+html[data-look="room"][data-look] .rs-bed { stroke: #0d2f25; stroke-width: 6px; opacity: 0.45; }
+html[data-look="room"][data-look] .rs-band { stroke: #5f9a82; stroke-width: 3.6px; }
+html[data-look="room"][data-look] .rs-rail.is-cut .rs-band { stroke: #437a65; stroke-dasharray: 8 7; }
+html[data-look="room"][data-look] .rs-rail.is-cut .rs-bed { opacity: 0.2; }
+/* a wall that cannot load: the picture goes out and with it its light on the floor. The outline of the tree stays */
+html[data-look="room"][data-look] .rs :is(.rs-on, .rs-spill, .rs-form, .rs-tab) { transition: opacity 600ms cubic-bezier(0.2, 0, 0, 1); }
+html[data-look="room"][data-look] .rs-part.is-dark .rs-on, html[data-look="room"][data-look] .rs-cam:has([data-part="tree"].is-dark) .rs-spill { opacity: 0; }
+/* a tablet that reports shows its form, the others are quiet */
+html[data-look="room"][data-look] .rs-tab { opacity: 0.5; }
+html[data-look="room"][data-look] .rs-form { opacity: 0; }
+html[data-look="room"][data-look] .rs-part[data-online]:not([data-online="0"]) .rs-tab[data-n="1"], html[data-look="room"][data-look] .rs-part[data-online]:not([data-online="0"]) .rs-tab[data-n="1"] .rs-form,
+html[data-look="room"][data-look] .rs-part[data-online]:not([data-online="0"], [data-online="1"]) .rs-tab[data-n="2"], html[data-look="room"][data-look] .rs-part[data-online]:not([data-online="0"], [data-online="1"]) .rs-tab[data-n="2"] .rs-form,
+html[data-look="room"][data-look] .rs-part[data-online]:not([data-online="0"], [data-online="1"], [data-online="2"]) .rs-tab[data-n="3"], html[data-look="room"][data-look] .rs-part[data-online]:not([data-online="0"], [data-online="1"], [data-online="2"]) .rs-tab[data-n="3"] .rs-form { opacity: 1; }
+/* a low picture (phone) needs finer lines */
+@container (max-height: 260px) {
+    html[data-look="room"][data-look] .rs-cam { --rs-edge: 0.7px; }
+    html[data-look="room"][data-look] .rs :is(.rs-rim, .rs-ghost path) { stroke-width: 0.6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    html[data-look="room"][data-look] .rs :is(.rs-cam, .rs-on, .rs-spill, .rs-form, .rs-tab) { transition: none; }
+}
+/* <Jun Kai end> */
