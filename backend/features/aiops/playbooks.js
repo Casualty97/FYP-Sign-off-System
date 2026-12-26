@@ -8,6 +8,7 @@
 const mysqlService = require('../health/mysqlService');
 const { RULES } = require('../maintenance/detector');
 const { MISSING_TABLE, NO_QUESTIONS } = require('../maintenance/probes');
+const { PHOTO_FAILED } = require('../maintenance/saveCheck');
 const { shapeOf, riseSpan } = require('./detectors');
 const { tabletSteps } = require('./tabletCard');
 const key = (name) => `[[${name}]]`;
@@ -172,6 +173,11 @@ const PATH_STEPS = {
         steps: [`${AGAIN} ${STUCK} ${COULD_NOT}`, `If it still fails, ${DB_CARD}.`, `If that does not help, ${CALL_IT}`],
         team: ['**Feedback** in the sidebar shows when the last sign off of a visitor was saved: look at the newest **Date**.', 'A tablet that says that the email was already used today can mean that the first try was saved after all: look for it in **Feedback**.', DISK_CARD, SAVE_LOG, NEW_RESULT, CLOSES]
     }),
+    'save:warn': () => ({
+        means: RULES.save.warn.means, tell: 'Press **Back**, then the **Retake** button, then **Back** again, and choose **Continue Without a Photo**. Your answers are kept.',
+        steps: ['Look at the card **Disk space** in **System Health**. If it shows little space left, that is the reason. Do not delete a file you do not recognise.', AGAIN, `If it still fails, ${CALL_IT}`],
+        team: ['The kiosk has to be allowed to write to the folders **uploads/photos** and **uploads/processed**. The reason that Windows gave stands behind the last answer.', NEW_RESULT, CLOSES]
+    }),
     // no visitor waits for the wall, so there is nothing to tell them
     wall: () => ({
         means: 'The page on the wall does not load its leaves. Visitors do not need it to sign off.',
@@ -190,7 +196,7 @@ const PATH_STEPS = {
 };
 // A warning has its own words only when its answer says which one it is. Any other one, for example about a
 // certificate, gets the words of the step
-const KNOWN_WARN = new Map([[NO_QUESTIONS, 'questions:warn'], [MISSING_TABLE, 'db:warn']]);
+const KNOWN_WARN = new Map([[NO_QUESTIONS, 'questions:warn'], [MISSING_TABLE, 'db:warn'], [PHOTO_FAILED, 'save:warn']]);
 function pathCase(incident) {
     const { state, summary } = evidenceOf(incident);
     const known = (state === 'warn' && KNOWN_WARN.get(summary)) || '';

@@ -161,6 +161,21 @@ test('a mail fault is named by what the check saw, and only a refused sign in is
     }
 });
 
+test('photos that cannot be saved: a sign off without one still works, and an incident opens', () => {
+    const photo = { state: 'warn', steps: withStep('save', { state: 'warn', summary: 'A photo could not be saved', detail: { photo: 'ENOSPC' } }), faults: [] };
+    const open = mv.verdict(overview(photo), { now: NOW });
+    assert.equal(open.text, 'Visitors with a photo may not be able to sign off: the photo cannot be saved. Without one it works.');
+    assert.equal(open.pill, 'Needs a look');
+    assert.match(open.sub, /^Not confirmed yet\./);
+    // on the map it is a matter of the server PC, and the database box stays green
+    const map = mv.nodes(overview(photo), []);
+    assert.deepEqual([map.pc.s, map.pc.line, map.database.s], ['warn', 'Photos fail', 'ok']);
+    assert.equal(mv.nodes(overview(photo), [{ key: 'disk', status: 'down', summary: 'Full' }]).pc.s, 'fail', 'a disk that failed its own check stays red');
+    assert.equal(mv.cards(overview(photo), { now: NOW }).find((c) => c.key === 'save').text, 'Photos fail');
+    const other = mv.verdict(overview({ state: 'warn', steps: withStep('save', { state: 'warn', summary: 'x', detail: { field: 'name' } }) }), { now: NOW });
+    assert.match(other.sub, /^This does not open an incident\./);
+});
+
 test('warnings that never open an incident say so', () => {
     const mail = mv.verdict(overview({ state: 'warn', steps: withStep('mail', { state: 'warn', summary: 'Not ready: login failed' }) }), { now: NOW });
     assert.equal(mail.pill, 'Needs a look');
