@@ -55,6 +55,7 @@ test('no sign off at that time: what is recorded about it, and never that nobody
     const base = { at: new Date(NOW).toISOString(), kept_days: 30, from: T(7, 15), to: T(7, 45), before: T(-6, -13), after: T(9, 12), recording: { holes: [], known: true }, around: { closed: false, tablets: { online: 1, of: 2, named: true } }, off: false };
     const GENERIC = 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when recording was off.', NEAR = 'The nearest ones came on 25 Dec, 5:47 pm and at 9:12 am.', AGAIN = 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.';
     const hole = (why, from = T(7, 10), to = T(7, 50)) => ({ recording: { known: true, holes: [{ from, to, why }] } }), title = 'No sign off is recorded between 7:15 am and 7:45 am', OFF_NOW = 'New sign offs are not recorded now, because that is switched off on the server.';
+    const KEPT = 'The steps of a sign off are kept for 30 days, so one from then may be deleted already.', OLD = NOW - 30 * 1440 * MIN, around = (ms) => ({ from: ms - 15 * MIN, to: ms + 15 * MIN, before: undefined, after: undefined });
     const cases = [
         ['nothing explains it', {}, title, [NEAR, GENERIC], AGAIN],
         ['closed', { around: { closed: true, tablets: { online: 0, of: 2, named: true } } }, title, [NEAR, 'The kiosk was closed at that time.', GENERIC], null],
@@ -79,10 +80,16 @@ test('no sign off at that time: what is recorded about it, and never that nobody
         ['another day', { from: T(-9, 45), to: T(-9, 75) }, 'No sign off is recorded between 25 Dec, 3:45 pm and 4:15 pm', ['The nearest ones came at 5:47 pm and on 26 Dec, 9:12 am.', GENERIC], AGAIN],
         ['over midnight', { from: T(0, -10), to: T(0, 20) }, 'No sign off is recorded between 25 Dec, 11:50 pm and 26 Dec, 12:20 am', ['The nearest ones came at 5:47 pm and on 26 Dec, 9:12 am.', GENERIC], AGAIN],
         ['up to now', { from: T(10, 35), to: NOW, after: null }, 'No sign off is recorded between 10:35 am and 10:50 am', ['The nearest one came on 25 Dec, 5:47 pm.', GENERIC], AGAIN],
-        ['31 days ago', { from: NOW - 31 * 1440 * MIN, to: NOW - 31 * 1440 * MIN + 30 * MIN, before: null, recording: { holes: [], known: false } }, 'This time is more than 30 days ago', ['The steps of a sign off are kept for 30 days, so one from then may be deleted already.', 'The nearest one came on 26 Dec, 9:12 am.'], null]
+        ['31 days ago', { from: NOW - 31 * 1440 * MIN, to: NOW - 31 * 1440 * MIN + 30 * MIN, before: null, recording: { holes: [], known: false } }, 'This time is more than 30 days ago', [KEPT, 'The nearest one came on 26 Dec, 9:12 am.'], null],
+        // the 15 minutes before the moment can be older than what is kept, and the moment itself not yet
+        ['exactly 30 days ago', around(OLD), 'No sign off is recorded between 26 Nov, 10:35 am and 11:05 am', [KEPT, GENERIC], AGAIN, OLD],
+        ['a moment longer ago', around(OLD - 1), 'This time is more than 30 days ago', [KEPT], null, OLD - 1],
+        ['a stretch that ends 30 days ago', { ...around(OLD), to: OLD }, 'No sign off is recorded between 26 Nov, 10:35 am and 10:50 am', [KEPT, GENERIC], AGAIN],
+        ['a stretch that ended before', { ...around(OLD), to: OLD - 1 }, 'This time is more than 30 days ago', [KEPT], null],
+        ['the whole window is kept', around(OLD + 15 * MIN), 'No sign off is recorded between 26 Nov, 10:50 am and 11:20 am', [GENERIC], AGAIN, OLD + 15 * MIN]
     ];
-    for (const [name, change, wantTitle, lines, todo] of cases) {
-        const got = own(noneText({ ...base, ...change }));
+    for (const [name, change, wantTitle, lines, todo, moment] of cases) {
+        const got = own(noneText({ ...base, ...change }, moment));
         said.push(got.title, ...got.lines);
         assert.deepEqual(got, { title: wantTitle, lines, todo }, name);
     }

@@ -117,19 +117,21 @@ const soRecording = (recording) => (!recording ? 'Whether the kiosk was recordin
 
 const SO_OFF = 'New sign offs are not recorded now, because that is switched off on the server.';
 // The answer when no sign off is recorded between from and to, from the answer of the server (GET /api/admin/twin/find). It
-// tells what is recorded about that time, says what could not be read, and never that nobody came
-function noneText({ at, kept_days: days, from, to, before, after, recording, around, off }) {
+// tells what is recorded about that time, says what could not be read, and never that nobody came. moment: the time that was
+// asked for, or the end of a stretch
+function noneText({ at, kept_days: days, from, to, before, after, recording, around, off }, moment = to) {
     const now = miMs(at), oldest = now - days * MI_DAY, near = [before, after].filter((ms) => typeof ms === 'number').map((ms) => (soDateOf(ms, from) ? 'on ' : 'at ') + soWhen(ms, from));
     const nearest = near.length === 2 ? ['The nearest ones came ' + near.join(' and ') + '.'] : near.length ? ['The nearest one came ' + near[0] + '.'] : before === null ? ['None is recorded in the last ' + days + ' days.'] : [];
     // older ones are only deleted every few hours, so the nearest one can be older than that too
-    if (from < oldest) return { title: 'This time is more than ' + days + ' days ago', lines: ['The steps of a sign off are kept for ' + days + ' days, so one from then may be deleted already.', ...nearest], todo: null };
+    const kept = from < oldest ? ['The steps of a sign off are kept for ' + days + ' days, so one from then may be deleted already.'] : [];
+    if (moment < oldest) return { title: 'This time is more than ' + days + ' days ago', lines: [...kept, ...nearest], todo: null };
     const holes = recording ? recording.holes.filter((h) => h.from < to && h.to > from) : [], { closed, tablets } = around || {}, one = tablets && tablets.of === 1;
     return {
         title: 'No sign off is recorded between ' + soWhen(from, now) + ' and ' + soWhen(to, from),
         // the feedback can be saved without a journey: its row is written after it, into the same database
         todo: closed === true ? null : 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.',
         lines: [
-            ...nearest, ...holes.map((h) => holeText(h, from)),
+            ...kept, ...nearest, ...holes.map((h) => holeText(h, from)),
             soRecording(recording),
             !around ? 'Whether the kiosk was open then could not be read just now.' : closed === null ? 'Whether the kiosk was open then is not recorded.'
                 : closed ? 'The kiosk was closed ' + (closed === 'part' ? 'for a part of' : 'at') + ' that time.' : '',
