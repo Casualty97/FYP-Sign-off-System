@@ -101,14 +101,15 @@ function withReasons(steps, detail) {
 
 // When the answer of a visitor path check was there: its row has the time it began, and its steps ran one after another. A
 // step saved without a time never ran or answered at once (the mail step, a save check used again). Only one that is down
-// ran into its limit (runner.js). A check saved without any times counts each step for as long as it may take
+// ran into its limit (runner.js). A check saved without any times counts each step for as long as it may take. The save
+// step tries the photo folders beside the save for up to 5 s (saveCheck.js), and only the time of the save is kept
 function walkKnownAt(t, steps, detail) {
     const took = new Map((Array.isArray(detail) ? detail : []).filter((d) => d && d.key).map((d) => [d.key, d.ms]));
     return steps.reduce((at, s) => {
-        const ran = took.get(s.key);
-        if (Number.isFinite(ran)) return at + ran;
-        if (s.state === 'skipped' || (ran === null && s.state !== 'down')) return at;
-        return at + (s.key === 'save' ? GUARD_MS : STEP_TIMEOUT_MS + 1000);
+        const ran = took.get(s.key), save = s.key === 'save', most = STEP_TIMEOUT_MS + 1000;
+        if (s.state === 'skipped') return at;
+        if (ran === undefined || (ran === null && s.state === 'down')) return at + (save ? GUARD_MS : most);
+        return at + (save && s.state === 'warn' ? Math.max(ran, most) : ran || 0);
     }, t);
 }
 

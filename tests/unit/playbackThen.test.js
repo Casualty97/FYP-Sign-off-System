@@ -241,6 +241,8 @@ test('the answer of a visitor path check was there after its steps', async () =>
     assert.equal(await known('db:down,questions:skipped,save:skipped,mail:ok', [{ key: 'db', ms: null }, { key: 'questions', ms: null }, { key: 'save', ms: null }, { key: 'mail', ms: null }]), 6 * SEC);
     assert.equal(await known('db:ok,save:down', [{ key: 'db', ms: 20 }, { key: 'save', ms: null }]), 20 + 15 * SEC);
     assert.equal(await known('db:ok,questions:skipped,save:ok'), 21 * SEC, 'no times were kept with this check');
+    // the photo folders are tried beside the save for up to 5 s, and only the time of the save is kept
+    for (const [ran, all] of [[400, 6 * SEC], [null, 6 * SEC], [7000, 7 * SEC]]) assert.equal(await known('save:warn,mail:warn', [{ key: 'save', ms: ran }, { key: 'mail', ms: null }]), all);
 });
 
 test('the load of a minute counts from its last sample', async () => {
