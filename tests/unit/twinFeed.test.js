@@ -349,6 +349,93 @@ test('a page never waits for ever on a database that hangs, and gets the submiss
     }
 });
 
+// ---- one sign off, by the end of its link (#signoff= on the Maintenance page)
+
+const ARRIVED = Date.parse('2026-12-25T02:00:00.000Z');
+const link = (ms = ARRIVED) => 't9-' + ms;
+const row = (more) => ({ id: 9, feedback_id: 7341, server: 'main', outcome: 'saved', received_at: new Date(ARRIVED), committed_at: new Date(ARRIVED + 41500), ...more });
+// the answer for a link, with the rows that the tables hold. made: when the feedback record was made
+async function ask(of, { traces = [], made = null } = {}) {
+    const asked = [];
+    const run = async (sql, params) => {
+        asked.push({ sql, params });
+        if (/FROM twin_wall_screens/.test(sql)) return [{ kind: '3d', watching_since: 'w', last_load_at: 'l' }];
+        return /FROM feedback /.test(sql) ? (made === null ? [] : [{ created_at: new Date(ARRIVED + made) }]) : traces;
+    };
+    return { asked, found: await twinFeed.signOff(of, { run, now: () => ARRIVED + 60000, display: () => '3d' }) };
+}
+
+test('a link that names no sign off is told apart from one that is not there, and asks the database nothing', async () => {
+    for (const odd of [undefined, '', '0', '-1', '07', '1.5', 'abc', ' 7', '7 ', '7\n', '12345678901', 't9', 't9-', 't9-17', 't0-1766628372123', 't9-17666283721234', "7' OR '1'='1", ['7', '8'], { a: '7' }]) {
+        const { asked, found } = await ask(odd, { traces: [row()] });
+        assert.equal(found, null, JSON.stringify(odd));
+        assert.equal(asked.length, 0, JSON.stringify(odd));
+    }
+    assert.deepEqual((await ask('4294967296')).found, { at: '2026-12-25T02:01:00.000Z', trace: null, saved_at: null, kept_days: 30, walls: { '2d': null, '3d': { watching_since: 'w', last_load_at: 'l' } }, display: '3d' });
+});
+
+test('a feedback number opens its journey, unless the feedback with that number is another one', async () => {
+    // when the record was made, against a form that came at 0 s and was confirmed at 41.5 s. The record has whole seconds
+    // -900000: saved the first time, and this row is of the second time the visitor sent it, 15 minutes later
+    const cases = [[-1000, true], [-900000, true], [0, true], [40000, true], [43500, true], [43501, false], [44000, false], [86400000, false]];
+    for (const [made, same] of cases) {
+        const { asked, found } = await ask('7341', { traces: [row()], made });
+        assert.equal(found.trace !== null, same, `record made ${made} ms after the arrival`);
+        assert.equal(+found.saved_at, ARRIVED + made);
+        assert.deepEqual(asked.find((q) => /FROM submission_traces/.test(q.sql)).params, [7341]);
+    }
+    // the record was deleted since: the journey is still there
+    const gone = (await ask('7341', { traces: [row()] })).found;
+    assert.deepEqual([gone.trace.id, gone.saved_at], [9, null]);
+    // saved, but its steps were never written down; a row that only a wall wrote is left out by the question itself
+    const { asked, found } = await ask('7341', { made: 0 });
+    assert.deepEqual([found.trace, +found.saved_at], [null, ARRIVED]);
+    assert.match(asked.find((q) => /FROM submission_traces/.test(q.sql)).sql, /feedback_id = \? AND received_at IS NOT NULL/);
+});
+
+test('a journey number needs its arrival too, and finds the row of a late save that took its place', async () => {
+    const late = (more) => row({ id: 12, outcome: 'saved_late', ...more });
+    const of = async (...traces) => { const { asked, found } = await ask(link(), { traces }); assert.deepEqual(asked.find((q) => /FROM submission_traces/.test(q.sql)).params, [new Date(ARRIVED)]); return found.trace && found.trace.id; };
+    assert.equal(await of(row({ feedback_id: null, outcome: 'error' })), 9);
+    assert.equal(await of(late(), row()), 9, 'its own row comes first');
+    assert.equal(await of(late()), 12);
+    assert.equal(await of(row({ id: 10 })), null, 'another sign off that came in the same millisecond is never shown in its place');
+    assert.equal(await of(late(), late({ id: 13, server: 'kiosk' })), null, 'two late ones: nobody can say which');
+    assert.equal(await of(), null);
+});
+
+test('a page asks for one sign off signed in, and a read that fails or hangs is never "not there"', async (t) => {
+    const site = await serve(), get = (of, headers = { 'x-test-user': '1' }) => fetch(`${site.base}/signoff?of=${of}`, { headers });
+    try {
+        queries.length = 0;
+        assert.equal((await get('7341', {})).status, 401);
+        assert.equal(queries.length, 0);
+        const odd = await get('abc');
+        assert.deepEqual([odd.status, (await odd.json()).success], [400, false]);
+        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : []);
+        const ok = await get('7341'), body = await ok.json();
+        assert.deepEqual([ok.status, ok.headers.get('cache-control'), body.success, body.trace.id, body.trace.received_at], [200, 'no-store', true, 9, '2026-12-25T02:00:00.000Z']);
+        for (const table of ['submission_traces', 'feedback', 'twin_wall_screens']) {
+            answer = (sql) => { if (new RegExp(`FROM ${table} `).test(sql + ' ')) throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); return []; };
+            const failed = await get('7341');
+            assert.deepEqual([failed.status, await failed.json()], [500, { success: false, error: 'This sign off could not be read. Try again.' }], table);
+        }
+        queries.length = 0;
+        const ends = [];
+        answer = () => new Promise((resolve) => { ends.push(resolve); });
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const hangs = get(link());
+        while (!queries.length) await new Promise((resolve) => setImmediate(resolve));
+        await settle();
+        t.mock.timers.tick(8000);
+        assert.equal((await hangs).status, 500);
+        ends.forEach((end) => end([]));
+    } finally {
+        answer = () => [];
+        await site.close();
+    }
+});
+
 test('a signed in page gets the live stream, starting with ready', async () => {
     const site = await serve();
     const stop = new AbortController();
