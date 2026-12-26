@@ -508,8 +508,8 @@ function countingKiosk({ visitors = 0, pledges = 0, month = 0, leaves = 0, adds 
     const server = page.server = { visitors, pledges, month, leaves };
     page.save = (more = adds) => { for (const [what, by] of Object.entries({ visitors: 1, pledges: 1, month: 1, leaves: 1, ...more })) server[what] += by; return server.visitors; };
     const reads = {
-        [ADDRESS.board]: () => ({ success: true, pledges: [{ created_at: '1969-06-15T00:00:00.000Z' }, ...Array.from({ length: server.month }, () => ({ created_at: new Date(page.clock.now).toISOString() }))] }),
-        [ADDRESS.leaves]: () => Array.from({ length: server.leaves }, (_, id) => ({ id })),
+        [ADDRESS.board]: () => ({ success: true, pledges: [...['1969-01-15', '1969-12-15', '1970-03-15'].map((day) => ({ created_at: day + 'T00:00:00.000Z' })), ...Array.from({ length: server.month }, () => ({ created_at: new Date(page.clock.now).toISOString() }))] }),
+        [ADDRESS.leaves]: () => Array.from({ length: server.leaves }, (_, id) => ({ id, archived: id % 2 === 0 })),
         [ADDRESS.count]: () => ({ success: true, totalVisitors: server.visitors, totalPledges: server.pledges })
     };
     page.fault = () => null; // what a read gives instead: 'gone' (no connection), 'refused' (status 500) or an own answer
@@ -586,23 +586,43 @@ test('the second reading corrects the first one, up and down, and one that fails
     const page = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
     await page.signOff();
     page.save({ month: 0 }); // another visitor, whose pledge waits
-    page.server.month -= 2; // staff take two pledges off the board
+    page.server.month = 0; // staff take the pledges off the board
     await page.pass(3000);
-    assert.equal(page.counters(), '6 / 42 / 32');
+    assert.deepEqual([page.counters(), page.sentence()], ['0 / 42 / 32', '#61! reached 42 pledges.']);
+
+    const back = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+    back.fault = () => 'gone';
+    await back.signOff();
+    assert.equal(back.counters(), '-- / -- / --');
+    back.fault = () => null;
+    await back.pass(3000);
+    assert.deepEqual([back.counters(), back.sentence()], ['8 / 41 / 31', '#61! reached 41 pledges.']);
+
+    // it is asked for after the answer of the first one, however long that takes
+    const slow = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+    let first = 6;
+    slow.wait = () => (first-- > 0 ? new Promise((resolve) => { slow.context.setTimeout(resolve, 5000); }) : null);
+    await slow.signOff();
+    slow.save(); // another visitor
+    await slow.pass(5000);
+    assert.equal(slow.counters(), '8 / 41 / 31');
+    await slow.pass(2000);
+    assert.deepEqual([slow.counters(), slow.sentence()], ['9 / 42 / 32', '#61! reached 42 pledges.']);
 
     const lost = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
     await lost.signOff();
     lost.fault = () => 'gone';
     await lost.pass(3000);
-    assert.equal(lost.counters(), '8 / 41 / 31');
+    assert.deepEqual([lost.counters(), lost.sentence()], ['8 / 41 / 31', '#61! reached 41 pledges.']);
 });
 
 test('numbers that were read for the visitor before never come up on the thank you page of the next one', async () => {
-    for (const late of ['first', 'second']) {
+    for (const [late, fault] of [['first', null], ['second', null], ['first', 'gone'], ['second', 'gone']]) {
         const page = countingKiosk();
         const held = [];
         let hold = late === 'first';
         page.wait = () => (hold ? new Promise((resolve) => held.push(resolve)) : null);
+        page.fault = () => (hold ? fault : null);
         await page.signOff();
         hold = true;
         await page.pass(2000);
@@ -614,6 +634,9 @@ test('numbers that were read for the visitor before never come up on the thank y
         held.forEach((letGo) => letGo());
         await settle();
         assert.deepEqual([page.counters(), page.sentence()], ['2 / 2 / 2', '#2! reached 2 pledges.'], late);
+        page.save();
+        await page.pass(3000); // this visitor has an own second reading
+        assert.deepEqual([page.counters(), page.sentence()], ['3 / 3 / 3', '#2! reached 3 pledges.'], late);
     }
 });
 

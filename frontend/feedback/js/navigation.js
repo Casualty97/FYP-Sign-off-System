@@ -567,7 +567,7 @@ function renderCelebrationImpactCounters(snapshot = {}, first = true) {
 }
 // <Jun Kai end>
 
-async function loadCelebrationImpactCounters() {
+async function loadCelebrationImpactCounters(data = {}) { // <Jun Kai/>
     const mine = userData; // <Jun Kai/>
     renderCelebrationImpactCounters({}, true);
 
@@ -580,6 +580,8 @@ async function loadCelebrationImpactCounters() {
             const refreshedSnapshot = await fetchCelebrationImpactSnapshot();
             if (mine !== userData) return; // <Jun Kai/>
             renderCelebrationImpactCounters(refreshedSnapshot, false);
+            // <Jun Kai/> the sentence above the counters says the same total
+            if (Number.isFinite(refreshedSnapshot.totalPledges)) renderVisitorMilestoneMessage(data.visitorNumber, refreshedSnapshot.totalPledges);
         } catch (error) {
             console.warn('Celebration counter refresh unavailable:', error);
         }
@@ -642,7 +644,7 @@ function setupCelebrationMoment(data) {
     }
 
     renderCelebrationLeaves(color, flightTarget);
-    loadCelebrationImpactCounters().catch((error) => {
+    loadCelebrationImpactCounters(data).catch((error) => { // <Jun Kai/>
         console.warn('Celebration counters unavailable:', error);
     });
 
