@@ -144,9 +144,13 @@ test('the drawer shows who is named, a save of another setting keeps it, and not
     page.set({ Option: class {}, uiFileProblem() {}, uiFileIsBack: async () => null, uiConfirm: async () => true, matchMedia: () => ({ matches: true }), ask: async (url, options = {}) => {
         if (during) during();
         const at = url.replace('/api/admin/aiops', '').split('?')[0], method = (options.method || 'GET').toLowerCase();
-        return /^\/settings/.test(at) ? send(require('../../backend/features/aiops/routes'), method, at, options.body && JSON.parse(options.body)) : {};
-    } });
-    page.run('waiting = incidentsFetch; incidentsFetch = ask; window.matchMedia = matchMedia');
+        const answer = /^\/settings/.test(at) ? await send(require('../../backend/features/aiops/routes'), method, at, options.body && JSON.parse(options.body)) : {};
+        if (answer.status >= 400) throw new Error(answer.error);
+        return answer;
+    }, byType: (query) => (query === '#incidents-drawer input[type="text"]' ? Object.values(els).filter((el) => el.type === 'text') : []) });
+    const kit = fs.readFileSync(path.join(ROOT, 'frontend/admin/js/uiKit.js'), 'utf8');
+    page.run(kit.slice(kit.indexOf('function uiOnlyChanged('), kit.indexOf('async function uiKeepWhich(')));
+    page.run('waiting = incidentsFetch; incidentsFetch = ask; window.matchMedia = matchMedia; document.querySelectorAll = byType');
     const fire = (type, target) => (on[type] || []).forEach((run) => run({ target, preventDefault() {} })), name = els['incidents-it-name'], reach = els['incidents-it-reach'], save = els['incidents-settings-save'];
     const kept = () => { const now = JSON.parse(fs.readFileSync(file, 'utf8')); return [now.itName, now.itReach, now.quietHours]; };
     put({ ...settings.DEFAULTS, itName: DESK.name, itReach: DESK.reach });
@@ -164,10 +168,35 @@ test('the drawer shows who is named, a save of another setting keeps it, and not
     await page.run('saveIncidentSettings()');
     during = null;
     assert.deepEqual([locked.length > 1 && locked.every(Boolean), name.readOnly, reach.readOnly, kept()[0]], [true, false, false, 'Night desk'], 'no typing while a save runs');
+    // two admins at the same time: the name and the number are one setting, and what is typed stays in the window
+    const other = (change) => put({ ...JSON.parse(fs.readFileSync(file, 'utf8')), ...change }), said = els['incidents-settings-help'];
+    for (const [mine, theirs] of [[name, { itReach: '6510 9999' }], [reach, { itName: 'Day desk' }], [name, { itName: 'Day desk 2' }]]) {
+        await page.run('openIncidentSettings()');
+        mine.value = '6510 1234';
+        fire('input', mine);
+        other(theirs);
+        const before = kept();
+        await page.run('saveIncidentSettings()');
+        assert.deepEqual([kept(), mine.value, save.disabled], [before, '6510 1234', false], Object.keys(theirs).join());
+        assert.match(said.textContent, /^This was changed somewhere else after the page was opened, so your change was not saved\./);
+    }
+    await page.run('openIncidentSettings()');
+    other({ itName: 'Late desk', itReach: '6510 7777' });
+    els['incidents-quiet'].checked = !els['incidents-quiet'].checked;
+    fire('change', els['incidents-quiet']);
+    await page.run('saveIncidentSettings()');
+    assert.deepEqual(kept(), ['Late desk', '6510 7777', els['incidents-quiet'].checked], 'another setting leaves what somebody else named');
+    await page.run('openIncidentSettings()');
+    for (const [first, second] of [['Desk 1', '1111'], ['Desk 2', '1111'], ['Desk 2', '']]) {
+        [name.value, reach.value] = [first, second];
+        fire('input', name);
+        await page.run('saveIncidentSettings()');
+        assert.deepEqual(kept().slice(0, 2), [first, second], 'save after save in one window');
+    }
     // a text selected with the mouse and let go beside the drawer ends in a click on the dimmed page
     const drawer = els['incidents-drawer'], open = (from) => { page.run('closed = 0; closeIncidentSettings = () => { closed += 1; }'); fire('pointerdown', from); fire('click', drawer); return page.run('closed') === 0; };
     assert.deepEqual([open(name), open(drawer)], [true, false]);
-    page.run('incidentsFetch = waiting');
+    page.run('incidentsFetch = waiting; document.querySelectorAll = () => []');
 });
 
 test('the line does not wait for the list of incidents, and a panel that is drawn again keeps the keyboard on the number', async () => {

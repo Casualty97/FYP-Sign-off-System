@@ -1336,7 +1336,7 @@ async function saveIncidentSettings() {
     const form = readIncidentSettings();
     const buttons = [document.getElementById('incidents-settings-save'), document.getElementById('incidents-settings-cancel')].filter(Boolean);
     // a text typed while the save runs would count as saved, so the two fields wait for the answer
-    const texts = INCIDENT_TEXTS.map((key) => document.getElementById(INCIDENT_FIELD_ID[key])).filter(Boolean);
+    const texts = [...document.querySelectorAll('#incidents-drawer input[type="text"]')];
     incidentsSettingsBusy = true;
     texts.forEach((el) => { el.readOnly = true; });
     buttons.forEach((b) => { b.disabled = true; });
@@ -1351,6 +1351,9 @@ async function saveIncidentSettings() {
         }
         const { builtIn } = await incidentsFetch('/api/admin/aiops/settings'); // the file was damaged after this window was opened: every setting is saved, as it shows them
         const payload = incidentsSettingsData.problem || builtIn ? form : uiOnlyChanged(JSON.parse(incidentsDrawerSnapshot), form, incidentsSettingsData.settings);
+        // who to call and the number are one setting: the name from here never stands beside a number that somebody else saved
+        const pair = ['itName', 'itReach'];
+        if (payload.seen && pair.some((key) => key in payload)) pair.forEach((key) => { payload[key] = form[key]; payload.seen[key] = incidentsSettingsData.settings[key]; });
         // what this save changes; an allowed value that leaves the kiosk less watched is confirmed first
         const check = await incidentsFetch('/api/admin/aiops/settings/review', { method: 'POST', body: JSON.stringify(payload) });
         if ((check.warnings || []).length && !(await incidentsConfirmRisk(check))) {

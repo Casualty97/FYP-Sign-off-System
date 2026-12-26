@@ -104,7 +104,7 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 | Users | only the changed fields | the same field: refused with a sentence in the window |
 | Lost & Found | the new status and the status that the page showed | refused. The page says what the report is now, who marked it and when, and loads the list again |
 | Pledgeboard | the decision and the one that the page showed | another decision: refused with a sentence |
-| Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes and the AI adviser (its switch and its model) | the same setting: refused with a sentence |
+| Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes, the AI adviser (its switch and its model) and who to call (the name and the number) | the same setting: refused with a sentence |
 | Hardware settings | only the changed numbers and the lines of the changed parts | the same number or part: refused with a sentence |
 | Visitor Data Archive, Start Screen Text, Badge Emails | the whole form | any setting of that form: refused with a sentence |
 | Feedback QR Code | reads the saved texts again right before it saves its switch | the texts stay |

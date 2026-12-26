@@ -749,4 +749,5 @@ Many steps end in "ask IT". Detection settings (System Admin only) have two text
 - The fault emails "Fault", "Still open" and "Database not answering" have the line too. The emails that say how a fault ended do not.
 - On a test incident the line says not to call.
 - The server refuses line breaks and control characters, and takes out marks that nobody sees. A page that does not send the two texts leaves them as they are. A file that cannot be read names who was read last, or nobody. When one of the two texts in it cannot be used, both are the ones read last.
+- The two texts count as one setting when two admins save at the same time (docs/features/admin.md). When one changes the name and the other one the number, the second save is refused with a sentence, and what was typed stays in the window. A name never stands beside the number of somebody else.
 - Audit Logs gets the usual row of a save (AIOPS_SETTINGS_UPDATE) and never the texts, and no server log has them.
