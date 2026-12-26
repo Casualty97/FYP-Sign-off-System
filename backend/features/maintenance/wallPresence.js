@@ -137,7 +137,7 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
     async function sure() {
         const { state: is, lastAt } = state();
         // a page that runs asks at least every ASK_MS, and the last look can be a minute old
-        if (is !== 'off' && !(is === 'running' && now() - Date.parse(lastAt) <= ASK_MS + LOOK_MS)) {
+        if (!(is === 'running' && now() - Date.parse(lastAt) <= ASK_MS + LOOK_MS)) {
             if (mono() - asked.tick >= SURE_MS) asked = { tick: mono(), done: again() };
             await asked.done;
         }
