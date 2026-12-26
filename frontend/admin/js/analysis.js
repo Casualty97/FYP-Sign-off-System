@@ -65,6 +65,8 @@ async function loadFlaggedFeedback() {
     prepareFeedbackReportsPage(); // <Jun Kai/>
 
     tbody.innerHTML = '<tr><td colspan="6" class="fr-empty">Loading flagged feedback...</td></tr>'; // <Jun Kai/>
+    const old = document.getElementById('flagged-count'); // <Jun Kai/> the number of the last load goes with its rows
+    if (old) old.hidden = true; // <Jun Kai/>
 
     try {
         const response = await fetch('/api/admin/flagged-feedback', {
@@ -559,6 +561,7 @@ async function analyzeFeedbackData() {
 
     resultsContainer.style.display = 'block';
     output.innerHTML = '<div class="fr-wait">Analyzing feedback insights...</div>'; // <Jun Kai/>
+    document.getElementById('fr-analysis-sub').textContent = ''; // <Jun Kai/> the count of an older result must not stand over a failed one
     if (analyzeButton) {
         analyzeButton.disabled = true;
         analyzeButton.dataset.originalText = analyzeButton.dataset.originalText || analyzeButton.textContent;
@@ -649,7 +652,10 @@ async function analyzeFeedbackData() {
 
             <div class="fr-trend">
                 <div class="fr-trend-head">
-                    <h4 id="feedbackDemographicsHeading">Feedback over time (all time)</h4>
+                    <div>
+                        <h4 id="feedbackDemographicsHeading">Text responses over time (all time)</h4>
+                        <p class="fr-sub">Each point counts the text responses of one day that hold an opinion. One visitor can give several. Archived feedback is not counted.</p>
+                    </div>
                     <div class="fr-ranges" id="timeRangeButtons" role="group" aria-label="Range">
                         <button type="button" class="btn-range" data-range="weekly">Weekly</button>
                         <button type="button" class="btn-range" data-range="monthly">Monthly</button>
@@ -744,6 +750,7 @@ function createSentimentLineChart(timelineData) {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                scales: { y: { min: 0, ticks: { precision: 0 } } }, // <Jun Kai/> nothing to count is 0, not a scale down to -1
                 plugins: {
                     legend: { position: 'top' }
                 }
@@ -759,6 +766,7 @@ function createSentimentLineChart(timelineData) {
     const negativeData = timelineData.map(item => item.negative || 0);
 
     const ctx = canvas.getContext('2d');
+    // <Jun Kai/> monotone: a plain curve dips under 0 beside a day without feedback
     window.sentimentLineChartInstance = new Chart(ctx, {
         type: 'line',
         data: {
@@ -769,7 +777,7 @@ function createSentimentLineChart(timelineData) {
                     data: positiveData,
                     borderColor: '#10b981',
                     backgroundColor: 'rgba(16, 185, 129, 0.05)',
-                    tension: 0.3,
+                    cubicInterpolationMode: 'monotone',
                     fill: true
                 },
                 {
@@ -777,7 +785,7 @@ function createSentimentLineChart(timelineData) {
                     data: neutralData,
                     borderColor: '#f59e0b',
                     backgroundColor: 'rgba(245, 158, 11, 0.05)',
-                    tension: 0.3,
+                    cubicInterpolationMode: 'monotone',
                     fill: true
                 },
                 {
@@ -785,7 +793,7 @@ function createSentimentLineChart(timelineData) {
                     data: negativeData,
                     borderColor: '#ef4444',
                     backgroundColor: 'rgba(239, 68, 68, 0.05)',
-                    tension: 0.3,
+                    cubicInterpolationMode: 'monotone',
                     fill: true
                 }
             ]
@@ -811,7 +819,8 @@ function createSentimentLineChart(timelineData) {
                 },
                 y: {
                     display: true,
-                    title: { display: true, text: 'Count' },
+                    title: { display: true, text: 'With an opinion' }, // <Jun Kai/>
+                    ticks: { precision: 0 }, // <Jun Kai/>
                     beginAtZero: true
                 }
             }
@@ -820,7 +829,8 @@ function createSentimentLineChart(timelineData) {
 }
 
 // Build timeline data from analyzed items if timeline is not provided (Done by Yu Kang)
-function buildTimelineFromItems(items) {
+// <Jun Kai/> from and to: the first and the last day of the chart (YYYY-MM-DD), else those of the items
+function buildTimelineFromItems(items, from = '', to = todaySGT()) {
     const dateMap = {};
 
     items.forEach(item => {
@@ -845,40 +855,24 @@ function buildTimelineFromItems(items) {
         else if (sentiment === 'negative') dateMap[date].negative += 1;
     });
 
-    // Convert to array and sort by date
-    return Object.entries(dateMap)
-        .map(([date, counts]) => ({ date, ...counts }))
-        .sort((a, b) => a.date.localeCompare(b.date));
-}
-
-// Filter feedback items based on selected time range (Done by Yu Kang)
-function filterItemsByRange(items, range) {
-    const now = new Date();
-    let cutoffDate = new Date(0); // default: all time
-
-    switch (range) {
-        case 'weekly':
-            cutoffDate = new Date(now);
-            cutoffDate.setDate(now.getDate() - 7);
-            break;
-        case 'monthly':
-            cutoffDate = new Date(monthsAgoSGT(1).getTime() - SGT_OFFSET_MS); // <Jun Kai/>
-            break;
-        case 'yearly':
-            cutoffDate = new Date(monthsAgoSGT(12).getTime() - SGT_OFFSET_MS); // <Jun Kai/>
-            break;
-        case 'all':
-        default:
-            return items; // no filter
+    // <Jun Kai start> every day stands in the chart, one without feedback as 0: 2 and 30 November used to stand side by
+    // side like two days in a row. It begins with the oldest text that was read, because older feedback is archived, not 0
+    const days = Object.keys(dateMap).filter((date) => /^\d{4}-\d\d-\d\d$/.test(date)).sort();
+    const timeline = [];
+    if (days.length) for (let day = Date.parse(days[0] > from ? days[0] : from); day <= Date.parse(to); day += 86400000) {
+        const date = new Date(day).toISOString().slice(0, 10);
+        timeline.push({ date, ...(dateMap[date] || { positive: 0, neutral: 0, negative: 0 }) });
     }
-
-    return items.filter(item => {
-        const dateStr = item.date || item.created_at || '';
-        if (!dateStr) return false;
-        const itemDate = new Date(dateStr);
-        return itemDate >= cutoffDate;
-    });
+    return timeline;
+    // <Jun Kai end>
 }
+
+// <Jun Kai start> The first day of a range in Singapore, or undefined for all time. The chart shows it whole, from midnight on
+function rangeStart(range) {
+    if (range === 'weekly') return formatDateToSGTString(new Date(Date.now() + SGT_OFFSET_MS - 7 * 86400000));
+    return ['monthly', 'yearly'].includes(range) ? formatDateToSGTString(monthsAgoSGT(range === 'monthly' ? 1 : 12)) : undefined;
+}
+// <Jun Kai end>
 
 // Update line chart based on selected time range (Done by Yu Kang)
 function updateLineChartForRange(range) {
@@ -888,15 +882,13 @@ function updateLineChartForRange(range) {
         return;
     }
 
-    const filteredItems = filterItemsByRange(items, range);
-    const timeline = buildTimelineFromItems(filteredItems);
-    createSentimentLineChart(timeline);
+    createSentimentLineChart(buildTimelineFromItems(items, rangeStart(range))); // <Jun Kai/>
 
     // Update the heading to show the current range
     const heading = document.getElementById('feedbackDemographicsHeading');
     if (heading) {
-        // <Jun Kai/> the new page's wording: "Feedback over time (weekly)", "(all time)"
-        heading.textContent = `Feedback over time (${range === 'all' ? 'all time' : range})`;
+        // <Jun Kai/> it names what is counted: "Text responses over time (weekly)", "(all time)"
+        heading.textContent = `Text responses over time (${range === 'all' ? 'all time' : range})`;
     }
 }
 

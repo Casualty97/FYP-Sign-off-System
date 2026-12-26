@@ -518,7 +518,7 @@
                         </div>
 
                         <div class="ui-pager">
-                            <span><span id="feedback-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="feedback-status" role="status"></span></span>
+                            <span><span id="feedback-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="feedback-status" role="status"></span><span class="ui-pager-status" id="feedback-loading" role="status"></span></span>
                             <span class="ui-pager-buttons">
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="prevFeedbackPage()" id="prev-feedback-btn" disabled>Previous</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="nextFeedbackPage()" id="next-feedback-btn" disabled>Next</button>
@@ -2568,7 +2568,7 @@
                         </div>
 
                         <div class="ui-pager">
-                            <span><span id="archive-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="archive-status" role="status"></span></span>
+                            <span><span id="archive-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="archive-status" role="status"></span><span class="ui-pager-status" id="archive-loading" role="status"></span></span>
                             <span class="ui-pager-buttons">
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="prevArchivePage()" id="prev-archive-btn" disabled>Previous</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="nextArchivePage()" id="next-archive-btn" disabled>Next</button>
@@ -2634,7 +2634,7 @@
                             <label class="ui-search">
                                 <span class="ui-sr-only">Search the audit log</span>
                                 <span class="ui-search-icon" data-fb-icon="search"></span>
-                                <input type="search" id="audit-search-input" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
+                                <input type="search" id="audit-search-input" maxlength="200" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
                             </label>
                             <button type="button" class="ui-filter" id="audit-date-button" popovertarget="audit-date-pop" aria-haspopup="dialog">
                                 <span data-fb-icon="calendar"></span><span id="audit-date-label">Any date</span>

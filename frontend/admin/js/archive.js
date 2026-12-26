@@ -4,55 +4,7 @@
 
 
 // Load ALL archive data (archive_status = 'archived')
-async function loadArchiveData() {
-    try {
-        console.log('📚 Loading archive data (archived)...');
-        
-        const response = await fetch('/api/admin/archive', {
-            headers: {
-                'x-username': sessionStorage.getItem('loggedUser')
-            }
-        });
-        
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-        
-        const data = await response.json();
-        
-        if (data.success) {
-            allArchiveData = data.feedback || [];
-            archiveCurrentPage = 1;
-            
-            console.log(`✅ Loaded ${allArchiveData.length} archive records`);
-            
-            // Reset decryption
-            decryptedArchiveEmailMap = {};
-            isAnyArchiveEmailDecrypted = false;
-            
-            // Apply filters
-            filterArchiveData();
-        } else {
-            throw new Error(data.error || 'Failed to load archive data');
-        }
-    } catch (error) {
-        console.error('❌ Error loading archive:', error);
-        
-        // Show error in table
-        const tbody = document.getElementById('archive-table-body');
-        if (tbody) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="10" style="text-align: center; padding: 40px; color: #ef4444;">
-                        Could not load the archived feedback: ${escapeHtml(String(error.message || 'no answer').replace(/[.]$/, ''))}. <button type="button" class="ui-link" onclick="loadArchiveData()">Try again</button>
-                    </td>
-                </tr>
-            `;
-        }
-        
-        updateArchivePaginationControls(0, 0);
-    }
-}
+function loadArchiveData() { return archiveView.load(); } // <Jun Kai/> submissionList.js
 
 // Filter archive data (same logic as feedback)
 function filterArchiveData() {
@@ -160,9 +112,9 @@ function filterArchiveData() {
 
 // <Jun Kai start>
 // Archived Feedback since the admin redesign (list style A, like Feedback). The rows, the pager and the side panel come
-// from submissionList.js; this file keeps loading, filtering and the Delete by date panel.
+// from submissionList.js; this file keeps filtering and the Delete by date panel.
 const archiveView = makeSubmissionList({
-    key: 'archive', name: 'archiveView', pageId: 'archive-page', columns: 9, perPage: archiveItemsPerPage,
+    key: 'archive', url: '/api/admin/archive', name: 'archiveView', pageId: 'archive-page', columns: 9, perPage: archiveItemsPerPage,
     all: () => allArchiveData, setAll: (rows) => { allArchiveData = rows; },
     list: () => filteredArchiveData, setList: (rows) => { filteredArchiveData = rows; },
     page: () => archiveCurrentPage, setPage: (number) => { archiveCurrentPage = number; },
