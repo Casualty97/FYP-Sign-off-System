@@ -2,8 +2,10 @@
 // goes through (saveFeedbackToDatabase in feedback/routes.js), inside a transaction that is always rolled back. Nothing
 // is kept, and no email, wall leaf or trace comes from it, because those start in the route after the save. It proves
 // that the live settings accept a sign off and that every insert of the save works. It does not prove the route itself,
-// the commit, the wall or the email.
+// the commit, the wall or the email. The test sign off has no photo, so the two photo folders are tried on their own.
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { clock } = require('../../core/clock');
 
 // a rolled back insert still uses up its id, so a passed check is used again for an hour; a failed one is tried each run
@@ -45,6 +47,26 @@ function pickPreset(presets, score) {
     return best ? best.preset : null;
 }
 
+// A sign off with a photo first writes two pictures, so both folders have to take a file, and there has to be room for more
+const PHOTO_FAILED = 'A photo could not be saved';
+const PHOTO_ROOM = 50 * 1024 * 1024;
+async function photoProblem(folders) {
+    for (const folder of folders) {
+        const file = path.join(folder, '.photo-check.tmp'); // always the same name: one that cannot be deleted never becomes many
+        try {
+            await fs.promises.mkdir(folder, { recursive: true }); // as the sign off does
+            await fs.promises.writeFile(file, 'ok', { flush: true });
+            const disk = await fs.promises.statfs(folder); // a file this small finds room on a full disk too
+            if (disk.bavail * disk.bsize < PHOTO_ROOM) return 'the disk is full';
+        } catch (error) {
+            return reason(error);
+        } finally {
+            await fs.promises.rm(file, { force: true }).catch(() => {}); // a virus scanner holds it: the next check writes over it
+        }
+    }
+    return null;
+}
+
 // a sign off the way a tablet sends it, built from the live settings: a listed pledge with its topic, no photo, and an
 // answer for every active question
 function buildSignOff({ config, questions, nonce, score }) {
@@ -67,7 +89,7 @@ function buildSignOff({ config, questions, nonce, score }) {
 }
 
 // save(tx, userData, device, theme, retention, vipTablet, callback) is the real save; the tests hand in fakes
-function createSaveCheck({ save, withTransaction, pool, readConfig, validate, score, now = () => Date.now(), everyMs = EVERY_MS, log = console.log, makeNonce = () => crypto.randomBytes(3).toString('hex') }) {
+function createSaveCheck({ save, withTransaction, pool, readConfig, validate, score, photoFolders = [], now = () => Date.now(), everyMs = EVERY_MS, log = console.log, makeNonce = () => crypto.randomBytes(3).toString('hex') }) {
     let last = null;
     let running = null;
 
@@ -124,7 +146,7 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
 
     // trigger 'button' (Check now) and 'fix' (the check after a kiosk fix, aiops/verifyFix.js) always save again; the
     // timer uses a pass from the last hour
-    async function run({ trigger } = {}) {
+    async function runSave({ trigger } = {}) {
         const age = last ? now() - last.at : -1; // below 0: the clock was set back, so nobody knows how old the pass is
         if (last && last.result.state === 'ok' && trigger !== 'button' && trigger !== 'fix' && age >= 0 && age < everyMs) {
             return { ...last.result, ms: null, summary: `${last.result.summary} at ${clock(last.at)}`, detail: { ...last.result.detail, reused: true } };
@@ -143,8 +165,17 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
         }
     }
 
+    // the folders are tried on every check, also when the save uses its pass of the last hour again
+    async function run(options) {
+        const saved = await runSave(options);
+        const flags = (readConfig() || {}).featureFlags || {};
+        const photosOff = flags.cameraCaptureEnabled === false && flags.photoUploadEnabled === false;
+        const photo = saved.state === 'ok' && !photosOff ? await photoProblem(photoFolders) : null;
+        return photo ? { ...saved, state: 'warn', summary: PHOTO_FAILED, detail: { ...saved.detail, photo } } : saved;
+    }
+
     return { run };
 }
 
-module.exports = { createSaveCheck, buildSignOff, pickPreset, EVERY_MS, GUARD_MS, DEVICE };
+module.exports = { createSaveCheck, buildSignOff, pickPreset, EVERY_MS, GUARD_MS, DEVICE, PHOTO_FAILED };
 // <Jun Kai end>

@@ -145,6 +145,12 @@ The checks prove that the kiosk server can deliver the wall page. They do not sh
 - After the kiosk server came back, the line under the sentence adds "A wall page loaded its leaves at 2:05 pm." when that load is newer than the fault. That is more than the checks after a fix can show.
 - What it cannot tell: whether the monitor is on or somebody can see the picture. Two screens that show the same tree share one row, so one that stops is hidden by the other. A tree page that somebody opens on the server PC itself at port 3003 counts as a wall. A wall opened at the address of the admin server (port 3000) is not recorded, so it counts as stopped: the right address on the server PC is http://localhost:3003/tree. When the admin server started again and the wall page then runs for less than 10 minutes, it only reads "Ran only briefly", because which walls ran longer is kept in memory. A wall left on an earlier year loads no live leaves, so it counts as stopped until somebody goes back to this year or loads the page again.
 
+**Photos in the sign off check**
+
+- The test sign off has no photo. A sign off with one first writes two pictures into uploads/photos and uploads/processed, so step 4 also writes a small file into both on every check and deletes it again. A missing folder is made again there and when a visitor signs off. Less than 50 MB of free room counts as a full disk.
+- When a folder takes no file, step 4 is a warning: "Visitors with a photo may not be able to sign off: the photo cannot be saved. Without one it works." After the usual number of checks it opens the incident "Photos cannot be saved" (path:fault:save, a warning, no email) with the reason of Windows, on the box of the server PC. It is not asked while the camera and the upload are both switched off.
+- The visitor reads how to go on without the photo. The text comes from the server, in English only.
+
 **The Maintenance page**
 
 The page is "Maintenance & Diagnostics" in the Monitoring group of the sidebar, above System Health. Every role that can sign in sees it and can press Check now, because a press only runs the check and changes no setting.
