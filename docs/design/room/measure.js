@@ -439,13 +439,14 @@ async function rest(page, three) {
     const count = (ms, hidden) => page.evaluate(([ms, hidden]) => new Promise((done) => {
         const real = window.requestAnimationFrame, before = typeof mt !== 'undefined' && mt.twin && typeof mt.twin.frames === 'function' ? mt.twin.frames() : null;
         if (hidden) { for (const [k, v] of [['hidden', true], ['visibilityState', 'hidden']]) Object.defineProperty(document, k, { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }
-        let calls = 0;
-        window.requestAnimationFrame = (f) => real.call(window, (t) => { calls++; f(t); });
+        let calls = 0, last = 0;
+        const t0 = performance.now();
+        window.requestAnimationFrame = (f) => real.call(window, (t) => { calls++; last = performance.now() - t0; f(t); });
         const running = document.getAnimations().filter((a) => a.playState === 'running').map((a) => (a.animationName || a.transitionProperty || 'animation') + ' on ' + (a.effect && a.effect.target ? (a.effect.target.id ? '#' + a.effect.target.id : '.' + (a.effect.target.getAttribute('class') || a.effect.target.tagName)) : '?') + (a.effect && a.effect.getComputedTiming().iterations === Infinity ? ', never ends' : ''));
         setTimeout(() => {
             window.requestAnimationFrame = real;
             if (hidden) { delete document.hidden; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); }
-            done({ calls, frames: before === null ? null : mt.twin.frames() - before, running, seconds: ms / 1000 });
+            done({ calls, last: Math.round(last / 100) / 10, frames: before === null ? null : mt.twin.frames() - before, running, seconds: ms / 1000 });
         }, ms);
     }), [ms, hidden]);
     const open = await count(three ? 5000 : 1500, false), hidden = three ? await count(3000, true) : null;
@@ -543,7 +544,7 @@ function show(r) {
     list('covered', e.covered, (x) => `"${x.text}"  ${x.sel}  by ${x.by}, ${x.points} points`); list('letters not found in the picture, look at it', e.notInPicture, item); list('covered in every window', e.never, (x) => x.join('  '));
     if (e.wide.over) console.log(`       the page scrolls sideways: ${e.wide.scroll} px in ${e.wide.window} px`);
     const a = r.Q9.open, b = r.Q9.hidden;
-    line('Q9', `at rest: ${a.running.length} animations running, ${a.calls} frames in ${a.seconds} s${a.frames === null ? '' : ` (3D: ${a.frames})`}${b ? `; page hidden: ${b.calls} frames in ${b.seconds} s${b.frames === null ? '' : ` (3D: ${b.frames})`}` : ''}   ${yes(!a.running.length && !(b && ((a.frames ?? a.calls) || (b.frames ?? b.calls))))}`);
+    line('Q9', `at rest: ${a.running.length} animations running, ${a.calls} frames in ${a.seconds} s${a.calls ? `, the last after ${a.last} s` : ''}${a.frames === null ? '' : ` (3D: ${a.frames})`}${b ? `; page hidden: ${b.calls} frames in ${b.seconds} s${b.frames === null ? '' : ` (3D: ${b.frames})`}` : ''}   ${yes(!a.running.length && !(b && ((a.frames ?? a.calls) || (b.frames ?? b.calls))))}`);
     list('still running', a.running, (x) => x);
 }
 // ---------------------------------------------------------------- what the look costs

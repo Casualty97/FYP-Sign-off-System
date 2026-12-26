@@ -152,7 +152,7 @@ window.roomScene = (() => {
     const HULLS = {
         pc: [hull(flat(PC))], admin: [hull(flat(AT.admin))], kiosk: [hull(flat(AT.kiosk))], ai: [hull(flat(AT.ai))], archive: [hull(flat(AT.archive))], email: [hull(flat(AT.email))],
         database: [(() => { const b = AT.database, a = P(b.x, b.y, b.z), t = P(b.x, b.y + b.h, b.z), ry = b.r * sd; return hull(Array.from({ length: 24 }, (_, i) => [a, t].map((c) => [c[0] + b.r * Math.cos(i * Math.PI / 12), c[1] + ry * Math.sin(i * Math.PI / 12)])).flat()); })()],
-        tree: [hull(flat({ ...AT.tree, h: AT.tree.h + AT.tree.foot }))],
+        tree: [hull(flat({ ...AT.tree, y: AT.tree.foot })), hull(flat({ ...AT.tree, x: AT.tree.x + 26, w: AT.tree.w - 52, h: AT.tree.foot }))],
         pledge: [hull(flat({ ...AT.pledge, y: AT.pledge.foot })), hull(flat({ x: AT.pledge.x + AT.pledge.w / 2 - 34, y: 0, z: AT.pledge.z - 20, w: 68, h: AT.pledge.foot, d: 46 }))],
         tablets: TABS.map((t) => { const b = P(t.x, 0, t.z), f = (y, z) => [P(t.x - 36, y, t.z + z), P(t.x + 36, y, t.z + z)]; return hull([...f(76, -16), ...f(72, -11), ...f(117, 16), ...f(113, 21), [b[0] - 21, b[1]], [b[0] + 21, b[1]], [b[0], b[1] + 10]]); })
     };
@@ -173,9 +173,29 @@ window.roomScene = (() => {
     };
     const seen = (hs, cam) => hs.map((h) => { const o = h.map((p) => [p[0] * cam.k + cam.x, p[1] * cam.k + cam.y]); o.box = boxOf([o]); return o; });
 
-    // where a name may stand beside its part, the best side first: right, left, above, below
-    const LIKES = { tablets: 'balr', admin: 'arbl', kiosk: 'rbla', ai: 'arlb', database: 'ralb', pc: 'b', archive: 'arbl', email: 'lrab', tree: 'blra', pledge: 'abrl' };
-    const AIR = 8, GAP = 8, NONE = 240;
+    for (const id of ids) HULLS[id].forEach((h) => { h.box = boxOf([h]); });
+    const boxes = (k) => (!k ? [] : Array.isArray(k) ? k : [k]);
+    // how far a box is from an outline
+    const gap = (r, h) => {
+        if (touch(r, h)) return 0;
+        let d = Infinity;
+        for (let i = 0; i < h.length; i++) {
+            const a = h[i], b = h[(i + 1) % h.length], ux = b[0] - a[0], uy = b[1] - a[1], uu = ux * ux + uy * uy || 1;
+            d = Math.min(d, Math.hypot(Math.max(r.l - a[0], 0, a[0] - r.r), Math.max(r.t - a[1], 0, a[1] - r.b)));
+            for (const [x, y] of [[r.l, r.t], [r.r, r.t], [r.l, r.b], [r.r, r.b]]) { const t = Math.max(0, Math.min(1, ((x - a[0]) * ux + (y - a[1]) * uy) / uu)); d = Math.min(d, Math.hypot(x - a[0] - t * ux, y - a[1] - t * uy)); }
+        }
+        return d;
+    };
+    const away = (r, b) => Math.max(0, b.l - r.r, r.l - b.r, b.t - r.b, r.t - b.b);
+
+    // ---- the names ----
+    // where a name may stand at its part, the best side first: right, left, above, below
+    const LIKES = { tablets: 'balr', admin: 'arbl', kiosk: 'rbla', ai: 'arlb', database: 'ralb', pc: 'b', archive: 'arbl', email: 'lrab', tree: 'bal', pledge: 'abrl' };
+    // what it costs to leave a name out. When there is no room, the archive goes first, then the email and the PC
+    const NONE = { archive: 90, pc: 110, email: 120, ai: 120 }, AIR = 8, GAP = 8;
+    const none = (id, area) => (id === area.focus ? 5000 : (area.must || []).includes(id) ? 2000 : area.focus && NEEDS[area.focus].includes(id) ? 900 : area.focus ? 60 : NONE[id] || 600);
+    // what gets nothing when a part is down, or what it lives from: the camera keeps it in the picture
+    const NEEDS = { kiosk: ['tree', 'pledge'], database: ['admin', 'tree', 'pledge'], admin: ['tablets', 'database'], tablets: ['admin'], email: ['admin'], archive: ['database'], ai: ['admin'], tree: ['kiosk', 'database'], pledge: ['kiosk', 'database'], pc: ['admin', 'kiosk', 'database'] };
     // how far down (or up) the parts reach between two upright lines
     const reach = (hs, l, r, down) => {
         let y = null;
@@ -186,84 +206,91 @@ window.roomScene = (() => {
         }
         return y;
     };
+    // the name of the wall hangs at the left end of the wall itself, so that nobody reads it for the pledgeboard
+    const SIDE = [-0.3, 0, 0.2, 0.35, 0.5, 0.65, 0.8, 1, 1.3], FAR = [0, 8, 18, 32, 50, 72];
     function spots(id, hs, b, s) {
-        const out = [], w = s.w, h = s.h;
+        const out = [], w = s.w, h = s.h, wall = id === 'tree', own = wall ? [hs[0]] : hs, air = wall ? 2 : id === 'pc' ? 4 : GAP;
         [...LIKES[id]].forEach((way, n) => {
-            const flat = way === 'a' || way === 'b';
-            for (const far of [0, 8, 18, 32, 50, 72]) for (const f of [-0.3, 0, 0.2, 0.35, 0.5, 0.65, 0.8, 1, 1.3]) {
-                const c = n * 7 + far * 0.7 + Math.abs(f - (id === 'tree' ? 0.85 : flat ? 0.5 : 0.3)) * (id === 'pc' || id === 'tree' ? 3 : 7);
+            const flat = way === 'a' || way === 'b', best = wall ? (flat ? 0 : 0.8) : flat ? 0.5 : 0.3, slope = wall ? 70 : id === 'pc' ? 3 : 7;
+            for (const far of FAR) for (const f of SIDE) {
+                const c = n * 7 + far * 0.7 + Math.abs(f - best) * slope;
                 let x, y;
-                if (flat) { x = b.l + (b.r - b.l - w) * f; const e = reach(hs, x, x + w, way === 'b'); if (e === null) continue; y = way === 'b' ? e + (id === 'pc' ? 4 : GAP) + far : e - GAP - h - far; } else { x = way === 'r' ? b.r + GAP + far : b.l - GAP - far - w; y = b.t + (b.b - b.t - h) * f; }
+                if (flat) { x = b.l + (b.r - b.l - w) * f; const e = reach(own, x, x + w, way === 'b'); if (e === null) continue; y = way === 'b' ? e + air + far : e - air - h - far; } else { x = way === 'r' ? b.r + air + far : b.l - air - far - w; y = b.t + (b.b - b.t - h) * f; }
                 out.push({ l: x, t: y, r: x + w, b: y + h, c });
             }
         });
-        return out;
+        return out.sort((p, q) => p.c - q.c);
     }
     const railPts = RAIL_KEYS.flatMap((k) => RAILS[k].flatMap((ps) => ps.slice(1).flatMap((b, i) => { const a = ps[i], n = Math.max(1, Math.ceil(Math.hypot(...a.map((v, j) => b[j] - v)) / 22)); return Array.from({ length: n }, (_, j) => P(...a.map((v, q) => v + (b[q] - v) * j / n))); })));
-    const away = (r, b) => Math.max(0, b.l - r.r, r.l - b.r, b.t - r.b, r.t - b.b);
     const STAGED = new Set(['admin', 'kiosk', 'ai', 'database', 'archive', 'pc']);
-    function solve(cam, sizes, { w, h, keepOut }, deep = 260) {
-        const live = ids.filter((id) => id !== 'ai' || sizes.ai), hs = {}, bx = {};
+    const onTop = (cam, id) => { const s = AT[id], b = at(cam, BOX[id]); if (!s || id === 'tree') return { x: (b.l + b.r) / 2, y: b.t + 4 * cam.k }; const p = s.w ? P(s.x + s.w / 2, s.y + s.h + (s.foot || 0), s.z + s.d / 2) : P(s.x, s.y + s.h, s.z); return { x: p[0] * cam.k + cam.x, y: p[1] * cam.k + cam.y }; };
+    // the sign of a fault: a plate of 40 px on a pole of 16 px
+    const signBox = (cam, id) => { const p = onTop(cam, id); return { l: p.x - 20, t: p.y - 56, r: p.x + 20, b: p.y }; };
+    const seenPart = (b, w, h) => Math.max(0, Math.min(b.r, w) - Math.max(b.l, 0)) * Math.max(0, Math.min(b.b, h) - Math.max(b.t, 0)) / ((b.r - b.l) * (b.b - b.t));
+
+    function solve(cam, sizes, area, deep = 260) {
+        const { w, h } = area, keep = boxes(area.keepOut), live = ids.filter((id) => id !== 'ai' || sizes.ai), hs = {}, bx = {}, marked = area.sign || area.focus, sign = marked ? signBox(cam, marked) : null;
         for (const id of live) { hs[id] = seen(HULLS[id], cam); bx[id] = at(cam, BOX[id]); }
         const rails = railPts.map((p) => [p[0] * cam.k + cam.x, p[1] * cam.k + cam.y]), solid = live.filter((id) => id !== 'pc');
-        const clear = (r) => r.l >= AIR && r.t >= AIR && r.r <= w - AIR && r.b <= h - AIR && !(keepOut && meet(r, keepOut, 4)) && !solid.some((o) => meet(r, bx[o], 3) && hs[o].some((q) => touch({ l: r.l - 3, t: r.t - 3, r: r.r + 3, b: r.b + 3 }, q)));
+        const clear = (r, id, line) => {
+            if (r.l < AIR || r.t < AIR || r.r > w - AIR || r.b > h - AIR || keep.some((k) => meet(r, k, 4)) || (sign && meet(r, sign, 4))) return false;
+            const wide = { l: r.l - 3, t: r.t - 3, r: r.r + 3, b: r.b + 3 };
+            for (const o of solid) if (meet(r, bx[o], 3) && (o === id ? (id === 'tree' ? touch(r, hs[o][0]) : hs[o].some((q) => touch(r, q))) : hs[o].some((q) => touch(wide, q)))) return false;
+            // a name that stands nearer to another part is read as the name of that part
+            if (line) return !solid.some((o) => o !== id && meet(r, bx[o], 14) && hs[o].some((q) => gap(r, q) < 14));
+            const own = Math.min(...hs[id].map((q) => gap(r, q)));
+            for (const o of solid) if (o !== id && away(r, bx[o]) <= own + 1 && hs[o].some((q) => gap(r, q) <= own + 1)) return false;
+            return true;
+        };
         const list = [];
         for (const id of live) {
-            if (!sizes[id]) continue;
-            const b = bx[id], vis = Math.max(0, Math.min(b.r, w) - Math.max(b.l, 0)) * Math.max(0, Math.min(b.b, h) - Math.max(b.t, 0)) / ((b.r - b.l) * (b.b - b.t));
-            // a part that the camera has left has no place for a name
-            if (vis < 0.35) continue;
-            const ok = spots(id, hs[id], b, sizes[id]).sort((p, q) => p.c - q.c).filter(clear).slice(0, 48);
+            // a part that the camera has left, or almost left, has no name
+            if (!sizes[id] || seenPart(bx[id], w, h) < 0.6) continue;
+            const ok = [];
+            for (const r of spots(id, hs[id], bx[id], sizes[id])) { if (clear(r, id)) ok.push(r); if (ok.length === 40) break; }
             for (const r of ok) {
                 for (const p of rails) if (p[0] > r.l - 2 && p[0] < r.r + 2 && p[1] > r.t - 2 && p[1] < r.b + 2) r.c += 3;
                 if (!STAGED.has(id) && hs.pc.some((q) => touch(r, q))) r.c += 25;
-                const own = away(r, b);
-                for (const o of solid) if (o !== id) {
-                    // a name that stands nearer to another part would be read as the name of that part
-                    if (id !== 'pc' && away(r, bx[o]) < own + 3) r.c += own > 20 ? NONE : 14;
-                    // the place above a part belongs to the sign of a fault
-                    const q = bx[o], m = (q.l + q.r) / 2; if (o !== 'tree' && r.l < m + 22 && r.r > m - 22 && r.t < q.t && r.b > q.t - 44) r.c += 9;
-                }
+                // the place above a part belongs to the sign of a fault
+                for (const o of solid) if (o !== id && o !== 'tree') { const q = bx[o], m = (q.l + q.r) / 2; if (r.l < m + 22 && r.r > m - 22 && r.t < q.t && r.b > q.t - 44) r.c += 9; }
+                if (id === area.focus) r.c *= 4;
             }
-            list.push({ id, ok: ok.filter((r) => r.c < NONE).sort((p, q) => p.c - q.c) });
+            list.push({ id, no: none(id, area), ok: ok.sort((p, q) => p.c - q.c) });
         }
-        list.sort((p, q) => p.ok.length - q.ok.length);
+        list.sort((p, q) => (q.id === area.focus) - (p.id === area.focus) || p.ok.length - q.ok.length);
         // what the names that are still to come cost at least: a branch that cannot win is left at once
-        const rest = list.map((l) => (l.ok.length ? l.ok[0].c : NONE)); for (let i = rest.length - 2; i >= 0; i--) rest[i] += rest[i + 1];
+        const rest = list.map((l) => (l.ok.length ? Math.min(l.no, l.ok[0].c) : l.no)); for (let i = rest.length - 2; i >= 0; i--) rest[i] += rest[i + 1];
         rest.push(0);
         // depth first, the best places first; the quick look of the camera stops earlier than the real placing
         const taken = [], pick = []; let best = null, steps = 0;
         const walk = (i, cost) => {
             if ((best && cost + rest[i] >= best.cost - 0.5) || steps++ > deep) return;
             if (i === list.length) { best = { cost, pick: pick.slice() }; return; }
-            let any = false;
             for (const r of list[i].ok) {
-                let hit = false; for (let j = 0; j < taken.length && !hit; j++) hit = meet(r, taken[j], 6);
+                let hit = r.c >= list[i].no; for (let j = 0; j < taken.length && !hit; j++) hit = meet(r, taken[j], 6);
                 if (hit) continue;
-                any = true; taken.push(r); pick[i] = r; walk(i + 1, cost + r.c); taken.pop();
+                taken.push(r); pick[i] = r; walk(i + 1, cost + r.c); taken.pop();
             }
-            // no room beside its part: that costs more than any place
-            if (!any) { pick[i] = null; walk(i + 1, cost + NONE); }
+            pick[i] = null; walk(i + 1, cost + list[i].no);
         };
         walk(0, 0);
         const got = {}; if (best) best.pick.forEach((r, i) => { if (r) got[list[i].id] = r; });
         return { cost: best ? best.cost : 1e6, got, list, clear, bx };
     }
     const kept = new Map();
-    // the top left corner of each name. A part outside of the picture, or a name with no free place, is not in the answer
+    // the top left corner of each name, null for a name that has no place: its part is outside of the picture, or all is full
     function place(cam, sizes, area) {
-        const key = JSON.stringify([cam, sizes, area.w, area.h, area.keepOut, area.focus]);
+        const key = JSON.stringify([cam.k, cam.x, cam.y, sizes, area]);
         if (kept.has(key)) return kept.get(key);
         const s = solve(cam, sizes, area, 6000), got = { ...s.got };
-        // the part in focus and what lives from it choose first
-        const first = [area.focus, ...(NEEDS[area.focus] || [])], rank = (id) => (first.includes(id) ? first.indexOf(id) : 9);
-        for (const { id } of s.list.slice().sort((p, q) => rank(p.id) - rank(q.id))) if (!got[id]) {
-            // nothing is free beside its part: the free place that is nearest to it
+        // nothing is free right beside a part that matters: the nearest free place that is still nearer to it than to any other.
+        // Last of all a place that stands apart from every part, with line: true, because the page has to draw a line to the part
+        for (const { id, no } of s.list.slice().sort((p, q) => q.no - p.no)) for (const line of [false, true]) if (!got[id] && no > 200) {
             const b = s.bx[id], z = sizes[id]; let best = null;
-            for (let y = AIR; y <= area.h - AIR - z.h; y += 6) for (let x = AIR; x <= area.w - AIR - z.w; x += 8) { const r = { l: x, t: y, r: x + z.w, b: y + z.h }, far = Math.hypot(Math.max(0, b.l - r.r, r.l - b.r), Math.max(0, b.t - r.b, r.t - b.b)); if ((best && far >= best.far) || !s.clear(r) || Object.values(got).some((o) => meet(r, o, 4))) continue; best = { ...r, far }; }
+            for (let y = AIR; y <= area.h - AIR - z.h; y += 5) for (let x = AIR; x <= area.w - AIR - z.w; x += 6) { const r = { l: x, t: y, r: x + z.w, b: y + z.h }, far = Math.hypot(Math.max(0, b.l - r.r, r.l - b.r), Math.max(0, b.t - r.b, r.t - b.b)); if (far > (line ? 240 : 90) || (best && far >= best.far) || Object.values(got).some((o) => meet(r, o, 4)) || !s.clear(r, id, line)) continue; best = { ...r, far, line }; }
             if (best) got[id] = best;
         }
-        const out = Object.fromEntries(Object.entries(got).map(([id, r]) => [id, { x: Math.round(r.l), y: Math.round(r.t) }]));
+        const out = Object.fromEntries(Object.keys(sizes).map((id) => [id, got[id] ? { x: Math.round(got[id].l), y: Math.round(got[id].t), ...(got[id].line ? { line: true } : {}) } : null]));
         if (kept.size > 60) kept.clear();
         kept.set(key, out);
         return out;
@@ -271,54 +298,57 @@ window.roomScene = (() => {
 
     // ---- the camera ----
     const USUAL = { tablets: { w: 150, h: 28 }, admin: { w: 192, h: 28 }, kiosk: { w: 188, h: 28 }, database: { w: 166, h: 28 }, pc: { w: 86, h: 28 }, archive: { w: 190, h: 28 }, email: { w: 152, h: 28 }, tree: { w: 200, h: 28 }, pledge: { w: 226, h: 28 } };
-    // what gets nothing when a part is down, or what it lives from: the camera keeps it in the picture
-    const NEEDS = { kiosk: ['tree', 'pledge'], database: ['admin', 'tree', 'pledge'], admin: ['tablets', 'database'], tablets: ['admin'], email: ['admin'], archive: ['database'], ai: ['admin'], tree: ['kiosk', 'database'], pledge: ['kiosk', 'database'], pc: ['tablets', 'tree', 'pledge'] };
     const memo = new Map();
-    function fit({ w, h, focus = null, keepOut = null, small = false, sizes = USUAL }) {
-        const key = JSON.stringify([w, h, focus, keepOut, small, sizes]);
+    function fit({ w, h, focus = null, keepOut = null, small = false, sizes = USUAL, must = [] }) {
+        const key = JSON.stringify([w, h, focus, keepOut, small, sizes, must]), area = { w, h, focus, must, keepOut: small ? null : keepOut };
         if (memo.size > 60) memo.clear();
-        if (!memo.has(key)) memo.set(key, focus ? near(w, h, focus, keepOut, small, sizes) : whole(w, h, keepOut, small, sizes));
+        if (!memo.has(key)) memo.set(key, (!small && focus && near(area, sizes)) || whole(area, small, sizes));
         return { ...memo.get(key) };
     }
     const full = boxOf(Object.values(HULLS).flat());
-    function whole(w, h, keepOut, small, sizes) {
-        const parts = ids.map((id) => BOX[id]);
-        let fall = null, best = null;
-        for (let k = Math.min((w - 2 * AIR) / (full.r - full.l), (h - 2 * AIR) / (full.b - full.t), 1.6); k > 0.2; k *= fall ? 0.95 : 0.985) {
+    // is a part under one of the text boxes? The text goes into the units of the drawing, that is less work
+    const under = (cam, h, keep, air) => keep.some((r) => touch({ l: (r.l - air - cam.x) / cam.k, t: (r.t - air - cam.y) / cam.k, r: (r.r + air - cam.x) / cam.k, b: (r.b + air - cam.y) / cam.k }, h));
+    const parts = Object.values(HULLS).flat();
+    // all parts in the picture, as large as possible
+    function whole(area, small, sizes) {
+        const { w, h } = area, keep = boxes(area.keepOut); let top = null, best = null;
+        for (let k = Math.min((w - 2 * AIR) / (full.r - full.l), (h - 2 * AIR) / (full.b - full.t), 1.6); k > 0.16; k *= top ? 0.95 : 0.985) {
             const tries = [], x0 = AIR - full.l * k, x1 = w - AIR - full.r * k, y0 = AIR - full.t * k, y1 = h - AIR - full.b * k, dx = Math.max(6, (x1 - x0) / 16), dy = Math.max(4, (y1 - y0) / 12);
             for (let x = x0; x <= x1 + 0.01; x += dx) for (let y = y0; y <= y1 + 0.01; y += dy) {
                 const cam = { k, x, y };
-                if (keepOut && parts.some((b) => meet(at(cam, b), keepOut, AIR))) continue;
-                tries.push({ cam, off: Math.abs((x - x0) - (x1 - x)) + Math.abs((y - y0) - (y1 - y)) });
+                if (!parts.some((p) => under(cam, p, keep, AIR))) tries.push({ cam, off: Math.abs((x - x0) - (x1 - x)) + Math.abs((y - y0) - (y1 - y)) });
             }
             if (!tries.length) continue;
             tries.sort((a, b) => a.off - b.off);
-            fall = fall || tries[0].cam;
-            if (small) return fall;
+            top = top || tries[0].cam;
+            if (small || !sizes) return top;
             // a little smaller is better when the names then stand at their parts
-            for (const t of tries.filter((_, i) => i % Math.ceil(tries.length / 7) === 0)) { const c = solve(t.cam, sizes, { w, h, keepOut }).cost + t.off * 0.05 + (1 - k / fall.k) * 320; if (!best || c < best.c) best = { c, cam: { ...t.cam, short: c > 260 } }; }
-            if (k < fall.k * 0.8) break;
+            for (const t of tries.filter((_, i) => i % Math.ceil(tries.length / 7) === 0)) { const c = solve(t.cam, sizes, area).cost + t.off * 0.05 + (1 - k / top.k) * 320; if (!best || c < best.c) best = { c, cam: { ...t.cam, short: c > 260 } }; }
+            if (k < top.k * 0.8) break;
         }
-        if (best) return best.cam;
-        return fall || { k: 0.3, x: 0, y: 0 };
+        return best ? best.cam : top || { k: 0.3, x: 0, y: 0 };
     }
-    function near(w, h, id, keepOut, small, sizes) {
-        const k0 = fit({ w, h, keepOut, small, sizes }).k, b = BOX[id], top = keepOut ? keepOut.b : 0, mx = w / 2, my = top + (h - top) / 2, found = [];
-        const shown = (q) => Math.max(0, Math.min(q.r, w - AIR) - Math.max(q.l, AIR)) * Math.max(0, Math.min(q.b, h - AIR) - Math.max(q.t, AIR)) / ((q.r - q.l) * (q.b - q.t));
-        const under = (q) => (keepOut ? Math.max(0, Math.min(q.r, keepOut.r + AIR) - Math.max(q.l, keepOut.l)) * Math.max(0, Math.min(q.b, keepOut.b + AIR) - Math.max(q.t, keepOut.t)) / ((q.r - q.l) * (q.b - q.t)) : 0);
-        for (const f of [1.15, 1.2, 1.26, 1.33, 1.41, 1.5]) for (let i = -10; i <= 10; i++) for (let j = -6; j <= 6; j++) {
-            const k = k0 * f, cam = { k, x: mx - (b.l + b.r) / 2 * k + i * w / 40, y: my - (b.t + b.b) / 2 * k + j * h / 40 }, me = at(cam, b);
-            if (me.l < AIR || me.r > w - AIR || me.t < AIR || me.b > h - AIR || (keepOut && meet(me, keepOut, AIR))) continue;
-            let c = Math.abs(i) * 3 + Math.abs(j) * 3 - (f - 1.15) * 120;
-            for (const o of ids) if (o !== id) { const q = at(cam, BOX[o]), near2 = NEEDS[id].includes(o); c += (1 - shown(q)) * (near2 ? 500 : o === 'ai' ? 0 : 45) + (under(q) ? 300 + under(q) * 2500 : 0); }
-            found.push({ c, cam });
+    // the camera moves in on one part. The part, its sign and the screens that live from it stay in the picture, the rest may leave it
+    function near(area, sizes) {
+        const { w, h, focus: id } = area, keep = boxes(area.keepOut), b = BOX[id], k0 = whole({ ...area, focus: null }, false, null).k, need = NEEDS[id].map((o) => HULLS[o][0]), rest = ids.filter((o) => o !== id && o !== 'pc' && !NEEDS[id].includes(o));
+        const inside = (q) => q.l >= AIR && q.t >= AIR && q.r <= w - AIR && q.b <= h - AIR, top = Math.max(0, ...keep.map((r) => r.b));
+        let best = null, levels = 0;
+        for (let f = 1.6; f >= 0.9 && levels < 9; f -= 0.035) {
+            const k = Math.min(k0 * f, 1.6), x0 = AIR - b.l * k, x1 = w - AIR - b.r * k, y0 = AIR - b.t * k, y1 = h - AIR - b.b * k, found = [];
+            for (let x = x0; x <= x1; x += 8) for (let y = y0; y <= y1; y += 6) {
+                const cam = { k, x, y }, me = at(cam, b), sign = signBox(cam, id);
+                if (!need.every((n) => inside(at(cam, n.box))) || !inside(sign) || keep.some((r) => meet(sign, r, 4)) || HULLS[id].some((q) => under(cam, q, keep, AIR)) || need.some((q) => under(cam, q, keep, AIR))) continue;
+                let c = Math.abs((me.l + me.r) / 2 / w - 0.5) * 260 + Math.abs(((me.t + me.b) / 2 - top) / Math.max(60, h - top) - 0.6) * 40 - f * 260;
+                for (const o of rest) for (const q of HULLS[o]) if (under(cam, q, keep, 2)) c += 90;
+                found.push({ c, cam });
+            }
+            if (!found.length) continue;
+            levels++;
+            found.sort((p, q) => p.c - q.c);
+            // the best view of this size, and a few beside it in case the names stand better there
+            for (const i of [0, 3, 8, 16, 30]) if (found[i]) { const n = solve(found[i].cam, sizes, area).cost, c = found[i].c + n * 0.2; if (!best || c < best.c) best = { c, cam: { ...found[i].cam, short: n > 800 } }; }
         }
-        if (!found.length) return fit({ w, h, keepOut, small, sizes });
-        found.sort((p, q) => p.c - q.c);
-        if (small) return found[0].cam;
-        let best = null;
-        for (const t of found.slice(0, 60).filter((_, i) => i % 6 === 0)) { const s = solve(t.cam, sizes, { w, h, keepOut }), n = s.cost, c = t.c + n * 0.4 + (s.got[id] ? 0 : 150) + NEEDS[id].filter((o) => !s.got[o]).length * 80; if (!best || c < best.c) best = { c, cam: { ...t.cam, short: n > 260 } }; }
-        return best.cam;
+        return best && best.cam;
     }
 
     const far = 3000, BACK = 586;
@@ -333,9 +363,10 @@ window.roomScene = (() => {
         still: (w, h) => `<svg class="rs" aria-hidden="true"><g class="rs-cam" transform="${move(fit({ w, h, keepOut: { l: 0, t: 0, r: 640, b: 110 }, small: true }))}">${inside()}</g></svg>`,
         fit, place, move,
         box: (cam, id) => { const b = at(cam, BOX[id]); return { x: b.l, y: b.t, w: b.r - b.l, h: b.b - b.t }; },
-        sign: (cam, id) => { const b = at(cam, BOX[id]), s = AT[id], p = s && s.w && id !== 'tree' ? P(s.x + s.w / 2, s.y + s.h + (s.foot || 0), s.z + s.d / 2) : null; return p ? { x: p[0] * cam.k + cam.x, y: p[1] * cam.k + cam.y } : { x: (b.l + b.r) / 2, y: b.t + (id === 'database' ? 22 * cam.k : 0) }; },
+        // the point on top of a part where the pole of a fault sign stands, and the box { l, t, r, b } that sign needs
+        sign: onTop, signBox,
         // only for the test page
-        test: { HULLS, seen, touch, ids, solve }
+        test: { HULLS, seen, touch, ids, solve, gap }
     };
 })();
 // <Jun Kai end>

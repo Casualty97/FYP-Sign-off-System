@@ -737,7 +737,7 @@ function trace(legs, key, o = {}) {
     const my = traceRun;
     const tr = { items: [], key, path: '', p: 0 };
     traces.add(tr);
-    const w = o.thin ? 0.1 : 0.14;
+    const w = o.thin ? 0.08 : 0.11;
     return (async () => {
         for (const leg of legs) {
             if (my !== traceRun) return;
@@ -750,7 +750,7 @@ function trace(legs, key, o = {}) {
             core.userData.setProgress(0);
             const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: SPOT, color: P[key], transparent: true, depthWrite: false }));
             head.material.userData.key = key;
-            head.scale.setScalar(0.24);
+            head.scale.setScalar(0.2);
             head.renderOrder = -1;
             head.visible = !calm();
             scene.add(core, head);
@@ -954,10 +954,12 @@ function arrangeOnce(vis, heads, rects) {
                     if (!tight) for (const M of vis) if (M !== L && M.x > b.l && M.x < b.r && M.y > b.t && M.y < b.b) c += 300;
                     // covering another part hides its state, so the share of that part under the label costs too
                     let cover = 0;
-                    if (!tight) for (const id in rects) {
-                        if (id === L.key) continue;
+                    for (const id in rects) {
                         const r = rects[id], ix = Math.min(b.r, r.r) - Math.max(b.l, r.l), iy = Math.min(b.b, r.b) - Math.max(b.t, r.t);
-                        if (ix > 0 && iy > 0) { const share = ix * iy / r.area; c += 600 * share + 200 * ix * iy / (L.w * L.h); cover = Math.max(cover, share); }
+                        if (ix <= 0 || iy <= 0) continue;
+                        const share = ix * iy / r.area, own = id === L.key;
+                        c += (tight ? 0.1 : 1) * ((own ? 0 : 600 * share) + 200 * ix * iy / (L.w * L.h));
+                        if (!own && !tight) cover = Math.max(cover, share);
                     }
                     if (c < bestCost) { bestCost = c; best = b; bestCover = cover; }
                 }
@@ -1017,7 +1019,7 @@ function layout() {
         measureSizes();
         // a label that grew a lot since the fit (a longer state, a tablet that came back) fits the scene again
         if (CAM && [...LABELS.values()].some((L) => L.on && (L.fw < 0 || L.w > L.fw + 24 || L.h > L.fh + 4)) && !rq) {
-            rq = setTimeout(() => { rq = 0; fitW = 0; refit(); }, 0);
+            rq = setTimeout(() => { rq = 0; fitW = 0; refit(FOCUS_MS); }, 0);
         }
     }
     // while the camera goes to a part the names ride with it (see goTo)
@@ -1031,6 +1033,7 @@ function drawLabels() {
         L.line.style.display = b ? '' : 'none';
         if (!b) continue;
         L.el.style.translate = Math.round(b.l) + 'px ' + Math.round(b.t) + 'px';
+        L.at = [b.l - L.x, b.t - L.y];
         // a name right beside its part needs no line, and the server PC is too large to miss
 const n = L.near;
         if (L.key === 'hw' || (b.l < n.r + GAP + 5 && b.r > n.l - GAP - 5 && b.t < Math.max(n.b, L.y) + GAP + 5 && b.b > n.t - GAP - 5)) { L.line.style.display = 'none'; continue; }
@@ -1048,15 +1051,25 @@ let dq = 0;
 function queueLayout() { sizesDirty = true; if (!dq) dq = setTimeout(() => { dq = 0; layout(); }, 0); }
 // Keeps every name and every part off what the page writes over the scene: one element, or a list of them. The scene is
 // fitted again when one of them appears, goes or changes its size
-const avoidSeen = new ResizeObserver(() => { fitW = 0; refit(FOCUS_MS); });
+const avoidSeen = new ResizeObserver(() => avoidNow());
+let avoidWas = '';    // the boxes the camera is fitted to
+const avoidKey = () => JSON.stringify(blocks().map((b) => [b.l, b.t, b.r, b.b].map(Math.round)));
+// a page may name its texts on every repaint: only a box that really changed moves the camera
+function avoidNow() {
+    if (!shown || avoidKey() === avoidWas) return;
+    fitW = 0;
+    refit(FOCUS_MS);
+}
 function setAvoid(el) {
     const many = el && typeof el !== 'string' && !(el instanceof Element) && typeof el[Symbol.iterator] === 'function';
+    const before = [avoidEl, ...avoidList];
     if (many) avoidList = [...el].filter((e) => e instanceof Element);
     else avoidEl = el || null;
+    const now = [avoidEl, ...avoidList];
+    if (now.length === before.length && now.every((e, i) => e === before[i])) { avoidNow(); return; }
     avoidSeen.disconnect();
     for (const e of new Set([avoidEl, ...avoidList])) if (e) avoidSeen.observe(e);
-    fitW = 0;
-    refit();
+    avoidNow();
 }
 // One sign for each state, with the names of the look (look.css draws them): the shape says it without the colour.
 // line: the ring on the floor
@@ -1242,7 +1255,7 @@ function recolourDots() { for (const d of DOTS) { if (d.since !== null) dotTone(
 // the blue line a moving dot leaves on its link, like the sign off line of the legend
 function dotTrail(d, pts) {
     trailOff(d);
-    const core = ribbonMesh(pts, 0.12, 0.014, 'blue', 1);
+    const core = ribbonMesh(pts, 0.09, 0.014, 'blue', 1);
     core.renderOrder = -2;
     core.userData.setProgress(0);
     scene.add(core);
@@ -1641,7 +1654,7 @@ function focusView() {
     const lower = (k, part) => { for (const el of [HOME.el, 25, 21]) { const v = try1(k, Math.min(el, HOME.el), part); if (v) return v; } return null; };
     let cut = !also.length;
     for (let k = NEAR[0]; k > 1; k -= 0.05) {
-        if (k < NEAR[1] - 0.01 && !cut) { cut = true; for (let c = NEAR[1] + 0.1; c > NEAR[1] - 0.01; c -= 0.05) { const v = lower(c, 0.76); if (v) return v; } }
+        if (k < NEAR[1] - 0.01 && !cut) { cut = true; for (const c of [NEAR[1] + 0.04, NEAR[1]]) { const v = lower(c, 0.76); if (v) return v; } }
         const v = lower(k, 1);
         if (v) return v;
     }
@@ -1673,12 +1686,11 @@ export function onView(fn) {
 // follow one number from 0 to 1 for each part
 const DIM = 0.62;
 const _col = new THREE.Color(), _dark = new THREE.Color();
+const isLit = (id) => !chosen || chosenIds().includes(id) || (WITH[chosen] || []).includes(id);
 function dimGoal(id) {
-    if (!chosen || !dimOn) return 0;
-    const lit = [...chosenIds(), ...(WITH[chosen] || [])];
-    if (lit.includes(id)) return 0;
+    if (!dimOn || isLit(id)) return 0;
     // the plate carries the part in focus, so it goes only half the way
-    return id === 'hw' && lit.some((k) => onPlate(PARTS[k].x, PARTS[k].z)) ? 0.45 : 1;
+    return id === 'hw' && chosenIds().some((k) => onPlate(PARTS[k].x, PARTS[k].z)) ? 0.45 : 1;
 }
 const ENDS = { t1: ['t1', 'admin'], t2: ['t2', 'admin'], t3: ['t3', 'admin'], adminDb: ['admin', 'db'], adminAi: ['admin', 'ai'], adminEmail: ['admin', 'email'], adminKiosk: ['admin', 'kiosk'], kioskDb: ['kiosk', 'db'], dbArchive: ['db', 'archive'], kioskTree: ['kiosk', 'tree'], kioskPledge: ['kiosk', 'pledge'] };
 // p: how far the parts are on the way to their goal (1: there)
@@ -1705,7 +1717,7 @@ function paintSpill() {
     t.spill.opacity = SPILL * (1 - t.dark.material.opacity) * (1 - t.dim * DIM);
 }
 function markNames() {
-    for (const L of LABELS.values()) L.el.classList.toggle('is-dim', dimGoal(L.key) > 0);
+    for (const L of LABELS.values()) L.el.classList.toggle('is-dim', !isLit(L.key));
 }
 
 // Every way of the camera: to a part, back, and back after a turn by hand. The names get their places at the end of the
@@ -1713,15 +1725,16 @@ function markNames() {
 function goTo(v, ms) {
     const my = ++camRun, from = view, goal = v;
     CAM = v;
-    const was = new Map();
-    for (const L of LABELS.values()) { placeOne(L); was.set(L, L.on && L.box ? [L.box.l - L.x, L.box.t - L.y] : null); }
-    for (const p of Object.values(PARTS)) p.dimFrom = p.dim;
+    const was = new Map();    // where each name stands now, from its part
+    for (const L of LABELS.values()) was.set(L, L.on ? L.at : null);
+    let still = !!from && Math.abs(from.az - v.az) + Math.abs(from.el - v.el) + Math.abs(from.d - v.d) + from.t.distanceTo(v.t) < 0.03;
+    for (const p of Object.values(PARTS)) { p.dimFrom = p.dim; if (p.dim !== dimGoal(p.id)) still = false; }
     markNames();
     placeAt(goal);
     settle();
     const ids = chosenIds();
     chosenBox = ids.length ? around(ids.map((id) => boxOf(CORNERS[id].all))) : null;
-    if (ms <= 0 || calm() || !from) { paintDims(1); return Promise.resolve(land()); }
+    if (ms <= 0 || calm() || !from || still) { paintDims(1); return Promise.resolve(land()); }
     const to = new Map();
     for (const L of LABELS.values()) if (L.on && L.box) to.set(L, [L.box.l - L.x, L.box.t - L.y]);
     moving = true;
@@ -1831,10 +1844,10 @@ canvas.addEventListener('pointerleave', () => { canvas.style.cursor = ''; });
 
 // boot: every part stays grey until the first paint brings the real states
 buildParts();
+collectFitPts();
 buildLinks();
 buildLabels();
 setTablets({});
-collectFitPts();
 applyLights();
 for (const id of STATUS_IDS) setStatus(id, 'off');
 paintDims();
@@ -1845,6 +1858,7 @@ renderer.shadowMap.needsUpdate = true;
 function fitAll(ms = 0) {
     const from = view;
     sizeStage();
+    avoidWas = avoidKey();
     for (const L of LABELS.values()) L.out = false;
     HOME = fitHome(measureExtents());
     // when some name still finds no good place in that view, the camera steps back a little, at most three times
