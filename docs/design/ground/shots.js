@@ -164,7 +164,11 @@ let loading = 0, turn = Promise.resolve();
 async function quietReadings(page, name) {
     for (const end = Date.now() + 25000; loading > 0 && Date.now() < end;) await pause(150);
     const mine = turn.then(async () => {
-        if (name === 'hardware') return pause(5500); // its own next reading
+        if (name === 'hardware') {
+            // a fresh copy has readings of the last hour only, so that range is chosen with the page's own button
+            await page.click('.hw-seg-btn[data-range="1h"]');
+            return pause(5500); // its own next reading
+        }
         if (name === 'dashboard') return page.evaluate(() => { const b = document.getElementById('dashboard-refresh-btn'); if (b) b.click(); }).then(() => pause(1200));
         const busy = () => page.evaluate(() => {
             const n = document.querySelector('[data-node="admin"]'), b = document.querySelector('[data-node="pc"] .mt-hw[data-k="cpu"] b');
@@ -363,7 +367,17 @@ async function prepare() {
     await tablet.waitForFunction(() => localStorage.getItem('kioskDeviceId'));
     const id = await tablet.evaluate(() => localStorage.getItem('kioskDeviceId'));
     fs.writeFileSync(TABLET, JSON.stringify({ cookies: [], origins: [{ origin: new URL(ADMIN).origin, localStorage: [{ name: 'kioskDeviceId', value: id }] }] }), { mode: 0o600 });
-    console.log('Tablet ' + id + ' is open. Stop with Ctrl+C.');
+    // a name people can read, given with the product's own setting, as staff would do it
+    const named = await page.evaluate(async (dev) => {
+        for (let i = 0; i < 20; i++) {
+            const a = await fetch('/api/admin/health/tablets/' + dev + '/name', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Tablet 1' }) });
+            if (a.ok) return 'is called Tablet 1';
+            if (a.status !== 404) return 'has no name, the answer was ' + a.status;
+            await new Promise((r) => setTimeout(r, 2000)); // it has not reported yet
+        }
+        return 'has no name, it never reported';
+    }, id);
+    console.log('The tablet is open and ' + named + '. Stop with Ctrl+C.');
     await new Promise((done) => ['SIGINT', 'SIGTERM'].forEach((s) => process.on(s, done)));
     await browser.close();
 }
