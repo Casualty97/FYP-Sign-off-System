@@ -447,6 +447,37 @@ test('sheets that stay open on several PCs while MySQL is slow: each question is
     }
 });
 
+test('the line about the newest leaves never holds up the list, and the open sheets share its reading', async (t) => {
+    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 13 }) }, wall = () => ({ state: 'off' }), more = { settings, wall };
+    const spin = async () => { for (let i = 0; i < 12; i += 1) await settle(); }, ends = [];
+    const warned = t.mock.method(console, 'warn', () => {});
+    try {
+        answer = () => { throw Object.assign(new Error('down'), { code: 'ER_LINE_TEST' }); };
+        assert.equal(await twinFeed.treeLine(more), null, 'a part that cannot be read');
+        assert.equal(warned.mock.callCount(), 1, 'it is told once in the log of the server');
+        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : []);
+        queries.length = 0;
+        const [line, ...sheets] = await Promise.all([twinFeed.treeLine(more), ...[1, 2, 3].map(() => twinFeed.signOff('7341', more))]);
+        assert.deepEqual([line, sheets.length], ['The tree has no leaf of this year yet.', 3]);
+        assert.equal(queries.filter((q) => /ORDER BY created_at DESC, id DESC LIMIT/.test(q.sql)).length, 1);
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        answer = () => new Promise((resolve) => { ends.push(resolve); });
+        let said;
+        const late = twinFeed.treeLine({ ...more, settings: { read: () => ({ treeStage: 4, leafFallThreshold: 12 }) } }).then((x) => { said = x; });
+        await spin();
+        t.mock.timers.tick(999);
+        await spin();
+        assert.deepEqual([said, ends.length > 0], [undefined, true]);
+        t.mock.timers.tick(1);
+        await late;
+        assert.equal(said, null, 'the list goes out without the line after one second');
+    } finally {
+        answer = () => [];
+        ends.forEach((end) => end([]));
+        await spin();
+    }
+});
+
 test('the lists of all pages come through while many sheets of different sign offs wait for MySQL', async (t) => {
     const ends = [];
     t.mock.timers.enable({ apis: ['setTimeout'] });
