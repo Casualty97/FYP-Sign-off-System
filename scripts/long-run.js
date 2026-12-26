@@ -146,10 +146,15 @@ function keepToHalf(kinds) {
     pids.forEach((pid) => told.add(pid));
 }
 
-// only on the runner, which is thrown away afterwards (main refuses every other computer)
-function setClock(at) {
+// only on the runner, which is thrown away afterwards (main refuses every other computer). A running Node reads the clock of
+// Windows again once a minute at the latest, so a jump forward reaches this process and the servers a little later
+async function setClock(at) {
     const done = powershell(`Stop-Service w32time -Force -ErrorAction SilentlyContinue; Set-Date -Date ([DateTimeOffset]::FromUnixTimeMilliseconds(${Math.round(at)}).LocalDateTime) | Out-Null`);
-    if (done.status !== 0 || Math.abs(Date.now() - at) > 60000) throw new Error(`the clock could not be set: ${String(done.stderr).slice(0, 200)}`);
+    if (done.status !== 0) throw new Error(`the clock could not be set: ${done.error || String(done.stderr).slice(0, 200)}`);
+    say(`the clock of the runner is now ${new Date(at).toISOString()}`); // also a sign of life with the new time for the step that waits
+    const set = now(), off = () => Math.abs(Date.now() - at - (now() - set));
+    while (off() > 30000 && now() - set < 90000) await sleep(1000);
+    if (off() > 30000) throw new Error('the clock was set, but this process still reads another time');
 }
 
 function folder(dir) {
@@ -312,8 +317,8 @@ async function main() {
         const mail = { provider: 'custom', senderEmail: `long-run@${lab.MAIL_DOMAIN}`, custom: { host: '127.0.0.1', port: 2525, secure: false, user: 'long-run', pass: crypto.randomBytes(12).toString('hex') } };
         const copy = parts.makeCopy({ pages: true, settings: { 'parametersConfig.json': parameters, 'emailConfig.json': mail, ...policies } });
         const clock = (leg.clock || []).map(([at, to]) => ({ at: startedAt + at * MINUTE, to }));
-        const moveClock = () => { while (clock.length && now() >= clock[0].at) { const { to } = clock.shift(); setClock(Date.parse(to)); say(`the clock of the runner is now ${to}`); } };
-        moveClock();
+        const moveClock = async () => { while (clock.length && now() >= clock[0].at) await setClock(Date.parse(clock.shift().to)); };
+        await moveClock();
         const secrets = { secret: crypto.randomBytes(32).toString('hex'), key: crypto.randomBytes(32).toString('hex') };
         const envOf = (one) => Object.assign(lab.serverEnv({ env, port: PORT, kioskPort: lab.kioskPortOf(PORT), nodePath: path.join(ROOT, 'node_modules'), files: one.files, ...secrets }), {
             // as on the kiosk PC. What the automation could start by itself is stopped by the guard
@@ -368,7 +373,7 @@ async function main() {
         const walk = { at: 0 };
         for (let next = now(); now() < endAt; next += everyMs) {
             if (next > now()) await sleep(next - now());
-            moveClock();
+            await moveClock();
             if (servers.every((s) => s.exited !== null)) throw new Error('both servers ended');
             if (!snapped && now() >= measureFrom) { snapped = true; await snapshots('first'); say('warm up over, first snapshots taken'); next = now(); }
             const began = now();
@@ -434,7 +439,7 @@ async function main() {
     } catch (e) { error = e; meta.error = e.message; console.error(`The long run stopped: ${e.stack}`); }
     if (load1) { meta.visitors = { ...load1.counts, times: undefined }; await load1.close().catch(() => {}); }
     if (admin) { meta.adminReads = admin.counts; await admin.close().catch(() => {}); }
-    if (leg.clock) { try { setClock(now()); } catch (e) { meta.notes.push(e.message); } }
+    if (leg.clock) { try { await setClock(now()); } catch (e) { meta.notes.push(e.message); } }
     for (const page of pages.values()) { try { await page.close(); } catch { /* it is gone */ } }
     await parts.stopServers(servers);
     if (conn) await conn.end().catch(() => {});
