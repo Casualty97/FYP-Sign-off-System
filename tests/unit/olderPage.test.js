@@ -440,6 +440,12 @@ test('Pledgeboard Review: a decision that somebody else took since is not turned
         assert.equal(world.asked.some(([sql]) => sql.startsWith('UPDATE feedback')), code === 200);
         if (code === 409) assert.deepEqual([answer.body.now, REFUSED.test(answer.body.error)], [{ status: stored }, true]);
     }
+    // a pledge from before the tone was stored: the list works it out from the words, and so does the save
+    const { formatPledgeRow } = pledges, row = { pledge: 'I hate this stupid kiosk', metadata: '{}' };
+    const shown = formatPledgeRow(row).moderation_status;
+    assert.equal(shown, 'pending');
+    world.answer = (sql) => (/^\s*SELECT .*metadata FROM feedback/.test(sql) ? [/comment AS pledge/.test(sql) ? row : { metadata: row.metadata }] : undefined);
+    assert.equal((await decide('approved', shown)).status, 200);
 });
 
 test('Photo Timer takes 0 to 30 seconds, and a theme ID that two admins add at once gets a sentence', async () => {
@@ -507,6 +513,20 @@ test('Visitor Data Archive: somebody who saves while the folder is checked is no
     assert.equal(settings.read().includePhotos, !opened.includePhotos);
 });
 
+test('Visitor Data Archive: a refused save does not ask for the password first', async (t) => {
+    clean();
+    const settings = features('archive/visitorSettings'), runner = features('archive/visitorRunner');
+    settings.write(settings.read());
+    const opened = settings.read();
+    settings.write({ ...opened, includePhotos: !opened.includePhotos });
+    let asked = 0;
+    t.mock.method(runner, 'filesToExpire', async () => (asked++ % 2 ? [{ id: 4, file_size: 10 }] : []));
+    const save = (seen) => send(archive, 'PUT', '/settings', { ...opened, keepFiles: { amount: 1, unit: 'months' }, seen });
+    const late = await save(opened);
+    assert.deepEqual([late.status, late.body.expiring, late.body.changed], [409, undefined, ['includePhotos']]);
+    assert.deepEqual((await save(settings.read())).body.expiring, { count: 1, bytes: 10 }, 'and without a clash it does ask');
+});
+
 test('Detection settings: only what was changed is saved, and a part is never saved over a damaged file', async () => {
     clean();
     const settings = features('aiops/settings'), NAME = settings.FILE_NAME;
@@ -544,6 +564,37 @@ test('Hardware settings: only the changed parts are saved, and a line that someb
     assert.deepEqual([settings.read().intervalSeconds, settings.read().retentionDays], [120, 45]);
     assert.equal((await sampling({ retentionDays: 90, seen: { retentionDays: opened.retentionDays } })).status, 409);
     assert.equal(settings.read().retentionDays, 45);
+});
+
+test('Start Screen Text and Badge Emails can be saved twice in a row on one page', async () => {
+    clean();
+    const sent = [], boxes = {};
+    const box = (id) => (boxes[id] ||= { id, value: '', hidden: true, innerHTML: '', textContent: '', dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {}, querySelectorAll: () => [], querySelector: () => null });
+    const ctx = vm.createContext({ console, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' }, window: { addEventListener() {} }, escapeHtmlSafe: String, kioskPreviewDraft() {},
+        document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, createElement: () => box('made') },
+        fetch: async (url, options = {}) => { const answer = await send(routes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}); if (options.method) sent.push(answer); return { ok: answer.status < 400, status: answer.status, json: async () => answer.body }; } });
+    for (const name of ['uiKit.js', 'formUi.js', 'email.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
+    await ctx.loadFormUISettings();
+    for (const title of [' One ', 'Two', 'Three']) {
+        box('fm-title').value = title;
+        await ctx.saveFormUISettings();
+        assert.equal(sent.pop().status, 200, title);
+        assert.equal(read('form-ui.json').landingTitle, title.trim());
+    }
+    vm.runInContext("readCurrentBadgeTemplateForm = () => {}; renderBadgeTemplateForm = () => {}; populateBadgeTemplatePicker = () => {}; prepareBadgeEmailPage = () => {}; const subject = (text) => { badgeTemplateState.templates['feedback-completer'] = { ...badgeTemplateState.templates['feedback-completer'], subject: text }; };", ctx);
+    await ctx.loadBadgeEmailTemplates();
+    for (const text of [' One ', 'Two', 'Three']) {
+        vm.runInContext(`subject('${text}')`, ctx);
+        await ctx.saveBadgeEmailTemplates();
+        assert.equal(sent.pop().status, 200, text);
+        assert.equal(read('badgeEmailTemplates.json')['feedback-completer'].subject, text.trim());
+    }
+    const now = (await send(routes, 'GET', '/badge-email-templates')).body.templates;
+    await send(routes, 'PUT', '/badge-email-templates', { templates: { ...now, 'feedback-completer': { ...now['feedback-completer'], subject: 'From Anna' } } });
+    vm.runInContext("subject('Four')", ctx);
+    await ctx.saveBadgeEmailTemplates();
+    assert.equal(sent.pop().status, 409);
+    assert.match(box('badge-template-status').innerHTML + box('badge-template-status').textContent, /Somebody else changed this/);
 });
 
 test('the other pages say what they were opened with', () => {
