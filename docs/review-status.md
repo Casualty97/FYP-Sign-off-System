@@ -173,9 +173,9 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | tree routes | the tree keeps archived rows that pulse and pledgeboard hide | tree/routes.js 112 | |
 | fixed | parameters | default treeBackground path is wrong (black wall on a fresh install) | parameters/store.js 185 | ed4c9652 |
 | fixed | tree admin | param-tintDurationHours input is missing, so the badge tint duration is always 0 | admin.html | ed4c9652 |
-| open | pulse | "Digital Leaves" is the length of a LIMIT 80 query | pulse/routes.js 226 | |
-| open | pulse | shows pledges that moderation rejected | pulse/routes.js 193 | |
-| open | pulse | badge earners print names regardless of consent | pulse/routes.js 203 | |
+| fixed | pulse | "Digital Leaves" is the length of a LIMIT 80 query | pulse/routes.js 226 | 26 Dec 2026: the number that the trees load (`countLiveTreeLeaves`) |
+| fixed | pulse | shows pledges that moderation rejected | pulse/routes.js 193 | 26 Dec 2026: only approved pledges whose words do not keep their leaf off the tree |
+| fixed | pulse | badge earners print names regardless of consent | pulse/routes.js 203 | 26 Dec 2026: only visitors whose name may be kept |
 
 ## Role 4, Ryan (Bluetooth assets, alerts, canvas)
 
