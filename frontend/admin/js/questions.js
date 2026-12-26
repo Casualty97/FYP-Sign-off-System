@@ -577,12 +577,14 @@ function editQuestion(questionId, currentQuestionText, questionType, isRequired,
             <p id="edit-question-note" class="ui-help qs-note">When you change the text, you choose here what happens to the answers given so far.</p>
             <fieldset id="edit-question-wording" class="users-role-cards" hidden>
                 <legend class="ui-label">You changed the text. How should it be saved?</legend>
-                ${[['new', 'As a new question', 'The answers given so far stay under the old text. The old question is turned off.'],
-                    ['same', 'As the same question in better words', 'The answers given so far will show the new text too. Pick this only for a typo or a clearer sentence.']].map(([key, name, result]) => `
                 <label class="users-role-card">
-                    <input type="radio" name="edit-question-wording" id="edit-wording-${key}"${key === 'new' ? ' checked' : ''}>
-                    <span class="users-role-card-text"><span class="users-role-card-name">${name}</span><span class="users-role-card-lead">${result}</span></span>
-                </label>`).join('')}
+                    <input type="radio" name="edit-question-wording" id="edit-wording-new" checked>
+                    <span class="users-role-card-text"><span class="users-role-card-name">As a new question</span><span class="users-role-card-lead">The answers given so far stay under the old text. The old question is turned off.</span></span>
+                </label>
+                <label class="users-role-card">
+                    <input type="radio" name="edit-question-wording" id="edit-wording-same">
+                    <span class="users-role-card-text"><span class="users-role-card-name">As the same question in better words</span><span class="users-role-card-lead">The answers given so far will show the new text too. Pick this only for a typo or a clearer sentence.</span></span>
+                </label>
             </fieldset>
             <div id="edit-question-error" class="qs-error" role="alert" style="display: none;"></div>
             <div class="qs-form-actions">
