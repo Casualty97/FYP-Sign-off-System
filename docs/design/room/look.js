@@ -534,9 +534,11 @@
     function foldSteps() {
         const steps = q('#mt-steps'), rows = qa('#mt-feed-list .mt-row'), edge = innerHeight - 8, y = (el) => el.getBoundingClientRect().top + scrollY;
         E.under.style.minHeight = '';
-        rows.forEach((el) => put(el, 'later', null));
-        const all = q('#mt-feed-all'), wide = E.mode !== 'phone', cut = wide && !safe(() => mi.feedAll, false) ? rows.findIndex((el) => y(el) < innerHeight && y(el) + el.offsetHeight > edge) : -1;
+        rows.forEach((el) => { put(el, 'later', null); el.style.marginTop = ''; });
+        const all = q('#mt-feed-all'), wide = E.mode !== 'phone', open = safe(() => mi.feedAll, false), at = wide ? rows.findIndex((el) => y(el) < innerHeight && y(el) + el.offsetHeight > edge) : -1, cut = open ? -1 : at;
         if (all) put(all, 'more', cut > 0 ? '' : null);
+        // the whole list is open: the row at the edge begins right below it
+        if (open && at > 0) rows[at].style.marginTop = innerHeight - y(rows[at]) + 4 + 'px';
         if (cut > 0) rows.slice(cut).forEach((el) => put(el, 'later', ''));
         if (!wide || !steps) return;
         const top = y(E.under), end = top + E.under.offsetHeight;

@@ -380,7 +380,7 @@ window.roomScene = (() => {
     function near(area, sizes) {
         const { w, h, focus: id, known } = area, keep = boxes(area.keepOut), me = shown(id, known), b = boxOf(me), k0 = whole({ ...area, focus: null, sign: null }, false, null).k, users = needed(id, area.must);
         const need = users.flatMap((o) => (o === 'tablets' ? SCREENS.filter((_, i) => TABS[i].n <= Math.max(1, known)) : [HULLS[o][0]])), rest = ids.filter((o) => o !== id && o !== 'pc' && !users.includes(o));
-        const low = tiny(area), foot = low ? 4 : TOP, E = edge(area), inside = (q) => q.l >= E && q.t >= TOP && q.r <= w - E && q.b <= h - foot, top = Math.max(0, ...keep.map((r) => r.b)), room = Math.max(60, h - top);
+        const low = tiny(area), foot = low ? 4 : TOP, E = edge(area), inside = (q) => q.l >= E && q.t >= TOP && q.r <= w - E && q.b <= h - foot, top = low ? TOP : Math.max(0, ...keep.map((r) => r.b)), room = Math.max(60, h - top);
         const ends = (CUTS[id] || []).filter((k) => users.includes(USER[k])).flatMap((k) => RAILS[k].flat().map((p) => P(...p)));
         const gone = (o) => [o, ...RAIL_KEYS.filter((e) => USER[e] === o || FROM[e] === o)], leave = low ? ['tablets', 'email', 'archive'].filter((o) => rest.includes(o) && !counts(o, area, sizes)) : [], stay = rest.filter((o) => !leave.includes(o));
         const best0 = (SHARE[id] || 0.42) * room / (b.b - b.t); let best = null;

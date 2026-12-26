@@ -676,6 +676,12 @@ html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low
 html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-flag .mt-btn { top: -4px; right: 32px; }
 html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-todo { padding: 0; border: 0; }
 html[data-look="room"][data-look] .rm-room:is([data-mode="mid"], [data-mode="low"]) .rm-dock .mt-go .mt-btns { margin-top: 12px; }
+/* a very low window (zoom 2): the button of the next step and its focus ring stand above the edge */
+@media (max-height: 480px) and (min-width: 640px) {
+    html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-text { padding-top: 8px; padding-bottom: 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock-in { padding-top: 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-go .mt-btns { margin-top: 8px; }
+}
 
 /* a phone */
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-text { position: relative; padding-top: 6px; }
