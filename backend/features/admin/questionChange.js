@@ -22,10 +22,10 @@ function refusal(row, seen) {
 }
 
 // done: { status, error } is a refusal, any other error comes from the database
-function answerNo(res, done) {
+function answerNo(res, done, what = 'saved') {
     if (!done.status) console.error('❌ Error changing a question:', done);
-    const { status = 500, error = done.commitUnknown ? 'It is not known whether this was saved. Load the page again to see.' : 'Database error: ' + done.message, now } = done;
-    res.status(status).json({ success: false, error, now });
+    const { status = 500, error = done.commitUnknown ? `It is not known whether this was ${what}. Load the page again to see.` : 'Database error: ' + done.message, now } = done;
+    res.status(status).json({ success: false, error, now, unknown: done.commitUnknown });
 }
 
 const ask = (from, kind, sql, params) => new Promise((resolve, reject) => {
@@ -60,21 +60,28 @@ function save(req, res) {
     });
 }
 
-// In front of Delete: an older page does not delete what somebody else has changed since
-function sameAsSeen(req, res, next) {
-    ask(db, 'get', 'SELECT * FROM questions WHERE id = ?', [req.params.id]).then((row) => {
-        const no = refusal(row, (req.body || {}).seen);
-        if (no) answerNo(res, no); else next();
-    }).catch((error) => answerNo(res, error));
+// One look with the row locked decides, because a save or an answer can come in just before. A question with answers is only
+// turned off, so they keep it
+async function erase(tx, id, seen) {
+    const row = await ask(tx, 'get', 'SELECT q.*, EXISTS (SELECT 1 FROM feedback_answers WHERE question_id = q.id) AS answered FROM questions q WHERE q.id = ? FOR UPDATE', [id]);
+    const no = refusal(row, seen);
+    if (no) throw no;
+    if (row.answered) {
+        await ask(tx, 'run', 'UPDATE questions SET is_active = 0 WHERE id = ?', [row.id]);
+        return 'Question deactivated. Historical answers preserved.';
+    }
+    await ask(tx, 'run', 'DELETE FROM question_options WHERE question_id = ?', [row.id]);
+    await ask(tx, 'run', 'DELETE FROM questions WHERE id = ?', [row.id]);
+    return 'Question and associated options deleted successfully (no historical answers)';
 }
 
-// The same look again where the question is really deleted, now with the row locked: a save or an answer can come in between
-const untouched = (req, work) => (tx, finish) => {
-    ask(tx, 'get', 'SELECT q.*, EXISTS (SELECT 1 FROM feedback_answers WHERE question_id = q.id) AS answered FROM questions q WHERE q.id = ? FOR UPDATE', [req.params.id]).then((row) => {
-        const no = refusal(row, req.body.seen) || (row.answered ? { status: 409, error: 'A visitor has just answered it. Press Delete again to turn it off.' } : null);
-        if (no) finish(no); else work(tx, finish);
-    }).catch(finish);
-};
+// DELETE /questions/:id with { seen }
+function remove(req, res) {
+    db.withTransaction((tx, finish) => { erase(tx, req.params.id, (req.body || {}).seen).then((message) => finish(null, message), finish); }, (error, message) => {
+        if (error) return answerNo(res, error, 'deleted');
+        res.json({ success: true, message, changes: 1 });
+    });
+}
 
-module.exports = { save, sameAsSeen, untouched, answerNo };
+module.exports = { save, remove, answerNo };
 // <Jun Kai end>

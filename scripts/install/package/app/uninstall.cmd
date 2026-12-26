@@ -9,6 +9,7 @@ for %%I in ("%~dp0..") do set "KIOSK_ROOT=%%~fI"
 set "RPK_TMP=%TEMP%\rpk-uninstall-%RANDOM%%RANDOM%"
 mkdir "%RPK_TMP%" >nul 2>&1
 copy /y "%~dp0scripts\install\package\*.ps1" "%RPK_TMP%\" >nul
+copy /y "%~dp0scripts\install\package\*.js" "%RPK_TMP%\" >nul
 copy /y "%~f0" "%RPK_TMP%\uninstall.cmd" >nul
 cd /d "%TEMP%"
 "%RPK_TMP%\uninstall.cmd" %*

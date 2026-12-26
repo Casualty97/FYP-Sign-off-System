@@ -3,9 +3,13 @@
 //   node kiosk-check.js login <port> <user> <ENV_NAME>   prints the HTTP status of an admin sign in (password from ENV_NAME)
 //   node kiosk-check.js marker add <appDir>              adds the visitor "CI marker" to the installed database
 //   node kiosk-check.js marker has <appDir>              exit 0 when the visitor "CI marker" is in the database
+//   node kiosk-check.js visitor add <appDir>             adds one whole visitor with awkward text and an email locked with the kiosk's key
+//   node kiosk-check.js visitor opens <appDir>           exit 0 when the emails of all these visitors open with the key of this install
+//   node kiosk-check.js contents <appDir>                one line for each table: rows and a SHA-256 of their contents
 //   node kiosk-check.js scanner <port> <user> <ENV_NAME> prints the Bluetooth scanner's state and message, as the Assets page gets them
 // <Jun Kai start>
 const https = require('https');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 // from this repo, not the installed copy: an older installed version has no dbHost.js
@@ -51,7 +55,7 @@ function scanner(port, username, envName) {
     });
 }
 
-async function marker(action, appDir) {
+async function withDatabase(appDir, work) {
     const mysql = require(path.join(appDir, 'node_modules', 'mysql2', 'promise'));
     const env = {};
     for (const line of fs.readFileSync(path.join(appDir, 'backend', '.env'), 'utf8').split(/\r?\n/)) {
@@ -59,7 +63,11 @@ async function marker(action, appDir) {
         if (m) env[m[1]] = m[2].trim().replace(/^(['"])(.*)\1$/, '$2');
     }
     const conn = await mysql.createConnection({ host: env.DB_HOST, port: Number(env.DB_PORT), user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME, allowPublicKeyRetrieval: isLocalDbHost(env.DB_HOST) });
-    try {
+    try { return await work(conn, env); } finally { await conn.end(); }
+}
+
+async function marker(action, appDir) {
+    return withDatabase(appDir, async (conn) => {
         if (action === 'add') {
             await conn.query("INSERT INTO users (name, visit_count, last_visit) VALUES ('CI marker', 1, CURRENT_TIMESTAMP)");
             return 0;
@@ -67,17 +75,80 @@ async function marker(action, appDir) {
         const [[row]] = await conn.query("SELECT COUNT(*) AS n FROM users WHERE name = 'CI marker'");
         console.log(`CI marker rows: ${row.n}`);
         return Number(row.n) > 0 ? 0 : 1;
-    } finally {
-        await conn.end();
-    }
+    });
+}
+
+// What a copy of a database can damage: letters outside ASCII, quotes, backslashes, line ends, an empty text next to
+// NULL, JSON, and the email, which is only of use together with the key in backend/.env (the format of core/auth.js)
+const TRICKY = 'Zo\u00eb \u9648\u4f1f \ud83c\udf31 "double" \'single\' back\\slash; -- %_`';
+const ADDRESS = 'ci.restore@example.invalid';
+const keyOf = (env) => Buffer.from(env.ENCRYPTION_KEY.slice(0, 64), 'hex');
+async function visitor(action, appDir) {
+    return withDatabase(appDir, async (conn, env) => {
+        if (action === 'add') {
+            const iv = crypto.randomBytes(16);
+            const cipher = crypto.createCipheriv('aes-256-gcm', keyOf(env), iv);
+            const text = cipher.update(ADDRESS, 'utf8', 'hex') + cipher.final('hex');
+            const [user] = await conn.query('INSERT INTO users (name, email_encrypted, visit_count, last_visit) VALUES (?, ?, 2, CURRENT_TIMESTAMP)', [TRICKY, [iv.toString('hex'), cipher.getAuthTag().toString('hex'), text].join(':')]);
+            const [saved] = await conn.query('INSERT INTO feedback (user_id, comment, metadata, photo_path, admin_notes) VALUES (?, ?, ?, ?, ?)', [user.insertId, `${TRICKY}\r\nsecond line\ttab`, JSON.stringify({ pledge: TRICKY }), 'photos/ci-marker.txt', '']);
+            const [questions] = await conn.query('SELECT id FROM questions ORDER BY id');
+            for (const q of questions) await conn.query('INSERT INTO feedback_answers (feedback_id, question_id, answer_value) VALUES (?, ?, ?)', [saved.insertId, q.id, `${q.id} ${TRICKY}`]);
+            await conn.query("INSERT INTO lost_found_reports (report_type, item_description, location_text, contact_info, details) VALUES ('lost', ?, 'desk', '', ?)", [TRICKY, TRICKY]);
+            return questions.length ? 0 : 1;
+        }
+        const [rows] = await conn.query('SELECT email_encrypted FROM users WHERE name = ?', [TRICKY]);
+        const opens = (row) => {
+            const [iv, tag, text] = String(row.email_encrypted).split(':');
+            const open = crypto.createDecipheriv('aes-256-gcm', keyOf(env), Buffer.from(iv, 'hex'), { authTagLength: 16 });
+            open.setAuthTag(Buffer.from(tag, 'hex'));
+            return open.update(text, 'hex', 'utf8') + open.final('utf8') === ADDRESS;
+        };
+        return rows.length && rows.every(opens) ? 0 : 1;
+    });
+}
+
+// The tables that only change when a visitor, an admin or an update changes them, so two readings can be compared. A
+// running kiosk itself writes the columns named here (the lookup of an email, which also moves last_visit, and the last
+// sign in), and all health, audit and trace tables: those are left out. The last lines are every table's structure and
+// the visitor photos.
+const COMPARED = { users: ['email_lookup', 'email_lookup_iv', 'email_lookup_key', 'last_visit'], admin_users: ['last_login'], feedback: [], feedback_answers: [],
+    questions: [], question_options: [], pledge_likes: [], lost_found_reports: [], archived_leaves: [], visitor_archives: [], deleted_record_counts: [], vip_management: [], schema_migrations: [] };
+const MUST_HOLD = ['users', 'admin_users', 'feedback', 'feedback_answers', 'questions', 'lost_found_reports', 'schema_migrations'];
+const sha = (value) => crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
+async function contents(appDir) {
+    return withDatabase(appDir, async (conn) => {
+        const lines = [];
+        let empty = 0;
+        for (const [table, skip] of Object.entries(COMPARED)) {
+            const [rows] = await conn.query({ sql: `SELECT * FROM \`${table}\``, dateStrings: true });
+            const kept = rows.map((row) => Object.entries(row).filter(([column]) => !skip.includes(column))).map((row) => JSON.stringify(row)).sort();
+            if (!rows.length && MUST_HOLD.includes(table)) empty++;
+            lines.push(`${table} ${rows.length} ${sha(kept.join('\n'))}`);
+        }
+        const [tables] = await conn.query('SHOW TABLES');
+        const made = [];
+        for (const name of tables.map((t) => Object.values(t)[0]).sort()) {
+            const [[one]] = await conn.query(`SHOW CREATE TABLE \`${name}\``);
+            // after a dump and a reload MySQL 8 also prints the character set in front of the collation it belongs to
+            made.push(one['Create Table'].replace(/ AUTO_INCREMENT=\d+/, '').replace(/ CHARACTER SET \w+(?= COLLATE )/g, ''));
+        }
+        lines.push(`structure ${made.length} ${sha(made.join('\n'))}`);
+        const uploads = path.join(appDir, 'uploads');
+        const files = fs.readdirSync(uploads, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).sort();
+        lines.push(`photos ${files.length} ${sha(files.map((f) => `${path.relative(uploads, f)} ${sha(fs.readFileSync(f))}`).join('\n'))}`);
+        console.log(lines.join('\n'));
+        return empty || !files.length ? 1 : 0; // two empty databases are equal too, and that would prove nothing
+    });
 }
 
 (async () => {
     const [cmd, a, b, c] = process.argv.slice(2);
     if (cmd === 'login') { console.log(await login(Number(a), b, c)); process.exit(0); }
     if (cmd === 'marker') process.exit(await marker(a, b));
+    if (cmd === 'visitor') process.exit(await visitor(a, b));
+    if (cmd === 'contents') process.exit(await contents(a));
     if (cmd === 'scanner') { console.log(await scanner(Number(a), b, c)); process.exit(0); }
-    console.log('usage: kiosk-check.js login <port> <user> <ENV_NAME> | marker add|has <appDir> | scanner <port> <user> <ENV_NAME>');
+    console.log('usage: kiosk-check.js login <port> <user> <ENV_NAME> | marker add|has <appDir> | visitor add|opens <appDir> | contents <appDir> | scanner <port> <user> <ENV_NAME>');
     process.exit(2);
 })().catch((e) => { console.error(e.message); process.exit(1); });
 // <Jun Kai end>
