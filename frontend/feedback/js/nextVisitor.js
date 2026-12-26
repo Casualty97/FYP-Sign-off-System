@@ -95,7 +95,7 @@ function endsWith(name, owner) {
 }
 ['loadCountdownTimer', 'ensureFaceDetectionReady', 'detectFaceInCurrentFrame', 'getCurrentFaceAccessoryLandmarks', 'waitForBackgroundIfNeeded', 'wait']
     .forEach((name) => endsWith(name, () => stream)); // the steps of the camera page: `stream` is one stay on it
-endsWith('detectFaceInImageData', () => document.getElementById('photo-input').files[0] || {}); // the photo that was picked
+endsWith('detectFaceInImageData', () => document.getElementById('photo-input').files[0]); // the photo that was picked
 
 // The camera app of a tablet can hand over its photo after the page went back to the start: that photo is nobody's.
 document.addEventListener('change', (event) => {
