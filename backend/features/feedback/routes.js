@@ -875,7 +875,13 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
 });
 
 // Retry sending email for feedback entry
-router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => { // <Jun Kai/> signed-in admins only
+// <Jun Kai start> signed-in admins only. "Send the email again" on the journey sheet (frontend/admin/js/maintenanceSignOff.js)
+// refused: nothing was sent, and error is a sentence for staff. Without it nobody knows whether it was sent, and error is what
+// the mail server said, which can hold the address of the visitor
+const sendingAgain = new Set(); // the records whose email is on its way now, so a second press or page does not send another one
+router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
+    const refuse = (status, why) => res.status(status).json({ success: false, refused: true, error: `${why}, so nothing was sent.` });
+    // <Jun Kai end>
     const { id } = req.params;
     
     const query = `
@@ -886,13 +892,11 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     `;
     
     db.get(query, [id], async (err, feedback) => {
-        if (err || !feedback) {
-            return res.status(404).json({ error: 'Feedback not found' });
-        }
-        
-        if (!feedback.email_encrypted) {
-            return res.status(400).json({ error: 'No email address' });
-        }
+        // <Jun Kai start>
+        if (err) return refuse(500, 'The record could not be read');
+        if (!feedback) return refuse(404, 'The record is not there any more');
+        if (!feedback.email_encrypted) return refuse(400, 'No email address is stored');
+        // <Jun Kai end>
         
         // Decrypt email for sending
         let email;
@@ -900,8 +904,12 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             email = auth.decryptEmail(feedback.email_encrypted);
         } catch (error) {
             console.error('❌ Failed to decrypt email:', error);
-            return res.status(500).json({ error: 'Failed to decrypt email' });
+            return refuse(500, 'The stored address could not be read'); // <Jun Kai/>
         }
+        // <Jun Kai start>
+        if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'This email is being sent right now, so it was not sent a second time.' });
+        sendingAgain.add(feedback.id);
+        // <Jun Kai end>
         
         const photoFilename = feedback.processed_photo_path 
             ? feedback.processed_photo_path.split('/').pop()
@@ -967,6 +975,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             } else {
                 res.json({
                     success: false,
+                    refused: Boolean(emailResult.refused || emailResult.switchedOff), // <Jun Kai/> the limit of the kiosk, or both emails are switched off
                     error: emailResult.error
                 });
             }
@@ -975,6 +984,8 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 success: false,
                 error: error.message
             });
+        } finally {
+            sendingAgain.delete(feedback.id); // <Jun Kai/>
         }
     });
 });

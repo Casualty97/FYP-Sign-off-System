@@ -115,7 +115,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RP Xperience Centre Sign-Off · Administration</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310b981'/%3E%3Cpath d='M22.5 9.5c-6.5 0-11 3.6-11 9.2 0 .8.1 1.5.3 2.2 1.6-3.1 4.4-5.4 8.2-6.6-3.3 2-5.6 4.8-6.9 8.4 1.1.5 2.4.8 3.7.8 5.6 0 8.2-5.2 8.2-11.6 0-.8-.1-1.6-.2-2.4h-2.3z' fill='%23fff'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="/admin/admin.css?v=asset-range-alarm-2">
+    <link rel="stylesheet" href="/admin/admin.css?v=answer-on-top-1">
     <!-- <Jun Kai start> Light / Dark mode: runs before the page is drawn, so a dark page never flashes white -->
     <script src="/admin/js/colorScheme.js"></script>
     <!-- <Jun Kai end> -->
@@ -4124,12 +4124,13 @@
                     <section class="mt-card mt-sign" id="mt-sign" aria-labelledby="mt-sign-title">
                         <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span><button type="button" class="ui-link" id="mt-sign-all" hidden>See all</button></div>
                         <div class="rf-list" id="mt-sign-list"><p class="mt-soft">Loading the recent feedback…</p></div>
+                        <p class="mt-soft rf-tree" id="mt-sign-tree" hidden></p>
                     </section>
                     <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->
                     <div class="mt-shade" id="mt-shade" hidden></div>
                     <aside class="mt-file" id="mt-file" role="dialog" aria-modal="true" aria-labelledby="mt-file-title" hidden></aside>
-                    <!-- the journey of one feedback: each step on the server with its time, then the visitor's screen, the email and the walls -->
-                    <dialog class="rf-sheet" id="mt-journey" aria-labelledby="mt-journey-title"><div class="rf-sheet-in" id="mt-journey-in"></div></dialog>
+                    <!-- the journey of one feedback: the answer, its email and its leaf, and each step on the server with its time -->
+                    <dialog class="rf-sheet" id="mt-journey" aria-labelledby="mt-journey-title"><div class="rf-sheet-in" id="mt-journey-in"></div><p class="ui-sr-only" id="mt-journey-say" role="status"></p></dialog>
                     <!-- the detection settings drawer and the approve dialog (incidents.js) -->
                 <div id="incidents-page" class="mt-incidents">
                     <!-- the detection settings: a drawer from the right in two columns (a modal dialog: Esc or Close discards the unsaved changes) -->
@@ -5670,6 +5671,7 @@
     <script src="/admin/js/maintenanceIncidents.js"></script>
     <script src="/admin/js/maintenanceTimeline.js"></script>
     <script src="/admin/js/maintenanceReliability.js"></script>
+    <script src="/admin/js/signOffWords.js"></script>
     <script src="/admin/js/maintenanceSubmissions.js"></script>
     <script src="/admin/js/maintenanceSignOff.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->

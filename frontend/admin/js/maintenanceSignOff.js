@@ -53,8 +53,60 @@ async function rfAsk(key, how) {
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
-    // "Try again" is gone once there is an answer
-    if (again && !document.activeElement?.closest?.('#mt-journey')) document.querySelector('#mt-journey .mt-x')?.focus({ preventScroll: true });
+    if (again) rfHoldFocus(); // "Try again" is gone once there is an answer
+}
+
+// the button that had the keyboard was drawn again or is gone: it stays in the sheet
+function rfHoldFocus() {
+    if (!rf.openId || document.activeElement?.closest?.('#mt-journey')) return;
+    (document.querySelector('#mt-journey [data-rf="resend"]') || document.querySelector('#mt-journey .mt-x'))?.focus({ preventScroll: true });
+}
+
+// The next action of the open journey: a page of the admin, the fault about the wall, or the answer at the top of this page.
+// A journey that came from a link does not go back to where it came from then
+function rfGo({ to, id }) {
+    rfLeave();
+    if (to !== 'fault' && to !== 'band') { showPage(to); return; }
+    rfAddress(null, 'maintenance');
+    if (to === 'fault') mtShowIncident(id);
+    else document.getElementById('mt-band')?.scrollIntoView({ block: 'center' });
+}
+
+// "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email,
+// and the server writes down only one that went out, so what became of this one is kept here, by the feedback number
+async function rfResend() {
+    const t = rf.openTrace, id = String(t.feedback_id), link = rfLink(t);
+    if (rf.asksFirst || rf.mails.get(id)?.state === 'sending') return;
+    rf.asksFirst = true;
+    const go = await uiConfirm({
+        title: 'Send the thank you email now?', confirmText: 'Send it',
+        message: 'It goes to the address that is stored for this sign off. The visitor may get it twice. '
+            + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address on the Feedback page first.' : 'Ask a system admin to check the address first.')
+    });
+    rf.asksFirst = false;
+    rfHoldFocus();
+    if (!go) return;
+    const put = (state, text) => {
+        rf.mails.set(id, { state, text });
+        rfPaintSheet();
+        const say = document.getElementById('mt-journey-say');
+        if (say && rf.openTrace && String(rf.openTrace.feedback_id) === id) say.textContent = text;
+    };
+    put('sending', 'Sending it. A slow mail server can take up to 2 minutes.');
+    let answer = null, status = 0;
+    try {
+        const response = await fetch('/api/feedback/feedback/' + encodeURIComponent(id) + '/retry-email', { method: 'POST' });
+        status = response.status;
+        answer = await response.json();
+    } catch { /* told below */ }
+    const at = miClock(new Date(rfNow()).toISOString());
+    // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
+    if (status === 401 || status === 412) { rf.mails.delete(id); rfPaintSheet(); }
+    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Wait 2 minutes, then look here again.');
+    else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written down, so this line will not say it later.'));
+    else put('not', answer.refused ? answer.error : 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.');
+    rfHoldFocus();
+    if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
 }
 
 // at its last reading this journey could still change

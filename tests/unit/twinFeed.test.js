@@ -416,7 +416,8 @@ test('a journey number needs its arrival too, and finds the row of a late save t
 });
 
 test('sheets that stay open on several PCs while MySQL is slow: each question is out only once', async (t) => {
-    const settings = { read: () => ({ treeStage: 4 }) }, pages = (of) => Promise.all([1, 2, 3, 4, 5].map(() => twinFeed.signOff(of, { settings, wall: () => ({ state: 'off' }) }).catch((error) => error.code)));
+    // a number of leaves that no test before this one asked for, or its answer would still be shared
+    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 14 }) }, pages = (of) => Promise.all([1, 2, 3, 4, 5].map(() => twinFeed.signOff(of, { settings, wall: () => ({ state: 'off' }) }).catch((error) => error.code)));
     const spin = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
     const rounds = async (of) => { const said = []; for (let i = 0; i < 10; i += 1) { const all = pages(of); await spin(); t.mock.timers.tick(8000); said.push(await all); } return said; };
     let ends = [];

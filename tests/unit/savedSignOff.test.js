@@ -25,7 +25,7 @@ const page = vm.createContext({
     miEsc: String, miMs: (v) => (v ? new Date(v).getTime() : null), miStamp: () => 'today', miClock: () => 'now', uiIcon: () => '',
     maintenanceTwinPlan: { usual: () => null }
 });
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceSubmissions.js'), 'utf8'), page);
+for (const name of ['signOffWords', 'maintenanceSubmissions']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/' + name + '.js'), 'utf8'), page);
 
 // the two lines about the leaf and the email that the server sends with the row, a while after the sign off. The feedback
 // itself is still there, the rest cannot be read
@@ -475,10 +475,10 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     const unknown = await text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
     assert.match(unknown, /broke before it confirmed the save/);
     assert.match(unknown, /Leaf Not known, because it is not known whether this sign off was saved\./);
-    assert.match(unknown, /To check Search the visitor's name on the Feedback page\./);
+    assert.match(unknown, /It is not known whether this was saved .*Look on the Feedback page .*If the name of the visitor is listed there, it was saved\./);
     assert.match(unknown, /Email None was sent, because the visitor was not told/);
     assert.match(error, /Email None was sent, because the visitor was not told/);
-    assert.doesNotMatch(error, /To check/);
+    assert.doesNotMatch(error, /Look on the Feedback page/);
     assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
     assert.doesNotMatch(unknown, /sign off was not saved|Feedback 43/);
     assert.match(await text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);

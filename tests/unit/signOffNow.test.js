@@ -310,7 +310,8 @@ const LITTER = 'I pledge to bin my litter.';
 const trace = (more) => ({ id: 9, feedback_id: 25, outcome: 'saved', received_at: date(T - 50), committed_at: date(T), save_ms: 40, email_state: 'sent', email_ms: 4000, wall2d_at: null, wall3d_at: date(T + 4000), ...more });
 const rowsOf = (n = 40) => Array.from({ length: n }, (_, i) => ({ id: i + 1, is_active: 1, comment: LITTER, answers: ['Fine', '5'], archive_status: 'not_archived', created_at: date(T + (i - 24) * MIN), email_sent_at: null }));
 // as MySQL: a row has only the columns that the question names, and a column that the table does not have is an error
-const only = (sql, rows) => rows.map((row) => Object.fromEntries(sql.slice(7, sql.search(/\sFROM\s/)).split(/,\s*(?![^(]*\))/).map((column) => {
+const ADDRESS = "EXISTS (SELECT 1 FROM users u WHERE u.id = feedback.user_id AND u.email_encrypted != '')"; // is an address stored
+const only = (text, rows, sql = text.replace(ADDRESS, 'address')) => rows.map(({ address = 1, ...rest }) => ({ address, ...rest })).map((row) => Object.fromEntries(sql.slice(7, sql.search(/\sFROM\s/)).split(/,\s*(?![^(]*\))/).map((column) => {
     const [, from, name] = /^(?:al\.)?(.+?)(?: AS (\w+))?$/.exec(column.trim());
     const value = /^GROUP_CONCAT/.test(from) ? row.answers.join(' ').slice(0, 1024) : /^JSON_ARRAYAGG/.test(from) ? row.answers : row[from];
     if (value === undefined) throw new Error('Unknown column ' + from);
