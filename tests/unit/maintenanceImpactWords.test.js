@@ -30,6 +30,9 @@ test('a quiet incident says nobody sent a sign off, and never turns it into miss
 test('the counts are worded with what happened to each sign off', () => {
     const out = words.during(base({ during: { received: 5, saved: 2, limit: 1, failed: 2, emailsSent: 2, emailsFailed: 1, slowestMs: 8400 } }), ctx);
     assert.equal(out.lead, '2 of 5 sign offs sent while this incident was open were saved.');
+    const errors = (saved, answeredError) => words.during(base({ during: { ...base().during, received: saved, saved, answeredError } }), ctx).lines[0];
+    assert.match(errors(3, 2), /^2 of the saved ones got an error as the answer after the save\. No thank you email is recorded for them, and/);
+    assert.match(errors(3, 1), /^1 of the saved ones got .* is recorded for it, and/);
     assert.equal(out.lines[0], '2 sign offs failed: the save went wrong, or the visitor left the screen before it went through.');
     assert.match(out.lines[1], /^1 sign off was stopped by the daily limit/);
     assert.equal(out.lines[2], 'Thank you emails: 2 sent, 1 failed.');
@@ -84,6 +87,29 @@ test('a kiosk server incident words its proof by the kiosk server or a wall scre
         ['The first sign off through the kiosk server was saved 9 min after it ended (16:19).']);
     assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after(null) }), ctx),
         ['No sign off went through the kiosk server or reached a wall screen in the hour after it ended.']);
+});
+
+test('sign offs that this server knows of and could not record are said with their number, never "no visitor"', () => {
+    const none = base().during, look = "To check one, search the visitor's name on the Feedback page.";
+    const one = words.during(base({ notRecorded: 1 }), ctx);
+    assert.equal(one.lead, 'The one sign off sent while this incident was open is not known to be saved.');
+    assert.equal(one.lines[0], '1 sign off is not in the records, so this file cannot say whether it was saved. ' + look);
+    assert.deepEqual(one.soft, []);
+    const two = words.during(base({ notRecorded: 2, during: { ...none, received: 3, saved: 2, failed: 1 } }), ctx);
+    assert.equal(two.lead, 'At least 2 of 5 sign offs sent while this incident was open were saved.');
+    assert.equal(two.lines[0], '2 sign offs are not in the records, so this file cannot say whether they were saved. ' + look);
+    const both = words.during(base({ notRecorded: 2, during: { ...none, received: 1, unknown: 1 } }), ctx);
+    assert.equal(both.lead, 'None of the 3 sign offs sent while this incident was open is known to be saved.');
+    assert.equal(both.lines.join(' ').split(look).length, 2, 'where to look is said once');
+    // rows can be lost while the database is down, and the first lines of the file show this sentence alone
+    const only = 'The database was down in this time, so only the sign offs that the server knows of are counted: ', were = ' sent while this incident was open ';
+    const down = (during, more) => words.during(base({ databaseDown: true, during: { ...none, ...during }, ...more }), ctx).lead;
+    assert.equal(down({ received: 4, saved: 4 }), only + '4 of 4 sign offs' + were + 'were saved.');
+    assert.equal(down({ received: 2, failed: 2 }), only + '0 of 2 sign offs' + were + 'were saved.');
+    assert.equal(down({ received: 3, saved: 2 }, { notRecorded: 2 }), only + 'at least 2 of 5 sign offs' + were + 'were saved.');
+    assert.equal(down({ received: 1, unknown: 1 }), only + 'the one sign off' + were + 'is not known to be saved.');
+    assert.equal(down({ received: 1, unknown: 1 }, { notRecorded: 2 }), only + 'none of the 3 sign offs' + were + 'is known to be saved.');
+    assert.match(words.during(base(), ctx).lead, /^No visitor sign off was recorded/);
 });
 
 test('sign offs that could not be recorded are said so, with no number', () => {
