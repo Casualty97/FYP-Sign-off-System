@@ -20,7 +20,7 @@ const WIDTHS = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278,
 // text: in the bytes of the PDF
 const widthOf = (text) => [...text].reduce((sum, letter) => sum + (WIDTHS[letter.charCodeAt(0) - 32] || 1015), 0) / 100; // at 10 points
 
-const FONTS = path.join(process.env.SystemRoot || 'C:\\Windows', 'Fonts');
+const FONTS = 'C:/Windows/Fonts';
 const hasFont = (...names) => names.some((name) => fs.existsSync(path.join(FONTS, name)));
 // A missing font gives empty boxes and no error, so only the languages of the kiosk are drawn, and only with their font here
 function canDraw(text) {
