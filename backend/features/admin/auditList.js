@@ -26,7 +26,7 @@ const ACTIONS = {
     ADD: (a) => /ADD_|^SAVE_|^CREATE_|^RESTORE_|UPLOADED/.test(a),
     EDIT: (a) => /EDIT_|UPDATE|^RENAME_|^VIEW_LAYOUT_/.test(a) || (setting(a) && !ACTIONS.ADD(a) && !ACTIONS.DELETE(a)),
     DOWNLOAD: (a) => /DOWNLOAD|EXPORT/.test(a) && !/UNLOCK/.test(a), // DATA_EXPORT_UNLOCKED is a password, not a file
-    VIEW: (a) => /^VIEW_|DECRYPT/.test(a) && !/^VIEW_LAYOUT_/.test(a), // VIEW_LAYOUT_HEALTH is a changed page layout
+    VIEW: (a) => (/^VIEW_/.test(a) || /DECRYPT/.test(a)) && !/^VIEW_LAYOUT_/.test(a), // VIEW_LAYOUT_HEALTH is a changed page layout
     ARCHIVE: (a) => /ARCHIVE/.test(a) && !/NOT_ARCHIVED/.test(a)
 };
 const actionsOf = (group, names) => names.filter((name) => ACTIONS[group](name));
