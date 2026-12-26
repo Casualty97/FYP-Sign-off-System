@@ -78,7 +78,7 @@ function selectFirstFrame() {
 // showFlowPage() (flowPages.js) calls this before it opens a page.
 function pageOpens(pageId) {
     userData = { ...userData }; // a framed photo that the page before still makes finds nobody (`mine` in overlays.js)
-    if (pageId !== 'photo-page') leaveCamera();
+    leaveCamera(); // the camera page opens it again by itself
     // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
     if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();
     if (pageId === 'details-page' && performance.now() - questionsAskedAt > QUESTIONS_PAUSE_MS) askForQuestions();
@@ -107,7 +107,7 @@ document.addEventListener('change', (event) => {
 document.querySelectorAll('form, #photo-input').forEach((element) => { element.autocomplete = 'off'; });
 
 // ==================== THE CAMERA ====================
-let cameraAsk = 0; // the newest request for the camera
+let cameraAsk = 0; // one more with every page that opens, so an older request for the camera is known
 
 // The camera and everything that waits for it ends with the camera page.
 function leaveCamera() {
@@ -120,10 +120,10 @@ function leaveCamera() {
     if (faceDetectionReady) updateFaceDetectionStatus('Face detection ready.', 'success');
 }
 
-// initializeCamera() (photo.js) opens the camera with this. A camera that opens after its visitor has left the page, or
-// after a newer request, is closed again, and nobody hears of it.
+// initializeCamera() (photo.js) opens the camera with this. A camera that opens after its visitor has left the page is
+// closed again, and nobody hears of it.
 async function openCamera(constraints) {
-    const mine = cameraAsk += 1;
+    const mine = cameraAsk;
     let opened = null;
     try {
         opened = await navigator.mediaDevices.getUserMedia(constraints);
@@ -163,7 +163,6 @@ async function askForQuestions() {
         questionsPause = Math.min(questionsPause * 2, QUESTIONS_LONGEST_PAUSE_MS);
         return;
     }
-    questionsPause = QUESTIONS_PAUSE_MS;
     questionsButton.innerHTML = questionsButtonContent;
     questionsButton.disabled = false;
     setText('continue-to-pledge-text', translations[currentLanguage].continueToPledge);

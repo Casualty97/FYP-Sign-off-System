@@ -509,6 +509,7 @@ function launchVisitorMilestoneConfetti(visitorNumber) {
 }
 
 async function setupVisitorMilestone(data = {}) {
+    const mine = userData; // <Jun Kai/>
     let visitorNumber = Number(data.visitorNumber);
     const optimisticPledgeCount = userData.pledgeSkipped ? 0 : 1;
 
@@ -517,6 +518,7 @@ async function setupVisitorMilestone(data = {}) {
 
     try {
         const snapshot = await fetchCelebrationImpactSnapshot();
+        if (mine !== userData) return; // <Jun Kai/> the next visitor is here
         if (!Number.isFinite(visitorNumber) || visitorNumber <= 0) {
             // Fall back to the refreshed tree count if the submit response has no visitor number - changes made by nick
             visitorNumber = Math.max(1, Number(snapshot.treeLeaves || 0));

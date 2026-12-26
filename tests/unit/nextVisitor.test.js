@@ -36,8 +36,8 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
         body: makeElement('body'), documentElement: Object.assign(makeElement('html'), { style: { setProperty() {} } }), addEventListener: (type, work) => { documentListeners[type] = work; }, getElementById: get, createElement: (tag) => makeElement(tag),
         querySelector: (selector) => (selector === '#questions-container .question-group' ? lists.groups[0] || null : get(selector)),
         querySelectorAll: (selector) => {
-            if (selector.startsWith('form')) return lists.form;
-            if (selector.startsWith('#questions-container input')) return lists.hidden;
+            if (selector.startsWith('form')) return selector.includes('#photo-input') ? [...lists.form, get('photo-input')] : lists.form;
+            if (selector.startsWith('#questions-container input')) return lists.hidden.slice(0, selector.includes('#pledge-topic') ? 2 : 1);
             if (selector.startsWith('#pledge-preview-category, ')) return selector.split(', ').map((part) => get(part.replace('#', '')));
             if (selector === '.selected') return lists.selected.concat(lists.frames).filter((element) => element.classList.contains('selected'));
             if (selector === '.theme-option') return lists.frames;
@@ -186,8 +186,18 @@ test('a preview that is drawn late goes into a picture that is no longer on the 
     assert.equal(page.get('preview-photo').src, '');
 });
 
+test('every text that says who was here is emptied, and so is what the face check said', () => {
+    const page = openPage();
+    const texts = ['pledge-preview-category', 'pledge-preview-text', 'pledge-preview-focus', 'confirm-pledge', 'confirm-name', 'confirm-email', 'confirm-questions', 'confirm-theme', 'thankyou-message', 'visitor-milestone-panel', 'celebration-badge-name',
+        'celebration-keepsake-copy', 'celebration-tree-leaves', 'passport-title', 'journey-passport small', 'passport-summary', 'passport-collected-badges', 'passport-recent-visits'];
+    for (const id of [...texts, 'upload-face-detection-status']) page.get(id).textContent = 'of A';
+    page.run('submitAnother()');
+    assert.deepEqual(texts.filter((id) => page.get(id).textContent), []);
+    assert.equal(page.get('upload-face-detection-status').textContent, 'Upload a photo to run face detection.');
+});
+
 test('Back inside the steps keeps everything of the visitor who is still here', () => {
-    for (const [from, way, to] of [['feedback-page', 'goBackToDetails()', 'details-page'], ['pledge-page', 'goBackToFeedback()', 'feedback-page'], ['file-upload-page', 'goBackToPledge()', 'pledge-page'], ['confirmation-page', 'goBackToStyle()', 'style-page']]) {
+    for (const [from, way, to] of [['feedback-page', 'goBackToDetails()', 'details-page'], ['pledge-page', 'goBackToFeedback()', 'feedback-page'], ['file-upload-page', 'goBackToPledge()', 'pledge-page'], ['style-page', "showFlowPage('confirmation-page')", 'confirmation-page'], ['confirmation-page', 'goBackToStyle()', 'style-page']]) {
         const page = openPage();
         page.run(`showFlowPage('${from}')`);
         visitorA(page);
@@ -264,7 +274,8 @@ test('without any photo frame the page still goes back to the start', () => {
 });
 
 test('the browser is told not to fill in the forms again', () => {
-    assert.equal(openPage().lists.form[0].autocomplete, 'off');
+    const page = openPage();
+    assert.deepEqual([page.lists.form[0].autocomplete, page.get('photo-input').autocomplete], ['off', 'off']);
 });
 
 test('Back from the pledge board: the thank you page of the visitor before does not come back', () => {
@@ -401,6 +412,36 @@ test('the closed screen ends the visit behind it, its camera too', async () => {
     assert.equal(camera.track.readyState, 'ended');
     assert.equal(page.run('userData.name'), undefined);
     assert.equal(page.shown(), 'start');
+});
+
+test('the closed screen at the start page clears nothing again and again, and the offline screen keeps the visit', async () => {
+    for (const [open, screen] of [['start', 'closed'], ['pledge-page', 'offline']]) {
+        const page = openPage();
+        if (open !== 'start') page.run(`showFlowPage('${open}'); userData.name = 'Visitor A'`); else page.run('showLandingPages()');
+        page.run('let cleared = 0; { const clear = clearVisitor; clearVisitor = () => { cleared += 1; clear(); }; }');
+        let cover = null;
+        page.context.document.body.appendChild = (element) => { cover = element; };
+        page.answer = async (url) => { if (screen === 'offline') throw new Error('no server'); return { ok: true, json: async () => (url === '/api/status' ? { online: true, open: false, startedAt: 'x' } : {}) }; };
+        vm.runInContext(fs.readFileSync(path.join(JS, 'heartbeat.js'), 'utf8'), page.context, { filename: 'heartbeat.js' });
+        await page.pass(5 * 60000);
+        assert.equal(cover?.dataset.kind, screen);
+        assert.deepEqual([page.run('cleared'), page.shown(), page.run('userData.name')], [0, open, open === 'start' ? undefined : 'Visitor A']);
+    }
+});
+
+test('the visitor number of the thank you page before does not come up on the one of the next visitor', async () => {
+    const page = openPage();
+    const waiting = [];
+    page.wait = () => new Promise((resolve) => waiting.push(resolve));
+    page.run("fetchCelebrationImpactSnapshot = () => given.wait(); showFlowPage('thankyou-page'); setupVisitorMilestone({ visitorNumber: 13 }); submitAnother(); showFlowPage('thankyou-page'); setupVisitorMilestone({ visitorNumber: 14 })");
+    const text = () => page.get('visitor-milestone-panel').innerHTML;
+    waiting[1]({ totalPledges: 5 });
+    await settle();
+    assert.match(text(), /#14!/);
+    const own = text();
+    waiting[0]({ totalPledges: 5 });
+    await settle();
+    assert.equal(text(), own);
 });
 
 // ---------------------------------------------------------------- photos that end late
@@ -845,6 +886,16 @@ test('the next visitor does not wait for the pause, and two requests never run a
     await settle();
     assert.equal(page.lists.groups.length, 1);
     assert.equal(page.asked().length, 5);
+});
+
+test('only the first page of a visitor asks for the questions, the other steps do not', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    page.run('loadFeedbackQuestions()');
+    await page.pass(85000);
+    page.run("showFlowPage('pledge-page'); showFlowPage('feedback-page')");
+    await settle();
+    assert.equal(page.asked().length, 4);
 });
 
 test('questions that are there are not asked for again, whoever starts', async () => {
