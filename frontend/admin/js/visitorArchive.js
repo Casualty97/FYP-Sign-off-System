@@ -650,7 +650,10 @@ function vaUpdateDirty() {
     discard.hidden = !dirty;
     if (bar.hidden === open) {
         bar.hidden = !open;
-        if (dirty) vaAnnounce('Unsaved changes.');
+        if (dirty) {
+            vaAnnounce('Unsaved changes.');
+            document.activeElement?.scrollIntoView?.({ block: 'nearest' }); // the bar can come up over the field that was just changed
+        }
     }
     if (!open && vaSaveConfirm) vaEndConfirm();
     vaRenderNextRun();

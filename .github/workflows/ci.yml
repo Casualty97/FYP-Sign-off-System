@@ -25,6 +25,12 @@ permissions:
 env:
   FORCE_COLOR: '0'
 
+# <Jun Kai start>
+# Now and then the download of the code stands still for minutes, and a job runs into its time limit because of it (three
+# runs from 23 to 26 December 2026). In the jobs that load all files, the two GIT_HTTP_LOW_SPEED settings make git give up
+# a download that brought less than 1000 bytes a second for 30 seconds, and actions/checkout tries it again. The jobs with a
+# sparse checkout must not have them: their files come in a second step that actions/checkout does not repeat.
+# <Jun Kai end>
 jobs:
   # ------------------------------------------------------------------ which areas changed
   changes:
@@ -38,6 +44,7 @@ jobs:
       install: ${{ steps.filter.outputs.install }} # <Jun Kai/>
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
       - id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4, pinned to the commit
         with:
@@ -54,6 +61,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/scripts/scan-report.js' # <Jun Kai/>
               - '.github/scripts/ci-summary.js' # <Jun Kai/>
+              - '.github/scripts/scan-pages.js' # <Jun Kai/>
             # <Jun Kai start> what the offline package and its install test depend on
             install:
               - 'scripts/install/**'
@@ -106,6 +114,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
         with:
           fetch-depth: 0
       - name: Install gitleaks
@@ -219,8 +228,14 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # the first start of Python on a new runner is slow, and the test of the asset scanner gives it 5 seconds
-      - run: python --version
+      # The test of the asset scanner gives Python 5 seconds to start, and the first real start on a new runner once needed
+      # more. The likely reason is that the library of Python is read for the first time then: on 30 runners that took up to
+      # 2.8 s, and every later start at most 0.2 s, also in the middle of the tests. So the command of that test and the
+      # modules of scanner.py run here once. "python --version" answered in 0.7 s on the runner where the test had no time
+      - name: The slow first start of Python
+        run: |
+          python -c "import sys; print(sys.executable)"
+          python -c "import asyncio, json, sys, threading"
       - name: Unit tests
         id: tests
         run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
@@ -412,7 +427,7 @@ jobs:
   # Scan 3 of 3, the running servers: both servers are started on the runner and OWASP ZAP (a web security
   # scanner) opens the pages a visitor or an attacker can reach without signing in. It only reads the answers
   # (missing security headers, weak cookies, leaked details); it sends no attacks. Listed in the run summary,
-  # full reports in the "zap-reports" download. ZAP_PAGES is the one list of the pages: the scan step works through it and
+  # full reports in the "zap-reports" download. ZAP_PAGES is the one list of the pages: scan-pages.js works through it and
   # scan-report.js expects exactly one new report for each of them.
   app-scan:
     needs: [changes]
@@ -471,25 +486,13 @@ jobs:
           done
           cat logs/scan-server.log
           echo "::error::the servers did not start within 2 minutes"; exit 1
-      # Three scans at a time. Each one gets a folder of its own, because ZAP writes its plan (zap.yaml) next to the report.
-      # -m 2: the search for links may take up to 2 minutes, so a scan that shares the runner is not cut short
+      # Three scans at a time. A page whose scan ended without an answer is scanned once more (scan-pages.js says when)
       - name: Scan the pages that need no sign-in
         run: |
           docker pull --quiet ghcr.io/zaproxy/zaproxy:stable
-          scan() { # name=address
-            name="${1%%=*}"; url="${1#*=}"; own="$PWD/zap-work/$name"
-            mkdir -p "$own"; chmod 777 "$own"
-            code=0
-            docker run --rm --user root --network host -v "$own:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
-              zap-baseline.py -t "$url" -m 2 -I -J "$name.json" -r "$name.html" > "$own/output.log" 2>&1 || code=$?
-            mv "$own/$name.json" "$own/$name.html" zap/ || true
-            echo "$code" > "zap/$name.exit"
-          }
-          export -f scan
-          # a page that does not answer would leave a report without findings, so each page is opened once first
+          # the scanner also gives a normal report for a page that answers with an error (404, 500), so each page is opened once first
           for page in $ZAP_PAGES; do curl -skfL --max-time 20 -o /dev/null "${page#*=}" || { echo "::error::${page%%=*} does not answer"; exit 1; }; done
-          date +%s%3N > zap/started
-          echo "$ZAP_PAGES" | grep = | xargs -P 3 -I{} bash -c 'scan "$1"' _ {}
+          node .github/scripts/scan-pages.js zap zap-work
           for log in zap-work/*/output.log; do echo "::group::$log"; cat "$log"; echo "::endgroup::"; done
       - name: List the findings
         if: always()
@@ -502,7 +505,8 @@ jobs:
             zap/*.html
             zap/*.json
             zap/*.exit
-            zap-work/*/output.log
+            zap/*.first
+            zap-work/*/*.log
             logs/scan-server.log
           retention-days: 14
           if-no-files-found: ignore
@@ -519,6 +523,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
       - name: Passphrase lock and installer checks (no install)
         shell: powershell
         run: |
@@ -532,15 +537,26 @@ jobs:
   # everything back, a refused older package, an export, an uninstall that keeps the data, a reinstall that finds
   # it, a full uninstall, a laptop install that loads the exported data, and a failed fresh install. After every
   # uninstall it checks that no folder, service, firewall rule, shortcut, scheduled task or program is left.
+  # On one runner this took up to 10 minutes, so three share the sections (the script says which part does what). Each part
+  # builds the package itself, so it waits for no other job. ci-summary proves that the parts together did every section.
   package:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 75
+    outputs:
+      part1: ${{ steps.flow.outputs.part1 }}
+      part2: ${{ steps.flow.outputs.part2 }}
+      part3: ${{ steps.flow.outputs.part3 }}
     env:
       KIOSK_ADMIN_PASSWORD: ci-only-admin-password # gitleaks:allow
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
         with:
           fetch-depth: 0 # the build number is the number of commits
       - uses: actions/setup-node@v7
@@ -555,9 +571,10 @@ jobs:
       - name: Build the offline package
         run: node scripts/install/build-package.js --out C:\rpkb
       - name: Install, update, failed updates, uninstall, nothing left
+        id: flow
         shell: powershell
         run: |
-          .\tests\install\package-flow.ps1 -Dist C:\rpkb\dist
+          .\tests\install\package-flow.ps1 -Dist C:\rpkb\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Package size
         if: always()
@@ -579,28 +596,33 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: install-logs
+          name: install-logs-${{ matrix.part }}
           path: install-logs
           retention-days: 7
           if-no-files-found: ignore
 
   # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. In one
-  # piece it took 6 and 11 minutes, so three runners share the cuts, and ci-summary proves that they did all of them.
+  # piece it takes about 14 minutes, so six runners share the work, and ci-summary proves that they did all of it. With
+  # three, one part had so little room left that a slow download made it run into its limit of 15 minutes.
   power-cut:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     timeout-minutes: 15
     outputs:
       part1: ${{ steps.cuts.outputs.part1 }}
       part2: ${{ steps.cuts.outputs.part2 }}
       part3: ${{ steps.cuts.outputs.part3 }}
+      part4: ${{ steps.cuts.outputs.part4 }}
+      part5: ${{ steps.cuts.outputs.part5 }}
+      part6: ${{ steps.cuts.outputs.part6 }}
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
       - name: Every state a power cut can leave (no install)
         id: cuts
         shell: powershell
@@ -608,15 +630,24 @@ jobs:
           .\tests\install\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-  # Updates whose database change fails or is killed, and the backup that is loaded back (tests/install/put-back.ps1). It
-  # builds the package a second time: that takes less than two minutes, and waiting behind the job above about nine.
+  # Updates whose database change fails or is killed, and the backup that is loaded back (tests/install/put-back.ps1). In
+  # three parts and with a package of its own for each, like the job "package".
   put-back:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      part1: ${{ steps.back.outputs.part1 }}
+      part2: ${{ steps.back.outputs.part2 }}
+      part3: ${{ steps.back.outputs.part3 }}
     steps:
       - uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
         with:
           fetch-depth: 0 # the build number is the number of commits
       - uses: actions/setup-node@v7
@@ -631,9 +662,10 @@ jobs:
       - name: Build the offline package
         run: node scripts/install/build-package.js --out C:\rpkb
       - name: A database change that fails or is killed, and the backup loaded back
+        id: back
         shell: powershell
         run: |
-          .\tests\install\put-back.ps1 -Dist C:\rpkb\dist
+          .\tests\install\put-back.ps1 -Dist C:\rpkb\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}
           if ($LASTEXITCODE -ne 0) { exit 1 }
       # the test puts its logs into this folder before it removes its kiosk. Only logs are taken: a settings file never is
       - name: Collect the install logs
@@ -646,7 +678,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: put-back-logs
+          name: put-back-logs-${{ matrix.part }}
           path: install-logs
           retention-days: 7
           if-no-files-found: ignore

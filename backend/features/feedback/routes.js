@@ -256,6 +256,8 @@ const sharp = require('sharp');
 // Ensure upload directories exist
 const uploadsDir = path.join(paths.UPLOADS, 'photos');
 const processedDir = path.join(paths.UPLOADS, 'processed');
+// <Jun Kai/> the page shows it above its Submit button, and the answers and the pledge are still there
+const PHOTO_NOT_SAVED = 'Your photo could not be saved, but your answers are still here. Go back and continue without a photo, or ask a staff member.'; // <Jun Kai/>
 const lostFoundUploadsDir = path.join(paths.UPLOADS, 'lost-found'); // Lost & Found item photos (DONE BY NICK)
 if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
@@ -469,6 +471,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
         // Save the file
+        fs.mkdirSync(uploadsDir, { recursive: true }); // <Jun Kai/> somebody can have deleted the folder since the start
         fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/> on the disk before the sign off is saved: a power cut must not leave a row with an empty photo
 
         console.debug(`Photo saved (${buffer.length} bytes)`); // <Jun Kai/> its name holds the name of the visitor
@@ -483,7 +486,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         });
     } catch (error) {
         console.error('Error saving photo:', error);
-        res.status(500).json({ error: 'Failed to save photo' });
+        res.status(500).json({ error: PHOTO_NOT_SAVED }); // <Jun Kai/>
     }
 });
 
@@ -552,6 +555,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
         // Save the processed file
+        fs.mkdirSync(processedDir, { recursive: true }); // <Jun Kai/>
         fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/>
 
         console.debug(`Processed photo saved (${buffer.length} bytes)`); // <Jun Kai/>
@@ -567,7 +571,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         });
     } catch (error) {
         console.error('Error saving processed photo:', error);
-        res.status(500).json({ error: 'Failed to save processed photo' });
+        res.status(500).json({ error: PHOTO_NOT_SAVED }); // <Jun Kai/>
     }
 });
 

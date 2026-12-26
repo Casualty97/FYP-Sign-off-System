@@ -124,7 +124,7 @@ async function unsavedAsk(names, what = 'Leave') {
 function unsavedHold(leave, page, stay) {
     const names = unsavedNames();
     if (!names.length) return false;
-    if (page !== unsavedOpen) unsavedAsk(names).then((yes) => { if (yes) { unsavedDrop(); window.scrollTo(0, 0); leave(); } else if (stay) stay(); });
+    if (page !== unsavedOpen) unsavedAsk(names).then((yes) => { if (yes) { unsavedDrop(); window.scrollTo(0, 0); leave(); if (page && !unsavedPointer) navToPage(); } else if (stay) stay(); });
     return true;
 }
 
