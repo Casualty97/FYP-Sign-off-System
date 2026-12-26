@@ -12,6 +12,7 @@ const VISITOR_TEXTS = '#confirm-pledge, #confirm-name, #confirm-email, #confirm-
 // leaves the hidden inputs, everything outside a form, the pictures, the texts and the choices kept in variables.
 // The language and the bear's voice stay: they belong to the screen, not to a visitor.
 function clearVisitor() {
+    leaveCamera();
     stopBoomerangPreview();
     userData = { selectedFaceAccessory: 'none' };
     photoData = null;
@@ -64,6 +65,7 @@ function selectFirstFrame() {
 
 // showFlowPage() (flowPages.js) calls this before it opens a page.
 function pageOpens(pageId) {
+    if (pageId !== 'photo-page') leaveCamera();
     // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
     if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();
 }
@@ -76,11 +78,42 @@ function endsWith(name, owner) {
         step(...given).then((answer) => { if (owner() === mine) resolve(answer); }, (error) => { if (owner() === mine) reject(error); });
     });
 }
+['loadCountdownTimer', 'ensureFaceDetectionReady', 'detectFaceInCurrentFrame', 'getCurrentFaceAccessoryLandmarks', 'waitForBackgroundIfNeeded', 'wait']
+    .forEach((name) => endsWith(name, () => stream)); // the steps of the camera page: `stream` is one stay on it
 endsWith('detectFaceInImageData', () => document.getElementById('photo-input').files[0] || {}); // the photo that was picked
 endsWith('processFinalPhoto', () => userData);
 
 // After a reload or a Back the browser would fill in again what the visitor before had typed.
 document.querySelectorAll('form, #photo-input').forEach((element) => { element.autocomplete = 'off'; });
+
+// ==================== THE CAMERA ====================
+let cameraAsk = 0; // the newest request for the camera
+
+// The camera and everything that waits for it ends with the camera page.
+function leaveCamera() {
+    cameraAsk += 1;
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+    stream = null;
+    document.getElementById('countdown-overlay').style.display = 'none';
+    document.getElementById('capture-btn').disabled = false;
+    document.getElementById('camera-container').classList.remove('boomerang-capturing');
+    if (faceDetectionReady) updateFaceDetectionStatus('Face detection ready.', 'success');
+}
+
+// initializeCamera() (photo.js) opens the camera with this. A camera that opens after its visitor has left the page, or
+// after a newer request, is closed again, and nobody hears of it.
+async function openCamera(constraints) {
+    const mine = cameraAsk += 1;
+    let opened = null;
+    try {
+        opened = await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (error) {
+        if (mine === cameraAsk) throw error;
+    }
+    if (mine === cameraAsk) return opened;
+    opened?.getTracks().forEach((track) => track.stop());
+    return new Promise(() => {});
+}
 
 // ==================== THE THANK YOU PAGE ====================
 // finalSubmit() (navigation.js) calls this when the sign off is saved: the page goes back to the start by itself like

@@ -124,6 +124,8 @@
     }
 
     function show(kind) {
+        // the closed screen always ends in a fresh page: the visit behind it is over, its camera too
+        if (kind === 'closed' && !atStart()) submitAnother();
         const title = kind === 'offline' ? 'The kiosk is offline' : 'The kiosk is closed';
         const opens = kind === 'closed' && closed && closed.opensAt ? when(closed.opensAt) : '';
         const line = kind === 'offline'

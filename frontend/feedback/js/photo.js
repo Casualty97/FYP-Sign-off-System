@@ -617,7 +617,7 @@ async function initializeCamera() {
             } 
         };
 
-        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        stream = await openCamera(constraints); // <Jun Kai/> nextVisitor.js
 
         const video = document.getElementById('video');
         video.srcObject = stream;
@@ -709,7 +709,9 @@ async function capturePhoto() {
         countdownOverlay.style.display = 'flex';
         console.log('Starting countdown:', countdown);
 
+        const mine = stream; // <Jun Kai/> this stay on the camera page, the countdown ends with it
         const countdownInterval = setInterval(async () => {
+            if (stream !== mine) return clearInterval(countdownInterval); // <Jun Kai/>
             countdown--;
             
             if (countdown <= 0) {
