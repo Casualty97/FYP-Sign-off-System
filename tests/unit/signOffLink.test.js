@@ -11,7 +11,7 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8').split('\r\n').join('\n');
-const SCRIPTS = ['navigation', 'submissionList', 'maintenanceSubmissions', 'maintenanceSignOff'];
+const SCRIPTS = ['navigation', 'submissionList', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff'];
 const NOW = Date.parse('2026-12-26T02:00:00.000Z'), DAY = 86400000, MIN = 60000;
 const iso = (ms) => new Date(ms).toISOString();
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
@@ -79,7 +79,7 @@ test('from the link on the Feedback page to the journey, and closing it goes bac
     assert.deepEqual([p.on(), p.dialog.open, p.sheet()], ['maintenance-page', true, 'Feedback journey Reading this sign off…']);
     assert.deepEqual(p.asks.map((a) => a.url), ['/api/admin/twin/signoff?of=7341']);
     await p.asks[0].ok({ trace: row() });
-    assert.match(p.sheet(), /^Feedback journey Saved and answered in 46 ms .*Feedback 7341/);
+    assert.match(p.sheet(), /^Feedback journey Saved, on the tree and emailed .*Feedback 7341 Email .* How long each step took: 46 ms in all /);
     assert.equal(p.hash(), '#signoff=7341', 'a refresh opens the same journey');
     p.run('rfClose()');
     await settle();
@@ -263,7 +263,7 @@ test('a journey that opens before the close event of the last one has come is st
     await p.follow('#signoff=7341');
     await new Promise((resolve) => setTimeout(resolve, 60));
     await p.asks[1].ok({ trace: row() });
-    assert.match(p.sheet(), /Saved and answered in 46 ms/);
+    assert.match(p.sheet(), /Saved, on the tree and emailed/);
     // a sheet that the browser closed by itself is closed here too
     p.dialog.open = false;
     p.dialog.hears.close();
@@ -354,7 +354,7 @@ test('Try again keeps the sentence and the button until the new answer is there'
     assert.equal(p.document.activeElement, other);
 });
 
-const lines = (p) => { const [, email, leaf] = / Email (.*) Leaf (.*) Every time here/.exec(p.sheet()); return [email, leaf]; };
+const lines = (p) => { const [, email, leaf] = / Email (.*?) Leaf (.*?)(?: Last read .*)? How long each step took/.exec(p.sheet()); return [email, leaf]; };
 const marks = (p) => [...p.html().matchAll(/<li(?: class="([a-z-]*)")?(?: data-usual="(slow)")?><i><\/i><em>(Email|Leaf)/g)].map((m) => (m[1] || 'fine') + (m[2] ? ' slow' : ''));
 
 test('where the leaf is and what became of the email: as the server sent it, and "reading" until then', async () => {
@@ -421,13 +421,14 @@ test('the newest reading of a journey wins, from the list or from its own questi
     await fine.start();
     await list(fine, at(0));
     await fine.asks[0].ok(at(0));
-    assert.match(fine.sheet(), /is not included\.$/, 'everything can be read');
+    assert.match(fine.sheet(), /is not included\./);
+    assert.doesNotMatch(fine.sheet(), /Last read/, 'everything can be read');
     await list(p, at(12 * MIN));
     p.run('rfLoad()');
     await p.lists.at(-1).no(500);
     assert.doesNotMatch(p.sheet(), /Last read/, 'nothing changes any more after 2 minutes');
     p.run(`rf.openTrace = null; rf.traces.set('1', ${JSON.stringify(row({ id: 1, received_at: iso(NOW + 12 * MIN - 5000) }))}); rfPaintSheet()`);
-    assert.match(p.sheet(), /is not included\. Last read at 2026-12-26T02:12:00\.000Z, newer readings could not be read\.$/);
+    assert.match(p.sheet(), /Last read at 2026-12-26T02:12:00\.000Z, newer readings could not be read\. How long each step took/);
 });
 
 test('an open journey is read again by itself: with each list while it is young, and every 30 seconds later', async () => {

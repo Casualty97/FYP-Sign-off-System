@@ -9,6 +9,7 @@ const detectors = require('./detectors');
 const incidents = require('./incidents');
 const input = require('./input');
 const log = require('../../core/log');
+const clockCheck = require('../../core/clockCheck');
 const { createLogReader } = require('./logReader');
 const { createAdvisor } = require('./advisor');
 const learning = require('./learning');
@@ -410,7 +411,7 @@ function createRunner(overrides = {}) {
     // cannot be used: the saved number of days may be longer than the one in use then
     async function prune(nowMs, conf) {
         if (settings.note().problem) return;
-        if (nowMs - state.lastPrune < PRUNE_EVERY_MS) return;
+        if (!clockCheck.due(state.lastPrune, nowMs, PRUNE_EVERY_MS)) return;
         state.lastPrune = nowMs;
         await store.prune(nowMs - (Number(conf.keepIncidentsDays) || settings.DEFAULTS.keepIncidentsDays) * DAY);
     }
@@ -449,7 +450,7 @@ function createRunner(overrides = {}) {
             if (!result.skipped) await relearn(nowMs).catch((error) => logOnce(`learning: ${error.message}`));
             // fault emails in the background, also while the detection is off: reminders and fixed emails fall due by time
             mailLater(() => faultMail.sweep());
-            await prune(now.getTime(), current());
+            await prune(Math.min(nowMs, d.now().getTime()), current()); // the earlier one: the clock can have been set since the check began
             state.lastError = null;
             return result;
         } catch (error) {

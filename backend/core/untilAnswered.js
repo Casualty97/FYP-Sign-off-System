@@ -9,16 +9,18 @@ const AGAIN_MS = 60 * 1000;
 
 // work rejects with the error of the database, or gives it back when it has already told about it. The function that comes
 // back does the work; when a normal run falls into the wait, that run takes the place of the one that waits.
-function untilAnswered(work, againMs = AGAIN_MS) {
+// held: the work does not begin while this gives a number, for example while the clock is not sure (core/clockCheck.js)
+function untilAnswered(work, againMs = AGAIN_MS, held = () => 0) {
     let waiting = null;
     return async function run() {
         clearTimeout(waiting);
+        const wait = () => { clearTimeout(waiting); waiting = setTimeout(run, againMs); waiting.unref(); };
+        if (held()) return wait();
         let error;
         try { error = await work(); } catch (thrown) { error = thrown; }
         if (!comesBack(error)) return;
         // error.asked: the question of a look that has a time limit. MySQL may still hold it, for example behind a locked
         // table, and a new one every minute would take one connection of the pool after the other: the wait begins at its end
-        const wait = () => { clearTimeout(waiting); waiting = setTimeout(run, againMs); waiting.unref(); };
         if (error.asked) error.asked.then(wait, wait); else wait();
     };
 }

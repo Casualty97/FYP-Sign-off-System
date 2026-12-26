@@ -39,6 +39,7 @@ function renderLandingQrPreview() {
 }
 // <Jun Kai end>
 
+let formUiLoaded = {}; // <Jun Kai/> as the server gave them
 async function loadFormUISettings() {
   try {
     setFormStatus('Loading form settings…', 'info');
@@ -46,6 +47,7 @@ async function loadFormUISettings() {
     const res = await fetch('/api/admin/form-ui');
     const cfg = await res.json();
 
+    formUiLoaded = cfg; // <Jun Kai/>
     document.getElementById('fm-bg').value = cfg.background || '';
     document.getElementById('fm-title').value = cfg.landingTitle || '';
     document.getElementById('fm-subtitle').value = cfg.landingSubtitle || '';
@@ -77,6 +79,7 @@ async function saveFormUISettings() {
       landingSubtitle: document.getElementById('fm-subtitle').value,
       showLandingPageQRCode: Boolean(currentCfg.showLandingPageQRCode)
     };
+    payload.seen = { background: formUiLoaded.background, landingTitle: formUiLoaded.landingTitle, landingSubtitle: formUiLoaded.landingSubtitle }; // <Jun Kai/>
 
     const res = await fetch('/api/admin/form-ui', {
       method: 'PUT',
@@ -91,6 +94,7 @@ async function saveFormUISettings() {
     }
 
     uiFileProblem('fm-problem', null); // <Jun Kai/>
+    formUiLoaded = data.saved; // <Jun Kai/>
     setFormStatus('Changes saved', 'success'); // <Jun Kai/>
   } catch (err) {
     console.error(err);

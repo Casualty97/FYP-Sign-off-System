@@ -34,6 +34,7 @@ require.cache[require.resolve('sharp')].exports = (input, options) => {
     return Array.isArray(input) ? { gif: (options) => { asked.push(options); return gif; } } : picture;
 };
 const kiosk = create();
+const NOT_SAVED = 'Your photo could not be saved, but your answers are still here. Go back and continue without a photo, or ask a staff member.';
 test.after(async () => { await settle(); kiosk.remove(); });
 
 const url = (bytes, type = 'png') => `data:image/${type};base64,${Buffer.from(bytes).toString('base64')}`;
@@ -56,7 +57,7 @@ test('a frame may have 500,000 pixels, and one with more is refused without maki
     const before = files();
     for (const type of ['png', 'jpeg']) {
         const answer = await save([await frame(480, 270, type), await frame(800, 626, type)]);
-        assert.deepEqual([answer.status, answer.body], [500, { error: 'Failed to save processed photo' }], type);
+        assert.deepEqual([answer.status, answer.body], [500, { error: NOT_SAVED }], type);
     }
     assert.deepEqual(files(), before);
 });
@@ -77,7 +78,7 @@ test('only a real PNG or JPEG is read, whatever the sender calls it', async () =
     for (const [kind, bytes] of Object.entries({ svg: drawing, gif: await picture('gif'), webp: await picture('webp'), text: Buffer.from('hello'), nothing: Buffer.alloc(0) })) {
         for (const type of ['png', 'jpeg']) {
             const answer = await save([await frame(480, 270), url(bytes, type)]);
-            assert.deepEqual([answer.status, answer.body], [500, { error: 'Failed to save processed photo' }], `${kind} as ${type}`);
+            assert.deepEqual([answer.status, answer.body], [500, { error: NOT_SAVED }], `${kind} as ${type}`);
         }
     }
     assert.deepEqual(files(), before);
@@ -109,7 +110,7 @@ test('two boomerangs are made at a time, the others wait for their turn, and eve
     await step(4, 'finish');
     await step(3, 'finish');
     assert.deepEqual(Object.entries(answers).map(([name, answer]) => [name, answer.status, answer.status === 200 ? names(saved(answer)).join(' ') : answer.body.error]), [
-        ['b', 200, 'b1 b2'], ['a', 500, 'Failed to save processed photo'], ['c', 200, 'c1 c2'], ['e', 200, 'e1 e2'], ['d', 200, 'd1 d2']
+        ['b', 200, 'b1 b2'], ['a', 500, NOT_SAVED], ['c', 200, 'c1 c2'], ['e', 200, 'e1 e2'], ['d', 200, 'd1 d2']
     ]);
     // with nobody left in line both places are free again, not more and not fewer
     making = [];

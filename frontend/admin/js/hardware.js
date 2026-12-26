@@ -546,6 +546,15 @@ function ensureHardwareCharts() {
     return true;
 }
 
+// <Jun Kai start> what an empty graph says. "Waiting for samples" only when none was ever saved: a range without samples,
+// or samples without this part's reading, is something else. Old samples are deleted, their daily summaries stay
+function hardwareEmptyText(key) {
+    if (hardwareLastPoints.length) return key === 'gpu' ? 'No GPU reading on this PC' : `No ${key === 'cpu' ? 'CPU' : key} reading in this range`;
+    const stored = hardwareLastOverview && hardwareLastOverview.stored;
+    return stored && (stored.total > 0 || (stored.daily && stored.daily.days > 0)) ? 'No samples in this range' : 'Waiting for samples';
+}
+// <Jun Kai end>
+
 function renderHardwareSeries(data) {
     const points = data.points || [];
     const rangeKey = data.range || hardwareRange;
@@ -590,10 +599,7 @@ function renderHardwareSeries(data) {
         // <Jun Kai end>
     }
     if (typeof Chart === 'undefined') {
-        for (const key of HARDWARE_METRICS) {
-            const empty = document.getElementById(`hardware-${key}-empty`);
-            if (empty) { empty.hidden = false; empty.textContent = 'The graph library did not load (no internet). Use Table view.'; }
-        }
+        for (const key of ['all', ...HARDWARE_METRICS]) uiGraphMissing(document.getElementById(`hardware-${key}-chart`), 'Use Table view.'); // <Jun Kai/>
         return;
     }
     // the server sends only the periods that have samples: a hole longer than a few periods (the PC hibernating
@@ -669,7 +675,7 @@ function renderHardwareSeries(data) {
         if (empty) {
             const hasValue = history.some((p) => p.y !== null && p.y !== undefined);
             empty.hidden = hasValue;
-            empty.textContent = key === 'gpu' && !hasValue && shown.length ? 'No GPU reading on this PC' : 'Waiting for samples';
+            empty.textContent = hardwareEmptyText(key); // <Jun Kai/>
         }
     }
     const together = hardwareCharts.all;
@@ -700,7 +706,7 @@ function renderHardwareSeries(data) {
         const empty = document.getElementById('hardware-all-empty');
         if (empty) {
             empty.hidden = shown.length > 0;
-            empty.textContent = 'Waiting for samples'; // <Jun Kai/> also after an error said why the graph did not load
+            empty.textContent = hardwareEmptyText('all'); // <Jun Kai/> also after an error said why the graph did not load
         }
     }
     hardwareDrawn = true;
@@ -1180,7 +1186,7 @@ async function loadHardware() {
     } catch (error) {
         console.error('❌ Error loading hardware:', error);
         hardwareShowError(error.message);
-        if (stage === 'series') hardwareSeriesError(error.message); // <Jun Kai/>
+        if (stage === 'series' || !hardwareDrawn) hardwareSeriesError(error.message); // <Jun Kai/>
     } finally {
         hardwareLoading = false;
         if (grid) grid.classList.remove('is-loading');
@@ -1504,6 +1510,7 @@ function fillHardwareDrawer() {
         hardwareDrawerStatus('Loading the saved settings', '');
         return;
     }
+    hardwareShown = { ...hardwareSaved, alerts: hardwareAlerts };
     for (const [name, field] of Object.entries(HARDWARE_SETTING_FIELDS)) {
         if (hardwareSaved[field.key] !== undefined) fillHardwareField(name, hardwareSaved[field.key]);
     }
@@ -1558,6 +1565,7 @@ async function refillHardwareDrawer() {
     fillHardwareDrawer();
 }
 
+let hardwareShown = {}; // what the drawer was filled with: only what was changed in it is saved (uiOnlyChanged in uiKit.js)
 async function saveHardwareSettings() {
     if (hardwareDrawerBusy || hardwareDrawerWaiting) return;
     const back = await uiFileIsBack('hardware-drawer-problem', '/api/admin/hardware/settings', refillHardwareDrawer);
@@ -1578,21 +1586,21 @@ async function saveHardwareSettings() {
         sampling[field.key] = result.value;
     }
     let alerts = null;
-    if (hardwareIsSystemAdmin() && (whole || hardwareAlertsDirty())) {
+    if (hardwareIsSystemAdmin() && (whole || hardwareAlertsDiffer(hardwareShown.alerts))) {
         const read = readHardwareAlerts();
         if (read.error) {
             hardwareDrawerStatus(read.error, 'error');
             if (read.input) { read.input.setAttribute('aria-invalid', 'true'); read.input.focus(); }
             return;
         }
-        alerts = read.alerts;
+        alerts = whole ? read.alerts : uiOnlyChanged(hardwareShown.alerts, read.alerts);
     }
-    const samplingChanged = Object.values(HARDWARE_SETTING_FIELDS).some((field) => sampling[field.key] !== hardwareSaved[field.key]);
+    const samplingChanged = Object.values(HARDWARE_SETTING_FIELDS).some((field) => sampling[field.key] !== hardwareShown[field.key]);
     if (!samplingChanged && !alerts) {
         closeHardwareSettings();
         return;
     }
-    await hardwareSaveAll(whole ? { sampling: { ...sampling, alerts }, alerts: null } : { sampling: samplingChanged ? sampling : null, alerts });
+    await hardwareSaveAll(whole ? { sampling: { ...sampling, alerts }, alerts: null } : { sampling: samplingChanged ? uiOnlyChanged(hardwareShown, sampling) : null, alerts });
 }
 
 // PUT one part; a refused alert line is marked in the drawer

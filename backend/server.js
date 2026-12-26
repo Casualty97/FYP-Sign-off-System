@@ -344,6 +344,7 @@ app.use(session({
     resave: false,
     // <Jun Kai end>
     saveUninitialized: false,
+    store: require('./core/sessionStore').create(), // <Jun Kai/> drops the sessions that ran out
     rolling: true,  
     cookie: { 
         secure: sslOptions !== null,

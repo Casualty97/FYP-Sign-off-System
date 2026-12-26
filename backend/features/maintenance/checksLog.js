@@ -7,6 +7,7 @@
 const { slotsOf } = require('../health/history');
 const { cleanReason } = require('./snapshots');
 const { createOneRead } = require('./oneRead');
+const clockCheck = require('../../core/clockCheck');
 // loaded on first use, so the unit tests run without a database
 const db = () => require('../../core/db');
 
@@ -90,7 +91,7 @@ async function insert(entry, exec = run) {
 async function save(entry) {
     try {
         await insert(entry);
-        if (Date.now() - lastPrune >= PRUNE_EVERY_MS) {
+        if (clockCheck.due(lastPrune, Date.now(), PRUNE_EVERY_MS)) {
             lastPrune = Date.now();
             await run('DELETE FROM maintenance_checks WHERE checked_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [KEEP_DAYS]);
         }

@@ -35,8 +35,8 @@ function judge(expected, result, why) {
     return [`did not finish (${result})`, false];
 }
 
-// The parts of the unit tests: each one says which files it ran and which files there are. The parts of the power cut test
-// say the same about their cuts
+// The parts of the unit tests: each one says which files it ran and which files there are. The parts of the three long
+// install tests say the same about their sections (tests/install/parts.ps1)
 function unitParts(outputs, title = 'Unit tests', system = 'linux', what = 'test file') {
     const problems = [], parts = [];
     for (const [key, value] of Object.entries(outputs || {})) {
@@ -48,6 +48,7 @@ function unitParts(outputs, title = 'Unit tests', system = 'linux', what = 'test
     if (!parts.length) problems.push('no part left a record');
     if (parts.some((part) => part.of !== total || part.all !== parts[0].all)) problems.push(`the parts did not see the same ${what}s`);
     if (parts.some((part) => part.system !== system)) problems.push(`a part did not run on ${system}`);
+    for (const part of parts) if (!(part.tests > 0)) problems.push(`part ${part.part} did not check anything`);
     if (new Set(files).size !== files.length) problems.push(`a ${what} ran in more than one part`);
     if (parts.length && crypto.createHash('sha256').update([...files].sort().join('\n')).digest('hex') !== parts[0].all) problems.push(`the parts ran ${files.length} ${what}s and there are ${parts[0].found}`);
     const sum = (key) => parts.reduce((n, part) => n + part[key], 0);
@@ -77,8 +78,9 @@ function review(group, needs, run) {
             if (line) { units.push(line); lists.add(all); }
         }
         if (lists.size > 1) problems.push('Linux and Windows did not see the same test files');
-        if ((needs['power-cut'] || {}).result === 'success') {
-            const { problems: missing, line } = unitParts(needs['power-cut'].outputs, 'Power cuts during an update', 'win32', 'cut');
+        for (const [name, title, what] of [['package', 'Life of an install', 'section'], ['put-back', 'Updates that fail in the database', 'section'], ['power-cut', 'Power cuts during an update', 'piece']]) {
+            if ((needs[name] || {}).result !== 'success') continue;
+            const { problems: missing, line } = unitParts(needs[name].outputs, title, 'win32', what);
             problems.push(...missing);
             if (line) units.push(line);
         }

@@ -26,16 +26,16 @@ const page = vm.createContext({
     miEsc: String, miMs: (v) => (v ? new Date(v).getTime() : null), miStamp: () => 'today', miClock: () => 'now', uiIcon: () => '',
     maintenanceTwinPlan: { usual: () => null }
 });
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceSubmissions.js'), 'utf8'), page);
+for (const name of ['signOffWords', 'maintenanceSubmissions']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/' + name + '.js'), 'utf8'), page);
 // "What visitors met" of the incident file
 const words = vm.runInThisContext(`${fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceImpact.js'), 'utf8')};maintenanceImpact;`);
 
 // the two lines about the leaf and the email that the server sends with the row, a while after the sign off. The feedback
 // itself is still there, the rest cannot be read
 async function nowOf(row, since = 60000) {
-    const { RECORD_SQL, now } = require('../../backend/features/trace/signOffNow');
+    const { RECORD_SQL, RESENT_SQL, now } = require('../../backend/features/trace/signOffNow');
     const at = +new Date(row.committed_at || row.received_at);
-    const run = async (sql) => { if (sql !== RECORD_SQL) throw new Error('down'); return [{ id: row.feedback_id, is_active: 1, comment: '', created_at: new Date(at), email_sent_at: null }]; };
+    const run = async (sql) => { if (sql === RESENT_SQL) return []; if (sql !== RECORD_SQL) throw new Error('down'); return [{ id: row.feedback_id, is_active: 1, comment: '', created_at: new Date(at), email_sent_at: null }]; };
     return now({ ...row, received_at: new Date(at), committed_at: row.committed_at ? new Date(at) : null }, { run, now: () => at + since, settings: { read: () => ({}) }, wall: () => ({ state: 'off' }), systemAdmin: true });
 }
 
@@ -662,7 +662,7 @@ test('the notes about the email of a second tap are tried again like the row, an
     assert.equal(store().unrecorded(from, Date.now()), 0, 'the sign off itself is in the records');
     const line = (await nowOf(kiosk.table[0])).email.text, during = () => words.during(
         { visitors: 'ok', during: kiosk.impact(), open: true }, { short: String, clock: String }).lines.join(' ');
-    assert.equal(line, 'None is recorded. The server answered this sign off with an error, and after that it sends an email only when the visitor sends the same again.');
+    assert.equal(line, 'None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.');
     assert.match(during(), /^It got an error as the answer after the save\. No thank you email is recorded for it, and the visitor may think/);
     await store().tryAgain();
     await settle();
@@ -974,10 +974,10 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     const unknown = await text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
     assert.match(unknown, /broke before it confirmed the save/);
     assert.match(unknown, /Leaf Not known, because it is not known whether this sign off was saved\./);
-    assert.match(unknown, /To check Search the visitor's name on the Feedback page\./);
+    assert.match(unknown, /It is not known whether this was saved .*Look on the Feedback page .*If the name is listed there with a time near today, it was saved\./);
     assert.match(unknown, /Email None was sent, because the visitor was not told/);
-    assert.match(error, /Email None is recorded\. The server answered this sign off with an error, and after that/);
-    assert.doesNotMatch(error, /To check/);
+    assert.match(error, /Email None is recorded\. The server answered this sign off with an error\. After that an email goes out only when the visitor sends the same again or staff send it\./);
+    assert.doesNotMatch(error, /Look on the Feedback page/);
     assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
     assert.doesNotMatch(unknown, /sign off was not saved|Feedback 43/);
     assert.match(await text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);

@@ -211,7 +211,7 @@ function validateTimerCountdown() {
 
     const value = Number(input.value);
     const originalValue = Number(input.dataset.originalValue || 0);
-    const isValid = Number.isInteger(value) && value >= 0;
+    const isValid = Number.isInteger(value) && value >= 0 && value <= 30; // <Jun Kai/> as the server
 
     if (!isValid) {
         input.classList.add("input-error");

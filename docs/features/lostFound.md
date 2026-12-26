@@ -13,6 +13,8 @@ Visitors report a lost item from the kiosk (with a photo); admins list, export a
 
 The list holds every report that is not resolved, whatever its age, and the newest 500 resolved ones (`RESOLVED_LISTED` in store.js). When older resolved ones are left out, the line under the table says how many, and that the search does not look in them. The numbers on the status chips are the listed reports and the older resolved ones that the database counted. With a search typed they count the listed reports only. Export CSV holds every report. Until 26 Dec 2026 the list, the CSV file and the numbers stopped at the newest 500 reports without a word, so an old report that was still open disappeared behind newer resolved ones. With 5,000 open reports the page takes about 2 seconds to draw the list. With 5,000 reports of which 40 are open it draws 540 rows and stays quick.
 
+A status only moves from the one that the page shows (26 Dec 2026): `PATCH .../:id/status` takes `{ status, from }` and changes nothing when the report has another status by now. The page then says what it is now, who marked it and when, and loads the list again. The name comes from the Audit Logs, so it is left out while that row is not written yet. A resolved report has the link Open again, which makes it reviewed and leaves the row REOPEN_LOST_FOUND_REPORT in the Audit Logs. The open reports stand above the resolved ones, the newest on top. The search looks in the code, the item, the place and the details, and in a contact only after it was decrypted on that page.
+
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
 | Method | Path | Registered in |
