@@ -5,7 +5,8 @@
 // the pages that really stay open in headless browsers, signs visitors off the way a day does, and writes one row a minute.
 //   node scripts/long-run.js --leg=day --minutes=325      one leg (see LEGS below)
 //   --every=60    seconds between two rows (a run under an hour: 15)    --warm-up=45   minutes before the measuring starts
-//   --wait=60     no run: waits up to 60 minutes for the run that another step started, for the uploads in between
+//   --background  starts the same run without a window and ends at once: a step of a workflow takes everything it started with it
+//   --wait=60     no run: waits up to 60 minutes for the run in the background, for the uploads in between
 // It only runs on a computer that GitHub starts for one job (.github/workflows/capacity.yml), never on a PC of the team:
 // it uses the ports of the real kiosk, so the checks the servers make of each other find what they find at the centre.
 // The rows go to backend/data/load-lab/long-<leg>.jsonl; scripts/load-lab/growth.js reads them and says what grew.
@@ -14,7 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile, spawnSync } = require('child_process');
+const { execFile, spawn, spawnSync } = require('child_process');
 const lab = require('./load-lab/lab');
 const steady = require('./load-lab/steady');
 const parts = require('./load-lab/parts');
@@ -73,11 +74,21 @@ const outFile = (end) => path.join(OUT, `long-${legName}${end}`);
 const now = () => performance.timeOrigin + performance.now();
 const say = (text) => console.log(`${new Date(now()).toISOString().slice(11, 19)} ${text}`);
 
-// --- the other way to call this script: a step of the workflow that waits, so the rows can be uploaded in between
+// --- the two other ways to call this script: a step of the workflow that starts the run, and one that waits, so the rows can be
+// uploaded in between
+function startInBackground() {
+    fs.mkdirSync(OUT, { recursive: true });
+    const [out, err] = ['-output.log', '-errors.log'].map((end) => fs.openSync(outFile(end), 'a'));
+    const child = spawn(process.execPath, process.argv.slice(1).filter((a) => a !== '--background'), { detached: true, stdio: ['ignore', out, err], windowsHide: true });
+    child.unref();
+    say(`${legName}: started as process ${child.pid}`);
+}
 async function waitForRun(waitMinutes) {
     const end = now() + waitMinutes * MINUTE;
     let done = null;
-    while (!done && now() < end) { await sleep(5000); done = readOrNull(outFile('-done.json'), true); }
+    // a run that wrote nothing for 25 minutes is gone (a comparison of snapshots takes minutes, a row at most one)
+    const silent = () => { const times = ['.jsonl', '-output.log'].map((f) => { try { return fs.statSync(outFile(f)).mtimeMs; } catch { return 0; } }); return Date.now() - Math.max(...times) > 25 * MINUTE; };
+    while (!done && now() < end && !silent()) { await sleep(5000); done = readOrNull(outFile('-done.json'), true); }
     const rows = parts.readLines(outFile('.jsonl'));
     say(`${legName}: ${rows.length} rows${done ? `, finished${done.error ? ` with an error: ${done.error}` : ''}` : ', still running'}`);
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `running=${done ? 'no' : 'yes'}\n`);
@@ -408,5 +419,6 @@ async function main() {
 }
 
 if (arg('wait')) waitForRun(Number(arg('wait')));
+else if (process.argv.includes('--background')) startInBackground();
 else main();
 // <Jun Kai end>

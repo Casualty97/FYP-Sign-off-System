@@ -151,9 +151,7 @@ jobs:
       - run: npm ci
       - *empty-database
       - name: Start the run in the background
-        run: |
-          New-Item -ItemType Directory -Force backend/data/load-lab | Out-Null
-          Start-Process node -ArgumentList 'scripts/long-run.js', "--leg=$env:LEG", "--minutes=$env:MINUTES" -RedirectStandardOutput "backend/data/load-lab/long-$env:LEG-output.log" -RedirectStandardError "backend/data/load-lab/long-$env:LEG-errors.log"
+        run: node scripts/long-run.js "--leg=$env:LEG" "--minutes=$env:MINUTES" --background
       - &wait
         name: Wait up to an hour
         run: node scripts/long-run.js "--leg=$env:LEG" --wait=58
