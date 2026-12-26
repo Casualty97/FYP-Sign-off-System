@@ -64,6 +64,8 @@
         if (inc) return safe(() => miPartOf(inc), null);
         return q('#wg-board .wg[data-type="kiosk"] .wg-dot.is-down') ? 'kiosk' : null;
     }
+    // the same parts as on Maintenance, by its own rule: no AI part while the AI is off, or while the page has not asked yet
+    const aiGone = () => safe(() => !mt.health || !!maintenanceVerdict.nodes(mt.failed ? null : mt.overview, mt.health).ai.gone, true);
     const MARK = { ok: 'ok', warn: 'look', fault: 'fault' };
     function paint() {
         if (!R.room || !R.room.offsetParent) return;
@@ -72,8 +74,7 @@
         put(answer, 'mark', MARK[s] || (/^Checking/.test(q('strong', answer).textContent) ? 'check' : dot === 'closed' ? 'closed' : 'unknown'));
         put(answer.firstElementChild, 'mark', answer.dataset.mark);
         const bad = s === 'fault' ? faultPart() : null, lost = LOST[bad] || [], tablets = tabletsOnline(), list = safe(() => mt.health.find((c) => c.key === 'tablets').detail.devices.length, null);
-        // the same parts as on Maintenance, by its own rule: no AI part while the AI is off, or while the page has not asked yet
-        const noAi = safe(() => !mt.health || !!maintenanceVerdict.nodes(mt.failed ? null : mt.overview, mt.health).ai.gone, true);
+        const noAi = aiGone(), expect = Object.fromEntries(lost.map((id) => [id, 'expect']));
         qa('.rs-part', R.scene).forEach((el) => {
             const id = el.dataset.part;
             el.classList.toggle('is-dark', id === bad || lost.includes(id));
@@ -87,8 +88,8 @@
         });
         qa('.rs-rail', R.scene).forEach((el) => {
             const edge = safe(() => maintenanceDependencies.EDGES.find((e) => e.key === el.dataset.e), null);
-            // only the lines of the broken part itself are cut: its neighbours still send
-            el.classList.toggle('is-cut', !!edge && edge.provider === bad && lost.includes(edge.user));
+            // the rule of the Maintenance room: only the lines of the broken part itself are cut, its neighbours still send
+            el.classList.toggle('is-cut', !!edge && !!bad && safe(() => roomLook.isCut(edge, expect, bad), false));
             el.toggleAttribute('hidden', !!edge && edge.key === 'ia' && noAi);
             el.classList.toggle('is-dim', !!bad);
         });
@@ -179,6 +180,43 @@
         return cam;
     }
 
+    // ---- the head of Hardware: a low piece of the same room with the server PC alone, cut by its lower edge ------------
+    const PC = ['pc', 'admin', 'kiosk', 'database', 'archive'];
+    function buildLow() {
+        const page = q('#hardware-page'), head = page && q('.ui-page-header', page);
+        if (R.low || !head || typeof roomScene !== 'object') return;
+        const low = R.low = make('<section class="pg-room pg-low is-first" aria-label="Hardware"><div class="pg-scene" aria-hidden="true">' + safe(() => roomScene.svg(), '') + '</div></section>');
+        // only the PC and what runs on it: no screens, no lines that would leave the picture
+        qa('.rs-part', low).forEach((el) => { el.toggleAttribute('hidden', !PC.includes(el.dataset.part)); });
+        qa('.rs-rail', low).forEach((el) => el.toggleAttribute('hidden', !['ad', 'da'].includes(el.dataset.e)));
+        qa('.rs-spill', low).forEach((el) => el.setAttribute('hidden', ''));
+        page.prepend(low);
+        low.prepend(head);
+        // "Last" belongs to the ranges, also when the row breaks
+        const word = q('#hardware-range-word'), ranges = q('#hardware-range-wrap');
+        if (word && ranges) { const row = make('<div class="pg-last"></div>'); word.before(row); row.append(word, ranges); }
+        const see = new ResizeObserver(() => { cancelAnimationFrame(R.lowFrame); R.lowFrame = requestAnimationFrame(placeLow); });
+        [low, head.lastElementChild].forEach((el) => see.observe(el));
+    }
+    function placeLow() {
+        const low = R.low, w = low.clientWidth, cam0 = { x: 0, y: 0, k: 1 };
+        if (!w) return;
+        put(low, 'wide', w >= 900 ? '' : null);
+        const box = (id) => roomScene.box(cam0, id), left0 = low.getBoundingClientRect().left, range = document.createRange(), pc = box('pc'), db = box('database');
+        range.selectNodeContents(q('.ui-page-header > div', low));
+        const words = Math.max(0, ...Array.from(range.getClientRects(), (b) => b.right)) - left0, acts = q('.ui-page-header', low).lastElementChild.getBoundingClientRect().left - left0;
+        // beside the words. Where a tower would stand behind the state and the buttons, the PC goes under them
+        let left = words + 40, k = Math.min(1, (w - 32 - left) / pc.w), top = left + (db.x + db.w - pc.x) * k > acts - 20 ? 68 : 24;
+        if (w < 900 || k < 0.6) {
+            put(low, 'wide', null);
+            k = Math.min(1, (w - 32) / pc.w); left = (w - pc.w * k) / 2; top = 4;
+        }
+        const high = Math.min(...PC.map((id) => box(id).y));
+        qa('.rs-part[data-part="ai"], .rs-rail[data-e="ia"]', low).forEach((el) => el.toggleAttribute('hidden', aiGone()));
+        q('.rs-cam', low).style.transform = 'translate(' + (left - pc.x * k).toFixed(1) + 'px,' + (top - high * k).toFixed(1) + 'px) scale(' + k.toFixed(4) + ')';
+        requestAnimationFrame(() => low.classList.remove('is-first'));
+    }
+
     // ---- the charts of the board: a count per day is a bar from zero, everything else a straight line -----------------
     const DAYS = ['today', 'month', 'trends'];
     function dress(root) {
@@ -211,6 +249,8 @@
         chart.insertAdjacentHTML('afterbegin', vals.map((v, i) => '<i class="pg-bar' + (i === n - 1 ? ' is-last' : '') + '" style="--x:' + ((i / (n - 1)) * 100).toFixed(2) + '%;height:' + at(v) + '"></i>').join(''));
         const plot = chart.closest('.wg-plot'), xs = q('.wg-xs', chart.closest('.wg-body'));
         if (xs && xs.children.length === n) xs.classList.add('pg-each');
+        // the days stand over the bars: the lower edge of a large tile is often under the edge of the window
+        if (xs && plot) { xs.classList.add('pg-over'); plot.before(xs); }
         if (!plot || !high) return;
         // one quiet line for the highest day, and the last number over its own bar
         plot.insertAdjacentHTML('afterbegin', '<i class="pg-top" style="height:' + at(high) + '"><span>Highest day ' + high.toLocaleString() + '</span></i>');
@@ -257,7 +297,10 @@
             });
             ctx.font = font();
             ctx.textBaseline = 'middle';
-            hardwareLinesFor(chart).forEach(([value, color, label]) => {
+            const lines = hardwareLinesFor(chart), legend = q('#hardware-page .hw-legend');
+            // the two lines say their limit. The legend says it only when they are not drawn, because the parts have different ones
+            if (legend) put(legend, 'told', lines.length > 1 ? '' : null);
+            lines.forEach(([value, color, label]) => {
                 const y = Math.round(scales.y.getPixelForValue(value)) + 0.5, w = ctx.measureText(label).width;
                 ctx.globalAlpha = 0.6; ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
                 ctx.beginPath(); ctx.moveTo(a.left + w + 14, y); ctx.lineTo(a.right, y); ctx.stroke();
@@ -337,6 +380,7 @@
         safe(hardware);
         safe(reports);
         build();
+        buildLow();
         pills();
         const main = q('.page-content');
         if (main) new MutationObserver(() => { cancelAnimationFrame(R.next); R.next = requestAnimationFrame(pills); }).observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });

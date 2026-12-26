@@ -30,7 +30,8 @@
         if (k === 'expected') return ['expect', line || WORD.expect];
         if (k === 'unknown') return ['unwatched', WORD.unwatched];
         if (s === 'fail') return ['fault', WORD.fault];
-        if (s === 'warn') return ['look', WORD.look];
+        // the reason in the words of the product, when it has a short one: "Slow, 611 ms", "CPU 91%, memory 24%"
+        if (s === 'warn') return ['look', [line, el.title].find((t) => t && t.length < 27 && t !== WORD.look && !/^(\d+ )?faults? open$/i.test(t)) || WORD.look];
         if (s === 'closed') return ['closed', WORD.closed];
         if (s !== 'ok') return line === 'Not set up' || line === WORD.off ? ['off', line] : ['unknown', WORD.unknown];
         if (back.has(id)) return ['back', WORD.back];
@@ -67,19 +68,17 @@
             put(el, 'mark', el.classList.contains('is-busy') ? 'check' : none ? 'off' : STEP[el.dataset.s] || 'unknown');
         });
         qa('#mt-feed-list .mt-row').forEach((el) => {
-            const inc = el.dataset.inc ? safe(() => miIncident(el.dataset.inc), null) : null, tx = q('.mt-row-tx', el);
-            put(el, 'mark', rowState(el, inc));
-            // an open incident says what is waiting in the dock, so its row only says since when
-            const at = inc && el.dataset.kind === 'bad' ? q('time', el) : null;
-            if (tx) put(tx, 'when', at ? 'Since ' + at.textContent : null);
+            put(el, 'mark', rowState(el, el.dataset.inc ? safe(() => miIncident(el.dataset.inc), null) : null));
         });
         E.state = {};
         qa('#mt-map .mt-node').forEach((el) => {
             const id = el.dataset.node, [s, word] = partState(id, el, back);
             E.state[id] = s;
             put(el, 'mark', s); put(el, 'word', word);
-            // a name with the shape of "Working" says the word only when somebody asks for it
-            put(el, 'calm', s === 'ok' && word === WORD.ok ? '' : null);
+            // "Working" and "Not monitored" have a shape of their own: the word comes when somebody points at the name
+            const calm = (s === 'ok' && word === WORD.ok) || s === 'unwatched';
+            put(el, 'calm', calm ? '' : null);
+            if (calm && !el.title) el.title = word;
             const part = q('.rs-part[data-part="' + id + '"]', E.scene);
             if (!part) return;
             put(part, 's', el.dataset.s); put(part, 'k', el.dataset.k); put(part, 'state', s);
@@ -114,8 +113,11 @@
 
     // ---- the page ---------------------------------------------------------------------------------------------------
     function build() {
+        if (E.room) return true;
         const page = q('#maintenance-page'), path = q('#mt-path'), band = q('#mt-band');
-        if (E.room || !page || !path || !band || ['#mt-map', '#mt-side'].some((id) => !q(id))) return !!E.room;
+        // Everything that moves is there, or nothing moves: a half built room would be worse than the page of the product
+        const needs = ['.mt-header', '.mt-head-actions', '#mt-side', '#mt-steps', '#mt-feed', '#mt-fault-slot', '#mt-part-slot', '#mt-map .mt-node', '#mt-views', '.mt-head', '#mt-band .mt-band-text'];
+        if (!page || !path || !band || needs.some((sel) => !q(sel, page))) return false;
         E.room = make('<section class="rm-room is-first" id="room" aria-label="The centre now"></section>');
         E.text = make('<div class="rm-text"></div>');
         E.stage = make('<div class="rm-stage"><div class="rm-scene" aria-hidden="true"></div><svg class="rm-leads" aria-hidden="true" width="100%" height="100%"></svg></div>');
@@ -155,7 +157,8 @@
         ['#mt-band', '#mt-steps', '#mt-map', '#mt-fault-slot', '#mt-local', '#mt-part-slot', '#mt-feed-list', '#mt-sign-list', '#mt-status', '#mt-check', '#mt-gear', '.mt-play'].forEach((id) => { const el = q(id); if (el) watch.observe(el, see); });
         watch.observe(q('#mt-views'), { attributes: true, attributeFilter: ['class'] });
         if (q('#mt-twin-large')) watch.observe(q('#mt-twin-large'), { attributes: true, attributeFilter: ['open'] });
-        new ResizeObserver(again).observe(E.room);
+        const size = new ResizeObserver(again);
+        [E.room, q('#mt-feed'), q('#mt-ahead')].forEach((el) => { if (el) size.observe(el); });
         window.addEventListener('resize', () => { arrange(); again(); });
         // the strip and the state "Working again" also change with the clock and with lists that paint nothing here
         setInterval(() => { if (page.classList.contains('active')) again(); }, 5000);
@@ -216,7 +219,7 @@
         E.parts.addEventListener('click', (event) => { const b = event.target.closest('button'); if (b) press(b.dataset.part); });
         E.moreLocal.addEventListener('click', () => { const on = !('local' in E.dock.dataset); put(E.dock, 'local', on ? '' : null); E.moreLocal.setAttribute('aria-expanded', String(on)); fitDock(); });
         E.dock.addEventListener('click', (event) => { const b = event.target.closest('.rm-rest-b'); if (b) { b.parentElement.dataset.open = ''; fitDock(); } });
-        E.causes.addEventListener('click', () => { E.open = !E.open; put(E.dock, 'causes', E.open ? '' : null); E.causes.setAttribute('aria-expanded', String(!!E.open)); fitDock(); });
+        E.causes.addEventListener('click', () => { E.open = !('causes' in E.dock.dataset); fitDock(); });
         // an incident that is over opens its panel only for somebody who asked for it
         page.addEventListener('click', (event) => { if (event.target.closest('.mt-node, .mt-step, [data-act]')) setTimeout(() => { E.ask = safe(() => mi.faultId, null); E.again(); }); });
         qa('#mt-map .mt-node').forEach((el) => ['pointerleave', 'blur'].forEach((k) => el.addEventListener(k, () => E.again())));
@@ -251,14 +254,16 @@
         put(E.room, 'fault', loud ? '' : null);
         qa('.rs-part, .rs-rail', E.scene).forEach((el) => { el.classList.toggle('is-dim', !!loud && el.dataset.part !== loud); if (el.dataset.part) el.classList.toggle('is-bad', el.dataset.part === E.bad); });
         const picked = open ? safe(() => mi.part, null) : null, three = !!q('#mt-views.is-twin');
-        qa('#mt-map .mt-node').forEach((el) => { const n = el.dataset.node; put(el, 'dim', loud && n !== loud ? '' : null); put(el, 'loud', n === loud || n === E.bad ? '' : null); put(el, 'picked', picked === n ? '' : null); });
+        qa('#mt-map .mt-node').forEach((el) => { const n = el.dataset.node; put(el, 'dim', loud && n !== loud ? '' : null); put(el, 'loud', n === loud || n === E.bad ? '' : null); put(el, 'signed', n === E.bad && q('.rs-cam', E.scene) ? '' : null); put(el, 'picked', picked === n ? '' : null); });
         E.room.classList.toggle('is-3d', three);
         paintSay(open);
         fitDock();
         place();
         paintStrip();
+        paintFeed();
         paintPc();
         paintParts();
+        foldSteps();
         paintTwin(three);
         if (E.room.classList.contains('is-first')) requestAnimationFrame(() => requestAnimationFrame(() => E.room.classList.remove('is-first')));
     }
@@ -268,6 +273,11 @@
         const said = safe(() => mt.band.v, null) || {};
         // the answer beside the dock already names this incident, so the head of the dock only stays for a screen reader
         put(E.room, 'told', inc && !over(inc) && String(said.incidentId) === String(inc.id) ? '' : null);
+        // "Check now" stands above, so its twin is a small round arrow with the same words for the mouse and a screen reader
+        qa('.mt-flag .mt-btn[data-act="again"]', E.dock).forEach((b) => {
+            const text = b.textContent.trim();
+            if (b.title !== text) { b.title = text; b.setAttribute('aria-label', text); }
+        });
         // the causes are folded behind a button of ours. The product writes its panel new, so the button comes back each time
         const adv = q('.mt-known .mt-adv', E.dock);
         if (!adv) { if (E.causes.isConnected) E.causes.remove(); return; }
@@ -291,26 +301,21 @@
             p.replaceChildren(cut[1], rest, make('<button type="button" class="rm-rest-b">More</button>'));
         });
     }
-    // The dock beside the picture has a fixed height. Too much in it: long reasons fold. Room left: the parts of it stand
-    // further apart, so no hole stays above the last row
+    // The dock beside the picture has a fixed height. Too much in it: long reasons fold. Room left: a little more air, and
+    // with a lot of room the possible causes open by themselves, as long as nobody closed them
     function fitDock() {
-        const box = E.dock.firstElementChild, local = q('#mt-local');
+        const box = E.dock.firstElementChild, local = q('#mt-local'), causes = (on) => { put(E.dock, 'causes', on ? '' : null); if (E.causes.getAttribute('aria-expanded') !== String(on)) E.causes.setAttribute('aria-expanded', String(on)); };
         const step = local && !local.hidden ? q('.mt-local-do', local) || q('.mt-local-top', local) : null;
         if (step) { if (step.nextElementSibling !== E.moreLocal && step.nextElementSibling) step.after(E.moreLocal); } else E.moreLocal.remove();
         pieces();
-        const phone = E.mode === 'phone';
-        put(E.dock, 'tight', phone ? '1' : null);
+        put(E.dock, 'tight', E.mode === 'phone' ? '1' : null);
         put(E.dock, 'air', null);
-        E.dock.style.removeProperty('--rm-air');
-        if (E.mode !== 'wide' || !box.clientHeight) return;
-        const foot = q('.mt-fault:not([hidden]) .mt-fault-foot', box), last = foot && foot.previousElementSibling;
-        const full = () => box.scrollHeight > box.clientHeight + 1;
-        if (full()) { ['1', '1 2', '1 2 3'].some((level) => { put(E.dock, 'tight', level); return !full(); }); return; }
-        const free = last && foot.offsetParent ? foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom : 0;
-        if (free < 90) return;
-        put(E.dock, 'air', '');
-        const left = foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom;
-        E.dock.style.setProperty('--rm-air', Math.max(0, Math.min(56, Math.floor(left / 5))) + 'px');
+        if (E.mode !== 'wide' || !box.clientHeight) return causes(E.open === true);
+        const foot = q('.mt-fault:not([hidden]) .mt-fault-foot', box), last = foot && foot.offsetParent && foot.previousElementSibling, adv = q('.mt-known .mt-adv', box), full = () => box.scrollHeight > box.clientHeight + 1;
+        if (full()) { ['1', '1 2', '1 2 3'].some((level) => { put(E.dock, 'tight', level); return !full(); }); return causes(E.open === true); }
+        const free = () => (last ? foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom + (adv ? adv.offsetHeight : 0) : 0);
+        if (free() > 130 + (E.open && adv ? adv.scrollHeight : 0)) put(E.dock, 'air', '');
+        causes(E.open === undefined ? !!adv && free() > 150 && free() > adv.scrollHeight + 24 : E.open);
     }
 
     // ---- the line under the answer: only the sentences that stand nowhere else on the page --------------------------
@@ -323,6 +328,8 @@
             const fix = /^the fix "(.+?)" waits/i.exec(t);
             if (fix) return dock.includes(flat(fix[1]));
             if (dock && dock.includes(flat(t))) return true;
+            // the row of these checks under the room says its time. An older time stays with the answer
+            if (/^checked (just now|\d+ min ago)\.$/i.test(t)) return qa('#mt-feed-list .mt-row:not([data-inc]) b').some((b) => /checks passed$/.test(b.textContent));
             const n = /^(\d+) tablets? (is|are) online\.$/i.exec(t);
             if (n) return words.tablets === n[1] + ' online';
             return /^email is not set up\.$/i.test(t) && words.email === 'Not set up';
@@ -360,7 +367,7 @@
         E.size = E.size || {};
         const sizes = {};
         nodes.forEach((el) => {
-            const id = el.dataset.node, key = [el.dataset.mark, el.dataset.word, 'dim' in el.dataset, 'loud' in el.dataset, E.mode].join('|'), has = E.size[id];
+            const id = el.dataset.node, key = [el.dataset.mark, el.dataset.word, 'dim' in el.dataset, 'loud' in el.dataset, 'signed' in el.dataset, E.mode].join('|'), has = E.size[id];
             if (!has || has.key !== key || !el.matches(':hover, :focus-visible')) E.size[id] = { key, w: el.offsetWidth, h: el.offsetHeight };
             sizes[id] = { w: E.size[id].w, h: E.size[id].h };
         });
@@ -394,7 +401,9 @@
         const cam = scene.fit({ ...area, sizes, small: phone && !area.focus });
         // the picture may come up beside a short line of the answer, the names keep off the whole answer
         const r = q('#mt-band').getBoundingClientRect(), o = E.stage.getBoundingClientRect(), band = { l: Math.max(0, r.left - o.left), t: Math.max(0, r.top - o.top), r: r.right - o.left, b: r.bottom - o.top };
-        return { cam, at: phone ? {} : scene.place(cam, sizes, band.b > 0 && band.t < area.h ? { ...area, keepOut: [...area.keepOut, band] } : area) };
+        // a name right beside a line reads as its next word, so the names keep a little more distance than the picture
+        const air = area.keepOut.map((b) => ({ l: Math.max(0, b.l - 16), t: Math.max(0, b.t - 4), r: b.r + 16, b: b.b + 4 }));
+        return { cam, at: phone ? {} : scene.place(cam, sizes, { ...area, keepOut: band.b > 0 && band.t < area.h ? [...air, band] : air }) };
     }
     // a line to the part, only for a name that found no place at its part
     function lead(id, p, sizes, cam, dim) {
@@ -420,7 +429,6 @@
     }
 
     // ---- the strip: only what the page has: the line of the checks, the incidents and the feedback of the past days ---
-    const hour = (ms) => ({ 0: 'midnight', 6: '6 am', 12: 'noon', 18: '6 pm' }[new Date(ms).getHours()]);
     function paintStrip() {
         const box = q('.rm-line', E.strip), W = box.clientWidth, past = safe(() => (mt.play && mt.play.to ? mt.play.to : null), null), now = past || Date.now(), from = now - DAY;
         if (!W) return;
@@ -439,12 +447,12 @@
             });
         } else add('none', from, now);
         parts.forEach((p) => out.push('<i class="rm-seg" data-k="' + p.k + '" style="left:' + at(p.a).toFixed(3) + '%;width:' + (((p.b - p.a) / DAY) * 100).toFixed(3) + '%"></i>'));
-        // a small line every 3 hours, and the hour itself every 6
+        // a small line every 3 hours, and one word where the day changes
         for (let t = new Date(from).setMinutes(0, 0, 0) + HOUR; t < now; t += HOUR) {
             const h = new Date(t).getHours();
             if (h % 3 || px(t) < 14 || W - px(t) < 8) continue;
             out.push('<i class="rm-notch" style="left:' + at(t).toFixed(3) + '%"></i>');
-            if (h % 6 === 0 && W - px(t) > 60) out.push('<span class="rm-hour" style="left:' + at(t).toFixed(3) + '%">' + hour(t) + '</span>');
+            if (h === 0 && W - px(t) > 60) out.push('<span class="rm-hour" style="left:' + at(t).toFixed(3) + '%">midnight</span>');
         }
         out.push('<span class="rm-hour" data-now>now</span>');
         // The incidents, each from its start to its end or to now. The one the answer and the dock are about only says
@@ -452,9 +460,10 @@
         const main = safe(() => String(mi.faultId || mt.band.v.incidentId || ''), ''), beside = 'dock' in E.room.dataset && E.mode === 'wide';
         const list = safe(() => incidentsList, []).filter((i) => i && !i.test && i.verdict !== 'false-alarm').map((i) => {
             const a = Date.parse(i.opened_at), done = i.status === 'resolved', gone = !done && !!over(i), b = done ? Date.parse(i.resolved_at) : gone ? Date.parse(i.last_seen_at) : now;
-            return { a, b: Number.isFinite(b) ? b : a, done, gone, me: beside && !gone && String(i.id) === main, k: i.severity === 'critical' ? 'bad' : 'look', name: safe(() => incidentText(String(i.title || '')), String(i.title || '')).replace(/\s*\([^)]*\)\s*$/, '') };
+            return { id: String(i.id), a, b: Number.isFinite(b) ? b : a, done, gone, me: beside && !gone && String(i.id) === main, k: i.severity === 'critical' ? 'bad' : 'look', name: safe(() => incidentText(String(i.title || '')), String(i.title || '')).replace(/\s*\([^)]*\)\s*$/, '') };
         }).filter((i) => Number.isFinite(i.a) && i.b >= from).sort((x, y) => x.a - y.a);
         const taken = [];
+        E.since = new Set();
         const free = (a, b) => a >= 0 && b <= W && taken.every(([c, d]) => b + 16 < c || a > d + 16);
         list.slice().reverse().forEach((i) => {
             const a = Math.max(i.a, from), when = i.a < from ? 'since before' : 'since ' + clock(i.a), full = i.name + (i.gone ? ' from ' + clock(i.a) + ', last found ' + clock(i.b) : i.done ? '' : ' ' + when);
@@ -462,7 +471,7 @@
             out.push('<i class="rm-block" data-k="' + i.k + '" style="left:min(' + at(a).toFixed(3) + '%,calc(100% - 6px));width:' + (((i.b - a) / DAY) * 100).toFixed(3) + '%"></i>');
             if (i.done || i.gone) out.push('<i class="rm-tick" style="left:' + at(i.b).toFixed(3) + '%"></i>');
             const spot = [x, end - w, W - w].find((s) => free(s, s + w));
-            if (spot !== undefined) { taken.push([spot, spot + w]); out.push('<span class="rm-say" data-k="' + i.k + '" style="' + (spot + w > W - 2 ? 'right:0' : 'left:' + ((spot / W) * 100).toFixed(3) + '%') + '">' + esc(text) + '</span>'); }
+            if (spot !== undefined) { taken.push([spot, spot + w]); if (!i.done && !i.gone && i.a >= from) E.since.add(i.id); out.push('<span class="rm-say" data-k="' + i.k + '" style="' + (spot + w > W - 2 ? 'right:0' : 'left:' + ((spot / W) * 100).toFixed(3) + '%') + '">' + esc(text) + '</span>'); }
             said.push(full + (i.done ? ', ended ' + clock(i.b) : ''));
         });
         // lime is a real event: one dot for each feedback
@@ -482,6 +491,32 @@
         if (box.getAttribute('aria-label') !== label) box.setAttribute('aria-label', label);
         put(box, 'play', safe(() => mtTwinCanReplay() && mtHasGl(), false) ? '' : null);
     }
+    // The rows of the feed. An open incident tells its fix in the dock and its time on the strip, so its row is only its name.
+    // The checks of today say which one is missing, in the sentence the product has for it
+    function paintFeed() {
+        const gaps = safe(() => mt.band.v.gaps, null) || [];
+        qa('#mt-feed-list .mt-row').forEach((el) => {
+            const tx = q('.mt-row-tx', el), at = q('time', el);
+            if (!tx) return;
+            const sum = /^(\d+) of (\d+) checks passed$/.exec((q('b', tx) || {}).textContent || ''), own = el.dataset.kind === 'bad' && el.dataset.inc && at, told = own && E.since.has(String(el.dataset.inc));
+            const rest = sum && !el.dataset.inc && at && /could not be checked[.]?$/.test(tx.textContent.trim()) && gaps.length === sum[2] - sum[1];
+            put(tx, 'when', rest ? at.textContent + '. ' + gaps.join(' ').replace(/[.]$/, '') : own && !told ? 'Since ' + at.textContent : null);
+            put(tx, 'only', told ? '' : null);
+            // "(2 checks in a row)" stands under "What was found"
+            put(tx, 'name', told && q('.mt-known .mt-flag', E.dock) ? q('b', tx).textContent.replace(/\s*\([^)]*\)\s*$/, '') : null);
+        });
+    }
+
+    // The five steps are never cut by the lower edge of the window: they stand in the first window completely, or they
+    // begin right below it
+    function foldSteps() {
+        const steps = q('#mt-steps');
+        E.under.style.minHeight = '';
+        if (E.mode === 'phone' || !steps) return;
+        const top = E.under.getBoundingClientRect().top + scrollY, end = top + E.under.offsetHeight;
+        if (end < innerHeight && end + steps.offsetHeight + 16 > innerHeight) E.under.style.minHeight = innerHeight - top + 'px';
+    }
+
     // the playback of the product needs its 3D view
     const mtHasGl = () => { if (E.gl === undefined) E.gl = safe(() => mtHasWebGL(), false); return E.gl; };
 
@@ -489,8 +524,10 @@
     function paintTwin(three) {
         const twin = safe(() => mt.twin, null), box = q('.mt-play'), large = q('#mt-twin-large'), foot = q('.mt-twin-foot');
         if (three && twin) {
-            const keep = [q('.mt-tagline', E.text), q('.mt-title h2', E.text), q('#mt-band .mt-band-ic'), q('#mt-band .mt-band-text'), q('#mt-band-act'), foot, E.past, E.mode === 'wide' && !('dock' in E.room.dataset) ? E.acts : null].filter((el) => el && el.offsetParent);
+            const keep = [q('.mt-tagline', E.text), q('.mt-title h2', E.text), q('#mt-band .mt-band-ic'), q('#mt-band .mt-band-text'), q('#mt-band-act'), foot, E.past, E.acts].filter((el) => el && el.offsetParent);
             safe(() => twin.setAvoid(keep));
+            // the 3D view paints the same states as the names here, "Working again" too
+            Object.keys(E.state).forEach((id) => safe(() => twin.setSign(id, E.state[id])));
             if (E.near !== (E.focus || '')) { E.near = E.focus || ''; safe(() => twin.focus(E.focus || null)); }
         } else E.near = undefined;
         if (box && large && foot) { const home = large.open ? foot : E.strip; if (box.parentElement !== home) home.append(box); }
@@ -525,19 +562,30 @@
         E.rest.observe(own, { attributes: true, attributeFilter: ['media'] });
     }
 
-    // the header has its state on every page, the room only once the Maintenance page was built by the product
+    // The header has its state on every page, the room only once the Maintenance page was built by the product. That may be
+    // long before or long after this script comes, so it looks at once, at every change of the page, and twice a second
+    // until the room stands. One step that fails is written to the console and stops no other step
+    const step = (fn) => { try { return fn(); } catch (error) { console.error('room:', error); return undefined; } };
     function start() {
-        const dot = q('#mt-status');
-        hush();
-        new MutationObserver(hush).observe(document.head, { childList: true });
-        if (dot) new MutationObserver(paintStates).observe(dot, { attributes: true, subtree: true, childList: true, characterData: true, attributeFilter: ['data-s', 'hidden'] });
+        const dot = q('#mt-status'), page = q('#maintenance-page');
         E.scene = document.createElement('div');
-        arrange();
+        step(hush);
+        new MutationObserver(hush).observe(document.head, { childList: true });
+        if (dot) new MutationObserver(() => step(paintStates)).observe(dot, { attributes: true, subtree: true, childList: true, characterData: true, attributeFilter: ['data-s', 'hidden'] });
+        step(arrange);
         window.addEventListener('resize', () => arrange());
-        paintStates();
-        if (build()) return paint();
-        const page = q('#maintenance-page');
-        if (page) new MutationObserver((list, self) => { if (build()) { self.disconnect(); paint(); } }).observe(page, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        step(paintStates);
+        let watch = null, timer = 0;
+        const look = () => {
+            if (!step(build)) return;
+            if (watch) watch.disconnect();
+            clearInterval(timer);
+            step(paint);
+        };
+        watch = new MutationObserver(look);
+        watch.observe(page || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        timer = setInterval(look, 500);
+        look();
     }
     window.roomLook = { paint: () => paint(), isCut, E };
     start();

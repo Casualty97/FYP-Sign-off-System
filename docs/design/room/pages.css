@@ -212,6 +212,13 @@ html[data-look="room"][data-look] .pg-share i { display: block; height: 100%; bo
 html[data-look="room"][data-look] :is(.wg-hbar u, .wg-hbar u i, .wg-hw-bar, .wg-hw-bar u, .wg-strip i) { border-radius: 0; animation: none; }
 html[data-look="room"][data-look] .wg-stats { align-content: start; }
 html[data-look="room"][data-look] .wg-xs.pg-each span { flex: 1; text-align: center; }
+html[data-look="room"][data-look] .wg-xs.pg-over { margin: 10px 6px 0 0; font-size: 13px; line-height: 16px; }
+html[data-look="room"][data-look] .wg-xs.pg-over span:last-child { font-weight: 600; color: var(--rm-ink); }
+html[data-look="room"][data-look] .wg-xs.pg-over + .wg-plot { margin-top: 16px; }
+/* nothing to do is no hole: the tile is paper, not an empty sheet */
+html[data-look="room"][data-look] .wg-inner:has(.wg-state.is-ok) { background: transparent; }
+html[data-look="room"][data-look] .wg-state.is-ok { margin-top: 4px; font-size: 15px; color: var(--rm-ink); }
+html[data-look="room"][data-look] .wg-state.is-ok::before { width: 22px; height: 22px; margin-right: 10px; vertical-align: -5px; }
 html[data-look="room"][data-look] .wg-stats div strong { font-size: 20px; font-weight: 700; }
 /* the four parts of the PC: name, value and a thin bar, no boxes */
 html[data-look="room"][data-look] .wg-hw .wg-hw-tile, html[data-look="room"][data-look] .wg-hw:not(.wg-hw-L) .wg-hw-tile[data-s] { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
@@ -250,8 +257,37 @@ html[data-look="room"][data-look] .wg-empty { border: 1px dashed var(--rm-edge);
 html[data-look="room"][data-look] :is(.inc-nav-badge, .nav-group-badge).is-critical { background: var(--rm-bad); }
 
 /* 3. Hardware */
+/* its head is a low piece of the room, from edge to edge of the page */
+html[data-look="room"][data-look] .pg-low { margin: -28px -32px 20px; }
+html[data-look="room"][data-look] .pg-low[data-wide] { height: 152px; }
+html[data-look="room"][data-look] .pg-low:not([data-wide]) .pg-scene { height: 104px; }
+/* so close to the PC the foot of the wall would only be a slanted corner */
+html[data-look="room"][data-look] .pg-low { background: #0f3329 linear-gradient(90deg, #0f3329 30%, #174538); }
+html[data-look="room"][data-look] .pg-low .rs { background: none; }
+html[data-look="room"][data-look] .pg-low .rs-floor { display: none; }
+html[data-look="room"][data-look] .pg-low .ui-page-header { position: relative; z-index: 1; align-items: flex-start; margin: 0; padding: 28px 24px 0 32px; }
+html[data-look="room"][data-look] .pg-low .ui-page-header h2 { font-family: var(--rm-display); font-size: 28px; line-height: 1.25; letter-spacing: -0.01em; color: #fffefa; }
+html[data-look="room"][data-look] .pg-low .ui-page-header p { margin-top: 4px; font-size: 15px; line-height: 1.5; color: #bcd6c6; }
+html[data-look="room"][data-look] .pg-low[data-wide] .ui-page-header p { max-width: 380px; }
+html[data-look="room"][data-look] .pg-low .ui-row { gap: 4px; }
+html[data-look="room"][data-look] .pg-low .ui-pill { margin-right: 12px; color: #fffefa; }
+html[data-look="room"][data-look] .pg-low .ui-page-header .ui-btn { border-color: transparent; background: transparent; color: #fffefa; }
+html[data-look="room"][data-look] .pg-low .ui-page-header .ui-btn:hover:not(:disabled) { background: rgba(255, 254, 250, 0.1); }
+html[data-look="room"][data-look] .pg-low .ui-info-btn { border: 0; background: transparent; color: #bcd6c6; }
+html[data-look="room"][data-look] .pg-low .ui-info-btn:is(:hover, [aria-expanded="true"]) { background: rgba(255, 254, 250, 0.1); color: #fffefa; }
+html[data-look="room"][data-look] .pg-low :is(.ui-btn, .ui-info-btn):focus-visible { outline: 3px solid #fffefa; outline-offset: 2px; }
+@media (max-width: 720px) {
+    html[data-look="room"][data-look] .pg-low { margin: -20px -16px 16px; }
+    html[data-look="room"][data-look] .pg-low .ui-page-header { padding: 16px 16px 0; }
+    html[data-look="room"][data-look] .pg-low .ui-page-header h2 { font-size: 22px; }
+    html[data-look="room"][data-look] .pg-low .ui-row { margin-left: 0; }
+    html[data-look="room"][data-look] .pg-low .ui-pill { flex: 1 0 100%; }
+    html[data-look="room"][data-look] .pg-low #hardware-sampler-pill { justify-content: flex-start; }
+    html[data-look="room"][data-look] .pg-low .ui-page-header .ui-btn { border-color: #7fb39c; }
+    html[data-look="room"][data-look] .pg-low .ui-row { gap: 8px; }
+}
 html[data-look="room"][data-look] .hw-room { gap: 16px; }
-@media (min-width: 981px) { html[data-look="room"][data-look] .hw-room { grid-template-columns: 272px minmax(0, 1fr); } html[data-look="room"][data-look] .hw-chart-big { height: 440px; } }
+@media (min-width: 981px) { html[data-look="room"][data-look] .hw-room { grid-template-columns: 272px minmax(0, 1fr); } html[data-look="room"][data-look] .hw-chart-big { height: 400px; } }
 html[data-look="room"][data-look] .hw-side { gap: 12px; }
 html[data-look="room"][data-look] :is(#hardware-page, #pg-any) .hw-keys { gap: 0; border: 1px solid var(--pg-hair); border-radius: 4px; background: var(--rm-sheet); overflow: hidden; }
 html[data-look="room"][data-look] #hardware-page .hw-key { position: relative; grid-template-columns: minmax(0, 1fr) 118px; gap: 2px 12px; padding: 12px 16px 12px 20px; border: 0; border-top: 1px solid var(--pg-hair); border-radius: 0; background: transparent; box-shadow: none; color: var(--rm-ink); }
@@ -281,7 +317,21 @@ html[data-look="room"][data-look] .hw-inc, html[data-look="room"][data-look] .hw
 html[data-look="room"][data-look] .hw-key:has(.ui-pill-muted) .hw-key-value { color: var(--rm-soft); }
 html[data-look="room"][data-look] .hw-key:has(.ui-pill-muted) .hw-key-value small { display: none; }
 html[data-look="room"][data-look] .hw-main .hw-toolbar { padding: 8px 24px 0; }
-html[data-look="room"][data-look] .hw-main .hw-toolbar :is(.hw-segment) { margin-left: -10px; }
+/* what the graph shows is a switch, how far back it goes is a row of quiet words */
+html[data-look="room"][data-look] #hardware-mode { gap: 0; border: 1px solid var(--rm-edge); border-radius: 8px; overflow: hidden; }
+html[data-look="room"][data-look] #hardware-mode .hw-seg-btn { height: 34px; padding: 0 16px; border: 0; }
+html[data-look="room"][data-look] #hardware-mode .hw-seg-btn.active { background: var(--rm-ink); color: var(--rm-sheet); }
+html[data-look="room"][data-look] #hardware-mode .hw-seg-btn:focus-visible { outline-offset: -5px; outline-width: 2px; }
+html[data-look="room"][data-look] #hardware-mode .hw-seg-btn.active:focus-visible { outline-color: var(--rm-sheet); }
+html[data-look="room"][data-look] .pg-last { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-left: 20px; }
+html[data-look="room"][data-look] .hw-range-word { font-size: 14px; font-weight: 400; }
+html[data-look="room"][data-look] #hardware-range { gap: 0; }
+html[data-look="room"][data-look] #hardware-range .hw-seg-btn { padding: 0 8px; border: 0; font-weight: 400; }
+html[data-look="room"][data-look] #hardware-range .hw-seg-btn:hover { text-decoration: underline; text-underline-offset: 6px; }
+html[data-look="room"][data-look] #hardware-range .hw-seg-btn.active { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+/* the limits stand at their lines. The words stay for screen readers */
+html[data-look="room"][data-look] .hw-legend[data-told] .hw-legend-limit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 1340px) { html[data-look="room"][data-look] .pg-last { margin-left: 0; } html[data-look="room"][data-look] #hardware-range .hw-seg-btn { padding: 0 6px; } }
 html[data-look="room"][data-look] #hardware-series-note { font-size: 13px; color: var(--rm-soft); }
 
 /* 4. System Health: the days as bars, the parts as rows on one sheet */

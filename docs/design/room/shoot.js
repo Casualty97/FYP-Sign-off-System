@@ -44,7 +44,9 @@ async function open({ width, height, theme, scale = 1, three = false, look = tru
     await page.fill('#password', pass);
     await page.click('#login-go');
     await page.waitForFunction(() => sessionStorage.getItem('loggedUser') && document.querySelector('#dashboard-page'), null, { timeout: 15000 });
-    await page.evaluate((t) => { if (typeof setColorScheme === 'function') setColorScheme(t); document.documentElement.dataset.theme = t; }, theme);
+    await page.evaluate((t) => adminApplyScheme(t), theme);
+    // the mouse still stands where the sign in button was and would colour what is under it
+    await page.mouse.move(1, 1);
     return { browser, page };
 }
 
@@ -59,9 +61,12 @@ async function dress(page) {
     }));
 }
 
+// Every page is reached through Maintenance: with an open incident the product goes there by itself after the sign in, and
+// the room on the Dashboard knows the tablets only after the first health check was read
 async function go(page, name) {
-    await page.evaluate((n) => (n === 'maintenance' ? openIncidentsPage() : showPage(n)), name);
-    if (name === 'maintenance') await page.waitForFunction(() => typeof mt !== 'undefined' && mt.built && mt.loaded && mt.health && mt.live, null, { timeout: 40000 });
+    await page.evaluate(() => openIncidentsPage());
+    await page.waitForFunction(() => typeof mt !== 'undefined' && mt.built && mt.loaded && mt.health && mt.live, null, { timeout: 40000 });
+    if (name !== 'maintenance') await page.evaluate((n) => showPage(n), name);
 }
 
 module.exports = { open, dress, go };
