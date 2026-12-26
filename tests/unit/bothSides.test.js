@@ -51,7 +51,7 @@ test('one saved feedback without a journey counts as saved, and the file says th
     // how the third one was answered is not known, so not "all" of them got an error
     const errors = [1, 2].map((n) => row(T0 + n * MIN, 'error', { feedback_id: n, committed_at: new Date(T0 + n * MIN + 46) }));
     assert.match(file(errors, []).all, /All the saved ones got an error/);
-    assert.match(file(errors, [alone(T0 + 9 * MIN)]).all, /2 of the saved ones got an error/);
+    for (const got of [file(errors, [alone(T0 + 9 * MIN)]), file(errors, null), file(errors, [], { cut: T0 + 2 * MIN })]) assert.match(got.all, /2 of the saved ones got an error/);
     assert.match(file(rows, []).all, /Thank you emails: 2 sent\. The slowest saved sign off took 0\.1 s/);
 });
 
@@ -123,6 +123,7 @@ test('what was saved while it was open counts by when it was saved, not by when 
     assert.match(after.after, /^The first visitor sign off was saved 1 min after it ended/);
     assert.equal(file([late], [], { oldest: T0 + MIN }).lead, 'No visitor sign off is known to be saved while this incident was open, of at least 1 that was sent.');
     assert.equal(file([early], one).lead, '2 visitor sign offs were saved while this incident was open.');
+    assert.match(file([early, row(T0 + MIN, 'error')], one).lead, /^2 visitor .*, of at least 3 that were sent\.$/);
     // saved after it closed as well, so it is in neither number
     assert.equal(file([row(T0 - 20 * SEC, 'saved', { committed_at: new Date(END + MIN) })], one).r.both.early, 0);
 });
@@ -190,6 +191,7 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     assert.equal(file([row(T0 + MIN + 500, 'save_unknown')], [alone(T0 + MIN + 546)]).r.both.pairs, 1);
     for (const list of [[T0 + MIN, T0 + 20 * MIN], [T0 + MIN]]) assert.equal(file([row(T0 + MIN, 'save_unknown'), row(T0 + MIN + 9, 'save_unknown')], list.map((t) => alone(t))).r.both.pairs, 1);
     assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN), alone(T0 + MIN + 9)]).r.both.pairs, 1);
+    assert.match(file([1, 2].map(() => row(T0 + MIN, 'save_unknown')), [alone(T0 + MIN), alone(T0 + MIN)]).all, /Up to 2 of the saved ones can be the same sign off/);
     assert.equal(file([row(T0 + MIN, 'error', { feedback_id: 5, committed_at: new Date(T0 + MIN + 46) })], [alone(T0 + MIN)]).r.both.pairs, 0);
     // the same in the hour after the end
     const after = (t, outcome = 'save_unknown', more) => file([row(END + 5 * MIN, outcome)], [alone(t)], more).after;
