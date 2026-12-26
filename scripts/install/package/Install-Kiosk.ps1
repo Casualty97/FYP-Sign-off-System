@@ -225,8 +225,7 @@ function Repair-Leftovers([string]$Root) {
             }
             [void](Remove-Tree $new)
         }
-        # the opened data file of the old PC: visitor data that nobody should find in the temp folder
-        if ($state.import) { foreach ($d in @(Get-ChildItem -Path (Join-Path $env:TEMP 'rpk-import-*') -Directory)) { [void](Remove-Tree $d.FullName) } }
+        if ($state.import) { Remove-OpenedImport }
         $script:Resume = $state
         return
     }
@@ -332,9 +331,9 @@ function Test-Before($Plan, $Pkg) {
     if (Test-InsideRoot $PackageDir $full) { Write-Bad 'the install folder cannot be inside the package folder'; $problems++ }
     if ($Plan.Action -eq 'fresh' -and (Test-Path -LiteralPath $full)) {
         # with the record of this kiosk in it the folder is ours. An install or uninstall that stopped half way also leaves the
-        # program files of MySQL: they are used again
+        # program files of MySQL: they are used again. With -Check a cut update was not repaired before this
         $allowed = @('data', 'mysql-data')
-        if ($script:Resume -or (Get-InstallInfo $full)) { $allowed += @('mysql', 'mysql.new', 'mysql.old') }
+        if ($script:Resume -or (Get-InstallInfo $full)) { $allowed += @('mysql', 'mysql.new', 'mysql.old', 'app.new', 'app.old') }
         $other = @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue | Where-Object { $allowed -notcontains $_.Name })
         $settings = @(@('app', 'app.old', 'app.new', 'data\kept\app') | Where-Object { Test-Path -LiteralPath (Join-Path $full "$_\backend\.env") })
         if ($settings.Count -and -not $script:Resume -and -not (Get-InstallInfo $full)) { Write-Bad "$full holds a kiosk with its data, but its record $(Get-InstallFile $full) is missing or cannot be read. A developer has to write that file again. Until then nothing in the folder is changed"; $problems++ }

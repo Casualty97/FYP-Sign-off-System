@@ -154,6 +154,7 @@ function Invoke-Uninstall {
         Write-Bad "$($owner.Name) (process $($owner.ProcessId)) still uses port $port. It can be the kiosk, and then a visitor could sign off while the folders go. No data was moved or deleted. Close it, or restart the PC, and run uninstall.cmd again."
         return $ExitRefused
     }
+    Remove-OpenedImport
     $mode = "$($info.mode)"
     if ($mode -ne 'service' -and (Test-Path -LiteralPath (Get-MySqlPaths $root).Mysqld)) {
         Stop-KioskMySql $root ([int]$info.mysqlPort) 'process'

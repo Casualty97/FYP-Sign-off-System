@@ -353,7 +353,7 @@ function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
 }
 
 try {
-    [void][IO.Directory]::CreateDirectory($work)
+    [void][IO.Directory]::CreateDirectory($work); $env:TEMP = $work
     [IO.File]::WriteAllText($driver, $driverJs)
 
     # ---- an update that fails by itself, and one that works
@@ -391,8 +391,8 @@ try {
             @{ Name = 'a sign off in the half changed database'; Do = { Add-Person 'Late' }; Ends = 'STOP:3'; Says = 'made: 1 sign off(s)' },
             @{ Name = 'a sign off in the half changed database, at night'; Do = { Add-Person 'Late'; $script:NonInteractive = $true }; Ends = 'STOP:3'; Says = 'A developer has to decide' },
             @{ Name = 'the present database can neither be read nor copied'; Do = { $script:cannotCount = $true; $script:diskFull = $true }; Ends = 'STOP:3'; Says = 'make room and run install.cmd again' },
-            @{ Name = 'the note is empty'; Note = ''; Ends = 'STOP:3' },
-            @{ Name = 'the note is damaged'; Note = '{"to":8,"data'; Ends = 'STOP:3' },
+            @{ Name = 'the note is empty'; Note = ''; Ends = 'STOP:3'; Says = 'cannot be read' },
+            @{ Name = 'the note is damaged'; Note = '{"to":8,"data'; Ends = 'STOP:3'; Says = 'cannot be read' },
             @{ Name = 'the note is null'; Note = 'null'; Ends = 'STOP:3' },
             @{ Name = 'the note is a number'; Note = '5'; Ends = 'STOP:3' },
             @{ Name = 'the note names no build'; Note = '{"from":7}'; Ends = 'STOP:3' },
@@ -580,6 +580,9 @@ try {
     New-Root; New-Version "$root\app.new" 8; [IO.File]::Delete("$root\app.new\runtime\node\node.exe"); [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root)
     $overKept = $true; $end = Invoke-Repair; $overKept = $false
     Test-That 'an uninstall was cut off while it deleted app.new: that half version is never taken for the kiosk' ($end -eq 'done' -and (Get-Build) -eq 8 -and (Test-Path "$root\app\runtime\node\node.exe") -and (Test-Own "$root\app")) $end
+    New-Root; $mysqlInPackage = '8.4.12'; [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root)
+    $overKept = $true; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben'); $overKept = $false; $has = (Get-InstallInfo $root).mysqlVersion
+    Test-That 'an uninstall left the MySQL from before, and the package brings a newer one: the record names the one that is there' (-not $fault -and $has -eq '8.4.11') "MySQL $has $fault"
     New-Root; [IO.File]::Delete("$root\app\startAll.js"); $migration = 'fails half way'
     & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }; $noted = [IO.File]::Exists((Get-UnfinishedFile $root))
     $end = Invoke-Repair
@@ -697,6 +700,10 @@ try {
         New-Root; $unseen = $taken; $was = Get-Print; $code = Invoke-Uninstall 6>$null; $unseen = 0
         Test-That "uninstall.cmd cannot see which program uses port $($taken): nothing is moved, because a visitor could still sign off" ($code -eq 3 -and (Test-Has 'No data was moved or deleted') -and (Get-Print) -ceq $was) "exit $code, $($said[-1])"
     }
+    New-Root; [void][IO.Directory]::CreateDirectory("$work\rpk-import-1"); $code = Invoke-Uninstall 6>$null
+    Test-That 'an uninstall also deletes the opened data file of an old PC, when loading it was cut off' ($code -eq 0 -and -not (Test-Path "$work\rpk-import-1")) "exit $code"
+    Stop-UpdateAfter 'works' 'app to app.old'; $was = Get-Print; $Check = $true; $overKept = $true; $end = Invoke-Repair; $Check = $false; $overKept = $false
+    Test-That 'install.cmd -Check after a cut in the swap changes nothing and does not send anybody to another folder' ($end -eq 'done' -and -not (Test-Has 'holds other files') -and (Get-Print) -ceq $was) $end
     & { function Invoke-KioskQuery { return @("feedback`t1`t2026-12-26 10:00:00") }; $script:told = Get-NewerRows $root 'app' 'feedback 2 0;lost_found_reports 0 0' }
     Test-That 'one table cannot be read and another one has a newer sign off: that one counts' ($told -like '1 sign off(s)*') "$told"
     foreach ($case in @('the record of the kiosk is damaged', 'a folder that is not a kiosk')) {

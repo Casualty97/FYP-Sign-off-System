@@ -183,14 +183,14 @@ database change that was not there yet. A change that stopped half way is not in
 list alone does not decide this.
 
 After a power cut the next `install.cmd` or `update.cmd` (the nightly update included) repairs first and then goes on.
-Two states wait for a person: a cut repair of the same build, because the nightly update sees nothing new, and a missing
-`app` folder, because its script is in there.
+The nightly update leaves two states to a person: a cut repair of the same build, because it sees nothing new, and a missing
+`app` folder, because its script is in there. It also stops, with exit code 3, wherever a developer has to decide.
 Two things on the disk tell it everything: is there a note, and is there an `app` folder.
 
 | The cut came | Note | `app` | A start before the repair | What the next run does |
 |---|---|---|---|---|
 | while the new build was unpacked | no | the old build, open | the kiosk starts as always | deletes `app.new` |
-| from closing the kiosk until the database changes | no | the old build, closed | the kiosk opens itself and starts, because nothing had changed | opens it, deletes the leftovers |
+| from closing the kiosk until the database changes | no | the old build, closed | the kiosk opens itself and starts, because nothing had changed. Only while MySQL was being replaced it can wait for the next run | opens it, deletes the leftovers |
 | during the database changes | yes | the old build, closed | stays closed and says why | loads the backup back, deletes the note, opens the old build |
 | during the swap, before the note is deleted | yes | missing | nothing to start | puts the old build and its data back, then the same as above |
 | during the swap, with no note (deleted, or no database change) | no | missing | nothing to start | finishes the swap: the new build |
@@ -228,10 +228,10 @@ says so. A developer has to write that file again.
 
 ### Sign offs that are newer than the backup
 
-A database in which a visitor saved something after the backup is never replaced. The kiosk is closed from before the
-backup until the new version starts, so there are only two ways to get such a sign off: in the minute in which the new
-version is checked, and then the check fails; or from a server that the installer did not find, because somebody started it
-with another Node.js (`npm start` in the app folder). Every time before a backup is loaded, the installer therefore:
+A database in which the installer finds something that a visitor saved after the backup is never replaced. The kiosk is closed from before the
+backup until the new version starts, so there are only three ways to get such a sign off: in the minute in which the new
+version is checked, and then the check fails; from a server that the installer did not find, because somebody started it
+with another Node.js (`npm start` in the app folder); or after an older package opened the kiosk again. Every time before a backup is loaded, the installer therefore:
 
 1. checks the SHA-256 of the backup. A missing or different file stops the run with exit code 3 and changes nothing;
 2. counts the sign offs, lost and found reports and likes that were saved after the backup. The note holds the number and

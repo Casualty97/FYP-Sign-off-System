@@ -321,6 +321,8 @@ function Remove-KioskRoot([string]$Root) {
     }
     return (Remove-Tree $Root)
 }
+# The opened data file of an old PC, when loading it was cut off: visitor data that nobody should find in the temp folder
+function Remove-OpenedImport { foreach ($d in @(Get-ChildItem -Path (Join-Path $env:TEMP 'rpk-import-*') -Directory)) { [void](Remove-Tree $d.FullName) } }
 # A rename on the same drive: instant for any size. Antivirus or an open Explorer window can hold it for a moment.
 function Move-Folder([string]$From, [string]$To, [int]$Tries = 6) {
     for ($try = 1; $try -le $Tries; $try++) {
