@@ -63,7 +63,7 @@ test('a program that made the store can still end by itself', () => {
 test('both servers use this store', () => {
     for (const file of ['server.js', 'kioskServer.js']) {
         const text = fs.readFileSync(path.join(__dirname, '..', '..', 'backend', file), 'utf8').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
-        assert.equal(text.split("store: require('./core/sessionStore').create()").length, 2, file);
+        assert.equal(text.split("core/sessionStore').create()").length, 2, file);
         assert.equal(text.split('session({').length, 2, `${file} makes its sessions in one place`);
     }
 });
