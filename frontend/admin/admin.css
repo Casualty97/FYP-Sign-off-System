@@ -8696,6 +8696,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .fb-answers .ui-link { justify-self: start; font-size: 12px; }
 .fb-facts { padding-top: 16px; border-top: 1px solid var(--theme-border-color); }
 .ui-sidepanel-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--theme-border-color); background: var(--theme-card-bg); }
+/* a phone has no room for Delete, Previous and Next side by side, so Delete has a line of its own */
+@media (max-width: 480px) { .fb-foot { flex-wrap: wrap; } .fb-foot .ui-btn-danger { flex: 1 0 100%; justify-content: center; } }
 .ui-pager-status { margin-left: 12px; font-weight: 600; color: var(--theme-text-color); }
 .ui-pager-status:empty { display: none; }
 /* while a submission is open on a wide window the page makes room for the panel, and the columns the panel shows in full step aside */
@@ -11107,7 +11109,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-fall-track u { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 4px; background: var(--k); }
 .rf-fall b { font-size: 13px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rf-fall b.is-none { font-weight: 400; color: var(--wg-soft); }
-.rf-next em { font-size: 13px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
+.mt-log.rf-next, .rf-next small, .rf-next .rf-usual { font-size: 14px; }
+.rf-next em { font-size: 14px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
 .rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 /* a step against its usual time: the line under the step, and the amber tag when it was slower than usual */
 .rf-fall-name em.rf-slow, .rf-next .rf-slow { --k: var(--wg-amber); }

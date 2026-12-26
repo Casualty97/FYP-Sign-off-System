@@ -55,8 +55,10 @@ const MAYBE = new RegExp(`${[...FLAGGED_FEEDBACK_KEYWORDS, ...MORE_WORDS].join('
 // "not bad" and "plastic is a threat to turtles" are left out by the rules of wordRules.js. The question is not used,
 // because the tree gets all answers of a visitor as one text without the questions
 function getFlaggedKeywordMatches(text, keywords) {
-    if (!text || !MAYBE.test(text)) return [];
-    return judge(text).standing.filter((word) => [...keywords, ...MORE_WORDS].some((start) => word.startsWith(start)));
+    if (!text) return [];
+    const plain = String(text).normalize('NFKC').replace(/[\p{Cf}\0]/gu, ''); // a letter that nobody sees, or a wide one, does not hide a word
+    if (!MAYBE.test(plain)) return [];
+    return judge(plain).standing.filter((word) => [...keywords, ...MORE_WORDS].some((start) => word.startsWith(start)));
 }
 // <Jun Kai end>
 

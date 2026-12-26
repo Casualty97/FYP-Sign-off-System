@@ -276,7 +276,7 @@ const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
 const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const crypto = require('crypto'); // <Jun Kai/> a name for an upload that is not checked yet
-const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
+const { listToCsv: convertToCSV } = require('../../core/csv'); // 0 is kept, dates in Singapore time, no formulas, opens right in Excel
 // <Jun Kai end>
 const bcrypt = require('bcrypt');
 const lostFoundStore = require('../lostFound/store'); // changes made by nick
@@ -565,7 +565,7 @@ const { logAudit } = require('../../core/audit');
 
 // Lost & Found reports for the admin Administration section - changes made by nick
 router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
-    lostFoundStore.listLostFoundReports((err, reports) => {
+    lostFoundStore.listLostFoundReports((err, reports, counts) => { // <Jun Kai/> counts: of all reports, the list leaves out old resolved ones
         if (err) {
             console.error('Error loading Lost & Found reports:', err);
             return res.status(500).json({ success: false, error: err.message });
@@ -573,9 +573,9 @@ router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
 
         res.json({
             success: true,
-            // <Jun Kai/> no contact (only through the password check below) and no feedback_progress, the kiosk answers
-            // saved with the report, which can hold the visitor's name and email; the page uses neither
-            reports: (reports || []).map((report) => { const listed = lostFoundContact.withoutContact(report); delete listed.feedback_progress; return listed; })
+            counts, // <Jun Kai/>
+            // <Jun Kai/> no contact (only through the password check below)
+            reports: (reports || []).map(lostFoundContact.withoutContact)
         });
     });
 });
@@ -628,6 +628,7 @@ function exportLostFoundCsv(req, res, username) {
         // <Jun Kai/> each contact decrypted; one that cannot be read says so instead of stopping the export
         const contactOf = (report) => { try { return lostFoundContact.revealContact(report, auth.decryptEmail) || ''; } catch (e) { return '(could not decrypt)'; } };
         logAudit('DOWNLOAD_LOST_FOUND_CSV', username, 'lost_found_report', (reports || []).length, req); // <Jun Kai/> target id = number of reports
+        const header = ['TrackingCode', 'Type', 'Item', 'Location', 'Contact', 'Details', 'Photo', 'CurrentPage', 'Status', 'CreatedAt', 'UpdatedAt']; // <Jun Kai/>
         const csvData = convertToCSV((reports || []).map(report => ({
             TrackingCode: report.tracking_code || '',
             Type: report.report_type || '',
@@ -640,12 +641,12 @@ function exportLostFoundCsv(req, res, username) {
             Status: report.status || '',
             CreatedAt: report.created_at || '',
             UpdatedAt: report.updated_at || ''
-        })));
+        })), header);
 
         res.setHeader('Content-Type', 'text/csv');
         res.setHeader('Content-Disposition', `attachment; filename=lost_found_reports_${Date.now()}.csv`);
-        res.send(csvData || 'TrackingCode,Type,Item,Location,Contact,Details,Photo,CurrentPage,Status,CreatedAt,UpdatedAt\n');
-    });
+        res.send(csvData);
+    }, { every: true }); // <Jun Kai/> the page says that this file holds every report
 }
 
 router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick feature usage analytics for admin dashboard (DONE BY NICK)
@@ -653,15 +654,13 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
         SELECT metadata, photo_path, processed_photo_path
         FROM feedback
         WHERE is_active = 1 AND archive_status = 'not_archived'
-        ORDER BY created_at DESC
-        LIMIT 1000
-    `, [], (feedbackErr, feedbackRows) => {
+    `, [], (feedbackErr, feedbackRows) => { // <Jun Kai/> all of them: a limit of 1000 cut the numbers without a word
         if (feedbackErr) {
             console.error('Error loading Nick usage analytics:', feedbackErr);
             return res.status(500).json({ success: false, error: feedbackErr.message });
         }
 
-        lostFoundStore.listLostFoundReports((lostFoundErr, reports) => {
+        lostFoundStore.countLostFoundReports((lostFoundErr, reports) => { // <Jun Kai/> one row for each status and type
             if (lostFoundErr) {
                 console.error('Error loading Lost & Found analytics:', lostFoundErr);
                 return res.status(500).json({ success: false, error: lostFoundErr.message });
@@ -674,7 +673,7 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
                 filterUses: {},
                 beautyFilterStrengths: {},
                 lostFound: {
-                    total: reports.length,
+                    total: 0,
                     withPhotos: 0,
                     byStatus: { new: 0, reviewed: 0, resolved: 0 },
                     byType: { lost: 0, found: 0 }
@@ -711,14 +710,13 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
                 const status = String(report.status || 'new').toLowerCase();
                 const type = String(report.report_type || '').toLowerCase();
                 if (analytics.lostFound.byStatus[status] !== undefined) {
-                    analytics.lostFound.byStatus[status] += 1;
+                    analytics.lostFound.byStatus[status] += Number(report.reports); // <Jun Kai/>
                 }
                 if (analytics.lostFound.byType[type] !== undefined) {
-                    analytics.lostFound.byType[type] += 1;
+                    analytics.lostFound.byType[type] += Number(report.reports); // <Jun Kai/>
                 }
-                if (report.item_photo_path) {
-                    analytics.lostFound.withPhotos += 1;
-                }
+                analytics.lostFound.total += Number(report.reports); // <Jun Kai/>
+                analytics.lostFound.withPhotos += Number(report.photos); // <Jun Kai/>
             });
 
             res.json({ success: true, analytics });
@@ -1014,7 +1012,10 @@ router.post('/login', (req, res, next) => {
         
         logAudit('LOGIN', username, null, null, req);
         // <Jun Kai start> "Keep me signed in for 1 day": a token cookie for this browser (backend/core/rememberMe.js)
-        if (req.body.remember !== true) return res.json({ success: true, user: user, message: 'Login successful' });
+        if (req.body.remember !== true) {
+            rememberMe.revoke(req, res); // an older "keep me signed in" of this browser, maybe of another account, ends too
+            return res.json({ success: true, user: user, message: 'Login successful' });
+        }
         rememberMe.issue(req, res, user, (rememberErr, rememberUntil) => {
             if (rememberErr) console.warn(`Could not keep ${user.username} signed in: ${rememberErr.message}`);
             res.json({ success: true, user: user, message: 'Login successful', rememberUntil: rememberUntil || null });
@@ -1502,7 +1503,8 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
             const photos = photosOfDeleted([feedback]);
             deletedCounts.deleteWhere('feedback', 'id = ?', [feedback.id], (err, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(err);
-                if (refused || deletedCount === 0) photos.cancel();
+                if (refused && refused.unknown) logAudit('DELETE_FEEDBACK', username, 'feedback:not known if deleted', id, req);
+                else if (refused || deletedCount === 0) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
                 if (err) {
                     console.error('❌ Error deleting feedback:', err);
@@ -1511,10 +1513,6 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                 if (deletedCount === 0) {
                     return res.status(404).json({ error: 'Feedback not found or already deleted' });
                 }
-                deletedCounts.deleteWhere('users', 'id = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id)',
-                    [feedback.user_id], (userErr) => {
-                        if (userErr) console.error('⚠️ Could not remove the empty visitor row:', userErr.message);
-                    });
 
                 // Step 3: Delete associated photos from filesystem
                 // the audit line comes after them, because it says how many could not be deleted
@@ -1526,7 +1524,7 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                     changes: deletedCount
                 }));
                 // <Jun Kai end>
-            });
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)'); // <Jun Kai/>
         });
     } catch (error) {
         console.error('❌ Unexpected error:', error);
@@ -2091,57 +2089,6 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
     });
 });
 
-// Sentiment AI analysis of feedback answers (added by Yu Kang)
-router.get('/feedback-sentiment-analysis', auth.requireAuth, auth.requireAdmin, async (req, res) => { // <Jun Kai/> system admins only
-    // <Jun Kai start> the Xenova model is a local AI model too
-    if (!aiSettings.on('reportModels')) return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true }); // <Jun Kai/>
-    // <Jun Kai end>
-    console.debug('🧠 Running LOCAL AI sentiment analysis...');
-
-    const query = `
-        SELECT answer_value
-        FROM feedback_answers
-        WHERE answer_value IS NOT NULL AND answer_value != ''
-    `;
-
-    db.all(query, [], async (err, answers) => {
-        if (err) {
-            return res.status(500).json({ success: false, error: err.message });
-        }
-
-        try {
-            const model = await getModel();
-
-            let positive = 0, neutral = 0, negative = 0;
-
-            for (const answer of answers) {
-                const text = answer.answer_value;
-
-                const result = await model(text);
-                const label = result[0].label;
-
-                if (label.includes('5') || label === 'POSITIVE') positive++;
-                else if (label.includes('1') || label === 'NEGATIVE') negative++;
-                else neutral++;
-            }
-
-            res.json({
-                success: true,
-                sentiment: {
-                    positive,
-                    neutral,
-                    negative,
-                    total: answers.length
-                }
-            });
-
-        } catch (error) {
-            console.error('❌ AI Error:', error);
-            res.status(500).json({ success: false, error: error.message });
-        }
-    });
-});
-
 // ==================== 8. ARCHIVE MANAGEMENT ROUTES ====================
 
 // Get archived feedback (older than 3 months)
@@ -2372,7 +2319,8 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
             deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
-                if (refused) photos.cancel();
+                if (refused && refused.unknown) logAudit('DELETE_ARCHIVE_SELECTED', username, 'archived_feedback:not known if deleted', deleteIds.length, req);
+                else if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -2382,16 +2330,6 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-
-                // Check for orphaned users and delete them
-                const userIds = [...new Set(feedbackData.map(f => f.user_id))];
-                // <Jun Kai start>
-                // a visitor with no active feedback left goes too, counted the same way
-                deletedCounts.deleteWhere('users', 'id IN (?) AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1)', [userIds], (userDeleteErr, usersDeleted) => {
-                    if (userDeleteErr) console.error('⚠️ Could not remove the visitors left without feedback:', userDeleteErr.message);
-                    else if (usersDeleted) console.debug(`🗑️ Deleted ${usersDeleted} orphaned user(s)`);
-                });
-                // <Jun Kai end>
 
                 // Log deletion after the photos, because the line says how many could not be deleted
                 const { left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_SELECTED', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
@@ -2405,7 +2343,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            });
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });
@@ -2506,7 +2444,8 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
             // by id, not by date again: the rows found above, without the VIP leaves
             deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
-                if (refused) photos.cancel();
+                if (refused && refused.unknown) logAudit('DELETE_ARCHIVE_BY_DATE', username, 'archived_feedback:not known if deleted', deleteIds.length, req);
+                else if (refused) photos.cancel();
                 if (refused) return res.status(refused.status).json({ success: false, error: refused.message });
             // <Jun Kai end>
                 if (deleteErr) {
@@ -2516,16 +2455,6 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                         error: 'Database error: ' + deleteErr.message
                     });
                 }
-
-                // Check for orphaned users and delete them
-                const userIds = [...new Set(feedbackData.map(f => f.user_id))];
-                // <Jun Kai start>
-                // a visitor with no active feedback left goes too, counted the same way
-                deletedCounts.deleteWhere('users', 'id IN (?) AND NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1)', [userIds], (userDeleteErr, usersDeleted) => {
-                    if (userDeleteErr) console.error('⚠️ Could not remove the visitors left without feedback:', userDeleteErr.message);
-                    else if (usersDeleted) console.debug(`🗑️ Deleted ${usersDeleted} orphaned user(s)`);
-                });
-                // <Jun Kai end>
 
                 // Log deletion after the photos, because the line says how many could not be deleted
                 const { deleted: photosDeleted, left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_BY_DATE', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
@@ -2542,7 +2471,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            });
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });
@@ -4586,20 +4515,6 @@ Backup includes all files in the uploads directory.`;
     });
 }
 
-// Helper function to convert data to CSV
-function convertToCSV(data) {
-    if (!data.length) return '';
-    
-    const headers = Object.keys(data[0]).join(',');
-    const rows = data.map(row => 
-        Object.values(row).map(field => 
-            csvCell(field) // <Jun Kai/> backend/core/csv.js
-        ).join(',')
-    );
-    
-    return [headers, ...rows].join('\n');
-}
-
 // ==================== 18. SAVED THEMES ROUTES ====================
 
 
@@ -6586,7 +6501,7 @@ router.post('/retention-cleanup/run', auth.requireAdmin, (req, res) => {
 // ==================== 22. EMAIL MANAGEMENT ====================
 // Get/Update SMTP config (Gmail / Outlook / Custom) without restarting server
 
-router.get('/email-config', auth.requireAuth, (req, res) => {
+router.get('/email-config', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     // Optional: return safe config (no real passwords)
     const safe = emailConfigStore.getSafeEmailConfig

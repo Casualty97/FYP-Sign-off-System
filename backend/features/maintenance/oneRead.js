@@ -15,7 +15,7 @@ function createOneRead({ waitMs }) {
             const timer = setTimeout(resolve, limitMs, null);
             const end = (value) => {
                 clearTimeout(timer);
-                reading[kind] = null;
+                delete reading[kind];
                 resolve(value);
             };
             start().then(end, () => end(null));
