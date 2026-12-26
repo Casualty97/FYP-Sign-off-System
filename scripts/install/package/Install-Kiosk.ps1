@@ -272,9 +272,11 @@ function Repair-Leftovers([string]$Root) {
         Write-Note 'an uninstall or install stopped half way: the visitor data is put together again'
         [void](Stop-KioskServers $Root)
         $script:StartAfter = $true
-        if (Test-Path -LiteralPath (Join-Path $app 'backend\.env')) { if (Remove-AppFolder $kept $app $Root) { [void](Remove-Tree (Join-Path $Root 'data\kept')) } }
+        if (Test-Path -LiteralPath (Join-Path $app 'backend\.env')) { [void](Remove-AppFolder $kept $app $Root) }
         elseif (-not (Remove-AppFolder $app $kept $Root)) { Stop-Here "$app could not be deleted. Close every window that shows it, or restart the PC, and run install.cmd again" $ExitFailed }
     }
+    # empty by now, also when the PC went off before it was deleted
+    if (-not (Test-Path -LiteralPath $kept) -and (Test-Path -LiteralPath (Join-Path $app 'backend\.env'))) { [void](Remove-Tree (Join-Path $Root 'data\kept')) }
     if (-not (Remove-Tree (Join-Path $Root 'data\backups\unfinished'))) { Write-Note "an unfinished backup could not be deleted. Do not use it: $Root\data\backups\unfinished" }
     $left = (Test-Path -LiteralPath $new) -or (Test-Path -LiteralPath $old) -or (Test-AppClosed $app)
     if ($left) { [void](Stop-KioskServers $Root); $script:StartAfter = $true }
@@ -307,12 +309,10 @@ function Repair-Leftovers([string]$Root) {
         } elseif (-not (Remove-AppFolder $new $kept $Root)) { Write-Note "$new could not be deleted" }
     }
     if (Test-Path -LiteralPath $app) {
-        # own data that is still in one of them goes into app first (Remove-AppFolder)
-        foreach ($folder in @($new, $old)) {
-            if (-not (Remove-AppFolder $folder $app $Root)) { Write-Note "$folder could not be deleted, the next run tries again" }
-        }
-        Open-App $app
-        # after a cut the record follows the version that is in place now
+        # own data that is still in one of them goes into app first
+        foreach ($folder in @($new, $old)) { if (Test-Path -LiteralPath $folder) { Move-AppData $folder $app $Root } }
+        # after a cut the record follows the version that is in place now. Before the leftovers go: without them nobody would
+        # look at the record again
         $info = Get-InstallInfo $Root
         $version = Read-JsonFile (Join-Path $app 'version.json')
         if ($left -and $info -and $version -and "$($info.build)" -ne "$($version.build)") {
@@ -321,6 +321,10 @@ function Repair-Leftovers([string]$Root) {
             $info.port = [int](Get-EnvValue (Read-EnvLines (Join-Path $app 'backend\.env')) 'PORT' "$($info.port)")
             Save-InstallInfo $Root $info
         }
+        foreach ($folder in @($new, $old)) {
+            if (-not (Remove-AppFolder $folder $app $Root)) { Write-Note "$folder could not be deleted, the next run tries again" }
+        }
+        Open-App $app
     }
     if (Test-Path -LiteralPath $stateFile) {
         # written by an installer from before the note above, so it cannot say where the database stands

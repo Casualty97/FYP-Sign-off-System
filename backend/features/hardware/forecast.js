@@ -1,9 +1,12 @@
 // Owner: Role 3, Jun Kai.
 // Usage forecasting for the Hardware page, statistics only (no AI, as agreed with the supervisor):
-// Holt's damped trend (double exponential smoothing) for CPU, memory and GPU, a straight-line fit for
-// the disk, daily averages for forecasts more than 2 days ahead, the check of how far back the history goes, and the
-// replay check that decides whether a forecast line is drawn at all. Pure functions, unit-tested in tests/unit/forecast.test.js.
+// Holt's damped trend (double exponential smoothing) for CPU, memory and GPU, the dates of the disk forecast
+// (its growth is worked out in diskTrend.js), daily averages for forecasts more than 2 days ahead, the check of how far
+// back the history goes, and the replay check that decides whether a forecast line is drawn at all. Pure functions, unit-tested in tests/unit/forecast.test.js.
 // <Jun Kai start>
+const diskTrend = require('./diskTrend');
+
+const MIN_HISTORY = 6; // values before a forecast is made (an hour of 10 minute averages, or 6 days)
 const ALPHAS = [0.2, 0.35, 0.5, 0.65, 0.8];
 const BETAS = [0.02, 0.05, 0.1, 0.2, 0.3];
 // An undamped trend runs on for the whole horizon, so two hours of the PC settling after a wake-up became
@@ -21,11 +24,9 @@ const DAMPING = dampingFor(24);
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-// A disk full date needs readings that span this many days, on every page that shows one (Hardware, the dashboard,
-// Maintenance) and in the disk detector. A shorter run is mostly one day's ups and downs (logs written by day and
-// cleared at night), so a straight line through it can give "full in 3 days" on a disk that is not filling up.
-const DISK_READY_DAYS = 6;
-const diskReady = (fit) => Boolean(fit && fit.spanDays >= DISK_READY_DAYS);
+// A disk full date needs readings on this many days (diskTrend.js), on every page that shows one and in the detector
+const DISK_READY_DAYS = diskTrend.READY_DAYS;
+const diskReady = (fit) => Boolean(fit && fit.ready);
 
 // One pass of Holt's damped method. Returns the final level and trend plus the one-step-ahead error.
 function holt(values, alpha, beta, phi = DAMPING) {
@@ -65,7 +66,7 @@ function holtForecast(values, steps, { min = 0, max = 100, phi } = {}) {
     let start = values.length;
     while (start > 0 && Number.isFinite(values[start - 1])) start--;
     const clean = values.slice(start);
-    if (clean.length < 6 || steps < 1) return null;
+    if (clean.length < MIN_HISTORY || steps < 1) return null;
     const damping = phi === undefined ? dampingFor(clean.length) : phi;
     const fit = fitHolt(clean, damping);
     const trend = fit.trend * Math.min(1, clean.length / TRUST_STEPS);
@@ -102,21 +103,13 @@ function linearTrend(points) {
     return { slope, intercept, t0, n };
 }
 
-// Disk: growth in GB per day and the days left before the drive is full (null when not growing)
+// The disk forecast of the whole product: the growth, the days left with their range (diskTrend.js) and their dates.
+// points: the hourly used GB of at most 30 days (diskPoints.js); null without readings or a disk size
 function diskForecast(points, totalGb) {
-    const fit = linearTrend(points);
-    if (!fit || !totalGb) return null;
-    const gbPerDay = Math.round(fit.slope * 86400000 * 100) / 100;
-    const lastUsed = points[points.length - 1].v;
-    const freeGb = totalGb - lastUsed;
-    const daysUntilFull = gbPerDay >= 0.01 ? freeGb / gbPerDay : null;
-    return {
-        gbPerDay,
-        daysUntilFull: daysUntilFull === null ? null : Math.max(0, Math.round(daysUntilFull)),
-        spanDays: round1((points[points.length - 1].t - points[0].t) / 86400000),
-        totalGb,
-        lastUsedGb: lastUsed
-    };
+    const fit = diskTrend.diskForecast(points, totalGb);
+    if (!fit) return null;
+    const date = (days) => dateAfter(fit.measuredAt, days);
+    return { ...fit, fullAt: date(fit.daysUntilFull), earliestAt: date(fit.daysLow), latestAt: date(fit.daysHigh) };
 }
 
 // The dates of a disk forecast are counted from its newest reading, so they never move without a new one. Every page
@@ -242,6 +235,17 @@ const BEAT_MARGIN = 0.1;
 const enoughChecks = (n, needed = CHECK_MIN_STARTS) => n >= needed;
 const beatsGuess = (miss, guessMiss) => Number.isFinite(miss) && Number.isFinite(guessMiss) && miss < guessMiss * (1 - BEAT_MARGIN);
 
+// The stretches lie side by side, so how many fit is decided by how long samples are kept: 30 days hold at most 29
+// stretches of 24 hours, however long one waits. Null when enough fit. Otherwise { keptDays, most, keepDays (the
+// shortest keep period that would do), maxHours (the furthest whole hours ahead that could be checked now, or 0) }
+function replayRoom({ horizonHours, retentionDays, bucketMs, needed = CHECK_MIN_STARTS }) {
+    const kept = (retentionDays * DAY_MS) / bucketMs - MIN_HISTORY; // the oldest stretch needs an hour of samples before it
+    const steps = Math.round((horizonHours * 3600000) / bucketMs);
+    const most = Math.max(0, Math.floor(kept / steps));
+    if (enoughChecks(most, needed)) return null;
+    return { keptDays: retentionDays, most, keepDays: Math.ceil(((needed * steps + MIN_HISTORY) * bucketMs) / DAY_MS), maxHours: Math.max(0, Math.floor((kept / needed) * (bucketMs / 3600000))) };
+}
+
 // buckets: [{ t (ms), [key]: number|null }] oldest first, bucketMs apart with gaps where the PC slept.
 // steps: the horizon in buckets; windowMs: how much history the live forecast reads (the same here).
 // Returns { verdict: 'beats' | 'loses' | 'unchecked', starts, needed, errors: { forecast, last, sameTime }, band }
@@ -329,6 +333,6 @@ function round1(n) { return Math.round(n * 10) / 10; }
 
 module.exports = {
     holt, fitHolt, holtForecast, dailyForecast, horizonCheck, linearTrend, diskForecast, diskReady, DISK_READY_DAYS, dateAfter, daysUntil, ageOf, STALE_MS, UNUSABLE_MS, bucketAverage, clamp, dampingFor, DAILY_AFTER_HOURS, usesDailyAverages,
-    unbrokenRun, replayCheck, keepIfChecked, pastRange, pastDailyRange, enoughChecks, beatsGuess, BEAT_MARGIN, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
+    unbrokenRun, replayCheck, replayRoom, keepIfChecked, pastRange, pastDailyRange, enoughChecks, beatsGuess, BEAT_MARGIN, CHECK_MIN_STARTS, BAND_MIN_COVERAGE
 };
 // <Jun Kai end>

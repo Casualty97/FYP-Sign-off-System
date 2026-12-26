@@ -269,9 +269,9 @@ test('Mode 4 on the incident file: advice the model gave before the switch went 
 test('Mode 1 by design: the detectors, the forecasts, the incident file and the fixes do not load the AI switches or the adviser', () => {
     const noAi = [
         'backend/features/aiops/detectors.js', 'backend/features/aiops/fixes.js', 'backend/features/aiops/incidents.js',
-        'backend/features/aiops/reliability.js', 'backend/features/aiops/verifyFix.js', 'backend/features/hardware/forecast.js',
+        'backend/features/aiops/reliability.js', 'backend/features/aiops/verifyFix.js', 'backend/features/hardware/forecast.js', 'backend/features/hardware/diskTrend.js',
         'backend/features/maintenance/outlook.js', 'backend/features/maintenance/evidence.js', 'backend/features/maintenance/playback.js',
-        'backend/features/maintenance/dependencies.js', 'backend/features/maintenance/incidentFile.js', 'backend/features/maintenance/predict.js'
+        'backend/features/maintenance/dependencies.js', 'backend/features/maintenance/incidentFile.js', 'backend/features/maintenance/predict.js', 'backend/features/maintenance/signOffTrend.js'
     ];
     const aiRequire = /require\(\s*['"][^'"]*(aiSettings\/|\/advisor['"])/;
     let read = 0;

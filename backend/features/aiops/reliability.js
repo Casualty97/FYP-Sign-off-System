@@ -3,7 +3,8 @@
 // rows the kiosk already saves, by one set of rules (RULES_VERSION), so days from before and after a fix are measured
 // the same way. The rules:
 // - Watched time: each health round (a kiosk check row, healthRecorder.js) counts until the next round, at most twice
-//   the usual spacing of the rounds around it (roundCaps) and never less than 15 minutes. The spacing comes from the
+//   the usual spacing of the rounds around it (roundCaps). A longer gap is not watched from there on, so a stop is
+//   only counted as up while it is shorter than two checks. The spacing comes from the
 //   rounds themselves, not from today's healthEverySeconds, so changing the interval does not change older days. Time
 //   with no round (PC off or asleep, admin server stopped) is not watched: it is neither up nor down.
 // - Down time: watched time after a round where the kiosk server or the database check said down, plus every database
@@ -39,6 +40,8 @@
 //   stored day keeps the version it was worked out with, and the API marks a day from older rules (older_rules).
 //   The not known round (17 Dec 2026) did not need a new version: every version of the kiosk check only ever saved ok
 //   or down, and the database check was never skipped, so no day stored by version 2 can hold such a round.
+// - RULES_VERSION 3 (26 Dec 2026): a round counts at most two intervals. Until then it counted at least 15 minutes,
+//   so with a check every minute a stop of 14 minutes was stored as up.
 // The source tables are pruned (path checks 8 days, health results retentionDays, incidents keepIncidentsDays), so a
 // day is only worked out while all of its health rounds are kept, and a stored day is never changed again once any of
 // its sources has started to be pruned. retentionDays can have been lower before, so a stored day that now has fewer
@@ -58,9 +61,11 @@ const db = () => require('../../core/db');
 const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err, result) => (err ? reject(err) : resolve(result))));
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 
-const RULES_VERSION = 2;
+const RULES_VERSION = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const ROUND_GAP_MS = 15 * 60 * 1000;
+const LONE_ROUND_MS = 2 * settings.DEFAULTS.healthEverySeconds * 1000; // no round near it, so no spacing is known
+// the shortest: two of the shortest intervals settings.js allows (60 s), so a few clicks on Check now do not shrink it
+const MIN_ROUND_GAP_MS = 2 * 60 * 1000;
 // the longest a round can count: two intervals at the slowest health interval settings.js allows (3600 s)
 const MAX_ROUND_GAP_MS = 2 * 3600 * 1000;
 const NEAR_GAPS = 5;
@@ -86,16 +91,16 @@ const seconds = (n) => Math.round(n / 1000);
 const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100000) / 1000 : null);
 
 // sorted round times -> how long each round can count: twice the usual spacing around it, the lower median of up to 5
-// gaps before and 5 after it, so a missed round or a PC that was off does not stretch it; between 15 minutes and
-// MAX_ROUND_GAP_MS. A lone round counts 15 minutes.
+// gaps before and 5 after it, so a missed round or a PC that was off does not stretch it; between
+// MIN_ROUND_GAP_MS and MAX_ROUND_GAP_MS. A lone round counts LONE_ROUND_MS.
 function roundCaps(times) {
     const gaps = [];
     for (let i = 1; i < times.length; i++) gaps.push(times[i] - times[i - 1]);
     return times.map((_, i) => {
         // gap i - 1 ends at round i and gap i starts at it
         const near = gaps.slice(Math.max(0, i - NEAR_GAPS), i + NEAR_GAPS).sort((a, b) => a - b);
-        if (!near.length) return ROUND_GAP_MS;
-        return Math.min(MAX_ROUND_GAP_MS, Math.max(ROUND_GAP_MS, 2 * near[Math.floor((near.length - 1) / 2)]));
+        if (!near.length) return LONE_ROUND_MS;
+        return Math.min(MAX_ROUND_GAP_MS, Math.max(MIN_ROUND_GAP_MS, 2 * near[Math.floor((near.length - 1) / 2)]));
     });
 }
 
@@ -546,7 +551,9 @@ function stop() {
     state.timer = null;
 }
 
-const getState = () => ({ lastRun: state.lastRun, lastError: state.lastError });
+// quietMinutes: how long a fault stays away before its incident closes (clearAfterMinutes as it is set now), because that
+// wait is part of every time to recover
+const getState = () => ({ lastRun: state.lastRun, lastError: state.lastError, quietMinutes: Number((settings.read() || {}).clearAfterMinutes) || settings.DEFAULTS.clearAfterMinutes });
 
-module.exports = { RULES_VERSION, notMigrated, ROUND_GAP_MS, MAX_ROUND_GAP_MS, roundCaps, withOpen, closedIn, timeline, sumIn, unknownIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, dayOut, start, stop, getState };
+module.exports = { RULES_VERSION, notMigrated, LONE_ROUND_MS, MIN_ROUND_GAP_MS, MAX_ROUND_GAP_MS, roundCaps, withOpen, closedIn, timeline, sumIn, unknownIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, dayOut, start, stop, getState };
 // <Jun Kai end>

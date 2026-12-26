@@ -3,6 +3,8 @@
 //   * Added keyword-based flagging for potential issues (e.g. "bad", "worst", "disappointed") (Done by Yu Kang)
 //   * Admin dashboard highlights flagged feedback for review (Done by Yu Kang)
 
+const { judge } = require('./wordRules'); // <Jun Kai/>
+
 const FLAGGED_FEEDBACK_KEYWORDS = [
     'awful',
     'bad',
@@ -43,57 +45,24 @@ function normalizeFlaggedText(value) {
     return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
-function escapeRegExp(value) {
-    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 // <Jun Kai start>
-// The wall page asks for every feedback row every few seconds, so each word's pattern is built once
-// and kept here, instead of again for every word of every row. Same matches as before.
-const compiledKeywords = new Map();
+// A word counts with its endings ("crashed", "idiots"). These are typing mistakes, and insults and threats that the list lacks
+const MORE_WORDS = ['terribl', 'terible', 'horribl', 'horible', 'disappoint', 'dissapoint', 'disapoint', 'frustrat', 'moron', 'bastard', 'bitch', 'asshole', 'fuck', 'shit', 'retard',
+    'shut up', 'kill', 'beat', 'punch', 'stab', 'burn', 'bomb'];
+// The tree asks for every leaf every few seconds and most texts hold none of the words, so they get this quick look only
+const MAYBE = new RegExp(`${[...FLAGGED_FEEDBACK_KEYWORDS, ...MORE_WORDS].join('|').replace('shut up', 'shut')}|([a-z])\\1\\1`, 'i');
 
-function compileKeyword(keyword) {
-    let compiled = compiledKeywords.get(keyword);
-    if (compiled) return compiled;
-    const normalizedKeyword = normalizeFlaggedText(keyword).toLowerCase();
-    compiled = {
-        normalizedKeyword,
-        pattern: normalizedKeyword && !normalizedKeyword.includes(' ')
-            ? new RegExp(`(^|[^a-z0-9])${escapeRegExp(normalizedKeyword)}([^a-z0-9]|$)`, 'i')
-            : null
-    };
-    if (compiledKeywords.size >= 500) compiledKeywords.clear();
-    compiledKeywords.set(keyword, compiled);
-    return compiled;
-}
-
-// lowerText is already normalized and lower case
-function keywordMatches(lowerText, keyword) {
-    const { normalizedKeyword, pattern } = compileKeyword(keyword);
-
-    if (!lowerText || !normalizedKeyword) {
-        return false;
-    }
-
-    if (!pattern) {
-        return lowerText.includes(normalizedKeyword);
-    }
-
-    return pattern.test(lowerText);
-}
-
-function getFlaggedKeywordMatches(text, keywords = FLAGGED_FEEDBACK_KEYWORDS) {
-    const normalizedText = normalizeFlaggedText(text);
-    if (!normalizedText) return [];
-
-    const lowerText = normalizedText.toLowerCase();
-    return keywords.filter(keyword => keywordMatches(lowerText, keyword));
+// "not bad" and "plastic is a threat to turtles" are left out by the rules of wordRules.js. The question is not used,
+// because the tree gets all answers of a visitor as one text without the questions
+function getFlaggedKeywordMatches(text, keywords) {
+    if (!text || !MAYBE.test(text)) return [];
+    return judge(text).standing.filter((word) => [...keywords, ...MORE_WORDS].some((start) => word.startsWith(start)));
 }
 // <Jun Kai end>
 
 function analyzeFlaggedFeedbackText(text, keywords = FLAGGED_FEEDBACK_KEYWORDS) {
     const normalizedText = normalizeFlaggedText(text);
-    const matchedKeywords = getFlaggedKeywordMatches(normalizedText, keywords);
+    const matchedKeywords = getFlaggedKeywordMatches(text, keywords); // <Jun Kai/>
 
     return {
         flagged: matchedKeywords.length > 0,
@@ -116,7 +85,6 @@ module.exports = {
     FLAGGED_FEEDBACK_KEYWORDS,
     analyzeFlaggedFeedbackText,
     analyzeFlaggedPledge, // <Jun Kai/>
-    getFlaggedKeywordMatches,
     isFeedbackFlagged,
     normalizeFlaggedText
 };
