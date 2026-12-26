@@ -160,9 +160,12 @@ async function calm(pages) {
     await pages[0].waitForTimeout(6000);
     while (Date.now() < until) {
         const seen = await Promise.all(pages.map(shownCpu));
-        if (seen.every((n) => n === null || n < CALM_CPU)) return;
+        if (seen.every((n) => n === null || n < CALM_CPU)) break;
         await pages[0].waitForTimeout(1000);
     }
+    // the state of the server PC was read while the browser started, so it is asked once more
+    await Promise.all(pages.map((p) => p.evaluate(() => { if (document.getElementById('maintenance-page').classList.contains('active')) { mtLoad('health'); mtLoad('live'); } })));
+    await pages[0].waitForTimeout(2000);
 }
 
 // ---------- the files ----------
