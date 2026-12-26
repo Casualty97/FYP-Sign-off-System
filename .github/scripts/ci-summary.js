@@ -48,6 +48,7 @@ function unitParts(outputs, title = 'Unit tests', system = 'linux', what = 'test
     if (!parts.length) problems.push('no part left a record');
     if (parts.some((part) => part.of !== total || part.all !== parts[0].all)) problems.push(`the parts did not see the same ${what}s`);
     if (parts.some((part) => part.system !== system)) problems.push(`a part did not run on ${system}`);
+    for (const part of parts) if (!(part.tests > 0)) problems.push(`part ${part.part} did not check anything`);
     if (new Set(files).size !== files.length) problems.push(`a ${what} ran in more than one part`);
     if (parts.length && crypto.createHash('sha256').update([...files].sort().join('\n')).digest('hex') !== parts[0].all) problems.push(`the parts ran ${files.length} ${what}s and there are ${parts[0].found}`);
     const sum = (key) => parts.reduce((n, part) => n + part[key], 0);

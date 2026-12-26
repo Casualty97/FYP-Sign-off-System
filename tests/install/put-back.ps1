@@ -237,6 +237,8 @@ try {
         $backup = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory | Sort-Object Name | ForEach-Object { $_.FullName })[-1]
         $sql = Join-Path $backup 'database.sql'
         $sum = Get-Sha256 $sql
+        # two whole older backups beside it: the installer must never take one of them instead
+        foreach ($minutes in 10, 20) { Copy-Item -LiteralPath $backup -Destination (Join-Path $Root ('data\backups\' + (Get-Date).AddMinutes(-$minutes).ToString('yyyyMMdd-HHmmss') + "-build$build")) -Recurse }
         $text = Get-StartText 'stopped half way'
         Test-That 'start-kiosk.cmd of the version without a stop sign does not start the kiosk, says why and stays open' ($text.Contains("the update to build $($build + 2) stopped half way") -and -not $startPort -and -not $startEnded) "port 3000 open $startPort, ended $startEnded"
         $code = Invoke-Ps (Join-Path $pkg 'installer\Uninstall-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive')
@@ -246,6 +248,8 @@ try {
 
     if (Enter-Section 2 'The next try while the backup is missing: stop, and leave everything') {
         Rename-Item -LiteralPath $sql -NewName 'away.sql'
+        $whole = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'database.sql') }).Count
+        Test-That 'start of part 2: at least two older backups are whole while this one is missing' ($whole -ge 2) "$whole"
         $code = Invoke-Ps (Join-Path $pkg 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive')
         $now = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory | Sort-Object Name | ForEach-Object { $_.FullName })[-1]
         Test-That 'the installer stops (exit 3), names the backup and makes no new one' ($code -eq 3 -and (Test-Said 'the database was left as it is') -and $now -eq $backup) "exit $code, newest backup $now"

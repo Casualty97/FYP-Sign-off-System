@@ -116,14 +116,26 @@ function Test-NothingLeft([string]$R, [string]$When, [bool]$DataKept) {
     foreach ($p in @(3000, 3003, 3307)) { Test-That "$When`: port $p is free again" (-not (Get-PortOwner $p)) (Get-PortOwner $p) }
 }
 # Where parts 2 and 3 begin: a Wall PC with a visitor that was updated once, so the newer build runs
+# A kiosk that has been in use has older backups, and an update keeps its own and the four newest before it
+function Add-OldBackups {
+    foreach ($days in 1..5) {
+        $old = Join-Path $Root ('data\backups\' + (Get-Date).AddDays(-$days).ToString('yyyyMMdd-HHmmss') + '-build1')
+        [void][IO.Directory]::CreateDirectory($old)
+        [IO.File]::WriteAllText((Join-Path $old 'database.sql'), "-- $days")
+    }
+    return $old
+}
 function Install-UpdatedKiosk([int]$No) {
     Write-Part "Start of part $No (a Wall PC with a visitor, updated once)"
     $code = Invoke-Cmd (Join-Path $pkg 'install.cmd') @('-InstallDir', $Root, '-Role', 'WallPC', '-NonInteractive')
     Test-That "start of part ${No}: the install finishes (exit 0)" ($code -eq 0) "exit $code"
     Add-OwnData
     Test-That "start of part ${No}: a whole visitor is written, and the email opens" ((Test-OwnData) -and (Test-Check $Root 'visitor' 'add') -and (Test-Check $Root 'visitor' 'opens')) 'not written'
+    $oldest = Add-OldBackups
     $code = Invoke-Cmd (Join-Path $newer 'update.cmd') @('-InstallDir', $Root, '-NonInteractive')
     Test-That "start of part ${No}: the update finishes (exit 0), the record says the newer build and everything is kept" ($code -eq 0 -and [int](Get-Info $Root).build -eq $build + 1 -and (Test-OwnData) -and (Test-Check $Root 'visitor' 'opens')) "exit $code, build $((Get-Info $Root).build)"
+    $left = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory | ForEach-Object { $_.Name })
+    Test-That "start of part ${No}: the update keeps its own backup and the four newest of the five older ones" ($left.Count -eq 5 -and -not (Test-Path -LiteralPath $oldest)) "$left"
 }
 function Remove-Everything([int]$No) {
     $code = Invoke-Ps (Join-Path $pkg 'installer\Uninstall-Kiosk.ps1') @('-InstallDir', $Root, '-RemoveData', '-ConfirmDelete', 'DELETE', '-NonInteractive')

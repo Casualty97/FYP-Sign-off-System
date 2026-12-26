@@ -26,7 +26,7 @@ function Write-PartRecord([int]$Checks) {
     if (-not $env:GITHUB_OUTPUT) { return }
     $all = $pieces.ToArray(); [Array]::Sort($all, [StringComparer]::Ordinal)
     $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($all -join "`n"))).Replace('-', '').ToLower()
-    $record = @{ system = 'win32'; part = $partNo; of = $partCount; found = $all.Count; all = $hash; files = $mine; tests = $Checks; passed = $Checks; skipped = 0 } | ConvertTo-Json -Compress
+    $record = @{ system = $(if ($env:OS -eq 'Windows_NT') { 'win32' } else { 'another system' }); part = $partNo; of = $partCount; found = $all.Count; all = $hash; files = $mine; tests = $Checks; passed = $Checks; skipped = 0 } | ConvertTo-Json -Compress
     [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "part$partNo=$record`n")
 }
 # <Jun Kai end>

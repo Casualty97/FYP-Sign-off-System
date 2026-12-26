@@ -299,7 +299,8 @@ function Test-Uninstall([string]$Where, [string]$State, [string[]]$People) {
     [void][IO.Directory]::CreateDirectory($root)
 }
 # Every cut has a name and belongs to one part. The cases without a cut are one piece of work: they take as long as about
-# 110 cuts. Every piece goes to the part that has the least to do so far, so all parts end at about the same time
+# 110 cuts. Every piece goes to the part that has the least to do so far, so all parts end at about the same time. Up to
+# seven parts every part gets enough cuts. With more, the one with these cases would have too few to prove anything
 [int[]]$load = @(0) * $partCount
 function Test-Mine([string]$Name, [int]$Cost = 1) {
     $pieces.Add($Name)

@@ -251,6 +251,7 @@ test('the parts of each long install test have to be the whole test', () => {
         assert.match(on({ outputs: { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS) } }).join(), new RegExp(`^${title}: part 2 of 2 left no record`));
         assert.deepEqual(on({ outputs: { part1: part(1, ['a.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) } }), [`${title}: the parts ran 2 ${what}s and there are 3`]);
         assert.deepEqual(on({ outputs: {} }), [`${title}: no part left a record`]);
+        assert.deepEqual(on({ outputs: { part1: part(1, ['a.test.js', 'c.test.js'], { ...WINDOWS, tests: 0 }), part2: part(2, ['b.test.js'], WINDOWS) } }), [`${title}: part 1 did not check anything`]);
         assert.match(on({ outputs: goodRun().unit.outputs }).join(), /did not run on win32/);
     }
     assert.equal(review('required', goodRun({ changes: { outputs: { backend: 'true', install: 'true' } }, ...INSTALLER }), PR).units.length, 2 + LONG.length);
