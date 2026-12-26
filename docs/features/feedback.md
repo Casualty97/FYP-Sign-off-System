@@ -55,6 +55,8 @@ Nothing of one visitor reaches the next one (frontend/feedback/js/nextVisitor.js
 - While a sign off is being sent there is no Back. One that gets no answer for 10 minutes ends like every other page, with the same warning. Its late answer then does nothing, and the next visitor's data is sent only when that visitor presses Submit.
 - When the questions could not be loaded, the page asks again after about 10 seconds. The pause doubles up to 2 minutes and has a random part, so many tablets do not ask at the same moment. The next visitor's details page asks too, unless the last try is less than 10 seconds old. A try without an answer ends after 30 seconds. Once questions are there, the page does not ask again.
 - The thank you page speaks of a photo only when the email has one, and says that it will be sent. The page cannot know whether the email arrives.
+- The numbers of the thank you page (pledges this month, total pledges, tree leaves) come from the server, and the page adds nothing to them: it asks after the sign off is saved, and once more about 2 seconds later. A number that cannot be read shows "--".
+- The total holds every pledge. The pledges of this month are the ones on the board, sorted by the date of the tablet, so a pledge that waits for approval is not in them. The tree leaves leave out a leaf that is kept away because of a complaint word.
 
 Who gets the visitor passport of an email (backend/features/feedback/recentSignOff.js, 24 Dec 2026):
 
