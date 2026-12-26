@@ -36,11 +36,13 @@ const rules = {
   'no-constant-condition': 'warn',
 };
 
-// Libraries the pages load from a CDN (so they are globals in the page scripts)
+// Libraries the pages load with a script tag of their own (so they are globals in the page scripts): Chart from
+// frontend/admin/vendor, the others from a CDN
 const cdnGlobals = { Chart: 'readonly', faceapi: 'readonly', QRCode: 'readonly', THREE: 'readonly' };
 
 export default [
   { ignores: ['node_modules/**', 'legacy/**', 'uploads/**', 'assets/**', 'logs/**', 'docs/**', 'frontend/3dTree/vendor/**'] },
+  { ignores: ['frontend/admin/vendor/**'] }, // <Jun Kai/> Chart.js, the published file
   {
     files: ['backend/**/*.js', 'database/**/*.js', 'startAll.js', 'tests/**/*.js', 'scripts/**/*.js', '.github/scripts/**/*.js'],
     languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: globals.node },

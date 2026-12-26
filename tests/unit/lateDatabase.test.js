@@ -28,8 +28,14 @@ const retention = require('../../backend/features/archive/retention');
 const clockCheck = require('../../backend/core/clockCheck');
 
 const MIN = 60 * 1000, HOUR = 60 * MIN;
-const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve)); };
-const realTimeout = setTimeout; // the clean ups also read real files, which takes real time on a busy PC
+const realTimeout = setTimeout;
+// the clean ups also read real files, which takes real time on a busy PC. The clock of the test waits until they are read
+let reading = 0;
+for (const name of ['lstat', 'stat', 'readFile', 'readdir', 'open']) {
+    const real = fs.promises[name];
+    fs.promises[name] = async (...parts) => { reading++; try { return await real.apply(fs.promises, parts); } finally { reading--; } };
+}
+const settle = async () => { for (let quiet = 0; quiet < 12; quiet = reading ? 0 : quiet + 1) await new Promise((resolve) => (reading ? realTimeout(resolve, 1) : setImmediate(resolve))); };
 const printed = [];
 test.beforeEach((t) => {
     db.fault = null; db.only = ''; db.asked = []; db.rows = []; db.held = null;

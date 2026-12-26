@@ -36,6 +36,7 @@ async function loadOverlayOptions() {
                 const themeOption = document.createElement('div');
                 themeOption.className = 'theme-option';
                 themeOption.onclick = () => selectTheme(overlay.theme_id, themeOption);
+                themeOption.dataset.themeId = overlay.theme_id; // <Jun Kai/> nextVisitor.js
                 
       
                  // Thumbnail of the real frame image for this device (replaces the plain colour box) - zihan
@@ -274,6 +275,7 @@ async function startBoomerangPreview(previewPhoto) {
     updateBoomerangPreviewControls(true);
     let frameIndex = 0;
     await renderPreviewPhotoFrame(boomerangFrames[frameIndex], previewPhoto);
+    if (boomerangPreviewPhotoElement !== previewPhoto || boomerangPreviewInterval) return; // <Jun Kai/> stopped, or started twice
 
     boomerangPreviewInterval = setInterval(() => {
         frameIndex = (frameIndex + 1) % boomerangFrames.length;
@@ -513,6 +515,7 @@ async function createBoomerangProcessedFrames() { // Backend-ready boomerang fra
 
 // Process final photo with overlay for final submission
 function processFinalPhoto() {
+    const mine = userData; // <Jun Kai/> the picture belongs to this visit, also when it is ready later
     return new Promise((resolve, reject) => {
         if (!photoData) {
             resolve();
@@ -523,6 +526,7 @@ function processFinalPhoto() {
             // Send composited frames to the backend so sharp creates the final GIF - changes made by nick
             createBoomerangProcessedFrames()
                 .then((boomerangPayload) => {
+                    if (mine !== userData) return; // <Jun Kai/> this visitor has left
                     if (!boomerangPayload.frames.length) {
                         throw new Error('Boomerang frames could not be prepared.');
                     }
@@ -533,6 +537,7 @@ function processFinalPhoto() {
                     resolve();
                 })
                 .catch((error) => {
+                    if (mine !== userData) return; // <Jun Kai/> this visitor has left
                     console.error('Boomerang frame processing failed:', error);
                     userData.processedBoomerangFrames = null;
                     userData.processedPhoto = null;
@@ -546,6 +551,7 @@ function processFinalPhoto() {
 }
 
 function processFinalPhotoFromStillFrame() { // changes made by nick
+    const mine = userData; // <Jun Kai/>
     return new Promise((resolve) => {
         if (!photoData) {
             resolve();
@@ -610,6 +616,7 @@ function processFinalPhotoFromStillFrame() { // changes made by nick
             // Load and apply the overlay (border)
             const overlayImg = new Image();
             overlayImg.onload = function() {
+                if (mine !== userData) return; // <Jun Kai/> this visitor has left
                 // Draw the overlay on top (this should be the border with transparent cutout)
                 ctx.drawImage(overlayImg, 0, 0, canvas.width, canvas.height);
                 
@@ -626,6 +633,7 @@ function processFinalPhotoFromStillFrame() { // changes made by nick
             
             // If overlay fails to load, still proceed with the base photo
             overlayImg.onerror = function() {
+                if (mine !== userData) return; // <Jun Kai/> this visitor has left
                 console.error('❌ Failed to load overlay for final processing:', overlayPath);
                 console.error('Current device:', currentDevice);
                 console.error('Selected theme:', selectedTheme);
