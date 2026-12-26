@@ -68,6 +68,7 @@ function pageOpens(pageId) {
     if (pageId !== 'photo-page') leaveCamera();
     // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
     if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();
+    if (pageId === 'details-page' && Date.now() - questionsAskedAt > QUESTIONS_PAUSE_MS) askForQuestions();
 }
 
 // An answer that comes when its visitor is gone reaches nobody: the step that waits for it does not go on.
@@ -114,6 +115,41 @@ async function openCamera(constraints) {
     opened?.getTracks().forEach((track) => track.stop());
     return new Promise(() => {});
 }
+
+// ==================== QUESTIONS THAT COULD NOT BE LOADED ====================
+// The page asks again: after 10 seconds, then with a pause that doubles up to 2 minutes, and when the next visitor starts.
+// Every pause has a random part, so 40 tablets do not press a server that is coming back all at once.
+const QUESTIONS_PAUSE_MS = 10000;
+const QUESTIONS_LONGEST_PAUSE_MS = 120000;
+const loadQuestionsOnce = loadFeedbackQuestions; // questions.js
+const questionsButton = document.querySelector('#feedback-page .consent-button');
+const questionsButtonContent = questionsButton.innerHTML; // showNoQuestionsMessage() writes over it
+let questionsPause = QUESTIONS_PAUSE_MS;
+let questionsAskedAt = 0;
+let questionsAsking = false;
+let questionsTimer = null;
+
+const hasQuestions = () => Boolean(document.querySelector('#questions-container .question-group'));
+
+async function askForQuestions() {
+    // never twice at once: the second answer would draw the questions again and wipe what a visitor has answered
+    if (questionsAsking || hasQuestions()) return;
+    clearTimeout(questionsTimer);
+    questionsAsking = true;
+    questionsAskedAt = Date.now();
+    await loadQuestionsOnce();
+    questionsAsking = false;
+    if (!hasQuestions()) {
+        questionsTimer = setTimeout(askForQuestions, questionsPause * (0.75 + Math.random() / 2));
+        questionsPause = Math.min(questionsPause * 2, QUESTIONS_LONGEST_PAUSE_MS);
+        return;
+    }
+    questionsPause = QUESTIONS_PAUSE_MS;
+    questionsButton.innerHTML = questionsButtonContent;
+    questionsButton.disabled = false;
+    setText('continue-to-pledge-text', translations[currentLanguage].continueToPledge);
+}
+window.loadFeedbackQuestions = askForQuestions;
 
 // ==================== THE THANK YOU PAGE ====================
 // finalSubmit() (navigation.js) calls this when the sign off is saved: the page goes back to the start by itself like
