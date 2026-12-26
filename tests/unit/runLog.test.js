@@ -412,16 +412,18 @@ test('the note of a crash, which the History list shows, names no photo and no a
 });
 
 // begin() with stand-ins and its own files: what goes into the History list at a start
-function beginWith({ previous, note, events, startedBy = '', over = {}, env = {} }) {
+function beginWith({ previous, note, events, startedBy = '', over = {}, env = {}, up }) {
     runLog.reset();
     const dir = fs.mkdtempSync(path.join(tmp, 'begin-'));
     const stateFile = path.join(dir, 'run-state.json');
     const noteFile = path.join(dir, 'run-stop.json');
     if (previous) fs.writeFileSync(stateFile, typeof previous === 'string' ? previous : JSON.stringify(previous));
+    if (typeof previous === 'string') fs.utimesSync(stateFile, T0 / 1000, T0 / 1000); // written at the last "still alive"
     if (note) fs.writeFileSync(noteFile, JSON.stringify(note));
     const s = standIns(over);
     let asked = null;
     s.deps.readEvents = (since, callback) => { asked = since; callback(events === undefined ? [] : events); };
+    if (up) s.deps.up = up;
     return new Promise((resolve) => {
         runLog.begin({ port: 3000, https: true, startedBy, env, deps: { ...s.deps, stateFile, noteFile, noTimers: true }, done: (result) => resolve({ ...result, calls: s.calls, asked, stateFile, noteFile, deps: s.deps }) });
     });
@@ -483,7 +485,7 @@ test('a "still alive" that comes much too late is a pause: sleep or hibernation,
     now += 30 * MIN;
     deps.readEvents = (since, callback) => callback(null);
     runLog.beat(deps);
-    assert.match(record[0].detail, /went into sleep or hibernation/, 'without the events it is still a pause');
+    assert.deepEqual(record.map((r) => [r.type, r.detail]), [['pause', 'The kiosk programs did not run for 30 min. Why is not known, because the Windows event log could not be read.']], 'without the events no cause is stated');
     record.length = 0;
     now += 30 * MIN;
     deps.readEvents = (since, callback) => callback([]);
@@ -492,6 +494,82 @@ test('a "still alive" that comes much too late is a pause: sleep or hibernation,
     assert.equal(JSON.parse(fs.readFileSync(started.stateFile, 'utf8')).aliveAt, new Date(now).toISOString());
     assert.deepEqual([runLog.duration(30 * 1000), runLog.duration(59 * MIN), runLog.duration(60 * MIN), runLog.duration(3 * 24 * 60 * MIN)], ['1 min', '59 min', '1 h', '3 days']);
     runLog.reset();
+});
+
+test('a pause is a sleep only when Windows recorded one that began in that time', async () => {
+    const started = await beginWith({});
+    let now = T0 + 10 * 60 * MIN, up = 5 * 60 * MIN, answers;
+    const record = [];
+    const asked = [];
+    const deps = { ...started.deps, now: () => new Date(now), up: () => up, againMs: 5, record: (type, detail, dryRun, extra = {}) => record.push([type, detail, extra.at]),
+        readEvents: (since, callback) => { asked.push(since.getTime()); callback(answers.length > 1 ? answers.shift() : answers[0]); } };
+    const sleepAt = (at, value = '5') => ({ at: new Date(at).toISOString(), id: 42, provider: 'Microsoft-Windows-Kernel-Power', values: [value] });
+    // the lines after the clock went on by wall and the uptime of the PC by passed
+    const after = async (wall, passed, given) => {
+        const from = now;
+        record.length = 0;
+        asked.length = 0;
+        answers = given(from);
+        now += wall;
+        up += passed;
+        runLog.beat(deps);
+        await new Promise((resolve) => { setTimeout(resolve, 60); });
+        return record.map(([type, detail, at]) => [type, detail, (Date.parse(at) - from) / MIN]);
+    };
+    await after(20 * 1000, 20 * 1000, () => [[]]);
+    const FROZEN = ['pause', 'The kiosk programs did not run for 10 min. Windows recorded no sleep in that time: the PC was frozen, or its clock was changed.', 0];
+    assert.deepEqual(await after(10 * MIN, 10 * MIN, () => [[]]), [FROZEN], 'a frozen PC');
+    assert.equal(asked.length, 2, 'an answer without a sleep is asked for once more');
+    assert.deepEqual(await after(10 * MIN, 10 * MIN, (from) => [[], [sleepAt(from + 9000)]]),
+        [['sleep', 'The PC went into hibernation. The kiosk programs were paused, not closed.', 0], ['wake', 'The PC woke up after 10 min and the kiosk programs carried on.', 10]], 'an event that is written late');
+    assert.deepEqual(await after(10 * MIN, 10 * MIN, () => [[], null]), [['pause', 'The kiosk programs did not run for 10 min. Why is not known, because the Windows event log could not be read.', 0]]);
+    const slept = (kind, from, minutes) => [['sleep', `The PC went into ${kind}. The kiosk programs were paused, not closed.`, from], ['wake', `The PC woke up after ${minutes} min and the kiosk programs carried on.`, from + minutes]];
+    assert.deepEqual(await after(10 * MIN, 10 * MIN, (from) => [[sleepAt(from + 6 * MIN)]]), slept('hibernation', 6, 4), 'a sleep that began in the middle of it');
+    let script;
+    powerEvents.read(new Date(T0), () => {}, { platform: 'win32', tries: 1, run: (file, args, options, done) => { script = args.at(-1); done(null, ''); } });
+    assert.match(script, /Id = [\d,]*\b506\b/);
+    // a PC with modern standby: the programs stop at the standby (506), and the hibernation (42) comes hours later
+    const standbyAt = (at) => ({ ...sleepAt(at, '15'), id: 506 });
+    assert.deepEqual(await after(50 * MIN, 50 * MIN, (from) => [[standbyAt(from + 4000), sleepAt(from + 30 * MIN)]]), slept('hibernation', 0, 50));
+    assert.deepEqual((await after(50 * MIN, 50 * MIN, (from) => [[standbyAt(from)]]))[0], slept('sleep', 0, 50)[0], 'standby alone');
+    assert.deepEqual(await after(10 * MIN, 10 * MIN, (from) => [[sleepAt(from - 5 * MIN), sleepAt(from + 11 * MIN)]]), [FROZEN], 'a sleep before or after the pause is not this one');
+    // the PC started with an old clock and got the right time: all the sleeps of those years are in the log, and none is this
+    assert.deepEqual(await after(2500 * 24 * 60 * MIN, 20 * 1000, (from) => [[sleepAt(from + 5000)]]), [['clock', 'The clock of the PC was set ahead by 2500 days. The kiosk programs kept running.', 2500 * 24 * 60]]);
+    assert.equal(asked.length, 0, 'the uptime says it, so Windows is not asked');
+    assert.deepEqual(await after(-60 * MIN, 20 * 1000, () => [[]]), [['clock', 'The clock of the PC was set back by 1 h. The kiosk programs kept running.', -60]]);
+    assert.deepEqual(await after(80 * 1000, 20 * 1000, () => [[]]), [], 'a small correction is no line');
+    runLog.reset();
+});
+
+test('a start after a clock that was wrong never says that the PC stayed on, and an uptime that began again says it was off', async () => {
+    const HOUR = 60 * MIN;
+    // the uptime was 5 h at the last "still alive"; up: now. The start is 10 h later by the clock (standIns)
+    const begun = async (up, over = {}) => {
+        const { calls, stop } = await beginWith({ previous: state({ up: 5 * HOUR, ...over.state }), events: over.events === undefined ? [] : over.events, over: { bootMs: T0 - HOUR }, up: () => up });
+        return [stop.cause, stop.pcWasOff, calls.record.find((r) => r.type === 'stopped').detail];
+    };
+    const [, , ended] = await begun(15 * HOUR);
+    assert.match(ended, /The PC itself stayed on\.$/, 'clock and uptime went on by the same 10 h');
+    assert.deepEqual(await begun(4 * MIN), ['pc-off', true, 'The PC went off and started again. Windows has no record of how it went off.'], 'the events have another date, but the uptime began again');
+    const MOVED = 'The cause is not known: the program left no stop note, and the clock of the PC was changed in between, so the events of Windows do not tell it.';
+    assert.deepEqual(await begun(5 * HOUR + 4 * MIN), ['unknown', false, MOVED], 'the clock was set ahead by 10 h');
+    assert.deepEqual(await begun(6 * HOUR, { state: { aliveAt: iso(365 * 24 * HOUR) } }), ['unknown', false, MOVED], 'the last run had a clock a year ahead');
+    assert.deepEqual(await begun(6 * HOUR, { state: { aliveAt: iso(365 * 24 * HOUR), up: undefined } }), ['unknown', false, MOVED], 'the same with a record of an older version');
+    assert.match((await begun(6 * HOUR, { events: null }))[2], /the event log of the system could not be read\.$/);
+    assert.deepEqual((await begun(4 * MIN, { events: POWER_CUT })).slice(0, 2), ['power-lost', true], 'the events of a start still win');
+    const written = await beginWith({ up: () => 1234 });
+    assert.equal(JSON.parse(fs.readFileSync(written.stateFile, 'utf8')).up, 1234);
+    runLog.reset();
+});
+
+test('Windows itself: no such event is an empty list and not "cannot be read"', { skip: process.platform !== 'win32' && 'needs the event log of Windows' }, async () => {
+    const { execFile } = require('child_process');
+    const read = (since, change = (script) => script) => new Promise((resolve) => { powerEvents.read(since, resolve, { tries: 1, run: (file, args, options, done) => execFile(file, args.map(change), options, done) }); });
+    // no event of tomorrow stands in the log yet
+    assert.deepEqual(await read(new Date(Date.now() + 24 * 60 * MIN)), []);
+    // a log that cannot be opened, and a time from before the log begins with an event it does not have
+    assert.equal(await read(new Date(Date.now() - 60 * MIN), (script) => script.replace("LogName = 'System'", "LogName = 'NoSuchLog'")), null);
+    assert.equal(await read(new Date(0), (script) => script.replace(/Id = [\d,]+/, 'Id = 64999')), null);
 });
 
 test('the kiosk server as the main server sees it: only a change is written down', async () => {

@@ -7,6 +7,7 @@ const db = require('../../core/db');
 const collect = require('./collect');
 const settings = require('./settings');
 const daily = require('./daily');
+const clockCheck = require('../../core/clockCheck');
 
 const FIRST_SAMPLE_DELAY_MS = 10000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -67,7 +68,7 @@ async function store(sample) {
 }
 
 async function prune() {
-    if (Date.now() - state.lastPrune < PRUNE_EVERY_MS) return;
+    if (!clockCheck.due(state.lastPrune, Date.now(), PRUNE_EVERY_MS)) return;
     const current = settings.read();
     if (settings.note().problem) return; // the file with the saved number of days cannot be used now: nothing is deleted
     applySettings(current); // a server that started while the file could not be read has other ones
@@ -78,7 +79,7 @@ async function prune() {
 // The first sample of a new UTC day sums up the days that are over (and, after a long sleep, every day missed)
 async function rollUpDays() {
     const today = new Date().toISOString().slice(0, 10);
-    if (state.lastRollUp === today) return;
+    if (state.lastRollUp === today || clockCheck.waitMs()) return; // the days before the newest summary are never looked at again
     try {
         await daily.rollUp();
         state.lastRollUp = today;
@@ -144,5 +145,5 @@ function getStatus() {
     };
 }
 
-module.exports = { start, applySettings, getStatus, prune }; // prune: for the tests
+module.exports = { start, applySettings, getStatus, prune, rollUpDays }; // the last two: for the tests
 // <Jun Kai end>

@@ -46,6 +46,7 @@ const engine = require('../../backend/features/aiops/engine');
 const hardware = require('../../backend/features/hardware/settings');
 const sampler = require('../../backend/features/hardware/sampler');
 const samplerDb = require('../../backend/core/db');
+const clockCheck = require('../../backend/core/clockCheck');
 const hardwareRoutes = require('../../backend/features/hardware/routes');
 const health = require('../../backend/features/health/settings');
 const healthRoutes = require('../../backend/features/health/routes');
@@ -1054,6 +1055,8 @@ test('a save of the sampling or of the alert lines never writes the other half w
 test('no hardware sample is deleted while the saved number of days cannot be read, and the saved one counts after that', async (t) => {
     let clock = Date.parse('2026-12-24T04:00:00.000Z');
     t.mock.method(Date, 'now', () => clock);
+    t.mock.method(os, 'uptime', () => clock / 1000); // the PC counts on with the clock
+    clockCheck.reset();
     const days = async () => {
         clock += 61 * 60 * 1000;
         const deleted = [];
