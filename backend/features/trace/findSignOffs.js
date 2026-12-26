@@ -4,8 +4,8 @@
 // stretch, oldest first and page by page. A sign off that was refused leaves no row, so the answer also tells what is known
 // about the time itself: when the kiosk recorded nothing, and whether it was closed or had no tablet online. Each of these
 // parts is null when it could not be read. Only the list itself has to be there.
-const { actualEpisodes } = require('../aiops/episodes');
-const { OUTAGE_FINGERPRINT } = require('../aiops/incidents');
+const { OUTAGE_FINGERPRINT, PUTBACK_FINGERPRINT, RESTART_FINGERPRINT } = require('../aiops/incidents');
+const { episodesOf } = require('../aiops/reliability');
 const { openingOf } = require('../maintenance/impact');
 const { KEEP_DAYS, tracingOn } = require('./traceStore');
 const twinFeed = require('./twinFeed');
@@ -18,6 +18,7 @@ const WIDE_MS = DAY_MS / 2;    // so far around that moment the list can tell wh
 const PART_MS = 3000;          // the wait for the parts once the list is there. The page gives up after 12 s, the list may take 8
 const MAX_ROUNDS = 3000;       // a day has 1,440 rounds at the shortest distance that can be set
 const SIDE = 5;                // the distances on each side of a gap that tell how far apart the rounds usually are
+const WHY = { [OUTAGE_FINGERPRINT]: 'database', [RESTART_FINGERPRINT]: 'restart', [PUTBACK_FINGERPRINT]: 'update' };
 
 // The same columns as the list of the card, so the page draws a row the same way. While a late save is written again both of
 // its rows are there (traceStore.savedLate), and only the new one counts
@@ -33,9 +34,9 @@ const COUNT_SQL = `SELECT COUNT(*) AS n ${WITHIN} ${ONCE}`;
 const round = (which) => `SELECT * FROM (SELECT id, checked_at FROM health_check_results WHERE check_key = 'kiosk' AND checked_at ${which} LIMIT ?)`;
 const ROUNDS_SQL = `${round('< ? ORDER BY checked_at DESC')} AS b UNION ALL ${round('>= ? AND checked_at <= ? ORDER BY checked_at')} AS d
     UNION ALL ${round('> ? ORDER BY checked_at')} AS a`;
-const OUTAGES_SQL = `SELECT i.id AS incident_id, i.opened_at, i.resolved_at, e.id, e.type, e.at FROM incidents i
-    LEFT JOIN incident_events e ON e.incident_id = i.id AND e.type IN ('opened', 'reopened', 'resolved')
-    WHERE i.fingerprint = ? AND (i.resolved_at IS NULL OR i.resolved_at >= ? OR i.opened_at >= ?)`;
+const AWAY_SQL = `SELECT i.id AS incident_id, i.fingerprint, i.evidence, e.id, e.type, e.at, e.detail FROM incidents i
+    JOIN incident_events e ON e.incident_id = i.id AND e.type IN ('opened', 'reopened', 'resolved')
+    WHERE i.fingerprint IN (?, ?, ?) AND (i.resolved_at IS NULL OR i.resolved_at >= ? OR i.opened_at >= ?)`;
 const SNAPS_SQL = `SELECT taken_at, meant_open, tablets_online, tablets_known FROM maintenance_snapshots
     WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at`;
 
@@ -52,22 +53,22 @@ function askedFor({ at, from, to, after }, now) {
     return { ...q, to: Math.max(q.from, Math.min(q.to, now)), last: last && { at: Number(last[1]), id: Number(last[2]) } };
 }
 
-// The stretches between from and to in which a form can have been refused without leaving a row, because its row goes into the
-// same database. outages: [from, to] of each time the database was away, to is null while nobody saw the end. When fault alarms
-// were off, the missing rounds alone say it. rounds: when the health check ran, in the order it was written down: after the clock
-// of the PC was set back the same hour comes twice, and read by their time alone two rounds would stand one minute apart. A
-// distance to the next one counts as a gap when it is longer than one and a half times the usual one before it and after it. So a
-// day is judged by its own rounds, and a setting that was changed since makes no gap. every: the setting now, where there are none
-function holesOf({ rounds, every, outages, now }, from, to) {
+// The stretches between from and to in which a form can have left no row. away: { from, to, why } of each time that is written
+// down (awayOf). When fault alarms were off, the missing rounds alone say it. rounds: when the health check ran, in the order it
+// was written down: after the clock of the PC was set back the same hour comes twice, and read by their time alone two rounds
+// would stand one minute apart. A distance to the next one counts as a gap when it is longer than one and a half times the usual
+// one before it and after it. So a day is judged by its own rounds: a setting that was changed for good makes no gap, one that
+// was changed for a few rounds can. every: the setting now, where there are no rounds
+function holesOf({ rounds, every, away, now }, from, to) {
     const times = [...rounds, now], steps = times.slice(1).map((t, i) => t - times[i]), holes = [];
-    const usual = (first, end) => { // a click on Check now makes a round of its own, seconds after another one
+    const usual = (first, end) => { // a start of the server or a changed setting makes a round seconds after another one
         const near = steps.slice(Math.max(0, first), end).filter((ms) => ms >= MIN / 2).sort((a, b) => a - b);
         return near.length ? near[Math.floor((near.length - 1) / 2)] : every;
     };
     const limits = steps.map((_, i) => 1.5 * Math.max(usual(i - SIDE, i), usual(i + 1, Math.min(i + 1 + SIDE, steps.length - 1)))); // the last step ends now, not at a round
-    // what is known about a time: the kiosk was recording then, or the database was away
+    // what is known about a time: the kiosk was recording then, or why it was not
     const told = steps.flatMap((ms, i) => (ms > 0 && ms <= limits[i] ? [[times[i], times[i + 1]]] : []));
-    for (const [a, b] of outages) { holes.push({ from: a, to: b, why: 'database' }); told.push([a, b === null ? Infinity : b]); }
+    for (const { from: a, to: b, why } of away) { holes.push({ from: a, to: Math.min(b, now), why }); told.push([a, b]); }
     steps.forEach((ms, i) => {
         if (ms <= limits[i]) return;
         let start = times[i];
@@ -75,17 +76,18 @@ function holesOf({ rounds, every, outages, now }, from, to) {
         for (const [a, b] of [...told].sort((x, y) => x[0] - y[0])) if (a < times[i + 1] && b > start) { gap(a); start = b; }
         gap(times[i + 1]);
     });
-    return holes.filter((h) => h.from < to && (h.to === null || h.to > from)).sort((a, b) => a.from - b.from);
+    return holes.filter((h) => h.from < to && h.to > from).sort((a, b) => a.from - b.from);
 }
 
-// each time the database was away: the row of an incident alone would also count the time between two outages
-function outagesOf(rows) {
+// Each time the database was away, the admin server started again or an update was put back. The rule of outagesOf in
+// aiops/reliability.js: a stretch that was written down when it was over tells its times. One that a check opened began earlier
+// than that, so it only counts once the database is back and its evidence tells since when. The row of an incident alone would
+// also count the time between two of its stretches
+function awayOf(rows) {
     const byId = new Map();
     for (const row of rows) byId.set(row.incident_id, [...(byId.get(row.incident_id) || []), row]);
-    return [...byId.values()].flatMap((events) => {
-        const { opened_at: opened, resolved_at: resolved } = events[0], spans = actualEpisodes(events, resolved);
-        return spans.length ? spans.map((s) => [s.start, s.end]) : [[+opened, resolved && Math.max(opened, resolved)]];
-    });
+    return [...byId.values()].flatMap((events) => episodesOf(events[0], events).filter((ep) => ep.resolvedAt !== null && (ep.past || ep.reason === 'database-back'))
+        .map((ep) => ({ from: ep.past ? ep.openedAt : Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt), to: ep.resolvedAt, why: WHY[events[0].fingerprint] })));
 }
 
 // Was the kiosk closed then (true, false, 'part', null when it is not recorded), and the most tablets that were online at once.
@@ -122,9 +124,9 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     const parts = [
         part(async () => Number((await read(COUNT_SQL, date(q.from), date(q.to)))[0].n)),
         part(async () => {
-            const [rounds, outages] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(OUTAGES_SQL, OUTAGE_FINGERPRINT, date(from), date(from))]);
+            const [rounds, away] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(AWAY_SQL, ...Object.keys(WHY), date(from), date(from))]);
             if (rounds.length > MAX_ROUNDS) throw new Error('too many health rounds in one day');
-            return { rounds: rounds.sort((a, b) => a.id - b.id).map((r) => +r.checked_at), outages: outagesOf(outages), every: every() };
+            return { rounds: rounds.sort((a, b) => a.id - b.id).map((r) => +r.checked_at), away: awayOf(away), every: every() };
         }),
         part(async () => {
             const holdMs = 2 * Math.max(every(), 5 * MIN); // as long as one snapshot counts in the impact of an incident
