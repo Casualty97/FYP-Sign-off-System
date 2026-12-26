@@ -333,7 +333,7 @@ test('forIncident reads the incident and the hour after once, and a long inciden
     assert.deepEqual(calls, [[T0 - 16 * MIN, T0 + 2 * HOUR]], 'from 16 minutes earlier, for a save that hung');
     calls.length = 0;
     await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, { load, oldest, now });
-    assert.deepEqual(calls, [[T0 - 10 * MIN, T0 + DAY], [T0 + 2 * DAY - 10 * MIN, T0 + 2 * DAY + HOUR]]);
+    assert.deepEqual(calls, [[T0 - 16 * MIN, T0 + DAY], [T0 + 2 * DAY - 16 * MIN, T0 + 2 * DAY + HOUR]]);
 });
 
 test('a reopened incident is counted from its reopening, not across the healthy time before it', async () => {
