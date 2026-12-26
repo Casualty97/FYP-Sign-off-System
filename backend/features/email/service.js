@@ -1123,6 +1123,20 @@ function initEmailService() {
         return false;
     }
 }
+
+// The first call of each server. linkBase gives the start of a link to the admin page ("https://<the PC's address>:<port>")
+let linkBase = () => '';
+function startEmail(options) {
+    linkBase = options.linkBase;
+    console.log(initEmailService() ? '📧 A mail account is loaded. System Health shows whether the mail server accepts it' : '⚠️ No mail account is loaded, so no email goes out. It is entered on the Mail Account page of the admin page');
+}
+// the full address of a page of the admin page, or '' when it is not known: a link without its start leads nowhere
+function adminLink(page) {
+    try {
+        const base = linkBase();
+        return base && `${base}/admin#${page}`;
+    } catch { return ''; }
+}
 // <Jun Kai end>
 
 // <Jun Kai/> no fault: somebody switched both parts of the visitor email off, so this is no error in the log
@@ -1562,13 +1576,13 @@ async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found aler
         const type = String(report.report_type || report.type || 'lost').toUpperCase();
         const item = report.item_description || report.item || 'Not provided';
         const location = report.location_text || report.location || 'Not provided';
-        const contact = report.contact_info || report.contact || 'Not provided';
         const details = report.details || 'No extra details provided.';
         const page = report.current_page || report.currentPage || 'Unknown page';
         const photoPath = report.item_photo_path || report.itemPhotoPath || '';
-        const photoLink = photoPath
-            ? `<p style="margin:12px 0 0 0;"><a href="${escapeHtml(photoPath)}" style="color:#0f766e; font-weight:700;">View attached item photo</a></p>`
-            : '';
+        // <Jun Kai start> the photo and the contact are shown to signed in staff only, so the email leads to them and has neither
+        const where = `The contact of the visitor${photoPath ? ' and a photo of the item are' : ' is'} on the Lost & Found page of the admin page.`;
+        const link = adminLink('lost-found');
+        // <Jun Kai end>
 
         const html = `
             <div style="font-family:Arial,sans-serif; max-width:640px; margin:0 auto; color:#0f172a;">
@@ -1580,12 +1594,12 @@ async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found aler
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Type</td><td style="padding:10px;">${escapeHtml(type)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Item</td><td style="padding:10px;">${escapeHtml(item)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Location</td><td style="padding:10px;">${escapeHtml(location)}</td></tr>
-                        <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Contact</td><td style="padding:10px;">${escapeHtml(contact)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Kiosk Page</td><td style="padding:10px;">${escapeHtml(page)}</td></tr>
                         <tr><td style="padding:10px; background:#ecfdf5; font-weight:700;">Details</td><td style="padding:10px;">${escapeHtml(details)}</td></tr>
                     </tbody>
                 </table>
-                ${photoLink}
+                <p style="margin:12px 0 0 0;">${escapeHtml(where)}</p>
+                ${link ? `<p style="margin:8px 0 0 0;"><a href="${escapeHtml(link)}" style="color:#0f766e; font-weight:700;">Open the Lost &amp; Found page</a></p>` : ''}
             </div>
         `;
 
@@ -1593,7 +1607,7 @@ async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found aler
             from: `"RP Xperience Centre" <${senderEmail}>`, // <Jun Kai/>
             to: senderEmail, // <Jun Kai/>
             subject: `Lost & Found report ${trackingCode}: ${type} item`,
-            text: `New Lost & Found report ${trackingCode}\nType: ${type}\nItem: ${item}\nLocation: ${location}\nContact: ${contact}\nPage: ${page}\nDetails: ${details}`,
+            text: `New Lost & Found report ${trackingCode}\nType: ${type}\nItem: ${item}\nLocation: ${location}\nPage: ${page}\nDetails: ${details}\n\n${where}${link && `\n${link}`}`, // <Jun Kai/>
             html
         });
 
@@ -1710,6 +1724,7 @@ async function sendThankYouEmailTraced(...args) {
 // <Jun Kai end>
 
 module.exports = {
+    startEmail, // <Jun Kai/>
     initEmailService,
     reloadEmailService,
     checkMailAccount, // <Jun Kai/>
