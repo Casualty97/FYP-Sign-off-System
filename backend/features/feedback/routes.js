@@ -677,11 +677,11 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
 
         // Use the connection address, never an address or VIP flag supplied by the form.
         const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
-        await openSignOffs.askAgain(userData, req); // <Jun Kai/> a second tap: is the first try saved?
+        await openSignOffs.askAgain(userData); // <Jun Kai/> a second tap: is the first try saved?
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
             // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
             // saved after all, this answer, this visitor number and this email belong to it
-            const firstTry = openSignOffs.firstTry(userData, req);
+            const firstTry = openSignOffs.firstTry(userData);
             if (firstTry) return { dailyLimitCheck: { allowed: true }, visitorNumber: firstTry.visitorNumber, result: firstTry };
             // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
@@ -822,7 +822,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     } catch (error) {
         console.error('❌ Error in submit-feedback:', error);
         if (res.headersSent) return; // <Jun Kai/> the visitor has the answer already, and a second one cannot be sent
-        if (error?.commitUnknown) openSignOffs.remember(userData, req, error); // <Jun Kai/> before the next save of the line starts
+        if (error?.commitUnknown) openSignOffs.remember(userData, error); // <Jun Kai/> before the next save of the line starts
         const errorResponseTime = Date.now() - startTime;
         console.log(`⚠️ Error response sent in ${errorResponseTime}ms`);
         

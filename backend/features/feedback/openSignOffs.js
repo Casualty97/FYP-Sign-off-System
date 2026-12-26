@@ -11,7 +11,6 @@
 // <Jun Kai start>
 const crypto = require('crypto');
 const traceContext = require('../../core/traceContext');
-const { plain } = require('../../core/requestAddress');
 const { answerText } = require('./formInput');
 
 const KEPT_MS = 15 * 60 * 1000;
@@ -21,23 +20,23 @@ const open = new Map(); // hash of the visitor -> { words, visitorNumber, trace,
 const hash = (parts) => crypto.createHmac('sha256', key).update(JSON.stringify(parts)).digest('base64');
 const small = (value) => String(value || '').trim().toLowerCase();
 
-// The visitor is the email and the name, as in the save. Without an email only the same words on the same device count
-function hashesOf({ email, name, pledge, answers, q1, q2, q3 }, req) {
+// The visitor is the email and the name, as in the save
+function hashesOf({ email, name, pledge, answers, q1, q2, q3 }) {
     const words = hash([pledge, ...[q1, q2, q3, ...Object.entries(answers || {}).flat()].map((value) => answerText(value))]);
-    return { words, visitor: hash(small(email) ? [small(email), small(name)] : [small(name), plain(req.socket.remoteAddress), words]) };
+    return { words, visitor: hash([small(email), small(name)]) };
 }
 
 // Asks MySQL now, when the first try of this visitor is not known. Called before the line of saves, so that nobody else
 // waits for the answer
-async function askAgain(userData, req) {
-    if (open.size) await open.get(hashesOf(userData, req).visitor)?.commit.look();
+async function askAgain(userData) {
+    if (open.size) await open.get(hashesOf(userData).visitor)?.commit.look();
 }
 
 // Called in the line of saves, before anything is saved. Null for a sign off that is new. Throws commitUnknown while the
 // first try is not known. Gives the first try once, when it is saved and these are the same words
-function firstTry(userData, req) {
+function firstTry(userData) {
     if (!open.size) return null;
-    const { visitor, words } = hashesOf(userData, req);
+    const { visitor, words } = hashesOf(userData);
     const entry = open.get(visitor);
     if (!entry) return null;
     const { answer, feedbackId } = entry.commit;
@@ -48,10 +47,12 @@ function firstTry(userData, req) {
     return { feedbackId, visitorNumber: entry.visitorNumber };
 }
 
-// error: from withTransaction (core/db.js). A visitor number that could not be read is left out: null would be visitor 0
-function remember(userData, req, error) {
-    if (!error.later) return;
-    const { visitor, words } = hashesOf(userData, req);
+// error: from withTransaction (core/db.js). A visitor number that could not be read is left out: null would be visitor 0.
+// Without an email nothing is kept: on a shared tablet two visitors can have the same name, or none, and tap the same
+// choices, and the second one would be thanked for the sign off of the first
+function remember(userData, error) {
+    if (!error.later || !small(userData.email)) return;
+    const { visitor, words } = hashesOf(userData);
     const entry = { words, visitorNumber: userData.visitorNumber ?? undefined, trace: traceContext.current(), commit: error.later };
     const forget = () => { if (open.get(visitor) === entry) open.delete(visitor); };
     open.set(visitor, entry);

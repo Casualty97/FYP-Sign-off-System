@@ -413,21 +413,22 @@ test('found not saved after the visitor was told that it is not known: the next 
     crash.look = () => [{ metadata: JSON.stringify({ saveId: 'of the next visitor', pledge: 'I pledge' }) }];
     assert.deepEqual([(await signOff(crash)).status, crash.commits, rows(crash)[0]], [200, 2, ['error', null, null]]);
     // also in the moment between the answer and the end of the entry
-    const { remember, firstTry } = require('../../backend/features/feedback/openSignOffs'), tap = [{ name: 'Lim', email: 'lim@example.com' }, { socket: {} }];
-    remember(...tap, { later: { feedbackId: 7, answer: 'not-saved', end: new Promise(() => {}) } });
-    assert.equal(firstTry(...tap), null);
+    const { remember, firstTry } = require('../../backend/features/feedback/openSignOffs'), tap = { name: 'Lim', email: 'lim@example.com' };
+    remember(tap, { later: { feedbackId: 7, answer: 'not-saved', end: new Promise(() => {}) } });
+    assert.equal(firstTry(tap), null);
 });
 
-test('without an email only the same words on the same device are the same visitor', async () => {
-    const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false }; } });
-    const nobody = { email: '', name: '' };
-    kiosk.config.validationRules.nameRequired = false;
-    cut(kiosk);
-    assert.match((await signOff(kiosk, nobody)).body.message, GONE);
-    assert.match((await signOff(kiosk, nobody)).body.message, GONE);
-    assert.equal((await signOff(kiosk, { ...nobody, answers: { 2: 'another visitor' } })).status, 200);
-    assert.equal((await signOff(kiosk, { ...nobody, ip: '192.168.50.78' })).status, 200);
-    assert.equal(kiosk.commits, 3);
+test('without an email nobody is taken for an earlier visitor, or the next one with the same choices is thanked and not saved', async () => {
+    for (const visitor of [{ email: '', name: '' }, { email: ' ', name: 'Siti' }]) {
+        const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false, nameRequired: false }; } });
+        cut(kiosk);
+        assert.match((await signOff(kiosk, visitor)).body.message, GONE);
+        assert.equal((await signOff(kiosk, visitor)).status, 200, 'the next visitor, while the first one is not known');
+        kiosk.look = HERE;
+        await until(() => kiosk.table.length === 2);
+        assert.equal((await signOff(kiosk, visitor)).status, 200, 'and after the first one was found saved');
+        assert.deepEqual([kiosk.commits, kiosk.impact().saved], [3, 3], 'a row for everybody who was thanked, and one for the first');
+    }
 });
 
 test('a visitor who left before anybody could check: found saved later, and never "the server answered"', async () => {
