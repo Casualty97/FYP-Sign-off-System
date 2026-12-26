@@ -54,10 +54,10 @@ test('the Tablets card is judged by the named tablets, and phones of visitors do
     const DAY = 86400;
     assert.deepEqual(await card(TWO, both(20)), ['ok', '2 of 2 named tablets online', 2, 'Tablet 1,Tablet 2']);
     assert.deepEqual(await card(TWO, [device('tablet-02', 20), device('tablet-01', DAY)]), ['ok', '1 of 2 named tablets online', 2, 'Tablet 1,Tablet 2']);
-    assert.deepEqual(await card(TWO, [...phones(1, 30), ...both(DAY)]), ['warn', 'None of the 2 named tablets reported in the last 3 minutes, and 1 other device online', 3, 'Tablet 1,Tablet 2']);
-    assert.deepEqual(await card(TWO, [...phones(150, 30), ...both(DAY)]), ['warn', 'None of the 2 named tablets reported in the last 3 minutes, and 150 other devices online', 50, 'Tablet 1,Tablet 2']);
+    assert.deepEqual(await card(TWO, [...phones(1, 30), ...both(DAY)]), ['warn', 'None of the 2 named tablets reported in the last 3 minutes, 1 other device did', 3, 'Tablet 1,Tablet 2']);
+    assert.deepEqual(await card(TWO, [...phones(150, 30), ...both(DAY)]), ['warn', 'None of the 2 named tablets reported in the last 3 minutes, 150 other devices did', 50, 'Tablet 1,Tablet 2']);
     assert.deepEqual(await card({ 'tablet-01': 'Entrance' }, [device('tablet-01', DAY)]), ['warn', 'The named tablet has not reported in the last 3 minutes', 1, 'Entrance']);
-    assert.deepEqual(await card({ 'tablet-01': 'Entrance' }, [device('tablet-01', 5), ...phones(2, 9)]), ['ok', '1 of 1 named tablet online, and 2 other devices online', 3, 'Entrance']);
+    assert.deepEqual(await card({ 'tablet-01': 'Entrance' }, [device('tablet-01', 5), ...phones(2, 9)]), ['ok', '1 of 1 named tablet online, and 2 other devices', 3, 'Entrance']);
 });
 
 test('without a named tablet the Tablets card counts every device, as before', async () => {

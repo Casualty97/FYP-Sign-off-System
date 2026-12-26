@@ -252,7 +252,7 @@ async function checkTablets() {
         else if (named.length) { // a phone that is online says nothing about the tablets
             const others = online.length - namedOnline;
             summary = (namedOnline ? `${namedOnline} of ${named.length} named ${named.length === 1 ? 'tablet' : 'tablets'} online` : named.length === 1 ? `The named tablet has not reported in the last ${windowSeconds / 60} minutes` : `None of the ${named.length} named tablets reported in the last ${windowSeconds / 60} minutes`)
-                + (others ? `, and ${others} other ${others === 1 ? 'device' : 'devices'} online` : '');
+                + (others ? `, ${namedOnline ? 'and ' : ''}${others} other ${others === 1 ? 'device' : 'devices'}${namedOnline ? '' : ' did'}` : '');
             if (!namedOnline) status = 'warn';
         }
         else if (!online.length) { status = 'warn'; summary = `None of the ${all.length} known tablets reported in the last ${windowSeconds / 60} minutes`; }
