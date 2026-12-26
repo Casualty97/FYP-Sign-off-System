@@ -1208,7 +1208,8 @@ function buildLabels() {
     mkLabel('archive', at('archive', T + AT.archive.h), 'N', 'Archive');
     mkLabel('hw', [PLATE.cx, 0, PLATE.cz + PLATE.d / 2], 'S', 'Server PC');
     mkLabel('tree', at('tree', 0, 40), 'S', 'Tree wall');
-    mkLabel('pledge', at('pledge', AT.pledge.foot + AT.pledge.h), 'N', 'Pledgeboard');
+    // above its board the name would stand on the tree wall and be read as the name of the wall
+    mkLabel('pledge', at('pledge', 0, 35), 'S', 'Pledgeboard');
     mkLabel('email', at('email', AT.email.h), 'N', 'Email');
 }
 

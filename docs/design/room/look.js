@@ -85,11 +85,13 @@
                 put(part, 'known', known);
             }
         });
+        const on = focusPart();
+        E.bad = on && E.state[on] === 'fault' ? on : Object.keys(E.state).find((k) => E.state[k] === 'fault') || null;
         safe(() => maintenanceDependencies.EDGES, []).forEach((e) => {
             const rail = q('.rs-rail[data-e="' + e.key + '"]', E.scene), own = q('.mt-lines [data-e="' + e.key + '"]');
             if (!rail) return;
-            // a rail is cut when the part at its end gets nothing, or when no step could travel it
-            const cut = E.state[e.user] === 'expect' || (own && own.classList.contains('is-off'));
+            // a rail is cut when the broken part brings nothing to its end, or when no step could travel it
+            const cut = (E.state[e.user] === 'expect' && (!E.bad || e.provider === E.bad)) || (own && own.classList.contains('is-off'));
             rail.classList.toggle('is-cut', !!cut);
             rail.toggleAttribute('hidden', !!(own && own.classList.contains('is-gone')));
         });
@@ -231,12 +233,11 @@
         put(E.room, 'main', (open && q('.mt-btn.is-main', E.dock)) || (act && !act.hidden && q('#mt-band').dataset.s === 'fault') ? '' : null);
         E.focus = open ? focusPart() : null;
         put(E.room, 'focus', E.focus);
-        E.bad = E.focus && E.state[E.focus] === 'fault' ? E.focus : Object.keys(E.state).find((k) => E.state[k] === 'fault') || null;
         // while a part has a fault or needs a look, the rest of the room steps back
         const loud = E.focus && ['fault', 'look'].includes(E.state[E.focus]) ? E.focus : null;
         E.loud = loud;
         put(E.room, 'fault', loud ? '' : null);
-        qa('.rs-part, .rs-rail', E.scene).forEach((el) => el.classList.toggle('is-dim', !!loud && el.dataset.part !== loud));
+        qa('.rs-part, .rs-rail', E.scene).forEach((el) => { el.classList.toggle('is-dim', !!loud && el.dataset.part !== loud); if (el.dataset.part) el.classList.toggle('is-bad', el.dataset.part === E.bad); });
         const picked = open ? safe(() => mi.part, null) : null, three = !!q('#mt-views.is-twin');
         qa('#mt-map .mt-node').forEach((el) => { const n = el.dataset.node; put(el, 'dim', loud && n !== loud ? '' : null); put(el, 'loud', n === loud || n === E.bad ? '' : null); put(el, 'picked', picked === n ? '' : null); });
         E.room.classList.toggle('is-3d', three);
@@ -291,7 +292,7 @@
         const out = [], up = (v, n) => Math.ceil(v / n) * n, add = (r, wide) => { if (r.width > 1 && r.height > 1) out.push({ l: Math.floor(r.left - room.left), t: Math.floor(r.top - room.top), r: up(r.right - room.left, wide || 1), b: Math.ceil(r.bottom - room.top) }); };
         const lines = (el, wide) => { if (!el || !el.offsetParent) return; const range = document.createRange(); range.selectNodeContents(el); Array.from(range.getClientRects()).forEach((r) => add(r, wide)); };
         const text = q('#mt-band .mt-band-text'), strong = text && q('strong', text), own = text && q('span', text);
-        lines(q('.mt-tagline', E.text)); lines(q('.mt-title h2', E.text)); if (strong && strong.offsetParent) add(strong.getBoundingClientRect());
+        lines(q('.mt-tagline', E.text)); lines(q('.mt-title h2', E.text)); lines(strong);
         if (text && text.dataset.say) { const r = text.getBoundingClientRect(), s = strong.getBoundingClientRect(); add({ left: r.left, right: Math.min(r.right, r.left + wide(text.dataset.say, 400, 15)), top: s.bottom + 8, bottom: r.bottom, width: 9, height: r.bottom - s.bottom }, 40); } else if (text && text.dataset.say === undefined) lines(own, 40);
         [q('.mt-band-ic', E.text), q('#mt-band-act'), q('#mt-pill')].forEach((el) => { if (el && el.offsetParent) add(el.getBoundingClientRect()); });
         if (E.acts.isConnected && !('dock' in E.room.dataset && E.mode === 'wide')) add(E.acts.getBoundingClientRect(), 8);
@@ -320,7 +321,7 @@
         if (E.key === key) return;
         E.key = key;
         const scene = q('.rs-cam', E.scene) ? drawing() : null;
-        const shot = scene && safe(() => shoot(scene, { w, h, keepOut, focus: E.focus, must: [E.bad].filter(Boolean), sign: E.bad || undefined }, sizes, phone), null), cam = shot && shot.cam;
+        const shot = scene && safe(() => shoot(scene, { w, h, keepOut, focus: E.focus, must: Object.keys(sizes).filter((id) => E.state[id] !== 'ok'), sign: E.bad || undefined }, sizes, phone), null), cam = shot && shot.cam;
         if (cam) q('.rs-cam', E.scene).style.transform = 'translate(' + cam.x.toFixed(1) + 'px,' + cam.y.toFixed(1) + 'px) scale(' + cam.k.toFixed(4) + ')';
         const at = shot ? shot.at : phone ? {} : plain(sizes, { w, h, keepOut });
         nodes.forEach((el) => {
@@ -337,7 +338,7 @@
         E.sign.hidden = !sign;
         if (sign) E.sign.style.transform = 'translate(' + Math.round(sign.x) + 'px,' + Math.round(sign.y) + 'px)';
         // when the name of a part that gets nothing found no place, the dock says that part again
-        put(E.room, 'gaps', nodes.some((el) => 'lost' in el.dataset && ['expect', 'fault', 'look'].includes(el.dataset.mark)) ? '' : null);
+        put(E.room, 'gaps', nodes.some((el) => 'lost' in el.dataset && el.dataset.mark === 'expect') ? '' : null);
         E.at = { cam, at, sizes, sign, keepOut };
     }
 

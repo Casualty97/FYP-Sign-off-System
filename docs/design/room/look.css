@@ -180,10 +180,8 @@ html[data-look="room"][data-look] .rm-room :focus-visible { outline: 3px solid v
 html[data-look="room"][data-look] .rm-stage { position: absolute; inset: 0 var(--rm-free-r) var(--rm-strip) 0; }
 html[data-look="room"][data-look] .rm-scene { position: absolute; inset: 0; overflow: hidden; }
 html[data-look="room"][data-look] .rm-scene > svg { display: block; width: 100%; height: 100%; }
-html[data-look="room"][data-look] .rm-scene :is(.rs-part, .rs-rail) { transition: opacity 0.6s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-scene :is(.rs-part, .rs-rail) { transition: opacity 0.6s var(--rm-ease), filter 0.6s var(--rm-ease); }
 html[data-look="room"][data-look] .rm-scene .rs-part { pointer-events: auto; cursor: pointer; }
-html[data-look="room"][data-look] .rm-scene .is-dim { opacity: 0.4; }
-html[data-look="room"][data-look] .rm-scene .is-dim:is(.is-cut, .is-dark) { opacity: 0.75; }
 html[data-look="room"][data-look] .rm-room.is-first .rm-scene *, html[data-look="room"][data-look] .rm-room.is-first .mt-node, html[data-look="room"][data-look] .rm-room.is-first .rm-sign { transition: none; }
 /* a thin line leads from a name that found no place at its part */
 html[data-look="room"][data-look] .rm-leads { position: absolute; inset: 0; pointer-events: none; }
@@ -320,6 +318,8 @@ html[data-look="room"][data-look] .mt-twin {
     --rm-good: #8fd6a0; --rm-look: #ffc560; --rm-bad: #ff9a90; --rm-none: #a3b5aa; --rm-is: 18px;
 }
 html[data-look="room"][data-look] .mt-twin-stage { border-radius: 0; }
+/* a cut way is amber in the room, like the walls that get nothing. Only the broken part is red */
+html[data-look="room"][data-look] .mt-key[data-c="cut"] i { background: repeating-linear-gradient(90deg, var(--tw-amber) 0 4px, transparent 4px 7px); }
 /* a part in focus: the note would stand on the legend, and nobody turns the room then */
 html[data-look="room"][data-look] .rm-room[data-focus] .mt-twin-turn { display: none; }
 html[data-look="room"][data-look] .mt-twin .lab { --g: 8px; box-sizing: border-box; height: 28px; padding: 0 10px 0 6px; border: 0; border-radius: 4px; background: var(--tw-chip); box-shadow: none; font-size: 14px; line-height: 28px; transition: opacity 240ms cubic-bezier(0.2, 0, 0, 1); }
@@ -377,6 +377,7 @@ html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x:hover { background: v
 html[data-look="room"][data-look] .rm-room[data-told] :is(.mt-fault-head strong, .mt-fault-sub), html[data-look="room"][data-look] .rm-room[data-told]:not([data-gaps]) .mt-eff { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 html[data-look="room"][data-look] .rm-room[data-told] .mt-fault-head { padding: 0; }
 html[data-look="room"][data-look] .rm-dock .mt-eff { display: block; margin: 0 0 12px; font-size: 14px; line-height: 1.45; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room[data-told] .rm-dock .mt-eff { padding-right: 32px; }
 html[data-look="room"][data-look] .rm-dock .mt-eff li { display: block; }
 html[data-look="room"][data-look] .rm-dock .mt-eff svg { display: none; }
 html[data-look="room"][data-look] .rm-dock .mt-todo { margin: 0; padding: 0; border: 0; font-size: 15px; line-height: 1.5; }
@@ -405,6 +406,10 @@ html[data-look="room"][data-look] .rm-dock .mt-flag { display: block; padding: 0
 html[data-look="room"][data-look] .rm-dock .mt-flag > span { padding: 0; }
 html[data-look="room"][data-look] .rm-dock .mt-flag > span::before { display: none; }
 html[data-look="room"][data-look] .rm-dock .mt-flag b { font-weight: 400; color: var(--rm-soft); }
+/* the heading above already says that this was found */
+html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag > span { display: block; }
+html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag > span::first-letter { text-transform: uppercase; }
 /* "Check now" stands above, so its twin is only a word in the line of what was found */
 html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn { position: absolute; right: 0; top: 16px; height: auto; padding: 0; border: 0; background: none; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn:hover { color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
