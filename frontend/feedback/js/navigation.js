@@ -418,12 +418,6 @@ function setCelebrationCounter(id, value) {
         : '--';
 }
 
-function getCelebrationCounterValue(id) {
-    const text = document.getElementById(id)?.textContent || '';
-    const value = Number(text.replace(/,/g, ''));
-    return Number.isFinite(value) ? value : 0;
-}
-
 // Visitor number and milestone celebration helpers - changes made by nick
 const VISITOR_MILESTONE_INTERVAL = 50;
 
@@ -511,22 +505,17 @@ function launchVisitorMilestoneConfetti(visitorNumber) {
 
 async function setupVisitorMilestone(data = {}) {
     const mine = userData; // <Jun Kai/>
-    let visitorNumber = Number(data.visitorNumber);
-    const optimisticPledgeCount = userData.pledgeSkipped ? 0 : 1;
+    // <Jun Kai start> the server counts this sign off before it answers, so its numbers are shown as they are. An unknown one is "--"
+    const visitorNumber = Number(data.visitorNumber) || NaN;
 
-    renderVisitorMilestoneMessage(visitorNumber, optimisticPledgeCount);
+    renderVisitorMilestoneMessage(visitorNumber, NaN);
+    // <Jun Kai end>
     launchVisitorMilestoneConfetti(visitorNumber);
 
     try {
         const snapshot = await fetchCelebrationImpactSnapshot();
         if (mine !== userData) return; // <Jun Kai/> the next visitor is here
-        if (!Number.isFinite(visitorNumber) || visitorNumber <= 0) {
-            // Fall back to the refreshed tree count if the submit response has no visitor number - changes made by nick
-            visitorNumber = Math.max(1, Number(snapshot.treeLeaves || 0));
-        }
-        const totalPledges = Math.max(optimisticPledgeCount, Number(snapshot.totalPledges || 0) + optimisticPledgeCount);
-        renderVisitorMilestoneMessage(visitorNumber, totalPledges);
-        launchVisitorMilestoneConfetti(visitorNumber);
+        renderVisitorMilestoneMessage(visitorNumber, snapshot.totalPledges); // <Jun Kai/>
     } catch (error) {
         console.warn('Visitor milestone pledge count unavailable:', error);
     }
@@ -546,13 +535,13 @@ async function fetchCelebrationImpactSnapshot() {
 
     const pledges = pledgeResult.status === 'fulfilled' && Array.isArray(pledgeResult.value?.pledges)
         ? pledgeResult.value.pledges
-        : [];
+        : null; // <Jun Kai/> not read, which is not the same as none
     const treeLeaves = treeResult.status === 'fulfilled' && Array.isArray(treeResult.value)
         ? treeResult.value.length
         : null;
 
     const now = new Date();
-    const monthPledges = pledges.filter((pledge) => {
+    const monthPledges = pledges?.filter((pledge) => { // <Jun Kai/>
         const created = new Date(pledge.created_at);
         return !Number.isNaN(created.getTime()) &&
             created.getFullYear() === now.getFullYear() &&
@@ -562,40 +551,34 @@ async function fetchCelebrationImpactSnapshot() {
     return {
         monthPledges,
         // <Jun Kai start>
-        totalPledges: allTimePledges ?? pledges.length,
+        totalPledges: allTimePledges,
         // <Jun Kai end>
         treeLeaves
     };
 }
 
-function renderCelebrationImpactCounters(snapshot = {}, optimistic = true) {
-    const pledgeIncrement = optimistic && !userData.pledgeSkipped ? 1 : 0;
-    const leafIncrement = optimistic ? 1 : 0;
-
-    let monthPledges = Math.max(0, Number(snapshot.monthPledges || 0) + pledgeIncrement);
-    let totalPledges = Math.max(0, Number(snapshot.totalPledges || 0) + pledgeIncrement);
-    let treeLeaves = Math.max(1, Number(snapshot.treeLeaves || 0) + leafIncrement);
-
-    if (!optimistic) {
-        monthPledges = Math.max(monthPledges, getCelebrationCounterValue('celebration-month-pledges'));
-        totalPledges = Math.max(totalPledges, getCelebrationCounterValue('celebration-total-pledges'));
-        treeLeaves = Math.max(treeLeaves, getCelebrationCounterValue('celebration-tree-count'));
-    }
-
-    setCelebrationCounter('celebration-month-pledges', monthPledges);
-    setCelebrationCounter('celebration-total-pledges', totalPledges);
-    setCelebrationCounter('celebration-tree-count', treeLeaves);
+// <Jun Kai start> the server's numbers as they are, nothing added. One that could not be read is "--". The second reading
+// replaces only what it could read
+function renderCelebrationImpactCounters(snapshot = {}, first = true) {
+    const show = (id, count) => { if (first || Number.isFinite(count)) setCelebrationCounter(id, count ?? NaN); };
+    show('celebration-month-pledges', snapshot.monthPledges);
+    show('celebration-total-pledges', snapshot.totalPledges);
+    show('celebration-tree-count', snapshot.treeLeaves);
 }
+// <Jun Kai end>
 
 async function loadCelebrationImpactCounters() {
+    const mine = userData; // <Jun Kai/>
     renderCelebrationImpactCounters({}, true);
 
     const firstSnapshot = await fetchCelebrationImpactSnapshot();
+    if (mine !== userData) return; // <Jun Kai/> the next visitor is here
     renderCelebrationImpactCounters(firstSnapshot, true);
 
     window.setTimeout(async () => {
         try {
             const refreshedSnapshot = await fetchCelebrationImpactSnapshot();
+            if (mine !== userData) return; // <Jun Kai/>
             renderCelebrationImpactCounters(refreshedSnapshot, false);
         } catch (error) {
             console.warn('Celebration counter refresh unavailable:', error);
@@ -661,9 +644,6 @@ function setupCelebrationMoment(data) {
     renderCelebrationLeaves(color, flightTarget);
     loadCelebrationImpactCounters().catch((error) => {
         console.warn('Celebration counters unavailable:', error);
-        setCelebrationCounter('celebration-month-pledges', userData.pledgeSkipped ? 0 : 1);
-        setCelebrationCounter('celebration-total-pledges', userData.pledgeSkipped ? 0 : 1);
-        setCelebrationCounter('celebration-tree-count', 1);
     });
 
     window.setTimeout(() => {
