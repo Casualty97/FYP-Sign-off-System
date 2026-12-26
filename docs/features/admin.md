@@ -92,6 +92,32 @@ Login, session timeout, navigation between the admin pages, the dashboard with i
 ---
 Generated from the route snapshot plus hand-written notes on 2026-10-31. Update this page when you change the feature.
 
+## An admin page that was opened earlier never undoes what somebody else saved (26 Dec 2026)
+
+An admin page holds the settings as they were when it was opened. Until 26 Dec 2026 a save sent all of them back. When Anna saved a setting while Ben had the same page open, the next save of Ben put the old value back, and nobody was told. This could switch the deletion of visitor data on again, or make somebody a System Admin again who had just lost that role.
+
+Now a save sends, next to the new values, a list called `seen`: what each setting that it saves was when the page was opened. `backend/core/olderPage.js` compares that list with what is saved now. When a setting is something else now, and not what this page chose too, the server answers 409 with `changed` (the names) and `now` (the values), and writes nothing. A request without `seen` (a script, or the wall layout) is saved as before.
+
+| Page | What a save sends | When somebody else changed it in between |
+|---|---|---|
+| Kiosk Settings, and the cards of Tree Settings that share its save | only the settings that were changed on the page | another setting: both stay. The same setting: a window shows what it was, what it is now and what this admin chose, and asks which one to keep |
+| Users | only the changed fields | the same field: refused with a sentence in the window |
+| Lost & Found | the new status and the status that the page showed | refused. The page says what the report is now, who marked it and when, and loads the list again |
+| Pledgeboard | the decision and the one that the page showed | another decision: refused with a sentence |
+| Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes | the same setting: refused with a sentence |
+| Hardware settings | only the changed numbers and the lines of the changed parts | the same number or part: refused with a sentence |
+| Visitor Data Archive, Start Screen Text, Badge Emails | the whole form | any setting of that form: refused with a sentence |
+| Feedback QR Code | reads the saved texts again right before it saves its switch | the texts stay |
+| Photo Timer, the sign out time, the offline time of the tablets, the AI switches | one value | the last save counts, as before |
+
+- The sentence says that the change was not saved and that F5 shows what is saved now. Load the page again and make the change once more.
+- Nothing changed on Kiosk Settings or in the edit window of a user: nothing is sent, and the page says so.
+- A settings file that is damaged is written new with every setting of the form, as before (docs/features/parameters.md). While it is damaged, a save of only some settings is refused, because the other ones would become the built in ones.
+- In `frontend/admin/js/uiKit.js`, `uiOnlyChanged()` makes the list and `uiKeepWhich()` is the window that asks.
+- Not covered: the 2D and 3D display settings of the tree and the wall layout. They have a save of their own that still sends their whole group. The Questions page is not covered here either.
+
+Tests: tests/unit/olderPage.test.js.
+
 ## Login: show password and "keep me signed in" (12 Nov 2026, supervisor meeting 04)
 - The eye button inside the password field shows or hides the password (aria-pressed, the label says what it does).
 - "Keep me signed in on this computer for 1 day": the login answer sets an httpOnly, SameSite=Strict cookie (esg_admin_remember, path /api/admin, secure over HTTPS) holding a random 256-bit token. The server keeps only its SHA-256 hash, the admin, a fingerprint of the password hash and the expiry in backend/data/remember-tokens.json (the newest 10 per admin, so the tenth newer sign in with the box ticked ends an older one); the password is never stored. backend/core/rememberMe.js runs on every /api/admin request: with no session but a valid token it opens a fresh session for that admin, as long as the account is active and not deleted and its password is unchanged. GET /api/admin/remember lets the page sign in by itself on load (the browser keeps only a hint with the username and the end time in localStorage). While the day lasts the page's 30-minute idle logout is off and the server renews the session from the token. Logout deletes the token; it ends after 24 hours in any case. While the database does not answer, or gives no answer within 3 seconds (RESTORE_WAIT_MS), the account cannot be checked: the token signs nobody in and is kept, an answer that comes later changes nothing, GET /api/admin/remember answers 503 with `unchecked: true` instead of 401, and the login page keeps its hint and says that the sign in could not be checked, so loading the page again signs in once the database is back. Apart from Logout, the 24 hours and 10 newer tokens of the same admin, only an answer from the database that shows no such active account, or a changed password, ends the token. An admin page that was already open when its session was lost signs out by itself on its next request, and that sign out ends the token of that browser like every Logout, so that admin signs in with the password once the database is back.
