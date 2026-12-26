@@ -88,7 +88,7 @@ const known = (word) => [PLAIN, STARTS, NOT, TAKES, FILLERS].some((list) => list
 const SIGNS = [...PLAIN.keys()].filter((word) => /[^a-z0-9]/.test(word)).join('|');
 const PIECES = new RegExp(`([a-z0-9]+(?:'(?:t|s|m|d|re|ve|ll))?(?![a-z0-9])|[a-z0-9]+)|(${SIGNS})|[.,;:!?()\\n]+|\\s[-\\u2013\\u2014]+\\s`, 'gu');
 function readWord(raw) {
-    const word = raw.replace(/'(s|m|d|re|ve|ll)$/, '').replace("'", '');
+    const word = raw.replace(/'(s|m|d|re|ve|ll)$/, '').replace(/'/g, '');
     if (!/([a-z])\1\1/.test(word) || known(word)) return word;
     return [word.replace(/([a-z])\1{2,}/g, '$1$1'), word.replace(/([a-z])\1{2,}/g, '$1')].find(known) || word; // "gooood"
 }
