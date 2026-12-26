@@ -10,7 +10,7 @@
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
 const { saveState } = require('../trace/saveState');
-const { aloneOf, stretch } = require('../trace/bothSides');
+const { aloneOf, stretch, STILL_MS } = require('../trace/bothSides');
 const { latestStart } = require('../aiops/episodes');
 const { closingOf, inOrder } = require('../aiops/fixRuns');
 
@@ -21,8 +21,8 @@ const HOLD_MS = 2 * SNAP_EVERY_MS;
 // how long after the end the receipt looks for a visitor and a passed path check
 const AFTER_MS = 60 * MIN;
 // the rows are read by the time they came in, so the read starts this much earlier: a sign off that came in shortly
-// before and hung is saved after it
-const HUNG_MS = 10 * MIN;
+// before and hung is saved after it. The server follows a save for that long
+const HUNG_MS = STILL_MS;
 // the same day the playback can show at once; a longer incident is counted over its first day only
 const MAX_SPAN_MS = playback.MAX_SPAN_MS;
 // what each part keeps: feedback submissions 30 days (traceStore.js), snapshots 8 days (snapshots.js), path check
@@ -155,7 +155,7 @@ function firstBefore(list, from) {
 // kiosk that saved nothing since then has no rows at all); 'unread' when the table could not be read
 function visitorsState(journeys, recordedFrom, from, now) {
     if (now - from > KEEP.journeys) return 'old';
-    if (!journeys) return 'unread';
+    if (!journeys || recordedFrom === false) return 'unread';
     if (recordedFrom === null || recordedFrom === undefined || from < recordedFrom) return 'before';
     return 'ok';
 }
@@ -339,7 +339,7 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         const closing = closingOf(incident, { resolved: last('resolved'), reopened: last('reopened') });
         // one read covers the incident and the hour after it. An incident cut at a day reads its last hour apart, and one
         // with more sign offs than a read keeps (journeysCut) too, so the row caps can never hide the visitors after it
-        const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
+        const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => false)]);
         if (!win.open && (win.cut || data.journeysCut)) {
             const after = await load(win.cut ? Math.max(win.to + 1, win.realTo - HUNG_MS) : win.realTo - HUNG_MS, win.afterTo);
             // only what came or was saved after the end, and nothing twice

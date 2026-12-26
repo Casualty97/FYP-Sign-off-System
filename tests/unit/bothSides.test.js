@@ -46,12 +46,13 @@ test('one saved feedback without a journey counts as saved, and the file says th
     for (const saved of [[], [alone(T0 - MIN), alone(END + MIN)]]) assert.equal(file([], saved).lead, 'The records show no saved or failed visitor sign off while this incident was open.');
     // the emails and the slowest sign off are known of the ones on record only
     const rows = [row(T0 + MIN, 'saved', { email_state: 'sent' }), row(T0 + 2 * MIN, 'saved', { email_state: 'sent' })];
-    assert.match(file(rows, [alone(T0 + 9 * MIN)]).all, /Thank you emails of the 2 saved ones on record: 2 sent\. The slowest of the 2 saved ones on record took 0\.1 s/);
-    assert.match(file(rows.slice(1), [alone(T0 + 9 * MIN)]).all, /Thank you emails of the saved one on record: 1 sent\. The saved one on record took 0\.1 s/);
+    assert.match(file(rows, [alone(T0 + 9 * MIN)]).all, /Thank you emails of the 2 on record: 2 sent\. The slowest of the 2 on record took 0\.1 s/);
+    assert.match(file(rows.slice(1), [alone(T0 + 9 * MIN)]).all, /Thank you emails of the one on record: 1 sent\. The one on record took 0\.1 s/);
     // how the third one was answered is not known, so not "all" of them got an error
     const errors = [1, 2].map((n) => row(T0 + n * MIN, 'error', { feedback_id: n, committed_at: new Date(T0 + n * MIN + 46) }));
     assert.match(file(errors, []).all, /All the saved ones got an error/);
-    for (const got of [file(errors, [alone(T0 + 9 * MIN)]), file(errors, null), file(errors, [], { cut: T0 + 2 * MIN })]) assert.match(got.all, /2 of the saved ones got an error/);
+    assert.match(file(errors, [alone(T0 + 9 * MIN)]).all, /2 of the 2 on record got an error/);
+    for (const got of [file(errors, null), file(errors, [], { cut: T0 + 2 * MIN })]) assert.match(got.all, /2 of the saved ones got an error/);
     assert.match(file(rows, []).all, /Thank you emails: 2 sent\. The slowest saved sign off took 0\.1 s/);
 });
 
@@ -75,7 +76,7 @@ test('one saved in the hour after the end is named, and is not called the first 
 
 test('the saved feedback cannot be read: half of the answer, said as half', () => {
     const half = file([row(T0 + MIN), row(T0 + 2 * MIN, 'error')], null);
-    const only = 'The saved feedback of this time could not be read, so only the sign offs on record are counted: ';
+    const only = 'The saved feedback of this time could not be read, so only the sign offs that the server knows of are counted: ';
     assert.equal(half.lead, only + 'at least 1 of 2 sign offs sent while this incident was open was saved.');
     assert.doesNotMatch(half.all, /Not all records/, 'said once');
     assert.match(file([], null).all, /Not all records of this time could be read, so there can be more saved sign offs than this file says\./);
@@ -85,7 +86,8 @@ test('the saved feedback cannot be read: half of the answer, said as half', () =
     assert.match(file([row(T0 + MIN)], null, { incident: { ...outage } }).all, /^(?!The saved feedback)/, 'one reason in front, not two');
     assert.match(file([], null).after, /^The records that could be read show no saved visitor sign off in the hour after it ended\. The saved feedback could not be read, so one can be missing here\./);
     assert.match(file([row(END + MIN)], null).after, /^A visitor sign off was saved 1 min after/);
-    assert.match(file([], null, { oldest: NOW }).all, /^No sign off records go back to this time.* Not all records of this time could be read/);
+    // not "no records": those that are there cannot tell how many were saved
+    for (const opts of [{ oldest: NOW }, { now: T0 + 40 * DAY }]) assert.equal(file([row(T0 + MIN)], null, opts).lead, 'The saved feedback of this time could not be read, so how many sign offs were saved is not known.');
 });
 
 test('the journeys cannot be read: no number and never "none", whatever the other read found', () => {
@@ -106,14 +108,17 @@ test('no journeys of that time (too old, from before, switched off, database dow
         assert.equal(two.lead, down + (down ? 'at' : 'At') + ' least 2 visitor sign offs were saved while this incident was open.', name);
         assert.ok(two.all.includes('How they went is not on record, so a failed sign off can be missing here too.' + (reason && ' ' + reason)), two.all);
         assert.equal(none.lead, down ? down + 'the records show no saved visitor sign off while this incident was open.' : 'The records show no saved visitor sign off while this incident was open.', name);
-        assert.ok(none.all.includes('Whether one failed is not on record.' + (reason && ' ' + reason)), none.all);
+        assert.ok(none.all.includes('A failed sign off of this time can be missing in the records.' + (reason && ' ' + reason)), none.all);
         assert.match(none.all, /this does not show how many visitors were turned away/);
         assert.doesNotMatch(two.all, /because the database/, 'a fact beside it, and never the cause');
     }
     // the recording began inside the incident: the journeys that are there count, and the rest is not known
     const begins = file([row(T0 + 30 * MIN), row(T0 + 31 * MIN, 'error')], [alone(T0 + MIN)], { oldest: T0 + 30 * MIN });
     assert.equal(begins.lead, 'At least 2 visitor sign offs were saved while this incident was open, of at least 3 that were sent.');
-    assert.match(file([row(T0 + 30 * MIN), row(T0 + 31 * MIN, 'error')], [], { oldest: T0 + 30 * MIN }).all, /^At least 1 .* of at least 2 that were sent\. Whether more failed is not on record\. Those/);
+    assert.match(file([row(T0 + 30 * MIN), row(T0 + 31 * MIN, 'error')], [], { oldest: T0 + 30 * MIN }).all, /^At least 1 .* of at least 2 that were sent\. A failed sign off of this time can be missing in the records\. Those/);
+    // without its commit time a saved one counts by when it came in
+    assert.match(file([row(T0 + 30 * MIN, 'saved', { committed_at: null })], [], { oldest: T0 + 30 * MIN }).lead, /^At least 1 visitor/);
+    assert.match(file([row(T0 - 20 * SEC, 'saved', { committed_at: new Date(T0 + 5 * SEC) })], [], why.old[0]).lead, /^At least 1 visitor sign off that came in shortly before/);
     assert.match(file([], [alone(END + 5 * MIN)], why.old[0]).after, /^A visitor sign off was saved 5 min after it ended/);
 });
 
@@ -122,6 +127,8 @@ test('what was saved while it was open counts by when it was saved, not by when 
     const after = file([late], one);
     assert.equal(after.lead, '1 visitor sign off was saved while this incident was open, of at least 2 that were sent.');
     assert.match(after.after, /^The first visitor sign off was saved 1 min after it ended/);
+    assert.match(after.all, /1 sign off that came in then was saved only after this time\. The one on record took/);
+    assert.doesNotMatch(file([late], []).all, /only after/, 'the first sentence speaks of those that were sent');
     assert.equal(file([late], [], { oldest: T0 + MIN }).lead, 'No visitor sign off is known to be saved while this incident was open, of at least 1 that was sent.');
     assert.equal(file([early], one).lead, '2 visitor sign offs were saved while this incident was open.');
     assert.match(file([early, row(T0 + MIN, 'error')], one).lead, /^2 visitor .*, of at least 3 that were sent\.$/);
@@ -187,7 +194,8 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     // without its step times such a save can have ended up to 10 minutes later. Half an hour later it is another one
     const gone = { line_ms: null, gate_ms: null, save_ms: null };
     assert.equal(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 9 * MIN)]).r.both.pairs, 1);
-    assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + 9 * MIN)]).r.both.pairs, 0);
+    // two clocks that are set by the network can be some seconds apart
+    for (const [ahead, pairs] of [[-4, 1], [-7, 0], [4, 1], [7, 0], [9 * 60, 0]]) assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN + ahead * SEC)]).r.both.pairs, pairs, ahead + ' s');
     // created_at has whole seconds. One feedback is one of two at most, and one with its number is another sign off
     assert.equal(file([row(T0 + MIN + 500, 'save_unknown')], [alone(T0 + MIN + 546)]).r.both.pairs, 1);
     for (const list of [[T0 + MIN, T0 + 20 * MIN], [T0 + MIN]]) assert.equal(file([row(T0 + MIN, 'save_unknown'), row(T0 + MIN + 9, 'save_unknown')], list.map((t) => alone(t))).r.both.pairs, 1);
@@ -196,10 +204,11 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     assert.equal(file([row(T0 + MIN, 'error', { feedback_id: 5, committed_at: new Date(T0 + MIN + 46) })], [alone(T0 + MIN)]).r.both.pairs, 0);
     // the same in the hour after the end
     const after = (t, outcome = 'save_unknown', more) => file([row(END + 5 * MIN, outcome)], [alone(t)], more).after;
-    assert.match(after(END + 5 * MIN), /For 1 sign off it is not known whether it was saved\. Two of these can be the same sign off\./);
-    assert.match(after(END + 5 * MIN, 'error'), /1 sign off failed in that time\. Two of these can be the same sign off\./);
-    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { incident: kiosk }), /Two of/, 'one of the main server is not named there');
-    assert.match(after(END + 7 * MIN), /For 1 other sign off it is not known whether it was saved\.(?! Two)/);
+    assert.match(after(END + 5 * MIN), /For 1 sign off it is not known whether it was saved\. A sign off that failed or is not known to be saved can be one of the saved ones\./);
+    assert.match(after(END + 5 * MIN, 'error'), /1 sign off failed in that time\. A sign off that failed or/);
+    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { incident: kiosk }), /A sign off that failed/, 'one of the main server is not named there');
+    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { waiting: [END + 7 * MIN] }), /A sign off that failed/, 'and nobody is named while some wait');
+    assert.match(after(END + 7 * MIN), /For 1 other sign off it is not known whether it was saved\.(?! A sign)/);
     assert.match(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 31 * MIN)]).lead, /^At least 1 visitor .*, of at least 2 that were sent\.$/);
 });
 
@@ -226,6 +235,7 @@ test('a read that reached its limit says "At least", and one that did not get to
     assert.match(file(rows, one, { cut: T0 + MIN }).all, /^At least 2 visitor.* Not all records of this time could be read/);
     assert.match(file(rows, one, { savedCut: T0 + 30 * MIN }).lead, /^At least 2 visitor/, 'the saved side is read from its newest end');
     assert.match(file(rows, [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 of 1/);
+    assert.equal(file([row(T0 + MIN, 'error')], [], { savedCut: T0 + 30 * MIN }).lead, 'No visitor sign off is known to be saved while this incident was open, of at least 1 that was sent.');
     assert.match(file(rows, one, { savedCut: T0 - MIN }).lead, /^2 visitor/);
     assert.equal(file(rows, [], { savedCut: END + MIN }).r.both, null, 'a read that never got to this time is no read of it');
     const none = file([], [], { savedCut: T0 + 30 * MIN });
@@ -243,6 +253,15 @@ test('test data and the test sign off of the path check are no visitors, and a f
     assert.deepEqual(asked[0].slice(0, 2), [new Date(T0), new Date(END)], 'created_at has whole seconds');
     const full = await both().savedAlone(T0, END, run(Array.from({ length: asked[0][2] }, () => answer('none'))));
     assert.deepEqual([full.rows.length, full.cut], [0, T0 + MIN]);
+});
+
+test('when the oldest record cannot be read, the file does not say how far the records go back', async () => {
+    const inc = { detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: new Date(END).toISOString() };
+    const load = async () => ({ journeys: [row(T0 + MIN)], saved: { rows: [], cut: null }, journeysCut: null, walks: [], health: [], snaps: [], incidents: [] });
+    const r = await impact.forIncident(inc, { load, oldest: async () => { throw new Error('gone'); }, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null });
+    const met = words.during(r, ctx), all = [met.lead, ...met.lines].join(' ');
+    assert.match(all, /^At least 1 visitor sign off was saved .* can be missing in the records\. Whether/);
+    assert.doesNotMatch(all, /go back/);
 });
 
 test('an incident longer than a day reads the saved feedback of the hour after its end apart', async () => {
