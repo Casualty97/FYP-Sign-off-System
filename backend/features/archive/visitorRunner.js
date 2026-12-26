@@ -33,7 +33,7 @@ const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the
 // a run that no server works on any more, by the last status it saved
 const NOT_ENDED = {
     running: 'The archive stopped before its end was saved. Nothing was deleted.',
-    deleting: 'It is not known yet whether the records were deleted, because the database could not be read.',
+    deleting: 'It is not known yet whether the records were deleted, because that has not been read from the database yet.',
     cleaning: 'The records were deleted, but the clean-up of their photos has not finished.'
 };
 // compared before the delete; archive_status, email_sent and email_sent_at change on their own and are left out
@@ -61,8 +61,7 @@ function httpError(status, message, field) {
 
 const takenOver = () => Object.assign(new Error('Another server has taken this archive over.'), { takenOver: true });
 
-// UPDATE visitor_archives SET <fields> for the run this server works on. Waits while the database is away, and leaves a
-// run alone that another server has taken over
+// Changes the row of the run this server works on. Waits while the database is away, and leaves a run that was taken over alone
 function updateRun(id, fields) {
     return patient(async () => {
         const { affectedRows } = await query("UPDATE visitor_archives SET ? WHERE id = ? AND status IN (?) AND stage <> 'recovering'", [fields, id, ACTIVE_STATUSES]);
@@ -73,7 +72,9 @@ function updateRun(id, fields) {
 
 function readAutomationState() {
     const saved = readJson(paths.dataFile(STATE_FILE), {});
-    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    // a failure from before it was switched off and on again is over
+    return { ...saved, failingSince: saved.failingSince > settingsStore.read().automatic.enabledAt ? saved.failingSince : null };
 }
 
 function writeAutomationState(next) {
@@ -458,8 +459,8 @@ function endLater(job, error) {
     if (job.onFinish) job.onFinish({ runId: job.runId, status: 'interrupted', error: 'Its end could not be saved yet.' });
 }
 
-function ended(job, status, error) {
-    if (status === 'done' || status === 'saved') {
+function ended(job, status, error, audit = true) {
+    if (audit && (status === 'done' || status === 'saved')) {
         if (job.trigger === 'automatic') logAudit('VISITOR_ARCHIVE_AUTO', 'system', 'visitor_archive', job.runId, null);
         else logAudit('VISITOR_ARCHIVE_RUN', job.startedBy, 'visitor_archive', job.runId, job.req);
     }
@@ -490,13 +491,14 @@ async function stillInDatabase(ids) {
 // Ends a run that was cut off (restart, crash, power cut, a database that went away): never delete anything without a
 // checked manifest. job: the run of this server when its commit got no answer
 async function recoverRow({ id }, job = null) {
-    // Taken over first, so a server that still works on it stops at its next change. This waits while a delete transaction
-    // that is still open holds the row. Afterwards 'cleaning' means deleted, and 'deleting' means that nothing was
+    // Taken over first, so a server that still works on it stops. This waits for a delete transaction that is still open:
+    // afterwards 'cleaning' means deleted, and 'deleting' means that nothing was
     const { affectedRows } = await query("UPDATE visitor_archives SET stage = 'recovering' WHERE id = ? AND status IN (?)", [id, ACTIVE_STATUSES]);
     const row = await getRunRow(id);
-    if (!affectedRows) return job && ended(job, row.status, row.error_message); // it has ended already
+    if (!affectedRows) return job && ended(job, row.status, row.error_message, !!job.ending); // ended already, here or by another server
     const end = async (status, message, extra = {}) => {
         const error = message ? message.slice(0, 500) : null;
+        if (job) job.ending = true;
         await query("UPDATE visitor_archives SET ? WHERE id = ? AND stage = 'recovering'", [{ status, stage: 'finished', finished_at: new Date(), error_message: error, ...extra }, id]);
         const counts = { feedback: row.feedback_count, lostFound: row.lost_found_count };
         ended(job || { runId: id, trigger: row.trigger_type, startedBy: row.started_by, fileName: row.file_name, fileSize: row.file_size, selection: { counts } }, status, error);
@@ -557,7 +559,7 @@ function toRun(row, exists = false, leaves = null) {
         trigger: row.trigger_type,
         startedBy: row.started_by,
         status: row.status,
-        stage: row.stage === 'recovering' ? 'cleaning' : row.stage,
+        stage: row.stage === 'recovering' ? row.status.replace('running', 'verifying') : row.stage,
         deleteRecords: !!row.delete_records,
         photosIncluded: !!row.photos_included,
         feedbackBefore: isoOf(row.feedback_before),
@@ -583,7 +585,7 @@ const mayKeepLeaves = (row) => row.status === 'done' && !!row.delete_records;
 // The run object with its file looked up on disk (fs.promises, so a missing drive never blocks the server).
 // leavesByRun: the kept-leaf counts when the caller already read them for several runs.
 async function describeRun(row, leavesByRun = null) {
-    if (ACTIVE_STATUSES.includes(row.status) && !progressFor(row.id) && await isFree(row.id)) {
+    if (ACTIVE_STATUSES.includes(row.status) && !progressFor(row.id) && await isFree(row.id).catch(() => false)) {
         row = await getRunRow(row.id) || row; // read again, because it may have ended a moment ago
         if (NOT_ENDED[row.status]) row = { ...row, status: 'interrupted', error_message: `${NOT_ENDED[row.status]} The server looks again by itself, within 15 minutes and before the next archive.` };
     }

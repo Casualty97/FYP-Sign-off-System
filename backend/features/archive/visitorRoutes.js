@@ -458,7 +458,9 @@ router.post('/runs/:id/decrypt', auth.requireAuth, auth.requireAdmin, requireUnl
 // number and time, because emptied tables give the same numbers again. A visitor counts alone only without a sign off here
 router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
-        const { feedback, lostFound, visitors } = await writer.readArchiveData(await presentFile(await loadRun(req)));
+        const row = await loadRun(req);
+        const { feedback, lostFound, visitors } = await writer.readArchiveData(await presentFile(row));
+        if (feedback.length !== row.feedback_count || lostFound.length !== row.lost_found_count || visitors.length !== row.visitor_count) throw new Error('records are missing in the file');
         const signedOff = new Set(feedback.map((f) => f.user_id));
         const files = { feedback, lost_found_reports: lostFound, users: visitors.filter((v) => !signedOff.has(v.id)) };
         let there = 0;

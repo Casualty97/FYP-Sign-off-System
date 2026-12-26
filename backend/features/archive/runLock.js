@@ -29,8 +29,7 @@ async function take(runId) {
     return row.got === 1 ? connection : null;
 }
 
-// For the server that works on the run, until it calls the function it gets. A connection that broke let go of the name,
-// so it is taken again at once
+// For the server that works on the run, until it calls the function it gets. A lost name is taken again at once
 function hold(runId) {
     let connection = null, over = false;
     const drop = () => { if (connection) connection.destroy(); connection = null; };
@@ -44,8 +43,7 @@ function hold(runId) {
 
 const isFree = async (runId) => (await pool().query(`SELECT IS_FREE_LOCK(${NAME}) AS free`, [runId]))[0][0].free === 1;
 
-// Does the work only when no server works on the run, and holds its name meanwhile. It looks twice, because a working
-// server is without the name for a moment after MySQL was away
+// Does the work only when no server works on the run. It looks twice: after MySQL was away the name is free for a moment
 async function whenLeftOver(runId, work) {
     if (!await isFree(runId)) return;
     await sleep(LOOK_AGAIN_MS);

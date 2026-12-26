@@ -958,6 +958,7 @@ function vaRenderExpiring() {
     if (line.textContent !== text) line.textContent = text;
 }
 
+// "Their records are no longer in the database" is only said for files whose run deleted the records
 function vaExpiringRecordsText(keep) {
     const files = vaExpiringFiles(keep);
     const kept = files.filter((f) => f.recordsDeleted === false).length;
@@ -2141,7 +2142,7 @@ async function vaShowCopies(runId) {
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
     if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
     else if (there === total) note.textContent = 'The records in this file are still in the database.';
-    else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file is the only copy of the rest.` : 'The records in this file are not in the database any more, so this file is the only copy left.';
+    else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
     note.classList.toggle('ui-note-warn', total === undefined || there !== total);
     button.disabled = false;
 }
@@ -2175,7 +2176,7 @@ async function vaSubmitDelete(event) {
             errorBox.hidden = false;
         }
     } finally {
-        button.disabled = false;
+        if (runId === vaDeleteRunId) button.disabled = false; // the window of another file waits for its own check
     }
 }
 

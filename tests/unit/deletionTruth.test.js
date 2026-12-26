@@ -182,12 +182,12 @@ test('the delete window asks the database before it lets a file go', async () =>
     const [note, button] = [part('va-delete-warn'), part('va-delete-submit')];
     const seen = () => [note.textContent, note.warn, button.disabled];
     const settled = () => wait(5);
-    const ONLY = 'so this file is the only copy left.';
+    const ONLY = 'so this file may be the only copy left.';
     const cases = [
         [(a) => a.give({ success: true, total: 3, there: 3 }), 'The records in this file are still in the database.', false],
         [(a) => a.give({ success: true, total: 3, there: 0 }), `The records in this file are not in the database any more, ${ONLY}`, true],
-        [(a) => a.give({ success: true, total: 3, there: 1 }), 'Only 1 of the 3 records in this file is still in the database, so this file is the only copy of the rest.', true],
-        [(a) => a.give({ success: true, total: 3, there: 2 }), 'Only 2 of the 3 records in this file are still in the database, so this file is the only copy of the rest.', true],
+        [(a) => a.give({ success: true, total: 3, there: 1 }), 'Only 1 of the 3 records in this file is still in the database, so this file may be the only copy of the rest.', true],
+        [(a) => a.give({ success: true, total: 3, there: 2 }), 'Only 2 of the 3 records in this file are still in the database, so this file may be the only copy of the rest.', true],
         [(a) => a.give({ success: false, error: 'x' }, 500), 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.', true],
         [(a) => a.fail(), 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.', true]
     ];
@@ -209,6 +209,34 @@ test('the delete window asks the database before it lets a file go', async () =>
     answers[1].give({ success: true, total: 1, there: 0 });
     await settled();
     assert.deepEqual(seen(), [`The records in this file are not in the database any more, ${ONLY}`, true, false]);
+});
+
+test('the slow delete of one file does not free the button of the window for another file', async () => {
+    const answers = [];
+    const { context, part } = archivePage(answers);
+    const button = part('va-delete-submit');
+    for (const name of ['vaReplaceRun', 'vaCloseDialog', 'vaPasswordError']) context[name] = () => {};
+    context.vaOpenDelete(1);
+    answers.pop().give({ success: true, total: 3, there: 3 });
+    await wait(5);
+    part('va-delete-password').value = 'made up';
+    context.vaSubmitDelete({ preventDefault() {} });
+    const slow = answers.pop();
+    assert.equal(slow.url, '/api/admin/visitor-archive/runs/1/file');
+    context.vaOpenDelete(2);
+    slow.give({ success: true, run: { id: 1 } });
+    await wait(5);
+    assert.deepEqual([part('va-delete-warn').textContent, button.disabled], ['Checking whether the records are still in the database.', true]);
+    answers.pop().give({ success: true, total: 3, there: 0 });
+    await wait(5);
+    assert.equal(button.disabled, false);
+    // and in its own window the button comes back, so staff can try again
+    part('va-delete-password').value = 'made up';
+    context.vaSubmitDelete({ preventDefault() {} });
+    assert.equal(button.disabled, true);
+    answers.pop().give({ success: false, error: 'x' }, 500);
+    await wait(5);
+    assert.equal(button.disabled, false);
 });
 
 test('a shorter "Keep archive files" does not call the records safe because the archive kept them', () => {
@@ -254,10 +282,14 @@ test('the copies of a file are counted by number and time, whatever the history 
     db.add('visitor_archives', { id: 3, status: 'done', delete_records: 1, folder, file_name: 'a.zip', file_state: 'present' });
     const signOff = (id) => ({ id, user_id: id, created_at: iso });
     let data;
+    const holds = (next) => {
+        data = next;
+        db.exec(`UPDATE visitor_archives SET feedback_count = ${data.feedback.length}, lost_found_count = ${data.lostFound.length}, visitor_count = ${data.visitors.length}`);
+    };
     t.mock.method(writer, 'readArchiveData', async () => { if (!data) throw new Error('damaged'); return data; });
     for (let id = 1; id <= 3; id++) { db.add('users', { id, created_at: when }); db.add('feedback', { id, user_id: id, created_at: when }); }
 
-    data = { feedback: [1, 2, 3].map(signOff), lostFound: [], visitors: [1, 2, 3].map((id) => ({ id, created_at: iso })) };
+    holds({ feedback: [1, 2, 3].map(signOff), lostFound: [], visitors: [1, 2, 3].map((id) => ({ id, created_at: iso })) });
     assert.deepEqual((await ask()).body, { success: true, there: 3, total: 3 }, 'the history says they were deleted, but they are there');
     db.exec('DELETE FROM feedback WHERE id = 2');
     assert.deepEqual((await ask()).body, { success: true, there: 2, total: 3 });
@@ -265,10 +297,17 @@ test('the copies of a file are counted by number and time, whatever the history 
     db.exec("UPDATE feedback SET created_at = '2026-12-01 03:00:00' WHERE id = 3");
     assert.deepEqual((await ask()).body, { success: true, there: 1, total: 3 });
     // a file with visitors who had no sign off, and one with a report of a lost item
-    data = { feedback: [], lostFound: [{ id: 9, created_at: iso }], visitors: [{ id: 1, created_at: iso }, { id: 8, created_at: iso }] };
+    holds({ feedback: [], lostFound: [{ id: 9, created_at: iso }], visitors: [{ id: 1, created_at: iso }, { id: 8, created_at: iso }] });
     db.add('lost_found_reports', { id: 9, created_at: when });
     assert.deepEqual((await ask()).body, { success: true, there: 2, total: 3 });
-    data = { feedback: Array.from({ length: 1200 }, (none, n) => signOff(n + 1)), lostFound: [], visitors: [] };
+    // a file that opens but has lost one of its lists: its records cannot be counted, so "still there" would be made up
+    const whole = data;
+    for (const list of ['feedback', 'lostFound', 'visitors']) {
+        holds({ feedback: [signOff(1)], lostFound: whole.lostFound, visitors: whole.visitors });
+        data = { ...data, [list]: [] };
+        assert.equal((await ask()).status, 500, list);
+    }
+    holds({ feedback: Array.from({ length: 1200 }, (none, n) => signOff(n + 1)), lostFound: [], visitors: [] });
     assert.deepEqual((await ask()).body, { success: true, there: 1, total: 1200 }, 'in more than one question');
     data = null;
     assert.deepEqual([(await ask()).status, (await ask()).body.success], [500, false], 'nobody can tell');

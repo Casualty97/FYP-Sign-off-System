@@ -52,9 +52,8 @@ function bound(sql, params) {
     return [written, values];
 }
 
-// The few words that SQLite writes in another way. MySQL reads the digits at the start of a text as a number
-const inSqlite = (sql) => sql.replace(/GROUP_CONCAT\((\w+) SEPARATOR ' '\)/, "GROUP_CONCAT($1, ' ')").replace(/`(\w+)` = /g, '$1 = ')
-    .replace('qo.id = fa.answer_value', 'qo.id = CAST(fa.answer_value AS INTEGER)');
+// The few words that SQLite writes in another way
+const inSqlite = (sql) => sql.replace(/GROUP_CONCAT\((\w+) SEPARATOR ' '\)/, "GROUP_CONCAT($1, ' ')").replace(/`(\w+)` = /g, '$1 = ');
 
 function archiveDb(folder) {
     const file = path.join(folder, 'archive.sqlite');
@@ -63,7 +62,6 @@ function archiveDb(folder) {
     const second = new DatabaseSync(file);
     second.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 0');
     main.exec('PRAGMA busy_timeout = 0');
-    for (const one of [main, second]) one.function('REGEXP', { deterministic: true }, (pattern, value) => (value !== null && new RegExp(pattern).test(value) ? 1 : 0));
 
     const db = {
         asked: [],
@@ -114,6 +112,8 @@ function archiveDb(folder) {
             if (db.away || (connection && connection.broken)) throw lost();
             const [name] = params || [];
             if (name) db.asked.push({ sql, params });
+            const error = name && db.before(sql, params);
+            if (error) throw error;
             if (/GET_LOCK/.test(sql)) {
                 const free = !db.names.has(name) || db.names.get(name) === connection;
                 if (free) db.names.set(name, connection);

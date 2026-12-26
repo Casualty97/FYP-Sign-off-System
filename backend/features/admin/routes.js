@@ -1521,8 +1521,8 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
                     photoNote: photos.answer(),
                     changes: deletedCount
                 }));
-            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)');
-            // <Jun Kai end>
+                // <Jun Kai end>
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)'); // <Jun Kai/>
         });
     } catch (error) {
         console.error('❌ Unexpected error:', error);

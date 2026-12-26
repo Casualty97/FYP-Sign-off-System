@@ -9,22 +9,20 @@ const { comesBack } = require('../../core/dbErrors');
 
 const FIRST_TICK_MS = 2 * 60 * 1000;
 const TICK_MS = 15 * 60 * 1000;
-const NO_DATABASE = 'The database did not answer.';
 const state = { started: false, ticking: false };
 
-// The archive is due but could not start: another one is running, or the database is away. That is no failed attempt, the
-// next tick tries again. The page says why, and since when
+// Due but not started, because the database is away or another server archives: no failed attempt, the next tick tries again
 function notStarted(now, error) {
     const { settings, problem } = settingsStore.forRun();
     const saved = runner.readAutomationState();
-    if (problem || !schedule.isDue(settings.automatic, saved, now)) return;
+    if (problem || runner.isBusy() || !schedule.isDue(settings.automatic, saved, now)) return;
     const at = now.toISOString();
-    runner.writeAutomationState({ ...saved, failingSince: saved.failingSince || at, lastAutomaticResult: { at, status: 'failed', runId: null, error } });
+    runner.writeAutomationState({ ...saved, failingSince: saved.failingSince || at, lastAutomaticResult: { at, status: 'failed', runId: null, error: comesBack(error) ? 'The database did not answer.' : error.message } });
 }
 
 async function automaticArchive(settings, now) {
     const auto = settings.automatic;
-    if (!auto.enabled) return;
+    if (!auto.enabled || runner.isBusy()) return;
     const saved = runner.readAutomationState();
     if (!schedule.isDue(auto, saved, now)) return;
     const key = schedule.periodKey(auto, saved, now);
@@ -57,7 +55,7 @@ async function automaticArchive(settings, now) {
             }
         });
     } catch (error) {
-        if (error.status === 409 || comesBack(error)) return notStarted(now, error.status ? error.message : NO_DATABASE);
+        if (error.status === 409 || comesBack(error)) return notStarted(now, error);
         const next = schedule.afterFailure(runner.readAutomationState(), key, now);
         runner.writeAutomationState({ ...next, lastAutomaticResult: { at, status: 'failed', runId: null, error: error.message } });
         console.log(`Automatic visitor archive did not start: ${error.message}`);
@@ -80,7 +78,7 @@ async function tick(now = new Date()) {
         await automaticArchive(settings, now);
     } catch (error) {
         console.debug(`Visitor archive: tick failed (${error.message})`);
-        notStarted(now, comesBack(error) ? NO_DATABASE : error.message);
+        notStarted(now, error);
     } finally {
         state.ticking = false;
     }

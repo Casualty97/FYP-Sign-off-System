@@ -116,7 +116,7 @@ test('the database stays away after the commit: neither kept nor deleted, and th
         assert.deepEqual([ends, audits()], [[['interrupted', id]], []]);
         db.comeBack();
         // the row went to "cleaning" in the same transaction, so with the database it is known again
-        const known = how === 'lost after' ? 'The records were deleted, but the clean-up of their photos has not finished.' : 'It is not known yet whether the records were deleted, because the database could not be read.';
+        const known = how === 'lost after' ? 'The records were deleted, but the clean-up of their photos has not finished.' : 'It is not known yet whether the records were deleted, because that has not been read from the database yet.';
         assert.deepEqual([row(id).status, row(id).error_message], [how === 'lost after' ? 'cleaning' : 'deleting', null]);
         assert.deepEqual(await told(id), ['interrupted', `${known} ${AGAIN}`]);
         assert.ok(!said.some((line) => /records kept|records deleted|could not be deleted/.test(line)), said.join('\n'));
@@ -206,6 +206,16 @@ test('the answer to the end of a run is lost after a commit without an answer: o
     assert.deepEqual([lostOne, row(id).status, row(id).error_message, left(), audits(id)], [true, 'saved', KEPT, ALL_LEFT, [`VISITOR_ARCHIVE_RUN staff ${id}`]]);
 });
 
+test('another server ends the run after a commit without an answer: the audit log has its line, not a second one', async () => {
+    fresh();
+    const ends = [];
+    db.onCommit = 'lost before';
+    db.before = (sql) => { if (/SET stage = 'recovering'/.test(sql)) db.exec("UPDATE visitor_archives SET status = 'saved', stage = 'finished', error_message = 'ended by the other server'"); return null; };
+    const id = await start({ onFinish: (end) => ends.push([end.status, end.error]) });
+    await idle();
+    assert.deepEqual([ends, row(id).status, audits(id)], [[['saved', 'ended by the other server']], 'saved', []]);
+});
+
 // a run that a server left behind: the row and its file as they were when it stopped
 async function leftOver(status, { stage = status, fileState = 'present', trigger = 'manual', deletes = true } = {}) {
     const id = await start({ deleteAfter: false });
@@ -272,7 +282,14 @@ test('a run that another server works on is never touched, whatever its clock sa
     await runner.ensureRecovered();
     assert.ok(performance.now() - before < 5000, 'and nobody waits the 5 seconds of a second look for it');
     assert.deepEqual([row(id).status, row(id).stage, zips(), (await told(id))[0]], ['running', 'writing', 1, 'running']);
-    assert.equal((await runner.describeRun({ ...await runner.getRunRow(id), status: 'deleting', stage: 'recovering' })).stage, 'cleaning', 'the page knows no other word for it');
+    const stage = async (status) => (await runner.describeRun({ ...await runner.getRunRow(id), status, stage: 'recovering' })).stage;
+    assert.deepEqual([await stage('running'), await stage('deleting'), await stage('cleaning')], ['verifying', 'deleting', 'cleaning'], 'the page knows no "recovering"');
+    // MySQL has no connection left to ask for the name: the page still opens and shows the row
+    db.before = (sql) => (/IS_FREE_LOCK/.test(sql) ? errorOf('ER_CON_COUNT_ERROR') : null);
+    db.names.clear();
+    assert.deepEqual(await told(id), ['running', null]);
+    db.before = () => null;
+    db.names.set(nameOf(id), other);
     await assert.rejects(start(), { status: 409, message: 'An archive is already running.' });
     // MySQL was away for a moment: the name is free at the first look and taken again at the second
     db.names.clear();
@@ -413,7 +430,7 @@ test('the page knows why and since when the automatic archive does not work', as
     settle({ automatic: { ...AUTO.automatic, enabled: false } });
     fs.rmSync(paths.dataFile('visitor-archive-state.json'));
     await scheduler.tick(at(9));
-    assert.equal(auto().failingSince, undefined, 'and one that is switched off neither');
+    assert.equal(auto().failingSince, null, 'and one that is switched off neither');
     // the page tells a broken settings file in its own note, so the tile does not blame the database for it
     settle(AUTO);
     db.comeBack();
@@ -421,7 +438,7 @@ test('the page knows why and since when the automatic archive does not work', as
     db.goAway();
     fs.writeFileSync(paths.dataFile('visitor-archive-settings.json'), '{ "automatic": ');
     await scheduler.tick(at(10));
-    assert.equal(auto().failingSince, undefined, 'the settings are the reason then');
+    assert.equal(auto().failingSince, null, 'the settings are the reason then');
     settle(AUTO);
     // the database goes away between the recovery and the count of what is due: that is not one of the three tries either
     db.comeBack();
@@ -429,6 +446,40 @@ test('the page knows why and since when the automatic archive does not work', as
     await scheduler.tick(at(11));
     db.before = () => null;
     assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.error, auto().failures], [at(11).toISOString(), 'The database did not answer.', null]);
+});
+
+test('an automatic archive that takes longer than a tick is not called a failure', async () => {
+    fresh();
+    settle(AUTO);
+    let end;
+    db.onCommit = (commit) => { end = commit; };
+    await scheduler.tick(at(4));
+    await until(() => end);
+    await scheduler.tick(at(4, 15));
+    assert.deepEqual([runner.isBusy(), auto().failingSince, auto().lastAutomaticResult], [true, null, undefined]);
+    db.before = (sql) => (/^SELECT \* FROM visitor_archives WHERE status IN/.test(sql) ? errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true }) : null);
+    await scheduler.tick(at(4, 30));
+    db.before = () => null;
+    assert.deepEqual([runner.isBusy(), auto().failingSince, auto().lastAutomaticResult], [true, null, undefined], 'the run waits for the database, so it has not failed');
+    end();
+    await idle();
+    assert.deepEqual([auto().failingSince, auto().lastAutomaticResult.status], [null, 'done']);
+});
+
+test('a failure from before the automatic archive was switched off and on again is over', async () => {
+    fresh();
+    const failed = { failingSince: at(4).toISOString(), lastAutomaticResult: { at: at(4).toISOString(), status: 'failed', runId: null, error: 'x' } };
+    fs.writeFileSync(paths.dataFile('visitor-archive-state.json'), JSON.stringify(failed));
+    const switchedOn = (when) => settle({ ...AUTO, automatic: { ...AUTO.automatic, enabledAt: when.toISOString() } });
+    switchedOn(at(3));
+    assert.equal((await overview()).failingSince, at(4).toISOString());
+    switchedOn(at(5));
+    assert.equal((await overview()).failingSince, null);
+    db.goAway();
+    await scheduler.tick(new Date(at(5).getTime() + 30 * 3600 * 1000));
+    assert.equal(auto().failingSince, new Date(at(5).getTime() + 30 * 3600 * 1000).toISOString(), 'a new failure has its own time');
+    settle({ automatic: { ...AUTO.automatic, enabled: false } });
+    assert.equal(auto().failingSince, null);
 });
 
 test('an automatic run that was ended later tells its real end', async () => {
@@ -446,14 +497,14 @@ test('an automatic run that was ended later tells its real end', async () => {
     assert.deepEqual([seen.lastResult.status, seen.lastResult.error, seen.failingSince], ['done', null, null]);
 });
 
-test('an option is looked up by its number only for an answer of digits, and only in its own question', async () => {
+test('an option is looked up only when its number is the whole answer, and only in its own question', async () => {
     fresh(1);
     db.exec(`DELETE FROM questions; DELETE FROM question_options;
         INSERT INTO questions VALUES (1, 'How old are you?', 'choice', 1), (2, 'How many?', 'choice', 2), (3, 'Why?', 'text', 3);
         INSERT INTO question_options VALUES (5, 1, 'Under 18', 1), (12, 1, '18 to 25', 2), (13, 2, '12', 1), (14, 2, '5', 2), (15, 2, 'more', 3), (16, 2, '13', 4)`);
-    const answers = [[1, '18 to 25'], [1, '5'], [1, '5 and a half'], [1, '12'], [1, '13'], [1, '99'], [2, '5'], [2, '15'], [2, '14'], [2, '13'], [3, '5']];
+    const answers = [[1, '18 to 25'], [1, '5'], [1, '5 and a half'], [1, '12'], [1, '13'], [1, '99'], [2, '5'], [2, '15'], [2, '14'], [2, '13'], [3, '5'], [1, '5\n'], [1, '05'], [1, ' 5'], [1, '%']];
     answers.forEach(([question, value], n) => db.add('feedback_answers', { id: n + 1, feedback_id: 1, question_id: question, answer_value: value }));
-    const shown = ['18 to 25', 'Under 18', '5 and a half', '18 to 25', '13', '99', '5', 'more', '5', '13', '5'];
+    const shown = ['18 to 25', 'Under 18', '5 and a half', '18 to 25', '13', '99', '5', 'more', '5', '13', '5', '5\n', '05', ' 5', '%'];
     const { CHOICE_JOIN } = require('../../backend/features/admin/feedbackList');
     const rows = db.rows(`SELECT fa.id, COALESCE(qo.option_label, fa.answer_value) AS shown FROM feedback_answers fa LEFT JOIN questions q ON q.id = fa.question_id ${CHOICE_JOIN} ORDER BY fa.id`);
     assert.deepEqual(rows.map((one) => one.shown), shown);

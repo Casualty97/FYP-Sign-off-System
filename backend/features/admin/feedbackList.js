@@ -20,10 +20,9 @@ const listSql = (archived) => `
     WHERE f.is_active = 1 AND f.archive_status = ?
     ORDER BY f.created_at DESC, f.id`;
 
-// The option that a choice answer names by its number. Only for an answer of digits alone and an option of that question,
-// and not when an option is called just that, because the kiosk saves the words of the option
-const CHOICE_JOIN = `LEFT JOIN question_options qo ON q.question_type = 'choice' AND fa.answer_value REGEXP '^[0-9]+$'
-        AND qo.question_id = fa.question_id AND qo.id = fa.answer_value
+// The option of that question whose number is the whole answer (LIKE compares every character), unless an option is called
+// just that, because the kiosk saves the words of the option
+const CHOICE_JOIN = `LEFT JOIN question_options qo ON q.question_type = 'choice' AND qo.question_id = fa.question_id AND fa.answer_value LIKE qo.id
         AND NOT EXISTS (SELECT 1 FROM question_options same WHERE same.question_id = fa.question_id AND same.option_label = fa.answer_value)`;
 
 // Starts at the submission, so one without an answer gives a row too, and one that gives no row is gone from the database

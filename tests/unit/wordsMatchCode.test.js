@@ -64,7 +64,7 @@ test('the other ends of a run keep their words', () => {
     assert.equal(kept.lead, 'The archive was saved and checked, but the records are still in the database.');
     assert.equal(kept.toast[0], 'info');
     // cut off: only the sentence of the server says what is known about the records
-    for (const error of ['The archive stopped before its file was finished. Nothing was deleted.', 'It is not known yet whether the records were deleted, because the database could not be read.']) {
+    for (const error of ['The archive stopped before its file was finished. Nothing was deleted.', 'It is not known yet whether the records were deleted, because that has not been read from the database yet.']) {
         const cut = endOf(run('interrupted', error));
         assert.deepEqual([cut.lead, cut.toast], ['The archive was interrupted.', ['warning', `Archive interrupted: ${error}`]]);
     }
