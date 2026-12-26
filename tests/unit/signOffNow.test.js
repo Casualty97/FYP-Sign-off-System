@@ -392,9 +392,10 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     const just = (settings_, more) => ask(answers({ rows: rowsOf(39) }), { trace: trace({ wall3d_at: date(NOW - 13 * SEC), ...more }), settings: settings(settings_) });
     assert.deepEqual([(await just({ leafShowcaseSeconds: 0, leafFloatMs: 2000 })).leaf.key, (await just({ leafShowcaseSeconds: 12 })).leaf.key, (await just({ leafShowcaseSeconds: 0, leafFloatMs: 20000 })).leaf.key, (await just({})).leaf.key], ['on-tree', 'landing', 'landing', 'landing']);
     assert.equal((await just({}, { wall2d_at: date(T + 9000) })).leaf.key, 'landing');
-    const newer = rowsOf(40);
-    newer[39].created_at = date(NOW - 20 * SEC);
-    assert.equal(await key({ rows: newer }), 'room-soon');
+    const newer = rowsOf(41);
+    newer[37].answers = ['We walked. '.repeat(120), 'An error'];
+    newer[40].created_at = date(NOW - 20 * SEC);
+    assert.equal(await key({ rows: newer }), 'room-soon', 'the 15th that surely has a leaf came after the wall asked');
     const inArchive = rowsOf(39);
     inArchive[24].archive_status = 'archived';
     assert.match((await ask(answers({ rows: inArchive }))).email.text, /on the Archived Feedback page\.$/);

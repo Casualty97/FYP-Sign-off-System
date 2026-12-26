@@ -154,7 +154,7 @@ function leafNow(f) {
     if (w.state === 'closed') return say('was-on', null, `${had}. The kiosk is closed now, so the wall may be off.${kept}`, took);
     if (w.state !== 'running') return say('wall-unsure', null, `${had}. ${RUNS}${kept}`, took);
     if (still) return say('place-unread', null, `${had}. ${still}${kept}`, took);
-    if (own && f.now < f.restsAt) return say('landing', null, `${had}. New leaves first show at the bottom of the wall, one after the other, and then fly to the tree.${kept}`, took);
+    if (f.now < f.restsAt) return say('landing', null, `${had}. New leaves first show at the bottom of the wall, one after the other, and then fly to the tree.${kept}`, took);
     // a page that has not run for 10 minutes yet can be one that somebody opened for a look and closed again
     if (w.young) return say('wall-unsure', null, `${had}. ${RUNS}${kept}`, took);
     const among = `It is ${f.max === 1 ? '' : 'among '}${top}, and the wall last asked for them ${at(asked, f.now)}.`;
