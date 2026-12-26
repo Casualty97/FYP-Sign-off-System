@@ -57,7 +57,6 @@ function emptyUploadPage() {
 // The photo frame a fresh page starts with (loadOverlayOptions in overlays.js): the one of the settings, or the first one.
 // It is picked the same way a visitor picks it, so the frame on the screen is always the frame that is saved.
 function selectFirstFrame() {
-    selectedTheme = 'nature';
     const frames = Array.from(document.querySelectorAll('.theme-option'));
     const chosen = overlayData[kioskParameters.visualAssets?.defaultOverlayTheme]?.display_name;
     (frames.find((frame) => frame.querySelector('.theme-name').textContent === chosen) || frames[0])?.onclick();

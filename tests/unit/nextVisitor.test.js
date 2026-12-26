@@ -13,7 +13,7 @@ const JS = path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js');
 const SCRIPTS = ['core', 'flowPages', 'faceDetect', 'faceFilters', 'inactivity', 'questions', 'submit', 'photo', 'overlays', 'navigation', 'backNavigation', 'config', 'language', 'nextVisitor'];
 const settle = async () => { for (let i = 0; i < 30; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en' } = {}) {
+function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null } = {}) {
     const elements = new Map();
     const listeners = {};
     const makeElement = (id) => {
@@ -41,6 +41,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
             if (selector.startsWith('#pledge-preview-category, ')) return selector.split(', ').map((part) => get(part.replace('#', '')));
             if (selector === '.selected') return lists.selected.concat(lists.frames).filter((element) => element.classList.contains('selected'));
             if (selector === '.theme-option') return lists.frames;
+            if (selector === '.field-error, .form-alert') return [get('upload-form-alert'), get('photo-form-alert')];
             if (selector.includes('[data-text-target')) return [get(selector.slice(1, selector.indexOf(',')))]; // setText()
             return [];
         }
@@ -58,10 +59,10 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
         Math: Object.assign(Object.create(Math), { random }),
         setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
         fetch: (url, options) => { requests.push({ url, options, at: clock.now }); return page.answer(url, options); },
-        FileReader: class { readAsDataURL(file) { this.onload({ target: { result: file.data } }); } },
+        FileReader: class { readAsDataURL(file) { const read = () => this.onload({ target: { result: file.data } }); if (page.reading) page.reading.push(read); else read(); } },
         // the parts of the page that only draw
         ...Object.fromEntries(['updateRpBearCompanion', 'updateLostFoundShortcut', 'closeLostFoundModal', 'loadLandingVisitorCount', 'cheerRpBear', 'nudgeRpBear', 'setRpBearSpeech', 'setRpBearMood', 'updateProgressIndicator', 'clearFlowSlideClasses',
-            'buildPledgeDropdown', 'resetBackgroundSelection', 'initializeProgressIndicators', 'updatePledgeCoach'].map((name) => [name, () => {}])), getPledgePresets: () => [],
+            'buildPledgeDropdown', 'initializeProgressIndicators', 'updatePledgeCoach'].map((name) => [name, () => {}])), getPledgePresets: () => [], resetBackgroundSelection: () => { page.background = 'none'; },
         waitForBackgroundIfNeeded: async () => {}, getBackgroundCompositeCanvas: () => null, getVisibleFlowPageId: () => null, shouldSkipFlowSlideTransition: () => true, getFlowPageOrderIndex: () => 0, BACKGROUND_IN_BOOMERANG: true
     });
     context.window = context;
@@ -69,8 +70,14 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     context.self = context; context.top = context;
     context.addEventListener = (type, work) => { listeners[type] = work; };
     get('#feedback-page .consent-button').innerHTML = 'Continue to Pledge';
-    for (const name of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(JS, `${name}.js`), 'utf8'), context, { filename: `${name}.js` });
     const run = (code) => vm.runInContext(code, context);
+    // `slow` names a step of the page that waits until the test lets it go on, from the moment page.holding is set
+    page.held = [];
+    context.holdStep = (step, given) => (page.holding ? new Promise((resolve, reject) => page.held.push({ go: () => step(...given).then(resolve, reject), fail: () => reject(new Error('too late')) })) : step(...given));
+    for (const name of SCRIPTS) {
+        if (name === 'nextVisitor' && slow) run(`{ const step = ${slow}; ${slow} = (...given) => holdStep(step, given); }`);
+        run(fs.readFileSync(path.join(JS, `${name}.js`), 'utf8'));
+    }
     page.context = context;
     page.run = run;
     page.event = (type, event) => listeners[type](event);
@@ -105,6 +112,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
         await settle();
     };
     page.shown = () => run('activeFlowPageId') || 'start';
+    page.noFilter = run("FACE_ACCESSORY_OPTIONS.find((option) => option.id === 'none').label");
     page.camera1 = () => { const track = { readyState: 'live', stop() { track.readyState = 'ended'; } }; return { track, getTracks: () => [track] }; };
     return page;
 }
@@ -115,7 +123,9 @@ function visitorA(page) {
     page.get('q1').value = '1'; page.get('pledge-topic').value = 'climate-change';
     const rating = page.get('rating button'); rating.classList.add('selected'); page.lists.selected.push(rating);
     page.run(`userData.name = 'Visitor A'; userData.email = 'a@example.com'; userData.answers = { 1: '1' }; userData.pledge = 'A pledge'; userData.photoId = 'a.png'; photoData = 'photo of A'; captureMode = 'boomerang';
-        boomerangFrames = ['1', '2']; selectedFaceAccessory = 'rp-tie'; userData.selectedFaceAccessory = 'rp-tie'; setBeautyFilterSetting('strong'); toggleMirror(); document.getElementById('video').srcObject = 'the last picture';`);
+        boomerangFrames = ['1', '2']; selectedFaceAccessory = 'rp-tie'; userData.selectedFaceAccessory = 'rp-tie'; setBeautyFilterSetting('strong'); toggleMirror(); document.getElementById('video').srcObject = 'the last picture'; restorableBoomerangFrames = ['1', '2']; updateCaptureModeButtons(); updateFaceAccessoryButtons();
+        showFormAlert('upload-form-alert', 'No face detected.');`);
+    page.background = 'beach';
     page.lists.frames[1].onclick();
     page.get('photo-input').value = 'a.jpg'; page.get('photo-preview').style.display = 'block'; page.get('uploaded-photo-preview').src = 'photo of A'; page.get('upload-continue-btn').disabled = false;
     page.get('preview-photo').src = 'photo of A'; page.get('celebration-photo').src = 'photo of A'; page.get('keepsake-download-btn').hidden = false; page.get('keepsake-download-btn').dataset.downloadUrl = '/uploads/a.png';
@@ -128,7 +138,8 @@ function leftOf(page) {
     const facts = {
         name: page.get('user-name').value, email: page.get('user-email').value, rating: page.get('q1').value, topic: page.get('pledge-topic').value,
         ratingButton: page.get('rating button').classList.contains('selected'), data: Object.keys(value('userData')).filter((key) => !['selectedFaceAccessory', 'beautyFilterStrength'].includes(key)).join(),
-        photo: value('photoData'), mode: value('captureMode') !== 'photo', frames: value('boomerangFrames.length'), filter: value('selectedFaceAccessory') !== 'none' || value('userData.selectedFaceAccessory') !== 'none',
+        photo: value('photoData'), mode: value('captureMode') !== 'photo', modeButton: page.get('capture-photo-text').textContent !== 'Capture Photo', frames: value('boomerangFrames.length'), restorable: value('restorableBoomerangFrames.length'), filter: value('selectedFaceAccessory') !== 'none' || value('userData.selectedFaceAccessory') !== 'none',
+        filterLabel: page.get('face-filter-active').textContent !== page.noFilter, background: page.background !== 'none', alert: page.get('upload-form-alert').textContent,
         beauty: value('beautyFilterStrength') !== 'medium' || value('userData.beautyFilterStrength') !== 'medium', mirror: value('isMirrored'), theme: value('selectedTheme') !== 'nature', frameLit: page.lists.frames[1].classList.contains('selected') || !page.lists.frames[0].classList.contains('selected'),
         file: page.get('photo-input').value, preview: page.get('photo-preview').style.display !== 'none', previewPicture: page.get('uploaded-photo-preview').src, continueOn: !page.get('upload-continue-btn').disabled, stylePicture: page.get('preview-photo').src,
         keepsake: page.get('celebration-photo').src, download: page.get('keepsake-download-btn').dataset.downloadUrl, video: page.get('video').srcObject, canvas: page.get('photo-canvas').width,
@@ -149,6 +160,25 @@ for (const way of WAYS_BACK) {
         assert.equal(page.shown(), 'start');
     });
 }
+
+test('every way back starts with the photo frame of the settings, on the screen and for the save', () => {
+    for (const way of WAYS_BACK) {
+        const page = openPage({ settings: { visualAssets: { defaultOverlayTheme: 'ocean' } } });
+        page.run("showFlowPage('style-page')");
+        page.lists.frames[0].onclick();
+        page.run(way);
+        assert.equal(page.run('selectedTheme'), 'ocean', way);
+        assert.equal(page.lists.frames[1].classList.contains('selected'), true, way);
+    }
+});
+
+test('a preview that is drawn late goes into a picture that is no longer on the page', () => {
+    const page = openPage();
+    const before = page.get('preview-photo');
+    page.run('submitAnother()');
+    before.src = 'photo of A';
+    assert.equal(page.get('preview-photo').src, '');
+});
 
 test('Back inside the steps keeps everything of the visitor who is still here', () => {
     for (const [from, way, to] of [['feedback-page', 'goBackToDetails()', 'details-page'], ['pledge-page', 'goBackToFeedback()', 'feedback-page'], ['file-upload-page', 'goBackToPledge()', 'pledge-page'], ['confirmation-page', 'goBackToStyle()', 'style-page']]) {
@@ -206,6 +236,7 @@ test('a page that comes back in the middle of a visit keeps the visit and starts
     page.run("showFlowPage('pledge-page')");
     visitorA(page);
     const before = JSON.stringify(leftOf(page));
+    page.run('clearTimeout(inactivityTimer); clearTimeout(idleWarningTimer)'); // events.js stops them when the page is left
     page.event('pageshow', { persisted: true });
     assert.equal(JSON.stringify(leftOf(page)), before);
     await page.pass(10 * 60000);
@@ -380,6 +411,40 @@ test('a visitor who leaves while the picked photo is being prepared leaves no ph
     assert.equal(page.run('photoData'), null);
 });
 
+test('the late "no face" for the photo of the visitor before does not throw away the photo of the next one', async () => {
+    const page = openPage();
+    const waiting = [];
+    page.face = () => new Promise((resolve) => waiting.push(resolve));
+    page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+    pick(page, picked('a.jpg'));
+    await settle();
+    page.run("goHomeFromFeedbackForm(); showFlowPage('file-upload-page')");
+    pick(page, picked('b.jpg'));
+    await settle();
+    waiting[1]({ box: { x: 1, y: 1, width: 5, height: 5 } });
+    await settle();
+    waiting[0](null);
+    await settle();
+    assert.equal(page.run('photoData'), 'photo b.jpg');
+    assert.equal(page.get('photo-input').files.length, 1);
+    assert.equal(page.get('upload-continue-btn').disabled, false);
+    assert.equal(page.get('upload-form-alert').textContent, '');
+});
+
+test('a photo that is still being read when its visitor leaves says nothing to the next one', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage();
+        page.face = null;
+        page.reading = [];
+        page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+        pick(page, picked('a.jpg'));
+        if (leaves) page.run("goHomeFromFeedbackForm(); showFlowPage('file-upload-page')");
+        page.reading.forEach((read) => read());
+        await settle();
+        assert.equal(/No face detected/.test(page.get('upload-form-alert').textContent), !leaves);
+    }
+});
+
 test('Continue Without a Photo sends no photo, also when the picked photo is still being checked', async () => {
     const page = openPage();
     const waiting = slowFace(page);
@@ -477,32 +542,67 @@ test('the countdown ends when the camera page is left, and it takes no photo of 
     assert.equal(page.shown(), 'style-page');
 });
 
-test('a capture whose face check, filter or countdown setting comes late takes no photo either', async () => {
-    const slow = { face: slowFace, filter: (page) => wait1(page, 'getCurrentFaceAccessoryLandmarks'), background: (page) => wait1(page, 'waitForBackgroundIfNeeded'), countdown: (page) => { page.run('countdownSeconds = null'); return wait1(page, 'loadCountdownTimer'); } };
-    // the step of the page is put behind the one nextVisitor.js has made around it
-    function wait1(page, name) {
-        const waiting = [];
-        page.context.given[name] = () => new Promise((resolve) => waiting.push(resolve));
-        page.run(`${name} = () => given.${name}(); endsWith('${name}', () => stream)`);
-        return waiting;
-    }
+test('a capture that still waits for one of its steps takes no photo of the next visitor', async () => {
     for (const mode of ['photo', 'boomerang']) {
-        for (const [what, prepare] of Object.entries(slow)) {
+        for (const slow of ['loadCountdownTimer', 'detectFaceInCurrentFrame', 'getCurrentFaceAccessoryLandmarks', 'waitForBackgroundIfNeeded', ...(mode === 'boomerang' ? ['wait'] : [])]) {
             for (const leaves of [true, false]) {
-                const page = openPage();
+                const page = openPage({ slow });
                 await atCamera(page);
-                page.run(`countdownSeconds = 0; captureMode = '${mode}'`);
-                const waiting = prepare(page);
+                page.run(`countdownSeconds = ${slow === 'loadCountdownTimer' ? null : 0}; captureMode = '${mode}'`);
+                page.holding = true;
                 page.run('capturePhoto()');
                 await page.pass(10);
-                assert.equal(waiting.length, 1, `${mode} ${what}`);
+                assert.equal(page.held.length, 1, `${mode} waits for ${slow}`);
+                page.holding = false;
                 if (leaves) { page.run('goBackToPledge(); goHomeFromFeedbackForm()'); await atCamera(page); }
-                for (let i = 0; i < 40; i += 1) { waiting.splice(0).forEach((end) => end()); await page.pass(100); }
-                assert.equal(page.run('photoData'), leaves ? null : 'a camera picture', `${mode} ${what} leaves ${leaves}`);
+                page.held[0].go();
+                await page.pass(20000);
+                assert.equal(page.run('photoData'), leaves ? null : 'a camera picture', `${mode} ${slow} leaves ${leaves}`);
+                assert.equal(page.shown(), leaves ? 'photo-page' : 'style-page', `${mode} ${slow} leaves ${leaves}`);
                 assert.equal(page.get('camera-container').classList.contains('boomerang-capturing'), false);
             }
         }
     }
+});
+
+test('a step that fails after its visitor has left says nothing to the next one', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage({ slow: 'detectFaceInCurrentFrame' });
+        await atCamera(page);
+        page.run('countdownSeconds = 0');
+        page.holding = true;
+        page.run('capturePhoto()');
+        await page.pass(10);
+        if (leaves) { page.run('goBackToPledge(); goHomeFromFeedbackForm()'); await atCamera(page); }
+        page.held[0].fail();
+        await settle();
+        assert.equal(/too late/.test(page.get('photo-form-alert').textContent), !leaves);
+    }
+});
+
+test('the filter preview does not start on a camera page that was left while the face check was loading', async () => {
+    for (const leaves of [true, false]) {
+        const page = openPage({ slow: 'ensureFaceDetectionReady' });
+        page.started = 0;
+        page.run('startFaceAccessoryPreview = () => { given.started += 1; }');
+        page.holding = true;
+        await atCamera(page);
+        if (leaves) page.run('goBackToPledge()');
+        page.held[0].go();
+        await settle();
+        assert.equal(page.started, leaves ? 0 : 1);
+    }
+});
+
+test('what the face check said to the visitor before is not on the camera page any more', async () => {
+    const page = openPage();
+    page.face = null;
+    await atCamera(page);
+    page.run('countdownSeconds = 0; capturePhoto()');
+    await page.pass(10);
+    assert.match(page.get('face-detection-status').textContent, /No face detected/);
+    page.run('goBackToPledge()');
+    assert.equal(page.get('face-detection-status').textContent, 'Face detection ready.');
 });
 
 // ---------------------------------------------------------------- questions that could not be loaded
@@ -565,6 +665,33 @@ test('the next visitor does not wait for the pause, and two requests never run a
     await settle();
     assert.equal(page.lists.groups.length, 1);
     assert.equal(page.asked().length, 5);
+});
+
+test('questions that are there are not asked for again, whoever starts', async () => {
+    const page = withQuestions();
+    page.answer = async () => QUESTIONS;
+    page.run('loadFeedbackQuestions()');
+    await page.pass(60000);
+    page.run("showFlowPage('details-page')");
+    await settle();
+    assert.equal(page.asked().length, 1);
+    assert.equal(page.lists.groups.length, 1);
+});
+
+test('many starts within 10 seconds do not ask more often, and a try in between starts no second row of tries', async () => {
+    const page = withQuestions();
+    page.answer = async () => { throw new Error('no server'); };
+    const from = page.clock.now;
+    page.run('loadFeedbackQuestions()');
+    for (let i = 0; i < 8; i += 1) { await page.pass(1000); page.run("showFlowPage('details-page')"); }
+    await settle();
+    assert.equal(page.asked().length, 1);
+    await page.pass(7000); // asked again at 10 s
+    page.run("showFlowPage('details-page')"); // at 15 s, 5 s after the last try
+    await page.pass(6000);
+    page.run("showFlowPage('details-page')"); // at 21 s: this try takes the place of the one that was due at 30 s
+    await page.pass(100000 - 21000);
+    assert.deepEqual(page.asked().map((at) => (at - from) / 1000), [0, 10, 21, 61]);
 });
 
 test('40 tablets do not ask at the same moment', async () => {
