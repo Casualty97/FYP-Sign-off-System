@@ -90,7 +90,8 @@ function Install-MySqlFiles {
         $have = Get-MySqlVersion $Root
         # the PC went off before the new MySQL had answered: the old one can still come back
         if (Test-Path -LiteralPath $old) { $script:MySqlOld = $old }
-        if (-not $MySqlVersion -or $have -eq $MySqlVersion) { Write-Ok "MySQL $have program files are already there"; return }
+        # no version: a deletion that was cut off took its libraries, so it is unpacked again
+        if ($have -and (-not $MySqlVersion -or $have -eq $MySqlVersion)) { Write-Ok "MySQL $have program files are already there"; return }
         if ((Compare-MySqlVersion $MySqlVersion $have) -lt 0) { throw "the package brings MySQL $MySqlVersion, older than the MySQL $have already installed; a database is never opened by an older MySQL" }
         Write-Info "MySQL $have is replaced by $MySqlVersion (the data folder is kept and upgraded when the service starts)"
         if ((Get-ServiceState) -eq 'Running') {

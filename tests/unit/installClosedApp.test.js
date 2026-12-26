@@ -130,8 +130,11 @@ test('a file that Windows does not let us look at: an installer at work, and nev
     assert.deepEqual([run.result, run.boxes, run.started], ['waits', [], []], 'no box: the kiosk starts by itself in a minute');
     assert.match(run.said[0], /being updated or removed right now/);
     lock.mock.restore();
-    refuse('statSync', note, 'EPERM');
-    assert.equal(sign.look(app).state, 'blocked');
+    for (const file of [note, path.join(root, 'data', 'kept', 'app')]) {
+        const held = refuse('statSync', file, 'EPERM');
+        assert.equal(sign.look(app).state, 'blocked', file);
+        held.mock.restore();
+    }
 });
 
 test('the message box does not stand in the app folder, which the update has to rename', () => {

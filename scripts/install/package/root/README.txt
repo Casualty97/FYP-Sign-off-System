@@ -31,7 +31,7 @@ UPDATE (all data is kept)
   If the PC goes off during an update, run install.cmd or update.cmd again: it repairs first. When the database was
   being changed at that moment, the kiosk stays closed until then and says so in a window. No sign off gets lost: a
   database that holds newer ones than the backup is never replaced, and any other one is copied into the backup folder
-  first (before-put-back.sql).
+  first (before-put-back.sql), unless the disk is full.
 
 UNINSTALL
   C:\RPXperienceKiosk\app\uninstall.cmd, or uninstall.cmd in this folder.
