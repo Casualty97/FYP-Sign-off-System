@@ -226,7 +226,8 @@ function startOnServer({ port, host, cert }) {
         pool: db.sidePool('maintenance', 1),
         readConfig: () => require('../parameters/store').readParametersConfig(),
         validate: require('../feedback/validationRules').validateFeedbackSubmission,
-        score: require('../feedback/pledgeSentiment').detectPledgeSentimentRule
+        score: require('../feedback/pledgeSentiment').detectPledgeSentimentRule,
+        photoFolders: ['photos', 'processed'].map((name) => require('path').join(require('../../core/paths').UPLOADS, name))
     });
     runner.start({
         start: () => probes.startScreen({ request, openState: () => openState.current(), kioskCheck: healthRecorder.latest('kiosk'), maxAgeMs: healthRecorder.maxAgeMs('kiosk') }),

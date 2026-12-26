@@ -29,6 +29,13 @@ function said(inc, data = {}) {
 
 const incidentTile = (page, state) => page.run(`(({ label, value }) => ({ label, value }))(incidentFacts({ detector: 'path', subject: 'wall', status: 'open', evidence: { state: '${state}' } })[0])`);
 
+test('photos that cannot be saved stop only the visitors who took one', () => {
+    const file = (state) => said(row({ subject: 'save', title: 'Photos cannot be saved (2 checks in a row)', evidence: { state, runs: 2, summary: 'x' } })), save = (state) => file(state).effect;
+    assert.deepEqual([file('warn').part, file('down').part], ['pc', 'database']);
+    assert.deepEqual(save('warn'), ['Visitors with a photo may not be able to sign off. Without one it works.', 'Visitors with a photo may not have been able to sign off. Without one it worked.']);
+    assert.deepEqual(save('down'), ['Visitors may not be able to save their sign off.', 'Visitors may not have been able to save their sign off.']);
+});
+
 test('questions that load again: the tablets that opened the page during the fault still need somebody', () => {
     const gone = said(row({ look: 'gone' }));
     assert.equal(gone.panel, 'Look at each tablet ' + TABLETS + ' The newest check did not find the fault any more. When it stays that way, the incident closes by itself.');

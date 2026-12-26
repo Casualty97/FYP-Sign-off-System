@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { JOBS } = require('../../.github/scripts/ci-summary');
+const { readPages } = require('../../.github/scripts/scan-pages');
 
 const FOLDER = path.join(__dirname, '..', '..', '.github', 'workflows');
 const linesOf = (name) => fs.readFileSync(path.join(FOLDER, name), 'utf8').split(/\r?\n/);
@@ -107,8 +108,9 @@ test('only the first try of the MySQL setup may fail without ending its job, and
     assert.ok(jobs.smoke.lines.some((line) => line.trim() === "- if: steps.mysql-first-try.outcome == 'failure'"));
 });
 
-test('the unit tests and the power cuts run in parts that together are the whole, and every part passes on what it ran', () => {
-    for (const [name, step, command] of [['unit', 'tests', 'run: npm run test:unit -- --part'], ['unit-windows', 'tests', 'run: npm run test:unit -- --part'], ['power-cut', 'cuts', '.\\tests\\install\\power-cut.test.ps1 -Part']]) {
+test('the unit tests and the long install tests run in parts that together are the whole, and every part passes on what it ran', () => {
+    for (const [name, step, command] of [['unit', 'tests', 'run: npm run test:unit -- --part'], ['unit-windows', 'tests', 'run: npm run test:unit -- --part'], ['power-cut', 'cuts', '.\\tests\\install\\power-cut.test.ps1 -Part'],
+        ['package', 'flow', '.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist -Part'], ['put-back', 'back', '.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist -Part']]) {
         const lines = jobs[name].lines.map((line) => line.trim());
         const parts = JSON.parse(lines.find((line) => line.startsWith('part: ')).slice(6));
         assert.deepEqual(parts, parts.map((_, i) => i + 1));
@@ -120,6 +122,26 @@ test('the unit tests and the power cuts run in parts that together are the whole
     }
     assert.ok(jobs['unit-windows'].lines.some((line) => line.trim() === 'runs-on: windows-latest'));
     assert.equal(require('../../package.json').scripts['test:unit'], 'node tests/run-unit.js');
+});
+
+test('a download that stands still is given up only where the checkout step tries it again', () => {
+    let full = 0, sparse = 0;
+    for (const name of Object.keys(jobs)) for (const step of stepsOf(name).filter((lines) => /^uses: actions\/checkout@/.test(lines[0]))) {
+        const gives = step.some((line) => /^env: \{ GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' \}/.test(line)), part = step.some((line) => line.startsWith('sparse-checkout: '));
+        if (part) sparse++; else full++;
+        assert.equal(gives, !part, name);
+    }
+    assert.ok(full >= 6 && sparse >= 9, `${full} full, ${sparse} sparse`);
+    assert.equal(linesOf('ci.yml').join(' ').split('GIT_HTTP_LOW_SPEED_TIME:').length - 1, full, 'nowhere else, because a setting for a whole job reaches a sparse checkout too');
+});
+
+test('two runners of one job never upload their files under the same name, because GitHub refuses the second one', () => {
+    let looked = 0;
+    for (const [name, job] of Object.entries(jobs)) if (job.lines.some((line) => /^ {6}matrix:/.test(line))) for (const step of stepsOf(name).filter((lines) => /^uses: actions\/upload-artifact@/.test(lines[0]))) {
+        looked++;
+        assert.match(step.find((line) => line.startsWith('name: ')) || '', /\$\{\{ (matrix\.part|runner\.os) \}\}/, name);
+    }
+    assert.equal(looked, 3);
 });
 
 test('the smoke test says on each system that it got through all its steps', () => {
@@ -136,7 +158,9 @@ test('the page scan works through the same list of pages that its report expects
     const lines = jobs['app-scan'].lines, start = lines.indexOf('      ZAP_PAGES: |');
     const pages = lines.slice(start + 1).filter((line, i, rest) => rest.slice(0, i + 1).every((one) => /^ {8}\S/.test(one))).map((line) => line.trim());
     assert.deepEqual(pages.map((page) => page.split('=')[0]), ['admin-login', 'admin-feedback', 'admin-pledgeboard', 'admin-tree', 'kiosk-feedback']);
-    assert.ok(lines.some((line) => /^ +(echo "\$ZAP_PAGES" \||done <<< "\$ZAP_PAGES"$)/.test(line)), 'the scan step does not read ZAP_PAGES');
+    // both scripts read ZAP_PAGES themselves
+    assert.deepEqual(readPages(pages.join('\n')).map(({ name, url }) => `${name}=${url}`), pages);
+    assert.ok(lines.some((line) => line.trim() === 'node .github/scripts/scan-pages.js zap zap-work'), 'the scan step does not scan them');
     assert.ok(lines.some((line) => line.trim() === 'run: node .github/scripts/scan-report.js zap zap'));
 });
 
@@ -165,10 +189,11 @@ test('the checks run with their full command, in a step without a condition that
         ['installer-checks', ['.\\tests\\install\\kiosk-data.test.ps1', EXIT]],
         ['installer-checks', ['.\\tests\\install\\installer-checks.test.ps1', EXIT]],
         ['power-cut', ['.\\tests\\install\\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}', EXIT]],
+        ['app-scan', ['node .github/scripts/scan-pages.js zap zap-work']],
         ['package', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
-        ['package', ['.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist', EXIT]],
+        ['package', ['.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}', EXIT]],
         ['put-back', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
-        ['put-back', ['.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist', EXIT]],
+        ['put-back', ['.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}', EXIT]],
         ['ci-summary', ['run: node .github/scripts/ci-summary.js required']],
         ['scan-summary', ['run: node .github/scripts/ci-summary.js scans']],
     ];
@@ -192,7 +217,7 @@ test('a step with a condition, and a command that may fail, are only the ones li
         'smoke: if: always()', "smoke: if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'",
         "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
     ]);
-    assert.deepEqual(list(/\|\| (true|:|echo|exit 0)(\s|$)/), ['app-scan: mv "$own/$name.json" "$own/$name.html" zap/ || true', 'dependency-audit: npm audit --json > npm-audit.json || true']);
+    assert.deepEqual(list(/\|\| (true|:|echo|exit 0)(\s|$)/), ['dependency-audit: npm audit --json > npm-audit.json || true']);
     assert.deepEqual([...new Set(list(/^node-version/).map((line) => line.split(': ').slice(1).join(': ')))], ['node-version-file: .nvmrc']);
     // another shell for a whole job could go on after a failed command
     assert.ok(!linesOf('ci.yml').some((line) => /^\s*defaults:/.test(line)));
@@ -210,7 +235,7 @@ test('the workflow starts for every kind of change, and the two lists of paths a
         return rest.slice(0, end < 0 ? rest.length : end).map((line) => line.slice(3, -1));
     };
     const missing = (area, wanted) => assert.deepEqual(wanted.filter((one) => !paths(area).includes(one)), [], area);
-    missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/workflows/ci.yml', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js']);
+    missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/workflows/ci.yml', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js', '.github/scripts/scan-pages.js']);
     missing('install', ['scripts/install/**', 'tests/install/**', 'database/**', 'backend/core/db.js', 'backend/core/dbHost.js', 'package.json', 'package-lock.json', '.nvmrc', 'startAll.js', 'restart-app.bat', 'hibernate.bat', 'startup-monitor.bat', 'scripts/cert.js',
         'backend/features/assets/requirements.txt', 'backend/features/assets/scanner.py', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
     for (const file of paths('install').filter((one) => !one.includes('*'))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
@@ -224,20 +249,20 @@ test('the workflow starts for every kind of change, and the two lists of paths a
 const FINGERPRINTS = {
     'ci.yml': {
         'head': 'f5c32ec5a2d0',
-        'changes': '2579e39a3994',
+        'changes': 'd19c46cf1979',
         'pr-rules': 'c0b55568ab76',
-        'secret-scan': '1a1da995ec73',
+        'secret-scan': '097c3b5b069e',
         'static': 'cc4099492bb0',
         'unit': '58a1401bd08f',
-        'unit-windows': 'd399499485f3',
+        'unit-windows': 'c8a02b7aafef',
         'smoke': '0fe0bc2ca4b8',
         'dependency-audit': 'a85d6434052f',
         'code-scan': '2c756f0f8aaa',
-        'app-scan': 'de30434f31e3',
-        'installer-checks': '07d78bb4ce20',
-        'package': '36e557376e37',
-        'power-cut': 'cde85074a01a',
-        'put-back': '47427d21c07f',
+        'app-scan': 'a03cf3debc2d',
+        'installer-checks': 'a1b284f5462e',
+        'package': '4dd533905dd7',
+        'power-cut': 'a5ed518604b0',
+        'put-back': '4ecad66d2807',
         'ci-summary': '35843f109d90',
         'scan-summary': 'b08f647e51e7',
     },

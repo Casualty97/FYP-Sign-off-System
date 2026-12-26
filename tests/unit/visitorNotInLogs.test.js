@@ -79,7 +79,7 @@ test.beforeEach(() => {
     }
 });
 
-test('a sign off with failing files, mail and database statements leaves no line with the visitor', async () => {
+test('a sign off with failing files, mail and database statements leaves no line with the visitor', async (t) => {
     const session = {};
     const ask = (url, body) => request(kiosk, 'POST', `/api/feedback/${url}`, { session, body, ip: '10.1.2.3', waitMs: 8000 });
     const photo = { photo: PNG, userName: NAME, device: 'mobile', theme: 'nature' };
@@ -121,11 +121,18 @@ test('a sign off with failing files, mail and database statements leaves no line
     }
     assert.equal((await ask('save-photo', photo)).status, 500);
     assert.equal((await ask('save-processed-photo', photo)).status, 500);
+    // the folder goes away after it was made: now the write fails, and its error names the file with the visitor's name
+    const make = t.mock.method(fs, 'mkdirSync', () => {});
+    assert.equal((await ask('save-photo', photo)).status, 500);
+    assert.equal((await ask('save-processed-photo', photo)).status, 500);
+    make.mock.restore();
     await ask('submit-feedback', signOff);
     await ask('lost-found', { name: NAME, email: EMAIL, itemDescription: 'keys', photo: PNG });
     await ask('visitor-passport', { email: EMAIL });
     await settle(200);
-    assert.match(lines(), /Error saving photo: Error: E[A-Z]+: .*open '.*photo-of-a-visitor'/);
+    const told = lines();
+    assert.match(told, /Error saving photo: Error: E[A-Z]+: .*open '.*photo-of-a-visitor'/);
+    assert.match(told, /Error saving processed photo: Error: E[A-Z]+: .*open '.*photo-of-a-visitor'/);
     for (const name of ['photos', 'processed', 'lost-found']) fs.rmSync(upload(name));
 });
 

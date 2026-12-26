@@ -15,6 +15,7 @@ delete process.env.TEST_FILES; // who runs these tests with it set gets the same
 const FILES = ['a.test.js', 'b.test.js', 'c.test.js'];
 const part = (index, files, more = {}) => JSON.stringify({ part: index, of: 2, found: 3, all: runUnit.digest(FILES), files, tests: files.length * 2, passed: files.length * 2, skipped: 0, system: 'linux', ...more });
 const WINDOWS = { system: 'win32' };
+const LONG = ['package', 'put-back', 'power-cut']; // the install tests that run in parts
 // a pull request of a person that changed the servers and not the installer, with every job as it should be
 function goodRun(change = {}) {
     const needs = {};
@@ -22,7 +23,7 @@ function goodRun(change = {}) {
     needs.changes.outputs = { backend: 'true', install: 'false' };
     needs.unit.outputs = { part1: part(1, ['a.test.js', 'c.test.js']), part2: part(2, ['b.test.js']) };
     needs['unit-windows'].outputs = { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) };
-    needs['power-cut'].outputs = { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) };
+    for (const name of LONG) needs[name].outputs = { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) };
     needs.smoke.outputs = { Linux: 'done', Windows: 'done' };
     needs.package.result = needs['installer-checks'].result = needs['power-cut'].result = needs['put-back'].result = 'skipped';
     for (const [name, value] of Object.entries(change)) if (value === null) delete needs[name]; else needs[name] = { ...needs[name], ...value };
@@ -252,12 +253,20 @@ test('the program itself: a skipped group is counted, a file that only skips is 
 });
 
 // the test is PowerShell and writes its record itself, so the names and the hash have to be the ones this script expects
-test('the parts of the power cut test have to be all of its cuts', () => {
-    const on = (parts) => problemsOf({ changes: { outputs: { backend: 'true', install: 'true' } }, ...INSTALLER, 'power-cut': { result: 'success', ...parts } });
-    assert.deepEqual(on({}), []);
-    assert.match(on({ outputs: { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS) } }).join(), /^Power cuts during an update: part 2 of 2 left no record/);
-    assert.match(on({ outputs: { part1: part(1, ['a.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) } }).join(), /ran 2 cuts and there are 3/);
-    assert.match(on({ outputs: {} }).join(), /no part left a record/);
+test('the parts of each long install test have to be the whole test', () => {
+    const titles = { package: ['Life of an install', 'section'], 'put-back': ['Updates that fail in the database', 'section'], 'power-cut': ['Power cuts during an update', 'piece'] };
+    for (const name of LONG) {
+        const on = (parts) => problemsOf({ changes: { outputs: { backend: 'true', install: 'true' } }, ...INSTALLER, [name]: { result: 'success', ...parts } }), [title, what] = titles[name];
+        assert.deepEqual(on({}), []);
+        // a part whose test step was skipped is a green job, and only its missing record gives it away
+        assert.deepEqual(on({ outputs: { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: '' } }), [`${title}: part2 left no readable record`, `${title}: part 2 of 2 left no record`, `${title}: the parts ran 2 ${what}s and there are 3`]);
+        assert.match(on({ outputs: { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS) } }).join(), new RegExp(`^${title}: part 2 of 2 left no record`));
+        assert.deepEqual(on({ outputs: { part1: part(1, ['a.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) } }), [`${title}: the parts ran 2 ${what}s and there are 3`]);
+        assert.deepEqual(on({ outputs: {} }), [`${title}: no part left a record`]);
+        assert.deepEqual(on({ outputs: { part1: part(1, ['a.test.js', 'c.test.js'], { ...WINDOWS, tests: 0 }), part2: part(2, ['b.test.js'], WINDOWS) } }), [`${title}: part 1 did not check anything`]);
+        assert.match(on({ outputs: goodRun().unit.outputs }).join(), /did not run on win32/);
+    }
+    assert.equal(review('required', goodRun({ changes: { outputs: { backend: 'true', install: 'true' } }, ...INSTALLER }), PR).units.length, 2 + LONG.length);
 });
 
 test('the search for test files finds this one, and only a real part is taken', () => {
