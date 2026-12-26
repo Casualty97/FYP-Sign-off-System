@@ -59,6 +59,7 @@ async function dress(page) {
         js.onload = done; css.onerror = js.onerror = bad;
         document.head.append(css);
     }));
+    if (!(await page.evaluate(() => !!window.roomLook))) throw new Error('the look did not start');
 }
 
 // Every page is reached through Maintenance: with an open incident the product goes there by itself after the sign in, and

@@ -48,10 +48,12 @@ html[data-look="room"][data-look] .rs-cam:has(> .is-dim) > .rs-rail { opacity: 0
 /* quiet, but still solid: a body that one looks through is no body */
 html[data-look="room"][data-look] .rs .rs-part.is-dim { opacity: 1 !important; filter: brightness(0.76); }
 html[data-look="room"][data-look] .rs .rs-part.is-dim:is([data-part="pc"], .is-dark) { filter: none; }
+/* a quiet part that would lie behind the words steps out while the camera is near */
+html[data-look="room"][data-look] .rs .rs-cam > .is-out.is-out, html[data-look="room"][data-look] .rs .rs-cam:has(> [data-part="tree"].is-out) > .rs-spill { opacity: 0 !important; }
 /* the broken part stands out by its light faces and its clear edge, also in a grey picture; the rest is quiet */
 html[data-look="room"][data-look] .rs-cam:has(> .is-dim) > .rs-part:not(.is-dim), html[data-look="room"][data-look] .rs-part.is-bad { filter: brightness(1.45) saturate(0.8); }
-/* the lit forms and the lit tree are light already */
-html[data-look="room"][data-look] .rs-cam:has(> .is-dim) > .rs-part:is([data-part="tablets"], [data-part="tree"]):not(.is-dim), html[data-look="room"][data-look] .rs-part:is([data-part="tablets"], [data-part="tree"]).is-bad { filter: none; }
+/* the lit forms, the lit tree and the notes are light already */
+html[data-look="room"][data-look] .rs-cam:has(> .is-dim) > .rs-part:is([data-part="tablets"], [data-part="tree"], [data-part="pledge"]):not(.is-dim), html[data-look="room"][data-look] .rs-part:is([data-part="tablets"], [data-part="tree"], [data-part="pledge"]).is-bad { filter: none; }
 html[data-look="room"][data-look] .rs-cam:has(> .is-dim) > .rs-part:not(.is-dim) :is(.rs-body, .rs-lid), html[data-look="room"][data-look] .rs-part.is-bad :is(.rs-body, .rs-lid) { stroke: #d5eadb; stroke-width: 1.8px; }
 /* a wall that cannot load: the picture goes out and with it its light on the floor. The outline of the tree stays */
 html[data-look="room"][data-look] .rs :is(.rs-on, .rs-spill, .rs-form) { transition: opacity 600ms cubic-bezier(0.2, 0, 0, 1); }

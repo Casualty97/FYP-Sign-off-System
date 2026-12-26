@@ -219,9 +219,10 @@
         E.parts.addEventListener('click', (event) => { const b = event.target.closest('button'); if (b) press(b.dataset.part); });
         E.moreLocal.addEventListener('click', () => { const on = !('local' in E.dock.dataset); put(E.dock, 'local', on ? '' : null); E.moreLocal.setAttribute('aria-expanded', String(on)); fitDock(); });
         E.dock.addEventListener('click', (event) => { const b = event.target.closest('.rm-rest-b'); if (b) { b.parentElement.dataset.open = ''; fitDock(); } });
-        E.causes.addEventListener('click', () => { E.open = !('causes' in E.dock.dataset); fitDock(); });
+        E.dock.firstElementChild.addEventListener('scroll', edge, { passive: true });
+        E.causes.addEventListener('click', () => { E.open = !('causes' in E.dock.dataset); fitDock(); setTimeout(showCauses, 300); });
         // an incident that is over opens its panel only for somebody who asked for it
-        page.addEventListener('click', (event) => { if (event.target.closest('.mt-node, .mt-step, [data-act]')) setTimeout(() => { E.ask = safe(() => mi.faultId, null); E.again(); }); });
+        page.addEventListener('click', (event) => { const at = event.target.closest('.mt-node, .mt-step, [data-act]'); if (at) setTimeout(() => { if (at.id !== 'mt-feed-all') E.ask = safe(() => mi.faultId, null); E.again(); }); });
         qa('#mt-map .mt-node').forEach((el) => ['pointerleave', 'blur'].forEach((k) => el.addEventListener(k, () => E.again())));
     }
 
@@ -301,9 +302,22 @@
             p.replaceChildren(cut[1], rest, make('<button type="button" class="rm-rest-b">More</button>'));
         });
     }
+    // a dock that still has more than it can show gets a soft edge above its foot
+    function edge() {
+        const box = E.dock.firstElementChild;
+        put(E.dock, 'over', E.mode === 'wide' && box.scrollHeight - box.scrollTop - box.clientHeight > 4 ? '' : null);
+    }
+    // in a low window the opened causes would stand behind the foot of the dock
+    function showCauses() {
+        const adv = q('.mt-known .mt-adv', E.dock), box = E.dock.firstElementChild;
+        if (E.open && adv && E.mode === 'wide') box.scrollTop += Math.max(0, adv.getBoundingClientRect().bottom + 60 - box.getBoundingClientRect().bottom);
+        edge();
+    }
+
     // The dock beside the picture has a fixed height. Too much in it: long reasons fold. Room left: a little more air, and
     // with a lot of room the possible causes open by themselves, as long as nobody closed them
-    function fitDock() {
+    function fitDock() { fill(); edge(); }
+    function fill() {
         const box = E.dock.firstElementChild, local = q('#mt-local'), causes = (on) => { put(E.dock, 'causes', on ? '' : null); if (E.causes.getAttribute('aria-expanded') !== String(on)) E.causes.setAttribute('aria-expanded', String(on)); };
         const step = local && !local.hidden ? q('.mt-local-do', local) || q('.mt-local-top', local) : null;
         if (step) { if (step.nextElementSibling !== E.moreLocal && step.nextElementSibling) step.after(E.moreLocal); } else E.moreLocal.remove();
@@ -312,7 +326,7 @@
         put(E.dock, 'air', null);
         if (E.mode !== 'wide' || !box.clientHeight) return causes(E.open === true);
         const foot = q('.mt-fault:not([hidden]) .mt-fault-foot', box), last = foot && foot.offsetParent && foot.previousElementSibling, adv = q('.mt-known .mt-adv', box), full = () => box.scrollHeight > box.clientHeight + 1;
-        if (full()) { ['1', '1 2', '1 2 3', '1 2 3 4'].some((level) => { put(E.dock, 'tight', level); return !full(); }); return causes(E.open === true); }
+        if (full()) { ['1', '1 2', '1 2 3', '1 2 3 4', '1 2 3 4 5'].some((level) => { put(E.dock, 'tight', level); return !full(); }); return causes(E.open === true); }
         const free = () => (last ? foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom + (adv ? adv.offsetHeight : 0) : 0);
         if (free() > 130 + (E.open && adv ? adv.scrollHeight : 0)) put(E.dock, 'air', '');
         causes(E.open === undefined ? !!adv && free() > 150 && free() > adv.scrollHeight + 24 : E.open);
@@ -378,8 +392,14 @@
         const shot = scene && safe(() => shoot(scene, { w, h, keepOut, focus: E.focus, must: Object.keys(sizes).filter((id) => E.state[id] !== 'ok'), sign: E.bad || undefined }, sizes, phone), null), cam = shot && shot.cam;
         if (cam) q('.rs-cam', E.scene).style.transform = 'translate(' + cam.x.toFixed(1) + 'px,' + cam.y.toFixed(1) + 'px) scale(' + cam.k.toFixed(4) + ')';
         const at = shot ? shot.at : phone ? {} : plain(sizes, { w, h, keepOut });
-        // in a low picture a quiet name with a line across the drawing says less than it covers
-        if (h < 340) Object.keys(at).forEach((id) => { if (at[id].line && ['ok', 'unwatched', 'off'].includes(E.state[id])) delete at[id]; });
+        // A quiet name that stands closer to another part would name the wrong one, and in a low picture its line across
+        // the drawing covers more than it says: such a name is left out
+        if (cam && !phone) Object.keys(at).forEach((id) => {
+            if (!at[id] || !['ok', 'unwatched', 'off'].includes(E.state[id])) return;
+            const p = at[id], s = sizes[id], far = (o) => { const b = safe(() => scene.box(cam, o), null); return b ? Math.hypot(Math.max(0, b.x - p.x - s.w, p.x - b.x - b.w), Math.max(0, b.y - p.y - s.h, p.y - b.y - b.h)) : Infinity; };
+            const own = far(id);
+            if ((p.line && h < 380) || (own > 16 && Object.keys(sizes).some((o) => o !== id && far(o) + 4 < own))) delete at[id];
+        });
         nodes.forEach((el) => {
             const id = el.dataset.node, b = !at[id] && cam ? scene.box(cam, id) : null;
             // a name without a free place steps aside: it is still a button, and its part is still in the drawing
@@ -509,14 +529,32 @@
         });
     }
 
-    // The five steps are never cut by the lower edge of the window: they stand in the first window completely, or they
-    // begin right below it
+    // The lower edge of the window cuts no line. A row of the feed that would be cut waits behind the product's own
+    // "See all". The five steps stand in the first window completely, or they begin right below it
     function foldSteps() {
-        const steps = q('#mt-steps');
+        const steps = q('#mt-steps'), rows = qa('#mt-feed-list .mt-row'), edge = innerHeight - 8, y = (el) => el.getBoundingClientRect().top + scrollY;
         E.under.style.minHeight = '';
-        if (E.mode === 'phone' || !steps) return;
-        const top = E.under.getBoundingClientRect().top + scrollY, end = top + E.under.offsetHeight;
+        rows.forEach((el) => put(el, 'later', null));
+        const all = q('#mt-feed-all'), wide = E.mode !== 'phone', cut = wide && !safe(() => mi.feedAll, false) ? rows.findIndex((el) => y(el) < innerHeight && y(el) + el.offsetHeight > edge) : -1;
+        if (all) put(all, 'more', cut > 0 ? '' : null);
+        if (cut > 0) rows.slice(cut).forEach((el) => put(el, 'later', ''));
+        if (!wide || !steps) return;
+        const top = y(E.under), end = top + E.under.offsetHeight;
         if (end < innerHeight && end + steps.offsetHeight + 16 > innerHeight) E.under.style.minHeight = innerHeight - top + 'px';
+    }
+
+    // The menu beside the page ends after a whole line too. An arrow at its foot says that it goes on
+    function fitMenu() {
+        const menu = q('#admin-sidebar');
+        if (!menu) return;
+        menu.style.maxHeight = '';
+        put(menu, 'more', null);
+        if (innerWidth <= 1024 || menu.scrollHeight <= menu.clientHeight + 1) return;
+        const top = menu.getBoundingClientRect().top - menu.scrollTop, room = menu.clientHeight - 28;
+        const ends = qa('.nav-item, .nav-group-toggle', menu).filter((el) => el.offsetParent).map((el) => el.getBoundingClientRect().bottom - top).filter((v) => v <= room);
+        if (!ends.length) return;
+        put(menu, 'more', '');
+        menu.style.maxHeight = Math.ceil(Math.max(...ends)) + 28 + 'px';
     }
 
     // the playback of the product needs its 3D view
@@ -577,8 +615,14 @@
         step(arrange);
         window.addEventListener('resize', () => arrange());
         // the shortcut is not printed in the field any more, so the field says it to the mouse
-        const find = q('.nav-search input') || q('.nav-search');
+        const find = q('#nav-search'), menu = q('#admin-sidebar');
         if (find && !find.title) find.title = 'Ctrl K';
+        if (menu) {
+            step(fitMenu);
+            menu.addEventListener('click', () => requestAnimationFrame(fitMenu));
+            window.addEventListener('resize', fitMenu);
+            new MutationObserver(fitMenu).observe(menu, { subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+        }
         step(paintStates);
         let watch = null, timer = 0;
         const look = () => {

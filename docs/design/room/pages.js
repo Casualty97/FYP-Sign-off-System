@@ -266,6 +266,9 @@
     function hardware() {
         if (typeof hardwareGuidePlugin !== 'object') return;
         const calm = (chart) => {
+            // the product may still be drawing its lines in. That movement would carry every point back to its old place after
+            // our change, outside of the graph, so it ends first
+            chart.stop();
             const o = chart.options, c = ink();
             chart.data.datasets.forEach((d) => { d.tension = 0; if (!d.isBand) { d.borderWidth = 2; d.pointHoverBorderColor = c.card; } });
             o.scales.x.ticks.font = o.scales.y.ticks.font = { size: 12 };
@@ -278,6 +281,9 @@
             Object.values(hardwareCharts).forEach(calm);
         };
         const config = window.hardwareChartConfig, render = window.renderHardwareSeries;
+        // the product has a fixed grey for the disk in dark mode; the line takes the colour of its square beside the name
+        const colour = (key) => PART[isDark() ? 'dark' : 'light'][key], own = window.hardwarePaint;
+        window.hardwarePaint = (sets, key) => { own(sets, key); sets.slice(0, 2).forEach((d) => { d.borderColor = d.pointHoverBackgroundColor = colour(key); }); sets.slice(2).forEach((d) => { d.backgroundColor = colour(key) + '1f'; }); };
         window.hardwareTheme = ink;
         window.hardwareChartConfig = (key) => { Object.assign(HARDWARE_COLORS, PART[isDark() ? 'dark' : 'light']); return config(key); };
         window.renderHardwareSeries = (data) => { paintAll(); render(data); };
@@ -325,7 +331,7 @@
             all.forEach(({ key, y, text }) => {
                 let x = a.right + 10;
                 if (keys.length > 1) {
-                    ctx.fillStyle = hardwareColor(key); ctx.fillRect(x, y - 1, 10, 2.5);
+                    ctx.fillStyle = colour(key); ctx.fillRect(x, y - 1, 10, 2.5);
                     ctx.fillStyle = c.text; ctx.font = font(600); ctx.fillText(HARDWARE_NAMES[key], x + 16, y);
                     x += 20 + ctx.measureText(HARDWARE_NAMES[key]).width;
                 }
@@ -354,6 +360,7 @@
         const bars = () => {
             const chart = safe(() => visitorTrendsChart, null), c = ink();
             if (!chart) return;
+            chart.stop();
             chart.config.type = 'bar';
             Object.assign(chart.data.datasets[0], { backgroundColor: c.count, borderWidth: 0, maxBarThickness: 40, categoryPercentage: 0.8, barPercentage: 0.75 });
             chart.options.plugins.legend.display = false;
