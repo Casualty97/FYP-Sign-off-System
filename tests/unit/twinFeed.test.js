@@ -242,7 +242,7 @@ async function serve() {
     const app = express();
     app.use((req, res, next) => {
         res.set('Connection', 'close'); // no connection, and no timer of one, is left for the next test
-        req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: 'staff' } } : {};
+        req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: req.headers['x-test-role'] || 'staff' } } : {};
         next();
     });
     app.use('/api/admin/twin', require('../../backend/features/trace/twinRoutes'));
@@ -354,15 +354,16 @@ test('a page never waits for ever on a database that hangs, and gets the submiss
 const ARRIVED = Date.parse('2026-12-25T02:00:00.000Z');
 const link = (ms = ARRIVED) => 't9-' + ms;
 const row = (more) => ({ id: 9, feedback_id: 7341, server: 'main', outcome: 'saved', received_at: new Date(ARRIVED), committed_at: new Date(ARRIVED + 41500), ...more });
+const { RECORD_SQL } = require('../../backend/features/trace/signOffNow');
 // the answer for a link, with the rows that the tables hold. made: when the feedback record was made
 async function ask(of, { traces = [], made = null } = {}) {
     const asked = [];
     const run = async (sql, params) => {
         asked.push({ sql, params });
-        if (/FROM twin_wall_screens/.test(sql)) return [{ kind: '3d', watching_since: 'w', last_load_at: 'l' }];
-        return /FROM feedback /.test(sql) ? (made === null ? [] : [{ created_at: new Date(ARRIVED + made) }]) : traces;
+        if (/FROM submission_traces/.test(sql)) return traces;
+        return sql === RECORD_SQL && made !== null ? [{ id: 7341, is_active: 1, comment: null, email_sent_at: null, created_at: new Date(ARRIVED + made) }] : [];
     };
-    return { asked, found: await twinFeed.signOff(of, { run, now: () => ARRIVED + 60000, display: () => '3d' }) };
+    return { asked, found: await twinFeed.signOff(of, { run, now: () => ARRIVED + 60000, wall: () => ({ state: 'off' }), settings: { read: () => ({ treeStage: 4 }) } }) };
 }
 
 test('a link that names no sign off is told apart from one that is not there, and asks the database nothing', async () => {
@@ -371,7 +372,7 @@ test('a link that names no sign off is told apart from one that is not there, an
         assert.equal(found, null, JSON.stringify(odd));
         assert.equal(asked.length, 0, JSON.stringify(odd));
     }
-    assert.deepEqual((await ask('4294967296')).found, { at: '2026-12-25T02:01:00.000Z', trace: null, saved_at: null, kept_days: 30, walls: { '2d': null, '3d': { watching_since: 'w', last_load_at: 'l' } }, display: '3d' });
+    assert.deepEqual((await ask('4294967296')).found, { at: '2026-12-25T02:01:00.000Z', trace: null, saved_at: null, kept_days: 30, now: null });
 });
 
 test('a feedback number opens its journey, unless the feedback with that number is another one', async () => {
@@ -386,7 +387,12 @@ test('a feedback number opens its journey, unless the feedback with that number 
     }
     // the record was deleted since: the journey is still there
     const gone = (await ask('7341', { traces: [row()] })).found;
-    assert.deepEqual([gone.trace.id, gone.saved_at], [9, null]);
+    assert.deepEqual([gone.trace.id, gone.saved_at, gone.now.leaf.key], [9, null, 'gone']);
+    // its own two lines come with it, with the time of the wall's load itself: this wall had the leaf 41 s before the server knew of the save
+    const own = await ask('7341', { traces: [row({ wall2d_at: new Date(ARRIVED + 500) })], made: 0 });
+    assert.match(own.found.now.leaf.text, /^The 2D wall loaded it at 10:00 am\. /);
+    assert.deepEqual([Object.keys(own.found.now), own.asked.filter((q) => q.sql === RECORD_SQL).length], [['leaf', 'email'], 1], 'and the record is asked for once');
+    assert.match(own.asked[1].sql, /wall2d_at, wall3d_at FROM submission_traces/);
     // saved, but its steps were never written down; a row that only a wall wrote is left out by the question itself
     const { asked, found } = await ask('7341', { made: 0 });
     assert.deepEqual([found.trace, +found.saved_at], [null, ARRIVED]);
@@ -415,7 +421,14 @@ test('a page asks for one sign off signed in, and a read that fails or hangs is 
         answer = (sql) => (/FROM submission_traces/.test(sql) ? [row()] : []);
         const ok = await get('7341'), body = await ok.json();
         assert.deepEqual([ok.status, ok.headers.get('cache-control'), body.success, body.trace.id, body.trace.received_at], [200, 'no-store', true, 9, '2026-12-25T02:00:00.000Z']);
-        for (const table of ['submission_traces', 'feedback', 'twin_wall_screens']) {
+        // the address of a visitor can only be read by a system admin
+        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row({ email_state: 'sent', email_ms: 900 })] : []);
+        for (const [role, end] of [['system_admin', /and check the address on the Feedback page\.$/], ['IT_admin', /or ask a system admin to check the address on the Feedback page\.$/]]) assert.match((await (await get('7341', { 'x-test-user': '1', 'x-test-role': role })).json()).now.email.text, end);
+        // the journey was found and its record cannot be read: it opens, and only the lines that need the record say so
+        answer = (sql) => { if (/FROM submission_traces/.test(sql)) return [row()]; throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); };
+        const part = await get('7341');
+        assert.deepEqual([part.status, (await part.json()).now.leaf.text], [200, 'Whether it is on the tree now could not be read.']);
+        for (const table of ['submission_traces', 'feedback']) {
             answer = (sql) => { if (new RegExp(`FROM ${table} `).test(sql + ' ')) throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); return []; };
             const failed = await get('7341');
             assert.deepEqual([failed.status, await failed.json()], [500, { success: false, error: 'This sign off could not be read. Try again.' }], table);
