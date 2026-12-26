@@ -36,9 +36,9 @@ const sender = (ask, out = 0) => async (sql, params) => {
     out += 1;
     try { return await ask(sql, params); } finally { out -= 1; }
 };
-const send = sender(query), sendSheet = sender(on('twin-sheet'));
-async function pageQuery(sql, params) {
-    const answer = send(sql, params);
+const send = sender(query), sendSheet = sender(on('twin-sheet')), sendSaved = sender(on('twin-saved'));
+async function pageQuery(sql, params, ask = send) {
+    const answer = ask(sql, params);
     let timer;
     // when the PC slept, the answer can have come in as well: it is read first, and only then the wait ends
     const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer()), READ_MS); });
@@ -80,7 +80,8 @@ const BETWEEN_SQL = `SELECT ${COLUMNS} FROM submission_traces
 const BETWEEN_MAX = 2000;
 const between = (from, to, { run = pageQuery } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
 // the saved feedback of the same stretch that has no such row
-const savedAlone = (from, to) => bothSides.savedAlone(from, to, pageQuery);
+// (on a pool of its own: when the feedback table is locked, the reads of the journeys still get their answer)
+const savedAlone = (from, to) => bothSides.savedAlone(from, to, (sql, params) => pageQuery(sql, params, sendSaved));
 
 // One sign off, for a link to it: by its feedback number, or by the moment it arrived. With the time of each wall's load
 // itself, because a wall can have the leaf before the server hears that the save went through

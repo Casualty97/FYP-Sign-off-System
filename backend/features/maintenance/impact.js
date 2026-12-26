@@ -296,6 +296,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
             savedOnlyBefore: before((r) => savedOnly(r) && !(firstSaved && r === firstSaved.row)),
             alone: alone && alone.length,
+            // of these, so many can be one of unknownBefore
+            pairs: alone ? stretch(journeys.filter((r) => later(r.t) && counted(r) && unknownRow(r)), alone, end, win.afterTo).pairs : 0,
             firstAlone: alone && alone.length ? { at: new Date(alone[0].t).toISOString(), afterMs: alone[0].t - end } : null,
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
             firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
