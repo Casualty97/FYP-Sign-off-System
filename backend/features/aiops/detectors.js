@@ -668,9 +668,9 @@ const namedTablets = (devices) => (devices || []).filter((d) => d && typeof d.na
 
 // devices: [{ device_id, name, seconds_ago }] from the heartbeats. Only named tablets count; all of them silent
 // (2 or more) is one critical incident, otherwise one warning per tablet. Nothing while the kiosk should be off.
-// watchSeconds: how long the PC has been awake with the kiosk meant to be on. A tablet only counts as offline once it
-// has been quiet for the limit within that time, so a night in hibernation does not turn every tablet into
-// "offline for 15 hours" the moment the PC wakes up. Unknown (null) means no such cap.
+// watchSeconds: how long the PC has been awake with the kiosk meant to be on and the database answering. A tablet
+// only counts as offline once it has been quiet for the limit within that time, so a night in hibernation does not
+// turn every tablet into "offline for 15 hours" the moment the PC wakes up. Unknown (null) means no such cap.
 function detectTablets({ devices, now, sensitivity, quiet, watchSeconds }) {
     if (quiet) return [];
     const limitMinutes = M[sens(sensitivity)];
