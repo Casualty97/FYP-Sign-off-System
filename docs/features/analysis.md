@@ -20,7 +20,7 @@ The chart "Text responses over time" counts texts, not visitors: one visitor can
 
 The flagged list on Feedback Reports has one row per submission, the newest first. It shows five rows, and "Show all ... submissions" under the list opens the rest, so the analysis below stays within reach (25 Dec 2026). The number beside the title counts all of them.
 
-The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of the incident settings (`localAi` in backend/data/aiops-settings.json, 17 Nov 2026). Off, or when the page could not read the switch: the page leaves these modes and the AI cache storage button out, so only the rule-based analysis stands there (refreshAnalysisModes in frontend/admin/js/analysis.js, run when Feedback Reports opens), and GET /feedback-insight-summary and GET /feedback-sentiment-analysis answer 409 before any analysis starts or any result is cached. Rule-Based Analysis always works. A mode that is not one of these gets 400.
+The Xenova, Qwen, Gemma and LocalGPT modes follow the Local AI models switch of the incident settings (`localAi` in backend/data/aiops-settings.json, 17 Nov 2026). Off, or when the page could not read the switch: the page leaves these modes and the AI cache storage button out, so only the rule-based analysis stands there (refreshAnalysisModes in frontend/admin/js/analysis.js, run when Feedback Reports opens), and GET /feedback-insight-summary answers 409 before any analysis starts or any result is cached. Rule-Based Analysis always works. A mode that is not one of these gets 400.
 
 **How the rules read a text** (backend/features/analysis/wordRules.js, 26 Dec 2026)
 
@@ -64,7 +64,6 @@ Flagged words (backend/features/analysis/flagged.js): a submission is on the fla
 | GET | `/api/admin/feedback-analysis-cache-storage` | backend/features/admin/routes.js |
 | PUT | `/api/admin/feedback-analysis-cache-storage` | backend/features/admin/routes.js |
 | GET | `/api/admin/feedback-insight-summary` | backend/features/admin/routes.js |
-| GET | `/api/admin/feedback-sentiment-analysis` | backend/features/admin/routes.js |
 | GET | `/api/admin/flagged-feedback` | backend/features/admin/routes.js |
 | POST | `/api/admin/translate` | backend/features/admin/routes.js |
 
@@ -74,7 +73,7 @@ Flagged words (backend/features/analysis/flagged.js): a submission is on the fla
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
-- /feedback-sentiment-analysis downloads a 164 MB model. It asks for a system admin sign-in since 19 Nov 2026, and no page calls it.
+- Fixed 26 Dec 2026: the address /feedback-sentiment-analysis is gone. No page called it, and one call ran the local model over every answer in the database, one after the other, inside the admin server.
 - Fixed in December 2026: Ollama calls used to fail to "neutral" with no sign in the admin page, and engine failures were cached as "neutral" forever (old 2426-2447). See "How a model answer is read" and "The answer cache" above.
 - cacheStore never persists hit statistics and rewrites the whole JSON cache on every run with no pruning (cacheStore.js 404-473).
 - pledgeSentiment retries a failed local-model load on every neutral pledge, before the feedback INSERT (pledgeSentiment.js 22, 70-75).

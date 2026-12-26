@@ -386,6 +386,7 @@ async function archiveStep(cookie) {
     await expect('GET /api/pulse/summary', `${BASE}/api/pulse/summary`, (r) => r.body && r.body.success === true);
     await expect('GET /api/pledgeboard/pledges', `${BASE}/api/pledgeboard/pledges`, (r) => r.body && r.body.success === true && Array.isArray(r.body.pledges));
     await expect('GET /api/pledgeboard/topics', `${BASE}/api/pledgeboard/topics`, (r) => r.status === 200 && r.body !== null);
+    for (const [name, base] of [['the admin server', BASE], ['the kiosk server', KIOSK]]) await expect(`GET /pledgeboard on ${name} shows the board on an Android tablet`, `${base}/pledgeboard`, (r) => (r.status === 200 && r.text.includes('<title>RP Xperience Centre Pledgeboard')) || `${r.status} ${r.text.slice(0, 80)}`, { headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14; SM-X200) AppleWebKit/537.36' } });
     await expect('GET /api/test-db', `${BASE}/api/test-db`, (r) => r.status === 200 && r.body && Array.isArray(r.body.tables) || 'db test failed');
 
     // Pages
@@ -509,7 +510,6 @@ async function archiveStep(cookie) {
       const why = (x) => `${x.status} ${x.text.slice(0, 120)}`;
       if (s && s.all === false) {
         await expect('GET /api/admin/feedback-insight-summary in a model mode is refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=qwen`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
-        await expect('GET /api/admin/feedback-sentiment-analysis is refused while AI is off', `${BASE}/api/admin/feedback-sentiment-analysis`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
         await expect('POST /api/admin/translate is refused while AI is off', `${BASE}/api/admin/translate`, (x) => (x.status === 409 && x.body && x.body.aiOff === true) || why(x), { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ text: 'Bonjour' }) });
         await expect('GET /api/admin/feedback-insight-summary with Rule-Based Analysis is not refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=rule-based`, (x) => (x.status !== 409 && !(x.body && x.body.localAiOff)) || why(x), { headers: { cookie } });
       } else if (process.env.CI) fail(`the CI server should start with every AI feature off (${r.status})`);
