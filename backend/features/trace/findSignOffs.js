@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
 // "Find a sign off" on Maintenance and Diagnostics (GET /api/admin/twin/find): the sign offs nearest to a moment, or all of a
-// stretch, oldest first and page by page. A sign off that was refused leaves no row, so the answer also tells what is known
+// stretch, oldest first and page by page. A sign off can also have left no row, so the answer also tells what is known
 // about the time itself: when the kiosk recorded nothing, and whether it was closed or had no tablet online. Each of these
 // parts is null when it could not be read. Only the list itself has to be there.
 const { OUTAGE_FINGERPRINT, PUTBACK_FINGERPRINT, RESTART_FINGERPRINT } = require('../aiops/incidents');

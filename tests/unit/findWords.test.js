@@ -24,7 +24,7 @@ test.after(() => {
     }
 });
 
-const AWAY = 'the database was away. A form that could not be saved then left no record.', OFF = 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.';
+const AWAY = 'the database was away, so a form sent then may have left no record.', OFF = 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.';
 
 test('a stretch without a record names its times, and never claims more than what is known', () => {
     const W = [T(10, 15), T(10, 45)], cases = [
