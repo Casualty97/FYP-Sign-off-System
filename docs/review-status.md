@@ -119,7 +119,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | |
 | open | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | |
 | open | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | |
-| fixed | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails | old 1018 | f4f4e1cf |
+| fixed | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails (at the load of the page: f4f4e1cf, on the way back to it: acfcdda4) | old 1018 | f4f4e1cf, acfcdda4 |
 | fixed | kiosk page | camera has no in-flight guard; Back during getUserMedia leaves the camera on | old 3648 | 9883048a |
 | fixed | kiosk page | capture countdown is never cancelled on navigation | old 3740 | 9883048a |
 | open | kiosk page | Android tablets are treated as "mobile": in-page camera and filters unreachable, upload opens the rear camera | old 2066 | |
