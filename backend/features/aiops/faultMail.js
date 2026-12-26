@@ -30,6 +30,7 @@ const fixes = require('./fixes');
 const { fixRuns, quietEnd, closingOf, inOrder, detailOf } = require('./fixRuns');
 const { latestStart } = require('./episodes');
 const { unreachable } = require('./outage');
+const { contact } = require('./settings');
 
 const STATE_FILE = 'fault-mail.json';
 const RECIPIENTS_FILE = 'fault-mail-recipients.json';
@@ -227,6 +228,12 @@ function endingOf(row, events, episodeAt, conf = {}) {
 
 // who fixed it and how, as one text
 const howFixed = (row, events, episodeAt, conf) => endingOf(row, events, episodeAt, conf).lines.join(' ');
+
+// Who to call, for an email about a fault that is there now. '' when nobody is named in Detection settings
+function whoLine(conf) {
+    const who = contact(conf || {});
+    return who ? `IT support: ${[who.name, who.reach].filter(Boolean).join(', ')}` : '';
+}
 
 function frame(heading, lines, link) {
     const body = lines.map((line) => `<p style="margin:0 0 10px">${escapeHtml(line)}</p>`).join('');
@@ -473,7 +480,8 @@ function createFaultMail(overrides = {}) {
                     `Found at ${sgtTime(at)} (Singapore time). Severity: ${row.severity === 'critical' ? 'Very high' : 'High'}.`,
                     again ? `The email of ${sgtTime(ended)} said that the incident of this fault was closed. The fault is open again. You will get the next email about its end once it has stayed closed for an hour.` : '',
                     times ? `It closed and came back ${times === 1 ? 'once' : `${times} times`} since the first email about it.` : '',
-                    'Someone needs to look at it. Open the Maintenance page to see the details and the fix it offers, if any.'
+                    'Someone needs to look at it. Open the Maintenance page to see the details and the fix it offers, if any.',
+                    whoLine(d.settings())
                 ].filter(Boolean);
                 const admins = await deliver('found', `Fault: ${row.title}${late}`, lines, await who(), row.id);
                 if (admins) {
@@ -493,7 +501,8 @@ function createFaultMail(overrides = {}) {
                     `${row.title}.`,
                     `This fault is still open ${minutesText(nowMs - ms(at))} after it was found.`,
                     row.explanation || '',
-                    'Someone needs to look at it. Open the Maintenance page to see the details and the fix it offers, if any.'
+                    'Someone needs to look at it. Open the Maintenance page to see the details and the fix it offers, if any.',
+                    whoLine(d.settings())
                 ].filter(Boolean);
                 const admins = await deliver('reminder', `Still open: ${row.title}`, lines, await who(), row.id);
                 if (admins) {
@@ -606,7 +615,8 @@ function createFaultMail(overrides = {}) {
             'The database is not answering.',
             `The admin server has not reached the MySQL database since ${sgtTime(since)} (Singapore time). While it is down, sign offs, the admin page and the checks cannot save anything.`,
             again ? `The email of ${sgtTime(state.ended[DATABASE])} said that the database was answering again. It has stopped again.` : '',
-            `Check that MySQL is running on the kiosk PC. You will get another email once it has answered again for about ${again ? 'an hour' : '10 minutes'}.`
+            `Check that MySQL is running on the kiosk PC. You will get another email once it has answered again for about ${again ? 'an hour' : '10 minutes'}.`,
+            whoLine(d.settings())
         ].filter(Boolean);
         const list = (readJson(d.recipientsFile(), null) || {}).emails || [];
         const ok = !!await deliverDatabase(outage, 'database-down', 'Fault: Database not answering', lines, Array.isArray(list) ? list : []);

@@ -1,0 +1,192 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for who to call: the two texts in the detection settings, the answers that carry them, the line on every part of
+// a page that tells staff to ask IT, and the fault emails. The real settings and routes on a temp folder, the real page
+// scripts on a stand in for the browser, and no mail is sent. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '../..');
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'it-support-'));
+test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+Object.assign(require('../../backend/core/paths'), { dataFile: (name) => path.join(DIR, name), DATA: DIR });
+const pass = (req, res, next) => next(), audits = [];
+const stub = (file, exports) => { const name = require.resolve(`../../backend/${file}`); require.cache[name] = { id: name, filename: name, loaded: true, exports }; };
+stub('core/db', {});
+stub('core/auth', { requireAuth: pass, requireAdmin: pass });
+stub('core/audit', { logAudit: (...row) => audits.push(row.slice(0, 4)) });
+stub('features/aiops/engine', { getStatus: () => ({ detectors: [] }), counts: async () => ({ open: 0 }), applySettings() {}, advisor: {}, store: {} });
+stub('features/health/checks', { runAll: async () => ({ checks: [] }) });
+stub('features/maintenance/localView', { build: async () => ({ at: 'now' }) });
+const settings = require('../../backend/features/aiops/settings');
+const { review } = require('../../backend/features/aiops/settingsReview');
+const playbooks = require('../../backend/features/aiops/playbooks');
+const incidents = require('../../backend/features/aiops/incidents');
+const { createFaultMail } = require('../../backend/features/aiops/faultMail');
+const { incidentPage } = require('./helpers/incidentPage');
+
+const NOW = Date.parse('2026-12-26T02:00:00Z'), ROLE = { role: 'system_admin', username: 'staff', id: 1 };
+const DESK = { name: 'RP Service Desk', reach: '+65 6510-3000' }, LINE = 'IT support: RP Service Desk, +65 6510-3000';
+const file = path.join(DIR, settings.FILE_NAME);
+const put = (saved) => fs.writeFileSync(file, typeof saved === 'string' ? saved : JSON.stringify(saved));
+async function send(router, method, url, body) {
+    const { route } = router.stack.find((layer) => layer.route && layer.route.path === url && layer.route.methods[method]);
+    let status = 200, answer = null;
+    const res = { status(code) { status = code; return res; }, set() {}, json(sent) { answer = JSON.parse(JSON.stringify(sent)); } };
+    await route.stack[route.stack.length - 1].handle({ body, query: {}, params: {}, session: { user: ROLE } }, res);
+    return { status, ...answer };
+}
+
+test('the two texts are plain, trimmed and not too long, and a page that does not send them leaves them alone', () => {
+    const before = { ...settings.DEFAULTS, itName: DESK.name, itReach: DESK.reach };
+    const saved = (body) => { const got = settings.validate(body, before); return got.error ? got.field : [got.settings.itName, got.settings.itReach]; };
+    assert.deepEqual(saved({ intervalSeconds: 120 }), [DESK.name, DESK.reach]);
+    assert.deepEqual(saved({ itName: '  Mr Tan  ', itReach: '\u202A6510 3000\u202C' }), ['Mr Tan', '6510 3000'], 'spaces around it and marks that nobody sees go');
+    assert.deepEqual(saved({ itName: '', itReach: ' ' }), ['', '']);
+    assert.deepEqual(saved({ itName: 'n'.repeat(60), itReach: 'r'.repeat(80) }), ['n'.repeat(60), 'r'.repeat(80)]);
+    for (const bad of ['n'.repeat(61), 'a\nb', 'a\tb', 'a\u0000b', 'a\u2028b', '\ud800', 7, null, ['x'], { a: 1 }, true]) assert.equal(saved({ itName: bad }), 'itName', JSON.stringify(bad));
+    assert.equal(saved({ itReach: 'r'.repeat(81) }), 'itReach');
+    assert.match(settings.validate({ itName: 'a\nb' }, before).error, /plain text on one line, at most 60 characters/);
+    assert.deepEqual(review(before, { ...before, itName: '' }).changes, [{ field: 'itName', label: 'Who to call', before: DESK.name, after: 'nobody' }]);
+});
+
+test('a file that cannot be used, or a text in it that is none, names nobody or who was read last', () => {
+    put({});
+    assert.equal(settings.contact(), null);
+    for (const [saved, want] of [[{ itName: ' Desk ' }, { name: 'Desk', reach: '' }], [{ itReach: '6510 3000' }, { name: '', reach: '6510 3000' }]]) { put(saved); assert.deepEqual(settings.contact(), want); }
+    for (const broken of ['{"cut', { itName: 7, itReach: 'x'.repeat(200) }]) {
+        put({ itName: DESK.name, itReach: DESK.reach });
+        settings.read();
+        put(broken);
+        assert.deepEqual(settings.contact(), DESK, JSON.stringify(broken));
+        assert.match(settings.note().problem, /detection settings file/);
+    }
+    assert.deepEqual([settings.repair({ itName: 7, itReach: 'a\nb' }).itName, settings.repair({ itReach: 'a\nb' }).itReach, settings.contact({})], ['', '', null]);
+});
+
+test('each answer that a page is drawn from carries it, a save writes no text of it into the audit log or the terminal', async (t) => {
+    put({});
+    const said = [];
+    for (const how of ['log', 'warn', 'error', 'info']) t.mock.method(console, how, (...words) => said.push(words.join(' ')));
+    const [aiops, health, maintenance] = ['aiops', 'health', 'maintenance'].map((name) => require(`../../backend/features/${name}/routes`));
+    const carried = async () => {
+        const { route } = aiops.stack.find((layer) => layer.route && layer.route.path === '/status');
+        let status = null;
+        await route.stack[1].handle({}, { json: (sent) => { status = sent.status; } });
+        return [status.itSupport, (await send(health, 'get', '/')).health.itSupport, (await send(maintenance, 'get', '/local')).local.itSupport];
+    };
+    assert.deepEqual(await carried(), [null, null, null]);
+    assert.equal((await send(aiops, 'put', '/settings', { itName: DESK.name, itReach: DESK.reach })).success, true);
+    assert.deepEqual(await carried(), [DESK, DESK, DESK]);
+    assert.equal((await send(aiops, 'put', '/settings', { itName: 'a\nb' })).field, 'itName');
+    assert.deepEqual(audits, [['AIOPS_SETTINGS_UPDATE', 'staff', 'aiops', null]]);
+    assert.doesNotMatch(said.join('\n'), /Service Desk|6510/);
+});
+
+const page = incidentPage(NOW);
+const withLine = (html, contact = DESK, isTest = false) => { page.set({ html, contact, isTest }); return page.run('withItSupport(html, contact, isTest)'); };
+const lineOf = (contact, isTest) => { page.set({ contact, isTest }); return page.run('itSupportLine(contact, isTest)'); };
+const words = (html) => html.replace(/<[^>]+>/g, '');
+const count = (html) => html.split('class="mt-it"').length - 1;
+
+test('the line stands once, under the first sentence that tells to ask IT, and only there', () => {
+    const line = lineOf(DESK);
+    assert.equal(words(line), LINE);
+    assert.equal(withLine('<ol><li>Wait.</li><li>For anything else, ask IT.</li><li>Call IT support.</li></ol>'), `<ol><li>Wait.</li><li>For anything else, ask IT.${line}</li><li>Call IT support.</li></ol>`);
+    assert.equal(withLine('<p>Ask IT: was a <b>backup</b> planned?</p><p>x</p>'), `<p>Ask IT: was a <b>backup</b> planned?${line}</p><p>x</p>`);
+    for (const none of ['<p>Open it and call it a day.</p>', '<p>IT knows the times.</p>', '<p>Tell an IT admin.</p>', '<p title="ask IT">x</p>', '<p>ask ITEM</p>', '', 'ask IT']) assert.equal(withLine(none), none);
+    for (const nobody of [null, {}, { name: '', reach: '' }]) assert.equal(withLine('<p>Ask IT.</p>', nobody), '<p>Ask IT.</p>');
+    assert.equal(count(withLine(withLine('<p>Ask IT.</p>'))), 1);
+    assert.match(words(withLine('<p>Ask IT.</p>', DESK, true)), /3000\. This is a test incident, so do not call\.$/);
+});
+
+test('a text is never taken for HTML, and only a number alone is a link', () => {
+    const drawn = (name, reach) => lineOf({ name, reach });
+    assert.equal(drawn('<img src=x onerror=alert(1)>', '"><b>$&'), '<span class="mt-it"><b>IT support:</b> &lt;img src=x onerror=alert(1)&gt;, &quot;&gt;&lt;b&gt;$&amp;</span>');
+    assert.equal(drawn('', '6510 3000'), '<span class="mt-it"><b>IT support:</b> <a href="tel:65103000">6510 3000</a></span>');
+    assert.equal(drawn('Desk', ''), '<span class="mt-it"><b>IT support:</b> Desk</span>');
+    assert.match(drawn('Desk', '+65 6510-3000'), /<a href="tel:\+6565103000">\+65 6510-3000<\/a>/);
+    for (const text of ['6510 3000 (office hours)', 'ext. 12', '6510 3000 / 6510 3001', '6510 3000 9123 4567', '+', '- 1', '65+10', '12']) assert.doesNotMatch(drawn('Desk', text), /<a/, text);
+});
+
+// Every sentence of the code that names IT either tells to ask them, or is listed here with what it is
+const NOT_ASKED = [/department: .*'IT'/, /and IT knows the times of the backups/, /somebody from IT is working on this PC, ask them first/, /Leave the start to IT: another/, /If IT has told you since/, /^\s*'For IT support: tell them/, /inc-drawer-title">IT support</, /const CALL_IT|\$\{CALL_IT\}/];
+test('a new sentence that names IT is found by the page, or it is known why not', () => {
+    const lines = [], walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
+        const at = path.join(dir, entry.name);
+        if (entry.isDirectory()) { if (!['node_modules', 'data'].includes(entry.name)) walk(at); } else if (/\.(js|html)$/.test(entry.name)) lines.push(...fs.readFileSync(at, 'utf8').split(/\r?\n/));
+    });
+    ['backend', 'frontend/admin'].forEach((dir) => walk(path.join(ROOT, dir)));
+    const named = lines.filter((line) => !/^\s*(\/\/|<!--)/.test(line) && /\bIT\b(?! ?(admin|staff|roles))/i.test(line.replace(/\s\/\/ .*$/, '')) && /\bIT\b(?! ?([Aa]dmin|[Ss]taff|roles))/.test(line.replace(/\s\/\/ .*$/, '')));
+    const asks = page.run('IT_ASKED');
+    const unknown = named.filter((line) => ![...line.matchAll(asks)].some((found) => found[0][0] !== '<') && !NOT_ASKED.some((known) => known.test(line)) && !/IT_ASKED|IT support:/.test(line));
+    assert.ok(named.length > 30, `${named.length} lines name IT`);
+    assert.deepEqual(unknown.map((line) => line.trim().slice(0, 200)), []);
+});
+
+const row = (over) => ({ id: 7, detector: 'disk', kind: 'full', subject: null, severity: 'warn', status: 'open', title: 'T', opened_at: '2026-12-26T01:30:00Z', last_seen_at: '2026-12-26T01:59:00Z', look: 'found', evidence: {}, ...over });
+function panelOf(over, contact = DESK, more = {}) {
+    const incident = row(over);
+    page.set({ status: { itSupport: contact } });
+    page.run('incidentsStatus = status');
+    page.show(incident, { incident, events: [], fix: null, help: playbooks.helpFor(incident, null, {}), ...more });
+    page.run("mi.faultId = id; miFaultView(document.getElementById('mt-fault'))"); // show() ends on another part of the page for some kinds
+    return page.parts['mt-f-body'].innerHTML;
+}
+
+test('the panel of each kind of incident has the line when its steps tell to ask IT, never in a fold, and none without a contact', () => {
+    const kinds = [{ detector: 'spike', kind: 'high', subject: 'cpu' }, { detector: 'drift', kind: 'up', subject: 'memory' }, { detector: 'drift', kind: 'up', subject: 'disk' }, {}, { detector: 'services', kind: 'down', subject: 'database' }, { detector: 'services', kind: 'slow', subject: 'database' },
+        { detector: 'services', kind: 'down', subject: 'kiosk' }, { detector: 'services', kind: 'down', subject: 'email', evidence: { summary: 'Cannot reach it' } }, { detector: 'services', kind: 'down', subject: 'email', evidence: { summary: 'Cannot log in' } }, { detector: 'logs', kind: 'burst' },
+        ...['start', 'db', 'questions', 'save', 'wall', 'x'].map((subject) => ({ detector: 'path', kind: 'fault', subject })), { detector: 'tablets', kind: 'offline', subject: 'dev-1' }, { detector: 'tablets', kind: 'all-offline' }];
+    const seen = kinds.map((over) => {
+        const html = panelOf(over), steps = html.slice(html.indexOf('<div class="mt-todo">'), html.indexOf('<div class="mt-known">')), open = steps.replace(/<details.*?<\/details>/gs, '');
+        const asks = /\b(ask|call|tell|check with) IT\b/i.test(words(over.detector === 'tablets' ? steps : open)) && /\bIT\b/.test(words(steps));
+        assert.equal(count(open), asks ? 1 : 0, JSON.stringify(over));
+        assert.equal(count(html), asks ? 1 : 0, JSON.stringify(over));
+        assert.equal(panelOf(over, null), html.replace(/<p><span class="mt-it">.*?<\/span><\/p>|<span class="mt-it">.*?<\/span>/g, ''));
+        return asks;
+    });
+    assert.deepEqual([seen.filter(Boolean).length, seen.length], [15, 18]);
+});
+
+test('no line for a closed incident or for the words of the AI, and a test says not to call', () => {
+    const path0 = { detector: 'path', kind: 'fault', subject: 'start' };
+    assert.equal(count(panelOf({ ...path0, status: 'resolved', resolved_at: '2026-12-26T01:59:30Z', resolved_by: 'auto' })), 0);
+    const advice = { source: 'llm', summary: 'Please ask IT about it.', causes: [], at: '2026-12-26T01:59:00Z' };
+    assert.equal(count(panelOf({ advice })), 0);
+    assert.match(panelOf({ advice }), /Please ask IT about it/);
+    assert.match(words(panelOf({ ...path0, test: true })), /3000\. This is a test incident, so do not call\./);
+    assert.doesNotMatch(panelOf(path0), /do not call/);
+    // the card of a silent tablet has it under its folds, in the panel and in the incident file
+    const card = panelOf({ detector: 'tablets', kind: 'offline', subject: 'dev-1', evidence: { test: true } });
+    for (const html of [card, page.parts['mt-file'].innerHTML]) assert.match(html, /<\/details><p><span class="mt-it">.*?This is a test incident, so do not call\.<\/span><\/p><p>It works again/);
+});
+
+test('the emails about a fault name who to call, and the ones about its end do not', async () => {
+    for (const [conf, want] of [[{ itName: DESK.name, itReach: DESK.reach }, 1], [{}, 0]]) {
+        const w = { t: NOW, sent: [] }, store = incidents.memoryStore(), iso = () => new Date(w.t).toISOString(), at = (name) => path.join(DIR, `${want}-${name}`);
+        fs.writeFileSync(at('to.json'), JSON.stringify({ emails: ['a@example.com'] }));
+        const mail = createFaultMail({
+            store, settings: () => ({ ...settings.DEFAULTS, faultEmails: true, ...conf }), now: () => new Date(w.t), stateFile: () => at('mail.json'), recipientsFile: () => at('to.json'),
+            recipients: async () => ['a@example.com'], ready: async () => true, send: async (one) => { w.sent.push(one); return { success: true }; }, health: () => ({ latest: () => ({ status: w.check, at: iso() }), maxAgeMs: () => 660000 }), pathRuns: () => ({ runs: [] })
+        });
+        await mail.sweep();
+        const id = await store.insert({ fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', status: 'open', title: 'Kiosk server down', opened_at: iso(), last_seen_at: iso() });
+        await store.addEvent(id, 'opened', {}, iso());
+        await mail.sweep();
+        w.t += 31 * 60000;
+        await mail.sweep();
+        await mail.outageDown({ since: w.t - 60000, lastFailedAt: w.t });
+        w.check = 'ok';
+        await store.update(id, { status: 'resolved', resolved_at: iso(), resolved_by: 'auto' });
+        await store.addEvent(id, 'resolved', { auto: true }, iso());
+        w.t += 40 * 60000;
+        await mail.sweep();
+        assert.deepEqual(w.sent.map((one) => [one.subject.split(':')[0], one.text.split(LINE).length - 1, one.html.split(LINE).length - 1]), [['Fault', want, want], ['Still open', want, want], ['Fault', want, want], ['Closed', 0, 0]]);
+        assert.doesNotMatch(w.sent.map((one) => one.text + one.html).join(), /undefined|IT support: *(\n|<)/);
+    }
+});
+// <Jun Kai end>

@@ -10910,6 +10910,9 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-go .mt-go-later .mt-btns { margin-top: 7px; }
 .mt-go .mt-go-later .mt-btn { min-height: 32px; padding: 0 12px; font-size: 13px; }
 .mt-fault .mt-all { margin-top: 14px; }
+/* who to call, under the first sentence that tells staff to ask IT (withItSupport in incidents.js), on every page that has one */
+.mt-it { display: block; margin-top: 4px; font-size: 14px; font-weight: 400; line-height: 1.45; letter-spacing: 0; text-wrap: wrap; overflow-wrap: anywhere; }
+.mt-it a { color: var(--l3-link, var(--theme-btn-primary-bg)); white-space: nowrap; }
 /* what to do for a fault: what to tell visitors who wait stands above the steps, and what only a technician can use is
    folded under them (incidentStepsList in incidents.js). The panel of a database that does not answer has the same line */
 .mt-next .inc-tell, .mt-local-do .mt-go-tell { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--wg-blue); border-radius: 0 8px 8px 0; background: var(--theme-card-bg); font-size: 14px; line-height: 1.45; }

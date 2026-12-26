@@ -45,12 +45,17 @@ const DEFAULTS = {
     // every local AI model of the app: Ollama (the advisor; Feedback Reports' Qwen, Gemma and LocalGPT) and Xenova
     // (Feedback Reports' Xenova AI). Off: none of them is used, whatever the advisor switch says (localAiOn)
     localAi: true,
+    // who to call when a page tells staff to ask IT, and the phone or another way to reach them (contact). Empty: no line
+    itName: '',
+    itReach: '',
     detectors: Object.fromEntries(DETECTORS.map((d) => [d.key, { enabled: true, sensitivity: 3 }])),
     // AIOps part 2: the local LLM that explains each incident and suggests one step (advisor.js)
     advisor: { enabled: false, model: 'qwen2.5:3b' },
     fixes: Object.fromEntries(Object.keys(FIXES).map((key) => [key, 'ask']))
 };
 const NESTED = ['detectors', 'advisor', 'fixes'];
+// the longest text of each
+const TEXTS = { itName: 60, itReach: 80 };
 // an Ollama model name such as qwen2.5:3b or gemma2:2b
 const MODEL = /^[A-Za-z0-9._:/-]{1,80}$/;
 // [min, max] like the Hardware settings; sensitivity applies to every detector
@@ -73,6 +78,14 @@ const isObject = (value) => !!value && typeof value === 'object' && !Array.isArr
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const isSwitch = (key) => typeof DEFAULTS[key] === 'boolean';
 
+// Plain text on one line without the spaces around it, or null when it is none. A number copied from a contacts app can
+// carry marks that nobody sees, so those are only taken out
+function lineOf(value, longest) {
+    if (typeof value !== 'string' || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return null;
+    const text = value.replace(/\p{Cf}/gu, '').trim();
+    return text.length > longest ? null : text;
+}
+
 function clampInt(value, [min, max], fallback) {
     const n = Number(value);
     return Math.min(max, Math.max(min, Math.round(Number.isFinite(n) ? n : fallback)));
@@ -86,6 +99,7 @@ function repair(stored) {
     const settings = {};
     for (const key of Object.keys(DEFAULTS)) {
         if (NESTED.includes(key)) continue;
+        if (TEXTS[key]) { settings[key] = lineOf(s[key], TEXTS[key]) || ''; continue; }
         settings[key] = isSwitch(key) ? (DEFAULTS[key] ? s[key] !== false : s[key] === true) : clampInt(s[key], LIMITS[key], DEFAULTS[key]);
     }
     settings.detectors = {};
@@ -115,7 +129,7 @@ function wrongIn(stored) {
     const check = (holder, key, place, fine) => { if (has(holder, key) && !fine(holder[key])) wrong.push(place); };
     const isOnOff = (value) => typeof value === 'boolean';
     const isDays = (value) => isNumber(value) && Number(value) > 0; // 0 would be raised to 1, and older results deleted
-    for (const key of Object.keys(DEFAULTS)) check(stored, key, key, NESTED.includes(key) ? isObject : isSwitch(key) ? isOnOff : key.endsWith('Days') ? isDays : isNumber);
+    for (const key of Object.keys(DEFAULTS)) check(stored, key, key, NESTED.includes(key) ? isObject : TEXTS[key] ? (text) => lineOf(text, TEXTS[key]) !== null : isSwitch(key) ? isOnOff : key.endsWith('Days') ? isDays : isNumber);
     const part = (holder, key) => (isObject(holder[key]) ? holder[key] : {});
     const detectors = part(stored, 'detectors');
     for (const { key } of DETECTORS) {
@@ -148,6 +162,11 @@ function intField(value, [min, max], field) {
     return { value: n };
 }
 
+function textField(value, longest, field) {
+    const text = lineOf(value, longest);
+    return text === null ? fail(field, `Use plain text on one line, at most ${longest} characters.`) : { value: text };
+}
+
 // Returns { settings } or { error, field } and writes nothing. Out-of-range values are refused, never clamped.
 // Keys the body leaves out keep their previous value; keys the page does not know are ignored.
 function validate(body, previous = read()) {
@@ -157,7 +176,7 @@ function validate(body, previous = read()) {
     for (const key of Object.keys(DEFAULTS)) {
         if (NESTED.includes(key)) continue;
         const value = has(body, key) ? body[key] : prev[key];
-        const check = isSwitch(key) ? boolField(value, key) : intField(value, LIMITS[key], key);
+        const check = TEXTS[key] ? textField(value, TEXTS[key], key) : isSwitch(key) ? boolField(value, key) : intField(value, LIMITS[key], key);
         if (check.error) return check;
         settings[key] = check.value;
     }
@@ -194,9 +213,14 @@ function write(settings, { part = false } = {}) {
     return file.save(settings);
 }
 
+// Who to call, for an answer that only a signed in admin gets. null: nobody is named, so the pages show no line
+function contact(conf = read()) {
+    return conf.itName || conf.itReach ? { name: conf.itName, reach: conf.itReach } : null;
+}
+
 // <Jun Kai/> the old Local AI models switch moved to the AI Settings page: this now tells whether anything still uses Ollama
 // (loaded on call, because aiSettings/store.js loads this file)
 const localAiOn = () => require('../aiSettings/store').ollamaInUse();
 
-module.exports = { read, note: file.note, partProblem: file.partProblem, validate, write, repair, localAiOn, FILE_NAME, DETECTORS, DEFAULTS, LIMITS };
+module.exports = { read, note: file.note, partProblem: file.partProblem, validate, write, repair, contact, localAiOn, FILE_NAME, DETECTORS, DEFAULTS, LIMITS, TEXTS };
 // <Jun Kai end>

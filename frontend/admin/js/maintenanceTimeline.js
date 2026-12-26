@@ -507,7 +507,7 @@ function mtlDisk(disk) {
     const frees = mtlRoomFrees();
     const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : frees === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
         : (frees === 'settings' ? '<span>With the current Archive settings an archive would free nothing.</span>' : '') + '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
-    const news = mtlDiskNews(d), warn = { tone: 'warn', facts, news, act: `<p class="mt-fc-act">${next}</p>` };
+    const news = mtlDiskNews(d), warn = { tone: 'warn', facts, news, act: typeof withItSupport === 'function' ? withItSupport(`<p class="mt-fc-act">${next}</p>`) : `<p class="mt-fc-act">${next}</p>` };
     const was = `It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>`;
     if (old && d.passed) return part('The estimated full date has passed.', was + '.', warn);
     // an old estimate whose date is over while its range is not: nobody knows yet, so no "within a day"
