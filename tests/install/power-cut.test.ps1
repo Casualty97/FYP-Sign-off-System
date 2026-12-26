@@ -845,7 +845,9 @@ try {
         }
         Write-Host "     new install over kept data${kind}: $count operations, $($states - $before) different states"
     }
-    Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states -gt 60) "part ${Part}: $($mine.Count) of $($pieces.Count) pieces of work, $states states, $bad bad, $lost visitors lost, $refused refused for ever, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
+    # a test that cuts nothing, or always at the same place, would find no fault either: more than one state for every two
+    # pieces of work have to differ (in truth it is about nine for every ten)
+    Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states * 2 -gt $mine.Count) "part ${Part}: $($mine.Count) of $($pieces.Count) pieces of work, $states states, $bad bad, $lost visitors lost, $refused refused for ever, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
 } catch {
     Write-Host "FAIL the test itself stopped: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"
     $fails++
