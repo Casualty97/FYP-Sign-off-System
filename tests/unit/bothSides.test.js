@@ -129,6 +129,8 @@ test('after a kiosk server incident, and after an outage whose end nobody saw, a
     assert.match(server([], [alone(END + 5 * SEC)], { now: END + 30 * SEC }), /^1 sign off was saved since it ended, but through/);
     assert.match(server([], []), /^The records show no sign off through the kiosk server and no new leaf on a wall screen in the hour after it ended\./);
     assert.match(server([], null), /^The records that could be read show no sign off through the kiosk server .* so one can be missing here\./);
+    // one that is saved, of a server nobody knows, is not told as the proof that the kiosk server works again
+    assert.doesNotMatch(server([], [alone(END + MIN)], { waiting: [END + MIN] }), /sign off/);
     assert.match(unseen([], [alone(END + 7 * MIN)]), /^1 visitor sign off was saved in the hour after the last failed check \(03:00\)\./);
     assert.match(unseen([row(END + 5 * MIN)], [alone(END + 7 * MIN)]), /^A visitor sign off was saved at 03:05,/);
     assert.match(unseen([], []), /^The records show no saved visitor sign off in the hour after the last failed check \(03:00\)\./);
