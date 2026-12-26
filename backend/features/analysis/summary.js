@@ -41,13 +41,14 @@ function periodOf(items) {
     return `${first === last ? first : `${first} to ${last}`}, without archived feedback`;
 }
 
-function feedbackSummary(items, sentiment, concerns, compliments) {
+// pledgesLeftOut: a pledge says nothing about the visit, the page only tells how many are not in these numbers
+function feedbackSummary(items, sentiment, concerns, compliments, pledgesLeftOut = 0) {
     const { tone, text } = toneOf(sentiment);
     const topics = tone === 'none' ? [] : [
         topicText(concerns, { most: 'Named most often as a concern', none: 'No common concern was found.' }),
         topicText(compliments, { most: 'Praised most often', none: 'No common compliment was found.' })
     ];
-    return { tone, text: [text, ...topics].join(' '), period: periodOf(items), pledgeMentions: items.filter((item) => item.source === 'Pledge').length };
+    return { tone, text: [text, ...topics].join(' '), period: periodOf(items), pledgesLeftOut };
 }
 
 // true when the share of negative responses alone is worth a suggested action
