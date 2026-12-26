@@ -45,7 +45,7 @@ function incidentPage(now) {
         contains: () => false, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, setAttribute() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
     const parts = Object.fromEntries(['mt-fault', 'mt-f-tag', 'mt-f-title', 'mt-f-sub', 'mt-f-body', 'mt-f-foot', 'mt-file', 'mt-week', 'mt-feed-list', 'mt-feed-all', 'mt-map', 'mt-sign-list', 'mt-sign-all', 'mt-sign-live'].map((id) => [id, element()]));
     const page = vm.createContext({
-        console, clock: { now }, setTimeout: () => 0, clearTimeout() {}, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900 },
+        console, AbortController, clock: { now }, setTimeout: () => 0, clearTimeout() {}, uiIcon: () => '', window: { innerWidth: 1600, innerHeight: 900 },
         sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null },
         document: { activeElement: null, body: { appendChild() {} }, addEventListener() {}, createElement: element, getElementById: (id) => parts[id] || null, querySelector: () => null },
         maintenanceDependencies: require('../../../backend/features/maintenance/dependencies'), mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
