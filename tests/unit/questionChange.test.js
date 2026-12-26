@@ -325,7 +325,7 @@ test('while a Save is on its way its card is locked: no second Save, no Cancel, 
     page.part('questions-page').addEventListener = (type, listener, capture) => { if (capture === true) listeners.push([type, listener]); };
     page.prepareQuestionsPage();
     const held = (type, more = {}, inside = form) => {
-        const event = { target: { closest: (what) => (what === '#edit-question-form' ? inside : null) }, stopped: 0, preventDefault() { event.stopped++; }, stopPropagation() { event.stopped++; }, ...more };
+        const event = { type, target: { closest: (what) => (what === '#edit-question-form' ? inside : null) }, stopped: 0, preventDefault() { event.stopped++; }, stopPropagation() { event.stopped++; }, ...more };
         listeners.filter(([name]) => name === type).forEach(([, listener]) => listener(event));
         return event.stopped === 2;
     };
@@ -337,6 +337,10 @@ test('while a Save is on its way its card is locked: no second Save, no Cancel, 
     const saving = page.save();
     assert.deepEqual([tries(), form['aria-busy'], page.questionEditIsDirty()], [[true, true, true, true], 'true', true], 'no other card takes its place either');
     assert.deepEqual([held('keydown', { key: 'Tab' }), held('click', {}, null)], [false, false], 'the keyboard can leave, and the rest of the page works');
+    assert.deepEqual([held('keydown', { key: 'F5' }), held('keydown', { key: 'r', ctrlKey: true }), held('keydown', { key: 'c', metaKey: true })], [false, false, false], 'the page can be loaded again, and the text can be copied');
+    assert.deepEqual([held('click', { ctrlKey: true }), held('beforeinput', { ctrlKey: true }), held('keydown', { key: 'F' })], [true, true, true], 'a click with Ctrl and a paste stay locked');
+    page.showQuestionCardHint('edit-question-error', 'edit-question-text', 'Save or cancel the question you are editing before editing another question.');
+    assert.match(page.part('edit-question-error').textContent, /^This question is still being saved\. Wait a moment, or load the page again \(F5\)/, 'Save and Cancel do nothing now');
     form.dataset.questionId = '8';
     assert.equal(held('click'), false, 'the card of another question is not locked');
     form.dataset.questionId = '7';
@@ -344,6 +348,8 @@ test('while a Save is on its way its card is locked: no second Save, no Cancel, 
     await saving;
     assert.deepEqual([tries(), form['aria-busy'], page.questionEditIsDirty()], [[false, false, false, false], undefined, false]);
     assert.equal(page.part('edit-question-error').textContent, 'Database error: x');
+    page.showQuestionCardHint('edit-question-error', 'edit-question-text', 'Save or cancel the question you are editing before editing another question.');
+    assert.match(page.part('edit-question-error').textContent, /^Save or cancel/);
 });
 
 test('a slow answer never lands on the card of another question, and it is told all the same', async () => {

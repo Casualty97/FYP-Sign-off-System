@@ -19,8 +19,8 @@ function prepareQuestionsPage() {
     pageEl.addEventListener('input', showWordingChoice);
     // while a Save is on its way its card is locked, so nothing typed after it gets lost and Cancel promises nothing
     for (const type of ['click', 'mousedown', 'keydown', 'beforeinput']) pageEl.addEventListener(type, (event) => {
-        const form = event.target.closest('#edit-question-form');
-        if (form && questionsSaving.has(Number(form.dataset.questionId)) && event.key !== 'Tab') { event.preventDefault(); event.stopPropagation(); }
+        const form = event.target.closest('#edit-question-form'), free = event.type === 'keydown' && (event.ctrlKey || event.metaKey || /^(Tab|F[0-9]+)$/.test(event.key)); // F5, Ctrl+R and Ctrl+C work
+        if (form && questionsSaving.has(Number(form.dataset.questionId)) && !free) { event.preventDefault(); event.stopPropagation(); }
     }, true);
     // an option marked empty loses its red edge as soon as something is typed in it
     pageEl.addEventListener('input', (event) => {
@@ -156,6 +156,7 @@ function questionAddIsDirty() {
 
 function showQuestionCardHint(errorId, fieldId, message) {
     const errorDiv = document.getElementById(errorId);
+    if (message.startsWith('Save or cancel') && questionsSaving.has(Number(document.getElementById('edit-question-form').dataset.questionId))) message = 'This question is still being saved. Wait a moment, or load the page again (F5) to see whether it was saved.'; // <Jun Kai/> its card is locked
     errorDiv.textContent = message;
     errorDiv.style.display = 'block';
     // the card can be far below the button that was pressed, so its message is brought into view
