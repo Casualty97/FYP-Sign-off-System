@@ -166,9 +166,13 @@ test('the sketch of a screen shows the text a visitor gets, also for an emptied 
         getInputValue: (id) => typed[id] || '', getCheckedValue: () => false, getRadioBoolean: () => false, normalizeHexColor: (value, other) => other, clampNumber: (value, a, b, other) => other
     });
     vm.runInContext(js.slice(js.indexOf('const PARAMETER_EMAIL_DEFAULTS'), js.indexOf('\nfunction bindParameterPreview')), page);
-    const look = () => { vm.runInContext('updateParameterPreview()', page); return ['details', 'questions', 'pledge', 'thanks-title', 'thanks-message', 'thanks-footer'].map((key) => shown[key]); };
-    assert.deepEqual(look(), ['own param-detailsPrompt', 'own param-feedbackPrompt', 'own param-pledgePrompt', 'own param-thankYouTitle', 'own param-thankYouMessage', 'own param-thankYouFooter']);
-    Object.assign(typed, { 'param-detailsPrompt': 'Hello', 'param-thankYouSubtitle': 'See you again' });
+    const look = () => { vm.runInContext('updateParameterPreview()', page); return ['details', 'questions', 'pledge', 'thanks-title', 'thanks-footer'].map((key) => shown[key]); };
+    assert.deepEqual(look(), ['own param-detailsPrompt', 'own param-feedbackPrompt', 'own param-pledgePrompt', 'own param-thankYouTitle', 'own param-thankYouFooter']);
+    Object.assign(typed, { 'param-detailsPrompt': 'Hello', 'param-thankYouFooter': 'See you again' });
     assert.deepEqual(look().filter((text) => !text.startsWith('own')), ['Hello', 'See you again']);
+    // the page writes the earned badge over the message, so the sketch promises neither the message nor the subtitle
+    const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
+    assert.doesNotMatch(html, /data-pa-(text|show)="thanks-(message|subtitle)"/);
+    assert.equal(Object.keys(shown).some((key) => /message|subtitle/.test(key)), false);
 });
 // <Jun Kai end>

@@ -200,12 +200,8 @@ function updateParameterPreview() {
     setPreviewText(preview, 'beauty', `Beauty filter: ${getInputValue('param-beautyFilterStrength') || 'medium'}`);
     setPreviewText(preview, 'overlay', overlay ? `Overlay picked first: ${overlay}` : 'No overlay picked first');
 
-    const message = getInputValue('param-thankYouMessage');
-    const subtitle = getInputValue('param-thankYouSubtitle');
     setPreviewText(preview, 'thanks-title', textOrOwn('param-thankYouTitle'));
-    setPreviewText(preview, 'thanks-message', message || subtitle || textOrOwn('param-thankYouMessage'));
     setPreviewText(preview, 'thanks-footer', textOrOwn('param-thankYouFooter'));
-    showPreviewPart(preview, 'thanks-subtitle', !message && Boolean(subtitle));
 
     const name = 'Alex';
     const personal = (value, fallback) => (value || fallback).replace(/\{name\}/g, name);
