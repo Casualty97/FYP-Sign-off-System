@@ -24,15 +24,15 @@ async function browser(t, user) {
     app.use('/api', watch, express.json(), async (req, res) => {
         if (req.path === '/slow') await here.slow;
         if (req.method !== 'GET') here.done.push(`${req.method} ${req.path} as ${here.user && here.user.username}, ${req.get('content-type') || 'no type'}, ${JSON.stringify(req.body)}`);
-        res.status(req.path === '/conflict' ? 409 : 200).json({ success: true });
+        res.status({ '/conflict': 409, '/early': 412 }[req.path] || 200).json({ success: true });
     });
     const server = app.listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
     t.after(() => server.close());
     const origin = here.origin = `http://127.0.0.1:${server.address().port}`;
 
-    here.tab = (store, { kept = null, answer = false, active = true, elsewhere = null } = {}) => {
-        const page = { store: { ...store }, dialogs: [], notes: [], shown: [], reloads: 0, answer };
+    here.tab = (store, { kept = null, answer = false, active = true, elsewhere = null, open = 'dashboard', box = null } = {}) => {
+        const page = { store: { ...store }, dialogs: [], notes: [], shown: [], went: [], reloads: 0, answer };
         const asked = [];
         const window = {
             location: { href: `${origin}/admin`, origin, reload: () => { page.reloads++; } },
@@ -46,13 +46,16 @@ async function browser(t, user) {
             window, Request, Headers, URL, Promise, navigator: { userActivation: { isActive: active } },
             sessionStorage: { getItem: (key) => (key in page.store ? page.store[key] : null), setItem: (key, value) => { page.store[key] = String(value); }, clear: () => { page.store = {}; } },
             uiConfirm: async (options) => { page.dialogs.push(options); return page.answer; },
-            updateUIForUser: (name, role) => page.shown.push(`${name}/${role}`), showNotification: (text) => page.notes.push(text),
+            updateUIForUser: (name, role, stay) => page.shown.push(`${name}/${role}/${stay ? 'stays' : 'moves'}`),
+            ADMIN_ONLY_PAGES: ['users'], adminWindow: () => box, showPage: (key) => page.went.push(key),
+            document: { querySelector: (sel) => (sel === '.page.active' ? { id: `${open}-page` } : sel.includes("showPage('email')") ? {} : null) }, showNotification: (text) => page.notes.push(text),
             formatRoleName: (role) => role.toUpperCase(), adminRememberHint: () => kept
         });
         vm.runInContext(PAGE, ctx);
+        page.load = () => { here.tab(page.store, { kept }).loaded(page); }; // the browser loads the page again
+        page.loaded = (into) => { into.store = page.store; };
         page.ask = async (url, options) => { const answered = await window.fetch(url, options); await settle(); return answered; };
         page.change = (url = '/api/save') => page.ask(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"a":1}' });
-        page.other = () => vm.runInContext('adminOtherAccount', ctx);
         page.accountIs = (name, role) => vm.runInContext('adminAccountIs', ctx)(name, role);
         page.asked = asked;
         return page;
@@ -72,7 +75,7 @@ test('after another tab signed in as somebody else nothing is changed, and the p
     const b = await browser(t, ANNA), tab = b.tab(annas);
     b.user = BEN;
     const refused = await tab.change();
-    assert.equal(refused.status, 409);
+    assert.equal(refused.status, 412, 'no page has a meaning of its own for it');
     assert.match((await refused.json()).error, /^Nothing was changed: this browser is now signed in as ben\.$/);
     assert.deepEqual(b.done, [], 'the route never ran');
     assert.equal(tab.dialogs.length, 1);
@@ -112,26 +115,60 @@ test('going on takes the new account over whole, with nothing left of the old on
     const b = await browser(t, BEN), tab = b.tab({ ...annas, rememberedUntil: 'of anna', draft: 'x' }, { answer: true });
     await tab.ask('/api/list');
     assert.equal(tab.reloads, 1);
+    tab.load();
     assert.deepEqual(tab.store, { loggedUser: 'ben', userRole: 'it_staff', accountId: '9' });
+});
+
+test('until the page is gone, or when the browser keeps it because of typed text, it is still the old one', async (t) => {
+    const b = await browser(t, BEN), tab = b.tab(annas, { answer: true });
+    await tab.ask('/api/list');
+    assert.equal(tab.reloads, 1, 'Go on was pressed, and the load did not come');
+    assert.equal(tab.store.loggedUser, 'anna');
+    assert.equal((await tab.change()).status, 412);
+    assert.deepEqual(b.done, [], 'nothing was saved as ben from the page of anna');
+    assert.equal(tab.dialogs.length, 2, 'and it says so again');
 });
 
 test('an account that is kept signed in stays so in the tab that goes on with it, and only that account', async (t) => {
     const b = await browser(t, BEN);
-    const his = b.tab(annas, { answer: true, kept: { username: 'ben', until: '2027-01-01' } });
-    await his.ask('/api/list');
-    assert.equal(his.store.rememberedUntil, '2027-01-01');
-    const hers = b.tab(annas, { answer: true, kept: { username: 'anna', until: '2027-01-01' } });
-    await hers.ask('/api/list');
-    assert.equal(hers.store.rememberedUntil, undefined);
+    for (const [username, want] of [['ben', '2027-01-01'], ['anna', undefined]]) {
+        const tab = b.tab(annas, { answer: true, kept: { username, until: '2027-01-01' } });
+        await tab.ask('/api/list');
+        tab.load();
+        assert.equal(tab.store.rememberedUntil, want);
+    }
+});
+
+test('signing in and out and a password reset need no sign in, so no page is refused there', async (t) => {
+    const b = await browser(t, BEN), tab = b.tab(annas);
+    for (const url of ['/api/admin/logout-audit', '/api/admin/login', '/api/admin/password-reset/complete']) assert.equal((await tab.change(url)).status, 200, url);
+    for (const url of ['/api/admin/login-page', '/api/admin/users/login']) assert.equal((await tab.change(url)).status, 412, url);
 });
 
 test('the own account with a new name or role: the header and the menu follow, without a dialog', async (t) => {
     const b = await browser(t, { ...ANNA, username: 'anna.tan', role: 'it_admin' }), tab = b.tab(annas);
     await tab.ask('/api/list');
-    assert.deepEqual([tab.shown, tab.dialogs.length], [['anna.tan/it_admin'], 0]);
+    assert.deepEqual([tab.shown, tab.dialogs.length], [['anna.tan/it_admin/stays'], 0]);
     assert.deepEqual(tab.notes, ['Your account is now called anna.tan.', 'Your role is now IT_ADMIN. The menu shows the pages it can open.']);
     await tab.ask('/api/list');
     assert.equal(tab.shown.length, 1, 'said once');
+    assert.deepEqual([tab.went, tab.reloads], [[], 0], 'the open page may stay');
+});
+
+test('a page the new role may not open is left, and with a window open on it the page is loaded again', async (t) => {
+    const b = await browser(t, { ...ANNA, role: 'it_admin' });
+    for (const open of ['users', 'email']) {
+        const tab = b.tab(annas, { open });
+        await tab.ask('/api/list');
+        assert.deepEqual([tab.went, tab.reloads], [['dashboard'], 0], open);
+    }
+    const busy = b.tab(annas, { open: 'users', box: {} });
+    await busy.ask('/api/list');
+    assert.deepEqual([busy.went, busy.reloads], [[], 1], 'the window would block the whole screen');
+    b.user = { ...ANNA, username: 'anna.tan' };
+    const renamed = b.tab(annas, { open: 'users', box: {} });
+    await renamed.ask('/api/list');
+    assert.deepEqual([renamed.went, renamed.reloads], [[], 0], 'a new name moves nobody');
 });
 
 test('an answer that was on its way while the own role changed does not bring the old one back', async (t) => {
@@ -143,12 +180,13 @@ test('an answer that was on its way while the own role changed does not bring th
     tab.accountIs('anna', 'it_admin');
     go();
     await waiting;
-    assert.deepEqual([tab.shown, tab.store.userRole], [['anna/it_admin'], 'it_admin']);
+    assert.deepEqual([tab.shown, tab.store.userRole], [['anna/it_admin/stays'], 'it_admin']);
 });
 
 test('names with letters outside of English and with dots arrive as they are', async (t) => {
     const b = await browser(t, { id: 9, username: 'zoë.陈 \ud800', role: 'it_staff' }), tab = b.tab(annas, { answer: true });
     await tab.ask('/api/list');
+    tab.load();
     assert.equal(tab.store.loggedUser, 'zoë.陈 \ufffd');
 });
 
@@ -159,15 +197,17 @@ test('a page that was open before the server named accounts learns its own, and 
     const old = b.tab({ loggedUser: 'ben', userRole: 'it_staff' });
     await old.ask('/api/list');
     assert.equal(old.dialogs.length, 1);
+    assert.equal((await old.change()).status, 412, 'what the dialog says is true');
 });
 
-test('back to the first account: the page works again and a sign out ends its own sign in', async (t) => {
+test('back to the first account: the page works again, and the next change of the sign in is news', async (t) => {
     const b = await browser(t, BEN), tab = b.tab(annas);
     await tab.ask('/api/list');
-    assert.equal(tab.other(), '9');
     b.user = ANNA;
     assert.equal((await tab.change()).status, 200);
-    assert.equal(tab.other(), null);
+    b.user = BEN;
+    await tab.ask('/api/list');
+    assert.equal(tab.dialogs.length, 2);
 });
 
 test('the login page, another website and a conflict with another reason are left alone', async (t) => {
@@ -177,7 +217,7 @@ test('the login page, another website and a conflict with another reason are lef
     assert.deepEqual([login.asked, login.dialogs.length], [[null], 0]);
     b.user = ANNA;
     const tab = b.tab(annas);
-    assert.equal((await tab.change('/api/conflict')).status, 409);
+    for (const url of ['/api/conflict', '/api/early']) await tab.change(url);
     assert.equal(tab.dialogs.length, 0);
     const far = b.tab(annas, { elsewhere: new Response('{}', { headers: { 'X-Signed-In-As': '9.it_staff.ben' } }) });
     await far.change('https://example.com/api');
