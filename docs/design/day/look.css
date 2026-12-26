@@ -109,7 +109,7 @@ html[data-look="day"][data-look] #admin-dashboard .sidebar-section h3 { color: v
 html[data-look="day"][data-look] #admin-dashboard .page :is(.stat-card, .chart-card, .metric-card, .activity-section, .feedback-section, .tree-section, .overlay-section, .user-section, .audit-section, .vip-card, .preview-card, .theme-section-list, .password-panel-card, .export-card) { background: var(--day-page) !important; border-color: var(--day-line) !important; border-radius: 6px; box-shadow: none; }
 
 /* 4 ---- header: 48 px of paper, only words ---- */
-html[data-look="day"][data-look] .admin-header { height: 48px; margin: 0; padding: 0 47px 0 24px; border: 0; border-radius: 0; background: var(--day-page); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="day"][data-look] .admin-header { height: 48px; min-height: 0; margin: 0; padding: 0 47px 0 24px; border: 0; border-radius: 0; background: var(--day-page); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 html[data-look="day"][data-look] .admin-header .header-left h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 24px; letter-spacing: 0; }
 html[data-look="day"][data-look] .admin-header :is(.header-left p, .user-role, .user-avatar) { display: none; }
 html[data-look="day"][data-look] .admin-header .header-right { gap: 24px; font-size: 13px; line-height: 24px; }
@@ -178,7 +178,7 @@ html[data-look="day"][data-look] .mt-page::after { content: ""; grid-area: top /
 html[data-look="day"][data-look] .mt-page > .mt-grid { display: none; }
 
 /* 7 ---- the answer ---- */
-html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header { grid-area: top / t / auto / fe; display: flex; flex-wrap: nowrap; align-items: center; gap: 24px; margin: 0 0 20px; padding: 16px 0 0; }
+html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header { grid-area: top / t / auto / fe; display: flex; flex-flow: row nowrap; align-items: center; gap: 24px; margin: 0 0 20px; padding: 16px 0 0; }
 html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-title { flex: 1; min-width: 0; }
 html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header p.mt-tagline { max-width: none; margin: 0; font-size: 13px; font-weight: 400; line-height: 18px; letter-spacing: 0; color: var(--day-soft); }
 html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header h2 { display: block; min-height: 0; margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; letter-spacing: 0; text-wrap: wrap; color: inherit; }
@@ -551,9 +551,10 @@ html[data-look="day"][data-look] .mt-track { border-radius: 0; background: var(-
     html[data-look="day"][data-look] .nav-menu-btn { flex: 1 1 200px; height: 40px; }
     html[data-look="day"][data-look] .nav-search { flex: 0 0 124px; height: 40px; }
     html[data-look="day"][data-look] .nav-search kbd { display: none; }
-    html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header { grid-column: m / fe; flex-direction: row; align-items: flex-start; gap: 12px; margin-bottom: 16px; padding-top: 12px; }
+    html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header { grid-column: m / fe; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding-top: 12px; }
     html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header p.mt-tagline { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     html[data-look="day"][data-look] #admin-dashboard #maintenance-page.mt-page .mt-header h2 { font-size: 13px; line-height: 18px; }
+    html[data-look="day"][data-look] .mt-head-actions #mt-check { padding: 0 9px; }
     html[data-look="day"][data-look] .mt-band-ic, html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-ic { grid-area: say / m; width: 40px; height: 40px; margin: 0; }
     html[data-look="day"][data-look] .mt-band-text #mt-verdict { grid-column: m / fe; padding-top: 48px; }
     html[data-look="day"][data-look] :is(.day-said, .mt-band-text #mt-verdict-sub, .mt-page .mt-band-act), html[data-look="day"][data-look] .mt-page[data-day-panel="block"] .mt-eff, html[data-look="day"][data-look] .mt-page[data-day-panel="block"]:not([data-day-step]) .mt-go { grid-column: m / fe; }

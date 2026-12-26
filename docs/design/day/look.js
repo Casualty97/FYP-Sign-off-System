@@ -290,8 +290,9 @@
         Object.keys(place).forEach((id) => {
             const [px, r] = place[id], el = E.node[id], f = id === big ? 1.5 : 1, wide = (id === 'tree' ? 176 / 120 * (68 / 60) : 1) * 90 * k * f, tall = (r === 1 ? 68 : 60) * k * f;
             const y = tops[r] + high[r] / 2, d = DRAWN[id], z = id === 'tree' ? tall / 80 : wide / 120, half = id === 'tree' ? 88 : 60;
-            // the outer parts keep their whole drawing and their words inside the picture
-            const x = Math.round(Math.max((half - d[0]) * z + 2, 40, Math.min(W - Math.max((d[2] - half) * z + 1, 64), px * s)));
+            // the outer parts keep their whole drawing and their words inside the picture, and the large octagon keeps off the name
+            // of the server PC
+            const x = Math.round(Math.max((half - d[0]) * z + 2, 40, Math.min(W - Math.max((d[2] - half) * z + 1, 64), id === big && r === 0 && id !== 'email' ? Math.max(px * s, PC[0] * s + 112 + wide / 2) : px * s)));
             el.classList.toggle('day-big', id === big);
             vary(el, '--pw', Math.round(wide) + 'px');
             vary(el, '--ph', Math.round(tall) + 'px');
