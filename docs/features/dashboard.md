@@ -55,7 +55,7 @@ These count something else on purpose: the Feedback page lists what is not archi
 - Pledges wait for a decision: as many as the Pledgeboard lists as pending, however old they are (formatPledgeRow in backend/features/pledgeboard/routes.js decides).
 - The photo alert stays silent while the camera is switched off on Parameters, because a visitor at the kiosk has no photo step then, even when phones may still upload a photo. A folder that cannot be written is told all the same.
 - A question that fails gives an error, and the widget keeps its last alerts with the time they are from.
-- With 20,000 sign offs in two weeks the questions took about 1.4 seconds on the test PC, with 60 sign offs a day under 0.1 seconds.
+- With 21,000 sign offs in two weeks the alerts took about 1.2 seconds on the test PC, with 60 sign offs a day under 0.1 seconds.
 
 **Roles**
 
