@@ -1333,7 +1333,7 @@ function incidentsConfirmRisk(check) {
 
 async function saveIncidentSettings() {
     if (incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsSettingsData) return;
-    const payload = readIncidentSettings();
+    const form = readIncidentSettings();
     const buttons = [document.getElementById('incidents-settings-save'), document.getElementById('incidents-settings-cancel')].filter(Boolean);
     // a text typed while the save runs would count as saved, so the two fields wait for the answer
     const texts = INCIDENT_TEXTS.map((key) => document.getElementById(INCIDENT_FIELD_ID[key])).filter(Boolean);
@@ -1349,6 +1349,8 @@ async function saveIncidentSettings() {
             incidentsSettingsStatus(back, 'error');
             return;
         }
+        const { builtIn } = await incidentsFetch('/api/admin/aiops/settings'); // the file was damaged after this window was opened: every setting is saved, as it shows them
+        const payload = incidentsSettingsData.problem || builtIn ? form : uiOnlyChanged(JSON.parse(incidentsDrawerSnapshot), form, incidentsSettingsData.settings);
         // what this save changes; an allowed value that leaves the kiosk less watched is confirmed first
         const check = await incidentsFetch('/api/admin/aiops/settings/review', { method: 'POST', body: JSON.stringify(payload) });
         if ((check.warnings || []).length && !(await incidentsConfirmRisk(check))) {
@@ -1360,7 +1362,7 @@ async function saveIncidentSettings() {
         // the drawer stays open; a saved level resets what was learned, so the detector cards are drawn again
         const fresh = await incidentsFetch('/api/admin/aiops/settings').catch(() => null);
         if (fresh) {
-            incidentsSettingsData = fresh;
+            incidentsSettingsData = { ...fresh, settings: { ...incidentsSettingsData.settings, ...Object.fromEntries(['detectors', ...Object.keys(payload)].map((key) => [key, fresh.settings[key]])) } }; // the other fields still show what the window was opened with
             renderIncidentDetectors(fresh, fresh.settings || {});
         }
         incidentsDrawerSnapshot = JSON.stringify(readIncidentSettings());

@@ -7,6 +7,7 @@
 const express = require('express');
 const auth = require('../../core/auth');
 const { logAudit } = require('../../core/audit');
+const { changedMeanwhile } = require('../../core/olderPage');
 const settings = require('./settings');
 const engine = require('./engine');
 const { ACTIONS, shownAdvice } = require('./advisor');
@@ -287,11 +288,12 @@ router.put('/settings', auth.requireAdmin, (req, res) => {
     try {
         // a level the admin saves wins over what the verdicts taught that detector
         const before = settings.read();
+        if (changedMeanwhile(res, req.body, before)) return;
         // the same warnings the page showed first, also for a save that did not come from the page
         const { warnings } = settingsReview.review(before, result.settings);
         const changed = settings.DETECTORS.map((x) => x.key).filter((key) => before.detectors[key].sensitivity !== result.settings.detectors[key].sensitivity);
         // both or none: when the levels learned cannot be reset, the file goes back to the bytes it had
-        const undo = settings.write(result.settings);
+        const undo = settings.write(result.settings, { part: Boolean(req.body.seen) });
         let stays = null; // it could not go back, so the new settings count
         try { if (changed.length) learning.resetFor(changed); } catch (error) {
             try { undo(); } catch (stuck) { stays = stuck; }
