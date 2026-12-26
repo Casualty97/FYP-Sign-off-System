@@ -33,7 +33,8 @@ test('a pledge that waits for staff or was rejected is not in the newest pledges
     const bad = 'This place is terrible and I hate it';
     rows = [
         row(1, 'I pledge to walk more'), row(2, bad), row(3, bad, { pledgeStatus: 'rejected' }), row(4, 'I will use the stairs', { pledgeSentiment: 'negative', pledgeStatus: 'approved' }),
-        row(5, 'I will save water', { pledgeSentiment: 'negative', pledgeStatus: 'rejected' }), row(6, 'I will bring a bottle', { pledgeSentiment: 'negative' })
+        row(5, 'I will save water', { pledgeSentiment: 'negative', pledgeStatus: 'rejected' }), row(6, 'I will bring a bottle', { pledgeSentiment: 'negative' }),
+        row(7, 'I pledge to bin my rubbish') // its leaf is on the tree, but the board waits for staff
     ];
     const board = (await request(kiosk, 'GET', '/api/pledgeboard/pledges')).body.pledges.map((one) => one.id);
     assert.deepEqual(board, [1, 4]);
