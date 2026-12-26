@@ -134,6 +134,15 @@ test('a failed read of the usual times says so, and an unknown stretch gives not
     assert.equal((await run(DB_SLOW, { journeys: outside, health: [] })).out.signOffs, 0);
 });
 
+test('sign offs that could not be recorded were not timed, so no cause is ruled out', async () => {
+    const data = { journeys: rows(5, { gate_ms: 900 }), health: [] }, archives = { archives: [{ s: T0, f: null, status: 'deleting' }] };
+    const verdicts = async (extra) => (await run(INC, data, archives, extra)).out.causes.map((c) => c.verdict);
+    assert.ok((await verdicts({ notRecorded: 0 })).includes('ruled-out'));
+    assert.ok(!(await verdicts({ notRecorded: 1 })).includes('ruled-out'));
+    const { out } = await run(INC, data, archives, { notRecorded: 1 });
+    assert.match(out.causes.find((c) => c.cause === 'queue').because, /Some sign offs could not be recorded, so they were not timed\.$/);
+});
+
 test('a read cut at its row limit never rules a cause out', async () => {
     const { out } = await run(INC, { journeys: rows(5, { gate_ms: 900 }), health: [] }, { archives: [{ s: T0, f: null, status: 'deleting' }] }, { journeysCut: true });
     assert.equal(out.cut, true);
