@@ -85,12 +85,20 @@ test('a list that reloads by itself is enough to notice it, once and not every t
     const b = await browser(t, ANNA), tab = b.tab(annas);
     b.user = BEN;
     for (let i = 0; i < 3; i++) assert.equal((await tab.ask('/api/list')).status, 200, 'reading goes on');
+    assert.equal((await fetch(`${b.origin}/api/list`, { headers: { 'X-Page-Account': '7' } })).status, 200, 'also when a reading page sends its mark');
     assert.equal(tab.dialogs.length, 1);
     await tab.change();
     assert.equal(tab.dialogs.length, 2, 'said again after a press that was refused');
     b.user = { id: 11, username: 'cleo', role: 'it_admin' };
     await tab.ask('/api/list');
     assert.match(tab.dialogs[2].title, /cleo/, 'a third account is news');
+});
+
+test('while the dialog is open a second refusal does not open another one', async (t) => {
+    const b = await browser(t, BEN), tab = b.tab(annas, { answer: new Promise(() => {}) });
+    await tab.change();
+    await tab.change();
+    assert.equal(tab.dialogs.length, 1);
 });
 
 test('a refusal nobody pressed for, such as a page that saves by itself, does not open the dialog again', async (t) => {
