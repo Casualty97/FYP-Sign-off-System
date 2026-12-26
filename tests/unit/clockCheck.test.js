@@ -68,6 +68,9 @@ test('over a restart of the PC, where nobody knows how long it was off', () => {
     const holiday = pc();
     assert.ok(Math.abs(holiday.off(42 * DAY) - 7 * HOUR) <= MIN);
     assert.ok(Math.abs(pc().off(14 * HOUR, YEAR) - 7 * DAY) <= MIN, 'it starts with a clock a year ahead');
+    const steady = pc();
+    steady.go(8 * DAY);
+    assert.ok(Math.abs(steady.off(14 * HOUR, YEAR) - 7 * DAY) <= MIN, 'the days it ran with the right time count for nothing');
     assert.ok(Math.abs(pc().off(14 * HOUR, -6 * YEAR) - 7 * DAY) <= MIN, 'an empty battery: it starts in 2020');
     // the wait goes on over a start, and a PC that runs only 25 minutes a day gets its clean up too
     const short = pc();
@@ -235,8 +238,9 @@ test('a check that began under the wrong clock deletes incidents by the time tha
     t.after(fresh);
     fresh();
     saveClock(0);
-    let looks = 0;
-    const [before] = await CLEAN_UPS['resolved incidents'](t, { now: () => new Date(Date.now() + (looks++ ? 0 : YEAR)) });
+    let ahead = YEAR; // until the check reads the health rounds
+    const [before] = await CLEAN_UPS['resolved incidents'](t, { now: () => new Date(Date.now() + ahead), recorder: () => ({ start() {}, runs: () => { ahead = 0; return []; }, latest: () => null, getStatus: () => ({}) }) });
+    assert.equal(ahead, 0);
     assert.ok(before < Date.now(), new Date(before).toISOString());
 });
 
