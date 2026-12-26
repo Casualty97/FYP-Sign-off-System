@@ -357,11 +357,14 @@ html[data-look="room"][data-look] .rm-room .mt-node[data-loud]:is([data-mark="fa
 html[data-look="room"][data-look] .rm-room .mt-node[data-signed] { height: 32px; min-height: 0; }
 html[data-look="room"][data-look] .rm-room .mt-node[data-loud]:is([data-mark="fault"], [data-signed])::before { display: none; }
 
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"][data-loud] { height: 32px; background: #17413a; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"][data-loud]::before { display: inline; font-size: 16px; font-weight: 700; line-height: 20px; color: #ffffff; }
 /* the only white area in the room */
 html[data-look="room"][data-look] .rm-sign { position: absolute; z-index: 5; left: 0; top: 0; width: 40px; height: 40px; margin: -56px 0 0 -20px; display: grid; place-items: center; border-radius: 4px; background: #ffffff; pointer-events: none; transition: transform 0.6s var(--rm-ease); }
 html[data-look="room"][data-look] .rm-sign[hidden] { display: none; }
 html[data-look="room"][data-look] .rm-sign .room-mark { --rm-c: #b3241c; --rm-is: 30px; }
 html[data-look="room"][data-look] .rm-sign .room-mark[data-mark="look"] { --rm-c: #8a5200; }
+html[data-look="room"][data-look] .rm-sign .room-mark[data-mark="unknown"] { --rm-c: #4a5c53; }
 html[data-look="room"][data-look] .rm-sign::after { content: ""; position: absolute; left: 50%; top: 100%; width: 3px; height: 16px; margin-left: -1.5px; background: #ffffff; }
 
 /* the 3D view stands in the place of the drawing, with one quiet line at its foot */
@@ -374,7 +377,7 @@ html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-legend-cap { posi
 html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-foot { gap: 4px; }
 html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-foot button { padding: 0 5px; }
 html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-legend { gap: 0 8px; }
-html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-turn { display: none; }
+html[data-look="room"][data-look] .rm-room:is([data-dock], [data-mode="mid"], [data-mode="low"]) .mt-twin-turn { display: none; }
 html[data-look="room"][data-look] .rm-room[data-past] .mt-twin-foot { visibility: hidden; }
 html[data-look="room"][data-look] .rm-room .mt-twin-legend-cap { font-weight: 400; color: inherit; opacity: 1; }
 html[data-look="room"][data-look] .rm-room :is(.mt-play-open, .mt-twin-more) { height: 28px; padding: 0 8px; border: 0; background: transparent; color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -385,10 +388,18 @@ html[data-look="room"][data-look] .rm-room .mt-twin-note { position: absolute; l
 html[data-look="room"][data-look] .rm-room .mt-twin-wait { color: var(--rm-soft); }
 /* a past moment: nobody may read it as now. The dock stays outside the frame, it is about now */
 html[data-look="room"][data-look] .rm-room[data-past]::after { content: ""; position: absolute; z-index: 8; inset: 0 var(--rm-free-r) 0 0; border: 3px dashed #fffefa; pointer-events: none; }
-html[data-look="room"][data-look] .rm-past { position: absolute; z-index: 5; left: var(--rm-pad); bottom: 12px; display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 6px 0 14px; border-radius: 4px; background: #17413a; }
+html[data-look="room"][data-look] .rm-past { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; width: max-content; max-width: min(620px, 100% - var(--rm-free-r)); margin: 14px 0 0; }
 html[data-look="room"][data-look] .rm-past[hidden] { display: none; }
-html[data-look="room"][data-look] .rm-past b { font-size: 16px; font-weight: 700; white-space: nowrap; }
-html[data-look="room"][data-look] .rm-past button { height: 32px; padding: 0 12px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+html[data-look="room"][data-look] .rm-past b { font-family: var(--rm-display); font-size: 32px; font-weight: 700; line-height: 1.18; letter-spacing: -0.02em; }
+html[data-look="room"][data-look] .rm-past button { height: 36px; padding: 0 14px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+/* the answer of now steps back: one small line that says "Now" */
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band { display: block; margin-top: 6px; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band :is(.mt-band-ic, .mt-band-act, .mt-pill, .mt-band-text > span) { display: none; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band .mt-band-text::after { content: none !important; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band .mt-band-text strong { max-width: none !important; font-family: inherit; font-size: 14px; font-weight: 400; line-height: 1.45; letter-spacing: 0; color: var(--rm-soft); }
+/* where the dock lies between the parts of the room the frame goes behind it: the dock is about now */
+html[data-look="room"][data-look] .rm-room[data-past]:is([data-mode="phone"], [data-mode="mid"], [data-mode="low"]) .rm-dock { position: relative; z-index: 9; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band .mt-band-text strong::before, html[data-look="room"][data-look] .rm-room[data-past] .rm-dock :is(.mt-fault-head strong, .mt-local-top h3)::before { content: "Now: "; }
 html[data-look="room"][data-look] .rm-past button:hover { background: var(--rm-well); }
 
 /* The 3D scene of the room (maintenanceTwin.js). It takes every colour from here, the same in light and dark. The
@@ -434,6 +445,7 @@ html[data-look="room"][data-look] .mt-twin-sign { --rm-is: 30px; --rm-bad: #b324
 html[data-look="room"][data-look] .mt-twin-sign::after { content: ""; position: absolute; left: 50%; top: 100%; width: 3px; height: 16px; margin-left: -1.5px; background: #ffffff; }
 html[data-look="room"][data-look] .mt-twin-stage.compact .lab { --g: 5px; --rm-is: 14px; height: 20px; padding: 0 7px 0 4px; font-size: 12px; line-height: 20px; }
 html[data-look="room"][data-look] .mt-twin-stage.compact .lab > b { gap: 5px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab > b em { font-size: 12px; }
 html[data-look="room"][data-look] .mt-twin-stage.compact .lab.is-unit { height: 28px; padding: 0 9px 0 8px; font-size: 13px; line-height: 28px; }
 html[data-look="room"][data-look] .mt-twin-stage.compact .mt-twin-sign { --rm-is: 21px; width: 28px; height: 28px; margin: -38px 0 0 -14px; }
 html[data-look="room"][data-look] .mt-twin-stage.compact .mt-twin-sign::after { height: 10px; width: 2px; margin-left: -1px; }
@@ -466,7 +478,20 @@ html[data-look="room"][data-look] .rm-dock .mt-fault-sub { display: block; font-
 html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x { z-index: 1; top: -6px; right: -8px; width: 32px; height: 32px; border-radius: 8px; background: transparent; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x:hover { background: var(--rm-well); color: var(--rm-ink); }
 /* the answer beside the dock names this incident, and the room shows what gets nothing: the dock starts with the way out */
-html[data-look="room"][data-look] .rm-room[data-told] :is(.mt-fault-head strong, .mt-fault-sub), html[data-look="room"][data-look] .rm-room[data-told]:not([data-gaps]) .mt-eff { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-room[data-told] :is(.mt-fault-head strong, .mt-eff) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* what the head said stands in the facts below, with the time of the last check (look.js) */
+html[data-look="room"][data-look] .rm-room[data-told] .mt-fault-sub { display: none; }
+html[data-look="room"][data-look] .rm-facts { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-text .rm-facts { margin: 6px 0 0 44px; }
+/* a part that is not fine and has no name in the picture: the same name, in the dock or under the answer */
+html[data-look="room"][data-look] .rm-also { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 0 -6px; }
+html[data-look="room"][data-look] .rm-also button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 10px 4px 6px; border: 0; border-radius: 4px; background: #17413a; font: inherit; font-size: 13px; line-height: 18px; text-align: left; color: var(--rm-look); cursor: pointer; }
+html[data-look="room"][data-look] .rm-dock .rm-also button { background: #17413a; }
+html[data-look="room"][data-look] .rm-also button:hover { background: #21544b; }
+html[data-look="room"][data-look] .rm-also b { font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-also [data-mark="fault"] { color: var(--rm-bad); }
+html[data-look="room"][data-look] .rm-also [data-mark="unknown"] { color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-text .rm-also { margin-left: 38px; }
 html[data-look="room"][data-look] .rm-room[data-told] .mt-fault-head { padding: 0; }
 html[data-look="room"][data-look] .rm-dock .mt-eff { display: block; margin: 0 0 12px; font-size: 14px; line-height: 1.45; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-room[data-told] .rm-dock .mt-eff { padding-right: 32px; }
@@ -567,6 +592,7 @@ html[data-look="room"][data-look] .rm-dock[data-tight~="3"] :is(.mt-known, .mt-l
 html[data-look="room"][data-look] .rm-dock[data-tight~="3"] .mt-flag .mt-btn { top: 4px; }
 /* the tightest dock: the title of the findings is only read out, and the two folds share a line */
 html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known > h4 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known .mt-flag { padding-right: 32px; }
 html[data-look="room"][data-look] .rm-dock[data-tight~="4"]:not([data-causes]) .mt-known:has(> .rm-causes:not([hidden])) + details:not([open]) { position: relative; width: max-content; margin: -32px 0 0 auto; }
 html[data-look="room"][data-look] .rm-dock[data-tight~="5"] .mt-go > :is(.mt-go-k, small):first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* of the incident only its name, its fix when one waits, and the way to its file */
@@ -617,7 +643,7 @@ html[data-look="room"][data-look] .rm-strip .mt-play-track { position: absolute;
 html[data-look="room"][data-look] .rm-strip .mt-play-range { height: 24px; background: transparent; appearance: none; -webkit-appearance: none; pointer-events: auto; }
 html[data-look="room"][data-look] .rm-strip .mt-play-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 24px; border: 0; border-radius: 4px; background: var(--rm-paper); box-shadow: 0 0 0 2px #0f3329; }
 html[data-look="room"][data-look] .rm-strip .mt-play-range::-moz-range-thumb { width: 16px; height: 24px; border: 0; border-radius: 4px; background: var(--rm-paper); }
-html[data-look="room"][data-look] .rm-room[data-past] .rm-say { visibility: hidden; }
+html[data-look="room"][data-look] .rm-strip:has(.mt-play:not([hidden])) .rm-say { visibility: hidden; }
 html[data-look="room"][data-look] .rm-strip .mt-play-say { position: absolute; left: 0; top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; line-height: 16px; white-space: nowrap; color: var(--rm-soft); }
 html[data-look="room"][data-look] .rm-strip .mt-play-inc { position: absolute; right: 0; bottom: 72px; flex-wrap: nowrap; justify-content: flex-end; max-width: 100%; pointer-events: auto; }
 html[data-look="room"][data-look] .rm-strip .mt-play-inc-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -781,12 +807,16 @@ html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band { display
 /* the header right above shows the same shape */
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-ic { display: none; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-text strong { font-size: 22px; line-height: 27px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-past { width: auto; max-width: none; margin-top: 6px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-past b { font-size: 22px; line-height: 27px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-past button { height: 44px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-text :is(.rm-facts, .rm-also) { margin-left: 0; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-text::after { margin-top: 4px; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-act { width: 100%; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-stage { position: relative; inset: auto; height: 180px; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] :is(.mt-map, .mt-twin-legend, .mt-twin-turn) { display: none; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock-in { padding: 12px var(--rm-pad); overflow: visible; }
-html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-x { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-fault .mt-x { top: -8px; right: -12px; width: 44px; height: 44px; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-go-why { margin-top: 2px; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-btns { margin-top: 10px; }
 html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-btn.is-main { min-height: 48px; }

@@ -482,45 +482,82 @@ window.roomScene = (() => {
     // ---- the states -------------------------------------------------------------------------------------------------
     // what the newest check says about an open incident: '' it is there, 'gone' or 'fixed' it was not found any more, 'old'
     const over = (inc) => safe(() => miOver(inc), '');
-    // the parts whose newest check passed while their incident is still open
-    const backParts = () => safe(() => new Set(miOpen().filter((i) => !i.test && ['gone', 'fixed'].includes(over(i))).map(miPartOf)), new Set());
-    function partState(id, el, back) {
-        const s = el.dataset.s, k = el.dataset.k, line = (q('.mt-n-line', el) || {}).textContent || '';
-        if (el.classList.contains('is-busy')) return ['check', WORD.check];
+    // The parts with an open incident of this kind. On another page the list can be from an older visit: a menu that counts no
+    // open incident is newer
+    const openOn = (...kinds) => safe(() => new Set(incidentsPageOpen() || incidentsStatus.enabled === false || !q('#incidents-nav-badge').hidden ? miOpen().filter((i) => !i.test && kinds.includes(over(i))).map(miPartOf) : []), new Set());
+    // What is too old to count as now, by the limits of the product. steps: its five steps say "Not checked lately" or "Not
+    // known". health: a round of System Health counts for 15 minutes (maintenancePlayback.js). tablets: a tablet reports every
+    // minute, so what is older than three says nothing about now
+    function ages() {
+        const steps = safe(() => maintenanceVerdict.cards(mt.overview, { failed: mt.failed, readAt: mt.stateReadAt }).every((c) => /^Not (known|checked (yet|lately))$/.test(c.text)), false);
+        const age = safe(() => rfNow() - Date.parse(mt.healthAt), 0), health = age > safe(() => maintenancePlayback.HEALTH_FOR_MS, Infinity), server = safe(() => mt.health.find((c) => c.key === 'server').status === 'ok', false);
+        return { database: steps, email: steps, admin: steps && (health || !server), tablets: age > 180000, other: health };
+    }
+    // One state and one word for a part. n: what the product says about it ({ s, k, line, title }), now or at a saved moment
+    function stateOf(id, n, { back, old, late }) {
+        const { s, k, line } = n;
+        if (n.busy) return ['check', WORD.check];
+        if (line === 'Not recorded then') return ['unknown', line];
         if (k === 'expected') return ['expect', line || WORD.expect];
-        if (k === 'unknown') return ['unwatched', WORD.unwatched];
         if (s === 'fail') return ['fault', WORD.fault];
         // the reason in the words of the product, when it has a short one: "Slow, 611 ms", "CPU 91%, memory 24%"
-        if (s === 'warn') return ['look', [line, el.title].find((t) => t && t.length < 27 && t !== WORD.look && !/^(\d+ )?faults? open$/i.test(t)) || WORD.look];
+        if (s === 'warn') return ['look', [line, n.title].find((t) => t && t.length < 27 && t !== WORD.look && !/^(\d+ )?faults? open$/i.test(t)) || WORD.look];
+        // a fault that is still open and that nobody looked for lately: a check of something else does not end it
+        if (old.has(id)) return ['unknown', 'Not checked lately'];
+        // the tree wall is watched by its own page, so it keeps the line of the product. "Not monitored" is only what no check watches
+        if (k === 'unknown') return line && line !== WORD.unwatched ? ['unknown', line] : ['unwatched', WORD.unwatched];
         if (s === 'closed') return ['closed', WORD.closed];
+        // nobody can sign off without a tablet, also when the product stays calm about it because no hours are set
+        if (id === 'tablets' && line === 'None online') return ['look', line];
         if (s !== 'ok') return line === 'Not set up' || line === WORD.off ? ['off', line] : ['unknown', WORD.unknown];
+        if (id in late ? late[id] : late.other) return ['unknown', WORD.unknown];
         if (back.has(id)) return ['back', WORD.back];
-        return ['ok', id === 'tablets' && /^\d+ online$/.test(line) ? line : WORD.ok];
+        return ['ok', (id === 'tablets' && /^\d+ online$/.test(line)) || id === 'tree' ? line : WORD.ok];
     }
-    const TOP = { ok: 'ok', warn: 'look', fault: 'fault', fixing: 'check', checking: 'check', meant: 'closed', off: 'unknown' };
+    const TOP = { ok: 'ok', warn: 'look', fault: 'fault', checking: 'check', meant: 'closed', off: 'unknown' };
     const STEP = { ok: 'ok', warn: 'look', fail: 'fault', closed: 'closed', idle: 'unknown' };
-    const ROW = { ok: 'ok', person: 'ok', fix: 'back', look: 'look', bad: 'fault', test: 'unwatched' };
+    const ROW = { ok: 'ok', fix: 'back', look: 'look', bad: 'fault', test: 'unwatched' };
 
-    // the shape of a row follows its incident: an open one that is critical is a fault, any other open one needs a look
+    // The state of the answer and of the button in the header. s: the tone of the product, said: its few words. A calm tone
+    // gets the tick only when a tablet reports and no open incident is left out of the sentence
+    function topState(s, said) {
+        if (/is back up$/.test(said)) return 'back';
+        // while a fix runs the fault is still there. The ring stands for "Checking", so it needs that word beside it
+        if (s === 'fixing') return /\bchecking\b/i.test((q('#mt-verdict-sub') || {}).textContent || '') ? 'check' : 'fault';
+        const mark = TOP[s] || 'unknown';
+        if (!['ok', 'unknown'].includes(mark)) return mark;
+        if (/^No tablet is reporting/.test(said)) return 'look';
+        if (mark === 'unknown') return mark;
+        if (/^Checks passed/.test(said)) { const tab = safe(() => mt.overview.readiness.tablets.state, ''); if (tab !== 'online') return tab === 'unknown' ? 'unknown' : 'look'; }
+        return openOn('old').size ? 'unknown' : openOn('gone', 'fixed').size ? 'back' : mark;
+    }
+
+    // The shape of a row follows its incident: an open one that is critical is a fault, any other open one needs a look. One
+    // that a person closed has no tick: nobody knows that the fault is gone, only a fix whose checks passed shows it
     function rowState(el, inc) {
         if (el.dataset.kind === 'bad') return !inc || inc.severity === 'critical' ? 'fault' : 'look';
         if (el.dataset.kind === 'look' && inc) return ['gone', 'fixed'].includes(over(inc)) ? 'back' : 'unknown';
+        if (el.dataset.kind === 'person') return inc && inc.verdict !== 'false-alarm' && safe(() => miFixEnded(inc), false) ? 'back' : safe(() => miIsRestart(inc) && !miRestartHeld(inc), false) ? 'look' : 'unknown';
+        // "4 of 5 checks passed", and the missing one is needed for a sign off
+        if (el.dataset.kind === 'ok' && !inc && missing().some((m) => m.step !== 'mail')) return 'unknown';
         return ROW[el.dataset.kind] || 'unwatched';
     }
+    // the steps of the newest check that gave no answer: [{ step, why }]
+    const missing = () => safe(() => (mt.overview.readiness.runAt === mt.overview.lastRun.at ? mt.overview.readiness.noAnswer : []), []);
 
     // a rail is cut when the broken part brings nothing to the part at its end. edge: { user, provider }, state: the marks by
     // part, bad: the broken part or null. Also for other pages: roomLook.isCut
     const isCut = (edge, state, bad) => state[edge.user] === 'expect' && (!bad || edge.provider === bad);
 
     function paintStates() {
-        const back = backParts(), band = q('#mt-band'), dot = q('#mt-status');
-        const again = safe(() => mt.band.v.back === true, false);
-        if (band) put(band, 'mark', again && ['ok', 'fixing'].includes(band.dataset.s) ? 'back' : TOP[band.dataset.s] || 'unknown');
+        const now = { back: openOn('gone', 'fixed'), old: openOn('old'), late: ages() }, band = q('#mt-band'), dot = q('#mt-status');
+        if (band) put(band, 'mark', topState(band.dataset.s, safe(() => mt.band.v.dot, '')));
         // the word of the state stands in the header and at the part, so the answer does not say it a third time
         const pill = q('#mt-pill');
         if (pill && band) put(pill, 'told', ((q('#mt-pill-word') || {}).textContent || '').trim().toLowerCase() === (WORD[band.dataset.mark] || '').toLowerCase() ? '' : null);
         if (dot) {
-            const s = /is back up$/.test((q('#mt-status-word') || {}).textContent || '') ? 'back' : TOP[dot.dataset.s] || 'unknown';
+            // the header speaks for the whole kiosk: with a fault open beside the sign off (the CPU, the archive) it is not "Working"
+            const said = topState(dot.dataset.s, (q('#mt-status-word') || {}).textContent || ''), s = ['ok', 'back'].includes(said) && openOn('').size ? 'look' : said;
             put(dot, 'mark', s); put(dot, 'word', WORD[s]);
         }
         qa('#mt-steps .mt-step').forEach((el) => {
@@ -532,7 +569,7 @@ window.roomScene = (() => {
         });
         E.state = {};
         qa('#mt-map .mt-node').forEach((el) => {
-            const id = el.dataset.node, [s, word] = partState(id, el, back);
+            const id = el.dataset.node, [s, word] = stateOf(id, { s: el.dataset.s, k: el.dataset.k, line: (q('.mt-n-line', el) || {}).textContent || '', title: el.title, busy: el.classList.contains('is-busy') }, now);
             E.state[id] = s;
             put(el, 'mark', s); put(el, 'word', word);
             // "Working" and "Not monitored" have a shape of their own: the word comes when somebody points at the name. The
@@ -547,12 +584,16 @@ window.roomScene = (() => {
             // a wall that is expected to load nothing goes dark, and a tablet that reports shows its form
             part.classList.toggle('is-dark', s === 'expect' || s === 'fault');
             if (id === 'tablets') {
-                const known = safe(() => mt.health.find((c) => c.key === 'tablets').detail.devices.length, null);
+                // only a list that was read comes with its window. Without one the stands are a dashed outline: a dark tablet
+                // would say that it is off
+                const known = safe(() => { const d = mt.health.find((c) => c.key === 'tablets').detail; return d.onlineWindowSeconds && !now.late.tablets ? d.devices.length : null; }, null);
+                put(part, 'blank', known === null ? '' : null);
                 put(part, 'online', Math.min(3, Number((/^(\d+) online/.exec(word) || [])[1]) || 0));
                 put(part, 'known', known);
             }
         });
         const on = focusPart();
+        E.old = now.old;
         E.bad = on && E.state[on] === 'fault' ? on : Object.keys(E.state).find((k) => E.state[k] === 'fault') || null;
         safe(() => maintenanceDependencies.EDGES, []).forEach((e) => {
             const rail = q('.rs-rail[data-e="' + e.key + '"]', E.scene), own = q('.mt-lines [data-e="' + e.key + '"]');
@@ -586,6 +627,8 @@ window.roomScene = (() => {
         E.strip = make('<div class="rm-strip" id="room-strip"><b>24 hours</b><div class="rm-line" role="img"></div></div>');
         E.sign = make('<span class="rm-sign" aria-hidden="true" hidden>' + mark('fault') + '</span>');
         E.past = make('<div class="rm-past" hidden><b></b><button type="button">Back to now</button></div>');
+        E.facts = make('<p class="rm-facts"></p>');
+        E.also = make('<div class="rm-also"></div>');
         E.parts = make('<ul class="rm-parts" aria-label="The parts"></ul>');
         E.tools = make('<div class="rm-tools"></div>');
         E.pc = make('<section class="rm-pc" aria-labelledby="rm-pc-h"><h3 id="rm-pc-h">Server PC</h3><dl class="rm-pc-row"></dl></section>');
@@ -596,11 +639,11 @@ window.roomScene = (() => {
         E.leads = q('.rm-leads', E.stage);
         page.prepend(E.room);
         E.acts = q('.mt-head-actions', page);
-        E.text.append(q('.mt-header', page), band);
+        E.text.append(q('.mt-header', page), E.past, band);
         // Map and Live twin stand in one row with the gear and Check now
         E.acts.prepend(q('.mt-head', path));
         E.dock.firstElementChild.append(...['#mt-local', '#mt-fault-slot', '#mt-part-slot'].map((id) => q(id)).filter(Boolean));
-        E.stage.append(path, E.sign, E.past);
+        E.stage.append(path, E.sign);
         // this element of the product hears the clicks of the feed and the forecasts, so it stays around them
         E.under = q('#mt-side');
         E.under.classList.add('rm-under');
@@ -640,10 +683,18 @@ window.roomScene = (() => {
             phone: [E.text, E.stage, E.dock, E.parts, E.pc, E.strip, E.tools]
         }[mode];
         [E.parts, E.tools].forEach((el) => { if (!ORDER.includes(el)) el.remove(); });
-        E.room.append(...ORDER);
-        if (mode === 'phone') E.tools.append(E.acts);
-        else { q('.mt-header', E.text).append(E.acts); E.under.prepend(E.pc); }
+        move(() => {
+            E.room.append(...ORDER);
+            if (mode === 'phone') E.tools.append(E.acts);
+            else { q('.mt-header', E.text).append(E.acts); E.under.prepend(E.pc); }
+        });
         E.key = '';
+    }
+    // The keyboard stays where it is. Only when this script moved the very element that had it, that element gets it back
+    function move(fn) {
+        const had = document.activeElement;
+        fn();
+        if (had && had !== document.body && had.isConnected && document.activeElement !== had) had.focus({ preventScroll: true });
     }
     // on a phone the menu button stands in the header, and Logout stands at the end of the open menu
     function phoneFrame(on) {
@@ -677,13 +728,16 @@ window.roomScene = (() => {
         // a click on the drawing or on the list of a phone is a click on the name of the part
         const press = (id) => { const node = id && q('.mt-node[data-node="' + id + '"]'); if (node) node.click(); };
         E.scene.addEventListener('click', (event) => { const part = event.target.closest('.rs-part'); if (part) press(part.dataset.part); });
-        E.parts.addEventListener('click', (event) => { const b = event.target.closest('button'); if (b) press(b.dataset.part); });
+        [E.parts, E.also].forEach((el) => el.addEventListener('click', (event) => { const b = event.target.closest('button'); if (b) press(b.dataset.part); }));
+        // the product writes its panel new and our button in it goes: it only gets the keyboard back when nobody went elsewhere
+        document.addEventListener('focusin', (event) => { E.held = event.target === E.causes; });
+        document.addEventListener('pointerdown', (event) => { if (event.target !== E.causes) E.held = false; }, true);
         E.moreLocal.addEventListener('click', () => { const on = !('local' in E.dock.dataset); put(E.dock, 'local', on ? '' : null); E.moreLocal.setAttribute('aria-expanded', String(on)); fitDock(); });
         E.dock.addEventListener('click', (event) => { const b = event.target.closest('.rm-rest-b'); if (b) { b.parentElement.dataset.open = ''; fitDock(); } });
         E.dock.firstElementChild.addEventListener('scroll', edge, { passive: true });
         E.causes.addEventListener('click', () => { E.open = !('causes' in E.dock.dataset); fitDock(); setTimeout(showCauses, 300); });
         // an incident that is over opens its panel only for somebody who asked for it
-        page.addEventListener('click', (event) => { const at = event.target.closest('.mt-node, .mt-step, [data-act]'); if (at) setTimeout(() => { if (at.id !== 'mt-feed-all') E.ask = safe(() => mi.faultId, null); E.again(); }); });
+        page.addEventListener('click', (event) => { const at = event.target.closest('.mt-node, .mt-step, [data-act], .rm-also button'); if (at) setTimeout(() => { if (at.id !== 'mt-feed-all') E.ask = safe(() => mi.faultId, null); E.again(); }); });
         qa('#mt-map .mt-node').forEach((el) => ['pointerleave', 'blur'].forEach((k) => el.addEventListener(k, () => E.again())));
     }
 
@@ -698,8 +752,12 @@ window.roomScene = (() => {
     function paint() {
         if (!E.room || !E.room.offsetParent) return;
         paintStates();
+        const three = !!q('#mt-views.is-twin');
+        E.then = three ? saved() : null;
+        put(E.room, 'past', E.then ? '' : null);
         const fault = q('#mt-fault'), local = q('#mt-local'), id = safe(() => mi.faultId, null), inc = id ? safe(() => miIncident(id), null) : null;
-        const rests = !!inc && !!over(inc) && String(E.ask) !== String(id);
+        // only a fault that the newest check did not find any more waits for a click. One nobody looks for stays open here
+        const rests = !!inc && ['gone', 'fixed'].includes(over(inc)) && String(E.ask) !== String(id);
         const own = !!(fault && !fault.hidden && E.dock.contains(fault)) && !rests, away = !!(local && !local.hidden), open = own || away;
         put(E.room, 'dock', open ? '' : null);
         put(E.dock, 'rests', rests ? '' : null);
@@ -711,30 +769,35 @@ window.roomScene = (() => {
         E.focus = open ? focusPart() : null;
         put(E.room, 'focus', E.focus);
         // while a part has a fault or needs a look, the rest of the room steps back
-        const loud = E.focus && ['fault', 'look'].includes(E.state[E.focus]) ? E.focus : null;
+        const loud = E.focus && (['fault', 'look'].includes(E.state[E.focus]) || (E.state[E.focus] === 'unknown' && E.old.has(E.focus))) ? E.focus : null;
         E.loud = loud;
+        // the part that gets the plate on its pole
+        E.plate = E.bad || (loud && E.state[loud] !== 'fault' ? loud : null);
         put(E.room, 'fault', loud ? '' : null);
         qa('.rs-part, .rs-rail', E.scene).forEach((el) => { el.classList.toggle('is-dim', !!loud && el.dataset.part !== loud); if (el.dataset.part) el.classList.toggle('is-bad', el.dataset.part === E.bad); });
-        const picked = open ? safe(() => mi.part, null) : null, three = !!q('#mt-views.is-twin');
-        qa('#mt-map .mt-node').forEach((el) => { const n = el.dataset.node; put(el, 'dim', loud && n !== loud ? '' : null); put(el, 'loud', n === loud || n === E.bad ? '' : null); put(el, 'signed', (n === E.bad || (!E.bad && n === loud && E.state[n] === 'look')) && q('.rs-cam', E.scene) ? '' : null); put(el, 'picked', picked === n ? '' : null); });
+        const picked = open ? safe(() => mi.part, null) : null;
+        qa('#mt-map .mt-node').forEach((el) => { const n = el.dataset.node; put(el, 'dim', loud && n !== loud ? '' : null); put(el, 'loud', n === loud || n === E.bad ? '' : null); put(el, 'signed', n === E.plate && q('.rs-cam', E.scene) ? '' : null); put(el, 'picked', picked === n ? '' : null); });
         E.room.classList.toggle('is-3d', three);
         paintSay(open);
+        paintFacts(own, open);
         fitDock();
         place();
+        paintTwin(three);
+        paintAlso(own, open, three);
         paintStrip();
         paintFeed();
         paintPc();
         paintParts();
         foldSteps();
-        paintTwin(three);
         if (E.room.classList.contains('is-first')) requestAnimationFrame(() => requestAnimationFrame(() => E.room.classList.remove('is-first')));
     }
 
     // ---- the dock ---------------------------------------------------------------------------------------------------
     function paintDock(inc) {
         const said = safe(() => mt.band.v, null) || {};
-        // the answer beside the dock already names this incident, so the head of the dock only stays for a screen reader
-        put(E.room, 'told', inc && !over(inc) && String(said.incidentId) === String(inc.id) ? '' : null);
+        // The answer beside the dock already names this incident, so the head of the dock only stays for a screen reader. While
+        // the strip shows a past moment the answer is small, and the dock says itself that it is about now
+        put(E.room, 'told', inc && !E.then && !over(inc) && String(said.incidentId) === String(inc.id) ? '' : null);
         // "Check now" stands above, so its twin is a small round arrow with the same words for the mouse and a screen reader
         qa('.mt-flag .mt-btn[data-act="again"]', E.dock).forEach((b) => {
             const text = b.textContent.trim();
@@ -742,14 +805,41 @@ window.roomScene = (() => {
         });
         // the causes are folded behind a button of ours. The product writes its panel new, so the button comes back each time
         const adv = q('.mt-known .mt-adv', E.dock);
-        if (!adv) { if (E.causes.isConnected) E.causes.remove(); return; }
+        if (!adv) { E.held = false; if (E.causes.isConnected) E.causes.remove(); return; }
         if (adv.previousElementSibling === E.causes) return;
-        const held = E.held && !E.causes.isConnected;
-        adv.before(E.causes);
+        const held = E.held && !E.causes.isConnected && [document.body, null].includes(document.activeElement);
+        move(() => adv.before(E.causes));
         if (held) E.causes.focus({ preventScroll: true });
-        E.causes.onfocus = () => { E.held = true; };
-        E.dock.onfocusin = (event) => { E.held = event.target === E.causes; };
     }
+    // How old the answer is and how often the fault was found: two lines of the product, together in the facts of the dock.
+    // Without a dock the time stands under the answer, when the answer does not say it itself
+    function paintFacts(own, open) {
+        const known = own && q('.mt-known', E.dock), flag = known && q('.mt-flag', known), sub = (q('#mt-f-sub') || {}).textContent || '', at = (q('#mt-path-when') || {}).textContent || '';
+        const host = known || (open ? q('#mt-local .mt-local-top') : E.text);
+        // the answer can name the time itself: "the last check ran at 3:11 am"
+        const time = (/\d+:\d+/.exec(at) || [''])[0], double = known ? /Last checked/.test(sub) : host === E.text && !!time && q('#mt-band').textContent.includes(time);
+        const text = [known && 'told' in E.room.dataset ? sub : '', at && !double ? at + '.' : ''].filter(Boolean).join(' ');
+        if (!text || !host) { E.facts.remove(); return; }
+        if (E.facts.textContent !== text) E.facts.textContent = text;
+        if (flag ? flag.nextElementSibling !== E.facts : E.facts.parentElement !== host) { if (flag) flag.after(E.facts); else host.append(E.facts); }
+    }
+    const notFine = () => qa('#mt-map .mt-node:not(.is-gone)').map((el) => el.dataset.node).filter((id) => ['fault', 'look', 'expect'].includes(E.state[id]) || E.old.has(id));
+    // The names of such parts that the picture (lost) or the 3D view (far) does not show. Under the answer their line takes room
+    // itself, so there a name stays missing until a state or the window changes, and nothing jumps to and fro
+    function miss(key, ids) {
+        const same = JSON.stringify([E.mode, innerWidth, innerHeight, E.state, E.focus]), was = E[key];
+        E[key] = { same, ids: was && was.same === same && E.also.parentElement === E.text ? Array.from(new Set([...was.ids, ...ids])) : ids };
+    }
+    // A part that is not fine always has its name on the page. When the picture has no place for it, or shows another corner of
+    // the centre, the name stands in the dock, without a dock under the answer
+    function paintAlso(own, open, three) {
+        const out = (E[three ? 'far' : 'lost'] || { ids: [] }).ids, list = E.mode === 'phone' || E.then ? [] : qa('#mt-map .mt-node').filter((el) => out.includes(el.dataset.node));
+        const known = own && q('.mt-known', E.dock), host = known || (open ? E.dock.firstElementChild : E.text), was = E.also.isConnected && E.also.rmHtml;
+        write(E.also, list.map((el) => '<button type="button" data-part="' + el.dataset.node + '" data-mark="' + el.dataset.mark + '">' + mark(el.dataset.mark) + '<b>' + esc(nameOf(el)) + '</b><span>' + esc(el.dataset.word) + '</span></button>').join(''));
+        if (!list.length) E.also.remove(); else if (E.also.parentElement !== host) move(() => host.append(E.also));
+        if (open && (E.also.isConnected && E.also.rmHtml) !== was) fitDock();
+    }
+    const nameOf = (el) => (el.dataset.node === 'pc' ? 'Server PC' : (q('strong', el) || {}).textContent || '');
 
     // A long reason: its first sentence stays, the rest opens. The words are the product's, they are only put in two pieces
     function pieces() {
@@ -822,7 +912,8 @@ window.roomScene = (() => {
         const text = q('#mt-band .mt-band-text'), strong = text && q('strong', text), own = text && q('span', text);
         lines(q('.mt-tagline', E.text)); lines(q('.mt-title h2', E.text)); lines(strong);
         if (text && text.dataset.say) { const r = text.getBoundingClientRect(), s = strong.getBoundingClientRect(); add({ left: r.left, right: Math.min(r.right, r.left + wide(text.dataset.say, 400, 15)), top: s.bottom + 8, bottom: r.bottom, width: 9, height: r.bottom - s.bottom }, 40); } else if (text && text.dataset.say === undefined) lines(own, 40);
-        [q('.mt-band-ic', E.text), q('#mt-band-act'), q('#mt-pill')].forEach((el) => { if (el && el.offsetParent) add(el.getBoundingClientRect()); });
+        if (E.facts.parentElement === E.text) lines(E.facts);
+        [q('.mt-band-ic', E.text), q('#mt-band-act'), q('#mt-pill'), E.also.parentElement === E.text && E.also].forEach((el) => { if (el && el.offsetParent) add(el.getBoundingClientRect()); });
         if (E.acts.isConnected && !('dock' in E.room.dataset && E.mode === 'wide')) add(E.acts.getBoundingClientRect(), 8);
         return out.filter((b) => b.b > 0 && b.t < E.stage.clientHeight && b.l < E.stage.clientWidth).map((b) => ({ l: Math.max(0, b.l), t: Math.max(0, b.t), r: b.r, b: b.b }));
     }
@@ -859,13 +950,13 @@ window.roomScene = (() => {
         });
         // the row under the room has the title "Server PC" and its numbers, so a server PC that works needs no second one
         if (E.state.pc === 'ok') delete sizes.pc;
-        const key = JSON.stringify([w, h, keepOut, sizes, E.focus, E.bad, E.loud]);
+        const key = JSON.stringify([w, h, keepOut, sizes, E.focus, E.plate, E.state]);
         if (E.key === key) return;
         E.key = key;
-        const scene = q('.rs-cam', E.scene) ? drawing() : null;
-        // the plate on its pole marks a fault, and in the same way a part that needs a look
-        const plate = E.bad || (E.loud && E.state[E.loud] === 'look' ? E.loud : null);
-        const shot = scene && safe(() => shoot(scene, { w, h, keepOut, focus: E.focus, must: Object.keys(sizes).filter((id) => !['ok', 'unwatched', 'off', 'closed'].includes(E.state[id])), sign: plate || undefined }, sizes, phone), null), cam = shot && shot.cam;
+        const scene = q('.rs-cam', E.scene) ? drawing() : null, plate = E.plate, gets = Object.keys(sizes).filter((id) => E.state[id] === 'expect');
+        // Another set of parts that get nothing is another picture: the drawing keeps its camera for the same width and height,
+        // so a hundredth of a pixel makes it look again
+        const shot = scene && safe(() => shoot(scene, { w, h: h + gets.length / 100, keepOut, focus: E.focus, must: Object.keys(sizes).filter((id) => !['ok', 'unwatched', 'off', 'closed'].includes(E.state[id])), sign: plate || undefined }, sizes, phone), null), cam = shot && shot.cam;
         if (cam) q('.rs-cam', E.scene).style.transform = 'translate(' + cam.x.toFixed(1) + 'px,' + cam.y.toFixed(1) + 'px) scale(' + cam.k.toFixed(4) + ')';
         // quiet parts that would lie behind the words step out of the picture, and so does a part of which only a thin edge would show
         const edge = (id) => { const b = id && id !== 'pc' && id !== E.bad && id !== E.focus && safe(() => scene.box(cam, id), null); return !!b && Math.max(0, Math.min(w, b.x + b.w) - Math.max(0, b.x)) * Math.max(0, Math.min(h, b.y + b.h) - Math.max(0, b.y)) < b.w * b.h * 0.12; };
@@ -893,9 +984,7 @@ window.roomScene = (() => {
         if (sign) q('.room-mark', E.sign).dataset.mark = E.state[plate];
         E.sign.hidden = !sign;
         if (sign) E.sign.style.transform = 'translate(' + Math.round(sign.x) + 'px,' + Math.round(sign.y) + 'px)';
-        // when the name of a part that gets nothing found no place, the dock says that part again
-        put(E.room, 'gaps', nodes.some((el) => 'lost' in el.dataset && el.dataset.mark === 'expect') ? '' : null);
-        E.at = { cam, at, sizes, sign, keepOut };
+        miss('lost', phone ? [] : notFine().filter((id) => !at[id]));
     }
 
     // the camera, then the names. The drawing keeps the sign of a fault and the name of its part together as one unit
@@ -925,7 +1014,7 @@ window.roomScene = (() => {
     function paintParts() {
         if (E.mode !== 'phone') return;
         const FIRST = ['fault', 'look', 'expect', 'back'], rank = (s) => (FIRST.indexOf(s) + 1 || 9);
-        const list = qa('#mt-map .mt-node').filter((el) => !el.classList.contains('is-gone') && (el.dataset.node !== 'pc' || E.state.pc === 'fault' || E.state.pc === 'look')).map((el) => ({ id: el.dataset.node, s: el.dataset.mark, word: el.dataset.word, name: el.dataset.node === 'pc' ? 'Server PC' : (q('strong', el) || {}).textContent, more: el.getAttribute('aria-label') || '' }));
+        const list = qa('#mt-map .mt-node').filter((el) => !el.classList.contains('is-gone') && (el.dataset.node !== 'pc' || E.state.pc === 'fault' || E.state.pc === 'look')).map((el) => { const id = el.dataset.node, [s, word] = (E.then && E.then.parts[id]) || [el.dataset.mark, el.dataset.word]; return { id, s, word, name: nameOf(el) }; });
         list.sort((a, b) => rank(a.s) - rank(b.s));
         write(E.parts, list.map((p) => '<li><button type="button" data-part="' + p.id + '" data-mark="' + p.s + '">' + mark(p.s) + '<span><b>' + esc(p.name) + '</b>' + esc(p.word) + '</span></button></li>').join(''));
     }
@@ -936,6 +1025,9 @@ window.roomScene = (() => {
         if (!W) return;
         const at = (t) => ((t - from) / DAY) * 100, px = (t) => ((t - from) / DAY) * W, out = [], said = [];
         const line = safe(() => (mt.overview && typeof mt.overview.line.blocks === 'string' ? mt.overview.line : null), null);
+        // A block of 3 hours has one colour, also when its newest check is long ago. The line stops at that check: nothing is
+        // known about the time after it
+        const newest = safe(() => Date.parse(mt.overview.lastRun.at), NaN), until = Number.isFinite(newest) && px(now) - px(newest) > 2 ? newest : now;
         const begin = line ? Date.parse(line.from) : NaN, since = line && line.since ? Date.parse(line.since) : NaN;
         // one stretch for each run of blocks with the same answer. A block with no answer stays "nothing recorded"
         const parts = [];
@@ -945,7 +1037,7 @@ window.roomScene = (() => {
             Array.from(line.blocks).forEach((c, i) => {
                 const a = begin + i * line.blockMs, b = a + line.blockMs, k = { o: 'ok', w: 'warn', d: 'bad' }[c] || 'none';
                 if (k === 'none' || first >= b) add('none', a, b);
-                else { add('none', a, Math.max(a, first)); add(k, Math.max(a, first), b); }
+                else { add('none', a, Math.max(a, first)); add(k, Math.max(a, first), Math.min(b, until)); add('none', Math.max(a, until), b); }
             });
         } else add('none', from, now);
         parts.forEach((p) => out.push('<i class="rm-seg" data-k="' + p.k + '" style="left:' + at(p.a).toFixed(3) + '%;width:' + (((p.b - p.a) / DAY) * 100).toFixed(3) + '%"></i>'));
@@ -961,33 +1053,44 @@ window.roomScene = (() => {
         // since when. One that the newest check did not find any more ends at the last time it was found
         const main = safe(() => String(mi.faultId || mt.band.v.incidentId || ''), ''), beside = 'dock' in E.room.dataset && E.mode === 'wide';
         const list = safe(() => incidentsList, []).filter((i) => i && !i.test && i.verdict !== 'false-alarm').map((i) => {
-            const a = Date.parse(i.opened_at), done = i.status === 'resolved', gone = !done && !!over(i), b = done ? Date.parse(i.resolved_at) : gone ? Date.parse(i.last_seen_at) : now;
-            return { id: String(i.id), a, b: Number.isFinite(b) ? b : a, done, gone, me: beside && !gone && String(i.id) === main, k: i.severity === 'critical' ? 'bad' : 'look', name: safe(() => incidentText(String(i.title || '')), String(i.title || '')).replace(/\s*\([^)]*\)\s*$/, '') };
+            const a = Date.parse(i.opened_at), done = i.status === 'resolved', lost = done && safe(() => miEndUnknown(i), false), gone = !done && !!over(i), b = done ? Date.parse(i.resolved_at) : gone ? Date.parse(i.last_seen_at) : now;
+            return { id: String(i.id), a, b: Number.isFinite(b) ? b : a, done, lost, gone, me: beside && !gone && String(i.id) === main, k: i.severity === 'critical' ? 'bad' : 'look', name: safe(() => incidentText(String(i.title || '')), String(i.title || '')).replace(/\s*\([^)]*\)\s*$/, '') };
         }).filter((i) => Number.isFinite(i.a) && i.b >= from).sort((x, y) => x.a - y.a);
         const taken = [];
         E.since = new Set();
         const free = (a, b) => a >= 0 && b <= W && taken.every(([c, d]) => b + 16 < c || a > d + 16);
-        list.slice().reverse().forEach((i) => {
+        // The red blocks come last, so a fault is never under something smaller. The words go first to the incident of the
+        // answer, then to what is still open, then to the newest
+        const draw = (i) => out.push('<i class="rm-block" data-k="' + i.k + '" style="left:min(' + at(Math.max(i.a, from)).toFixed(3) + '%,calc(100% - 6px));width:' + (((i.b - Math.max(i.a, from)) / DAY) * 100).toFixed(3) + '%"></i>');
+        ['look', 'bad'].forEach((k) => list.filter((i) => i.k === k).forEach(draw));
+        const first = (i) => (i.id === main ? 2 : 0) + (i.done || i.gone ? 0 : 1);
+        list.slice().reverse().sort((x, y) => first(y) - first(x)).forEach((i) => {
             const a = Math.max(i.a, from), when = i.a < from ? 'since before' : 'since ' + clock(i.a), full = i.name + (i.gone ? ' from ' + clock(i.a) + ', last found ' + clock(i.b) : i.done ? '' : ' ' + when);
-            const text = i.me ? when : i.gone ? i.name + ', last found ' + clock(i.b) : full, w = wide(text, 600, 13), x = px(a), end = Math.max(px(i.b), x + 6);
-            out.push('<i class="rm-block" data-k="' + i.k + '" style="left:min(' + at(a).toFixed(3) + '%,calc(100% - 6px));width:' + (((i.b - a) / DAY) * 100).toFixed(3) + '%"></i>');
-            if (i.done || i.gone) out.push('<i class="rm-tick" style="left:' + at(i.b).toFixed(3) + '%"></i>');
+            const text = i.me ? when : i.gone ? i.name + ', last found ' + clock(i.b) : i.lost ? i.name + ', end not known' : full, w = wide(text, 600, 13), x = px(a), end = Math.max(px(i.b), x + 6);
+            // the upright line is the end, so an end that nobody knows gets none
+            if ((i.done && !i.lost) || i.gone) out.push('<i class="rm-tick" style="left:' + at(i.b).toFixed(3) + '%"></i>');
             const spot = [x, end - w, W - w].find((s) => free(s, s + w));
             if (spot !== undefined) { taken.push([spot, spot + w]); if (!i.done && !i.gone && i.a >= from) E.since.add(i.id); out.push('<span class="rm-say" data-k="' + i.k + '" style="' + (spot + w > W - 2 ? 'right:0' : 'left:' + ((spot / W) * 100).toFixed(3) + '%') + '">' + esc(text) + '</span>'); }
-            said.push(full + (i.done ? ', ended ' + clock(i.b) : ''));
+            said.push(full + (i.lost ? ', last failed check ' + clock(i.b) + ', its end is not known' : i.done ? ', ended ' + clock(i.b) : ''));
         });
-        // lime is a real event: one dot for each feedback
-        const dots = safe(() => Array.from(rf.traces.values()).map((t) => Date.parse(t.received_at)), []).filter((t) => t >= from && t <= now);
+        // Lime is a real event: one dot for each feedback. The page holds only the newest ones (RF_LIMIT), so a full list says
+        // where it begins. The playback has the feedback of its own 24 hours
+        const old = E.then && safe(() => mt.play.data, null), read = old ? Array.isArray(old.journeys) : safe(() => rf.loaded && !rf.failed, false);
+        const all = !read ? [] : old ? safe(() => maintenancePlayback.journeyTimes(old, from, now), []) : safe(() => Array.from(rf.traces.values()).map((t) => Date.parse(t.received_at)), []);
+        const dots = all.filter((t) => t >= from && t <= now), full = !old && dots.length > 0 && dots.length === all.length && all.length >= safe(() => RF_LIMIT, Infinity), part = 'newest ' + dots.length + ' feedback';
         dots.forEach((t) => out.push('<i class="rm-dot" style="left:' + at(t).toFixed(3) + '%"></i>'));
         // the stretch with nothing in it says so once, in words
         const none = parts.filter((p) => p.k === 'none').sort((x, y) => y.b - y.a - (x.b - x.a))[0];
         if (none) {
             const last = none.b >= now - 1000, texts = !line ? ['Not known: the checks could not be read', 'Not known'] : none.a > from + 1000 ? ['Nothing recorded from ' + clock(none.a) + ' to ' + clock(none.b), 'Nothing recorded'] : last ? ['Nothing recorded in these 24 hours', 'Nothing recorded'] : ['Recorded since ' + clock(none.b)];
             const x = Math.max(px(none.a), 0), text = texts.find((t) => free(x, x + wide(t, 400, 13)));
-            if (text) out.push('<span class="rm-say" style="left:' + ((x / W) * 100).toFixed(3) + '%">' + esc(text) + '</span>');
+            if (text) { taken.push([x, x + wide(text, 400, 13)]); out.push('<span class="rm-say" style="left:' + ((x / W) * 100).toFixed(3) + '%">' + esc(text) + '</span>'); }
             said.unshift(texts[0]);
         }
-        if (dots.length) said.push(dots.length + ' feedback');
+        const gap = parts[parts.length - 1];
+        if (line && gap && gap.k === 'none' && gap !== none && until < now) said.push('No check since ' + clock(until));
+        if (full) { const x = px(Math.min(...dots)), w = wide(part, 400, 13), spot = [x, W - w].find((l) => free(l, l + w)); if (spot !== undefined) out.push('<span class="rm-say" style="left:' + ((spot / W) * 100).toFixed(3) + '%">' + part + '</span>'); }
+        if (dots.length) said.push(full ? 'Only the ' + part + ', older ones are not drawn' : dots.length + ' feedback'); else if (!read) said.push('The feedback could not be read');
         write(box, out.join(''));
         const label = 'The last 24 hours. ' + said.join('. ') + '.';
         if (box.getAttribute('aria-label') !== label) box.setAttribute('aria-label', label);
@@ -996,13 +1099,13 @@ window.roomScene = (() => {
     // The rows of the feed. An open incident tells its fix in the dock and its time on the strip, so its row is only its name.
     // The checks of today say which one is missing, in the sentence the product has for it
     function paintFeed() {
-        const gaps = safe(() => mt.band.v.gaps, null) || [];
+        const gaps = missing(), named = (why) => gaps.filter((m) => (m.why === 'not-set-up') === why).map((m) => safe(() => maintenanceVerdict.NAME[m.step], m.step)), rest = [named(false).join(' and ') + ' could not be checked', named(true).join(' and ') + ' is not set up'].filter((t) => !t.startsWith(' ')).join('. ');
         qa('#mt-feed-list .mt-row').forEach((el) => {
             const tx = q('.mt-row-tx', el), at = q('time', el);
             if (!tx) return;
             const sum = /^(\d+) of (\d+) checks passed$/.exec((q('b', tx) || {}).textContent || ''), own = el.dataset.kind === 'bad' && el.dataset.inc && at, told = own && E.since.has(String(el.dataset.inc));
-            const rest = sum && !el.dataset.inc && at && /could not be checked[.]?$/.test(tx.textContent.trim()) && gaps.length === sum[2] - sum[1];
-            put(tx, 'when', rest ? at.textContent + '. ' + gaps.join(' ').replace(/[.]$/, '') : own && !told ? 'Since ' + at.textContent : null);
+            const less = sum && !el.dataset.inc && at && /could not be checked[.]?$/.test(tx.textContent.trim()) && gaps.length === sum[2] - sum[1];
+            put(tx, 'when', less ? at.textContent + '. ' + rest : own && !told ? 'Since ' + at.textContent : null);
             put(tx, 'only', told ? '' : null);
             // "(2 checks in a row)" stands under "What was found"
             put(tx, 'name', told && q('.mt-known .mt-flag', E.dock) ? q('b', tx).textContent.replace(/\s*\([^)]*\)\s*$/, '') : null);
@@ -1042,30 +1145,59 @@ window.roomScene = (() => {
     // the playback of the product needs its 3D view
     const mtHasGl = () => { if (E.gl === undefined) E.gl = safe(() => mtHasWebGL(), false); return E.gl; };
 
+    // A saved moment: the states that the product paints for it, for the list of the phone. The 3D view reads the same moment
+    // itself. null while the page shows now
+    function saved() {
+        const p = safe(() => mt.play, null);
+        if (!p || !p.data || !Number.isFinite(p.t)) return null;
+        if (E.then && E.then.data === p.data && E.then.t === p.t) return E.then;
+        const m = safe(() => maintenancePlayback.model(p.data, p.t, { tones: typeof mtIncidentTones === 'function' ? mtIncidentTones : null }), null);
+        if (!m) return null;
+        const none = { back: new Set(), old: new Set(), late: {} }, parts = Object.fromEntries(Object.keys(m.nodes).map((id) => [id, stateOf(id, m.nodes[id], none)])), wall = m.twin.parts.tree;
+        // the wall has its saved words in the 3D part of the model only: "Not recorded then", "No screen seen yet"
+        if (wall && wall.s === 'off' && !/^not monitored/i.test(wall.sub)) parts.tree = ['unknown', wall.sub];
+        return { data: p.data, t: p.t, parts };
+    }
+
     // ---- the 3D view in the place of the drawing, and the playback of the product in the strip ------------------------
     function paintTwin(three) {
         const twin = safe(() => mt.twin, null), box = q('.mt-play'), large = q('#mt-twin-large'), foot = q('.mt-twin-foot');
-        if (three && twin) {
-            const keep = [q('.mt-tagline', E.text), q('.mt-title h2', E.text), q('#mt-band .mt-band-ic'), q('#mt-band .mt-band-text'), q('#mt-band-act'), foot, E.past, E.acts].filter((el) => el && el.offsetParent);
-            safe(() => twin.setAvoid(keep));
-            // the 3D view paints the same states as the names here, "Working again" too
-            Object.keys(E.state).forEach((id) => safe(() => twin.setSign(id, E.state[id])));
-            if (E.near !== (E.focus || '')) { E.near = E.focus || ''; safe(() => twin.focus(E.focus || null)); }
-        } else E.near = undefined;
-        if (box && large && foot) { const home = large.open ? foot : E.strip; if (box.parentElement !== home) home.append(box); }
-        // a past moment: a dashed frame around the room and a plain sentence, so nobody reads it as now
+        // A past moment: a dashed frame around the room and a plain sentence in the place of the answer, so nobody reads it as
+        // now. Without a saved moment the picture is of now, and the line says why
         const p = three ? safe(() => mt.play, null) : null;
-        put(E.room, 'past', p ? '' : null);
+        if (p) {
+            const t = E.then && E.then.t, why = ((q('.mt-play-say') || {}).textContent || '').trim();
+            const text = t ? 'You are looking at ' + (Date.now() - t > DAY - HOUR ? safe(() => mtPlayClock(t), clock(t)) : clock(t)) : why && !/^Loading/.test(why) ? why : 'Reading the saved moments';
+            if (q('b', E.past).textContent !== text) q('b', E.past).textContent = text;
+        } else if (!E.asks) E.want = null;
         E.past.hidden = !p;
-        if (p) { const text = Number.isFinite(p.t) ? 'You are looking at ' + (Date.now() - p.t > DAY - HOUR ? safe(() => mtPlayClock(p.t), clock(p.t)) : clock(p.t)) : 'Reading the saved moments'; if (q('b', E.past).textContent !== text) q('b', E.past).textContent = text; } else if (!E.asks) E.want = null;
+        if (three && twin) {
+            const keep = [q('.mt-tagline', E.text), q('.mt-title h2', E.text), q('#mt-band .mt-band-ic'), q('#mt-band .mt-band-text'), q('#mt-band-act'), foot, E.past, E.facts, E.also, E.acts, q('.mt-play-inc')].filter((el) => el && el.offsetParent && E.room.contains(el) && !E.dock.contains(el));
+            safe(() => twin.setAvoid(keep));
+            // The 3D view paints the same states as the names here, "Working again" too. At a saved moment it drops these signs
+            // and paints the moment itself, so all of them are sent each time, and the camera leaves the fault of today
+            Object.keys(E.state).forEach((id) => safe(() => twin.setSign(id, E.state[id])));
+            const near = (!E.then && E.focus) || '';
+            if (E.near !== near) { E.near = near; safe(() => twin.focus(near || null)); }
+            // which names the camera shows is known when it has arrived
+            if (!E.seen) { E.seen = true; safe(() => twin.onView(E.again)); }
+            const shown = new Set(qa('#mt-twin .lab[data-part]:not([hidden], .is-out)').map((el) => safe(() => MT_TWIN_PART[el.dataset.part], '') || 'tablets'));
+            miss('far', notFine().filter((id) => !shown.has(id)));
+        } else E.near = undefined;
+        if (box && large && foot) { const home = large.open ? foot : E.strip; if (box.parentElement !== home) move(() => home.append(box)); }
     }
 
     // ---- the server PC: the readings that the page shows on its map --------------------------------------------------
+    // One high reading is no fault: how high and how long is decided by the detectors and by the disk check of the product,
+    // with the limits that a System Admin set. So the sign comes from them and never from the number
     function paintPc() {
-        const NAME = { cpu: 'CPU', mem: 'Memory', gpu: 'GPU', disk: 'Disk' };
+        const NAME = { cpu: 'CPU', mem: 'Memory', gpu: 'GPU', disk: 'Disk' }, KEY = { cpu: 'cpu', memory: 'mem', gpu: 'gpu' }, sign = {};
+        const flag = (k, bad) => { if (k && sign[k] !== 'fault') sign[k] = bad ? 'fault' : 'look'; };
+        const disk = safe(() => mt.health.find((c) => c.key === 'disk').status, '');
+        if (['warn', 'down'].includes(disk)) flag('disk', disk === 'down');
+        safe(() => miOpen(), []).forEach((i) => { if (!i.test && !over(i) && safe(() => MI_PC.includes(i.detector), false)) flag(i.detector === 'disk' ? 'disk' : KEY[i.subject], i.severity === 'critical'); });
         write(q('.rm-pc-row', E.pc), Object.keys(NAME).map((k) => {
-            const b = q('#mt-map .mt-hw[data-k="' + k + '"] b'), n = b ? parseInt(b.dataset.v || b.textContent, 10) : NaN, known = Number.isFinite(n);
-            const s = !known ? null : n >= 95 ? 'fault' : n >= 85 ? 'look' : null;
+            const b = q('#mt-map .mt-hw[data-k="' + k + '"] b'), n = b ? parseInt(b.dataset.v || b.textContent, 10) : NaN, known = Number.isFinite(n), s = sign[k];
             return '<div' + (s ? ' data-mark="' + s + '"' : '') + '><dt>' + NAME[k] + '</dt><dd' + (known ? '' : ' data-none') + '>' + (known ? n + '%' : 'Not known') + '</dd>' +
                 (known ? '<span class="rm-bar" aria-hidden="true"><u style="width:' + n + '%"></u></span>' : '<span class="rm-bar" data-none aria-hidden="true"></span>') + (s ? '<span class="rm-word" title="' + WORD[s] + '">' + mark(s) + WORD[s] + '</span>' : '') + '</div>';
         }).join(''));
@@ -1085,8 +1217,8 @@ window.roomScene = (() => {
     }
 
     // The header has its state on every page, the room only once the Maintenance page was built by the product. That may be
-    // long before or long after this script comes, so it looks at once, at every change of the page, and twice a second
-    // until the room stands. One step that fails is written to the console and stops no other step
+    // long before or long after this script comes, so it looks at once and then at every change inside that page, until the
+    // room stands. One step that fails is written to the console and stops no other step
     const step = (fn) => { try { return fn(); } catch (error) { console.error('room:', error); return undefined; } };
     function start() {
         const dot = q('#mt-status'), page = q('#maintenance-page');
@@ -1094,6 +1226,7 @@ window.roomScene = (() => {
         step(hush);
         new MutationObserver(hush).observe(document.head, { childList: true });
         if (dot) new MutationObserver(() => step(paintStates)).observe(dot, { attributes: true, subtree: true, childList: true, characterData: true, attributeFilter: ['data-s', 'hidden'] });
+        if (dot && q('#incidents-nav-badge')) new MutationObserver(() => step(paintStates)).observe(q('#incidents-nav-badge'), { attributes: true, attributeFilter: ['hidden'] });
         step(arrange);
         window.addEventListener('resize', () => arrange());
         // the shortcut is not printed in the field any more, so the field says it to the mouse
@@ -1106,16 +1239,14 @@ window.roomScene = (() => {
             new MutationObserver(fitMenu).observe(menu, { subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
         }
         step(paintStates);
-        let watch = null, timer = 0;
+        let watch = null;
         const look = () => {
             if (!step(build)) return;
             if (watch) watch.disconnect();
-            clearInterval(timer);
             step(paint);
         };
         watch = new MutationObserver(look);
         watch.observe(page || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-        timer = setInterval(look, 500);
         look();
     }
     window.roomLook = { paint: () => paint(), isCut, E };

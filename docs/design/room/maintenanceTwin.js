@@ -865,7 +865,9 @@ function playEvent(ev, onStep) {
 export function play(list, onStep) {
     if (!shown || document.hidden || !Array.isArray(list)) return;
     const my = traceRun;
-    for (const ev of list) {
+    for (const one of list) {
+        // the tablet stands by its name now, not by its place in the list of the product
+        const ev = one.kind === 'beat' ? { ...one, stand: SEAT[one.stand] || one.stand } : one;
         wait(ev.delay || 0).then(() => { if (my === traceRun && shown) playEvent(ev, onStep); });
     }
 }
@@ -981,6 +983,7 @@ const BAD = 4000;
 // a label over more than a third of another part's box hides that part's state, so that place is not good either
 const COVER = 1 / 3;
 const URGENT = ['fault', 'look', 'expect'];
+let crowded = 0;    // how many names that somebody has to see found no free place
 // one round: each label in turn takes its cheapest place; returns the summed cost and the label worst off
 function arrangeOnce(vis, heads, rects) {
     const taken = heads.slice();
@@ -1044,6 +1047,7 @@ function arrange() {
         order = [...order.filter((L) => SIGNS.has(L.key)), r.worst, ...order.filter((L) => L !== r.worst && !SIGNS.has(L.key))];
     }
     // a name without a free place is left out. One whose part needs somebody may cover another, but never leaves the stage
+    crowded = keep ? keep.boxes.filter(([L, , c]) => c >= BAD && URGENT.includes(PARTS[L.key].kind)).length : 0;
     if (keep) for (const [L, b, c] of keep.boxes) {
         const cut = b.l < 0 || b.t < 0 || b.r > W || b.b > H;
         L.box = c >= BAD && (cut || !URGENT.includes(PARTS[L.key].kind)) ? null : b;
@@ -1145,14 +1149,88 @@ function setAvoid(el) {
 // line: the ring on the floor
 const LINE = { ok: 'solid', back: 'solid', look: 'solid', fault: 'solid', unwatched: 'dot', expect: 'dot', check: 'dash', unknown: 'dash', closed: 'dash', off: 'dash' };
 const TONE = { ok: 'green', back: 'green', look: 'amber', expect: 'amber', fault: 'red' };
-const UNWATCHED = ['tree', 'pledge', 'archive'];
-function kindOf(id, v, s) {
+const NEEDY = ['tree', 'pledge', 'archive'];    // they only need others
+const OWN = { ok: 'ok', warn: 'look', fail: 'fault', closed: 'closed' };
+// box: the box of this part on the map. The product watches the tree wall by its leaves: then the box has words of its
+// own, and they count here too. "Not monitored" is only what the product itself calls so
+function kindOf(id, v, s, box) {
     const said = v.sub || '';
-    if (s === 'warn' && UNWATCHED.includes(id) && /cannot|server down/i.test(said)) return 'expect';
+    if (s === 'warn' && NEEDY.includes(id) && /cannot|server down/i.test(said)) return 'expect';
+    if (box && box.own) return OWN[box.s] || 'unknown';
     if (s !== 'off') return { ok: 'ok', warn: 'look', bad: 'fault' }[s];
     if (/^(closed|opens)/i.test(said)) return 'closed';
     if (/^(switched off|not set up)/i.test(said)) return 'off';
-    return UNWATCHED.includes(id) ? 'unwatched' : 'unknown';
+    return /^not monitored/i.test(said) || (id === 'tree' && box && /^not monitored/i.test(box.line)) ? 'unwatched' : 'unknown';
+}
+// why a part needs a look, in the short words of the product and by the rule of the flat picture: "CPU 91%, memory 24%"
+const whyOf = (v, box) => [box && box.line, box && box.title, v.sub].find((t) => t && t.length < 27 && !/^(needs a look|(\d+ )?faults? open)$/i.test(t)) || '';
+
+// What the page keeps beside the drawing. Without it the scene goes by its model alone.
+// A past moment only shows what was saved for it: the signs and the part in focus that the page names are the ones of now
+const past = () => { try { return !!mt.play; } catch { return false; } };
+const MAP = { db: 'database', hw: 'pc' };
+// the boxes of the map at the moment that is painted, with their short lines
+function boxesThen() {
+    try {
+        const p = mt.play;
+        if (!p) return mt.twinIn.nodes;
+        const boxes = { ...maintenancePlayback.model(p.data, p.t, { tones: mtIncidentTones }).nodes };
+        delete boxes.tree;    // what a wall page showed is not in the saved walks, so its box knows nothing of then
+        return boxes;
+    } catch { return {}; }
+}
+function devices() {
+    try { return mt.health.find((c) => c.key === 'tablets').detail.devices.filter((d) => d && d.device_id); } catch { return []; }
+}
+// The names on the stands. A real name stays. A tablet without one gets a number that belongs to the device, never to its
+// place in the list, which changes when it goes silent. Once some tablet has a name the product calls the ones without
+// "other devices": they are often the phones of visitors, so no such device is taken for a tablet of the centre
+const NUMBERS = new Map();
+const low = (t) => String(t || '').trim().toLowerCase();
+const BY_NAME = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+function number(d) {
+    if (!NUMBERS.has(d.device_id)) {
+        const used = new Set(NUMBERS.values());
+        let n = 1;
+        while (used.has(n)) n++;
+        NUMBERS.set(d.device_id, n);
+    }
+    return NUMBERS.get(d.device_id);
+}
+// the names for the stands in use, on: their ids. Each as [name, true when a person or the device gave it]
+function tabletNames(on, parts) {
+    const all = devices(), real = new Set(all.filter((d) => d.name).map((d) => low(d.name))), titles = on.map((id) => low(parts[id].title));
+    if (past()) {
+        // A saved moment keeps no device: one without a name was saved as "Tablet" and its place in the list of then.
+        // Which one it was is not known, so it gets no number
+        const made = on.map((id, i) => titles[i] === 'tablet ' + id[1] && (!real.has(titles[i]) || titles.indexOf(titles[i]) !== titles.lastIndexOf(titles[i])));
+        const word = real.size || made.includes(false) ? 'Other device' : 'Tablet';
+        return on.map((id, i) => (made[i] ? [word, false] : [parts[id].title, true]));
+    }
+    // the first one that ever reported is number 1, so a new load of the page counts the same way. A device that got a name
+    // or left the list gives its number back
+    const since = (d) => Date.parse(d.first_seen) || 0, bare = all.filter((d) => !d.name);
+    if (all.length) for (const id of [...NUMBERS.keys()]) if (!bare.some((d) => d.device_id === id)) NUMBERS.delete(id);
+    bare.sort((a, b) => since(a) - since(b) || (a.device_id < b.device_id ? -1 : 1)).forEach(number);
+    const row = all.slice().sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));    // the order of the product
+    return on.map((id) => {
+        const title = parts[id].title, d = row[id[1] - 1] || {};
+        // the name the device gives itself, when nothing else is called so
+        const own = d.label && title === d.label && !/^(tablet|other)/i.test(title) && !real.has(low(title)) && all.filter((x) => low(x.label) === low(title)).length === 1;
+        if (own || d.name === title || (title !== d.label && title !== d.device_id && !/^dev-/i.test(title))) return [title, true];
+        const n = number({ device_id: d.device_id || title });
+        return [!real.size ? 'Tablet ' + n : 'Other device' + (n > 1 ? ' ' + n : ''), false];
+    });
+}
+// The product puts the ones that report first, so a tablet that goes silent would change its stand and its name would
+// jump. Here the stands go by the names. SEAT: from the stand of the product to the one of the scene
+const SEAT = {};
+function seated(parts) {
+    const on = ['t1', 't2', 't3'].filter((id) => parts[id] && !parts[id].hidden), names = tabletNames(on, parts), out = { ...parts };
+    on.map((id, i) => ({ id, name: names[i][0], given: names[i][1] }))
+        .sort((a, b) => b.given - a.given || BY_NAME.compare(a.name, b.name))
+        .forEach((x, i) => { SEAT[x.id] = on[i]; out[on[i]] = { ...parts[x.id], title: x.name, em: parts[on[i]].em }; });
+    return out;
 }
 // a label is the sign of the state and the name in one line. The state in words stays in it for a screen reader; every
 // text goes in with textContent only, because a tablet names itself when it reports
@@ -1167,7 +1245,9 @@ function mkLabel(key, anchor, dirs, title) {
     const t = document.createElement('span');
     t.className = 'tt';
     t.textContent = title;
+    // the reason beside the name is for the eye, the words below say it too
     const e = document.createElement('em');
+    e.setAttribute('aria-hidden', 'true');
     if (key !== 'hw') b.append(i);
     b.append(t, e);
     const s = document.createElement('span');
@@ -1175,7 +1255,7 @@ function mkLabel(key, anchor, dirs, title) {
     el.append(b, s);
     labelsEl.appendChild(el);
     const line = linesEl.appendChild(document.createElementNS(NS, 'line'));
-    const L = { key, el, i, t, e, s, line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: dirs.split(' '), x: 0, y: 0, on: false, out: false, w: 0, h: 0, fw: -1, fh: -1, box: null };
+    const L = { key, el, i, t, e, s, words: [], line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: dirs.split(' '), x: 0, y: 0, on: false, out: false, w: 0, h: 0, fw: -1, fh: -1, box: null };
     LABELS.set(key, L);
     placeOne(L);
     return L;
@@ -1188,10 +1268,10 @@ function setLabel(key, v) {
         const next = text === null || text === undefined ? '' : String(text);
         if (node.textContent !== next) { node.textContent = next; changed = true; }
     };
-    // a tablet nobody named reports a long id, which says nothing to staff: it gets its number
-    if (v.title !== undefined) put(L.t, /^t\d$/.test(key) && /^dev-/i.test(v.title) ? 'Tablet ' + key[1] : v.title);
-    // the scene shows a name and a sign. What else is known goes to the words for a screen reader
-    put(L.s, [v.em, v.sub].filter(Boolean).join(', '));
+    if (v.title !== undefined) put(L.t, v.title);
+    // the scene shows a name and a sign, and the reason of a "Needs a look" (setWhy). What else is known goes to the
+    // words for a screen reader
+    L.words = [v.em, v.sub].filter(Boolean);
     if (L.el.hidden !== !!v.hidden) { L.el.hidden = !!v.hidden; changed = true; }
     return changed;
 }
@@ -1214,11 +1294,14 @@ function buildLabels() {
 
 // kind: the sign, when it says more than the four states of the scene (a part no check watches, closed)
 const forced = new Map();
+let then = false;    // a past moment is painted
+// "Not monitored" is not taken for a part that the product does watch (own)
+const signOf = (id, kind) => { const k = then ? null : forced.get(id); return k && !(k === 'unwatched' && PARTS[id].own) ? k : kind; };
 function setStatus(id, s, kind = 'unknown') {
     const p = PARTS[id];
     p.status = s;
     p.said = kind;
-    const k = forced.get(id) || kind, was = p.kind;
+    const k = signOf(id, kind), was = p.kind;
     p.kind = k;
     const key = TONE[k] || 'graphite';
     for (const [name, m] of Object.entries(p.rings)) m.visible = name === LINE[k];
@@ -1232,11 +1315,43 @@ function setStatus(id, s, kind = 'unknown') {
         L.el.style.setProperty('--c', 'var(--tw-' + key + ')');
         L.line.style.setProperty('--c', 'var(--tw-' + key + ')');
     }
+    setWhy(id);
     invalidate();
 }
+// the reason stands beside the name only while the sign asks for a look
+function setWhy(id) {
+    const L = LABELS.get(id), text = PARTS[id].kind === 'look' && PARTS[id].why || '';
+    if (!L) return;
+    const words = (L.words.includes(text) ? L.words : [...L.words, text]).filter(Boolean).join(', ');
+    if (L.s.textContent !== words) L.s.textContent = words;
+    if (L.e.textContent === text) return;
+    // a new one is shown, and the camera makes room for it. One that only changed stays as it is (see settle)
+    if (!L.e.textContent) L.e.hidden = false;
+    L.e.textContent = text;
+    queueLayout();
+}
+function reasons(on) {
+    let changed = false;
+    for (const L of LABELS.values()) if (L.e.textContent && L.e.hidden === on) { L.e.hidden = !on; changed = true; }
+    return changed;
+}
+// Where the signs that ask for somebody would cover each other, they go without their reasons, but only when that gives
+// one of them a free place
+function withReasons(place) {
+    reasons(true);
+    place();
+    const n = crowded;
+    if (!n || !reasons(false)) return;
+    place();
+    if (crowded < n) return;
+    reasons(true);
+    place();
+}
 // The page knows more than the scene: "Working again", or a wall nobody watches. It can name the sign of a part here, so
-// the flat picture and this one always show the same one. null gives the part back to its own state
+// the flat picture and this one always show the same one. null gives the part back to its own state.
+// The page only knows signs of now, so none is taken during the playback. The ones from before it count again after it
 export function setSign(id, kind) {
+    if (past()) return;
     // the id may be the one of the map. The tablets have one box there and three stands here, each with its own state
     const p = id === 'tablets' ? null : PARTS[id] || PARTS[(FOCUS[id] || [])[0]];
     if (!p || !p.ring || (kind && !LINE[kind]) || (forced.get(p.id) || null) === (kind || null)) return;
@@ -1720,8 +1835,9 @@ const viewFns = new Set();
 const chosenIds = () => (chosen ? FOCUS[chosen].filter((id) => PARTS[id].g.visible) : []);
 function focusView() {
     const ids = chosenIds(), also = SEEN[chosen] || [], area = areaNow(), heads = blocks();
-    // a name that was out of the picture until now needs its room too
+    // a name that was out of the picture until now needs its room too, and so does a reason
     for (const L of LABELS.values()) L.out = false;
+    reasons(true);
     const ext = measureExtents().filter((e) => ids.includes(e.key));
     // the middle of the room that is left under a text as wide as the stage, else the middle of the stage
     const roof = Math.max(0, ...heads.filter((h) => h.t < H * 0.3 && h.r - h.l > W * 0.55).map((h) => h.b));
@@ -1741,7 +1857,14 @@ function focusView() {
 }
 // the camera goes to one part (an id of the map, or null for the whole room). It resolves when the camera is there.
 // dim: false leaves the light on, for a page that lays its own dark layer over the canvas (see focusRect)
+// The part in focus is one of now. During the playback the camera shows the whole room, and goes there after it
+let kept = null;
 export function focus(id = null, { dim = true } = {}) {
+    if (past()) { kept = { id, dim }; return Promise.resolve(); }
+    kept = null;
+    return aim(id, dim);
+}
+function aim(id, dim) {
     const next = id && FOCUS[id] && FOCUS[id].some((k) => PARTS[k].g.visible) ? id : null;
     if (next === chosen && dim === dimOn) return Promise.resolve();
     chosen = next;
@@ -1847,8 +1970,8 @@ function settle() {
         L.out = !!chosen && (w <= 0 || h <= 0 || w * h < b.area * 0.55 || L.x < 0 || L.x > W || L.y < 0 || L.y > H);
         L.el.classList.toggle('is-out', L.out);
     }
-    measureSizes();
-    return arrange();
+    withReasons(() => { measureSizes(); arrange(); });
+    for (const L of LABELS.values()) if (L.on) L.fw = Math.max(L.fw, L.w);
 }
 function land() {
     moving = false;
@@ -1946,6 +2069,13 @@ function fitAll(ms = 0) {
     sizeStage();
     avoidWas = avoidKey();
     for (const L of LABELS.values()) L.out = false;
+    withReasons(fitNames);
+    const goal = chosen ? focusView() : HOME;
+    if (ms && from) placeAt(from);
+    goTo(goal, ms);
+}
+// the camera for the whole room
+function fitNames() {
     HOME = fitHome(measureExtents());
     // when some name still finds no good place in that view, the camera steps back a little, at most three times
     const area = areaNow(), heads = blocks(), ext = measureExtents();
@@ -1957,9 +2087,6 @@ function fitAll(ms = 0) {
         if (!v) break;
         HOME = v;
     }
-    const goal = chosen ? focusView() : HOME;
-    if (ms && from) placeAt(from);
-    goTo(goal, ms);
 }
 function refit(ms = 0) {
     const w = stage.clientWidth, h = stage.clientHeight;
@@ -1996,13 +2123,19 @@ export function hide() {
 // the kiosk server is down
 export function paint(model) {
     let changed = false;
-    setTablets(model.parts);
+    const was = then, boxes = boxesThen(), parts = seated(model.parts);
+    then = past();
+    setTablets(parts);
     for (const id of STATUS_IDS) {
-        const v = model.parts[id];
+        const v = parts[id];
         if (!v) continue;
-        const s = SC[v.s] ? v.s : 'off', kind = kindOf(id, v, s);
-        if (PARTS[id].status !== s || PARTS[id].said !== kind) setStatus(id, s, kind);
-        if (setLabel(id, v)) changed = true;
+        const s = SC[v.s] ? v.s : 'off', p = PARTS[id], box = boxes[MAP[id] || id], kind = kindOf(id, v, s, box);
+        p.why = whyOf(v, box);
+        p.own = !!box && !!box.own;
+        if (p.status !== s || p.said !== kind || p.kind !== signOf(id, kind)) setStatus(id, s, kind);
+        // the words of the map about the tree wall go before the ones of its screens
+        if (setLabel(id, id === 'tree' && box && (box.own || kind === 'unwatched') && kind !== 'expect' ? { ...v, sub: box.line } : v)) changed = true;
+        setWhy(id);
     }
     // the local AI is left out while it is switched off, its line too
     const ai = PARTS.ai, aiOn = !(model.parts.ai && model.parts.ai.hidden);
@@ -2013,6 +2146,8 @@ export function paint(model) {
         invalidate();
     }
     cut(!!model.cut);
+    if (then && !was) { kept = kept || { id: chosen, dim: dimOn }; aim(null, true); }
+    if (!then && kept) { const k = kept; kept = null; aim(k.id, k.dim); }
     if (changed) queueLayout();
     refit();
 }
