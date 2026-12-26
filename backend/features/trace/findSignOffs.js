@@ -6,7 +6,6 @@
 // parts is null when it could not be read. Only the list itself has to be there.
 const { OUTAGE_FINGERPRINT, PUTBACK_FINGERPRINT, RESTART_FINGERPRINT } = require('../aiops/incidents');
 const { episodesOf } = require('../aiops/reliability');
-const { openingOf } = require('../maintenance/impact');
 const { KEEP_DAYS, tracingOn } = require('./traceStore');
 const twinFeed = require('./twinFeed');
 
@@ -37,7 +36,7 @@ const ROUNDS_SQL = `${round('< ? ORDER BY checked_at DESC')} AS b UNION ALL ${ro
 const AWAY_SQL = `SELECT i.id AS incident_id, i.fingerprint, i.evidence, e.id, e.type, e.at, e.detail FROM incidents i
     JOIN incident_events e ON e.incident_id = i.id AND e.type IN ('opened', 'reopened', 'resolved')
     WHERE i.fingerprint IN (?, ?, ?) AND (i.resolved_at IS NULL OR i.resolved_at >= ? OR i.opened_at >= ?)`;
-const SNAPS_SQL = `SELECT taken_at, meant_open, tablets_online, tablets_known FROM maintenance_snapshots
+const SNAPS_SQL = `SELECT taken_at, meant_open, opens_at, tablets_online, tablets_known, tablets FROM maintenance_snapshots
     WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at`;
 
 const roundsEvery = () => (Number(require('../aiops/settings').read().healthEverySeconds) || 300) * 1000;
@@ -90,14 +89,29 @@ function awayOf(rows) {
         .map((ep) => ({ from: ep.past ? ep.openedAt : Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt), to: ep.resolvedAt, why: WHY[events[0].fingerprint] })));
 }
 
-// Was the kiosk closed then (true, false, 'part', null when it is not recorded), and the most tablets that were online at once.
-// Both only count when the snapshots cover the whole time
-function aroundOf(rows, from, to, holdMs) {
-    const known = (v) => v !== null && v !== undefined;
-    const o = openingOf(rows.map((r) => ({ t: +r.taken_at, open: known(r.meant_open) ? Number(r.meant_open) === 1 : null,
-        tablets: known(r.tablets_online) && known(r.tablets_known) ? { online: Number(r.tablets_online), known: Number(r.tablets_known) } : null })), from, to, holdMs);
-    const closed = o.closedMs ? (o.openMs || o.unknownMs ? 'part' : true) : o.unknownMs || !o.openMs ? null : false;
-    return { closed, tablets: !o.tabletsUnknownMs && o.tabletsKnown ? { online: o.tabletsMax, of: o.tabletsKnown } : null };
+// What the snapshots tell about the time from from to to. A snapshot counts until the next one, for holdMs at most, and never
+// into a stretch without a record (holes). closed: true, false, 'part', or null when it is not recorded. A kiosk that was closed
+// is only known to be closed until the time it opens. tablets: the most devices that had the feedback page open at one check, of
+// the ones with a name where staff gave names, because the phones of visitors are in the list too. null when it is not known for
+// the whole time
+function aroundOf(rows, holes, from, to, holdMs) {
+    const known = (v) => v !== null && v !== undefined, sum = { open: 0, closed: 0, tablets: 0 };
+    // the tablets with a name, null when there is none or when one of them can have been cut from the saved list
+    const namedOf = (r) => {
+        const all = r.tablets, named = all.filter((d) => d.named), last = all[all.length - 1];
+        return named.length && !(all.length < r.tablets_known && (last.named || last.online)) ? { online: named.filter((d) => d.online).length, of: named.length } : null;
+    };
+    const read = rows.filter((r) => known(r.tablets_known)), byName = read.every(namedOf), counts = [];
+    rows.forEach((r, i) => {
+        const t = +r.taken_at, start = Math.max(t, from);
+        const end = Math.min(t + holdMs, to, rows[i + 1] ? +rows[i + 1].taken_at : to, ...holes.map((h) => (h.from >= t ? h.from : to)));
+        if (end <= start) return;
+        if (known(r.tablets_known)) { sum.tablets += end - start; counts.push(byName ? namedOf(r) : { online: Number(r.tablets_online), of: Number(r.tablets_known) }); }
+        if (Number(r.meant_open) === 1) sum.open += end - start;
+        else if (known(r.meant_open)) sum.closed += Math.max(0, (+r.opens_at > t ? Math.min(end, r.opens_at) : end) - start);
+    });
+    const whole = (ms) => ms > 0 && ms === to - from, of = whole(sum.tablets) ? counts[counts.length - 1].of : 0;
+    return { closed: whole(sum.closed) || (sum.closed ? 'part' : whole(sum.open) ? false : null), tablets: of ? { online: Math.max(...counts.map((c) => c.online)), of, named: byName } : null };
 }
 
 // each part as it comes, and null for one that takes longer than PART_MS from now
@@ -130,17 +144,18 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
         }),
         part(async () => {
             const holdMs = 2 * Math.max(every(), 5 * MIN); // as long as one snapshot counts in the impact of an incident
-            return aroundOf(await read(SNAPS_SQL, date(q.from - holdMs), date(q.to)), q.from, q.to, holdMs);
+            return { holdMs, rows: (await read(SNAPS_SQL, date(q.from - holdMs), date(q.to))).map((r) => ({ ...r, tablets: JSON.parse(r.tablets || '[]') })) };
         })
     ];
-    const [later, earlier] = await list, [count, seen, around] = await inTime(parts);
+    const [later, earlier] = await list, [count, seen, snaps] = await inTime(parts);
     const apart = (row) => Math.abs(row.received_at - q.at), time = (row) => (row ? +row.received_at : null);
     const page = near ? { at, traces: [...later, ...earlier].sort((a, b) => apart(a) - apart(b)).slice(0, PAGE), before: time(earlier[0]), after: time(later[0]) } : pageOf(later);
     // the stretches without a record stand between the rows of the list, so none is told that lies outside of it
     const times = near ? page.traces.map(time) : [], known = seen && seen.rounds.some((t) => t <= q.from);
+    const holes = seen && holesOf({ ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
     return {
-        ...page, from: q.from, to: q.to, count, around, kept_days: KEEP_DAYS, off: !recording(),
-        recording: seen && { known, holes: holesOf({ ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times))) }
+        ...page, from: q.from, to: q.to, count, kept_days: KEEP_DAYS, off: !recording(), recording: seen && { known, holes },
+        around: seen && snaps && aroundOf(known ? snaps.rows : [], holes, q.from, q.to, snaps.holdMs)
     };
 }
 
