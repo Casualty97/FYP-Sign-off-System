@@ -53,16 +53,19 @@ jobs that cost most:
 
 - A file outside the areas that the line `unknown` names counts for both lists. So a new kind of file runs everything until
   somebody has looked what it can reach.
-- The list `install` holds the programs that an install starts and every file they load. A unit test follows their `require` calls and names a
-  file that is missing.
+- The list `install` holds the programs that an install runs and the files they load, but not the two servers and their pages (see "What stays open").
+  A unit test follows each `require` with a written path and names a file that is missing. It does not see a path that is put together, a file
+  that is only read, or a program that is started. Such a file has to be added to the list by hand.
 - All jobs on a branch: `gh workflow run ci.yml --ref <branch> -f scope=everything`, or the choice on the page of GitHub. The list of the
   runs shows the scope of each run by hand. A branch without any change against main runs everything too.
+- GitHub never counts a run by hand for a merge, green or red. The merge asks for the `ci-summary` of the pull request, so read the result of a run by
+  hand yourself.
 
-Until December 2026 a run by hand on a branch did everything and took about 10 minutes. Of 150 such runs in 26 hours, 109 could not
-reach the installer, and the installer jobs are 58 of the about 75 runner minutes of a whole run. Such a run now does the jobs of a pull request.
+Until December 2026 a run by hand on a branch did everything and took about 10 minutes. The installer jobs are 58 of the about 75 runner minutes
+of a whole run, and 109 of 150 such runs in 26 hours had no changed file in the list `install`. Such a run now leaves these jobs out.
 
 What stays open: all of `backend/` and `frontend/` is packed into the offline package, and only a few of these files stand in the list. When one of
-the others breaks an install, neither the run by hand nor the pull request shows it, and the push to main does, after the merge.
+the others breaks an install, neither the run by hand nor the pull request shows it. The push to main tries a whole install, after the merge.
 A red run of main makes no release. Choose "everything" for a change that could do that, for example at the start of the
 servers, the sign in or the pages that `tests/install/kiosk-check.js` asks for.
 

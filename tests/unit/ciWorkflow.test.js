@@ -261,14 +261,16 @@ test('the workflow starts for every kind of change, and the two lists of paths a
     assert.deepEqual(paths('any'), ['**']);
     // the list belongs to the commit of the run, also when the branch has a newer one by now
     assert.ok(changes.includes("ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}"));
-    // two runs of one commit with another scope do not cancel each other, and the list of runs shows the scope
-    assert.ok(lines.includes('  group: ci-${{ github.event_name }}-${{ inputs.scope }}-${{ github.event.pull_request.number || github.sha }}'));
-    assert.ok(lines.some((line) => line.startsWith('run-name: ') && line.includes('inputs.scope')));
+    // the list of changed files is made with the rules of the action itself: one matching line is enough, against main
+    assert.deepEqual(changes.slice(changes.indexOf('with:') + 1).filter((line) => /^[a-z-]+: /.test(line)).map((line) => line.split(': ')[0]), ['ref', 'filters', 'unknown']);
+    // two runs of one commit with another scope, or on a branch and on a tag, do not cancel each other, and the list of runs shows the scope
+    assert.ok(lines.includes('  group: ci-${{ github.event_name }}-${{ inputs.scope }}-${{ github.event.pull_request.number || github.sha }}-${{ github.ref }}'));
+    assert.ok(lines.some((line) => line.startsWith('run-name: ') && line.includes("format('CI by hand on {0}, scope {1}', github.ref_name, inputs.scope)")));
     const missing = (area, wanted) => assert.deepEqual(wanted.filter((one) => !paths(area).includes(one)), [], area);
     missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/workflows/ci.yml', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js', '.github/scripts/scan-pages.js']);
     missing('install', ['scripts/install/**', 'tests/install/**', 'database/**', 'backend/core/db.js', 'backend/core/dbHost.js', 'package.json', 'package-lock.json', '.nvmrc', 'startAll.js', 'restart-app.bat', 'hibernate.bat', 'startup-monitor.bat', 'scripts/cert.js',
-        'backend/features/assets/requirements.txt', 'backend/features/assets/scanner.py', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
-    for (const file of paths('install').filter((one) => !one.includes('*'))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
+        'backend/features/assets/**', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
+    for (const file of paths('install').map((one) => one.replace(/\/\*\*$/, ''))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
 });
 
 test('a file outside the areas that were looked at counts for both lists, so everything runs for it', () => {
@@ -280,28 +282,38 @@ test('a file outside the areas that were looked at counts for both lists, so eve
     for (const file of ['frontend/admin/admin.js', 'docs/a.md', 'README.md', 'tests/unit/a.test.js']) assert.ok(isKnown(file), file);
 });
 
-test('every file that the programs of an install load stands in the installer list', () => {
-    const root = path.join(__dirname, '..', '..'), inList = (file) => paths('install').some((one) => (one.endsWith('/**') ? file.startsWith(one.slice(0, -2)) : one === file));
-    // the programs are the ones of the list itself. Left out: a tool that an admin runs by hand and no install starts, and a file of the
-    // server that only stands in the list because package-flow.ps1 looks for its words
-    const noProgram = ['database/encrypt-lostfound-contacts.js', 'backend/features/assets/bluetooth.js'];
-    const scripts = (folder) => fs.readdirSync(path.join(root, folder), { recursive: true }).map((file) => `${folder}/${file.split(path.sep).join('/')}`).filter((file) => file.endsWith('.js'));
-    const start = [...paths('install').filter((one) => one.endsWith('.js')), ...['scripts/install', 'tests/install', 'database'].flatMap(scripts)].filter((file) => !noProgram.includes(file));
-    const seen = new Set(start), queue = [...start], outside = [];
-    let followed = 0;
+// The files that these programs load, and what those load. Only a require('./x') or import('./x') with the path written out is
+// followed. A path that is put together, a file that is only read and a program that is started are not seen: they go into the list by hand
+const ROOT = path.join(__dirname, '..', '..');
+function loadedBy(start) {
+    const from = new Map(start.map((file) => [file, 'the start'])), queue = [...start];
     for (let file = queue.shift(); file; file = queue.shift()) {
-        for (const [, name] of fs.readFileSync(path.join(root, file), 'utf8').matchAll(/(?:require|import)\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
-            const wanted = path.posix.join(path.posix.dirname(file), name), found = [wanted, `${wanted}.js`, `${wanted}.json`, `${wanted}/index.js`].find((one) => fs.statSync(path.join(root, one), { throwIfNoEntry: false })?.isFile());
-            if (found) followed++;
-            if (!found || seen.has(found)) continue;
-            seen.add(found);
-            if (!inList(found)) outside.push(`${found} (loaded by ${file})`);
+        for (const [, name] of fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/(?:require|import)\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+            const wanted = path.posix.join(path.posix.dirname(file), name), found = [wanted, `${wanted}.js`, `${wanted}.json`, `${wanted}/index.js`].find((one) => fs.statSync(path.join(ROOT, one), { throwIfNoEntry: false })?.isFile());
+            if (!found || from.has(found)) continue;
+            from.set(found, file);
             if (found.endsWith('.js')) queue.push(found);
         }
     }
-    assert.deepEqual(outside, [], 'add them to the list "install" of the job changes');
-    assert.ok(start.length >= 15 && followed >= 15, `${start.length} programs, ${followed} files that they load`);
-    for (const file of ['backend/.env.example', 'backend/features/assets/bluetooth.js']) assert.ok(inList(file), `${file} is read by an install or its test`);
+    return from;
+}
+
+test('every file that a program of an install loads with a plain require stands in the installer list', () => {
+    const inList = (file) => paths('install').some((one) => (one.endsWith('/**') ? file.startsWith(one.slice(0, -2)) : one === file));
+    // the programs are the ones of the list itself
+    const scripts = (folder) => fs.readdirSync(path.join(ROOT, folder), { recursive: true }).map((file) => `${folder}/${file.split(path.sep).join('/')}`).filter((file) => file.endsWith('.js'));
+    const start = [...new Set([...paths('install').filter((one) => one.endsWith('.js')), ...['scripts/install', 'tests/install', 'database'].flatMap(scripts)])];
+    const loaded = loadedBy(start);
+    assert.deepEqual([...loaded].filter(([file]) => !inList(file)).map(([file, by]) => `${file} (loaded by ${by})`), [], 'add them to the list "install" of the job changes');
+    assert.ok(start.length >= 15 && loaded.size > start.length, `${start.length} programs, ${loaded.size} files with what they load`);
+    assert.ok(inList('backend/.env.example'), 'an install reads it');
+});
+
+test('the package holds every file that the two servers load with a plain require', () => {
+    // most of these files are not in the installer list, so a run by hand and a pull request do not try them in an installed kiosk
+    const files = [...loadedBy(['backend/server.js', 'backend/kioskServer.js']).keys()], packed = new Set(require('../../scripts/install/build-package').selectFiles(files));
+    assert.deepEqual(files.filter((file) => !packed.has(file)), [], 'the build leaves them out, so the installed kiosk would not start');
+    assert.ok(files.length > 150, `${files.length} files`);
 });
 
 // Every job, and the head of each file, with a fingerprint of all its lines except comments and the versions of the actions
@@ -310,8 +322,8 @@ test('every file that the programs of an install load stands in the installer li
 // if it fails, check that the job still does its whole work, and then write down the new fingerprint.
 const FINGERPRINTS = {
     'ci.yml': {
-        'head': '2a13de509699',
-        'changes': '2120bd012cf1',
+        'head': 'c97ba25f491b',
+        'changes': 'a9667df14eba',
         'pr-rules': 'c0b55568ab76',
         'secret-scan': '097c3b5b069e',
         'static': 'cc4099492bb0',

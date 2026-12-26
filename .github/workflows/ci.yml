@@ -4,7 +4,7 @@
 # No job waits for another one unless it uses something of it: the jobs with "needs: changes" read which areas changed.
 # .github/scripts/ci-summary.js knows when each job has to run. A new job needs its line there, and a test checks that
 # (tests/unit/ciWorkflow.test.js). CONTRIBUTING.md explains the whole of it.
-# A pull request, and a run by hand on a branch, leave the installer jobs out when no changed file can reach them. That case is
+# A pull request, and a run by hand on a branch, leave the installer jobs out when no changed file is in the list "install". That case is
 # written out in the "if:" of these jobs. Every other run (a push to main, by hand on main or with "everything") has them.
 # <Jun Kai end>
 name: CI
@@ -21,14 +21,14 @@ on:
     # <Jun Kai start>
     inputs:
       scope:
-        description: What to run on a branch. "change" leaves the installer jobs out when no changed file can reach them. On main everything runs
+        description: What to run on a branch. "change" leaves the installer jobs out when no changed file is in their list. On main everything runs
         type: choice
         options: [change, everything]
         default: change
     # <Jun Kai end>
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ inputs.scope }}-${{ github.event.pull_request.number || github.sha }} # <Jun Kai/> a run by hand must not cancel the run of a push, or one with everything
+  group: ci-${{ github.event_name }}-${{ inputs.scope }}-${{ github.event.pull_request.number || github.sha }}-${{ github.ref }} # <Jun Kai/> a run by hand must not cancel the run of a push, or one that does more
   cancel-in-progress: true
 
 permissions:
@@ -53,7 +53,7 @@ jobs:
       pull-requests: read
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
-      install: ${{ steps.filter.outputs.any == 'true' && steps.filter.outputs.install || 'true' }} # <Jun Kai/> without any changed file, or without an answer, everything runs
+      install: ${{ steps.filter.outputs.any == 'true' && steps.filter.outputs.install || 'true' }} # <Jun Kai/> without any changed file, or without an answer, the installer jobs run
     steps:
       - uses: actions/checkout@v7
         env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
@@ -97,12 +97,11 @@ jobs:
               - 'hibernate.bat'
               - 'startup-monitor.bat'
               - 'scripts/cert.js'
-              - 'backend/features/assets/requirements.txt'
-              - 'backend/features/assets/scanner.py'
+              - 'backend/features/assets/**' # the scanner, and the answer of the server that the install test asks for
               - 'backend/features/maintenance/probes.js'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
-              # what these programs load, and what the install and its test read (tests/unit/ciWorkflow.test.js follows the require calls)
+              # what these programs load (tests/unit/ciWorkflow.test.js follows the require calls), and what the install reads
               - 'backend/core/starter.js'
               - 'backend/core/starterPolicy.js'
               - 'backend/core/stopNote.js'
@@ -112,8 +111,10 @@ jobs:
               - 'backend/core/dbErrors.js'
               - 'backend/core/readGuard.js'
               - 'backend/core/traceContext.js'
+              - 'backend/core/auth.js'
+              - 'backend/core/log.js'
+              - 'backend/features/lostFound/contact.js'
               - 'backend/.env.example'
-              - 'backend/features/assets/bluetooth.js'
               - *unknown
             # <Jun Kai end>
 

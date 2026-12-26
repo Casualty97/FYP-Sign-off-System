@@ -11,7 +11,7 @@ const crypto = require('crypto');
 
 const always = () => true;
 const area = (name) => (run) => run.event !== 'pull_request' || run.areas[name] === 'true';
-// The installer jobs may also be left out of a run by hand on a branch, when no changed file can reach them. Only a run by
+// The installer jobs may also be left out of a run by hand on a branch, when no changed file is in their list. Only a run by
 // hand has a scope
 const byHandOnBranch = (run) => run.scope === 'change' && String(run.ref).startsWith('refs/heads/') && run.ref !== 'refs/heads/main';
 const installer = [(run) => !(run.event === 'pull_request' || byHandOnBranch(run)) || run.areas.install === 'true', 'the change does not touch the installer'];
@@ -112,7 +112,7 @@ async function main() {
     const needs = JSON.parse(process.env.NEEDS || '{}'), run = { event: process.env.EVENT, actor: process.env.ACTOR, ref: process.env.REF, scope: process.env.SCOPE };
     const { rows, problems, units } = review(group, needs, run), lines = [];
     lines.push(group === 'required' ? '### Required checks' : '### Scans that are not part of the required check', '', '| Job | State |', '| --- | --- |', ...rows.map(([name, state]) => `| ${name} | ${state} |`), '');
-    if (group === 'required' && byHandOnBranch(run)) lines.push('This run by hand had the scope "change": like a pull request, it leaves the installer jobs out when no changed file can reach them. The push to main runs them always.', '');
+    if (group === 'required' && byHandOnBranch(run)) lines.push('This run by hand had the scope "change": like a pull request, it leaves the installer jobs out when no changed file is in their list. The push to main runs them always.', '');
     if (units.length) lines.push(...units.map((line) => `- ${line}`), '');
     if (problems.length) lines.push('**Not passed:**', '', ...problems.map((problem) => `- ${problem}`), '');
     else lines.push(group === 'required' ? 'Every job that can stop a merge passed, or was not needed for this change.' : 'Both scans did their work, or were not needed for this change. What they found stands in their own summaries.', '');
