@@ -183,6 +183,22 @@ async function signOff(asked, { run = onceQuery, now = Date.now, ...more } = {})
     return { at, trace, saved_at: record && record.created_at, kept_days: KEEP_DAYS, now: state };
 }
 
+// The line about the newest leaves in the card. It is an extra: the list does not wait longer than this for it, and null
+// means that it is not known
+const LINE_MS = 1000;
+async function treeLine(more) {
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, LINE_MS, null); });
+    try {
+        return await Promise.race([signOffNow.treeLine({ run: onceQuery, ...more }), late]);
+    } catch (error) {
+        reportOnce(error);
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function readFingerprint() {
     return (await query(FINGERPRINT_SQL))[0] || null;
 }
@@ -276,7 +292,7 @@ function createTwinFeed({ read = readFingerprint, checkMs = CHECK_MS, heartbeatM
 }
 
 module.exports = {
-    createTwinFeed, recent, between, signOff, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
+    createTwinFeed, recent, between, signOff, treeLine, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
     LIST_SQL, BETWEEN_SQL, BETWEEN_MAX, FINGERPRINT_SQL, CHECK_MS, LIFETIME_MS, MAX_CLIENTS, LIST_DEFAULT, LIST_MAX
 };
 // <Jun Kai end>
