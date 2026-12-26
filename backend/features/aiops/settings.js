@@ -140,6 +140,9 @@ function wrongIn(stored) {
     check(part(stored, 'advisor'), 'enabled', 'advisor.enabled', isOnOff);
     check(part(stored, 'advisor'), 'model', 'advisor.model', (model) => typeof model === 'string' && MODEL.test(model.trim()));
     for (const [key, fix] of Object.entries(FIXES)) check(part(stored, 'fixes'), key, `fixes.${key}`, (mode) => fix.modes.includes(mode));
+    // who to call and the number go together, so the name read last never stands beside a new number
+    const pair = Object.keys(TEXTS);
+    if (pair.some((key) => wrong.includes(key))) wrong.push(...pair.filter((key) => has(stored, key) && !wrong.includes(key)));
     return wrong;
 }
 const file = settingsFiles.open(FILE_NAME, wrongIn);

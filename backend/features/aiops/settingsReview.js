@@ -37,7 +37,7 @@ const FIELDS = [
     ['offerFixes', 'Offer fixes on incidents', onOff],
     ['faultEmails', 'Email every admin about faults', onOff],
     ['itName', 'Who to call', named],
-    ['itReach', 'Phone or how to reach them', named],
+    ['itReach', 'Phone or how to reach them', (v) => v || 'none'],
     ['fixDelayMinutes', '"Ask, then automatic" waits for an approval for', minutes],
     ['localAi', 'Local AI models', onOff]
 ];

@@ -344,19 +344,28 @@ function incidentFacts(incident) {
 // Detection settings can name who to call. A part of a page that tells staff to ask IT shows it once, on a line of its own under
 // the first sentence that does so. The words of a page only: a tag, with the texts in it, is stepped over
 const IT_ASKED = /<[^>]*>|\b(?:[Aa]sk|[Cc]all|[Tt]ell|[Cc]heck with|[Hh]and it to|[Gg]ive it to) IT\b/g;
-const IT_NUMBER = /^\+?[\d -]+$/;
+const IT_NUMBER = /^\+?[\d\s\p{Pd}]+$/u; // a number copied from a document can carry another kind of space or dash
+let itContact = null; // from the newest status, kept apart so that it is there while the list of incidents cannot be read
+
+function keepItContact(answer) {
+    const before = JSON.stringify(itContact);
+    itContact = (answer.status || {}).itSupport || null;
+    if (JSON.stringify(itContact) !== before) renderIncidents(); // a panel that is open does not wait for the list
+    return answer;
+}
 
 function itSupportLine(contact, test) {
     const { name, reach } = contact || {};
     if (!name && !reach) return '';
     // only a number alone is a link, so a phone calls it with one tap. 15 digits are the longest number there is
     const digits = IT_NUMBER.test(reach) ? reach.replace(/\D/g, '').length : 0;
-    const how = digits > 2 && digits < 16 ? `<a href="tel:${reach.replace(/[ -]/g, '')}">${reach}</a>` : escapeHtmlSafe(reach || '');
+    // data-act: a panel that is drawn again gives the keyboard back to it (miSet)
+    const how = digits > 2 && digits < 16 ? `<a href="tel:${reach.replace(/[^\d+]/g, '')}" data-act="call-it">${reach}</a>` : escapeHtmlSafe(reach || '');
     return `<span class="mt-it"><b>IT support:</b> ${[escapeHtmlSafe(name || ''), how].filter(Boolean).join(', ')}${test ? '. This is a test incident, so do not call.' : ''}</span>`;
 }
 
 // html: a part of a page as it is about to be drawn. contact: from the answer it is drawn from, else from the last status
-function withItSupport(html, contact = incidentsStatus && incidentsStatus.itSupport, test = false) {
+function withItSupport(html, contact = itContact, test = false) {
     const line = itSupportLine(contact, test);
     if (!line || html.includes('class="mt-it"')) return html;
     const asked = [...html.matchAll(IT_ASKED)].find((found) => found[0][0] !== '<');
@@ -427,7 +436,7 @@ function incidentCard(steps, id) {
         return step.fold ? fold('more', 'inc-more', step.title, step.soft, inner) : `<h5>${incidentStepHtml(step.title)}</h5>${inner}`;
     };
     // its lines are folded, so who to call stands under them, in one place that is always open
-    const who = itSupportLine(incidentsStatus && incidentsStatus.itSupport, steps.some((step) => step.test));
+    const who = itSupportLine(itContact, steps.some((step) => step.test));
     return `<div class="inc-card">${steps.map((step) => part(step) + (step.fold && who ? `<p>${who}</p>` : '')).join('')}</div>`;
 }
 
@@ -564,7 +573,7 @@ async function loadIncidents(force) {
     incidentsLoading = true;
     try {
         const [status, list] = await Promise.all([
-            incidentsFetch('/api/admin/aiops/status'),
+            incidentsFetch('/api/admin/aiops/status').then(keepItContact),
             incidentsFetch(incidentsListUrl(Date.now()))
         ]);
         incidentsStatus = status.status || {};
@@ -1202,8 +1211,10 @@ function bindIncidentsDrawer(drawer) {
     drawer.dataset.bound = '1';
     // Esc closes it like Close: the unsaved changes are discarded
     drawer.addEventListener('cancel', (event) => { event.preventDefault(); closeIncidentSettings(); });
-    // a click on the dimmed page beside the drawer closes it too
-    drawer.addEventListener('click', (event) => { if (event.target === drawer) closeIncidentSettings(); });
+    // a click on the dimmed page beside the drawer closes it too, but not a text that was selected with the mouse and let go there
+    let downOut = false;
+    drawer.addEventListener('pointerdown', (event) => { downOut = event.target === drawer; });
+    drawer.addEventListener('click', (event) => { if (event.target === drawer && downOut) closeIncidentSettings(); });
     drawer.addEventListener('close', () => { drawer.classList.remove('is-closing'); });
     // a text counts while it is typed: "change" comes only after the field is left, and Save would still be off then
     drawer.addEventListener('input', (event) => { if (event.target.type === 'text') incidentsUpdateDirty(); });
@@ -1324,7 +1335,10 @@ async function saveIncidentSettings() {
     if (incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsSettingsData) return;
     const payload = readIncidentSettings();
     const buttons = [document.getElementById('incidents-settings-save'), document.getElementById('incidents-settings-cancel')].filter(Boolean);
+    // a text typed while the save runs would count as saved, so the two fields wait for the answer
+    const texts = INCIDENT_TEXTS.map((key) => document.getElementById(INCIDENT_FIELD_ID[key])).filter(Boolean);
     incidentsSettingsBusy = true;
+    texts.forEach((el) => { el.readOnly = true; });
     buttons.forEach((b) => { b.disabled = true; });
     document.querySelectorAll('#incidents-drawer [aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'));
     incidentsSettingsStatus('Saving', '');
@@ -1367,6 +1381,7 @@ async function saveIncidentSettings() {
         }
     } finally {
         incidentsSettingsBusy = false;
+        texts.forEach((el) => { el.readOnly = false; });
         const close = document.getElementById('incidents-settings-cancel');
         if (close) close.disabled = false;
         incidentsSaveButtonState();
