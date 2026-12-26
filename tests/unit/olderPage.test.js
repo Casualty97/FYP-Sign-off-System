@@ -244,6 +244,7 @@ test('a third admin who saves while the question is open is not undone either', 
     assert.equal((await settingsNow()).archiveSettings.archiveAfterDays, 90);
     // somebody who saves again every time: the page stops, says so and writes nothing
     clean();
+    await anna('archiveSettings', 'archiveAfterDays', 60);
     const days = [60, 15, 180, 365, 60, 15, 180, 365];
     let day = 0;
     const stubborn = openSettings({ pick: async (rows) => { day = days.shift(); await anna('archiveSettings', 'archiveAfterDays', day); return rows.map(() => true); } });
