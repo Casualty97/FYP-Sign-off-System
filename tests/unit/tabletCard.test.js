@@ -142,8 +142,9 @@ test('the server says with the code whether a tablet can use its address, and le
 const NOW = Date.parse('2026-12-25T02:00:00Z');
 const row = (over) => ({ id: 7, detector: 'tablets', kind: 'offline', subject: 'dev-1', severity: 'warn', status: 'open', title: 'Entrance offline for 25 minutes', evidence: { name: 'Entrance' }, opened_at: '2026-12-25T01:30:00Z', last_seen_at: '2026-12-25T01:59:00Z', occurrences: 3, look: 'found', ...over });
 const cardOf = (incident) => ({ success: true, incident, events: [], guide: null, help: playbooks.helpFor(incident, null), fix: null, fixKind: null });
-const drawn = (over) => {
+const drawn = (over, status) => {
     const page = incidentPage(NOW), incident = row(over);
+    if (status) { page.set({ status }); page.run('incidentsStatus = status'); }
     page.show(incident, cardOf(incident));
     return { page, panel: page.parts['mt-f-body'].innerHTML, file: page.parts['mt-file'].innerHTML };
 };
@@ -168,6 +169,16 @@ test('an incident that is over, or not found any more, sends nobody to a tablet'
         const { panel, file } = drawn(over);
         assert.doesNotMatch(panel + file, /inc-card|inc-address|before you touch it/, JSON.stringify(over));
     }
+    // the checks pause while the kiosk is closed and just after it opened, and then the panel says that there is nothing to do
+    const checks = (own, quietNow) => ({ enabled: true, quietNow, lastTickAt: '2026-12-25T01:59:30Z', nextTickAt: '2026-12-25T02:00:30Z', detectors: [{ key: 'tablets', label: 'T', enabled: true, state: 'normal', ...own }] });
+    for (const status of [checks({}, true), checks({ note: 'Watching again since 9:55 am' }, false)]) {
+        const { panel, file } = drawn({ look: 'old' }, status);
+        assert.match(panel, /<p class="mt-go-q">Nothing to do now<\/p>/);
+        assert.match(file, /<dt>What to do<\/dt><dd>Nothing now\.<\/dd>/);
+        assert.doesNotMatch(panel + file, /inc-card|before you touch it/);
+    }
+    // a pause with another reason leaves the card where it is, and so does a check that found the tablet silent
+    for (const [look, status] of [['old', checks({ state: 'no-data' }, false)], ['found', checks({}, true)]]) assert.ok(cardIn(drawn({ look }, status).panel), look);
     const test = drawn({ test: true, evidence: { name: 'Entrance', test: true } });
     for (const html of [test.panel, test.file]) assert.match(cardIn(html), /<p class="mt-go-q">This is a test incident, so nobody has to go to a tablet\. On a real one, go to the tablet/);
 });

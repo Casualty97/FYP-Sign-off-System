@@ -168,6 +168,10 @@ function miWhyOld(inc) {
     return null;
 }
 
+// A silent tablet while the checks pause by themselves (the kiosk is closed, or has just opened): the panel says that there is
+// nothing to do now, so it sends nobody to the tablet either
+const miTabletRests = (inc) => inc.detector === 'tablets' && miLook(inc) === 'old' && /^Nothing to do now/.test((miWhyOld(inc) || ['', ''])[1]);
+
 // The time of a System Health check that found the kiosk server down again after the checks of a fix had passed, or 0. The
 // incident's own "last seen" does not show that: it is the time of a look, which can still rest on a check from before the fix
 function miDownAgain(check) {
@@ -680,6 +684,7 @@ function miFixHtml(inc, data) {
         const tablets = miTabletsAfter(inc);
         return '<div class="mt-do"><p class="mt-go-q">' + (tablets ? 'Look at each tablet' : 'Nothing to do now') + '</p><p class="mt-go-why">' + (tablets ? tablets + ' ' : '') + 'The newest check did not find the fault any more.' + (inc.look === 'gone' ? ' When it stays that way, the incident closes by itself.' : '') + '</p></div>';
     }
+    if (miTabletRests(inc)) return '<div class="mt-do"><p class="mt-go-q">Nothing to do now</p><p class="mt-go-why">What to do stands here again when a check finds the tablet silent.</p></div>';
     if (fix && fix.state === 'offer') {
         let say = miNextWords(fix, admin);
         if (fix.test) say += admin ? ' This is a test incident, so approving it starts nothing.' : ' This is a test incident, so nothing is started.';
@@ -1987,7 +1992,7 @@ function miFileShort(key, inc, extra, end) {
     const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
     const effect = miEffectRows(inc)[0][1];
     const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
-    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over', none = (done || rest) && miTabletsAfter(inc) || 'Nothing now.';
+    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over' || miTabletRests(inc), none = (done || rest) && miTabletsAfter(inc) || 'Nothing now.';
     const rows = [
         ['What happened', effect + (cause ? ' ' + cause : '')],
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
