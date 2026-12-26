@@ -19,7 +19,7 @@ test('whole words with their endings, never a word inside another word', () => c
     ['It was fun', 'positive', 'fun'], ['We enjoyed it', 'positive', 'enjoyed'], ['The screen crashed twice and I got angry', 'negative', 'crashed, angry'],
     ['I got my badge', 'neutral', ''], ['I will use less tissue paper', 'neutral', ''], ['The staff was unfriendly', 'negative', 'unfriendly'],
     ['sooooo boringgg', 'negative', 'boring'], ['gooood', 'positive', 'good'], ['👍👍', 'positive', '👍'], ['It’s great', 'positive', 'great'], ['I didn’t enjoy it', 'negative', 'didnt enjoy'],
-    ['the talk was too long', 'negative', 'too long'], ['too good', 'positive', 'good'], ['too many good games', 'positive', 'good'], ['asdfghjkl', 'neutral', ''], ['', 'neutral', ''], [null, 'neutral', '']
+    ['the talk was too long', 'negative', 'too long'], ['too good', 'positive', 'good'], ['too many good games', 'positive', 'good'], ['asdfghjkl', 'neutral', ''], ['it was ok', 'neutral', 'ok'], ['the food was not ok', 'negative', 'not ok'], ['fine dust is in the air', 'neutral', '', LEARN], ['ok but boring', 'negative', 'boring'], ['', 'neutral', ''], [null, 'neutral', '']
 ]));
 
 test('"not" turns a good word round and takes a bad word back', () => check([

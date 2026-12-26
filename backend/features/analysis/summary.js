@@ -7,18 +7,21 @@ const MANY_NEGATIVE = 0.35;
 
 const DAY = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
 const count = (value) => Math.max(0, Math.floor(Number(value) || 0));
-const responses = (n) => `${n} response${n === 1 ? '' : 's'}`;
+const responses = (n, what = 'response') => `${n} ${what}${n === 1 ? '' : 's'}`;
 const list = (words) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
 
-function toneOf(sentiment) {
+// read: how many answers were read. When no opinion was found in some of them, the sentence speaks of opinions
+function toneOf(sentiment, read) {
     const [positive, neutral, negative] = ['positive', 'neutral', 'negative'].map((key) => count(sentiment && sentiment[key]));
     const total = positive + neutral + negative;
+    const what = read > total ? 'opinion' : 'response';
+    if (total === 0 && read > 0) return { tone: 'none', text: `No opinion about the visit was found in the ${read === 1 ? 'one answer' : `${read} answers`}.` };
     if (total === 0) return { tone: 'none', text: 'There are no written responses to analyse yet.' };
-    if (total < TOO_FEW) return { tone: 'few', text: `Only ${responses(total)}, too few to speak of an overall tone.` };
+    if (total < TOO_FEW) return { tone: 'few', text: `Only ${responses(total, what)}, too few to speak of an overall tone.` };
     const most = Object.entries({ positive, neutral, negative }).find(([, n]) => n > total / 2);
-    if (!most) return { tone: 'mixed', text: `The responses are mixed: ${positive} positive, ${neutral} neutral and ${negative} negative.` };
+    if (!most) return { tone: 'mixed', text: `The ${what}s are mixed: ${positive} positive, ${neutral} neutral and ${negative} negative.` };
     const [tone, n] = most;
-    return { tone, text: n === total ? `All ${total} responses are ${tone}.` : `Most responses are ${tone} (${n} of ${total}).` };
+    return { tone, text: n === total ? `All ${total} ${what}s are ${tone}.` : `Most ${what}s are ${tone} (${n} of ${total}).` };
 }
 
 // topics come sorted, the most named one first
@@ -42,13 +45,13 @@ function periodOf(items) {
 }
 
 // pledgesLeftOut: a pledge says nothing about the visit, the page only tells how many are not in these numbers
-function feedbackSummary(items, sentiment, concerns, compliments, pledgesLeftOut = 0) {
-    const { tone, text } = toneOf(sentiment);
+function feedbackSummary(items, sentiment, concerns, compliments, pledgesLeftOut = 0, answers = items) {
+    const { tone, text } = toneOf(sentiment, answers.length);
     const topics = tone === 'none' ? [] : [
         topicText(concerns, { most: 'Named most often as a concern', none: 'No common concern was found.' }),
         topicText(compliments, { most: 'Praised most often', none: 'No common compliment was found.' })
     ];
-    return { tone, text: [text, ...topics].join(' '), period: periodOf(items), pledgesLeftOut };
+    return { tone, text: [text, ...topics].join(' '), period: periodOf(answers), pledgesLeftOut, answersRead: answers.length };
 }
 
 // true when the share of negative responses alone is worth a suggested action
