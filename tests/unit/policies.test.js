@@ -161,6 +161,20 @@ test('a policy change that turns the kiosk off now is a switch-off; a very short
     assert.equal(gap.switchedOff, false, 'back on in 2 minutes: not a switch-off');
 });
 
+test('a clock that went back over the opening time is not called a policy change', () => {
+    const hours = weekdays({ schedule_name: 'hours' });
+    const stop = make({ schedule_name: 'stop early', schedule_type: 'specific_date', specific_date: '2026-11-09', start_time: '06:00', end_time: '08:00', action: 'stop' });
+    const why = (list, now, before) => { const made = policies.decide(list, now, null, { lastOn: true, before }); return made.switchedOff && policies.offReason(made.due); };
+    assert.equal(why([hours], at(9, 7, 10), at(9, 8, 10)), 'the clock of the PC was set back, no policy keeps it on');
+    assert.equal(why([stop, hours], at(9, 7, 10), at(9, 8, 10)), 'the clock of the PC was set back, stop policy "stop early" is in force');
+    assert.equal(why([hours], at(8, 8, 10), at(9, 8, 10)), 'the clock of the PC was set back, no policy keeps it on', 'by a day, from Monday to Sunday');
+    // the policies were changed: at the last check the kiosk was on, but not by the policies of now
+    const later = weekdays({ schedule_name: 'hours', start_time: '09:00' });
+    assert.equal(why([later], at(9, 8, 11), at(9, 8, 10)), 'a policy change, no policy keeps it on');
+    assert.equal(why([later], at(9, 7, 10), at(9, 8, 10)), 'a policy change, no policy keeps it on', 'both at once');
+    assert.equal(why([hours], at(9, 7, 10), null), 'a policy change, no policy keeps it on', 'without a last check nothing says otherwise');
+});
+
 test('overlaps tells whether two policies ever cover the same moment', () => {
     const hours = weekdays({});
     const lunch = make({ schedule_name: 'lunch', start_time: '12:00', end_time: '13:00', action: 'stop' });
