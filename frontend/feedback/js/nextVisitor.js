@@ -12,6 +12,7 @@ const VISITOR_TEXTS = '#pledge-preview-category, #pledge-preview-text, #pledge-p
 // leaves the hidden inputs, everything outside a form, the pictures, the texts and the choices kept in variables.
 // The language and the bear's voice stay: they belong to the screen, not to a visitor.
 function clearVisitor() {
+    if (document.body.classList.contains('submitting-feedback')) endSending(); // the sign off never got an answer
     leaveCamera();
     stopBoomerangPreview();
     userData = { selectedFaceAccessory: 'none' };
@@ -47,6 +48,16 @@ function clearVisitor() {
     empty.removeAttribute('src');
     preview.replaceWith(empty);
     selectFirstFrame();
+}
+
+// The last check without its "Submitting...", for a visitor who left before the answer came.
+const submitButton = document.querySelector('#confirmation-page .consent-button');
+let submitButtonContent = ''; // kept by finalSubmit() (navigation.js)
+function endSending() {
+    submitButton.innerHTML = submitButtonContent;
+    submitButton.disabled = false;
+    document.body.classList.remove('submitting-feedback');
+    setRpBearMood(null);
 }
 
 function emptyUploadPage() {

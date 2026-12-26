@@ -60,7 +60,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
         Math: Object.assign(Object.create(Math), { random }),
         setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
         fetch: (url, options) => { requests.push({ url, options, at: clock.now }); return page.answer(url, options); },
-        FileReader: class { readAsDataURL(file) { const read = () => this.onload({ target: { result: file.data } }); if (page.reading) page.reading.push(read); else read(); } },
+        FileReader: class { readAsDataURL(file) { const read = (bad) => (bad ? this.onerror() : this.onload({ target: { result: file.data } })); if (page.reading) page.reading.push(read); else read(); } },
         // a picture is loaded at once, or when the test says so (page.pictures)
         Image: class { set src(src) { this.source = src; const picture = { src, load: () => this.onload(), fail: () => this.onerror() }; if (page.pictures) page.pictures.push(picture); else setImmediate(picture.load); } get src() { return this.source; } },
         // the parts of the page that only draw
@@ -349,6 +349,33 @@ test('a sign off that is saved starts the idle time of the thank you page', asyn
     assert.equal(page.shown(), 'start');
 });
 
+test('a sign off that never got an answer ends with its visitor: the next one sends only the own one, by an own tap', async () => {
+    for (const hangs of ['/save-photo', '/submit-feedback']) {
+        for (const ends of ['answers', 'refuses', 'fails']) {
+            const page = openPage();
+            const ok = { ok: true, json: async () => ({ success: true, photoId: 'a photo', data: {} }) };
+            let late = null;
+            page.answer = (url) => (url.endsWith(hangs) && !late ? new Promise((resolve, reject) => { late = { answers: () => resolve(ok), refuses: () => resolve({ ok: true, json: async () => ({ success: false, message: 'no' }) }), fails: () => reject(new Error('gone')) }; }) : Promise.resolve(ok));
+            const button = page.get('#confirmation-page .consent-button');
+            button.innerHTML = 'Submit';
+            const sent = () => page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).map(({ options }) => JSON.parse(options.body).userData.name).join();
+            page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; })");
+            page.run("userData.name = 'Visitor A'; photoData = 'photo of A'; showFlowPage('confirmation-page'); finalSubmit()");
+            await settle();
+            const ofA = sent();
+            page.run('returnToLandingPage()'); // "Reset Now" of the warning
+            assert.deepEqual([button.innerHTML, button.disabled, page.run("document.body.classList.contains('submitting-feedback')")], ['Submit', false, false]);
+            page.run("userData.name = 'Visitor B'; showFlowPage('confirmation-page')");
+            late[ends]();
+            await settle();
+            assert.deepEqual([page.shown(), sent(), page.get('confirmation-form-alert').textContent], ['confirmation-page', ofA, ''], `${hangs} ${ends}`);
+            page.run('finalSubmit()');
+            await settle();
+            assert.deepEqual([page.shown(), sent()], ['thankyou-page', [ofA, 'Visitor B'].filter(Boolean).join()], `${hangs} ${ends}`);
+        }
+    }
+});
+
 test('the closed screen ends the visit behind it, its camera too', async () => {
     const page = openPage();
     const camera = await atCamera(page);
@@ -471,7 +498,7 @@ test('a photo that is still being read when its visitor leaves says nothing to t
         page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
         pick(page, picked('a.jpg'));
         if (leaves) page.run("goHomeFromFeedbackForm(); showFlowPage('file-upload-page')");
-        page.reading.forEach((read) => read());
+        page.reading.forEach((read) => read(false));
         await settle();
         assert.equal(/No face detected/.test(page.get('upload-form-alert').textContent), !leaves);
     }
@@ -507,6 +534,25 @@ async function twoStyles(mode, leaves = 'goHomeFromFeedbackForm()') {
     page.ofB = page.pictures.at(-1);
     return page;
 }
+
+test('a photo of the visitor before that is still being read does nothing to the one of the next visitor', async () => {
+    for (const bad of [true, false]) {
+        const page = openPage();
+        page.reading = [];
+        page.face = null; // no face on the photo of A
+        const pick = (who) => { page.get('photo-input').files = [{ name: `${who}.jpg`, type: 'image/jpeg', size: 10, data: `photo of ${who}` }]; page.run("handlePhotoUpload({ target: document.getElementById('photo-input') })"); };
+        page.run("showFlowPage('file-upload-page')");
+        pick('A');
+        page.get('photo-input').files = [];
+        page.run("goHomeFromFeedbackForm(); showFlowPage('file-upload-page')");
+        page.get('photo-input').value = 'B.jpg';
+        pick('B');
+        const status = page.get('upload-face-detection-status').textContent;
+        page.reading[0](bad);
+        await settle();
+        assert.deepEqual([page.get('photo-input').value, page.get('upload-form-alert').textContent, page.get('upload-face-detection-status').textContent], ['B.jpg', '', status]);
+    }
+});
 
 test('the framed picture of a visitor who has left is not the picture of the next one', async () => {
     for (const mode of ['photo', 'boomerang']) {

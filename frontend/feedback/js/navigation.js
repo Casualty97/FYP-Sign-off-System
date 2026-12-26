@@ -144,6 +144,8 @@ function goBackToStyle() {
 function finalSubmit() {
     const submitBtn = document.querySelector('#confirmation-page .consent-button');
     const originalText = submitBtn.innerHTML;
+    const mine = userData; // <Jun Kai/> a late answer does nothing when this visitor has left
+    submitButtonContent = originalText; // <Jun Kai/> nextVisitor.js
     document.body.classList.add('submitting-feedback');
     
     submitBtn.innerHTML = `
@@ -167,6 +169,7 @@ function finalSubmit() {
         saveOriginalPhoto(),
         saveProcessedPhoto()
     ]).then(() => {
+        if (mine !== userData) return new Promise(() => {}); // <Jun Kai/> never send the next visitor's data
         // Send final submission to server
         return fetch('/api/feedback/submit-feedback', {
             method: 'POST',
@@ -182,6 +185,7 @@ function finalSubmit() {
         });
     }).then(response => response.json())
     .then(data => {
+        if (mine !== userData) return; // <Jun Kai/>
         if (data.success === false) {
             const validationMessage = Array.isArray(data.errors)
                 ? data.errors.map(error => error.message).join('\n')
@@ -211,6 +215,7 @@ function finalSubmit() {
         signOffSent(submissionData); // <Jun Kai/> nextVisitor.js
     })
     .catch(error => {
+        if (mine !== userData) return; // <Jun Kai/>
         console.error('Error submitting feedback:', error);
         showFormAlert('confirmation-form-alert', error.message || 'Error submitting feedback. Please try again.');
         
