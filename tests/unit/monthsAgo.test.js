@@ -143,7 +143,7 @@ inEveryZone('sentiment chart: a day without feedback stands in it as 0, up to to
     assert.equal(all.heading, 'Text responses over time (all time)');
     const page = read('analysis.js');
     assert.match(page, /<h4 id="feedbackDemographicsHeading">Text responses over time \(all time\)<\/h4>/);
-    assert.match(page, /Each point counts the text responses of one day\. One visitor can give several\. Archived feedback is not counted\./);
+    assert.match(page, /Each point counts the text responses of one day that hold an opinion\. One visitor can give several\. Archived feedback is not counted\./);
     const week = chartAt('2026-12-26T09:00:00+08:00', 'weekly', items);
     assert.deepEqual([week.heading, week.drawn.map((day) => day.positive)], ['Text responses over time (weekly)', [0, 0, 0, 0, 0, 1, 0, 0]]);
     assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', 'weekly', items.slice(0, 4)).drawn.map((day) => day.positive), Array(8).fill(0), 'a week with nothing in it');

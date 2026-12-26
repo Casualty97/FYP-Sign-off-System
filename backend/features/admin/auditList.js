@@ -67,13 +67,15 @@ async function condition(query, upTo) {
 }
 
 // The day and the time as they are written here: "26/12/2026, 5:49:07 pm". One way only, or 6/12 would find 12 June too
-const CLOCK = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const CLOCK = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const plain = (value) => String(value).toLowerCase().replace(/\s/g, ' '); // a copied time can hold a narrow space before "pm"
+// 6/12/2026 is typed for 06/12/2026, and must not be found inside 16/12/2026 and 26/12/2026
+const asWritten = (word) => word.replace(/^(\d{1,2})\/(\d{1,2})(?!\d)/, (all, day, month) => `${day.padStart(2, '0')}/${month.padStart(2, '0')}`);
 // What the page shows of an entry, and its target. Not the browser: no row shows it, and "143" is in "Chrome/143" too
 function holds(entry, word) {
     const columns = [entry.admin_username, entry.action, entry.target_type, entry.target_id, entry.ip_address, auditSentence(entry).text];
     return columns.some((value) => value !== null && value !== undefined && plain(value).includes(word))
-        || (timeOf(entry) > 0 && plain(CLOCK.format(entry.created_at)).includes(word));
+        || (timeOf(entry) > 0 && plain(CLOCK.format(entry.created_at)).includes(asWritten(word)));
 }
 
 // The typed search also looks in the sentence that the page writes for an entry ("signed in"), which no column holds. So

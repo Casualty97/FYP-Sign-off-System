@@ -23,6 +23,7 @@ async function loadAuditPage(page, upTo) {
     auditAsk?.abort();
     const mine = auditAsk = new AbortController();
     currentAuditPage = page;
+    const list = document.getElementById('audit-logs-body'), held = list?.contains?.(document.activeElement); // the keyboard is on Try again
     showAuditLoading();
     const params = new URLSearchParams({ list: 1, limit: auditLogsPerPage, offset: (page - 1) * auditLogsPerPage, order: currentSortDirection });
     for (const [name, value] of Object.entries(auditFilters())) if (value) params.set(name, value);
@@ -40,10 +41,13 @@ async function loadAuditPage(page, upTo) {
     if (answer && page > 1 && !answer.logs.length) return loadAuditPage(1); // the clean up of old entries took this page away
     auditShown = answer;
     document.getElementById('audit-logs-body')?.removeAttribute('aria-busy');
-    if (!answer) return showAuditLoadError(why);
-    populateUserFilter(answer.users);
-    updateAuditTable();
-    updateAuditPagination();
+    if (!answer) showAuditLoadError(why);
+    else {
+        populateUserFilter(answer.users);
+        updateAuditTable();
+        updateAuditPagination();
+    }
+    if (held) (list.querySelector('[role="alert"] button') || document.getElementById('audit-search-input'))?.focus({ preventScroll: true });
 }
 
 function loadAuditLogs() {

@@ -123,8 +123,17 @@ function makeSubmissionList(cfg) {
         waiting = false;
         unread = why;
         sayLoading('');
+        const page = cfg.page(), at = document.activeElement, row = at?.closest?.('tr[data-feedback-id]')?.dataset.feedbackId;
+        const inList = tbody()?.contains?.(at), inPanel = panel()?.contains?.(at);
         cfg.setAll(rows.filter((item) => !gone.has(Number(item.id))));
         cfg.refilter(); // draws page 1, with every email locked
+        // the list came again: the reader stays on the page, and the keyboard in the list or in the open panel
+        if (page > 1 && view.openId === null) {
+            cfg.setPage(Math.max(1, Math.min(page, Math.ceil(cfg.list().length / cfg.perPage))));
+            view.render();
+        }
+        const to = inList ? rowOf(row) || tbody().querySelector('tr[data-feedback-id], button') : inPanel && !panel().contains(document.activeElement) ? el(`${cfg.key}-panel-title`) : null;
+        to?.focus({ preventScroll: true });
     };
 
     view.pager = (totalItems, totalPages) => {

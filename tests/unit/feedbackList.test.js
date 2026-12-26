@@ -161,6 +161,32 @@ for (const key of ['feedback', 'archive']) {
         assert.equal(page.said(), result, 'the name of the photo stands nowhere else');
     });
 
+    test(`${key} page: the list comes again and the reader stays on the page, or on the last one that is left`, async () => {
+        const page = openPage(key), many = (n) => Array.from({ length: n }, (_, i) => ({ ...some[0], id: i + 1, name: `V${i + 1}.` })), at = key === 'feedback' ? 'feedbackCurrentPage' : 'archiveCurrentPage';
+        let done = page.load(); page.calls[0].answer({ success: true, feedback: many(60) }); await done;
+        assert.equal(page.info(), 'Showing 1 to 25 of 60');
+        for (const [left, info] of [[60, 'Showing 51 to 60 of 60'], [30, 'Showing 26 to 30 of 30'], [3, 'Showing 1 to 3 of 3'], [0, 'Nothing to show']]) {
+            page.run(`${at} = 3`);
+            done = page.load(); page.calls.at(-1).answer({ success: true, feedback: many(left) }); await done;
+            assert.equal(page.info(), info);
+        }
+        page.run(`${at} = 3`); page.type('');
+        assert.equal(page.run(at), 1, 'a new search still begins on page 1');
+    });
+
+    test(`${key} page: after Try again, and after a slow answer, the keyboard is still in the list or in the open panel`, async () => {
+        const page = openPage(key), body = page.el(`${key}-table-body`), doc = page.run('document'), focused = [];
+        const thing = (name, more) => ({ name, focus: () => { focused.push(name); doc.activeElement = more?.stays; }, closest: () => null, ...more });
+        const again = thing('Try again'), row = (id) => thing(`row ${id}`, { dataset: { feedbackId: String(id) }, closest() { return this; } });
+        body.contains = (one) => [again, two, first].includes(one); const two = row(2), first = row(1);
+        body.querySelector = () => first; doc.querySelector = (q) => (/"2"/.test(q) ? two : null);
+        for (const [on, want] of [[again, ['row 1']], [two, ['row 2']], [thing('search box'), []], [null, []]]) {
+            focused.length = 0; doc.activeElement = on;
+            const done = page.load(); page.calls.at(-1).answer({ success: true, feedback: some }); await done;
+            assert.deepEqual(focused, want, on?.name);
+        }
+    });
+
     test(`${key} page: opened emails are closed by a new load`, async () => {
         const page = openPage(key), map = key === 'feedback' ? 'decryptedEmailMap' : 'decryptedArchiveEmailMap';
         page.run(`${map} = { 1: 'ada@example.com' }`);

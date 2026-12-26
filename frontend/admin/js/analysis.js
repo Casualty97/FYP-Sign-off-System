@@ -561,6 +561,7 @@ async function analyzeFeedbackData() {
 
     resultsContainer.style.display = 'block';
     output.innerHTML = '<div class="fr-wait">Analyzing feedback insights...</div>'; // <Jun Kai/>
+    document.getElementById('fr-analysis-sub').textContent = ''; // <Jun Kai/> the count of an older result must not stand over a failed one
     if (analyzeButton) {
         analyzeButton.disabled = true;
         analyzeButton.dataset.originalText = analyzeButton.dataset.originalText || analyzeButton.textContent;
@@ -653,7 +654,7 @@ async function analyzeFeedbackData() {
                 <div class="fr-trend-head">
                     <div>
                         <h4 id="feedbackDemographicsHeading">Text responses over time (all time)</h4>
-                        <p class="fr-sub">Each point counts the text responses of one day. One visitor can give several. Archived feedback is not counted.</p>
+                        <p class="fr-sub">Each point counts the text responses of one day that hold an opinion. One visitor can give several. Archived feedback is not counted.</p>
                     </div>
                     <div class="fr-ranges" id="timeRangeButtons" role="group" aria-label="Range">
                         <button type="button" class="btn-range" data-range="weekly">Weekly</button>
@@ -749,6 +750,7 @@ function createSentimentLineChart(timelineData) {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                scales: { y: { min: 0, ticks: { precision: 0 } } }, // <Jun Kai/> nothing to count is 0, not a scale down to -1
                 plugins: {
                     legend: { position: 'top' }
                 }
@@ -817,7 +819,7 @@ function createSentimentLineChart(timelineData) {
                 },
                 y: {
                     display: true,
-                    title: { display: true, text: 'Text responses' }, // <Jun Kai/>
+                    title: { display: true, text: 'With an opinion' }, // <Jun Kai/>
                     ticks: { precision: 0 }, // <Jun Kai/>
                     beginAtZero: true
                 }

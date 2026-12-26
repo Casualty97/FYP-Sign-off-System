@@ -94,8 +94,8 @@ test('a typed word is looked for in what the page shows of an entry: its columns
 });
 
 test('a typed date is one day: the day first, as it is written here', async () => {
-    entries = [entry(1, 'LOGIN', { created_at: at('2026-06-12T10:00:00') }), entry(2, 'LOGIN', { created_at: at('2026-11-12T10:00:00') }), entry(3, 'LOGIN', { created_at: at('2026-12-06T10:00:00') }), entry(4, 'LOGIN', { created_at: at('2026-12-11T10:00:00') })];
-    for (const [word, ids] of [['12/11/2026', [2]], ['6/12/2026', [3]], ['12/06/2026', [1]]]) assert.deepEqual((await only({ search: word })).body.logs.map((e) => e.id), ids, word);
+    entries = [entry(1, 'LOGIN', { created_at: at('2026-06-12T10:00:00') }), entry(2, 'LOGIN', { created_at: at('2026-11-12T10:00:00') }), entry(3, 'LOGIN', { created_at: at('2026-12-06T10:00:00') }), entry(4, 'LOGIN', { created_at: at('2026-12-11T10:00:00') }), entry(5, 'LOGIN', { created_at: at('2026-12-16T10:00:00') })];
+    for (const [word, ids] of [['12/11/2026', [2]], ['6/12/2026', [3]], ['12/06/2026', [1]], ['06/12/2026', [3]], ['6/12', [3]], ['12/6/2026', [1]], ['16/12/2026', [5]], ['6/12/2026, 10:00', [3]]]) assert.deepEqual((await only({ search: word })).body.logs.map((e) => e.id), ids, word);
 });
 
 test('an entry is found by its target, which the search box names', async () => {
