@@ -23,6 +23,20 @@ router.get('/traces', auth.requireAuth, async (req, res) => {
     }
 });
 
+// GET /api/admin/twin/signoff?of=7341  one sign off, however old while its journey is kept (30 days): by its feedback
+// number, or of=t9912-1766628372123 for one that was not saved. trace is null when no such journey is there
+router.get('/signoff', auth.requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const found = await twinFeed.signOff(req.query.of);
+        if (!found) return res.status(400).json({ success: false, error: 'This is not the number of a sign off.' });
+        res.json({ success: true, ...found });
+    } catch (error) {
+        twinFeed.reportOnce(error);
+        res.status(500).json({ success: false, error: 'This sign off could not be read. Try again.' });
+    }
+});
+
 // GET /api/admin/twin/usual?before=2026-12-14T10:00:00.000Z  the usual time of each step of a submission, from the
 // submissions in the 30 days before that time (usualTimes.js); without before, the 30 days up to now
 router.get('/usual', auth.requireAuth, async (req, res) => {
