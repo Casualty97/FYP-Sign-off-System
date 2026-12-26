@@ -82,10 +82,9 @@ class Page {
     }
 
     // scale: the page is laid out for its real size and painted with fewer pixels
-    // around: gets the call that starts the browser, and may do something before and after it
-    async start({ url, width, height, scale = 1, gapMs = 100, around = (run) => run(), leak = false }) {
+    async start({ url, width, height, scale = 1, gapMs = 100, leak = false }) {
         this.profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
-        this.chrome = await around(() => spawn(findChrome(), [
+        this.chrome = spawn(findChrome(), [
             '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
             '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-component-update', '--disable-background-networking',
             '--disable-sync', '--mute-audio', '--hide-scrollbars',
@@ -95,7 +94,7 @@ class Page {
             '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
             '--ignore-certificate-errors', // the kiosk makes its own certificate
             'about:blank',
-        ], { stdio: 'ignore', windowsHide: true }));
+        ], { stdio: 'ignore', windowsHide: true });
         this.chrome.on('exit', (code) => { this.gone = this.gone || `its browser ended (code ${code})`; this.fail('the browser ended'); });
         const file = path.join(this.profile, 'DevToolsActivePort');
         let address = null;

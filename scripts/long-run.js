@@ -135,13 +135,15 @@ function fromWindows(pids) {
 
 const powershell = (script) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true });
 
-// The browsers get half of the processors and no more, or the drawing would leave nothing for the servers and the database. A
-// program takes over the processors of the one that starts it, so this process has them for the moment of the start
-async function onHalfTheProcessors(start) {
-    const n = os.cpus().length, all = 2 ** n - 1, half = all - (2 ** Math.floor(n / 2) - 1);
-    const use = (mask) => powershell(`(Get-Process -Id ${process.pid}).ProcessorAffinity = ${mask}`).status === 0;
-    if (n < 2 || !use(half)) throw new Error('the browser could not be kept to half of the processors');
-    try { return start(); } finally { use(all); }
+// The browsers get half of the processors and no more, or the drawing would leave nothing for the servers and the database.
+// Each process is told once; the process that draws takes all processors and a higher priority when it starts
+const told = new Set();
+function keepToHalf(kinds) {
+    const pids = Object.values(kinds).flat().filter((pid) => !told.has(pid)), n = os.cpus().length;
+    if (!pids.length) return;
+    const half = 2 ** n - 2 ** Math.floor(n / 2);
+    powershell(`Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessorAffinity = ${half}; $_.PriorityClass = 'BelowNormal' }`);
+    pids.forEach((pid) => told.add(pid));
 }
 
 // only on the runner, which is thrown away afterwards (main refuses every other computer)
@@ -186,7 +188,8 @@ async function makeAdmin(conn) {
 }
 
 async function openAdminPage(page, name, account) {
-    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE, around: onHalfTheProcessors });
+    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE });
+    keepToHalf(await page.processes());
     if (!await page.until("!!document.getElementById('login-form') && typeof handleLogin === 'function'", 60000)) throw new Error('the sign in card did not show');
     await sleep(1500);
     await page.evaluate(`(() => { document.getElementById('username').value = ${JSON.stringify(account.username)}; document.getElementById('password').value = ${JSON.stringify(account.word)};
@@ -331,7 +334,8 @@ async function main() {
                 else {
                     const [width, height] = SIZES[name];
                     const url = { wall: leg.wall === '2d' ? `${kiosk.base}/tree` : `${kiosk.base}/3dTree`, tablet: `${mainServer.base}/feedback`, pulse: `${kiosk.base}/pulse` }[name];
-                    await page.start({ url, width, height, scale: SCALE, around: onHalfTheProcessors, leak: (leg.pageLeak || []).includes(name) });
+                    await page.start({ url, width, height, scale: SCALE, leak: (leg.pageLeak || []).includes(name) });
+                    keepToHalf(await page.processes());
                 }
                 say(`page ${name} is open`);
             } catch (e) { page.gone = page.gone || `it did not open: ${e.message}`; meta.notes.push(`${name}: ${page.gone}`); say(`page ${name}: ${page.gone}`); }
@@ -383,7 +387,7 @@ async function main() {
                 row.server[server.name] = server.exited !== null ? { gone: `it ended (code ${server.exited})` } : answer ? answer.reading || { late: answer.error } : { late: 'no answer in 60 s' };
             }
             const kinds = {};
-            for (const [name, page] of pages) if (!page.gone) { try { kinds[name] = await page.processes(); } catch { /* the next row */ } }
+            for (const [name, page] of pages) if (!page.gone) { try { kinds[name] = await page.processes(); keepToHalf(kinds[name]); } catch { /* the next row */ } }
             const pids = [...servers.map((s) => s.child.pid), ...Object.values(kinds).flatMap((k) => Object.values(k).flat())];
             const seen = await fromWindows(pids);
             for (const server of servers) row.os[server.name] = seen[server.child.pid] || null;

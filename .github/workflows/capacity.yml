@@ -23,7 +23,7 @@ on:
         description: 'Steady run: tablets, with 400 visitors each (a slowest 1% needs 500 sign offs)'
         default: '5'
       long_legs:
-        description: 'Long run instead: a list like ["servers","day","idle","wall2d"], or ["proof","proof-leak"] with 10 minutes'
+        description: 'Long run instead: a list like ["servers","day","wall2d","admin"], or ["proof","proof-leak"] with 14 minutes'
         default: ''
       long_minutes:
         description: 'Long run: minutes for each leg (325 is the most that fits)'
