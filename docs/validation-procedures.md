@@ -1517,8 +1517,9 @@ This is what happens after a power cut when Windows is ready long before MySQL a
 work once it is there.
 
 The drill does not cover `start-kiosk.cmd`, the start file of an installed kiosk. That file starts MySQL itself and
-waits for it for 90 seconds. When MySQL is not there by then, it says "The kiosk's database did not start" and waits for
-a key, and the two servers are not started at all.
+waits for it for 90 seconds. When MySQL does not answer by then, it says so and starts the two servers, which go on
+waiting. Only when MySQL cannot be started at all, for example because its program file is missing, does it say "The
+kiosk's database did not start" and wait for a key.
 
 Steps, in PowerShell opened with "Run as administrator":
 
