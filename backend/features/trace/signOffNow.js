@@ -81,7 +81,8 @@ const LIMIT = ' Its email address had reached the daily limit.';
 
 // ok: true on the tree now, false something keeps it away, null an ordinary end or not known
 // f: { now, saved (saveState.js), outcome, from, savedAt, record (recordNow), drawn (true, false, 'cut'), place (placeOf), year,
-//      treeYear, max, bare, hidden (the 3D tree is shown without leaves), noTree (the layout of the 2D wall has none), loaded: { kind, at } (the first recorded load of this leaf by a wall), wall (wallPresence.state()) }.
+//      treeYear, max, bare, hidden (the 3D tree is shown without leaves), noTree (the layout of the 2D wall has none),
+//      loaded: { kind, at } (the first recorded load of this leaf by a wall), wall (wallPresence.state()) }.
 // drawn, place, max and bare are null when they could not be read
 function leafNow(f) {
     const say = (key, ok, text, more) => ({ key, ok, text, ...more });
@@ -115,11 +116,11 @@ function leafNow(f) {
     const back = f.savedAt > f.now + SLACK_MS;
     const lastAt = w.lastAt ? Date.parse(w.lastAt) : null, silent = back || (w.state !== 'unused' && lastAt === null);
     // its own time comes first. A list that a wall loaded later has the leaf too, one from around the save perhaps not
-    if (!own && (back || !(lastAt > f.savedAt + SLACK_MS))) {
+    if (!own && !(lastAt > f.savedAt + SLACK_MS)) {
         const ready = still || 'It is ready.';
         if (silent && gone) return say('made-room', null, `Not on the tree now. ${newest}. Whether a wall showed it is not known.${kept}`);
         if (silent) return say('wall-unread', null, `${ready} When a wall last loaded its leaves ${back ? 'is not known, because the clock of the server was put back since then' : w.state === 'off' ? 'is not recorded, because the recording is switched off' : w.state === 'unread' ? 'could not be read' : 'is not known yet'}.${kept}`);
-        if (w.state === 'running' && !gone && f.now - lastAt <= LATE_MS && f.now - f.savedAt < LATE_MS) return say('wall-soon', null, `${ready} The wall asks for new leaves at least every 3 minutes.${kept}`);
+        if (w.state === 'running' && !gone && f.now - lastAt <= LATE_MS) return say('wall-soon', null, `${ready} The wall asks for new leaves at least every 3 minutes.${kept}`);
         const never = lastAt === null || w.state === 'unused' ? 'No wall page has loaded its leaves in the last 7 days.'
             : `The wall last loaded its leaves ${at(lastAt, f.now)}, ${lastAt < f.from ? 'before this sign off' : 'at about the time of the save'}.`;
         if (gone) return say('wall-missed', false, `Not on the tree, and no wall load of it is recorded. ${never} ${newest}.${kept}`);
@@ -185,14 +186,14 @@ async function newestLeaves(run, treeYear, max) {
     const leaves = rows.map((row) => ({ id: row.id, createdAt: +row.created_at, is: drawn(row.comment, texts.get(row.id)) })).filter((leaf) => leaf.is !== false);
     const list = [...leaves.map((leaf) => ({ ...leaf, sure: leaf.is === true })), ...kept.map((leaf) => ({ id: leaf.id, createdAt: +leaf.created_at, sure: true }))]
         .sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
-    const more = rows.length === limit; // than were read
+    const more = rows.length === limit; // there can be more than were read
     return { list, until: more ? +rows[limit - 1].created_at : 0, live: [leaves.filter((leaf) => leaf.is === true).length, more ? Infinity : leaves.length] };
 }
 
 // What the wall is told about the tree (GET /api/parameters). In Auto the growth stage comes from the number of leaves, and
 // withAutoTreeStage() falls back to the saved one without a word when they cannot be counted. So it is worked out here, from the
-// newest leaves when they are enough to know it. Only else are all of them counted: that reads the whole tree over the
-// connections that the saves use, so only one count is out at a time
+// newest leaves when they are enough to know it. Else all of them are counted. That reads the whole tree over the connections
+// that the saves use, so only one count is out at a time
 const oneRead = createOneRead({ waitMs: PART_MS });
 const treeSettings = {
     read: () => {
@@ -210,7 +211,7 @@ async function isBare(tree, newest, count) {
     const { normalizeTreeStageMode, stageForLeafCount } = require('../parameters/treeStage');
     if (normalizeTreeStageMode(tree.treeStageMode) !== 'auto') return Math.round(Number(tree.treeStage) || 0) <= 0;
     const known = await newest, bare = (leaves) => stageForLeafCount(leaves, tree.leafThresholds) <= 0;
-    if (!known) return null; // then its place is not known either, and a slow database gets no longer question
+    if (!known) return null; // its place is not known either then, and a database in trouble is not asked for all leaves
     return bare(known.live[0]) && (bare(known.live[1]) || bare(await count()));
 }
 
