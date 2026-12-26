@@ -1166,7 +1166,7 @@ function hold(t, name) {
 test('the settings pages say why they show the built in settings, and never save those over the real ones', async (t) => {
     const { page, elements, windows, net, parts } = openPage();
     vm.runInContext(`const said = {}; let parameterSaving = null; function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {}
-        function populateParameterForm() {} function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function changedParameters() { return { feedbackMessages: {}, seen: { 'feedbackMessages.thankYouTitle': 'Ours' } }; }
+        function populateParameterForm() {} function parameterValues() {} async function takeSavedParameters() { return true; } function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function changedParameters() { return { feedbackMessages: {}, seen: { 'feedbackMessages.thankYouTitle': 'Ours' } }; }
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const badgeTemplateState = {}; const DEFAULT_BADGE_EMAIL_BADGES = []; function prepareBadgeEmailPage() {} function populateBadgeTemplatePicker() {} function renderBadgeTemplateForm() {}
         function readCurrentBadgeTemplateForm() {} function setBadgeTemplateStatus(type, text) { said.last = text; }
@@ -1247,9 +1247,9 @@ test('the settings pages say why they show the built in settings, and never save
 test('Tree Settings never saves or resets with the built in settings while the real ones can be read again', async (t) => {
     const { elements, windows, net, parts, run } = openPage();
     // one of the page's own saves: it sends its whole group as the form has it
-    run(`const form = {}; const did = []; let bar = ''; let parameterSaving = null; const parameterForm = {}, parameterLoaded = {}, parameterSnapshot = new Map(); let treeAdjSaving = false; const treeAdjEl = (id) => document.getElementById(id);
+    run(`const form = {}; const did = []; let bar = ''; let parameterSaving = null; const parameterForm = {}, parameterLoaded = {}, parameterSnapshot = new Map(), TREEADJ_TWINS = []; let treeAdjSaving = false; const treeAdjEl = (id) => id && document.getElementById(id);
         function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {} function setParameterStatus() {}
-        function populateParameterForm(p) { form.title = p.feedbackMessages.thankYouTitle; }
+        let kept = ''; function populateParameterForm(p) { form.title = kept = p.feedbackMessages.thankYouTitle; } function parameterValues() {} async function takeSavedParameters(p) { populateParameterForm(p); return true; }
         const put = (title) => fetch('/api/admin/parameters/feedbackMessages', { method: 'PUT', body: JSON.stringify({ thankYouTitle: title }) });
         const group = { id: 'one', run: async () => { did.push('save'); await put(form.title); }, owns: () => false };
         const TREEADJ_GROUPS = [group]; const TREEADJ_RESET_GROUP = {}; let pending = [group];
@@ -1257,7 +1257,7 @@ test('Tree Settings never saves or resets with the built in settings while the r
         function treeAdjShowBar(text) { bar = text; } let saved = ''; async function treeAdjReadSaved() { saved = form.title; } function treeAdjChangeMap() { return { one: [] }; } function treeAdjNamed() { return []; } function treeAdjFoldName(x) { return x; }
         async function resetOne() { did.push('reset'); await put('Reset'); }
         let toast = ''; function showNotification(text) { toast = text; } function treeAdjMode() { return '3d'; } function treeAdjRenderWall() {} function collectParameterForm() { did.push('canopy'); return { feedbackMessages: { thankYouTitle: form.title }, layoutSettings: {} }; }
-        function changedParameters() { return { ...collectParameterForm(), seen: { 'feedbackMessages.thankYouTitle': 'Ours' } }; }
+        function changedParameters() { return form.title === kept ? { seen: {} } : { ...collectParameterForm(), seen: { 'feedbackMessages.thankYouTitle': kept } }; }
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const canopy = { id: 'canopy', run: () => saveParameters(), owns: () => false };
         window.loadParameters = loadParameters; window.resetOne = resetOne;
