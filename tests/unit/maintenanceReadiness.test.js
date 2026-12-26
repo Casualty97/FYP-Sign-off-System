@@ -2,6 +2,7 @@
 // Unit tests for what the Maintenance page may claim (backend/features/maintenance/readiness.js), together with the words
 // the page makes of each code (maintenanceVerdict.js). Run: npm run test:unit
 // <Jun Kai start>
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
