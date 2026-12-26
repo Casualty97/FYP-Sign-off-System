@@ -832,7 +832,7 @@ test('User Management tells that the sign in file is broken, and a time chosen f
 const OTHER_PROBLEM = 'Nothing was saved. The settings file has another problem now. Read the note, check the settings and your change, then save again.';
 test('the detection settings tell that their file is broken, and never save other settings over the real ones', async (t) => {
     const { elements, seen, parts, run } = openPage();
-    run(`let incidentsSettingsBusy = false; let incidentsSettingsData = null; let incidentsDrawerDirty = false; let incidentsDrawerSnapshot = ''; let said = ''; let form = null; const INCIDENT_ADVANCED = [];
+    run(`let incidentsSettingsBusy = false; let incidentsSettingsData = null; let incidentsDrawerDirty = false; let incidentsDrawerSnapshot = ''; let said = ''; let form = null; const INCIDENT_ADVANCED = [], INCIDENT_TEXTS = [];
         function incidentsIsAdmin() { return true; } async function incidentsLoadAiAll() {} function renderIncidentFixes() {} function renderIncidentDetectors() {} function incidentsSelectValue() {} function incidentDuration() {} function escapeHtmlSafe(x) { return x; }
         function readIncidentSettings() { return form; } function incidentsApplyFixesState() {} function incidentsAdvancedTexts() {} function incidentsAiState() {} function renderIncidentTestBox() {} async function fillIncidentAdvisorModels() {}
         function incidentsSettingsStatus(text) { said = text; } function incidentsSavedText() { return 'Saved'; } async function incidentsConfirmRisk() { return true; } function incidentsFieldControl() { return null; } function loadIncidents() {}
