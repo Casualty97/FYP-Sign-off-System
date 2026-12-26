@@ -690,6 +690,24 @@ try {
     $info = Get-InstallInfo $root; $info.mysqlPort = 1; Save-InstallInfo $root $info
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Start-KioskDatabase.ps1" | Out-Null
     Test-That 'start-kiosk.cmd reaches the stop sign when the program files of MySQL are missing' ($LASTEXITCODE -eq 0 -and (Start-AtSignIn) -eq 'blocked') "exit $LASTEXITCODE"
+    # start-kiosk.cmd with each answer of the database starter
+    $start = "$work\start me"; [void][IO.Directory]::CreateDirectory("$start\scripts\install\package")
+    [IO.File]::Copy("$src\app\start-kiosk.cmd", "$start\start-kiosk.cmd", $true)
+    [IO.File]::WriteAllText("$start\startAll.js", "console.log('servers ' + process.argv.slice(2).join(' '))")
+    foreach ($case in @(@(0, $true), @(1, $false), @(2, $true))) {
+        [IO.File]::WriteAllText("$start\scripts\install\package\Start-KioskDatabase.ps1", "exit $($case[0])")
+        $told = @('' | & cmd.exe /d /c "`"$start\start-kiosk.cmd`" --logon") -join ' '
+        Test-That "start-kiosk.cmd $(if ($case[1]) { 'starts' } else { 'does not start' }) the servers when the database starter ends with $($case[0])" (($told -like '*servers --logon*') -eq $case[1] -and ($told -like '*did not start*') -ne $case[1]) $told
+    }
+    # MySQL is started and does not answer in time, or cannot be started at all
+    $slow = [IO.File]::ReadAllText("$own\KioskCommon.ps1"); $file = "$own\Start-KioskDatabase.ps1"
+    Open-App "$root\app"
+    foreach ($case in @(@('return $false', 2, 'does not answer yet'), @("throw 'no such file'", 1, 'no such file'))) {
+        [IO.File]::WriteAllText("$own\KioskCommon.ps1", "$slow`nfunction Start-KioskMySql { $($case[0]) }")
+        $told = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $file 2>&1) -join ' '
+        Test-That "   the database starter ends with $($case[1]) when it says: $($case[2])" ($LASTEXITCODE -eq $case[1] -and $told -like "*$($case[2])*") "exit $LASTEXITCODE, $told"
+    }
+    [IO.File]::WriteAllText("$own\KioskCommon.ps1", $slow); Close-App "$root\app"
     $told = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Show-KioskStatus.ps1") -join ' '
     Test-That '   and kiosk-status.cmd says both, and does not send anybody to start-kiosk.cmd' ($told -like '*the kiosk is closed*' -and $told -like '*program files of MySQL are missing*' -and $told -notlike '*start them with*' -and $told -notlike '*start-kiosk.cmd starts it*') $told
     foreach ($why in @('did not finish', 'stopped half way')) {
