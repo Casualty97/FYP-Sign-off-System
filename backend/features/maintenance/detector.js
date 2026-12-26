@@ -5,6 +5,7 @@
 // <Jun Kai start>
 const { clock: sgtTime } = require('../../core/clock');
 const { MISSING_TABLE, NO_QUESTIONS } = require('./probes');
+const { PHOTO_FAILED } = require('./saveCheck');
 
 // failed runs in a row, and seconds from the first to the last of them, per sensitivity level. High (4) takes 2 runs
 // with any gap, so a Check again right after a failed run confirms the fault; Very high (5) alarms at the first one
@@ -34,11 +35,12 @@ const RULES = {
         means: 'Feedback a visitor sends may not be saved.',
         warn: { states: ['warn'], only: MISSING_TABLE, title: 'Database table missing: run npm run db:migrate', means: 'The check table is missing, so the database part of the check cannot run. Run npm run db:migrate in the project folder.' }
     },
-    // a warning here (the settings turn the test sign off down, or it was not undone) shows on the page only
+    // any other warning here (the settings turn the test sign off down, or it was not undone) shows on the page only
     save: {
         title: 'Sign offs may not be saved',
         what: 'The save check (a test sign off saved through the real save code, then undone)',
-        means: 'A visitor who signs off may get an error.'
+        means: 'A visitor who signs off may get an error.',
+        warn: { states: ['warn'], only: PHOTO_FAILED, title: 'Photos cannot be saved', means: 'A visitor with a photo cannot finish the sign off. Without a photo it works.' }
     }
 };
 
@@ -110,7 +112,7 @@ function finding(key, severity, title, means, streak, last) {
         step: key,
         severity,
         title: `${title} (${one ? '1 failed check' : `${streak.runs} checks in a row`})`,
-        explanation: `${rule.what} failed the visitor path check ${one ? 'at' : `${streak.runs} times in a row since`} ${sgtTime(streak.since)} (Singapore time). ${means}${summary ? ` Last answer: ${summary}` : ''}`,
+        explanation: `${rule.what} failed the visitor path check ${one ? 'at' : `${streak.runs} times in a row since`} ${sgtTime(streak.since)} (Singapore time). ${means}${summary ? ` Last answer: ${summary}${last.photo ? ` (${last.photo})` : ''}` : ''}`,
         // value: an open incident takes the new title and facts when the count goes up (incidents.js mergeIncident)
         evidence: { step: key, state: last.state, runs: streak.runs, value: streak.runs, unit: one ? 'failed check' : 'checks in a row', since: new Date(streak.since).toISOString(), summary }
     };
@@ -142,7 +144,7 @@ function detectPath({ path, health, now, sensitivity } = {}) {
             if (!step || !Number.isFinite(at)) continue;
             // a warning about something else (the server's own certificate) does not say how this step is
             const other = rule.warn && step.state === 'warn' && step.summary !== rule.warn.only;
-            list.push({ at, state: other ? 'other' : step.state, summary: step.summary });
+            list.push({ at, state: other ? 'other' : step.state, summary: step.summary, photo: step.detail && step.detail.photo });
         }
         if (!list.length) continue;
         const real = list.filter((x) => x.state !== 'skipped');
