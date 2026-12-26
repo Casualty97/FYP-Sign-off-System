@@ -108,6 +108,7 @@ module.exports = [
     ['note stays after a new install', K, '        if (Test-Path -LiteralPath $noteFile) { Remove-File $noteFile }\n', ''],
     ['uploaded pictures deleted', C, 'if (Test-Path -LiteralPath $list) { [void](Copy-UserAssets', 'if ($false) { [void](Copy-UserAssets'],
     ['list of the pictures stays', C, '[void](Copy-UserAssets $Path $KeepIn); Remove-File $list }', '[void](Copy-UserAssets $Path $KeepIn) }'],
+    ['a program beside the old service', K, "if (\"$((Get-InstallInfo $root).mode)\" -eq 'service' -and (Get-ServiceState)) {", 'if ($false) {'],
     ['starts in an uninstall', 'app-closed.js', "if (there(kept) !== 'gone')", 'if (false)'],
 ].map(([name, file, from, to, uninstalls]) => ({ name, file, from, to, uninstalls: !!uninstalls }))
     .sort((x, y) => (first.includes(y.name) - first.includes(x.name)));
