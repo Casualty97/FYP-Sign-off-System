@@ -237,7 +237,9 @@ async function updateLostFoundReportStatus(reportId, status, button) { // change
         if (data.now) {
             await loadLostFoundReports();
             const when = new Date(data.now.at).toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-            return lostFoundSay(`Nothing was changed: ${code} is ${data.now.status} now${data.now.who ? `, marked by ${data.now.who} on ${when}` : ''}.`, true);
+            const text = `Nothing was changed: ${code} is ${data.now.status} now${data.now.who ? `, marked by ${data.now.who} on ${when}` : ''}.`;
+            lostFoundSay(text, true);
+            return showNotification(text, 'error'); // the line is under the list, so it can be out of view
         }
         // <Jun Kai end>
 

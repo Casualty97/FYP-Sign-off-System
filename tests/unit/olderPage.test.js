@@ -343,10 +343,10 @@ test('Users: the window sends only what was changed in it', async () => {
     const made = {};
     let role = 'IT_staff', closed = 0;
     const ctx = vm.createContext({ console, sessionStorage: { getItem: () => 'system_admin', setItem() {} }, showNotification: (text) => notes.push(text), escapeHtml: String, setTimeout: () => 0,
-        document: { addEventListener() {}, getElementById: (id) => (id in values ? Object.assign(made[id] ||= nothing(), { value: values[id] }) : (made[id] ||= nothing())), querySelector: () => ({ value: role }), querySelectorAll: () => [] },
+        document: { addEventListener() {}, getElementById: (id) => (id in values ? Object.assign(made[id] ||= nothing(), { value: values[id] }) : (made[id] ||= nothing())), querySelector: () => ({ value: role, addEventListener() {} }), querySelectorAll: () => [] },
         window: { addEventListener() {} }, fetch: async (url, options) => { if (options?.method) sent.push(JSON.parse(options.body)); return { ok: true, status: 200, json: async () => ({ success: true, users: [] }) }; } });
     for (const name of ['uiKit.js', 'users.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
-    Object.assign(ctx, { usersOpenDialog() {}, usersCloseDialog() { closed++; }, closeEditUserModal() { closed++; }, loadUsers() {} });
+    Object.assign(ctx, { usersOpenDialog() {}, usersCloseDialog() { closed++; }, closeEditUserModal() { closed++; }, loadUserManagementData() {} });
     const save = async () => { ctx.editUser(5, 'mei', 'IT_staff', 'Mei Tan', 'mei@example.com'); await ctx.handleEditUser({ preventDefault() {} }, 5); };
     await save();
     assert.deepEqual(sent.pop(), { full_name: 'Mei Lin', seen: { full_name: 'Mei Tan' } });
@@ -400,7 +400,9 @@ test('Lost & Found: the page says who was first, opens a report again, and shows
     const ctx = vm.createContext({ console, setTimeout() {}, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' }, escapeHtml: String, uiIcon: () => '', nickUsageAnalytics: null, allLostFoundReports: [], filteredLostFoundReports: [],
         document: { getElementById: element, querySelectorAll: () => [], querySelector: () => ({ value: '' }) }, fetch: async (url, options) => { sent.push(JSON.parse(options.body)); return { ok: answer.ok, status: answer.status, json: async () => answer.body }; } });
     vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js/lostFound.js'), 'utf8'), ctx);
-    let loaded = 0, said = [];
+    let loaded = 0;
+    const said = [], toasts = [];
+    ctx.showNotification = (text) => toasts.push(text);
     const list = [report(4, 'resolved', 24), report(3, 'new', 23), report(2, 'reviewed', 22), report(1, 'new', 21)];
     vm.runInContext(`lostFoundLoaded = true; allLostFoundReports = ${JSON.stringify(list)}`, ctx);
     ctx.filterLostFoundReports();
@@ -420,7 +422,7 @@ test('Lost & Found: the page says who was first, opens a report again, and shows
         await ctx.updateLostFoundReportStatus(3, 'reviewed');
         const [line, bad] = said.pop();
         assert.match(line, text);
-        assert.equal(bad, true);
+        assert.deepEqual([bad, toasts.pop()], [true, line], 'also where it is seen from every row');
     }
     assert.equal(loaded, 2, 'the row is loaded again');
     assert.match(ctx.lostFoundNextStep(list[0], 'resolved', 'LF-4'), /data-lf-id="4" data-lf-status="reviewed" aria-label="Open LF-4 again">Open again<\/button>/);

@@ -1023,7 +1023,7 @@ async function saveParameters(tries = 0) { // <Jun Kai/> tries
         const payload = whole ? collectParameterForm() : changedParameters();
         if (!whole && !Object.keys(payload.seen).length) {
             populateParameterForm(parameterLoaded);
-            return setParameterStatus('Nothing was saved, because there is no change on this page.', 'info');
+            return setParameterStatus(tries ? 'The settings that were saved before stay.' : 'Nothing was saved, because there is no change on this page.', 'info');
         }
         // <Jun Kai end>
         const response = await fetch('/api/admin/parameters', {
