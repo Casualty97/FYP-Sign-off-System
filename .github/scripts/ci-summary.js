@@ -16,8 +16,7 @@ const JOBS = {
     required: {
         changes: [always],
         'pr-rules': [(run) => run.event === 'pull_request' && run.actor !== 'dependabot[bot]', 'only for a pull request of a person'],
-        'secret-scan': [always], static: [always], unit: [always], smoke: [always],
-        'unit-windows': [area('backend'), 'the change does not touch the servers'],
+        'secret-scan': [always], static: [always], unit: [always], 'unit-windows': [always], smoke: [always],
         'dependency-audit': [always],
         'installer-checks': [area('install'), 'the change does not touch the installer'],
         package: [area('install'), 'the change does not touch the installer'],

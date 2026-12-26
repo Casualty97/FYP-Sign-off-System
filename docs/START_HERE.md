@@ -209,7 +209,7 @@ Two labels exist for special cases: `big-change` for a PR over 1500 changed line
 | pr-rules | PR title format, forbidden files (photos, `.env`, logs), size label | fix the title or remove the file |
 | secret-scan | gitleaks on the new commits | remove the secret, rotate it if it was real |
 | static | `node --check`, ESLint errors and the contract checks (below) | run `npm run check` locally and fix |
-| unit (Ubuntu, and Windows when the servers changed) | the unit tests in several parts at the same time; also red when a test file hangs or did not run | run `npm run test:unit` locally and fix |
+| unit and unit-windows | the unit tests in several parts at the same time; also red when a test file hangs or did not run | run `npm run test:unit` locally and fix |
 | smoke (Ubuntu and Windows) | fresh MySQL 8.4, migrations, boots both servers, hits the routes, submits one feedback, then archives and deletes the records it seeded (`--archive`) | run `npm run smoke` locally; read the server log in the job artifacts |
 | dependency-audit | `npm audit`: a high or critical problem in a package fails it | update the package, or say in the PR why it cannot be updated yet |
 | code-scan | CodeQL on the JavaScript and the workflow files | open the finding on the Security tab and fix the code |

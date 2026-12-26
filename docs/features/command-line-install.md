@@ -196,11 +196,18 @@ Two things on the disk tell it everything: is there a note, and is there an `app
 An update without database changes never loads a backup. It writes a note only on the way back after a failed check, so
 that the folders are finished too. The note is only deleted after the old build and its database are back, so a second
 power cut during the repair changes nothing: the next run does it again. One case is different: when somebody ran an older
-package in between, that package can have deleted `app.old`. Then the new build stays, because the database still fits it.
-When that package then refused because the database is newer, `kiosk-status.cmd` shows the build from before until the next
-update. It can also have opened the old build again while the note was still there. Visitors may have signed off since
-then, so the run stops with exit code 3, changes nothing and names the backup: a developer decides which database counts.
-Without a database change there is nothing to decide, and the next run clears the note.
+package in between. What the next run does then:
+
+- The package deleted `app.old`, or a part of it, and stopped: the new build stays, because the database still fits it. When
+  it stopped because the database is newer, `kiosk-status.cmd` shows the build from before until the next update.
+- It opened the kiosk again, and the stopped update had changed the database: visitors may have signed off since then, so
+  the run stops with exit code 3, changes nothing and names the backup. A developer decides which database counts. The same
+  goes for a new install after that kiosk was removed.
+- It opened the kiosk again, and that update had not changed the database: there is nothing to decide. The build that runs
+  stays, and the run clears the note.
+
+An update that follows a repair in the same run starts the repaired kiosk first. Only a version that runs can be compared
+with the new one, and without that a build that had failed its check would stay.
 
 "Stays closed" means: the window and a message box say that an update stopped half way, and which file repairs it.
 `kiosk-status.cmd` shows the same. While an installer or uninstaller is still working, the window says so and ends by

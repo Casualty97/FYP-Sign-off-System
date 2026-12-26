@@ -31,19 +31,20 @@ below it use that answer.
 ```
 starts at once                         starts when "changes" is done (about 15 s)
   pr-rules                               smoke (Linux, Windows)
-  secret-scan                            unit-windows (3 parts)
-  static (ESLint, contracts)             installer-checks    only when the installer is touched
-  unit (2 parts, Linux)                  package             only when the installer is touched
-  dependency-audit                       put-back            only when the installer is touched
-  code-scan (CodeQL, 2 languages)        power-cut (3 parts) only when the installer is touched
-                                         app-scan            only when the servers are touched
+  secret-scan                            installer-checks    only when the installer is touched
+  static (ESLint, contracts)             package             only when the installer is touched
+  unit (2 parts, Linux)                  put-back            only when the installer is touched
+  unit-windows (4 parts)                 power-cut (3 parts) only when the installer is touched
+  dependency-audit                       app-scan            only when the servers are touched
+  code-scan (CodeQL, 2 languages)
         |                                      |
         +---> ci-summary: the only check a merge needs (all jobs above but the two scans)
         +---> scan-summary: code-scan and app-scan
 ```
 
-On a pull request, Windows is only used when the change touches the servers, the database, the tests, the scripts, the
-packages or the installer (the lists are in the job `changes`). A push to main runs everything.
+The unit tests always run on both systems. The smoke test of a pull request only runs on Windows when the change touches the
+servers, the database, the tests, the scripts, the packages or the installer (the lists are in the job `changes`). A push to
+main runs everything.
 
 Until December 2026 the smoke test, the page scan and the package waited for `static` (ESLint, contracts and unit
 tests, about 2 minutes), although they use nothing of it. The waiting saved runner time when `static` failed, and that
