@@ -18,7 +18,8 @@ async function loadDigitalTreeData() {
         }
         
         const data = await response.json();
-        console.log('Tree API response:', data);
+        // <Jun Kai/> the number only: the browser keeps the last 1,000 things a page logged, so each whole list stayed in memory
+        console.log('Tree API response:', Array.isArray(data) ? data.length : 'no list');
         
         updateDigitalTreeTable(data);
         
@@ -40,7 +41,7 @@ async function getCurrentLeafCount() {
     try {
         const res = await fetch('/api/tree', { credentials: 'include' });
         const data = await res.json();
-        console.log('📡 /api/tree response:', data);  // debug
+        console.log('📡 /api/tree response:', Array.isArray(data) ? data.length : 'no list'); // <Jun Kai/> the number only, see above
 
         // If the response is an array, the leaf count is its length
         if (Array.isArray(data)) {

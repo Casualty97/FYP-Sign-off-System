@@ -115,6 +115,27 @@ async function uiFileIsBack(id, url, load) {
     await uiAlert({ title: 'Nothing was saved', message: problem ? other : 'The settings file could not be read when this page was opened, so the page may have shown other settings. It shows the settings the server has now. Check them, then make your change again.' });
     return problem ? `Nothing was saved. ${other}` : 'Nothing was saved. This page now shows the saved settings, so make your change again.';
 }
+
+// An older page never undoes what somebody else saved (backend/core/olderPage.js): a save sends only what was changed on
+// this page, and in seen what that was when it opened. before, now: the values of the form then and now. loaded: as the server gave them
+function uiOnlyChanged(before, now, loaded = before) {
+    const names = Object.keys(now).filter((name) => JSON.stringify(now[name]) !== JSON.stringify(before[name]));
+    const pick = (from) => Object.fromEntries(names.map((name) => [name, from[name] ?? null]));
+    return { ...pick(now), seen: pick(loaded) };
+}
+// Asked when this page and somebody else (or another tab) changed the same setting. rows: { name, before, now, mine } in the words of the page.
+// What is saved stays picked until the admin picks the other one. Gives a list with true for each of yours, or null for Go back
+async function uiKeepWhich(rows) {
+    const content = document.createElement('div');
+    content.className = 'va-dialog-body ui-clash';
+    const words = (value) => (String(value ?? '') === '' ? 'nothing' : `<b>${escapeHtmlSafe(value)}</b>`);
+    const choice = (i, value, text) => `<label><input type="radio" name="ui-clash-${i}" value="${value}"${value === 'now' ? ' checked' : ''}><span>${text}</span></label>`;
+    content.innerHTML = rows.map((row, i) => `<fieldset><legend>${escapeHtmlSafe(row.name)}</legend><p>Before: ${words(row.before)}</p>
+        ${choice(i, 'now', `Keep what is saved now: ${words(row.now)}`)}${choice(i, 'mine', `Save yours: ${words(row.mine)}`)}</fieldset>`).join('');
+    const yes = await uiConfirm({ title: `The same ${rows.length > 1 ? 'settings were' : 'setting was'} changed somewhere else`, message: 'Not saved yet: choose what to keep. Go back leaves your changes on the page.',
+        content, confirmText: 'Save these choices', cancelText: 'Go back' });
+    return yes ? rows.map((row, i) => content.querySelector(`[name="ui-clash-${i}"][value="mine"]`).checked) : null;
+}
 // <Jun Kai end>
 
 // <Jun Kai start>
@@ -249,7 +270,7 @@ window.addEventListener('resize', () => { if (uiInfoOpenButton) placeUiInfo(); }
 //   await uiAlert({ title: 'Could not save', message: 'The server did not answer.' }); // only when it must be read; else showNotification
 // Texts are set as plain text (line breaks kept), never as HTML.
 function uiDialog(options, input) {
-    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false } = options || {};
+    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false, content = null } = options || {};
     return new Promise((resolve) => {
         const opener = document.activeElement;
         const id = `ui-dialog-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -266,6 +287,7 @@ function uiDialog(options, input) {
             </div>
         </form>`;
         dialog.querySelector('h3').textContent = title;
+        if (content) dialog.querySelector('.va-dialog-foot').before(content);
         if (message) dialog.querySelector('.ui-dialog-text').textContent = message;
         dialog.querySelector('[data-ui-ok]').textContent = confirmText;
         const cancelButton = dialog.querySelector('[data-ui-cancel]');

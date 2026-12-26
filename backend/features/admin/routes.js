@@ -282,6 +282,7 @@ const bcrypt = require('bcrypt');
 const lostFoundStore = require('../lostFound/store'); // changes made by nick
 const db = require('../../core/db');
 const multer = require('multer');
+const { pictureStorage, saveWithPicture, hasContent, whyRefused } = require('./pictureUpload'); // <Jun Kai/>
 const path = require('path');
 const paths = require('../../core/paths');
 const fs = require('fs');
@@ -561,6 +562,7 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
 // add, edit or delete a user, an overlay or a question have no call here: core/auditActions.js writes their row when the
 // answer says that it worked
 const { logAudit } = require('../../core/audit');
+const { changedMeanwhile } = require('../../core/olderPage'); // <Jun Kai/>
 // <Jun Kai end>
 
 // Lost & Found reports for the admin Administration section - changes made by nick
@@ -725,20 +727,21 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
 });
 
 router.patch('/lost-found-reports/:id/status', auth.requireAdmin, (req, res) => {
-    const status = req.body?.status;
+    const { status, from } = req.body || {}; // <Jun Kai/> from: the status that the page showed
 
-    lostFoundStore.updateLostFoundReportStatus(req.params.id, status, (err, result) => {
+    lostFoundStore.updateLostFoundReportStatus(req.params.id, status, from, (err, result) => {
         if (err) {
             console.error('Error updating Lost & Found report status:', err);
             return res.status(400).json({ success: false, error: err.message });
         }
 
         if (!result.changes) {
+            if (result.now) return res.status(409).json({ success: false, error: 'Nothing was changed, because this report has another status now.', now: result.now }); // <Jun Kai/>
             return res.status(404).json({ success: false, error: 'Lost & Found report not found.' });
         }
 
         logAudit(
-            'EDIT_LOST_FOUND_REPORT',
+            from === 'resolved' ? 'REOPEN_LOST_FOUND_REPORT' : 'EDIT_LOST_FOUND_REPORT', // <Jun Kai/>
             req.session?.user?.username || 'unknown',
             'lost_found_report',
             req.params.id,
@@ -752,7 +755,7 @@ router.patch('/lost-found-reports/:id/status', auth.requireAdmin, (req, res) => 
 // ==================== 3. FILE UPLOAD CONFIGURATION ====================
 
 // Configure multer for file uploads
-const storage = multer.diskStorage({
+const storage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         let destFolder;
         if (file.fieldname === 'desktop_file') {
@@ -808,7 +811,7 @@ function handleOverlayUploadErrors(err, req, res, next) {
     console.error('❌ Overlay upload failed:', err.message);
     return res.status(400).json({
         success: false,
-        error: err.message || 'Overlay upload failed'
+        error: whyRefused(err) || 'Overlay upload failed' // <Jun Kai/>
     });
 }
 
@@ -818,7 +821,7 @@ function handleOverlayUploadErrors(err, req, res, next) {
 const PICTURE_ENDINGS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
 // <Jun Kai end>
 
-const parameterBackgroundStorage = multer.diskStorage({
+const parameterBackgroundStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'backgrounds');
         if (!fs.existsSync(destFolder)) {
@@ -847,7 +850,7 @@ const uploadParameterBackground = multer({
 });
 
 // Storage for custom leaf image uploads
-const leafStorage = multer.diskStorage({
+const leafStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'leaf');
         console.debug('📂 Destination folder:', destFolder);
@@ -891,7 +894,7 @@ const uploadParameterLeaf = multer({
 });
 
 // Storage for custom tree background image uploads
-const treeBackgroundStorage = multer.diskStorage({
+const treeBackgroundStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'background');
         try {
@@ -3048,15 +3051,13 @@ router.delete('/users/:id/permanent', auth.requireAuth, auth.requireAdmin, (req,
 
 router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn, async (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
-    const { username, full_name, role, password } = req.body;
+    let { username, full_name, role, password } = req.body;
     const currentUsername = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     // <Jun Kai start> the email only changes when the request sends one; a new password follows the account rule
     const emailSent = Object.prototype.hasOwnProperty.call(req.body || {}, 'email');
     const email = emailSent ? accountEmail.normalizeEmail(req.body.email) : undefined;
     const emailBad = emailSent ? accountEmail.emailProblem(email) : null;
     if (emailBad) return res.status(400).json({ error: emailBad });
-    const passwordBad = password && password.trim() !== '' ? accountEmail.passwordProblem(password, username || '') : null;
-    if (passwordBad) return res.status(400).json({ error: passwordBad });
     // <Jun Kai end>
     console.debug('✏️ Updating admin user:', { id, username, full_name, role, currentUsername });
     
@@ -3086,7 +3087,12 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
                 return res.status(404).json({ error: 'User not found' });
             }
 
-            // <Jun Kai start>
+            // <Jun Kai start> a field that the page did not change is not sent, and stays as it is
+            username ??= targetUser.username;
+            const passwordBad = password && password.trim() !== '' ? accountEmail.passwordProblem(password, username) : null;
+            if (passwordBad) return res.status(400).json({ error: passwordBad });
+            const shown = ['username', 'full_name', 'email', 'role'], empty = { full_name: targetUser.username, email: '', role: 'IT_staff' }; // as GET /users gives them
+            if (changedMeanwhile(res, req.body, Object.fromEntries(shown.map((name) => [name, targetUser[name] || empty[name]])))) return;
             if (emailSent && !email && targetUser.email) {
                 return res.status(400).json({ error: 'The email cannot be removed: it is needed to reset a forgotten password. Enter another one instead.' });
             }
@@ -3104,7 +3110,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
                     
                     // systemadmin can ONLY update their own password and full_name
                     // They CANNOT change username or role
-                    if (username !== 'systemadmin' || role !== 'system_admin') {
+                    if (username !== 'systemadmin' || (role ?? 'system_admin') !== 'system_admin') { // <Jun Kai/>
                         return res.status(403).json({ 
                             error: 'Root account username and role cannot be changed',
                             hint: 'You can only update your password and full name'
@@ -3270,10 +3276,14 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
                     return res.status(400).json({ error: 'No fields to update' });
                 }
                 
-                updateQuery += updateFields.join(', ') + ' WHERE id = ?';
-                updateParams.push(id);
+                // <Jun Kai start> somebody else can change the same field while this save checks the rest
+                const same = shown.filter((name) => Object.hasOwn(req.body.seen || {}, name));
+                updateQuery += updateFields.join(', ') + ' WHERE id = ?' + same.map((name) => ` AND ${name} <=> ?`).join('');
+                updateParams.push(id, ...same.map((name) => targetUser[name]));
+                // <Jun Kai end>
                 
                 db.run(updateQuery, updateParams, function(err) {
+                    if (!err && !this.changes) return res.status(409).json({ error: 'Nothing was saved, because this account was changed somewhere else just now. Load the page again (F5), then make your change once more.' }); // <Jun Kai/>
                     if (accountEmail.isDuplicateEmail(err)) return res.status(400).json({ error: 'That email is already used by another account.' }); // <Jun Kai/>
                     if (err) {
                         console.error('❌ Error updating user:', err);
@@ -3839,8 +3849,9 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                     
                     // Generate filenames from the saved upload names so PNG and GIF overlays are both supported.
                     // <Jun Kai start>
-                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop${path.extname(req.files.desktop_file[0].filename)}`;
-                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile${path.extname(req.files.mobile_file[0].filename)}`;
+                    const stamp = Date.now(); // <Jun Kai/> never the name of a frame that comes with the kiosk: an update puts that picture back
+                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop-${stamp}${path.extname(req.files.desktop_file[0].filename)}`;
+                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile-${stamp}${path.extname(req.files.mobile_file[0].filename)}`;
                     // <Jun Kai end>
                     
                     // Get next display order
@@ -3879,6 +3890,7 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                                         }
                                     });
                                 });
+                                if (err.code === 'ER_DUP_ENTRY') return res.status(400).json({ error: 'Another overlay already uses this theme ID. Choose a different one.' }); // <Jun Kai/> two admins at once
                                 return res.status(500).json({ error: 'Database error: ' + err.message });
                             }
                             
@@ -4202,10 +4214,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
                 insertNext();
             });
         }, (err, questionId) => {
-            if (err) {
-                console.error('❌ Error adding question:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
+            if (err) return require('./questionChange').answerNo(res, err, 'added'); // <Jun Kai/> it can be saved all the same
             console.debug(`✅ Question added with ID: ${questionId}`);
             res.json({
                 success: true,
@@ -4217,7 +4226,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
 });
 
 // Delete question with soft-delete logic when answers exist
-router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./questionChange').sameAsSeen, (req, res) => { // <Jun Kai/> system admins only, and not from an older page
+router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
@@ -4236,60 +4245,8 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./
             return res.status(403).json({ error: 'Insufficient permissions. System Admin required.' });
         }
         
-        // Check if question has existing answers
-        const checkAnswersQuery = 'SELECT COUNT(*) as answer_count FROM feedback_answers WHERE question_id = ?';
-        
-        db.get(checkAnswersQuery, [id], (err, result) => {
-            if (err) {
-                console.error('❌ Error checking question answers:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
-            
-            const hasAnswers = result && result.answer_count > 0;
-            
-            if (hasAnswers) {
-                // Soft delete keep question for historical data
-                const softDeleteQuery = 'UPDATE questions SET is_active = 0 WHERE id = ?';
-                
-                db.run(softDeleteQuery, [id], function(err) {
-                    if (err) {
-                        console.error('❌ Error soft-deleting question:', err);
-                        return res.status(500).json({ error: 'Database error: ' + err.message });
-                    }
-                    
-                    console.debug(`✅ Question ID ${forLog(id)} soft-deleted, historical answers preserved`); // <Jun Kai/>
-                    
-                    res.json({
-                        success: true,
-                        message: 'Question deactivated. Historical answers preserved.',
-                        changes: this.changes
-                    });
-                });
-            } else {
-                // No answers safe to hard delete (question and options)
-                db.withTransaction(require('./questionChange').untouched(req, (tx, finish) => { // <Jun Kai/>
-                    tx.run('DELETE FROM question_options WHERE question_id = ?', [id], (optionErr) => {
-                        if (optionErr) return finish(optionErr);
-                        tx.run('DELETE FROM questions WHERE id = ?', [id], function(questionErr) {
-                            if (questionErr) return finish(questionErr);
-                            finish(null, this.changes);
-                        });
-                    });
-                }), (err, changes) => { // <Jun Kai/>
-                    if (err && err.status) return require('./questionChange').answerNo(res, err); // <Jun Kai/>
-                    if (err) {
-                        console.error('❌ Error deleting question:', err);
-                        return res.status(500).json({ error: 'Database error: ' + err.message });
-                    }
-                    console.debug(`✅ Question completely deleted (no historical answers): ${forLog(id)}`); // <Jun Kai/>
-                    res.json({
-                        success: true,
-                        message: 'Question and associated options deleted successfully (no historical answers)',
-                        changes: changes
-                    });
-                });
-            }
-        });
+        // <Jun Kai/> with answers it is turned off, without them it is deleted. One look with its row locked decides
+        require('./questionChange').remove(req, res);
     });
 });
 
@@ -5036,6 +4993,7 @@ router.put('/form-ui', auth.requireAdmin, (req, res) => { // <Jun Kai/> System A
       showLandingPageQRCode
     };
 
+    if (changedMeanwhile(res, req.body, formUiFile.read() || req.body.seen)) return; // <Jun Kai/> no file yet, or a damaged one: nothing to undo
     formUiFile.save(payload); // <Jun Kai/>
 
     // Optional: audit log (uses your existing audit logger)
@@ -5043,7 +5001,7 @@ router.put('/form-ui', auth.requireAdmin, (req, res) => { // <Jun Kai/> System A
       logAudit('FORM_UI_UPDATED', req.session.user.username, 'config', 'form-ui', req);
     }
 
-    res.json({ success: true, message: 'Form UI settings saved' });
+    res.json({ success: true, message: 'Form UI settings saved', saved: payload }); // <Jun Kai/> saved
   } catch (error) {
     console.error('❌ Error writing form-ui.json:', error);
     res.status(500).json({ success: false, error: error.forStaff || 'Failed to save form UI config' }); // <Jun Kai/>
@@ -5536,8 +5494,10 @@ setTimeout(() => {
 function onlySavedSettings(req, res, next) {
   const { rest } = req.params; // what comes after /parameters/
   const sent = rest ? {} : req.body || {};
+  const parameters = parametersConfigStore.readParametersConfig();
   const problem = String(rest) === 'tree-style-capture' ? null : parametersConfigStore.partProblem(sent); // that one saves a picture, no setting
-  if (problem) return res.status(409).json({ success: false, error: `Nothing was saved. ${problem}` });
+  if (problem) return res.status(409).json({ success: false, error: `Nothing was saved. ${problem}`, builtIn: parametersConfigStore.readNote().builtIn });
+  if (!rest && changedMeanwhile(res, sent, parameters, { parameters })) return; // the page asks which value to keep
   next();
 }
 router.put(['/parameters', '/parameters/*rest'], auth.requireAdmin, onlySavedSettings);
@@ -5626,7 +5586,7 @@ router.post('/parameters/background', auth.requireAdmin, uploadParameterBackgrou
       ...normalizeFeedbackPageStyle({ backgroundCss, backgroundDescription: req.body?.backgroundDescription })
     };
 
-    const success = parametersConfigStore.writeParametersConfig(config);
+    const success = saveWithPicture(config, req.file); // <Jun Kai/>
     if (!success) {
       return res.status(500).json({ success: false, error: 'Failed to save uploaded background setting' });
     }
@@ -5671,7 +5631,7 @@ router.post('/parameters/leaf', auth.requireAdmin, uploadParameterLeaf.single('l
         }
         config.visualAssets = { ...config.visualAssets, leafImage: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             console.error('❌ Failed to save parameters config');
             return res.status(500).json({ success: false, error: 'Failed to save leaf image setting' });
@@ -5763,7 +5723,7 @@ router.get('/parameters/leaf/list', auth.requireAdmin, (req, res) => {
         
         files.forEach(file => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(leafDir, file)) { // <Jun Kai/>
                 leafImages.push({
                     filename: file,
                     path: `/assets/Tree/leaf/${file}`,
@@ -5857,7 +5817,7 @@ router.get('/parameters/tree-background/list', auth.requireAuth, (req, res) => {
 
         files.forEach((file) => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(backgroundDir, file)) { // <Jun Kai/>
                 backgroundImages.push({
                     filename: file,
                     path: `/assets/Tree/background/${file}`,
@@ -5935,7 +5895,7 @@ function handleTreeBackgroundUploadErrors(err, req, res, next) {
     console.error('❌ Upload rejected:', err.message);
     return res.status(400).json({
         success: false,
-        error: err.message || 'Upload failed'
+        error: whyRefused(err) || 'Upload failed' // <Jun Kai/>
     });
 }
 
@@ -5954,7 +5914,7 @@ router.post('/parameters/tree-background/upload', auth.requireAdmin, uploadTreeB
         const config = parametersConfigStore.readParametersConfig();
         config.visualAssets = { ...config.visualAssets, treeBackground: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             console.error('❌ Failed to save parameters config');
             return res.status(500).json({ success: false, error: 'Failed to save tree background setting' });
@@ -6277,7 +6237,6 @@ router.put('/parameters', auth.requireAdmin, (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid archiveSettings format' });
     }
     const normalizedContentSettings = normalizeContentSettings(contentSettings);
-    const normalizedCampaignSettings = normalizeCampaignSettings(campaignSettings);
     const normalizedTreeParameters = normalizeTreeDisplayMode(treeParameters);
     const normalizedArchiveSettings = normalizeArchiveSettings(archiveSettings);
     const normalizedFeedbackPageStyle = normalizeFeedbackPageStyle(feedbackPageStyle);
@@ -6289,7 +6248,7 @@ router.put('/parameters', auth.requireAdmin, (req, res) => {
     // Update only provided categories
     if (feedbackMessages) config.feedbackMessages = { ...config.feedbackMessages, ...feedbackMessages };
     if (normalizedContentSettings) config.contentSettings = { ...config.contentSettings, ...normalizedContentSettings };
-    if (normalizedCampaignSettings) config.campaignSettings = { ...config.campaignSettings, ...normalizedCampaignSettings };
+    if (campaignSettings) config.campaignSettings = normalizeCampaignSettings({ ...config.campaignSettings, ...campaignSettings }); // <Jun Kai/> it fills in what is left out
     if (emailContent) config.emailContent = { ...config.emailContent, ...emailContent };
     if (featureFlags) config.featureFlags = { ...config.featureFlags, ...featureFlags };
     if (validationRules) config.validationRules = checkedRules({ ...config.validationRules, ...validationRules }, config.contentSettings.pledgePresets); // <Jun Kai/>
@@ -6333,7 +6292,7 @@ router.put('/parameters', auth.requireAdmin, (req, res) => {
       logAudit('PARAMETERS_UPDATED', req.session.user.username, 'config', 'parameters', req);
     }
     
-    res.json({ success: true, message: 'Parameters updated successfully', parameters: config });
+    res.json({ success: true, message: 'Parameters updated successfully', parameters: parametersConfigStore.readParametersConfig() }); // <Jun Kai/> as GET gives them
   } catch (error) {
     if (error.statusCode) {
       return res.status(error.statusCode).json({ success: false, error: error.message });
@@ -6609,6 +6568,8 @@ router.put('/badge-email-templates', auth.requireAdmin, (req, res) => {
       return res.status(400).json({ success: false, error: 'Templates payload is required' });
     }
 
+    const now = badgeEmailTemplateStore.getBadgeEmailTemplates(); // <Jun Kai/>
+    if (!badgeEmailTemplateStore.readNote().problem && changedMeanwhile(res, templates, now)) return; // <Jun Kai/>
     const saved = badgeEmailTemplateStore.saveBadgeEmailTemplates(templates);
 
     if (req.session?.user?.username) {
@@ -6670,11 +6631,11 @@ router.put('/countdown-management', auth.requireAdmin, (req, res) => { // <Jun K
     });
 
     // Validate input
-    if (!Number.isInteger(seconds) || seconds < 0) {
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 30) { // <Jun Kai/> a visitor stands in front of the camera
         console.debug('❌ Invalid input received:', seconds);
         return res.status(400).json({
             success: false,
-            error: 'countdown_seconds must be a whole number (>= 0)'
+            error: 'Enter a whole number from 0 to 30.' // <Jun Kai/>
         });
     }
 
@@ -7120,7 +7081,7 @@ function resolveHealthDetails() {
 
 // POST /api/admin/parameters/vip-leaf - Upload a custom VIP leaf image and activate it
 // Storage for custom VIP leaf image uploads
-const vipLeafStorage = multer.diskStorage({
+const vipLeafStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'vip-leaf');
         console.debug('📂 VIP leaf destination folder:', destFolder);
@@ -7180,7 +7141,7 @@ router.post('/parameters/vip-leaf', auth.requireAdmin, uploadParameterVipLeaf.si
 
         config.visualAssets = { ...config.visualAssets, vipLeafImage: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             return res.status(500).json({ success: false, error: 'Failed to save VIP leaf image setting' });
         }
@@ -7252,7 +7213,7 @@ router.get('/parameters/vip-leaf/list', auth.requireAdmin, (req, res) => {
         const files = fs.readdirSync(vipLeafDir);
         files.forEach(file => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(vipLeafDir, file)) { // <Jun Kai/>
                 vipLeafImages.push({
                     filename: file,
                     path: `/assets/Tree/vip-leaf/${file}`,
