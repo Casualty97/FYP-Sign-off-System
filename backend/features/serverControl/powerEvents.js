@@ -10,11 +10,12 @@
 //   Kernel-Power 41      the PC started again without a clean shutdown (power lost, held power button, bug check)
 //   EventLog 6008        the previous shutdown was unexpected
 //   Kernel-Power 42/107  going to sleep or hibernation (value 0: 4 = sleep, 5 = hibernation) / back from it
+//   Kernel-Power 506     going to sleep on a PC with modern standby; its hibernation (42) can come hours later
 const { execFile } = require('child_process');
 
 const WANTED = [
     ['Kernel-Boot', 27], ['Kernel-General', 12], ['Kernel-General', 13], ['User32', 1074],
-    ['Kernel-Power', 41], ['EventLog', 6008], ['Kernel-Power', 42], ['Kernel-Power', 107]
+    ['Kernel-Power', 41], ['EventLog', 6008], ['Kernel-Power', 42], ['Kernel-Power', 107], ['Kernel-Power', 506]
 ];
 const MAX_EVENTS = 400;
 // Right after Windows signs in, PowerShell can take far longer than on a PC that has been on for a while, and nothing
@@ -81,9 +82,10 @@ function summarize(events, afterMs) {
     const list = (events || []).filter((event) => time(event) >= afterMs).sort((a, b) => time(a) - time(b));
     const isStart = (event) => (is(event, 'Kernel-Boot', 27) && ['0', '1'].includes(String(event.values[0]))) || is(event, 'Kernel-General', 12);
     const starts = list.filter(isStart);
-    const sleeps = list.filter((event) => is(event, 'Kernel-Power', 42));
+    const sleeps = list.filter((event) => is(event, 'Kernel-Power', 42) || is(event, 'Kernel-Power', 506));
     const lastSleep = sleeps.length ? sleeps[sleeps.length - 1] : null;
-    const sleep = lastSleep ? { at: lastSleep.at, kind: String(lastSleep.values[0]) === '5' ? 'hibernation' : String(lastSleep.values[0]) === '4' ? 'sleep' : 'sleep or hibernation' } : null;
+    const kindOf = (event) => (event.id === 506 || String(event.values[0]) === '4' ? 'sleep' : String(event.values[0]) === '5' ? 'hibernation' : 'sleep or hibernation');
+    const sleep = lastSleep ? { at: sleeps[0].at, kind: kindOf(lastSleep) } : null;
     if (!starts.length) return { started: null, sleep };
 
     const first = starts[0];

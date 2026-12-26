@@ -293,16 +293,16 @@ function writeState(nowMs) {
     }
 }
 
-// The programs were paused for pausedMs after the "still alive" at fromMs. Only Windows can say that this was a sleep, and
-// only one that began right then is this pause. Its event can come a moment after the PC woke up, so an answer without it
-// is asked for once more
+// The programs were paused for pausedMs after the "still alive" at fromMs. Only Windows can say that this was a sleep: it
+// began in that time. Its event can come a moment after the PC woke up, so an answer without it is asked for once more
 function recordPause(fromMs, toMs, pausedMs, deps, again = deps.againMs) {
     deps.readEvents(new Date(fromMs - MARGIN_MS), (events) => {
-        const sleep = events && powerEvents.summarize(events.filter((event) => ms(event.at) <= fromMs + MARGIN_MS), fromMs - MARGIN_MS).sleep;
-        const at = { at: new Date(fromMs).toISOString() };
+        const sleep = events && powerEvents.summarize(events.filter((event) => ms(event.at) <= fromMs + pausedMs), fromMs - MARGIN_MS).sleep;
+        const began = sleep && ms(sleep.at) > fromMs + MARGIN_MS ? ms(sleep.at) : fromMs;
+        const at = { at: new Date(began).toISOString() };
         if (sleep) {
             deps.record('sleep', `The PC went into ${sleep.kind}. The kiosk programs were paused, not closed.`, false, at);
-            deps.record('wake', `The PC woke up after ${duration(pausedMs)} and the kiosk programs carried on.`, false, { at: new Date(toMs).toISOString() });
+            deps.record('wake', `The PC woke up after ${duration(fromMs + pausedMs - began)} and the kiosk programs carried on.`, false, { at: new Date(toMs).toISOString() });
         } else if (events && again) {
             setTimeout(() => recordPause(fromMs, toMs, pausedMs, deps, 0), again);
         } else {
