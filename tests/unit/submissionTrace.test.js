@@ -198,6 +198,18 @@ test('a thank you email that ends before the reply goes into the row itself', as
     assert.deepEqual(store.emails, []);
 });
 
+test('an email that was switched off while it waited is none, not a failed one', async () => {
+    const store = rowsStore();
+    const { clock, tracer } = clockTracer(store);
+    const trace = tracer.newTrace('main', 'mobile');
+    trace.mark('committed', { feedbackId: 9 });
+    clock.t = 1200; trace.mark('email_start');
+    clock.t = 1450; trace.mark('email_done', { success: false, none: true });
+    trace.finish(200, false);
+    await settle();
+    assert.deepEqual([store.rows[0].emailState, store.rows[0].emailMs], ['none', null]);
+});
+
 test('an email that ends after the reply is added once the row is written, and never without a row', async (t) => {
     const warn = t.mock.method(console, 'warn', () => {});
     const store = rowsStore();
