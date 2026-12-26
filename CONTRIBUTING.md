@@ -32,9 +32,9 @@ below it use that answer.
 starts at once                         starts when "changes" is done (about 15 s)
   pr-rules                               smoke (Linux, Windows)
   secret-scan                            installer-checks    only when the installer is touched
-  static (ESLint, contracts)             package             only when the installer is touched
-  unit (2 parts, Linux)                  put-back            only when the installer is touched
-  unit-windows (4 parts)                 power-cut (3 parts) only when the installer is touched
+  static (ESLint, contracts)             package (3 parts)   only when the installer is touched
+  unit (2 parts, Linux)                  put-back (3 parts)  only when the installer is touched
+  unit-windows (4 parts)                 power-cut (4 parts) only when the installer is touched
   dependency-audit                       app-scan            only when the servers are touched
   code-scan (CodeQL, 2 languages)
         |                                      |
@@ -76,6 +76,11 @@ How a job that did not run is kept from looking green:
   `ci-summary` checks that the parts together are every file on each system, and shows the numbers. A test file that hangs
   is ended after 5 minutes and named, and a part where many files hang is stopped after 8. On your own PC a file that skipped all its tests is only named, because the test of
   the asset scanner needs Python and skips itself without it.
+- The three long install tests are shared the same way. `tests/install/parts.ps1` counts their sections in every part, and
+  `ci-summary` checks that the parts together did all of them, so a part that is red, was cancelled or did nothing shows.
+- Now and then the page scanner stops without a report (4 of about 1,480 scans from 23 to 26 December 2026). `.github/scripts/scan-pages.js` then
+  prints the end of the scanner's own log and scans that one page once more. The table says "second try". A scan that gave
+  an answer, good or bad, is never done again, and a page without an answer after two tries is red.
 - `.github/scripts/scan-report.js` only calls a scan done when its result is complete: for the page scan one new report
   for each of the five pages, for CodeQL one result file with rules in it, for `npm audit` and ESLint an answer that says
   how much was looked at. "Completed, nothing found", "completed with findings" and "not complete" are three answers.
