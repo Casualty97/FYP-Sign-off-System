@@ -1,7 +1,6 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the order and the words of Audit Logs. The time of an entry has whole seconds, so a delete that started and the same delete
-// when it was done can have the same time: they stand in the order they were written. The page script
-// (frontend/admin/js/audit.js) runs here as it is. The order of the server is checked in tests/smoke.js. Run: npm run test:unit
+// Unit tests for the words of Audit Logs and of the lists. The page scripts run here as they are. The order of the entries
+// comes from the server and is checked in auditList.test.js and tests/smoke.js. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,17 +11,9 @@ const vm = require('node:vm');
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
 const source = script('audit.js');
 
-test('entries of the same second stand in the order they were written, and a delete tells the photos that stayed', () => {
-    const entries = [[7, 0], [9, 2], [5, 0], [6, 0], [8, 1]].map(([id, second]) => ({ id, created_at: `2026-12-24T04:20:0${second}.000Z` }));
-    const context = vm.createContext({ entries, console, allAuditLogs: [], filteredAuditLogs: [], currentSortField: 'created_at', currentSortDirection: 'desc' });
+test('a delete tells the photos that stayed', () => {
+    const context = vm.createContext({ console });
     vm.runInContext(source, context, { filename: 'audit.js' });
-    const order = (direction) => {
-        vm.runInContext(`currentSortDirection = '${direction}'; filteredAuditLogs = entries.slice(); sortFilteredLogs();`, context);
-        return Array.from(vm.runInContext('filteredAuditLogs.map((entry) => entry.id)', context));
-    };
-    assert.deepEqual(order('desc'), [9, 8, 7, 6, 5]);
-    assert.deepEqual(order('asc'), [5, 6, 7, 8, 9]);
-
     const said = (target_type) => { context.log = { action: 'DELETE_FEEDBACK', target_type, target_id: 7 }; return vm.runInContext('auditSentence(log).text', context); };
     assert.deepEqual(['feedback:1 photo not deleted (EBUSY)', 'feedback'].map(said), ['deleted feedback #7, 1 photo not deleted (EBUSY)', 'deleted feedback #7']);
 });

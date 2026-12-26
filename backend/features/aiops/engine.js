@@ -232,7 +232,8 @@ function createRunner(overrides = {}) {
             historyHours: reader.historyHours(),
             quiet,
             awakeSeconds: (nowMs - state.awakeSince) / 1000,
-            watchSeconds: (nowMs - Math.max(state.awakeSince, state.quietEndedAt)) / 1000,
+            // no tablet could report while the database was down, so the watch of the tablets starts again when it is back
+            watchSeconds: (nowMs - Math.max(state.awakeSince, state.quietEndedAt, state.databaseBackAt)) / 1000,
             path: pathAfterOutage(pathRuns())
         });
     }

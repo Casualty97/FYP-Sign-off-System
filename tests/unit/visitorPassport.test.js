@@ -84,7 +84,8 @@ test('what is kept of a sign off is not the email address, and another start kee
     }
     assert.equal(kept.length, 2);
     for (const key of kept) assert.match(key, /^[A-Za-z0-9+/]{43}=$/);
-    assert.doesNotMatch(kept.join(), /siti|example|192/i);
+    // the whole address: three characters such as 192 are also in a random text now and then
+    for (const plain of [EMAIL, HERE]) for (const as of ['utf8', 'base64']) assert.ok(kept.every((key) => !Buffer.from(key, as).toString('latin1').toLowerCase().includes(plain.toLowerCase())), `${plain} as ${as}`);
     assert.notEqual(kept[0], kept[1]);
 });
 
