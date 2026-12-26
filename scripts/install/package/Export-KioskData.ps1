@@ -53,6 +53,8 @@ function Invoke-Export {
         $root = [IO.Path]::GetFullPath($root).TrimEnd('\')
         $info = Get-InstallInfo $root
         if (-not $info -or $info.kept) { Write-Bad "no installed kiosk in $root (give -InstallDir, or -Source for an older project folder)"; return $ExitRefused }
+        if (Get-UnfinishedUpdate $root) { Write-Bad "$(Get-UnfinishedUpdate $root). Nothing was exported: do that first"; return $ExitRefused }
+        if (Test-Path -LiteralPath (Join-Path $root 'data\kept\app')) { Write-Bad "an uninstall stopped half way, so the settings and photos are in two folders. Nothing was exported: run install.cmd of a kiosk package first, it puts them together again"; return $ExitRefused }
         $app = Join-Path $root 'app'
         $dump = (Get-MySqlPaths $root).Dump
         $kind = 'install'
