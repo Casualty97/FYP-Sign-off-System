@@ -33,6 +33,8 @@ test('whether the record is still there, and what is known when it is not', () =
         ['archived feedback was deleted in one go, which only says how many', { bulk: [NOW], runs: [{ finishedAt: NOW, before: NOW }] }, 'gone bulk'],
         ['such a deletion from before this save', { bulk: [R + 35 * SEC] }, 'gone'],
         ['an archive run took everything of that time', { runs: [{ finishedAt: NOW, before: NOW - SEC }] }, 'archived false'],
+        ['gone, and only the single deletions could not be read', { deletions: null, bulk: [NOW] }, 'gone unread'],
+        ['gone, and only the deletions in one go could not be read', { bulk: null, runs: [{ finishedAt: NOW, before: NOW }] }, 'gone unread'],
         ['an archive run that only took older ones', { runs: [{ finishedAt: NOW, before: R + 39 * SEC }] }, 'gone'],
         ['an archive run from before this save', { runs: [{ finishedAt: R, before: NOW }] }, 'gone'],
         ['deleted by hand first, then an archive run', { deletions: [NOW - MIN], runs: [{ finishedAt: NOW, before: NOW }] }, 'deleted'],
@@ -56,6 +58,7 @@ test('the place on the tree: the newest leaves only, and not known while it depe
     const cases = [
         ['the newest one', leaf(40), all, 15, 'shown'], ['the 15th newest', leaf(26), all, 15, 'shown'], ['the 16th newest', leaf(25), all, 15, 'made-room'],
         ['14 leaves on a tree for 15', leaf(1), all.slice(-14), 15, 'shown'], ['exactly 15 leaves', leaf(1), all.slice(-15), 15, 'shown'],
+        ['exactly 15 leaves, and an older one that was not among them', leaf(0), all.slice(-15), 15, 'made-room'],
         ['the same second: the lower number is the older leaf', { id: 25, createdAt: leaf(26).createdAt }, all, 15, 'made-room'], ['the same second, a higher number', { id: 27, createdAt: leaf(26).createdAt }, all, 15, 'shown'],
         ['the number of leaves was lowered to 1', leaf(39), all, 1, 'made-room'], ['no leaf at all', leaf(1), [], 15, 'shown'],
         ['14 sure ones are newer, and one that the tree may leave out', leaf(25), all.map((l) => leaf(l.id, l.id !== 30)), 15, 'unsure'],
@@ -111,6 +114,11 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         [{ loaded: own, ...wall('waiting', null) }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known yet.'],
         [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...wall('running', 0.6) }, 'wall-soon: It is ready. The wall asks for new leaves at least every 2 minutes.'],
         [{ loaded: own, from: NOW - 150 * SEC, savedAt: NOW - 150 * SEC, ...wall('running', 3) }, 'wall-behind: It is ready for the wall, but no wall load of it is recorded. The wall last loaded its leaves at 10:16 am, before this sign off.'],
+        // a sign off of 20 s ago waits for the next question of the wall only while one is due
+        ...[[wall('closed', 0.6), 'wall-behind: It is ready for the wall, but no wall load of it is recorded. The wall last loaded its leaves at 10:18 am, before this sign off. The kiosk is closed now.'],
+            [wall('running', 4), 'wall-behind: It is ready for the wall, but no wall load of it is recorded. The wall last loaded its leaves at 10:15 am, before this sign off.'],
+            [{ ...wall('running', 0.6), ...room }, 'wall-missed: Not on the tree, and no wall load of it is recorded. The wall last loaded its leaves at 10:18 am, before this sign off. The tree shows the newest 15 leaves, and newer ones came after this one, so it will not come up later either.']
+        ].map(([more, want]) => [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...more }, want]),
         // the record
         [{ record: { state: 'deleted', at: NOW - 7 * MIN } }, 'deleted: Gone. An admin deleted this sign off at 10:12 am.'],
         [{ record: { state: 'archived', leafKept: false, at: NOW - 5 * DAY } }, 'archived: Gone. The archive run of 20 Dec took the sign offs of that time out of the database, and no leaf was kept for this one.'],
@@ -196,22 +204,22 @@ test('no ending, no state of the wall and no part that is missing makes a line s
     let count = 0;
     // the leaf line looks at the ending only to say why nothing was saved
     const leafEndings = ENDINGS.filter(([saved], i) => saved !== 'saved' || i === 0);
-    for (const [saved, outcome] of leafEndings) for (const record of RECORDS) for (const is of [true, false, 'cut', null]) for (const year of [2026, 2025]) for (const place of ['shown', 'made-room', 'unsure', null]) for (const bare of [false, true, null])
+    for (const [saved, outcome] of leafEndings) for (const record of RECORDS) for (const is of [true, false, 'cut', null]) for (const year of [2026, 2025]) for (const place of ['shown', 'made-room', 'unsure', null]) for (const [bare, hidden] of [[false, false], [true, false], [null, false], [false, true]])
         for (const savedAt of [NOW - 20 * SEC, NOW - 13 * MIN, NOW - 30 * DAY]) for (const own of [null, -88 * SEC, 6 * SEC]) for (const [state, times] of Object.entries(WALLS)) for (const before of times) {
             if ((saved !== 'saved' || !['here', 'archived'].includes(record.state)) && (state !== 'running' || year === 2025)) continue;
             count += 1;
-            const f = facts({ saved, outcome, record, drawn: is, year, place, bare, from: savedAt - 90 * SEC, savedAt, loaded: own === null ? null : { kind: '3d', at: savedAt + own }, ...wall(state, before) });
-            const { key, ok, text } = leafNow(f), where = JSON.stringify([outcome, record.state, is, year, place, bare, own, state, before, text]);
+            const f = facts({ saved, outcome, record, drawn: is, year, place, bare, hidden, from: savedAt - 90 * SEC, savedAt, loaded: own === null ? null : { kind: '3d', at: savedAt + own }, ...wall(state, before) });
+            const { key, ok, text } = leafNow(f), where = JSON.stringify([outcome, record.state, is, year, place, bare, hidden, own, state, before, text]);
             texts.add(text);
             keys.add(key);
             const load = before === null ? null : NOW - before * MIN, there = saved === 'saved' && (record.state === 'here' || record.leafKept === true);
             const asked = Math.max(load || 0, own === null ? 0 : savedAt + own), has = own !== null || load > savedAt + 2000;
-            const proven = there && (is === true || (is === 'cut' && own !== null)) && year === 2026 && place === 'shown' && bare === false && state === 'running' && has && NOW - asked <= 190 * SEC;
+            const proven = there && (is === true || (is === 'cut' && own !== null)) && year === 2026 && place === 'shown' && bare === false && !hidden && state === 'running' && has && NOW - asked <= 190 * SEC;
             assert.equal(ok === true || /^On the tree/.test(text), proven, where);
             if (/wall loaded it (at|on)/.test(text)) assert.notEqual(own, null, where);
             if (/any more\. The tree|newer ones came/.test(text)) assert.equal(place, 'made-room', where);
             if (/could not be read/.test(text)) assert.ok(record.state === 'unread' || is === null || !place || bare === null || state === 'unread', where);
-            if (there && is === true && year === 2026 && bare !== true && has && ['silent', 'not-seen', 'unused'].includes(state)) assert.match(text, /The wall has not loaded its leaves since|No wall page has loaded/, where);
+            if (there && is === true && year === 2026 && bare !== true && !hidden && has && ['silent', 'not-seen', 'unused'].includes(state)) assert.match(text, /The wall has not loaded its leaves since|No wall page has loaded/, where);
         }
     for (const [saved, outcome] of ENDINGS) for (const record of RECORDS) for (const state of ['sent', 'failed', 'queued', 'none', null]) for (const ms of [null, 0, 4100]) for (const sentAt of [null, T + 5 * SEC, NOW]) for (const systemAdmin of [true, false]) for (const savedAt of [T, NOW - 5 * SEC]) {
         const { key, text } = emailNow(facts({ saved, outcome, record, email: { state, ms, sentAt }, systemAdmin, savedAt }));
@@ -223,7 +231,7 @@ test('no ending, no state of the wall and no part that is missing makes a line s
         assert.doesNotMatch(text, /[\u2013\u2014]| - |undefined|NaN|null|\[object|Infinity|Invalid|[^\d]0 ms|-\d|^[^A-Z]/, text);
         for (const sentence of text.split(/(?<=[.:])\s/)) assert.ok(sentence.split(' ').length <= 26, sentence);
     }
-    assert.ok(count > 25000 && keys.size === 33, `${count} cases, ${keys.size} different answers`);
+    assert.ok(count > 25000 && keys.size === 34, `${count} cases, ${keys.size} different answers`);
 });
 
 // ---- the reads, with rows as the tables hold them
@@ -271,6 +279,9 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     assert.equal(await key({ rows: rowsOf(39), kept: [{ feedback_id: 900, created_at: date(T + 30 * SEC) }] }), 'made-room', 'a newer leaf that the archive kept counts too');
     assert.equal(await key({ rows: rowsOf(39), kept: [{ feedback_id: 3, created_at: date(T + 30 * SEC) }] }), 'on-tree', 'but not twice');
     assert.equal(await key({ rows: rowsOf(39) }, { settings: settings({ leafFallThreshold: 14 }) }), 'made-room');
+    for (const max of [0.4, -3]) assert.match((await ask(answers({ rows: rowsOf(25) }), { settings: settings({ leafFallThreshold: max }) })).leaf.text, /It is the newest leaf, and/, 'the tree shows at least one leaf');
+    is = await ask(answers({ rows: rowsOf(39) }), { trace: trace({ wall2d_at: date(T + 9000) }) });
+    assert.match(is.leaf.text, /The 3D wall loaded it at 10:02 am, 4\.0 s after the save/, 'the wall that had it first');
     const bad = rowsOf(39);
     bad[24].answers = ['This was so bad', '5'];
     is = await ask(answers({ rows: bad }));
@@ -285,6 +296,16 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     is = await ask(answers({ rows: old, audit: [{ action: 'DELETE_ARCHIVE_BY_DATE', target_id: null, created_at: date(NOW - MIN) }] }));
     assert.match(is.leaf.text, /Archived feedback was deleted on 25 Dec, and this one may be among it/);
     assert.equal(await key({ rows: old, runs: [{ finished_at: date(NOW - MIN), feedback_before: date(NOW - 2 * MIN) }] }), 'archived');
+    // sent again after the first time was saved: a wall that asked in between can have had the leaf
+    const first = rowsOf(39);
+    first[24].created_at = date(T - 2 * MIN - 30 * SEC);
+    is = await ask(answers({ rows: first }), { trace: trace({ wall3d_at: null }), wall: () => ({ state: 'closed', lastAt: date(T - 90 * SEC).toISOString() }) });
+    assert.match(is.leaf.text, /The wall last loaded its leaves at 10:00 am, at about the time of the save\./);
+    // another record has the number now, and its email is not the one of this sign off
+    const other = rowsOf(39);
+    other[24] = { ...other[24], created_at: date(NOW - 2 * MIN), email_sent_at: date(NOW - MIN) };
+    is = await ask(answers({ rows: other }), { trace: trace({ email_state: 'failed' }) });
+    assert.deepEqual([is.leaf.key, is.email.key], ['gone', 'failed']);
     // the email went out later
     const again = rowsOf(39);
     again[24].email_sent_at = date(NOW - MIN);
@@ -380,6 +401,10 @@ test('each part that cannot be read costs only its own sentence, also when the d
     // more than 100 of the newest have no leaf: nobody counts on for ever
     const many = [...rowsOf(25), ...Array.from({ length: 120 }, (_, i) => ({ ...rowsOf(1)[0], id: 100 + i, answers: ['An error'], created_at: date(T + MIN + i) }))];
     assert.match((await ask(answers({ rows: many }))).leaf.text, /could not be read\.$/);
+    // the pledge alone can be enough, whatever the answers are
+    const word = rowsOf(39);
+    word[24].comment = 'You idiot';
+    assert.equal((await ask(answers({ rows: word }, { texts: down }))).leaf.key, 'flagged');
     // nothing was saved: nothing is asked
     const none = answers({ rows: [] });
     await ask(none, { trace: trace({ feedback_id: null, outcome: 'error', committed_at: null, wall3d_at: null }) });

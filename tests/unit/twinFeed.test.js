@@ -456,9 +456,11 @@ test('a page asks for one sign off signed in, and a read that fails or hangs is 
         answer = (sql) => (/FROM submission_traces/.test(sql) ? [row({ email_state: 'sent', email_ms: 900 })] : []);
         for (const [role, end] of [['system_admin', /and you can check the address on the Feedback page\.$/], ['IT_admin', /or a system admin can check the address on the Feedback page\.$/]]) assert.match((await (await get('7341', { 'x-test-user': '1', 'x-test-role': role })).json()).now.email.text, end);
         // the journey was found and its record cannot be read: it opens, and only the lines that need the record say so
-        answer = (sql) => { if (/FROM submission_traces/.test(sql)) return [row()]; throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); };
+        answer = (sql) => { if (/FROM submission_traces/.test(sql)) return [row()]; throw Object.assign(new Error('down'), { code: 'EHOSTUNREACH' }); };
+        warnings.length = 0;
         const part = await get('7341');
         assert.deepEqual([part.status, (await part.json()).now.leaf.text], [200, 'Whether it is on the tree now could not be read.']);
+        assert.match(warnings.join(' '), /EHOSTUNREACH/, 'the log says why');
         for (const table of ['submission_traces', 'feedback']) {
             answer = (sql) => { if (new RegExp(`FROM ${table} `).test(sql + ' ')) throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); return []; };
             const failed = await get('7341');
