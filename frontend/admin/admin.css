@@ -8698,6 +8698,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .fb-answers .ui-link { justify-self: start; font-size: 12px; }
 .fb-facts { padding-top: 16px; border-top: 1px solid var(--theme-border-color); }
 .ui-sidepanel-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--theme-border-color); background: var(--theme-card-bg); }
+/* a phone has no room for Delete, Previous and Next side by side, so Delete has a line of its own */
+@media (max-width: 480px) { .fb-foot { flex-wrap: wrap; } .fb-foot .ui-btn-danger { flex: 1 0 100%; justify-content: center; } }
 .ui-pager-status { margin-left: 12px; font-weight: 600; color: var(--theme-text-color); }
 .ui-pager-status:empty { display: none; }
 /* while a submission is open on a wide window the page makes room for the panel, and the columns the panel shows in full step aside */

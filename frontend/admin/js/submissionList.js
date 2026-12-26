@@ -256,7 +256,7 @@ function makeSubmissionList(cfg) {
                 <dt>Submitted</dt><dd>${escapeHtmlSafe(submissionDateText(feedback))}</dd>
             </dl>
         </div>
-        <footer class="ui-sidepanel-foot">
+        <footer class="ui-sidepanel-foot fb-foot">
             ${canDelete() ? `<button type="button" class="ui-btn ui-btn-danger" onclick="${cfg.name}.removeOpen()">${uiIcon('trash', 15)}Delete this submission</button>` : '<span class="ui-muted">View only</span>'}
             <span class="ui-spacer"></span>
             <button type="button" class="ui-btn ui-btn-secondary" onclick="${cfg.name}.step(-1)"${index <= 0 ? ' disabled' : ''}>Previous</button>
