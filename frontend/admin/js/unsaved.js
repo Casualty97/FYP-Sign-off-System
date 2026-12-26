@@ -5,7 +5,7 @@
 // Values are compared, events are not counted. unsavedBase holds what the page itself wrote into its fields last: when it
 // was opened, after each load, after a save that worked. A field that holds something else was changed by a person.
 let unsavedOpen = '', unsavedBase = new Map(); // only the open page can have changes
-let unsavedSeen = new Map(); // what a person last made of a field, by its key; a new one for each visit of a page
+let unsavedSeen = new Map(); // the fields after the last click or key of a person, by their keys; a new one for each visit
 let unsavedDropped = false;  // the person gave the changes up
 let unsavedPicked = false;   // Tree Settings: a picture was picked or a section was reset, which no field shows
 // load fills the fields. names: what is not saved, if the labels do not say it. drop gives up what the page would keep itself
@@ -59,20 +59,19 @@ function unsavedFill(inner, args) {
     typed.forEach(([key, , was]) => unsavedPut(key, was, true));
     try { return inner(...args); } finally {
         unsavedBase = unsavedValues();
-        unsavedDropped = false;
         unsavedSeen.clear();
         typed.forEach(([key, value]) => { unsavedSeen.set(key, value); unsavedPut(key, value); });
     }
 }
 // A function that asks the server and fills the fields in one go, so nobody can stand between: a field that does not hold
 // what a person made of it any more was written over, and gets it back. After a load that failed they still hold it
-async function unsavedAfter(page, inner, args) {
+async function unsavedAfter(inner, args) {
     await inner(...args);
-    if (unsavedOpen !== page) return;
     const typed = [...unsavedSeen].filter(([key, value]) => unsavedBase.get(key) !== value), kept = new Map(typed);
     unsavedValues().forEach((value, key) => { if (kept.get(key) !== value) unsavedBase.set(key, value); });
     unsavedDropped = false;
-    typed.forEach(([key, value]) => unsavedPut(key, value));
+    unsavedSeen.clear();
+    typed.forEach(([key, value]) => { unsavedSeen.set(key, value); unsavedPut(key, value); });
 }
 // Where a save reads the fields. Its answer is called once the server said yes: until then, and after a no, they count as not
 // saved, and what was typed after the click stays a change. A save that ends after its page was left changes nothing here
@@ -166,11 +165,12 @@ window.addEventListener('beforeunload', (event) => {
     event.returnValue = '';
 });
 for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, () => { unsavedPointer = type === 'pointerdown'; }, true);
-for (const type of ['input', 'change']) document.addEventListener(type, ({ target }) => {
-    if (unsavedFields().includes(target)) unsavedSeen.set(parameterControlKey(target), unsavedValue(target));
+// a click too: the quick picks and the colour samples fill a field without a word
+for (const type of ['input', 'change', 'click']) window.addEventListener(type, ({ target }) => {
+    for (const field of unsavedFields()) unsavedSeen.set(parameterControlKey(field), unsavedValue(field));
     unsavedCaret = target.selectionStart ?? 0;
-    if (target.closest('.page.active')) unsavedDropped = false;
-}, true);
+    if (type !== 'click' && target.closest('.page.active')) unsavedDropped = false;
+});
 
 // Windows with a form: the menu is out of reach while one is open, so only a refresh, a closed tab and "Sign out now" can
 // lose its text. The first visit of a field notes what the window had put into it
@@ -216,7 +216,7 @@ for (const [name, id] of [['showTree3dMaxLeaves', 'tree3d-maxVisibleLeaves'], ['
 // Refresh Data keeps what was typed, but it draws the pictures new
 unsavedAround('refreshTreeData', (inner) => (unsavedPicked && unsavedNames().length ? unsavedReload(inner) : inner()));
 document.removeEventListener('DOMContentLoaded', window.loadTreeTitleSettings);
-for (const [page, { load = '' }] of Object.entries(UNSAVED_PAGES)) for (const name of load.split(' ')) unsavedAround(name, (inner, args) => unsavedAfter(page, inner, args));
+for (const { load = '' } of Object.values(UNSAVED_PAGES)) for (const name of load.split(' ')) unsavedAround(name, unsavedAfter);
 document.addEventListener('DOMContentLoaded', () => loadTreeTitleSettings());
 // Between its parts a save of Tree Settings puts back what the form held at the click: also what was typed since then
 let unsavedAgain;

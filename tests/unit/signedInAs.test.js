@@ -161,14 +161,17 @@ test('a page the new role may not open is left, and with a window open on it the
         const tab = b.tab(annas, { open });
         await tab.ask('/api/list');
         assert.deepEqual([tab.went, tab.reloads], [['dashboard'], 0], open);
+        assert.equal(tab.dropped, true, 'typed settings do not hold it back');
     }
     const busy = b.tab(annas, { open: 'users', box: {} });
     await busy.ask('/api/list');
     assert.deepEqual([busy.went, busy.reloads], [[], 1], 'the window would block the whole screen');
+    assert.equal(busy.dropped, true);
     b.user = { ...ANNA, username: 'anna.tan' };
     const renamed = b.tab(annas, { open: 'users', box: {} });
     await renamed.ask('/api/list');
     assert.deepEqual([renamed.went, renamed.reloads], [[], 0], 'a new name moves nobody');
+    assert.equal(renamed.dropped, undefined, 'and takes no typed value');
 });
 
 test('an answer that was on its way while the own role changed does not bring the old one back', async (t) => {

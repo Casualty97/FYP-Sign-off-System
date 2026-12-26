@@ -16,11 +16,11 @@ function open(saved = {}, more = {}) {
     const [byId, hears] = [new Map(), { document: {}, window: {} }];
     const listen = (where) => (type, run) => { (hears[where][type] ||= []).push(run); };
     const forget = (where) => (type, run) => { hears[where][type] = (hears[where][type] || []).filter((one) => one !== run); };
-    // an event runs through the listeners of the document and then of the window, until one of them stops it
-    const fire = (type, event) => {
+    // an event runs through the listeners of the document and then of the window, until one of them stops it. own: the onclick of the button between them
+    const fire = (type, event, own) => {
         let stopped = false;
         const all = { type, isTrusted: true, stopped: false, prevented: false, preventDefault() { all.prevented = true; }, stopImmediatePropagation() { stopped = all.stopped = true; }, ...event };
-        for (const run of [...(hears.document[type] || []), ...(hears.window[type] || [])]) if (!stopped) run(all);
+        for (const run of [...(hears.document[type] || []), ...(own ? [own] : []), ...(hears.window[type] || [])]) if (!stopped) run(all);
         return all;
     };
     const element = (id, own = {}) => {
@@ -112,7 +112,7 @@ function open(saved = {}, more = {}) {
             fire('input', { target: f });
             fire('change', { target: f });
         },
-        press: (onclick) => { const button = { getAttribute: () => onclick, closest: (selector) => (selector === 'button[onclick]' ? button : null) }; const event = fire('click', { target: button }); if (!event.stopped) vm.runInContext(onclick, ctx); return settle(); },
+        press: (onclick) => { const button = { getAttribute: () => onclick, closest: (selector) => (selector === 'button[onclick]' ? button : null) }; fire('click', { target: button }, () => vm.runInContext(onclick, ctx)); return settle(); },
         // the late answers come now
         answers: async () => { p.late = 0; for (let i = 0; i < 4; i += 1) { p.lines.splice(0).forEach((go) => go()); await settle(); } },
         // another address: a link or a typed one makes a step, Back and Forward go to one that is there

@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { open, settle } = require('./helpers/unsavedPage');
 const theme = require('./helpers/themePage');
 
@@ -290,7 +291,7 @@ test('Tree Leaves: the next VIP name, typed while the first one is saved, stays 
 
 // Kiosk Settings and Tree Settings share functions that fill many fields at once
 function kiosk(more) {
-    const p = open({}, { loadParameters: async () => {}, populateParameterForm(values) { for (const [id, value] of Object.entries(values)) p.get(id).value = value; }, takeSavedParameters: async (go) => go, ...more });
+    const p = open({}, { loadParameters: async () => { await settle(); if (p.server) p.ctx.populateParameterForm(p.server); }, populateParameterForm(values) { for (const [id, value] of Object.entries(values)) p.get(id).value = value; }, takeSavedParameters: async (go) => go, ...more });
     const step = (name) => ({ inside: { '[data-pa-group]': { dataset: { paName: name } } } });
     p.kiosk = [p.field('param-title', step('Start screen')), p.field('param-thanks', step('Thank you')), p.field('param-photo', step('Photo'))];
     return p;
@@ -306,6 +307,12 @@ test('Kiosk Settings: filling the form again keeps what was typed, and the quest
     assert.deepEqual([p.kiosk.map((one) => one.value), p.names()], [['A2', 'Typed', 'C2'], ['Thank you step']]);
     p.type('param-thanks', 'B2');
     assert.deepEqual(p.names(), []);
+    // saved, and then changed on another PC: the next load shows that one
+    p.type('param-title', 'Mine');
+    await p.run('takeSavedParameters(true)');
+    p.server = { 'param-title': 'From another PC' };
+    await p.run('loadParameters()');
+    assert.deepEqual([p.value('param-title'), p.names()], ['From another PC', []]);
     assert.throws(() => p.run("populateParameterForm({ 'param-gone': 1 })"), /null|undefined/, 'an error of the page is not swallowed');
 });
 
@@ -482,6 +489,82 @@ test('Asset settings are compared by value, because their own mark stays after a
     assert.deepEqual(p.names(), ['the asset settings']);
     els.threshold.value = '-75.0';
     assert.deepEqual(p.names(), []);
+});
+
+test('a value that a button fills in is typed too: a late load does not take back a quick pick', async () => {
+    const c = open(COUNTDOWN);
+    c.late = 1;
+    await c.show('timer-countdown');
+    await c.press('pickTimerCountdown(8)');
+    await c.answers();
+    assert.deepEqual([c.value('timer-countdown-seconds'), c.names()], ['8', ['timer-countdown-seconds']]);
+    await c.press('pickTimerCountdown(5)');
+    assert.deepEqual(c.names(), []);
+});
+
+test('after a save a load shows what the server has, however often it is asked', async () => {
+    const p = await texts();
+    await p.run('saveFormUISettings()');
+    TEXTS['form-ui'].landingTitle = 'From another PC';
+    for (let i = 0; i < 2; i += 1) {
+        await p.run('loadFormUISettings()');
+        assert.deepEqual([p.value('fm-title'), p.names()], ['From another PC', []]);
+    }
+    TEXTS['form-ui'].landingTitle = 'Welcome';
+});
+
+test('after Reset a new change counts again, also before the saved values are there', async () => {
+    const c = open(COUNTDOWN);
+    await c.show('timer-countdown');
+    c.type('timer-countdown-seconds', '9');
+    c.answer = true;
+    c.late = 1;
+    await c.press('loadTimerCountdownSetting()');
+    assert.deepEqual(c.names(), []);
+    c.type('timer-countdown-seconds', '7');
+    assert.deepEqual(c.names(), ['timer-countdown-seconds']);
+    await c.press('loadTimerCountdownSetting()');
+    await c.answers();
+    assert.deepEqual([c.value('timer-countdown-seconds'), c.names()], ['5', []]);
+    await c.press('pickTimerCountdown(8)');
+    assert.deepEqual(c.names(), ['timer-countdown-seconds']);
+});
+
+test('Leave empties a field that no load fills again', async () => {
+    const p = open();
+    await p.show('digital-tree');
+    p.type('vip-name-input', 'Ada Tan');
+    p.answer = true;
+    await p.show('audit');
+    await p.show('digital-tree');
+    assert.deepEqual([p.value('vip-name-input'), p.names()], ['', []]);
+});
+
+// one function of a page file by itself
+const part = (file, name) => read(`js/${file}.js`).split('\r\n').join('\n').match(new RegExp(`^(?:async )?function ${name}\\(.*?^}$`, 'ms'))[0];
+
+test('Tree Settings: Discard gives the typed values up before the saved ones are loaded', async () => {
+    const order = [], word = (name) => () => { order.push(name); };
+    const ctx = vm.createContext({ treeAdjPending: () => ({ folds: ['leaf'] }), treeAdjNamed: (folds) => folds, treeAdjChangeMap() {}, treeAdjFoldName: String, uiConfirm: async () => true, unsavedDrop: word('drop'), treeAdjFileCameBack: async () => false, loadParameters: word('load'), treeAdjShowBar() {}, treeAdjReadSaved() {}, setTimeout() {}, console });
+    ctx.window = ctx;
+    vm.runInContext(part('treeAdjustment', 'treeAdjDiscard'), ctx);
+    await ctx.treeAdjDiscard();
+    assert.deepEqual(order, ['drop', 'load']);
+});
+
+test('a page that a role may not open any more is left without a question', () => {
+    const order = [], own = { showPage: (name) => order.push(name), unsavedDrop: () => order.push('drop') };
+    const lines = read('js/core.js').split('\r\n').join('\n').match(/^    if \(!stay && currentPage && .*?^    }$/ms)[0];
+    vm.runInNewContext(lines, { stay: false, currentPage: { id: 'users-page' }, role: 'admin', ...own });
+    assert.deepEqual(order, ['drop', 'dashboard']);
+});
+
+test('Overlays: "Add overlay" pressed again goes back to the open form and empties nothing', () => {
+    const name = { value: 'My overlay', focus() { this.focused = true; } };
+    const ctx = vm.createContext({ overlayAdding: true, overlayAddOpener: null, overlayList: [], overlayOpenId: null, sessionStorage: { getItem: () => 'system_admin' }, showNotification() {}, document: { activeElement: null, getElementById: (id) => (id === 'ov-add-name' ? name : { set innerHTML(text) { name.value = ''; } }) } });
+    vm.runInContext(part('overlays', 'showAddOverlayModal'), ctx);
+    ctx.showAddOverlayModal();
+    assert.deepEqual([name.value, name.focused], ['My overlay', true]);
 });
 
 test('a comparison that breaks never locks somebody in', async () => {
