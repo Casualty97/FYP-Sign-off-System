@@ -54,7 +54,9 @@ What this does not cover:
 
 Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from the settings saved in the admin page; badge rules decide which badge a visitor earns.
 
-When the file with the mail account (backend/data/emailConfig.json) is damaged, the page says that the saved account cannot be read, and not that no account is set up. The kiosk keeps the login it already uses until it restarts. A copy of the damaged file is kept before a new account is saved (see "A settings file that is cut off or damaged" in [parameters.md](parameters.md)). That copy can hold the old login, so it stays in backend/data: git ignores it and the data export leaves it out. A change of the mail account leaves a line in Audit Logs with who and when, never the account itself.
+The admin server and the kiosk server each hold their own login to the mail server. The account is saved by the admin server, and the kiosk server sends the visitors' emails. So each of them compares the saved settings with the ones its login was made from before every email, and makes a new login when they differ (useSavedAccount in backend/features/email/service.js, 26 Dec 2026). Before this change the kiosk server used the old account until it was restarted, while the test email of the page already used the new one.
+
+When the file with the mail account (backend/data/emailConfig.json) is damaged, the page says that the saved account cannot be read, and not that no account is set up. The kiosk keeps the login it already uses until it restarts or a new account is saved. A copy of the damaged file is kept before a new account is saved (see "A settings file that is cut off or damaged" in [parameters.md](parameters.md)). That copy can hold the old login, so it stays in backend/data: git ignores it and the data export leaves it out. A change of the mail account leaves a line in Audit Logs with who and when, never the account itself.
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
@@ -77,7 +79,7 @@ When the file with the mail account (backend/data/emailConfig.json) is damaged, 
 
 - Credentials live in backend/config/defaults/emailConfig.json (tracked from the previous team) and are copied to backend/data/ at boot; rotate them.
 - initEmailService always reports success, so the startup log and GET /api/test-email-service lie (service.js 1085).
-- The transport reloads only in the server.js process; the kiosk server keeps stale credentials until restart; the custom provider insists on user+pass.
+- The custom provider insists on user+pass.
 - Save on the Mail Account page signs in to the mail server with the new settings first (checkMailAccount in backend/features/email/service.js, at most 15 seconds) and saves them only when the server accepts them. No email is sent. A server that keeps sending lines without an end holds its own connection open after that, until it stops. The page says when the server refused the login. For everything else it says that the sign in did not work, with a short error code and what to check. The old account stays in use. So a new account cannot be saved while the kiosk has no internet.
 - "The mail server accepted the settings" is all that this check proves. A custom mail server that offers no login accepts every password, and a server can still refuse a sender address or an email later. Send test proves the whole way.
 - When the custom server name changes, the saved password is not sent to the new server: the page asks for the password again.
