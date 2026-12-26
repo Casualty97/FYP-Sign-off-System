@@ -98,15 +98,16 @@ test('a typed date is one day: the day first, as it is written here', async () =
     for (const [word, ids] of [['12/11/2026', [2]], ['6/12/2026', [3]], ['12/06/2026', [1]]]) assert.deepEqual((await only({ search: word })).body.logs.map((e) => e.id), ids, word);
 });
 
-test('an entry whose action the page does not know is found by its target too', async () => {
-    entries = [entry(1, 'NEW_THING', { target_type: 'gadget', target_id: 4711 }), entry(2, 'LOGIN')];
-    for (const word of ['gadget', '4711', 'new_thing']) assert.deepEqual((await only({ search: word })).body.logs.map((e) => e.id), [1], word);
+test('an entry is found by its target, which the search box names', async () => {
+    entries = [entry(1, 'NEW_THING', { target_type: 'gadget', target_id: 4711 }), entry(2, 'LOGIN'), entry(3, 'LOGOUT', { target_type: 'gadget', target_id: 4711 })];
+    for (const [word, ids] of [['gadget', [3, 1]], ['4711', [3, 1]], ['new_thing', [1]]]) assert.deepEqual((await only({ search: word })).body.logs.map((e) => e.id), ids, word);
 });
 
 test('an entry without a time, or with a damaged one, stands under "unknown" and stops no search and no page', async () => {
     entries = [entry(1, 'LOGIN', { created_at: null }), entry(2, 'LOGIN', { created_at: new Date(NaN) }), entry(3, 'LOGIN'), entry(4, 'LOGIN')];
     let { body } = await only({ list: '1', search: 'signed in' });
     assert.deepEqual([body.logs.map((e) => e.id), body.days], [[4, 3, 2, 1], { '2026-12-26': 2, unknown: 2 }]);
+    assert.deepEqual([(await only({ search: '26/12/2026' })).body.total, (await only({ search: 'invalid' })).body.total], [2, 0], 'the search goes on to the time of each');
     ({ body } = await only({ list: '1', search: 'signed in', offset: '3', limit: '1' }));
     assert.deepEqual([body.logs.map((e) => e.id), body.dayBefore, body.days], [[1], 'unknown', { unknown: 2 }]);
     ({ body } = await only({ list: '1' }));
