@@ -25,6 +25,7 @@ An answer only holds the id of its question. Every list, report and export reads
 - A report over the change has both questions, each with its own answers: two headings in Data Export, two texts in Feedback Reports and in the archive files.
 - To go back to the old text, turn the old question on again and the new one off.
 - Save and Delete send what the page had read. When the question was changed since, by somebody else or by an own Save whose answer was lost, nothing is saved, the page says what changed, and what was typed stays on the card. When another active question has the typed text already, the page says that too.
+- When no answer comes back after Add question, nobody knows whether it was saved. The page says so, and the next press looks at the list first: a question that is there already is not added again.
 - While a Save is on its way its card is locked, so nothing that is typed after it gets lost.
 - The audit log has one row for a new text: with the numbers of the old and of the new question, or with "same question in better words".
 

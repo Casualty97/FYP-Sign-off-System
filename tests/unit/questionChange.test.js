@@ -490,7 +490,7 @@ test('a new question whose answer got lost is looked for in the list before it i
     text('New?');
     page.reply = null;
     await press();
-    page.during = () => list({ ...added, id: 6, question_type: 'rating' }, { ...added, id: 9, question_type: 'rating' }); // the same words with another type
+    page.during = () => list({ ...added, id: 6, question_type: 'rating' }, { ...added, id: 9, question_type: 'rating' }, { ...added, id: 10, question_text: 'Other?' }); // the same words with another type, and other words
     page.reply = { success: true };
     page.sent.length = 0;
     await press();
@@ -500,7 +500,9 @@ test('a new question whose answer got lost is looked for in the list before it i
     page.reply = null;
     await press();
     page.reply = { success: false, error: 'Option 1 has no label' };
+    page.sent.length = 0;
     await press();
+    assert.equal(page.sent.length, 1, 'the one from before is not the one that got lost');
     page.loads = 0;
     page.sent.length = 0;
     await press();
