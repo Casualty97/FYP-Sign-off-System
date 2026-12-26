@@ -802,7 +802,9 @@ async function treeAdjDiscard() {
     if (!folds.length) return;
     const named = treeAdjNamed(folds, treeAdjChangeMap(folds));
     const yes = await uiConfirm({ title: 'Discard your changes?', message: `These go back to the saved settings: ${named.map(treeAdjFoldName).join(', ')}.`, confirmText: 'Discard', danger: true });
-    if (!yes || await treeAdjFileCameBack()) return;
+    if (!yes) return;
+    unsavedDrop(); // or the loads below would keep what was typed (unsaved.js)
+    if (await treeAdjFileCameBack()) return;
     // his loaders, as when the page opens (navigation.js)
     ['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']
         .forEach((name) => { try { if (typeof window[name] === 'function') window[name](); } catch (error) { console.warn(`Tree Settings: ${name} failed.`, error); } });

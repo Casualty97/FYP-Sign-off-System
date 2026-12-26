@@ -47,7 +47,7 @@ async function browser(t, user) {
             sessionStorage: { getItem: (key) => (key in page.store ? page.store[key] : null), setItem: (key, value) => { page.store[key] = String(value); }, clear: () => { page.store = {}; } },
             uiConfirm: async (options) => { page.dialogs.push(options); return page.answer; },
             updateUIForUser: (name, role, stay) => page.shown.push(`${name}/${role}/${stay ? 'stays' : 'moves'}`),
-            ADMIN_ONLY_PAGES: ['users'], adminWindow: () => box, showPage: (key) => page.went.push(key),
+            unsavedDrop: () => { page.dropped = page.went.length + page.reloads === 0; }, ADMIN_ONLY_PAGES: ['users'], adminWindow: () => box, showPage: (key) => page.went.push(key),
             document: { querySelector: (sel) => (sel === '.page.active' ? { id: `${open}-page` } : sel.includes("showPage('email')") ? {} : null) }, showNotification: (text) => page.notes.push(text),
             formatRoleName: (role) => role.toUpperCase(), adminRememberHint: () => kept
         });

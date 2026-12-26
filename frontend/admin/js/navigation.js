@@ -608,7 +608,7 @@ document.addEventListener('click', (event) => {
     const link = event.target instanceof Element ? event.target.closest('a[href="#"][onclick*="showPage("]') : null;
     if (!link) return;
     event.preventDefault();
-    window.scrollTo(0, 0);
+    if (!unsavedNames().length) window.scrollTo(0, 0); // with typed settings the page asks first, and may stay (unsaved.js)
 }, { capture: true });
 
 // The page named in the address, when the signed in role may open it; otherwise null. A page only a System Admin
@@ -663,6 +663,7 @@ window.addEventListener('hashchange', (event) => {
         if (box) box.append(document.querySelector('.notification')); // under a window nobody sees it
         return;
     }
+    if (page !== open && unsavedHoldAddress()) { event.stopImmediatePropagation(); return; } // maintenanceIncidents.js waits too
     if (signOff) { openSignOff(location.hash.slice(9), page !== open); return; }
     if (incident) return; // maintenanceIncidents.js hears this event after this one and opens it
     if (/^#(incidents|schedule-history)$/.test(location.hash)) { openAdminLinkTarget(); return; }
@@ -684,6 +685,7 @@ function showPage(pageName) {
         showNotification('Access denied. System Administrator privileges required.', 'error'); // <Jun Kai/> a kit message instead of a browser box
         return;
     }
+    if (unsavedHold(() => showPage(pageName), pageName)) return; // <Jun Kai/> typed settings: the page asks first (unsaved.js)
     
     stopAssetPolling();
 
@@ -707,6 +709,7 @@ function showPage(pageName) {
     // Show selected page
     document.getElementById(pageName + '-page').classList.add('active');
     rememberAdminPage(pageName); // <Jun Kai/> a refresh comes back to this page
+    unsavedOpened(pageName); // <Jun Kai/>
     
     // Highlight the sidebar item (dashboard quick actions are not inside a .nav-item)
     const clickedNav = event && event.target && event.target.closest ? event.target.closest('.nav-item') : null;

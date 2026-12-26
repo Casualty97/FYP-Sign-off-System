@@ -215,7 +215,7 @@
                     </div>
                     <div class="user-avatar">S</div>
                 </div>
-                <button class="logout-btn" onclick="handleLogout()">Logout</button>
+                <button class="logout-btn" onclick="unsavedSignOut()">Logout</button>
             </div>
         </header>
 
@@ -613,7 +613,7 @@
                         <footer class="ui-sidepanel-foot">
                             <button type="button" class="ui-btn ui-btn-primary" onclick="saveCacheStorageMode()">Save</button>
                             <span class="ui-spacer"></span>
-                            <button type="button" class="ui-btn ui-btn-secondary" onclick="loadCacheStorageMode()">Refresh</button>
+                            <button type="button" class="ui-btn ui-btn-secondary" onclick="unsavedReload(loadCacheStorageMode)">Refresh</button>
                         </footer>
                     </aside>
                     <!-- <Jun Kai end> -->
@@ -2996,7 +2996,7 @@
                             <p>The mail account the kiosk sends from: the thank-you email with the visitor photo, badge emails and test messages. Pick a provider, save, then send yourself a test.</p>
                         </div>
                         <div class="ui-row">
-                            <button class="ui-btn ui-btn-secondary" type="button" onclick="loadEmailConfig()">Reset</button>
+                            <button class="ui-btn ui-btn-secondary" type="button" onclick="unsavedReload(loadEmailConfig)">Reset</button>
                             <button class="ui-btn ui-btn-primary" type="button" onclick="saveEmailConfig()" id="email-save">Save</button>
                         </div>
                     </div>
@@ -3087,7 +3087,7 @@
                             <p>An email for each badge. The kiosk names the badge in the thank you email instead, so visitors do not see these texts at the moment.</p>
                         </div>
                         <div class="be-actions">
-                            <button class="ui-btn ui-btn-secondary" type="button" onclick="loadBadgeEmailTemplates()">Reset</button>
+                            <button class="ui-btn ui-btn-secondary" type="button" onclick="unsavedReload(loadBadgeEmailTemplates)">Reset</button>
                             <button class="ui-btn ui-btn-primary" type="button" onclick="saveBadgeEmailTemplates()">Save changes</button>
                         </div>
                     </div>
@@ -3155,7 +3155,7 @@
                             <p>The background, title and subtitle of the kiosk's first screen.</p>
                         </div>
                         <div class="ui-row">
-                            <button class="ui-btn ui-btn-secondary" type="button" onclick="loadFormUISettings()">Reset</button>
+                            <button class="ui-btn ui-btn-secondary" type="button" onclick="unsavedReload(loadFormUISettings)">Reset</button>
                             <button class="ui-btn ui-btn-primary" type="button" onclick="saveFormUISettings()">Save</button>
                         </div>
                     </div>
@@ -3874,7 +3874,7 @@
                         <!--<button class="btn-tertiary" onclick="resetParametersToDefaults()">
                             <span class="btn-icon">⚠️</span> Reset to Defaults
                         </button>-->
-                        <button type="button" class="ui-btn ui-btn-secondary" onclick="loadParameters()"><span data-fb-icon="refresh"></span>Reload</button>
+                        <button type="button" class="ui-btn ui-btn-secondary" onclick="unsavedReload(loadParameters)"><span data-fb-icon="refresh"></span>Reload</button>
                         <button type="button" class="ui-btn ui-btn-primary" onclick="saveParameters()">Save all changes</button>
                     </div>
                     <!-- <Jun Kai end> -->
@@ -3890,7 +3890,7 @@
                             <p>The countdown before the kiosk takes the visitor's photo.</p>
                         </div>
                         <div class="ui-row">
-                            <button class="ui-btn ui-btn-secondary" type="button" id="refresh-timer-btn" onclick="loadTimerCountdownSetting()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg><span class="pt-btn-text">Refresh</span></button>
+                            <button class="ui-btn ui-btn-secondary" type="button" id="refresh-timer-btn" onclick="unsavedReload(loadTimerCountdownSetting)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg><span class="pt-btn-text">Refresh</span></button>
                             <button class="ui-btn ui-btn-primary" type="button" id="save-timer-countdown-btn" onclick="saveTimerCountdownSetting()" disabled><span class="pt-btn-text">Save</span></button>
                         </div>
                     </div>
@@ -5599,7 +5599,7 @@
                 <p class="idle-countdown">Signing out in <strong id="idle-dialog-countdown">2:00</strong></p>
             </div>
             <div class="va-dialog-foot">
-                <button type="button" class="ui-btn ui-btn-secondary" id="idle-signout-btn" onclick="handleLogout()">Sign out now</button>
+                <button type="button" class="ui-btn ui-btn-secondary" id="idle-signout-btn" onclick="unsavedSignOut()">Sign out now</button>
                 <button type="button" class="ui-btn ui-btn-primary" id="idle-stay-btn" onclick="stayAdminSignedIn()">Stay signed in</button>
             </div>
         </div>
@@ -5680,5 +5680,6 @@
     <!-- <Jun Kai end> -->
     <script src="/admin/js/vips.js"></script>
     <script src="/admin/js/kioskReload.js"></script>
+    <script src="/admin/js/unsaved.js"></script><!-- <Jun Kai/> typed settings that are not saved; last, it stands around functions of the files above -->
 </body>
 </html>

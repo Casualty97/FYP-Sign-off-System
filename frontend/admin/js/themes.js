@@ -1265,11 +1265,17 @@ function themeSay(text, kind = 'ok') {
     box.hidden = !text;
 }
 
+// what every page shows with these settings, to tell a changed colour from one that was changed back
+const themeShown = () => JSON.stringify(themeConfig.sections.map(({ id }) => [themeSettings[id]?.useGlobal !== false, themeEffectiveColors(id)])).toLowerCase();
+let themeKept = '';
 function themeMarkUnsaved(on) {
-    themeUnsaved = !!on;
+    if (!on) themeKept = themeShown();
+    const was = themeUnsaved;
+    themeUnsaved = !!on && themeShown() !== themeKept;
     const button = document.getElementById('theme-save-btn');
     if (button) button.classList.toggle('has-changes', themeUnsaved);
     if (themeUnsaved) themeSay('You have colour changes that are not saved yet. Save colour changes keeps them.', 'warn');
+    else if (on && was) themeSay('');
 }
 
 // the colours a page really shows: its own, or the overall ones while it follows the overall theme

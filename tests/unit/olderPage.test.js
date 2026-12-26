@@ -829,9 +829,9 @@ test('Start Screen Text and Badge Emails can be saved twice in a row on one page
     const sent = [], boxes = {};
     const box = (id) => (boxes[id] ||= { id, value: '', hidden: true, innerHTML: '', textContent: '', dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {}, querySelectorAll: () => [], querySelector: () => null });
     const ctx = vm.createContext({ console, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' }, window: { addEventListener() {} }, escapeHtmlSafe: String, kioskPreviewDraft() {},
-        document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, createElement: () => box('made') },
+        document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, removeEventListener() {}, createElement: () => box('made') },
         fetch: async (url, options = {}) => { const answer = await send(routes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}); if (options.method) sent.push(answer); return { ok: answer.status < 400, status: answer.status, json: async () => answer.body }; } });
-    for (const name of ['uiKit.js', 'formUi.js', 'email.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
+    for (const name of ['uiKit.js', 'formUi.js', 'email.js', 'unsaved.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
     await ctx.loadFormUISettings();
     await send(routes, 'PUT', '/form-ui', { ...(await send(routes, 'GET', '/form-ui')).body, landingTitle: 'From Anna' });
     box('fm-title').value = 'Zero';

@@ -11,10 +11,13 @@ function setEmailStatus(type, message) {
   el.innerHTML = `<span class="ui-pill ui-pill-${tone}"><span class="ui-dot"></span>${escapeHtmlSafe(message)}</span>`;
 }
 
+// The fields of the other mail account go away with a new choice. What was in them is kept, so choosing back brings it back
+let emailFieldsKept = new Map();
 function renderEmailFields() {
   const provider = document.getElementById('email-provider')?.value || 'gmail';
   const container = document.getElementById('email-fields');
   if (!container) return;
+  container.querySelectorAll('input, select').forEach((field) => emailFieldsKept.set(field.id, field.value));
 
   if (provider === 'gmail') {
     container.innerHTML = `
@@ -69,6 +72,7 @@ function renderEmailFields() {
         </div>
       </div>`;
   }
+  container.querySelectorAll('input, select').forEach((field) => { if (emailFieldsKept.has(field.id)) field.value = emailFieldsKept.get(field.id); });
 }
 // <Jun Kai end>
 
@@ -99,6 +103,12 @@ async function loadEmailConfig() {
 
     const cfg = data.config || {};
 
+    // <Jun Kai start>
+    const filled = unsavedFill('email-management'); // what was typed while it loaded stays (unsaved.js)
+    document.getElementById('email-fields').textContent = '';
+    emailFieldsKept = new Map();
+    // <Jun Kai end>
+
     // set base fields
     document.getElementById('email-provider').value = cfg.provider || 'gmail';
     document.getElementById('sender-email').value = cfg.senderEmail || '';
@@ -124,6 +134,7 @@ async function loadEmailConfig() {
       document.getElementById('smtp-user').value = cfg.custom.user || '';
       document.getElementById('smtp-pass').value = cfg.custom.pass || '';
     }
+    filled(); // <Jun Kai/>
 
     setEmailStatus('success', 'Settings loaded');
     document.getElementById('email-save').disabled = false; // <Jun Kai/>
@@ -248,6 +259,7 @@ async function saveEmailConfig() {
   try {
     setEmailStatus('info', 'Checking the login with the mail server, this can take 15 seconds...');
 
+    const saved = unsavedSent(); // <Jun Kai/>
     const provider = document.getElementById('email-provider').value;
     const senderEmail = document.getElementById('sender-email').value.trim();
 
@@ -280,6 +292,7 @@ async function saveEmailConfig() {
       return;
     }
 
+    saved(); // <Jun Kai/>
     setEmailStatus('success', data.message || 'Saved successfully.');
     loadEmailHealth(true);
     loadEmailPreview();
@@ -413,9 +426,12 @@ function readCurrentBadgeTemplateForm() {
 
 function renderBadgeTemplateForm(key) {
     const template = badgeTemplateState.templates[key] || {};
-    document.getElementById('badge-template-subject').value = template.subject || '';
-    document.getElementById('badge-template-message').value = template.message || '';
-    document.getElementById('badge-template-highlights').value = (template.highlights || []).join('\n');
+    // <Jun Kai start> a text that stands there already is not written again, so somebody who types in it goes on where they are
+    for (const [part, value] of Object.entries(badgeTemplateParts(template))) {
+        const field = document.getElementById(`badge-template-${part}`), list = Array.isArray(value);
+        if (!sameBadgeTemplatePart(badgeTemplateParts({ [part]: list ? field.value.split('\n') : field.value })[part], value)) field.value = list ? value.join('\n') : value;
+    }
+    // <Jun Kai end>
     renderBadgeTemplateBadgeList();
     // <Jun Kai start> the editor names the chosen badge, and the preview follows
     const badge = badgeTemplateState.badges.find(item => item.key === key) || {};
@@ -482,8 +498,39 @@ function populateBadgeTemplatePicker() {
     renderBadgeTemplateBadgeList();
 }
 
+// <Jun Kai start>
+// The texts of every badge stand behind one form. A part of a text is changed when it differs from what this page got last
+const badgeTemplateParts = (template) => ({ subject: (template?.subject || '').trim(), message: (template?.message || '').trim(), highlights: (template?.highlights || []).map(line => line.trim()).filter(Boolean) });
+const sameBadgeTemplatePart = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function badgeTemplatesChanged() {
+    readCurrentBadgeTemplateForm();
+    const { badges, templates, loaded } = badgeTemplateState;
+    return badges.filter(({ key }) => !sameBadgeTemplatePart(badgeTemplateParts(templates[key]), badgeTemplateParts(loaded?.[key]))).map(badge => badge.name);
+}
+
+// The texts the server has now. What was typed since `before` stays, also in a badge that is not open
+function takeBadgeTemplates(templates, before) {
+    readCurrentBadgeTemplateForm();
+    const typed = badgeTemplateState.templates;
+    badgeTemplateState.loaded = { ...templates };
+    badgeTemplateState.templates = { ...templates };
+    Object.keys(typed || {}).forEach(key => {
+        const mine = badgeTemplateParts(typed[key]), was = badgeTemplateParts(before?.[key]);
+        const changed = Object.entries(mine).filter(([part, value]) => !sameBadgeTemplatePart(value, was[part]));
+        if (changed.length) badgeTemplateState.templates[key] = { ...templates[key], ...Object.fromEntries(changed) };
+    });
+}
+
+function dropBadgeTemplates() {
+    badgeTemplateState.templates = { ...badgeTemplateState.loaded };
+    if (badgeTemplateState.selectedKey) renderBadgeTemplateForm(badgeTemplateState.selectedKey);
+}
+// <Jun Kai end>
+
 async function loadBadgeEmailTemplates() {
     prepareBadgeEmailPage(); // <Jun Kai/>
+    if (!badgeTemplateState.selectedKey) populateBadgeTemplatePicker(); // <Jun Kai/> what is typed before the answer belongs to a badge
     try {
         setBadgeTemplateStatus('info', 'Loading badge email templates...');
         const res = await fetch('/api/admin/badge-email-templates', { credentials: 'include' });
@@ -497,8 +544,7 @@ async function loadBadgeEmailTemplates() {
         }
 
         badgeTemplateState.badges = (data.badges && data.badges.length) ? data.badges : DEFAULT_BADGE_EMAIL_BADGES;
-        badgeTemplateState.templates = data.templates || {};
-        badgeTemplateState.loaded = { ...data.templates }; // <Jun Kai/>
+        takeBadgeTemplates(data.templates || {}, badgeTemplateState.loaded); // <Jun Kai/>
         uiFileProblem('be-problem', data.problem); // <Jun Kai/>
         populateBadgeTemplatePicker();
 
@@ -524,6 +570,7 @@ async function saveBadgeEmailTemplates() {
         if (back) return setBadgeTemplateStatus('error', back);
         // <Jun Kai end>
 
+        const sent = { ...badgeTemplateState.templates }; // <Jun Kai/>
         const res = await fetch('/api/admin/badge-email-templates', {
             method: 'PUT',
             credentials: 'include',
@@ -537,8 +584,8 @@ async function saveBadgeEmailTemplates() {
             return;
         }
 
-        badgeTemplateState.templates = data.templates || badgeTemplateState.templates;
-        badgeTemplateState.loaded = { ...data.templates }; // <Jun Kai/>
+        takeBadgeTemplates(data.templates || sent, sent); // <Jun Kai/> what was typed since the click stays
+        renderBadgeTemplateForm(badgeTemplateState.selectedKey); // <Jun Kai/> the server cuts a text that is too long
         uiFileProblem('be-problem', null); // <Jun Kai/>
         setBadgeTemplateStatus('success', data.message || 'Badge email templates saved.');
     } catch (err) {

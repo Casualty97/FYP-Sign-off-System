@@ -103,8 +103,10 @@ async function loadTimerCountdownSetting() {
         const finalValue = Number.isInteger(seconds) && seconds >= 0 ? seconds : 3;
         
         console.log('⚙️ Setting input value to:', finalValue);
+        const filled = unsavedFill('timer-countdown'); // <Jun Kai/> what was typed while it loaded stays
         input.value = finalValue;
         input.dataset.originalValue = String(finalValue);
+        filled(); // <Jun Kai/>
         
         validateTimerCountdown();
         console.log('✅ Timer countdown loaded successfully');
@@ -114,8 +116,10 @@ async function loadTimerCountdownSetting() {
         setTimerStatus('error', 'Failed to load the countdown: ' + err.message); // <Jun Kai/>
         
         // Set default values
+        const filled = unsavedFill('timer-countdown'); // <Jun Kai/>
         input.value = 3;
         input.dataset.originalValue = "3";
+        filled(); // <Jun Kai/>
         validateTimerCountdown();
     } finally {
         // Restore REFRESH button to normal
@@ -142,6 +146,7 @@ async function saveTimerCountdownSetting() {
 
     saveBtn.disabled = true;
     setTimerButtonText(saveBtn, 'Saving'); // <Jun Kai/>
+    const saved = unsavedSent(); // <Jun Kai/>
 
     try {
         console.log('💾 Attempting to save countdown:', value);
@@ -175,6 +180,7 @@ async function saveTimerCountdownSetting() {
         
         // Update original value in dataset
         input.dataset.originalValue = String(value);
+        saved(); // <Jun Kai/>
         
         // Re-validate (will disable save button since values now match)
         validateTimerCountdown();

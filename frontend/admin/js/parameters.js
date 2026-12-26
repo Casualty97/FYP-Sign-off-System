@@ -72,7 +72,8 @@ function parameterControlValue(control) {
 }
 
 const parameterValues = () => new Map(parameterControls().map((control) => [parameterControlKey(control), parameterControlValue(control)]));
-let parameterLoaded = {}, parameterSaving = null; // the settings as the server gave them, and the save on its way
+let parameterLoaded = {}; // the settings as the server gave them
+let parameterSaving = null; // the save on its way
 let parameterForm = {}; // what the form made of parameterLoaded
 function takeParameterSnapshot(config) {
     parameterSnapshot = parameterValues();

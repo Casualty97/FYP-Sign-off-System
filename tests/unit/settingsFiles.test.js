@@ -1136,7 +1136,8 @@ function openPage() {
     const page = vm.createContext({
         console: { error() {}, warn() {}, log() {} }, escapeHtmlSafe: (text) => String(text), kioskPreviewDraft() {}, setInterval() {}, setTimeout() {},
         uiAlert: async (options) => { windows.push(options); }, uiConfirm: async () => true,
-        document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= { value: '', innerHTML: '', textContent: '', hidden: true, checked: false, addEventListener() {} }) : null) },
+        document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= { value: '', innerHTML: '', textContent: '', hidden: true, checked: false, addEventListener() {} }) : null), addEventListener() {}, removeEventListener() {} },
+        addEventListener() {},
         fetch: async (url, options = {}) => {
             if (net.down) throw new TypeError('Failed to fetch');
             if (options.method) net.sent.push(url);
@@ -1149,7 +1150,7 @@ function openPage() {
     page.location = { reload() { net.reloads++; } };
     // the functions with these names, out of a file
     const parts = (file, ...names) => names.map((name) => new RegExp(`^(?:async )?(?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;)$`, 'm').exec(js(file).replace(/\r\n/g, '\n'))[0]).join('\n');
-    vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack')}\n${js('formUi.js')}`, page);
+    vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack')}\n${js('formUi.js')}\n${js('unsaved.js')}`, page);
     return { page, elements, windows, net, parts, run: (code) => vm.runInContext(code, page) };
 }
 
@@ -1170,7 +1171,7 @@ test('the settings pages say why they show the built in settings, and never save
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const badgeTemplateState = {}; const DEFAULT_BADGE_EMAIL_BADGES = []; function prepareBadgeEmailPage() {} function populateBadgeTemplatePicker() {} function renderBadgeTemplateForm() {}
         function readCurrentBadgeTemplateForm() {} function setBadgeTemplateStatus(type, text) { said.last = text; }
-        ${parts('email.js', 'loadBadgeEmailTemplates', 'saveBadgeEmailTemplates')}`, page);
+        ${parts('email.js', 'badgeTemplateParts', 'sameBadgeTemplatePart', 'takeBadgeTemplates', 'loadBadgeEmailTemplates', 'saveBadgeEmailTemplates')}`, page);
     const views = [[PARAMS, 'pa-problem', 'loadParameters()', 'saveParameters()', () => vm.runInContext('said.last', page), 'saved successfully'],
         [STORES[2], 'be-problem', 'loadBadgeEmailTemplates()', 'saveBadgeEmailTemplates()', () => vm.runInContext('said.last', page), 'Badge email templates saved'],
         [FORM_UI, 'fm-problem', 'loadFormUISettings()', 'saveFormUISettings()', () => elements['fm-status'].innerHTML, 'Changes saved'],

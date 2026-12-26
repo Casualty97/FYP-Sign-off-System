@@ -1,0 +1,254 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Settings that were typed and not saved: one way for every admin page. Leaving the page and signing out ask in a window of
+// the kit, a refresh and a closed tab ask with the question of the browser (docs/features/admin.md).
+// Values are compared, events are not counted. unsavedBase holds what the page itself wrote into its fields last: when it
+// was opened, after each load, after a save that worked. A field that holds something else was changed by a person.
+// Only the open page can have changes: leaving it drops them, and opening it loads the saved settings again.
+let unsavedOpen = '', unsavedBase = new Map();
+let unsavedVisit = 0;       // a save that ends after its page was left changes nothing here
+let unsavedDropped = false; // the person gave the changes up
+let unsavedPicked = false;  // Tree Settings: a picture was picked or a section was reset, which no field shows
+let unsavedSeen = new Map(); // what a person last made of a field, for the loads that nobody can stand before (unsavedAfter)
+
+// fields: the settings of a page. names: what is not saved, when the labels of the fields do not say it.
+// drop: gives up what the page would keep by itself when it is left
+const UNSAVED_PAGES = {
+    'timer-countdown': { fields: '#timer-countdown-seconds' },
+    'form-management': { fields: '#fm-bg, #fm-title, #fm-subtitle' },
+    'Feedback-page-QR': { fields: '#qr-code-toggle' },
+    'feedback-report': { fields: '#ai-cache-storage-mode' },
+    'email-management': { fields: '#email-provider, #sender-email, #email-fields :is(input, select)' },
+    'badge-email-templates': { names: () => badgeTemplatesChanged(), drop: () => dropBadgeTemplates() },
+    'parameter-adjustment': { fields: '#parameter-adjustment-page [data-pa-group] :is(input, select, textarea)' },
+    'tree-adjustment': { fields: '#tree-adjustment-page :is(input, select, textarea)', names: (typed) => unsavedTree(typed) },
+    'theme-settings': { fields: '#new-theme-name', names: (typed) => [themeUnsaved && 'your colour changes', ...typed.map(unsavedLabel)] },
+    overlay: { names: () => [[...document.querySelectorAll('#ov-add-form input')].some((field) => field.value) && 'the new overlay'], drop: () => closeAddOverlayModal(true) },
+    questions: { names: () => [questionEditIsDirty() && 'the question you are editing', questionAddIsDirty() && 'the new question'], drop: () => { closeEditQuestionModal(); closeAddQuestionModal(); } },
+    'visitor-archive': { names: () => [vaIsDirty() && 'the archive settings'], drop: () => vaDiscardSettings() },
+    asset: { names: () => [unsavedAsset() && 'the asset settings'], drop: () => resetAssetSettingsForm() },
+    maintenance: { names: () => [document.getElementById('incidents-drawer').open && incidentsDrawerDirty && 'the incident settings'] },
+    hardware: { names: () => [document.getElementById('hardware-drawer').open && (hardwareSamplingDirty() || hardwareAlertsDirty()) && 'the hardware settings'] }
+};
+
+const unsavedFields = () => { const { fields } = UNSAVED_PAGES[unsavedOpen] || {}; return fields ? [...document.querySelectorAll(fields)].filter((field) => field.type !== 'file') : []; };
+const unsavedTick = (field) => field.type === 'checkbox' || field.type === 'radio';
+// "03" in a number field is 3
+const unsavedValue = (field) => (unsavedTick(field) ? field.checked : (field.type === 'number' || field.inputMode === 'numeric') && field.value !== '' ? String(Number(field.value)) : field.value);
+const unsavedValues = () => new Map(unsavedFields().map((field) => [parameterControlKey(field), unsavedValue(field)]));
+// a field that was drawn after the load (the other mail account): what it was drawn with
+const unsavedDrawn = (field) => (unsavedTick(field) ? field.defaultChecked : field.options ? ([...field.options].find((option) => option.defaultSelected) || field.options[0])?.value : field.defaultValue);
+const unsavedWas = (field) => { const key = parameterControlKey(field); return unsavedBase.has(key) ? unsavedBase.get(key) : unsavedDrawn(field); };
+const unsavedTyped = () => (unsavedDropped ? [] : unsavedFields().filter((field) => unsavedValue(field) !== unsavedWas(field)));
+function unsavedLabel(field) {
+    const step = field.closest('[data-pa-group]'), label = field.labels?.[0];
+    return step ? `${step.dataset.paName} step` : ((label?.querySelector('strong') || label)?.textContent || 'a setting').replace(/\s+/g, ' ').trim();
+}
+
+// by its key and not by the field, because the mail account draws its fields new
+function unsavedPut(key, value, quiet) {
+    const field = unsavedFields().find((one) => parameterControlKey(one) === key);
+    if (!field || unsavedValue(field) === value) return;
+    field[unsavedTick(field) ? 'checked' : 'value'] = value;
+    if (!quiet) field.dispatchEvent(new Event(unsavedTick(field) || field.options ? 'change' : 'input', { bubbles: true })); // previews and numbers beside a slider
+}
+
+// Around the lines that write loaded settings into the fields: call it right before them, and its answer right after them.
+// What was typed in the meantime is set aside, so the page writes over its own values only, and is put back afterwards
+function unsavedFill(...pages) {
+    if (!pages.includes(unsavedOpen)) return () => {};
+    const typed = unsavedTyped().map((field) => [parameterControlKey(field), unsavedValue(field), unsavedWas(field)]);
+    const at = document.activeElement, caret = [at?.selectionStart, at?.selectionEnd];
+    typed.forEach(([key, , was]) => unsavedPut(key, was, true));
+    return () => {
+        unsavedBase = unsavedValues();
+        unsavedDropped = false;
+        typed.forEach(([key, value]) => unsavedPut(key, value));
+        unsavedSeen = new Map(typed);
+        if (typed.length && Number.isInteger(caret[0]) && at === document.activeElement) at.setSelectionRange(...caret);
+    };
+}
+
+// Where a save reads the fields. Its answer is called once the server said yes: until then, and after a no, they count as not
+// saved, and what was typed after the click stays a change
+function unsavedSent() {
+    const sent = unsavedValues(), visit = unsavedVisit;
+    return () => { if (visit === unsavedVisit) unsavedBase = new Map([...unsavedBase, ...sent]); };
+}
+
+// what is not saved on the open page, in words
+function unsavedNames() {
+    const page = UNSAVED_PAGES[unsavedOpen];
+    if (!page || unsavedDropped) return [];
+    try {
+        const typed = unsavedTyped();
+        return [...new Set((page.names ? page.names(typed) : typed.map(unsavedLabel)).filter(Boolean))];
+    } catch (error) { // the way out of a page must not depend on it
+        console.warn('The changes of this page could not be compared.', error);
+        return [];
+    }
+}
+
+function unsavedDrop() {
+    // a save of Kiosk Settings on its way compares the form with what it sent, so the form stays as it is until then
+    if (!parameterSaving) unsavedTyped().forEach((field) => unsavedPut(parameterControlKey(field), unsavedWas(field)));
+    if (!unsavedDropped) UNSAVED_PAGES[unsavedOpen]?.drop?.();
+    [unsavedDropped, unsavedPicked, unsavedSeen] = [true, false, new Map()];
+    unsavedVisit++;
+}
+
+// showPage has opened a page: what its fields hold now is no change, also when the browser put it back after a refresh
+function unsavedOpened(page) {
+    [unsavedOpen, unsavedDropped, unsavedPicked, unsavedSeen] = [page, false, false, new Map()];
+    unsavedBase = unsavedValues();
+    unsavedVisit++;
+}
+
+let unsavedPointer = false, unsavedField = null; // the mouse or the keyboard, and the field of the page that had the keyboard last
+async function unsavedAsk(names, what = 'Leave') {
+    const field = unsavedPointer && unsavedField, top = window.scrollY;
+    const list = names.length > 6 ? [...names.slice(0, 5), `${names.length - 5} more`] : names;
+    const go = await uiConfirm({ title: `${what} without saving?`, message: `Not saved yet: ${list.join(', ')}. Press Stay to go back and save.`, confirmText: `${what} without saving`, cancelText: 'Stay', danger: true });
+    if (go) return true;
+    window.scrollTo(0, top);
+    if (field && field.isConnected) field.focus({ preventScroll: true }); // the click on the menu had taken the keyboard along
+    else if (document.activeElement === document.body) navMenuButton()?.focus({ preventScroll: true }); // the link went away with the narrow menu
+    return false;
+}
+
+// true: something is not saved, so the caller stops here, and again() runs after "Leave without saving". The page that is
+// open already just stays
+function unsavedHold(again, page) {
+    const names = unsavedNames();
+    if (!names.length) return false;
+    if (page !== unsavedOpen) unsavedAsk(names).then((leave) => { if (leave) { unsavedDrop(); window.scrollTo(0, 0); again(); } });
+    return true;
+}
+
+// Back, Forward and a typed address: the address names the open page again while the question is open, and leaving goes back
+// to the one that was asked for
+function unsavedHoldAddress() {
+    if (!unsavedNames().length) return false;
+    history.pushState(null, '');
+    rememberAdminPage(unsavedOpen);
+    return unsavedHold(() => history.back());
+}
+
+// Reload, Refresh and Reset show the saved settings again, as Discard on Tree Settings does
+async function unsavedReload(load) {
+    const names = unsavedNames();
+    if (names.length && !(await uiConfirm({ title: 'Discard your changes?', message: `These go back to the saved settings: ${names.join(', ')}.`, confirmText: 'Discard', danger: true }))) return;
+    unsavedDrop();
+    load();
+}
+
+// The two buttons. The end of a session and a sign out that the server asks for call handleLogout themselves and never wait
+async function unsavedSignOut() {
+    const names = [...unsavedNames(), ...(unsavedInWindow() ? ['the open window'] : [])];
+    if (!names.length || await unsavedAsk(names, 'Sign out')) handleLogout();
+}
+
+window.addEventListener('beforeunload', (event) => {
+    // a sign out empties the session storage first, so it never stops here
+    if (!sessionStorage.getItem('loggedUser') || !(unsavedNames().length || unsavedInWindow())) return;
+    event.preventDefault();
+    event.returnValue = '';
+});
+
+document.addEventListener('pointerdown', () => { unsavedPointer = true; }, true);
+document.addEventListener('keydown', () => { unsavedPointer = false; }, true);
+for (const type of ['input', 'change']) document.addEventListener(type, ({ target }) => {
+    const { fields } = UNSAVED_PAGES[unsavedOpen] || {};
+    if (fields ? !target.matches(fields) : !target.closest('.page.active')) return;
+    if (fields) unsavedSeen.set(parameterControlKey(target), unsavedValue(target));
+    if (type === 'input') unsavedDropped = false;
+}, true);
+
+// ---------- windows with a form ----------
+// The menu is out of reach while one is open, so only a refresh, a closed tab and "Sign out now" can lose its text. It is
+// filled before somebody is in it, so the first visit of a field notes what it held
+const UNSAVED_WINDOWS = '#schedule-modal, .users-dialog, .asset-dialog, .ov-dialog';
+const unsavedHeld = new Map();
+document.addEventListener('focusin', ({ target }) => {
+    if (target.closest('.page.active') && target.matches('input, select, textarea') && !target.closest('dialog, .modal')) unsavedField = target;
+    if (!adminWindow()) unsavedHeld.clear();
+    else if (target.matches('input, select, textarea') && target.closest(UNSAVED_WINDOWS) && !unsavedHeld.has(target)) unsavedHeld.set(target, unsavedValue(target));
+});
+const unsavedInWindow = () => [...unsavedHeld].some(([field, was]) => field.isConnected && field.getClientRects().length && unsavedValue(field) !== was);
+
+// ---------- pages that keep their own account of it ----------
+// The asset settings are Ryan's: his mark stays after a value was changed back, so the values are compared
+function unsavedAsset() {
+    const { threshold, timeout, alertEnabled } = getAssetSettingsElements(), saved = assetSettingsSaved;
+    return Boolean(saved) && (Number(threshold.value) !== Number(saved.threshold) || Number(timeout.value) !== Number(saved.timeoutSeconds) || alertEnabled.checked !== (saved.alertEnabled === true));
+}
+
+// Tree Settings names its sections as its Save bar does. That bar compares with the server, so it also shows a section that
+// somebody else saved in the meantime: this page asks only when something was changed here
+function unsavedTree(typed) {
+    const { folds } = treeAdjPending();
+    const mine = !treeAdjSaved ? typed.map(unsavedLabel) : typed.length || unsavedPicked ? treeAdjNamed(folds, treeAdjChangeMap(folds)).map(treeAdjFoldName) : [];
+    return [...mine, unsavedWall && unsavedWallNow() !== unsavedWall && 'Wall layout'];
+}
+
+// Ryan's wall layout: his mark is an event too, so the places of the boxes are compared. A new video link always counts
+let unsavedWall = '', unsavedWallLinks = 0;
+const unsavedWallNow = () => JSON.stringify([unsavedWallLinks, document.getElementById('wall-engine-id').value.trim(), [...document.getElementById('wall-preview').children].map(({ dataset, style }) => [dataset.kind, style.left, style.top, style.width, style.height])]);
+document.addEventListener('DOMContentLoaded', () => {
+    const library = document.getElementById('wall-library'), save = document.getElementById('save-tree-position');
+    if (!library || !save) return;
+    document.getElementById('wall-preview').addEventListener('wall-item-change', () => { unsavedWallLinks++; });
+    // the library opens once the layout is loaded, and again after each save. Save stays grey only when that save worked
+    new MutationObserver(() => { if (!library.disabled && (save.disabled || !unsavedWall)) unsavedWall = unsavedWallNow(); }).observe(library, { attributes: true, attributeFilter: ['disabled'] });
+});
+document.addEventListener('click', ({ target }) => { if (target.closest('#tree-adjustment-page :is([data-selected], .treeadj-reset-link)')) unsavedPicked = true; }, true);
+
+// ---------- loads and saves of other files, watched from outside ----------
+function unsavedAround(name, around) {
+    const inner = window[name];
+    if (typeof inner === 'function') window[name] = (...args) => around(inner, args);
+}
+const unsavedFilledBy = (inner, args) => { const filled = unsavedFill('parameter-adjustment', 'tree-adjustment'); try { return inner(...args); } finally { filled(); } };
+for (const name of ['populateParameterForm', 'fillTree3dForm', 'showTree3dStage']) unsavedAround(name, unsavedFilledBy);
+// a save of the 3D tree hands these two the value of the field itself: that is no load
+for (const [name, id] of [['showTree3dMaxLeaves', 'tree3d-maxVisibleLeaves'], ['showTree3dShowcase', 'tree3d-leafShowcaseSeconds']]) {
+    unsavedAround(name, (inner, args) => (String(args[0]) === document.getElementById(id)?.value ? inner(...args) : unsavedFilledBy(inner, args)));
+}
+
+// These two ask the server and fill the fields in one go, so nobody can stand between: what they wrote over is put back
+async function unsavedAfter(inner, args) {
+    await inner(...args);
+    if (unsavedOpen !== 'tree-adjustment') return;
+    const typed = [...unsavedSeen].filter(([key, value]) => unsavedBase.get(key) !== value), kept = new Map(typed);
+    unsavedValues().forEach((value, key) => { if (kept.get(key) !== value) unsavedBase.set(key, value); });
+    typed.forEach(([key, value]) => unsavedPut(key, value));
+}
+document.removeEventListener('DOMContentLoaded', window.loadTreeTitleSettings);
+for (const name of ['loadTreeTitleSettings', 'loadTreeStageSelection']) unsavedAround(name, unsavedAfter);
+document.addEventListener('DOMContentLoaded', () => loadTreeTitleSettings());
+
+// Tree Settings heard what the server has now: a section that equals it is saved
+unsavedAround('treeAdjReadSaved', async (inner, args) => {
+    await inner(...args);
+    if (unsavedOpen !== 'tree-adjustment' || !treeAdjSaved || Date.now() - treeAdjOpenedAt < TREEADJ_SETTLE_MS) return;
+    const { folds } = treeAdjPending();
+    if (!folds.length) unsavedPicked = false;
+    unsavedFields().filter((field) => !folds.includes(field.closest('[data-treeadj-fold]')?.dataset.treeadjFold)).forEach((field) => {
+        unsavedBase.set(parameterControlKey(field), unsavedValue(field));
+        unsavedSeen.delete(parameterControlKey(field));
+    });
+});
+
+// Kiosk Settings puts back by itself what was typed after the click on Save. "Go back" in its question leaves all as before
+unsavedAround('takeSavedParameters', async (inner, args) => {
+    const older = unsavedBase, tree = unsavedOpen === 'tree-adjustment';
+    if (tree) unsavedPicked = true;
+    unsavedBase = new Map([...unsavedBase, ...unsavedFields().filter((field) => !tree || field.closest('[data-treeadj-fold="canopy"]')).map((field) => [parameterControlKey(field), unsavedValue(field)])]);
+    const yours = await inner(...args);
+    if (!yours) unsavedBase = older;
+    return yours;
+});
+
+// The settings file is good again: the page shows it and says "make your change again" (uiKit.js)
+unsavedAround('uiFileIsBack', (inner, [id, url, load]) => inner(id, url, () => { unsavedDrop(); return load(); }));
+// <Jun Kai end>
