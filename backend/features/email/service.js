@@ -32,6 +32,7 @@ const paths = require('../../core/paths');
 const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const { getEmailConfig, emailConfigProblem } = require('./configStore');
+const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const { mailFault } = require('./mailFault'); // <Jun Kai/>
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
@@ -993,6 +994,7 @@ RP Xperience Centre Team`;
 // ==================== EMAIL CONFIGURATION ====================
 let emailTransporter;
 let SENDER_EMAIL;
+let savedAs = null; // <Jun Kai/> the saved settings the login in use was made from
 
 // <Jun Kai/> the transporter and the sender of these settings, nothing is switched yet. limits: extra settings of the library
 function buildTransport(cfg, limits = {}) {
@@ -1103,10 +1105,24 @@ async function reloadEmailService() {
 
     emailTransporter = transporter;
     SENDER_EMAIL = senderEmail;
+    savedAs = cfg; // <Jun Kai/>
 
     console.log(`✅ Email service reloaded using provider: ${provider}`);
     return true;
 }
+
+// <Jun Kai start> The admin server and the kiosk server each hold their own login. A new account is saved on the admin page,
+// and the kiosk server sends the visitors' emails, so the saved settings are looked at before every use. When they cannot
+// be used (a damaged file, no account in it), the login that worked until now stays.
+async function useSavedAccount() {
+    if (emailTransporter && isDeepStrictEqual(getEmailConfig(), savedAs)) return;
+    try {
+        await reloadEmailService();
+    } catch (error) {
+        if (!emailTransporter) throw error;
+    }
+}
+// <Jun Kai end>
 
 // Backward-compatible init (server.js likely calls initEmailService())
 function initEmailService() {
@@ -1170,10 +1186,10 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
         console.debug(`📧 Preparing to send email to ${emailForLog(email)}...`); // <Jun Kai/>
         
         // <Jun Kai start> the Email page preview (visitOptions.previewTransport) keeps the message instead of sending it
-        if (!emailTransporter && !visitOptions.previewTransport) {
+        if (!visitOptions.previewTransport) {
         // <Jun Kai end>
             try {
-                await reloadEmailService();
+                await useSavedAccount(); // <Jun Kai/>
             } catch (e) {
                 console.error('❌ Email transporter not initialized and reload failed:', e.message);
                 return {
@@ -1459,10 +1475,7 @@ async function testEmailService(testEmail = 'test@example.com') {
     try {
         console.debug('🧪 Testing email service...');
         
-        if (!emailTransporter) {
-            console.debug('🔄 Initializing email service...');
-            await reloadEmailService();
-        }
+        await useSavedAccount(); // <Jun Kai/>
         
         // Verify connection
         const verifyResult = await emailTransporter.verify();
@@ -1517,9 +1530,7 @@ async function testEmailService(testEmail = 'test@example.com') {
 // Check if email can be sent (without actually sending)
 async function checkEmailService() {
     try {
-        if (!emailTransporter) {
-            await reloadEmailService();
-        }
+        await useSavedAccount(); // <Jun Kai/>
         
         const isVerified = await emailTransporter.verify();
         const cfg = getEmailConfig();
@@ -1542,9 +1553,7 @@ async function checkEmailService() {
 
 async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found alert email (DONE BY NICK)
     try {
-        if (!emailTransporter) {
-            await reloadEmailService();
-        }
+        await useSavedAccount(); // <Jun Kai/>
 
         if (!emailTransporter || !SENDER_EMAIL) {
             return { success: false, error: 'Email service not initialized' };
@@ -1600,7 +1609,7 @@ async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found aler
 // whether email is set up on this PC (without a network check, so the answer is quick), and one plain send
 async function emailReady() {
     try {
-        if (!emailTransporter) await reloadEmailService();
+        await useSavedAccount();
     } catch (error) {
         return false;
     }
@@ -1631,9 +1640,7 @@ async function sendAdminMail({ to, subject, text, html }) {
 // - Social media sharing buttons added to all badge emails - done by XY
 const sendBadgeEmail = async (recipientEmail, userData) => {
     try {
-        if (!emailTransporter) {
-            await reloadEmailService();
-        }
+        await useSavedAccount(); // <Jun Kai/>
 
         const badgeKeys = determineBadgeKeys(userData);
         const badgeConfigs = badgeKeys.map(key => BADGE_CONFIGS[key]).filter(Boolean);
