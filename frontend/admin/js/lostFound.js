@@ -31,7 +31,7 @@ function updateNickUsageAnalytics() { // Render Nick usage analytics cards (DONE
 
     const setMetric = (id, value) => {
         const element = document.getElementById(id);
-        if (element) element.textContent = String(value);
+        if (element) element.textContent = nickUsageAnalytics ? String(value) : '--'; // <Jun Kai/> not read is not 0
     };
 
     setMetric('nick-analytics-captures', captureTotal);
@@ -62,14 +62,16 @@ async function loadLostFoundReports() {
         }
 
         allLostFoundReports = data.reports || [];
+        lostFoundCounts = data.counts || null; // <Jun Kai/>
         lostFoundLoadError = ''; // <Jun Kai/>
         filterLostFoundReports();
     } catch (error) {
         console.error('Error loading Lost & Found reports:', error);
         allLostFoundReports = [];
         filteredLostFoundReports = [];
+        lostFoundCounts = null; // <Jun Kai/>
         lostFoundLoadError = error.message || 'no answer'; // <Jun Kai/> the table says the load failed instead of "no reports"
-        updateLostFoundReportTable();
+        filterLostFoundReports();
     }
 }
 
@@ -99,16 +101,19 @@ function filterLostFoundReports() { // changes made by nick
     if (lostFoundOldestFirst) filteredLostFoundReports.reverse();
 
     // <Jun Kai start> the number on each status chip
+    // without a search it is the count of the database, because the list does not hold every resolved report
     const counts = { all: 0, new: 0, reviewed: 0, resolved: 0 };
-    for (const report of allLostFoundReports) {
-        if (!matchesSearchAndType(report)) continue;
-        counts.all++;
-        const status = String(report.status || 'new').toLowerCase();
-        if (status in counts) counts[status]++;
+    const groups = lostFoundCounts && !searchTerm
+        ? lostFoundCounts.filter((group) => !typeFilter || group.report_type === typeFilter)
+        : allLostFoundReports.filter(matchesSearchAndType).map((report) => ({ status: report.status, reports: 1 }));
+    for (const group of groups) {
+        counts.all += Number(group.reports);
+        const status = String(group.status || 'new').toLowerCase();
+        if (status in counts) counts[status] += Number(group.reports);
     }
     for (const [key, value] of Object.entries(counts)) {
         const chip = document.getElementById(`lost-found-count-${key}`);
-        if (chip) chip.textContent = String(value);
+        if (chip) chip.textContent = lostFoundLoadError ? '?' : value.toLocaleString('en-SG');
     }
     // <Jun Kai end>
 
@@ -164,9 +169,13 @@ function updateLostFoundReportTable() { // changes made by nick
     if (!tbody) return;
 
     if (summary) {
-        const total = allLostFoundReports.length;
+        // <Jun Kai start> when the list is cut, the line says what is not in it
+        const older = lostFoundNotListed();
+        const total = allLostFoundReports.length + older;
         const shown = filteredLostFoundReports.length;
-        summary.textContent = `${shown} of ${total} report${total === 1 ? '' : 's'} shown`;
+        const number = (n) => n.toLocaleString('en-SG');
+        summary.textContent = lostFoundLoadError ? 'The reports could not be loaded' : `${number(shown)} of ${number(total)} report${total === 1 ? '' : 's'} shown${older ? `. ${number(older)} older resolved report${older === 1 ? ' is' : 's are'} not listed here and not searched. Export CSV has every report.` : ''}`;
+        // <Jun Kai end>
     }
 
     // <Jun Kai start> one line in the redesign; a load that failed says so, with Try again
@@ -175,7 +184,7 @@ function updateLostFoundReportTable() { // changes made by nick
             ? `Could not load the reports: ${escapeHtml(String(lostFoundLoadError).replace(/\.$/, ''))}. <button type="button" class="ui-link" onclick="loadLostFoundReports()">Try again</button>`
             : allLostFoundReports.length === 0
                 ? 'Reports that visitors send from the feedback form will show here.'
-                : 'No report matches the search and filters.';
+                : `No ${lostFoundNotListed() ? 'listed report' : 'report'} matches the search and filters.`;
         tbody.innerHTML = `<tr><td colspan="9" class="ui-empty">${text}</td></tr>`;
         return;
     }
@@ -299,6 +308,13 @@ async function exportLostFoundCsvWithPassword() {
 // <Jun Kai end>
 
 // <Jun Kai start> Lost & Found A (admin redesign)
+let lostFoundCounts = null; // how many reports the database has of each status and type
+// how many resolved reports are too old for the list. The open ones are always in it
+function lostFoundNotListed() {
+    const listed = allLostFoundReports.filter((report) => report.status === 'resolved').length;
+    const all = (lostFoundCounts || []).filter((group) => group.status === 'resolved').reduce((sum, group) => sum + Number(group.reports), 0);
+    return Math.max(0, all - listed);
+}
 let lostFoundLoadError = ''; // the reason the last load failed, empty after a good load
 let lostFoundPageReady = false;
 let lostFoundSayTimer = null;

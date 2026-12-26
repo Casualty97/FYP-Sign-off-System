@@ -564,19 +564,21 @@ const { logAudit } = require('../../core/audit');
 
 // Lost & Found reports for the admin Administration section - changes made by nick
 router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
-    lostFoundStore.listLostFoundReports((err, reports) => {
-        if (err) {
-            console.error('Error loading Lost & Found reports:', err);
-            return res.status(500).json({ success: false, error: err.message });
-        }
+    const failed = (err) => {
+        console.error('Error loading Lost & Found reports:', err);
+        res.status(500).json({ success: false, error: err.message });
+    };
+    // <Jun Kai/> the database counts all reports, because the list does not hold every resolved one
+    lostFoundStore.countLostFoundReports((countErr, counts) => countErr ? failed(countErr) : lostFoundStore.listLostFoundReports((err, reports) => {
+        if (err) return failed(err);
 
         res.json({
             success: true,
-            // <Jun Kai/> no contact (only through the password check below) and no feedback_progress, the kiosk answers
-            // saved with the report, which can hold the visitor's name and email; the page uses neither
-            reports: (reports || []).map((report) => { const listed = lostFoundContact.withoutContact(report); delete listed.feedback_progress; return listed; })
+            counts,
+            // <Jun Kai/> no contact (only through the password check below)
+            reports: (reports || []).map(lostFoundContact.withoutContact)
         });
-    });
+    }));
 });
 
 // <Jun Kai start> the contact of one report, after the System Admin types their password again (like /decrypt-email)
@@ -627,6 +629,7 @@ function exportLostFoundCsv(req, res, username) {
         // <Jun Kai/> each contact decrypted; one that cannot be read says so instead of stopping the export
         const contactOf = (report) => { try { return lostFoundContact.revealContact(report, auth.decryptEmail) || ''; } catch (e) { return '(could not decrypt)'; } };
         logAudit('DOWNLOAD_LOST_FOUND_CSV', username, 'lost_found_report', (reports || []).length, req); // <Jun Kai/> target id = number of reports
+        const header = ['TrackingCode', 'Type', 'Item', 'Location', 'Contact', 'Details', 'Photo', 'CurrentPage', 'Status', 'CreatedAt', 'UpdatedAt']; // <Jun Kai/>
         const csvData = convertToCSV((reports || []).map(report => ({
             TrackingCode: report.tracking_code || '',
             Type: report.report_type || '',
@@ -639,12 +642,12 @@ function exportLostFoundCsv(req, res, username) {
             Status: report.status || '',
             CreatedAt: report.created_at || '',
             UpdatedAt: report.updated_at || ''
-        })));
+        })), header);
 
         res.setHeader('Content-Type', 'text/csv');
         res.setHeader('Content-Disposition', `attachment; filename=lost_found_reports_${Date.now()}.csv`);
-        res.send(csvData || 'TrackingCode,Type,Item,Location,Contact,Details,Photo,CurrentPage,Status,CreatedAt,UpdatedAt\n');
-    });
+        res.send(csvData);
+    }, { every: true }); // <Jun Kai/> the page says that this file holds every report
 }
 
 router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick feature usage analytics for admin dashboard (DONE BY NICK)
@@ -652,15 +655,13 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
         SELECT metadata, photo_path, processed_photo_path
         FROM feedback
         WHERE is_active = 1 AND archive_status = 'not_archived'
-        ORDER BY created_at DESC
-        LIMIT 1000
-    `, [], (feedbackErr, feedbackRows) => {
+    `, [], (feedbackErr, feedbackRows) => { // <Jun Kai/> all of them: a limit of 1000 cut the numbers without a word
         if (feedbackErr) {
             console.error('Error loading Nick usage analytics:', feedbackErr);
             return res.status(500).json({ success: false, error: feedbackErr.message });
         }
 
-        lostFoundStore.listLostFoundReports((lostFoundErr, reports) => {
+        lostFoundStore.countLostFoundReports((lostFoundErr, counts) => { // <Jun Kai/>
             if (lostFoundErr) {
                 console.error('Error loading Lost & Found analytics:', lostFoundErr);
                 return res.status(500).json({ success: false, error: lostFoundErr.message });
@@ -673,7 +674,7 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
                 filterUses: {},
                 beautyFilterStrengths: {},
                 lostFound: {
-                    total: reports.length,
+                    total: 0,
                     withPhotos: 0,
                     byStatus: { new: 0, reviewed: 0, resolved: 0 },
                     byType: { lost: 0, found: 0 }
@@ -706,18 +707,17 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
                 }
             });
 
-            reports.forEach(report => {
-                const status = String(report.status || 'new').toLowerCase();
-                const type = String(report.report_type || '').toLowerCase();
+            counts.forEach(group => { // <Jun Kai/>
+                const status = String(group.status || 'new').toLowerCase();
+                const type = String(group.report_type || '').toLowerCase();
                 if (analytics.lostFound.byStatus[status] !== undefined) {
-                    analytics.lostFound.byStatus[status] += 1;
+                    analytics.lostFound.byStatus[status] += Number(group.reports);
                 }
                 if (analytics.lostFound.byType[type] !== undefined) {
-                    analytics.lostFound.byType[type] += 1;
+                    analytics.lostFound.byType[type] += Number(group.reports);
                 }
-                if (report.item_photo_path) {
-                    analytics.lostFound.withPhotos += 1;
-                }
+                analytics.lostFound.total += Number(group.reports);
+                analytics.lostFound.withPhotos += Number(group.photos);
             });
 
             res.json({ success: true, analytics });
