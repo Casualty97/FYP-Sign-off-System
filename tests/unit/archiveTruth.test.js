@@ -158,12 +158,23 @@ test('an answer that is lost on the last update: the run is ended once', async (
     db.before = (sql, params) => {
         if (lostOne || !/^UPDATE visitor_archives SET \? WHERE id = \? AND status IN/.test(sql) || params[0].stage !== 'finished') return null;
         lostOne = true;
-        db.exec(`UPDATE visitor_archives SET status = 'done', stage = 'finished' WHERE id = ${params[1]}`);
+        db.exec(`UPDATE visitor_archives SET status = 'done', stage = 'finished', finished_at = '${endedAt(params[0].finished_at)}' WHERE id = ${params[1]}`);
         return errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true });
     };
-    const id = await start();
+    let endedAt = (time) => time.toISOString().slice(0, 19).replace('T', ' ');
+    let id = await start();
     await idle();
     assert.deepEqual([lostOne, row(id).status, audits()], [true, 'done', [`VISITOR_ARCHIVE_RUN staff ${id}`]]);
+
+    // the same end, but another server saved it a while before: that server wrote the line
+    const same = db.before;
+    fresh();
+    db.before = same;
+    lostOne = false;
+    endedAt = (time) => new Date(time.getTime() - 9000).toISOString().slice(0, 19).replace('T', ' ');
+    id = await start();
+    await idle();
+    assert.deepEqual([lostOne, row(id).status, audits(id)], [true, 'done', []]);
 });
 
 test('the clean up stays open while the database is away, and says when the pledge texts could not be removed', async (t) => {
@@ -214,6 +225,32 @@ test('another server ends the run after a commit without an answer: the audit lo
     const id = await start({ onFinish: (end) => ends.push([end.status, end.error]) });
     await idle();
     assert.deepEqual([ends, row(id).status, audits(id)], [[['saved', 'ended by the other server']], 'saved', []]);
+});
+
+test('the answer to the end of a left over run is lost: it has its line in the audit log', async () => {
+    fresh();
+    const id = await leftOver('cleaning');
+    let lostOne = false;
+    db.before = (sql, params) => {
+        if (lostOne || !/^UPDATE visitor_archives SET \? WHERE id = \? AND stage = 'recovering'/.test(sql)) return null;
+        lostOne = true;
+        db.exec(`UPDATE visitor_archives SET status = '${params[0].status}', stage = 'finished' WHERE id = ${params[1]}`);
+        return errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true });
+    };
+    await runner.ensureRecovered();
+    await wait(5);
+    assert.deepEqual([lostOne, row(id).status, audits(id)], [true, 'done', [`VISITOR_ARCHIVE_RUN staff ${id}`]]);
+});
+
+test('the numbers in the history are the numbers in the file, also with a visitor who came twice and one who stays', async () => {
+    fresh(3);
+    db.add('feedback', { id: 4, user_id: 2, comment: 'again', metadata: '{}', created_at: OLD });
+    db.add('feedback', { id: 5, user_id: 3, comment: 'this year', metadata: '{}', created_at: '2026-12-01 03:00:00' });
+    const id = await start();
+    await idle();
+    const { feedback, lostFound, visitors } = await writer.readArchiveData(path.join(ZIPS, row(id).file_name));
+    assert.deepEqual([row(id).status, feedback.length, visitors.length, lostFound.length, left().visitors], ['done', 4, 3, 0, 1]);
+    assert.deepEqual([row(id).feedback_count, row(id).visitor_count, row(id).lost_found_count], [4, 3, 0], 'the delete window compares these');
 });
 
 // a run that a server left behind: the row and its file as they were when it stopped
@@ -317,7 +354,7 @@ test('a checked file is not thrown away when only the last line of the run was n
     assert.deepEqual([row(id).status, row(id).error_message, row(id).file_state, zips()], ['saved', null, 'present', 1]);
     id = await leftOver('running', { stage: 'verifying' });
     await runner.ensureRecovered();
-    assert.deepEqual([row(id).status, row(id).error_message, zips()], ['saved', KEPT, 2]);
+    assert.deepEqual([row(id).status, row(id).error_message, zips()], ['saved', 'Stopped before the delete step. This archive deleted nothing.', 2]);
     // but a file that does not pass the check is
     id = await leftOver('running', { stage: 'verifying' });
     fs.appendFileSync(path.join(ZIPS, row(id).file_name), 'damage');
@@ -351,7 +388,9 @@ test('a run that another server works on is never touched, whatever its clock sa
     await look;
     assert.deepEqual([row(id).status, row(id).stage, zips()], ['running', 'writing', 1]);
     db.names.clear();
+    const from = performance.now();
     await runner.ensureRecovered();
+    assert.ok(performance.now() - from >= 4900, 'the second look comes after 5 seconds: a working server takes its name again every second');
     assert.equal(row(id).status, 'saved', 'nobody works on it any more');
     assert.equal(db.names.size, 0, 'and its name is given back');
 });
@@ -524,7 +563,9 @@ test('an automatic archive that takes longer than a tick is not called a failure
     db.onCommit = (commit) => { end = commit; };
     await scheduler.tick(at(4));
     await until(() => end);
+    db.asked.length = 0;
     await scheduler.tick(at(4, 15));
+    assert.ok(!db.asked.some(({ sql }) => /FROM feedback/.test(sql)), 'and it does not count the records for a second one');
     assert.deepEqual([runner.isBusy(), auto().failingSince, auto().lastAutomaticResult], [true, null, undefined]);
     db.before = (sql) => (/^SELECT \* FROM visitor_archives WHERE status IN/.test(sql) ? errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true }) : null);
     await scheduler.tick(at(4, 30));

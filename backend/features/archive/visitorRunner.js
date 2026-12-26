@@ -66,7 +66,7 @@ function updateRun(id, fields) {
     return patient(async () => {
         const { affectedRows } = await query("UPDATE visitor_archives SET ? WHERE id = ? AND status IN (?) AND stage <> 'recovering'", [fields, id, ACTIVE_STATUSES]);
         const row = affectedRows ? null : await getRunRow(id); // saved already, when only the answer to it was lost
-        if (!affectedRows && !(row && row.stage === fields.stage && row.status === (fields.status || row.status))) throw takenOver();
+        if (!affectedRows && !(row && row.stage === fields.stage && row.status === (fields.status || row.status) && !(Math.abs(fields.finished_at - row.finished_at) > 1000))) throw takenOver();
     });
 }
 
@@ -494,18 +494,17 @@ async function recoverRow({ id }, job = null) {
     // afterwards 'cleaning' means deleted, and 'deleting' means that nothing was
     const { affectedRows } = await query("UPDATE visitor_archives SET stage = 'recovering' WHERE id = ? AND status IN (?)", [id, ACTIVE_STATUSES]);
     const row = await getRunRow(id);
-    if (!affectedRows) return job && ended(job, row.status, row.error_message, !!job.ending); // ended already, here or by another server
+    if (!affectedRows) return job && ended(job, row.status, row.error_message, false); // another server has ended it, with its line in the audit log
     const end = async (status, message, extra = {}) => {
         const error = message ? message.slice(0, 500) : null;
-        if (job) job.ending = true;
-        await query("UPDATE visitor_archives SET ? WHERE id = ? AND stage = 'recovering'", [{ status, stage: 'finished', finished_at: new Date(), error_message: error, ...extra }, id]);
+        await patient(() => query("UPDATE visitor_archives SET ? WHERE id = ? AND stage = 'recovering'", [{ status, stage: 'finished', finished_at: new Date(), error_message: error, ...extra }, id]));
         const counts = { feedback: row.feedback_count, lostFound: row.lost_found_count };
         ended(job || { runId: id, trigger: row.trigger_type, startedBy: row.started_by, fileName: row.file_name, fileSize: row.file_size, selection: { counts } }, status, error);
     };
     const finalPath = row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
     const check = (row.status !== 'running' || row.file_state === 'present') && finalPath && (await files.pathExists(finalPath)) ? await writer.verifyArchive(finalPath) : null;
     if (row.status === 'running') {
-        if (check && check.ok) return end('saved', row.delete_records ? 'Stopped before the records were deleted; they are still in the database.' : null);
+        if (check && check.ok) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
         if (finalPath) for (const file of [`${finalPath}.partial`, finalPath, `${finalPath}.sha256`]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
         return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: 'none' });
     }
