@@ -82,11 +82,11 @@ function holesOf({ rounds, every, away, now }, from, to) {
 // Each time the database was away, the admin server started again or an update was put back. The rule of outagesOf in
 // aiops/reliability.js: a stretch that was written down when it was over tells its times. One that a check opened began earlier
 // than that, so it only counts once the database is back and its evidence tells since when. The row of an incident alone would
-// also count the time between two of its stretches
+// also count the time between two of its stretches. While its end is not written down to is null (0 ms), so holesOf leaves it out
 function awayOf(rows) {
     const byId = new Map();
     for (const row of rows) byId.set(row.incident_id, [...(byId.get(row.incident_id) || []), row]);
-    return [...byId.values()].flatMap((events) => episodesOf(events[0], events).filter((ep) => ep.resolvedAt !== null && (ep.past || ep.reason === 'database-back'))
+    return [...byId.values()].flatMap((events) => episodesOf(events[0], events).filter((ep) => ep.past || ep.reason === 'database-back')
         .map((ep) => ({ from: ep.startedAt ?? ep.openedAt, to: ep.resolvedAt, why: WHY[events[0].fingerprint] })));
 }
 
