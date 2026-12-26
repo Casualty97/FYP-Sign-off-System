@@ -49,6 +49,19 @@ test('open incidents stand first, the worst on top, and they count', async () =>
     assert.ok(!said.text.includes(NONE));
 });
 
+test('slow numbers whose last load failed are due at the next refresh, not 5 minutes later', async () => {
+    const page = await dashboard({}), age = () => page.widgets.age('overview');
+    assert.equal(age(), Infinity, 'never loaded');
+    await page.widgets.load(['overview'], true);
+    assert.equal(age(), Infinity, 'the first load failed');
+    page.answers.overview = { disk: {} };
+    await page.widgets.load(['overview'], true, true);
+    assert.ok(age() < 5000, 'loaded: due in 5 minutes');
+    delete page.answers.overview;
+    await page.widgets.load(['overview'], true, true);
+    assert.equal(age(), Infinity, 'the numbers on the tile are old ones');
+});
+
 test('the Visitors widget says which number counts people and which count sign offs', async () => {
     // 1 visitor who came twice: 1 person, 2 sign offs with an email
     const context = vm.createContext({

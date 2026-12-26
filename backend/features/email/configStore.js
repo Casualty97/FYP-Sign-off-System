@@ -12,6 +12,8 @@ const noAccount = () => ({
 
 // why the last read gave no saved account (a damaged file, or one that cannot be opened), or null
 const emailConfigProblem = () => settingsFile.trouble();
+// another text after each save, also one of the other server. The login is not read for it
+const emailConfigMark = () => settingsFile.mark();
 
 // The saved account with every part the pages expect, or an empty one. Without a provider when the file could not be
 // read: which one it was is not known.
@@ -47,4 +49,4 @@ function getSafeEmailConfig() {
   };
 }
 
-module.exports = { getEmailConfig, saveEmailConfig, getSafeEmailConfig, emailConfigProblem };
+module.exports = { getEmailConfig, saveEmailConfig, getSafeEmailConfig, emailConfigProblem, emailConfigMark };

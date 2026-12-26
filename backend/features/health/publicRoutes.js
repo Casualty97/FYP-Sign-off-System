@@ -4,6 +4,7 @@
 const express = require('express');
 const db = require('../../core/db');
 const heartbeatLimit = require('./heartbeatLimit'); // <Jun Kai/> a limit on new devices
+const tabletNames = require('./tabletNames'); // <Jun Kai/>
 
 const router = express.Router();
 
@@ -57,8 +58,9 @@ router.post('/heartbeat', (req, res) => {
         if (!heartbeatLimit.mayAdd(ip)) return tooMany('Too many new devices from this address. Try again later.');
         count((n) => {
             if (n < heartbeatLimit.MAX_DEVICES) return save(true);
-            // full: devices not seen for 30 days make room first
-            db.run(`DELETE FROM device_heartbeats WHERE last_seen < NOW() - INTERVAL ${heartbeatLimit.STALE_DAYS} DAY`, [], (pruneErr) => {
+            // full: quiet devices without a name make room first
+            const room = heartbeatLimit.makeRoom(tabletNames.all());
+            db.run(room.sql, room.params, (pruneErr) => {
                 if (pruneErr) return failed(pruneErr);
                 count((left) => (left < heartbeatLimit.MAX_DEVICES ? save(true) : tooMany('The device list is full.')));
             });

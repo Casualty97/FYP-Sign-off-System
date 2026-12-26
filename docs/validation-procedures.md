@@ -169,8 +169,8 @@ Who and where: the owner, first on the mail provider's website, then on the admi
    that file is tracked.
 4. Press "Check again". The status must read "Connected: the kiosk can send email".
 5. Press "Send test" and check that the test email arrives.
-6. Stop the kiosk and start it again. `docs/features/email.md` says that only the admin server loads the new login
-   at once and that the kiosk server keeps the old one until it restarts.
+6. Stop the kiosk and start it again, to see that it also starts with the new login. The change itself needs no
+   restart: both servers use the new login from the next email on (`docs/features/email.md`).
 7. Open "Mail Account" again and check that the status still reads "Connected: the kiosk can send email".
 
 Check without showing the value: the status text, the test email, and the time of the save. This prints a time and
@@ -1885,7 +1885,6 @@ Secrets:
   it earlier by hand.
 - A fresh install that was stopped half way keeps its database login in `data\install-state.json` until the next
   run of `install.cmd` finishes it (`Repair-Leftovers` in `scripts/install/package/Install-Kiosk.ps1`).
-- The kiosk server keeps the old mail login until it is started again (step A of check 1).
 
 Installer:
 
