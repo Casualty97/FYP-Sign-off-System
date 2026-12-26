@@ -176,8 +176,9 @@ function fasterClock(times) {
     const { performance } = require('node:perf_hooks');
     const [now, timeout] = [performance.now.bind(performance), global.setTimeout];
     performance.now = () => now() * times;
-    global.setTimeout = (work, ms, ...rest) => timeout(work, ms / times, ...rest);
-    return (ms) => new Promise((resolve) => { timeout(resolve, ms); });
+    const timers = []; // what the code asked for, in its own milliseconds
+    global.setTimeout = (work, ms, ...rest) => { timers.push(ms); return timeout(work, ms / times, ...rest); };
+    return Object.assign((ms) => new Promise((resolve) => { timeout(resolve, ms); }), { timers });
 }
 
 module.exports = { archiveDb, errorOf, lost, fasterClock };
