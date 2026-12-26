@@ -21,11 +21,13 @@ function goodRun(change = {}) {
     needs.changes.outputs = { backend: 'true', install: 'false' };
     needs.unit.outputs = { part1: part(1, ['a.test.js', 'c.test.js']), part2: part(2, ['b.test.js']) };
     needs['unit-windows'].outputs = { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) };
+    needs['power-cut'].outputs = { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) };
     needs.smoke.outputs = { Linux: 'done', Windows: 'done' };
-    needs.package.result = needs['installer-checks'].result = 'skipped';
+    needs.package.result = needs['installer-checks'].result = needs['power-cut'].result = needs['put-back'].result = 'skipped';
     for (const [name, value] of Object.entries(change)) if (value === null) delete needs[name]; else needs[name] = { ...needs[name], ...value };
     return needs;
 }
+const INSTALLER = Object.fromEntries(['package', 'installer-checks', 'power-cut', 'put-back'].map((name) => [name, { result: 'success' }]));
 const PR = { event: 'pull_request', actor: 'a-person' };
 const problemsOf = (change, run = PR) => review('required', goodRun(change), run).problems;
 
@@ -37,7 +39,7 @@ test('a run where every job that had to run passed is fine, and a skip on purpos
 });
 
 test('every single job that fails, is cancelled, is missing or is skipped by surprise is a problem', () => {
-    const all = { backend: 'true', install: 'true' }, base = { changes: { outputs: all }, package: { result: 'success' }, 'installer-checks': { result: 'success' } };
+    const all = { backend: 'true', install: 'true' }, base = { changes: { outputs: all }, ...INSTALLER };
     assert.deepEqual(problemsOf(base), []);
     let tried = 0;
     for (const name of Object.keys(JOBS.required)) for (const [change, says] of [[{ result: 'failure' }, /failed/], [{ result: 'cancelled' }, /did not finish/], [{ result: 'skipped' }, /SKIPPED BY SURPRISE/], [{ result: '' }, /missing/], [null, /missing/]]) {
@@ -50,8 +52,8 @@ test('every single job that fails, is cancelled, is missing or is skipped by sur
 
 test('on main every job has to run, whatever changed', () => {
     const main = { event: 'push', actor: 'a-person' }, found = problemsOf({ 'pr-rules': { result: 'skipped' } }, main);
-    assert.deepEqual(found.map((problem) => problem.split(':')[0]).sort(), ['installer-checks', 'package']);
-    assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' }, package: { result: 'success' }, 'installer-checks': { result: 'success' }, changes: { outputs: {} } }, main), []);
+    assert.deepEqual(found.map((problem) => problem.split(':')[0]).sort(), ['installer-checks', 'package', 'power-cut', 'put-back']);
+    assert.deepEqual(problemsOf({ 'pr-rules': { result: 'skipped' }, ...INSTALLER, changes: { outputs: {} } }, main), []);
 });
 
 test('the pull request rules may only be skipped for Dependabot', () => {
@@ -235,6 +237,15 @@ test('the program itself: a skipped group is counted, a file that only skips is 
         assert.equal(stopped, 1);
         assert.match(reason, /^not complete: the run did not end by itself \(ETIMEDOUT\)$/m);
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+// the test is PowerShell and writes its record itself, so the names and the hash have to be the ones this script expects
+test('the parts of the power cut test have to be all of its cuts', () => {
+    const on = (parts) => problemsOf({ changes: { outputs: { backend: 'true', install: 'true' } }, ...INSTALLER, 'power-cut': { result: 'success', ...parts } });
+    assert.deepEqual(on({}), []);
+    assert.match(on({ outputs: { part1: part(1, ['a.test.js', 'c.test.js'], WINDOWS) } }).join(), /^Power cuts during an update: part 2 of 2 left no record/);
+    assert.match(on({ outputs: { part1: part(1, ['a.test.js'], WINDOWS), part2: part(2, ['b.test.js'], WINDOWS) } }).join(), /ran 2 cuts and there are 3/);
+    assert.match(on({ outputs: {} }).join(), /no part left a record/);
 });
 
 test('the search for test files finds this one, and only a real part is taken', () => {
