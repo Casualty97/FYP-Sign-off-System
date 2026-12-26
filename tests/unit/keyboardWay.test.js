@@ -84,6 +84,8 @@ test('a page or a window with a bar at its lower edge keeps a focused field abov
     // what the bars were measured at, with 16 px under them
     assert.ok(Number(narrow[1]) > 168 && narrow[0].includes('.va-savebar'), 'a narrow window, where the buttons stand under the text');
     assert.ok(room.some(([name, px]) => name.includes('.va-savebar-confirm') && px > 225), 'the bar that asks for the password');
+    const own = /\n:is\(([^)]*)\) :is\(button, input\) \{ scroll-margin-bottom: -(\d+)px; \}/.exec(css);
+    assert.ok(own && bars.every(([bar]) => own[1].includes(bar)) && room.every(([, px]) => px <= Number(own[2])), 'a button on a bar does not move the page');
 });
 
 test('a bar that comes up with the first change does not cover the changed field', () => {

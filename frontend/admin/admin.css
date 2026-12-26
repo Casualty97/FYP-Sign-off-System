@@ -8454,6 +8454,8 @@ html:has(.page.active :is(.pa-savebar, .va-savebar:not([hidden]))) { scroll-padd
 html:has(.page.active .va-savebar:not([hidden]) .va-savebar-confirm:not([hidden])) { scroll-padding-bottom: 240px; }
 @media (max-width: 640px) { html:has(.page.active :is(.pa-savebar, .va-savebar:not([hidden]))) { scroll-padding-bottom: 184px; } }
 .policy-modal:has(.policy-modal-footer) { scroll-padding-bottom: 88px; }
+/* the buttons on the bar stand in that room themselves; Tab onto them moves nothing */
+:is(.pa-savebar, .va-savebar, .policy-modal-footer) :is(button, input) { scroll-margin-bottom: -240px; }
 .sidebar { position: sticky; top: 14px; align-self: flex-start; flex-shrink: 0; box-sizing: border-box; width: 248px; max-height: calc(100vh - 106px); margin: 14px 0 14px 14px; padding: 14px 0 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.45) transparent; border: 1px solid var(--l3-edge); border-radius: 20px; background: var(--l3-nav); box-shadow: var(--l3-shadow); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
 .sidebar-section { margin-bottom: 4px; }
 .sidebar-section[hidden], .sidebar-section.nav-section-miss { display: none; }
