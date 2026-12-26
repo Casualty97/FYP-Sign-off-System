@@ -282,7 +282,7 @@ test('a file outside the areas that were looked at counts for both lists, so eve
     for (const file of ['frontend/admin/admin.js', 'docs/a.md', 'README.md', 'tests/unit/a.test.js']) assert.ok(isKnown(file), file);
 });
 
-// The files that these programs load, and what those load. Only a require('./x') or import('./x') with the path written out is
+// The files that these programs load, and what those load. Only a require or import with the relative path written out is
 // followed. A path that is put together, a file that is only read and a program that is started are not seen: they go into the list by hand
 const ROOT = path.join(__dirname, '..', '..');
 function loadedBy(start) {
