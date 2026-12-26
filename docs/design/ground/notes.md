@@ -55,7 +55,7 @@ Tried with recorded answers in which I made the texts longer, at 1440x900 and at
 - The line that says what a fault does: 300 letters.
 - Name of a tablet: 40 letters, the most the field takes.
 - One word without a space: 40 letters at 1440 wide. On the phone the large sentence holds 24 letters and cuts at 28. The page of today does the same there. The title in the help holds 36 letters and cuts at 40, and the page of today does not cut there.
-- The help for the slow database, which is the longest help of the product. It is longer than the first screen, but its button is on it.
+- The help for the slow database, the longest one I saw. At 1440x900 it fits on the first screen, and its button ends at 834.
 
 ## What I changed from the task, and why
 
@@ -87,6 +87,7 @@ Tried with recorded answers in which I made the texts longer, at 1440x900 and at
 **Against the task**
 
 - The normal page has 141 words, the goal is 120.
+- With the slow database the first screen has 214 words, the goal is 160. The help has 100 of them. They are the words of the product, and a stylesheet should not hide what was found.
 - The labels of the live twin cover some of its parts, and the model looks small in the wide field. The product places the labels and the camera, and a stylesheet cannot reach them.
 - "Working" and "Normal" are laid over each other on Hardware. The eye sees "Working", a screen reader still says "Normal".
 - When Maintenance is opened first, the bars use the limits 85 % and 95 %. The staff's own limits are only known after the Dashboard was open once.
