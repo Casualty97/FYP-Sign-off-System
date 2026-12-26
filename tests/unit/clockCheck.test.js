@@ -184,6 +184,19 @@ const CLEAN_UPS = {
         fs.writeFileSync(evidence.fileOf(dir, 5, Date.UTC(2020, 0, 1)), '{}');
         return Array(await evidence.prune(dir, Date.now())).fill('copy');
     },
+    'sign offs that move to the archived ones': async (t) => {
+        t.mock.method(require('../../backend/features/parameters/store'), 'readParametersConfig', () => ({ archiveSettings: { autoArchiveEnabled: true, archiveAfterDays: 90 } }));
+        const file = require.resolve('../../backend/features/admin/routes');
+        delete require.cache[file];
+        t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+        require(file); // its timer begins when it loads
+        t.mock.timers.tick(2 * MIN);
+        await settle();
+        t.mock.timers.reset();
+        t.mock.restoreAll();
+        fs.rmSync(at('auto-archive-state.json'), { force: true });
+        return asked.filter((sql) => /^UPDATE feedback SET archive_status = 'archived'/.test(sql));
+    },
     'traces, photos, emails and audit logs': async (t) => {
         t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
         const stop = require('../../backend/features/trace/submissionTrace').startCleanup();
