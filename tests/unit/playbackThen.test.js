@@ -377,6 +377,7 @@ test('a photo fault with nothing recorded of then keeps the box that fits the wo
     // each change is sent once
     const { stretches: [s] } = (await loaded((await lived(cases['there and back'])).rows)).incidents[0];
     assert.deepEqual([s.state, ...s.worse.map((w) => w.state)], ['warn', 'down', 'warn', 'down']);
+    assert.match(s.worse[0].title, /^Sign offs may not be saved \(2 checks in a row\)$/, 'with the words of its event');
     // and no other incident is sent a state
     assert.equal((await loaded({ ...rows, row: { ...rows.row, subject: 'db' } })).incidents[0].evidence, undefined);
 });
