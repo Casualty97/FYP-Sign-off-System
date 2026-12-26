@@ -391,7 +391,7 @@ function incidentCard(steps, id) {
     const said = (text) => `<p>${incidentStepHtml(text)}</p>`;
     const part = (step) => {
         // without a network no tablet can work, so the way begins at the server PC
-        if (step.lead) return `<p class="mt-go-q">${incidentStepHtml(!step.test && incidentAddressNow() === 'none' ? 'Go to the server PC first: it is on no network now, so no tablet can reach it.' : step.text)}</p>`;
+        if (step.lead) return `<p class="mt-go-q">${incidentStepHtml(!step.test && incidentAddressNow() === 'none' ? 'Go to the server PC first: it is on no network now.' : step.text)}</p>`;
         if (step.all) return `<p>${incidentStepHtml(step.text)} <button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines</span><span>Close all lines</span></button></p>`;
         if (step.address) return incidentAddressHtml(step.text);
         if (!step.cases) return said(step.text);
