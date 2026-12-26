@@ -11,7 +11,7 @@ const vm = require('node:vm');
 const { create, request } = require('./helpers/kioskRoutes');
 
 const ADMIN = { user: { id: 1, username: 'mei', role: 'system_admin' } };
-const table = { questions: [], options: [], answers: [], role: 'system_admin', fail: null, log: [] };
+const table = { questions: [], options: [], answers: [], role: 'system_admin', fail: null, between: null, log: [] };
 const byId = (id) => table.questions.find((q) => q.id === Number(id));
 // what the database says to a statement of the question routes and of the sign off
 function answer(sql, p) {
@@ -20,7 +20,13 @@ function answer(sql, p) {
     if (/^SELECT \* FROM admin_users WHERE username/.test(s)) return [{ id: 1, username: p[0], role: table.role }];
     if (/questions|question_options|feedback_answers/.test(s)) table.log.push(s);
     if (/^SELECT \* FROM questions WHERE id = \?/.test(s)) return byId(p[0]) ? [{ ...byId(p[0]) }] : [];
-    if (/^SELECT COUNT\(\*\) as answer_count/.test(s)) return [{ answer_count: table.answers.filter((a) => a.question_id === Number(p[0])).length }];
+    const answered = (id) => table.answers.filter((a) => a.question_id === Number(id)).length;
+    if (/^SELECT q\.\*, EXISTS .*feedback_answers.* FOR UPDATE$/.test(s)) return byId(p[0]) ? [{ ...byId(p[0]), answered: answered(p[0]) ? 1 : 0 }] : [];
+    if (/^SELECT COUNT\(\*\) as answer_count/.test(s)) {
+        const count = answered(p[0]);
+        if (table.between) table.between(); // what somebody else does after this look
+        return [{ answer_count: count }];
+    }
     if (/^SELECT id, question_type FROM questions/.test(s)) return table.questions.filter((q) => !/is_active = 1/.test(s) || q.is_active).map((q) => ({ ...q }));
     const insert = /^INSERT INTO questions \(([^)]*)\)/.exec(s);
     if (insert) {
@@ -28,9 +34,10 @@ function answer(sql, p) {
         table.questions.push({ id, ...Object.fromEntries(insert[1].split(', ').map((name, i) => [name, p[i]])) });
         return { insertId: id, affectedRows: 1 };
     }
-    if (/^INSERT INTO question_options .* SELECT/.test(s)) {
-        const from = table.options.filter((o) => o.question_id === p[1]);
-        table.options.push(...from.map((o, i) => ({ ...o, id: 100 * p[0] + i, question_id: p[0] })));
+    const copy = /^INSERT INTO question_options \((.*?)\) SELECT (.*?) FROM question_options WHERE question_id = \?( ORDER BY id)?$/.exec(s);
+    if (copy) { // rows without an order come in any order
+        const from = table.options.filter((o) => o.question_id === p[1]).sort((a, b) => (copy[3] ? a.id - b.id : b.id - a.id)), names = copy[1].split(', ');
+        table.options.push(...from.map((o, i) => ({ id: 100 * p[0] + i, ...Object.fromEntries(copy[2].split(', ').map((column, at) => [names[at], column === '?' ? p[0] : o[column]])) })));
         return { affectedRows: from.length };
     }
     if (/^INSERT INTO feedback_answers/.test(s)) { table.answers.push({ question_id: p[1], answer_value: p[2] }); return { insertId: 1, affectedRows: 1 }; }
@@ -48,12 +55,12 @@ for (const say of ['log', 'debug', 'error']) console[say] = () => {};
 
 const OLD = 'Would you come back?', NEW = 'Was anything broken today?';
 test.beforeEach(() => {
-    Object.assign(table, { role: 'system_admin', fail: null, log: [], answers: [{ question_id: 7, answer_value: 'Yes, definitely' }, { question_id: 8, answer_value: 'The wall' }] });
+    Object.assign(table, { role: 'system_admin', fail: null, between: null, log: [], answers: [{ question_id: 7, answer_value: 'Yes, definitely' }, { question_id: 8, answer_value: 'The wall' }] });
     table.questions = [
         { id: 7, question_text: OLD, question_type: 'text', display_order: 2, is_required: 1, is_active: 1 },
         { id: 8, question_text: 'Which part did you like?', question_type: 'choice', display_order: 3, is_required: 0, is_active: 1 }
     ];
-    table.options = [{ id: 41, question_id: 8, option_label: 'The wall', display_order: 1 }, { id: 42, question_id: 8, option_label: 'The games', display_order: 2 }];
+    table.options = [{ id: 41, question_id: 8, option_label: 'The wall', display_order: 1 }, { id: 42, question_id: 8, option_label: 'The games', display_order: 1 }];
 });
 const fields = ({ question_text, display_order, is_required, is_active }) => ({ question_text, display_order, is_required, is_active });
 const seenOf = (id) => fields(byId(id));
@@ -79,9 +86,9 @@ test('it is a new question too when nobody has answered yet, because a visitor c
 test('the new question of a choice has a copy of the options, and the old options stay', async () => {
     const { body } = await put(8, { question_text: 'Which part was boring?', display_order: 5, is_required: 1 });
     assert.deepEqual(line(body.questionId), ['Which part was boring?', 'choice', 5, 1, 1]);
-    const labels = (id) => table.options.filter((o) => o.question_id === id).map((o) => `${o.display_order} ${o.option_label}`);
-    assert.deepEqual(labels(body.questionId), ['1 The wall', '2 The games']);
-    assert.deepEqual(labels(8), ['1 The wall', '2 The games']);
+    const labels = (id) => table.options.filter((o) => o.question_id === id).sort((a, b) => a.display_order - b.display_order || a.id - b.id).map((o) => `${o.display_order} ${o.option_label}`);
+    assert.deepEqual(labels(body.questionId), ['1 The wall', '1 The games'], 'two options with the same number stay in their place');
+    assert.deepEqual(labels(8), ['1 The wall', '1 The games']);
 });
 
 test('the same question in better words changes the words of the row, only when the page says so', async () => {
@@ -139,6 +146,23 @@ test('a question that is gone is not saved and not called saved', async () => {
     assert.equal(table.questions.length, 1);
 });
 
+test('what comes in between the look and the Delete is not deleted with it', async () => {
+    table.answers = [];
+    const seen = seenOf(7), before = kiosk.rollbacks;
+    table.between = () => { byId(7).question_text = 'Would you visit us again?'; }; // a colleague saves
+    const late = await remove(7, seen);
+    assert.deepEqual([late.status, late.body.success, late.body.now.question_text, line(7)[0]], [409, false, 'Would you visit us again?', 'Would you visit us again?']);
+    table.between = () => { table.answers.push({ question_id: 7, answer_value: 'Yes' }); }; // a visitor signs off
+    const answered = await remove(7, seenOf(7));
+    assert.deepEqual([answered.status, answered.body.error, line(7)[4], table.answers.length], [409, 'A visitor has just answered it. Press Delete again to turn it off.', 1, 1]);
+    assert.equal(kiosk.rollbacks - before, 2);
+    table.between = null;
+    assert.match((await remove(7, seenOf(7))).body.message, /deactivated/);
+    assert.deepEqual([line(7)[4], table.answers.length], [0, 1]);
+    table.answers = [];
+    assert.deepEqual([(await remove(7, seenOf(7))).status, byId(7)], [200, undefined]);
+});
+
 test('a save that fails in the middle is rolled back and says so', async () => {
     for (const step of [/^SELECT \* FROM questions/, /^INSERT INTO questions/, /^INSERT INTO question_options/, /^UPDATE questions SET is_active = 0/]) {
         const before = [kiosk.commits, kiosk.rollbacks];
@@ -169,20 +193,21 @@ test('a form that was open during the change signs off, and its answers stand un
 
 // ---------------------------------------------------------------- the Edit card
 const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/questions.js'), 'utf8').replace(/\r\n/g, '\n');
-const one = (name) => new RegExp(`const ${name} = [\\s\\S]*?;\\n`).exec(source)[0];
+const one = (name) => new RegExp(`const ${name} = [\\s\\S]*?;( //[^\\n]*)?\\n`).exec(source)[0];
 const pick = (name) => { const found = new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`).exec(source); assert.ok(found, name); return found[0]; };
 // the page code on stand ins for the few parts it reads; server: the list the page loads next, reply: the answer to a save
 function editCard(saved) {
     const parts = {};
-    const part = (id) => (parts[id] = parts[id] || { id, hidden: true, checked: false, value: '', style: {}, dataset: {}, textContent: '', focus() {}, scrollIntoView() {} });
+    const part = (id) => (parts[id] = parts[id] || { id, hidden: true, checked: false, value: '', style: {}, dataset: id === 'edit-question-form' ? { questionId: '7' } : {}, isConnected: true, textContent: '', focus() {}, scrollIntoView() {} });
+    Object.defineProperty(part('edit-wording-new'), 'checked', { get: () => !part('edit-wording-same').checked, set: (on) => { if (on) part('edit-wording-same').checked = false; } }); // two radios
     const page = vm.createContext({
         document: { getElementById: (id) => (id === 'edit-question-form' && !page.open ? null : part(id)) }, sessionStorage: { getItem: () => 'mei' }, console: { error() {} },
-        open: true, sent: [], told: [], loads: 0, part,
-        renderQuestionPreview() {}, closeEditQuestionModal() { page.open = false; }, setQuestionStatus: (type, text) => page.told.push([type, text]),
-        loadQuestionManagementData: async () => { page.loads++; if (page.deleted) page.open = false; return true; },
+        open: true, sent: [], told: [], loads: 0, previews: 0, part, window: { questionsDataMap: new Map([[7, saved]]) },
+        renderQuestionPreview() { page.previews++; }, closeEditQuestionModal() { page.open = false; }, setQuestionStatus: (type, text) => page.told.push([type, text]),
+        loadQuestionManagementData: async () => { page.loads++; if (page.during) page.during(); return true; },
         fetch: async (url, options) => { page.sent.push(JSON.parse(options.body)); await page.wait; return { status: page.reply.status || 200, json: async () => page.reply }; }
     });
-    vm.runInContext([/const questionSeen = .*\nlet questionEditSeen = null;/.exec(source)[0], one('questionEditValues'), one('questionIsSameButBetter'), ...['questionEditIsDirty', 'fillQuestionEdit', 'sameQuestionField', 'showWordingChoice', 'questionNews', 'questionChangedMeanwhile', 'showQuestionCardHint', 'handleEditQuestion'].map(pick)].join('\n'), page);
+    vm.runInContext([/const questionSeen = .*\nlet questionEditSeen = null;/.exec(source)[0], ...['questionsSaving', 'questionCardIsOpen', 'questionEditValues', 'questionIsSameButBetter', 'questionNews', 'QUESTION_NOTE'].map(one), ...['questionEditIsDirty', 'fillQuestionEdit', 'sameQuestionField', 'showWordingChoice', 'questionChangedMeanwhile', 'showQuestionCardHint', 'handleEditQuestion'].map(pick)].join('\n'), page);
     page.saved = saved;
     vm.runInContext('questionEditSeen = questionSeen(saved); fillQuestionEdit(questionEditSeen);', page);
     page.type = (text) => { part('edit-question-text').value = text; page.showWordingChoice(); };
@@ -195,16 +220,24 @@ const plain = (value) => JSON.parse(JSON.stringify(value)); // from the page's o
 
 test('the choice stands on the card as soon as the words differ, and the default keeps the old answers', async () => {
     const page = editCard(SAVED), choice = page.part('edit-question-wording'), note = page.part('edit-question-note');
-    const shown = () => [choice.hidden, note.hidden, page.questionEditIsDirty()];
-    assert.deepEqual(shown(), [true, false, false]);
+    const shown = () => [choice.hidden, note.textContent, page.questionEditIsDirty()], ask = 'You changed the text. How should it be saved?';
+    assert.deepEqual(shown(), [true, '', false]);
     page.type(`${OLD} `);
-    assert.deepEqual(shown(), [true, false, false], 'a space');
+    assert.deepEqual(shown(), [true, '', true], 'a space is typed work too, but no other wording');
     page.type(NEW);
-    assert.deepEqual(shown(), [false, true, true]);
+    assert.deepEqual(shown(), [false, ask, true]);
+    note.textContent = 'read out once';
+    page.type(`${NEW}?`);
+    assert.equal(note.textContent, 'read out once', 'a screen reader does not hear it again with every letter');
+    page.part('edit-wording-same').checked = true;
+    page.type(OLD);
+    assert.deepEqual(shown(), [true, 'When you change the text, you choose here what happens to the answers given so far.', false]);
+    page.type(NEW);
+    assert.deepEqual([choice.hidden, page.part('edit-wording-new').checked], [false, true], 'the next new text starts at the first choice');
     page.reply = { success: true, replaced: true };
     await page.save();
     assert.deepEqual(plain(page.sent), [{ question_text: NEW, display_order: 2, is_required: true, is_active: true, same_question: false, seen: { question_text: OLD, display_order: 2, is_required: true, is_active: true } }]);
-    assert.deepEqual(plain(page.told), [['success', 'Saved as a new question. The old one is turned off and keeps its answers.']]);
+    assert.deepEqual(plain(page.told), [['success', 'Saved as a new question. The old one is turned off and keeps its answers. Tablets show it after their page is loaded again.']]);
 });
 
 test('the second choice is sent only while it is on the card, and each save says what it did', async () => {
@@ -224,7 +257,70 @@ test('the second choice is sent only while it is on the card, and each save says
     page.part('edit-is-active').checked = false;
     page.reply = { success: true, replaced: true };
     await page.save();
-    assert.deepEqual(page.told.map((t) => t[1]), ['Question saved. The answers given so far show the new text too.', 'Question saved.', 'Saved as a new question, which is turned off. The old one is turned off and keeps its answers.']);
+    assert.deepEqual(page.told.map((t) => t[1]), [
+        'Question saved. The answers given so far show the new text too. Tablets show it after their page is loaded again.',
+        'Question saved. Tablets show it after their page is loaded again.',
+        'Saved as a new question. The old one is turned off and keeps its answers. The new question is turned off, so visitors do not see it.'
+    ]);
+});
+
+test('the card is drawn with the first choice picked, and it follows every key', () => {
+    const page = editCard(SAVED), slot = {}, heard = [];
+    for (const name of ['prepareQuestionsPage', 'editQuestion']) vm.runInContext(pick(name), page);
+    Object.assign(page, { open: false, questionsPageReady: false, formatQuestionType: String, questionsEscape: String, questionCardBlocks: () => false });
+    page.sessionStorage.getItem = () => 'system_admin';
+    page.document.querySelector = () => ({ querySelector: () => slot, classList: { add() {} } });
+    page.document.querySelectorAll = () => [];
+    page.part('edit-question-text').setSelectionRange = () => {};
+    page.editQuestion(7, OLD, 'text', 1, 2, 1, []);
+    const radios = slot.innerHTML.match(/<input type="radio"[^>]*>/g);
+    assert.deepEqual(radios.map((r) => [/id="([^"]*)"/.exec(r)[1], / checked/.test(r)]), [['edit-wording-new', true], ['edit-wording-same', false]]);
+    assert.match(slot.innerHTML, /id="edit-question-wording"[^>]* hidden>/);
+    page.part('questions-page').addEventListener = (type, listener) => { if (type === 'input') heard.push(listener); };
+    page.open = true;
+    page.prepareQuestionsPage();
+    page.part('edit-question-text').value = NEW;
+    heard.forEach((listener) => listener({ target: { getAttribute: () => null } }));
+    assert.equal(page.part('edit-question-wording').hidden, false);
+});
+
+test('a slow answer never lands on the card of another question, and it is told all the same', async () => {
+    const now = { question_text: OLD, display_order: 2, is_required: false, is_active: true };
+    for (const [reply, told, leave] of [
+        [{ status: 409, success: false, now }, 'Nothing was saved. This question was changed in the meantime: it is optional now.', 'cancel'],
+        [{ status: 409, success: false, now }, 'Nothing was saved. This question was changed in the meantime: it is optional now.', 'other'],
+        [{ status: 500, success: false, error: 'Database error: x' }, 'Database error: x', 'other'],
+        [{ success: true, replaced: true }, 'Saved as a new question. The old one is turned off and keeps its answers. Tablets show it after their page is loaded again.', 'other']
+    ]) {
+        const page = editCard(SAVED), form = page.part('edit-question-form');
+        let go;
+        page.wait = new Promise((resolve) => { go = resolve; });
+        page.type(NEW);
+        page.reply = reply;
+        const saving = page.save();
+        if (leave === 'cancel') page.open = false;
+        else {
+            form.dataset.questionId = '8';
+            page.part('edit-question-text').value = 'typed for question 8';
+        }
+        page.part('edit-question-error').isConnected = false;
+        go();
+        await saving;
+        assert.deepEqual([page.told.map((t) => t[1]), page.open, page.part('edit-question-text').value], [[told], leave === 'other', leave === 'other' ? 'typed for question 8' : NEW]);
+        form.dataset.questionId = '7';
+    }
+});
+
+test('a Save whose answer was lost is not made twice: the page finds the text in the list', async () => {
+    const page = editCard(SAVED);
+    page.type(NEW);
+    page.during = () => { page.window.questionsDataMap = new Map([[7, { ...SAVED, is_active: 0 }], [9, { ...SAVED, id: 9, question_text: ` ${NEW}` }]]); };
+    page.reply = { status: 409, success: false, now: { question_text: OLD, display_order: 2, is_required: true, is_active: false } };
+    await page.save();
+    assert.equal(page.part('edit-question-error').textContent, 'Nothing was saved. This question was changed in the meantime: it is turned off now and may have a new question in its place. Another question in the list has your text already, so press Cancel.');
+    page.during = () => { page.window.questionsDataMap.get(9).is_active = 0; };
+    await page.save();
+    assert.match(page.part('edit-question-error').textContent, /What you typed is still here/, 'a question that is turned off does not count');
 });
 
 test('a double click saves once, and the card can be saved again after an answer', async () => {
@@ -246,9 +342,13 @@ test('somebody else was first: nothing typed is lost, what was not touched shows
     const page = editCard(SAVED), now = { question_text: 'Will you visit us again?', display_order: 5, is_required: false, is_active: false };
     page.part('edit-display-order').value = '3';
     page.reply = { status: 409, success: false, error: 'x', now };
+    page.during = () => { page.part('edit-question-text').value = 'typed while the list was loading'; };
+    const previews = page.previews;
     await page.save();
-    assert.deepEqual(page.values(), { ...now, display_order: 3 });
-    assert.equal(page.part('edit-question-error').textContent, 'Nothing was saved. Somebody else changed this question while you had it open: it says "Will you visit us again?" now, its display order is 5 now, it is optional now, it is turned off now. What you typed is still here. Save again to use it, or press Cancel to keep theirs.');
+    assert.deepEqual([page.values(), page.previews > previews], [{ ...now, question_text: 'typed while the list was loading', display_order: 3 }, true]);
+    page.during = null;
+    page.type(now.question_text);
+    assert.equal(page.part('edit-question-error').textContent, 'Nothing was saved. This question was changed in the meantime: it says "Will you visit us again?" now, its display order is 5 now, it is optional now, it is turned off now and may have a new question in its place. What you typed is still here. Save again to use it, or press Cancel to leave the question as it is now.');
     assert.deepEqual([page.loads, page.open, page.part('edit-question-wording').hidden], [1, true, true]);
     page.reply = { success: true, replaced: false };
     await page.save();
@@ -264,10 +364,10 @@ test('a question that was deleted meanwhile keeps the typed words on the card, a
     // and when it goes away between the answer and the new list
     const late = editCard(SAVED);
     late.type(NEW);
-    late.deleted = true;
+    late.during = () => { late.open = false; };
     late.reply = { status: 409, success: false, now: { ...late.values(), question_text: 'x' } };
     await late.save();
-    assert.deepEqual(plain(late.told), [['error', 'Nothing was saved: somebody else deleted this question.']]);
+    assert.deepEqual(plain(late.told), [['error', 'Nothing was saved. This question was changed in the meantime: it says "x" now.']]);
 });
 
 test('a list that is loaded again keeps what was typed and still knows what the card was opened with', async () => {
@@ -275,7 +375,7 @@ test('a list that is loaded again keeps what was typed and still knows what the 
     vm.runInContext([pick('updateQuestionManagementTable'), 'function editQuestionById(id) { questionEditSeen = questionSeen(window.questionsDataMap.get(id)); fillQuestionEdit(questionEditSeen); document.getElementById("edit-wording-same").checked = false; }'].join('\n'), page);
     Object.assign(page, { window: { questionsDataMap: new Map() }, questionRowHtml: () => '' });
     Object.assign(page.document, { activeElement: { blur() {} }, scrollingElement: { scrollTop: 0 } });
-    Object.assign(page.part('edit-question-form'), { dataset: { questionId: '7' }, contains: () => true });
+    page.part('edit-question-form').contains = () => true;
     page.updateQuestionManagementTable([other]);
     assert.deepEqual([page.values().display_order, page.values().is_required], [6, false], 'nothing typed: the card shows what is saved now');
     page.type(NEW);
@@ -293,8 +393,8 @@ test('Delete sends what the list showed, and a refused one says why under the ne
     Object.assign(page, { open: false, window: { questionsDataMap: new Map([[7, SAVED]]) }, uiConfirm: async () => true });
     page.sessionStorage.getItem = () => 'system_admin';
     for (const [reply, told, loads] of [
-        [{ status: 409, success: false, now: { ...seen, question_text: NEW } }, `Not deleted. Somebody else changed this question in the meantime: it says "${NEW}" now.`, 1],
-        [{ status: 404, success: false }, 'Somebody else had already deleted this question.', 2],
+        [{ status: 409, success: false, now: { ...seen, question_text: NEW } }, `Not deleted. This question was changed in the meantime: it says "${NEW}" now.`, 1],
+        [{ status: 404, success: false }, 'This question was already deleted.', 2],
         [{ status: 500, success: false, error: 'Database error: x' }, 'The question was not deleted: Database error: x', 2],
         [{ success: true, message: 'Question deactivated. Historical answers preserved.' }, 'The question already has answers, so it was turned off instead of deleted. Its answers are kept.', 3]
     ]) {

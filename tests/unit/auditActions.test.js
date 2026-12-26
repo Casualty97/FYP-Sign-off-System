@@ -38,7 +38,7 @@ function rowsOf(sql, params) {
     if (/(COUNT|MAX)\(/i.test(sql)) return [{ count: 0, answer_count: 0, archived: 4, active: 9 }];
     if (/FROM device_heartbeats/.test(sql)) return [{ device_id: TABLET }];
     if (/information_schema/.test(sql)) return [{ TABLE_NAME: 'overlays', table_name: 'overlays' }];
-    if (/FROM questions WHERE id/.test(sql)) return world.changes ? [{ ...QUESTION, id: Number(params[0]) }] : [];
+    if (/FROM questions (q WHERE q\.id|WHERE id)/.test(sql)) return world.changes ? [{ ...QUESTION, id: Number(params[0]) }] : [];
     if (/FROM overlays WHERE id/.test(sql)) return [{ id: 5, display_name: 'Frame' }];
     if (/JOIN users u/.test(sql)) return [{ id: 7, name: 'Mei Lin', email_encrypted: 'x', metadata: '{}' }];
     return /FROM feedback WHERE id/.test(sql) ? [{ id: 7, metadata: '{}' }] : [];
@@ -161,7 +161,8 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('POST /api/admin/overlays', overlay(), 'ADD_OVERLAY overlay 31');
     await leaves('DELETE /api/admin/overlays/5', {}, 'DELETE_OVERLAY overlay 5');
     await leaves('POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }, 'ADD_QUESTION question 31');
-    await leaves('PUT /api/admin/questions/8', { question_text: 'How?', seen: QUESTION }, 'EDIT_QUESTION question 8');
+    await leaves('PUT /api/admin/questions/8', { question_text: 'How was it?', seen: QUESTION }, 'EDIT_QUESTION question 8');
+    await leaves('PUT /api/admin/questions/9', { question_text: 'How?', seen: QUESTION }, 'EDIT_QUESTION question:new text is question 31 9');
     await leaves('DELETE /api/admin/questions/8', { seen: QUESTION }, 'DELETE_QUESTION question 8');
     await leaves('PUT /api/admin/countdown-management', { countdown_seconds: 5 }, 'COUNTDOWN_UPDATED countdown_seconds 5');
     await leaves('PUT /api/admin/feedback-analysis-cache-storage', { storageMode: 'json' }, 'ANALYSIS_STORAGE_UPDATED analysis_storage:json');

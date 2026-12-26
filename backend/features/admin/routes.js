@@ -4337,7 +4337,7 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./
                 });
             } else {
                 // No answers safe to hard delete (question and options)
-                db.withTransaction((tx, finish) => {
+                db.withTransaction(require('./questionChange').untouched(req, (tx, finish) => { // <Jun Kai/>
                     tx.run('DELETE FROM question_options WHERE question_id = ?', [id], (optionErr) => {
                         if (optionErr) return finish(optionErr);
                         tx.run('DELETE FROM questions WHERE id = ?', [id], function(questionErr) {
@@ -4345,7 +4345,8 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./
                             finish(null, this.changes);
                         });
                     });
-                }, (err, changes) => {
+                }), (err, changes) => { // <Jun Kai/>
+                    if (err && err.status) return require('./questionChange').answerNo(res, err); // <Jun Kai/>
                     if (err) {
                         console.error('❌ Error deleting question:', err);
                         return res.status(500).json({ error: 'Database error: ' + err.message });
