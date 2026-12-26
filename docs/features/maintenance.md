@@ -147,7 +147,7 @@ The checks prove that the kiosk server can deliver the wall page. They do not sh
 
 **Photos in the sign off check**
 
-- The test sign off has no photo. A sign off with one first writes two pictures into uploads/photos and uploads/processed, so step 4 also writes a small file into both on every check and deletes it again. A missing folder is made again there and when a visitor signs off. Less than 50 MB of free room counts as a full disk.
+- The test sign off has no photo. A sign off with one first writes two pictures into uploads/photos and uploads/processed, so step 4 also writes a small file into both on every check and deletes it again. A missing folder is made again there and when a visitor signs off. Less than 50 MB of free room counts as a full disk. A folder that gives no answer within 5 seconds counts as one that takes no file, and no second write is started while the first one still hangs.
 - When a folder takes no file, step 4 is a warning: "Visitors with a photo may not be able to sign off: the photo cannot be saved. Without one it works." After the usual number of checks it opens the incident "Photos cannot be saved" (path:fault:save, a warning, no email) with the reason of Windows, on the box of the server PC. It is not asked while the camera and the upload are both switched off.
 - The visitor reads how to go on without the photo. The text comes from the server, in English only.
 

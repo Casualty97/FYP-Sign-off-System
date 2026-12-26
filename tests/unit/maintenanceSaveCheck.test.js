@@ -23,7 +23,7 @@ const CONFIG = {
 
 // a database with a users table: a save inside a transaction only lands in it on commit. commitAnyway: a broken
 // transaction that commits even when it is told to roll back
-function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true, photoFolders, featureFlags = {} } = {}) {
+function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true, photoFolders, photoMs, featureFlags = {} } = {}) {
     let clock = START;
     const users = [];
     const calls = { save: 0, deletes: 0, validate: 0 };
@@ -61,7 +61,7 @@ function fakes({ saveError = null, questionsError = null, deleteError = null, co
         return valid ? { valid: true, errors: [] } : { valid: false, errors: [{ field: 'name', message: 'Name is required' }] };
     };
     const check = createSaveCheck({
-        save, withTransaction, pool, validate, photoFolders,
+        save, withTransaction, pool, validate, photoFolders, photoMs,
         readConfig: () => ({ ...CONFIG, featureFlags }),
         score: () => ({ sentiment: 'positive', confidence: 0.9 }),
         now: () => clock,
@@ -146,6 +146,22 @@ test('a test file that another program holds is no fault, and a sign off that fa
     assert.deepEqual(folders.map((folder) => fs.readdirSync(folder).length), [1, 1], 'the second check wrote over the file of the first');
     const both = await fakes({ photoFolders: photoFolders(t, { blocked: true }), saveError: Object.assign(new Error('x'), { code: 'ER_DISK_FULL' }) }).check.run();
     assert.deepEqual([both.state, both.summary], ['down', 'A sign off could not be saved: ER_DISK_FULL']);
+});
+
+test('a disk that hangs is a photo fault, never a sign off that is down, and its writes do not pile up', async (t) => {
+    const waiting = [];
+    t.mock.method(fs.promises, 'writeFile', () => new Promise((resolve) => { waiting.push(resolve); }));
+    const { check, calls } = fakes({ photoFolders: photoFolders(t).slice(0, 1), photoMs: 40 });
+    for (let i = 1; i <= 3; i++) {
+        const answer = await check.run({ trigger: 'button' });
+        assert.deepEqual([answer.state, answer.summary, answer.detail.photo, calls.save, waiting.length], ['warn', PHOTO_FAILED, 'no answer in 0.04 s', i, 1]);
+    }
+    waiting[0](); // the disk goes on
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    const next = check.run({ trigger: 'button' });
+    while (waiting.length < 2) await new Promise(setImmediate);
+    waiting[1]();
+    assert.equal((await next).state, 'ok');
 });
 
 test('Check now always saves again', async () => {

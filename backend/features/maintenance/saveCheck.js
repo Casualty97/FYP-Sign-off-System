@@ -50,6 +50,7 @@ function pickPreset(presets, score) {
 // A sign off with a photo first writes two pictures, so both folders have to take a file, and there has to be room for more
 const PHOTO_FAILED = 'A photo could not be saved';
 const PHOTO_ROOM = 50 * 1024 * 1024;
+const PHOTO_MS = 5000;
 async function photoProblem(folders) {
     for (const folder of folders) {
         const file = path.join(folder, '.photo-check.tmp'); // always the same name: one that cannot be deleted never becomes many
@@ -89,7 +90,7 @@ function buildSignOff({ config, questions, nonce, score }) {
 }
 
 // save(tx, userData, device, theme, retention, vipTablet, callback) is the real save; the tests hand in fakes
-function createSaveCheck({ save, withTransaction, pool, readConfig, validate, score, photoFolders = [], now = () => Date.now(), everyMs = EVERY_MS, log = console.log, makeNonce = () => crypto.randomBytes(3).toString('hex') }) {
+function createSaveCheck({ save, withTransaction, pool, readConfig, validate, score, photoFolders = [], photoMs = PHOTO_MS, now = () => Date.now(), everyMs = EVERY_MS, log = console.log, makeNonce = () => crypto.randomBytes(3).toString('hex') }) {
     let last = null;
     let running = null;
 
@@ -165,12 +166,22 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
         }
     }
 
+    // A disk that hangs answers nothing at all. Its write is given 5 seconds beside the save, so it never uses up the time of
+    // the whole step, which would call the sign off down. While one write still hangs no second one is started
+    let trying = null;
+    async function photos() {
+        const flags = (readConfig() || {}).featureFlags || {};
+        if (flags.cameraCaptureEnabled === false && flags.photoUploadEnabled === false) return null;
+        trying = trying || photoProblem(photoFolders).finally(() => { trying = null; });
+        let timer;
+        const late = new Promise((resolve) => { timer = setTimeout(resolve, photoMs, `no answer in ${photoMs / 1000} s`); });
+        return Promise.race([trying, late]).finally(() => clearTimeout(timer));
+    }
+
     // the folders are tried on every check, also when the save uses its pass of the last hour again
     async function run(options) {
-        const saved = await runSave(options);
-        const flags = (readConfig() || {}).featureFlags || {};
-        const photosOff = flags.cameraCaptureEnabled === false && flags.photoUploadEnabled === false;
-        const photo = saved.state === 'ok' && !photosOff ? await photoProblem(photoFolders) : null;
+        const [saved, problem] = await Promise.all([runSave(options), photos()]);
+        const photo = saved.state === 'ok' ? problem : null;
         return photo ? { ...saved, state: 'warn', summary: PHOTO_FAILED, detail: { ...saved.detail, photo } } : saved;
     }
 
