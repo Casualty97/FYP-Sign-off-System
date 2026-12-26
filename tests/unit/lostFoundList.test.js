@@ -152,6 +152,17 @@ test('a report that is resolved between the two questions to the database is not
     } finally { all[1].status = 'new'; between = () => {}; all[0].status = 'new'; TABLE.splice(0, TABLE.length, ...all); }
 });
 
+test('a report that comes in between does not make the number of older resolved ones smaller', async () => {
+    const { show, look } = await page();
+    let left = 1;
+    between = () => { if (left-- > 0) TABLE.push({ ...TABLE[2], id: 9001, tracking_code: 'LF-09001' }); };
+    try {
+        await show();
+        assert.equal(look().line, `531 of 731 reports shown. ${CUT}`);
+        assert.deepEqual(look().chips, ['731', '21', '10', '700']);
+    } finally { between = () => {}; TABLE.pop(); }
+});
+
 test('a search during the first load shows no 0, and an older load that answers last changes nothing', async () => {
     const { show, look, elements, context } = await page();
     elements['lost-found-summary'] = { textContent: 'Loading' };
