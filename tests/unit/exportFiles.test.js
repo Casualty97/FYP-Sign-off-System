@@ -38,6 +38,8 @@ const ask = (sql, params, callback) => setImmediate(() => typeof callback === 'f
 const pool = { on() {}, query: ask, promise: () => ({ query: async () => [[]] }), getConnection() {} };
 standIn('../../backend/core/db', { pool, get: ask, all: ask, run: ask, query: ask, withTransaction() {}, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {} });
 require('../../backend/core/requestLimit').heavyWork = (req, res, next) => next(); // more downloads than one admin may start in a few minutes
+const zipModule = require('../../backend/core/zip'), makeZip = zipModule.createZipArchive, zips = [];
+zipModule.createZipArchive = (...options) => { zips.push(makeZip(...options)); return zips.at(-1); };
 require('../../backend/core/auth').loginUser = (name, typed, done) => done(null, { username: name, role: 'system_admin' });
 
 const app = express();
@@ -50,7 +52,7 @@ app.use('/api/admin/data-export', require('../../backend/features/archive/export
 app.use('/api/admin', require('../../backend/features/admin/routes'));
 const server = http.createServer(app);
 test.before(() => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve)));
-test.after(() => new Promise((resolve) => server.close(resolve)));
+test.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
 
 const get = async (route, password) => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/${route}`, password ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) } : undefined);
@@ -106,17 +108,18 @@ function unzip(zip) {
 }
 
 test('the readme of the photo zip counts the photos in the zip and names the ones that are missing', async () => {
-    for (const name of ['photos/a.png', 'photos/b.png', 'processed/a.png']) fs.writeFileSync(path.join(paths.UPLOADS, name), `picture ${name}`);
+    for (const name of ['photos/a.png', 'photos/b.png', 'processed/a.png', 'processed/b.png']) fs.writeFileSync(path.join(paths.UPLOADS, name), `picture ${name}`);
     fs.mkdirSync(path.join(paths.UPLOADS, 'photos', 'folder.png'));
     fs.writeFileSync(path.join(HOME, 'outside.png'), 'not a photo');
     const photo = (raw, processed) => signOff('I pledge', {}, { photo_path: raw, processed_photo_path: processed });
-    feedback = [photo('photos/a.png', 'processed/a.png'), photo('photos/gone.png', null), photo('photos/a.png', 'processed/gone.png'), photo('photos/folder.png', null), photo('../outside.png', null), photo('photos/b.png', null), photo(null, null)];
+    feedback = [photo('photos/a.png', 'processed/a.png'), photo('photos/gone.png', null), photo('photos/a.png', 'processed/gone.png'), photo('photos/folder.png', null), photo('../outside.png', null), photo('photos/b.png', null), photo(null, null), photo('processed/b.png', null)];
     const files = unzip((await get('data-export/photos/all')).bytes);
-    assert.deepEqual(Object.keys(files).sort(), ['photos/processed/a.png', 'photos/raw/a.png', 'photos/raw/b.png', 'readme.txt']);
+    assert.deepEqual(Object.keys(files).sort(), ['photos/processed/a.png', `photos/raw/${feedback[7].id}-b.png`, 'photos/raw/a.png', 'photos/raw/b.png', 'readme.txt'].sort());
     assert.equal(files['photos/raw/b.png'], 'picture photos/b.png');
+    assert.equal(files[`photos/raw/${feedback[7].id}-b.png`], 'picture processed/b.png'); // another photo with the same name
     const readme = files['readme.txt'];
-    assert.match(readme, /^Number of feedback records: 7$/m);
-    assert.match(readme, /^Number of photo files \(raw\): 2$/m);
+    assert.match(readme, /^Number of feedback records: 8$/m);
+    assert.match(readme, /^Number of photo files \(raw\): 3$/m);
     assert.match(readme, /^Number of photo files \(processed\): 1$/m);
     const missing = [...readme.matchAll(/^- feedback (\d+), (raw|processed) photo ([^:]+): (.+)$/gm)].map((m) => m.slice(1, 5));
     assert.deepEqual(missing.map(([number, kind, name]) => [Number(number), kind, name]),
@@ -150,6 +153,7 @@ test('a photo download that is stopped, or that fails, ends at once and never lo
     });
     assert.equal(await download(2e6), 'cut off');
     await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(zips.at(-1).destroyed, true, 'the zip is closed');
     assert.ok(reads < 20, `${reads} of 20 photos were read for a download that was stopped after two`);
     reads = 0; fail = true;
     assert.equal(await Promise.race([download(Infinity), new Promise((resolve) => setTimeout(resolve, 5000, 'no end').unref())]), 'cut off');
@@ -175,6 +179,8 @@ test('the school report never prints a pledge with a flagged word and says how m
     assert.match(pdf.all, /I pledge to walk/);
     // the statuses are the ones of the pledge board: a harsh pledge that staff has not seen yet waits there
     assert.deepEqual(['Feedback With Pledge Added', 'Approved Pledges', 'Pending Pledges', 'Rejected Pledges', 'Flagged Pledges'].map((label) => numberOf(csv, label)), [6, 4, 1, 1, 3]);
+    feedback = [...swear.map((text) => signOff(text)), ...Array.from({ length: 12 }, (_, i) => signOff(`I pledge to walk ${i}`))];
+    for (const text of [await csvReport(), (await pdfReport()).all]) assert.match(text, /the newest 10 of 12/);
     for (const line of [/^Approved pledges: 4$/m, /^Pending pledges: 1$/m, /^Rejected pledges: 1$/m, /^Flagged pledges: 3 /m]) assert.match(pdf.all, line);
 });
 
@@ -209,7 +215,7 @@ test('one damaged row never stops the school report', async () => {
 
 const { widthOf } = (() => { try { return require('../../backend/features/archive/pdfText'); } catch { return {}; } })();
 test('every line of the PDF stays inside the page and its letters are right', async () => {
-    const wide = [`${'W'.repeat(300)} end`, 'WWWWWWWWWW '.repeat(20), 'I’ll bring my own bottle – every day, “promise” € (100%) \\ café', 'Line one\nLine two\tof it'];
+    const wide = [`${'W'.repeat(300)} end`, `${'W'.repeat(60)} end`, 'WWWWWWWWWW '.repeat(20), 'I’ll bring my own bottle – every day, “promise” € (100%) \\ café', 'Line one\nLine two\tof it'];
     feedback = wide.map((text) => signOff(text));
     const pdf = await pdfReport();
     assert.match(pdf.all, /I’ll bring my own bottle – every day, “promise” € \(100%\) \\ café/);
@@ -217,7 +223,7 @@ test('every line of the PDF stays inside the page and its letters are right', as
     assert.match(pdf.raw, /\/WinAnsiEncoding/);
     const ends = pdf.texts.map((text) => 54 + widthOf(text));
     assert.ok(Math.max(...ends) <= 595 - 54, `the widest line ends at ${Math.max(...ends)}`);
-    assert.equal((pdf.all.replace(/\s/g, '').match(/W/g) || []).length, 500); // no letter is lost
+    assert.equal((pdf.all.replace(/\s/g, '').match(/W/g) || []).length, 560); // no letter is lost
     // the places of the parts, which a reader needs to open the file
     const at = Number(/startxref\n(\d+)/.exec(pdf.raw)[1]);
     assert.equal(pdf.raw.slice(at, at + 4), 'xref');
@@ -236,6 +242,46 @@ test('a pledge in Chinese or Tamil is drawn, and a text this PC has no letters f
     assert.match(await csvReport(), /"我承诺节约用水和用电"[^]*"שלום to all"/);
 });
 
+test('a text is only drawn with a font that is here, and a picture stays on its page', async (t) => {
+    const pdfText = require('../../backend/features/archive/pdfText'), exists = fs.existsSync, drawn = [];
+    let fonts = [], pixels = [900, 40];
+    const draw = { extractChannel: () => draw, raw: () => draw, toBuffer: async () => { if (!pixels) throw new Error('made up'); return { data: Buffer.alloc(pixels[0] * pixels[1]), info: { width: pixels[0], height: pixels[1] } }; } };
+    const real = require.cache[require.resolve('sharp')];
+    standIn('sharp', (options) => { drawn.push(options.text.text); return draw; });
+    fs.existsSync = (file) => (/Fonts/.test(String(file)) ? fonts.includes(path.basename(String(file))) : exists(file));
+    t.after(() => { fs.existsSync = exists; require.cache[require.resolve('sharp')] = real; });
+
+    const can = () => ['我', 'நான்', 'Save 🌱', 'שלום'].map(pdfText.canDraw);
+    assert.deepEqual(can(), [false, false, false, false]);
+    fonts = ['arial.ttf'];
+    assert.deepEqual(can(), [false, false, true, false]);
+    fonts = ['arial.ttf', 'msyh.ttc'];
+    assert.deepEqual(can(), [true, false, true, false]);
+    fonts = ['arial.ttf', 'Nirmala.ttc'];
+    assert.deepEqual(can(), [false, true, true, false]);
+    fonts = ['arial.ttf', 'msyh.ttc', 'Nirmala.ttc'];
+
+    assert.deepEqual(Object.keys(await pdfText.pdfText('水 & <b>')), ['picture', 'pixels', 'width', 'height']);
+    assert.equal(drawn.at(-1), '水 &amp; &lt;b>'); // the drawing reads & and < as signs of its own
+    for (const size of [null, [900, 1200]]) { // the drawing failed, or came out higher than a page has room for
+        pixels = size;
+        assert.match((await pdfText.pdfText('Save 水')).text, /^Save \(this text cannot be printed here, read it in the CSV file\)$/);
+    }
+
+    // pictures of 72 to 288 points between lines of text: nothing leaves the page and nothing lies on something else
+    for (const height of [200, 500, 800]) {
+        pixels = [900, height];
+        feedback = Array.from({ length: 10 }, (_, i) => signOff(i % 3 ? `水 ${i}` : `I pledge ${i}`));
+        const { raw, pictures } = await pdfReport();
+        assert.equal(pictures, 6);
+        for (const page of raw.split('endstream').filter((part) => /\nBT\n/.test(part))) {
+            const boxes = [...page.matchAll(/^1 0 0 1 54 ([-\d.]+) Tm \((.*)\) Tj$/gm)].filter((m) => m[2]).map((m) => [Number(m[1]) - 2, Number(m[1]) + 8])
+                .concat([...page.matchAll(/^q [\d.]+ 0 0 ([\d.]+) 54 ([-\d.]+) cm/gm)].map((m) => [Number(m[2]), Number(m[2]) + Number(m[1])])).sort((a, b) => b[1] - a[1]);
+            boxes.forEach(([foot, top], i) => assert.ok(foot > 30 && top < 842 - 30 && (!i || top <= boxes[i - 1][0]), `${height}: ${JSON.stringify(boxes)}`));
+        }
+    }
+});
+
 test('the school report says what it counts, every topic of a pledge, and a class only when somebody gave one', async () => {
     feedback = [signOff('I pledge to walk', { pledgeTopics: ['climate-change', 'ocean-conservation'], pledgeTopic: 'climate-change' }), signOff('I pledge to swim', { pledgeTopic: 'ocean-conservation' })];
     let csv = await csvReport(), pdf = await pdfReport();
@@ -245,9 +291,13 @@ test('the school report says what it counts, every topic of a pledge, and a clas
     const classes = Array.from({ length: 14 }, (_, i) => signOff('I pledge', { classGroup: `Class ${i}` }));
     feedback = [...classes, signOff('I pledge', { classGroup: 'you stupid idiots' })];
     csv = await csvReport(); pdf = await pdfReport();
-    assert.doesNotMatch(csv + pdf.all, /stupid/);
     for (const text of [csv, pdf.all]) assert.match(text, /the 12 with the most pledges of 15/);
     for (const text of [csv, pdf.all]) assert.match(text, /the newest 10 of 15/);
+    // a flagged word in the name of a class or a topic is not printed either
+    feedback = [signOff('I pledge', { classGroup: 'Class 1' }), signOff('I pledge', { classGroup: 'you stupid idiots', pledgeTopics: ['climate-change', 'you stupid idiots'] })];
+    csv = await csvReport(); pdf = await pdfReport();
+    assert.doesNotMatch(csv + pdf.all, /stupid/);
+    for (const text of [csv, pdf.all]) assert.match(text, /Class 1[^]*Not provided/);
 });
 
 test('the goal in the school report is the goal that Pulse shows', async () => {

@@ -69,7 +69,6 @@ async function loadLostFoundReports() {
         console.error('Error loading Lost & Found reports:', error);
         allLostFoundReports = [];
         filteredLostFoundReports = [];
-        lostFoundCounts = null; // <Jun Kai/>
         lostFoundLoadError = error.message || 'no answer'; // <Jun Kai/> the table says the load failed instead of "no reports"
         filterLostFoundReports();
     }

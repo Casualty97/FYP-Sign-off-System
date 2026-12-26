@@ -37,7 +37,7 @@ async function draw(text) {
 
 // One line of the report -> { text } in the bytes of the PDF, or { picture, pixels, width, height } with the sizes in points
 async function pdfText(line) {
-    const whole = [...String(line).replace(/[\s\p{Cc}]+/gu, ' ').toWellFormed()];
+    const whole = [...String(line).replace(/[\s\p{Cc}]+/gu, ' ')];
     const text = whole.length > LONGEST ? `${whole.slice(0, LONGEST).join('')}... (cut here, the whole text is in the CSV file)` : whole.join('');
     const isPlain = (letter) => LETTERS.has(letter);
     let plain = text;
