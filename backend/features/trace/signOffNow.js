@@ -287,8 +287,8 @@ async function isBare(tree, newest, count) {
     return bare(known.live[0]) && (bare(known.live[1]) || bare(await count()));
 }
 
-// treeText() from what is read now. It never counts the whole tree: then it says nothing
 const wallNow = () => require('../maintenance/wallPresence').sure();
+// treeText() from what is read now. It never counts the whole tree: then it says nothing
 async function treeLine({ run, now: clockNow = Date.now, wall = wallNow, settings = treeSettings }) {
     const tree = await settings.read(), nowMs = clockNow(), max = leavesShown(tree), leaves = sharedLeaves(run, new Date(nowMs).getFullYear(), max);
     const bare = await isBare(tree, leaves, () => Promise.reject(new Error('not counted'))).catch(() => null);

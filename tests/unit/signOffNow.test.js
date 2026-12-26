@@ -552,7 +552,7 @@ test('Feedback Reports is only named when it has a row of this sign off with the
 });
 
 const line = (run, more = {}) => signOffNow.treeLine({ run, now: () => NOW, wall: () => RUNNING, settings: settings(), ...more });
-test('the line about the newest leaves: each thing it can say, and nothing when a part is not sure', async () => {
+test('the line about the newest leaves: each thing it can say, and nothing when a part is not sure', async (t) => {
     const rows = rowsOf(40), run = answers({ rows }), NEWEST = 'The tree has room for the newest 15 leaves. The oldest of them now is from 10:03 am.';
     assert.equal(await line(run), NEWEST);
     assert.deepEqual([...run.asked].sort(), ['kept leaves', 'newest', 'their texts'], 'it never reads the whole tree');
@@ -571,6 +571,14 @@ test('the line about the newest leaves: each thing it can say, and nothing when 
     for (const [more, want, why] of cases) assert.equal(await say(more), want, why || want);
     assert.equal(await say({}, few), 'The tree still has room, so it keeps every leaf of this year.');
     assert.equal(await say({}, { rows: [] }), 'The tree has no leaf of this year.');
+    // 14 leaves were found, and older ones were not read
+    const found = (until) => signOffNow.treeText({ now: NOW, max: 15, bare: false, leaves: { list: few.rows.map((r) => ({ id: r.id, createdAt: +r.created_at, sure: true })), until }, ...wall('running', 1) });
+    assert.deepEqual([found(0), found(NOW - HOUR)], ['The tree still has room, so it keeps every leaf of this year.', null]);
+    // one reading serves everybody who asks within 2 seconds
+    let tick = 1000;
+    const clock = t.mock.method(performance, 'now', () => tick), again = answers({ rows }), readings = async (ms) => { tick += ms; await line(again); return again.asked.filter((part) => part === 'newest').length; };
+    assert.deepEqual([await readings(0), await readings(1999), await readings(1)], [1, 1, 2]);
+    clock.mock.restore();
     // in Auto the stage comes from the number of leaves. Where only a count of the whole tree could tell it, nothing is said
     const auto = { settings: settings({ treeStageMode: 'auto', leafThresholds: { stage1: 10, stage2: 20, stage3: 30, stage4: 40 } }, () => { throw new Error('counted'); }) };
     assert.equal(await say(auto), NEWEST);
