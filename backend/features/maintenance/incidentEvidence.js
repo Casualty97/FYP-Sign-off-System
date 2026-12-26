@@ -21,6 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { performance } = require('perf_hooks');
+const clockCheck = require('../../core/clockCheck');
 const { isTest } = require('../aiops/fixes');
 const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const readingFiles = require('../aiops/serverReadings');
@@ -314,7 +315,7 @@ async function overLimits(dir, limits) {
 // Keeps the folder within the limits: copies older than the oldest age go first, then the oldest ones while there are
 // too many files or bytes. The age of a copy is the episode start in its name, because a file's own date changes when
 // it is copied or restored. Each removal is noted before the file is deleted, so a copy never goes missing without a note.
-async function prune(dir, now, limits = LIMITS, slot) {
+async function prune(dir, now, limits = LIMITS, slot, clockSure = !clockCheck.waitMs()) {
     let names;
     try { names = await fs.promises.readdir(dir); } catch { return 0; }
     const files = [];
@@ -347,7 +348,7 @@ async function prune(dir, now, limits = LIMITS, slot) {
     let bytes = files.reduce((sum, f) => sum + f.size, 0);
     const going = [];
     for (const f of files) {
-        const why = f.start < now - limits.maxAgeDays * DAY_MS ? 'age' : count > limits.maxFiles || bytes > limits.maxBytes ? 'limit' : null;
+        const why = clockSure && f.start < now - limits.maxAgeDays * DAY_MS ? 'age' : count > limits.maxFiles || bytes > limits.maxBytes ? 'limit' : null;
         if (!why) break;
         going.push({ ...f, why });
         count -= 1;
@@ -486,6 +487,7 @@ const statesOf = (record) => Object.fromEntries(SERVERS.map((server) => [server,
 const markOf = (incident) => [timeOf(incident.opened_at), timeOf(incident.resolved_at), incident.status, incident.occurrences, timeOf(incident.last_seen_at)].join('|');
 
 async function sweepOnce({ store, dir, readingsDir, now, limits, slot }) {
+    const clockSure = !clockCheck.waitMs(); // asked with now: the clock can be put right while the sweep waits for the database
     const out = { ok: true, finals: 0, partials: 0, later: 0, removed: 0 };
     const keepFrom = now - readingFiles.KEEP_DAYS * DAY_MS;
     let incidents;
@@ -546,7 +548,7 @@ async function sweepOnce({ store, dir, readingsDir, now, limits, slot }) {
     }
     for (const id of state.settled.keys()) if (!listed.has(id)) state.settled.delete(id);
     if (state.finals.size > 20000) state.finals.clear();
-    out.removed = await prune(dir, now, limits, slot);
+    out.removed = await prune(dir, now, limits, slot, clockSure);
     return out;
 }
 
