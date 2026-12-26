@@ -47,10 +47,17 @@
         return ROW[el.dataset.kind] || 'unwatched';
     }
 
+    // a rail is cut when the broken part brings nothing to the part at its end. edge: { user, provider }, state: the marks by
+    // part, bad: the broken part or null. Also for other pages: roomLook.isCut
+    const isCut = (edge, state, bad) => state[edge.user] === 'expect' && (!bad || edge.provider === bad);
+
     function paintStates() {
         const back = backParts(), band = q('#mt-band'), dot = q('#mt-status');
         const again = safe(() => mt.band.v.back === true, false);
         if (band) put(band, 'mark', again && ['ok', 'fixing'].includes(band.dataset.s) ? 'back' : TOP[band.dataset.s] || 'unknown');
+        // the word of the state stands in the header and at the part, so the answer does not say it a third time
+        const pill = q('#mt-pill');
+        if (pill && band) put(pill, 'told', ((q('#mt-pill-word') || {}).textContent || '').trim().toLowerCase() === (WORD[band.dataset.mark] || '').toLowerCase() ? '' : null);
         if (dot) {
             const s = /is back up$/.test((q('#mt-status-word') || {}).textContent || '') ? 'back' : TOP[dot.dataset.s] || 'unknown';
             put(dot, 'mark', s); put(dot, 'word', WORD[s]);
@@ -90,8 +97,8 @@
         safe(() => maintenanceDependencies.EDGES, []).forEach((e) => {
             const rail = q('.rs-rail[data-e="' + e.key + '"]', E.scene), own = q('.mt-lines [data-e="' + e.key + '"]');
             if (!rail) return;
-            // a rail is cut when the broken part brings nothing to its end, or when no step could travel it
-            const cut = (E.state[e.user] === 'expect' && (!E.bad || e.provider === E.bad)) || (own && own.classList.contains('is-off'));
+            // also cut: a rail that no step could travel
+            const cut = isCut(e, E.state, E.bad) || (own && own.classList.contains('is-off'));
             rail.classList.toggle('is-cut', !!cut);
             rail.toggleAttribute('hidden', !!(own && own.classList.contains('is-gone')));
         });
@@ -119,6 +126,7 @@
         E.parts = make('<ul class="rm-parts" aria-label="The parts"></ul>');
         E.tools = make('<div class="rm-tools"></div>');
         E.pc = make('<section class="rm-pc" aria-labelledby="rm-pc-h"><h3 id="rm-pc-h">Server PC</h3><dl class="rm-pc-row"></dl></section>');
+        E.moreLocal = make('<button type="button" class="rm-more" aria-expanded="false">What can still be read</button>');
         E.causes = make('<button type="button" class="rm-causes" aria-expanded="false">Possible causes</button>');
         E.below = make('<div class="rm-below"></div>');
         E.scene = q('.rm-scene', E.stage);
@@ -128,7 +136,7 @@
         E.text.append(q('.mt-header', page), band);
         // Map and Live twin stand in one row with the gear and Check now
         E.acts.prepend(q('.mt-head', path));
-        E.dock.firstElementChild.append(...['#mt-fault-slot', '#mt-local', '#mt-part-slot'].map((id) => q(id)).filter(Boolean));
+        E.dock.firstElementChild.append(...['#mt-local', '#mt-fault-slot', '#mt-part-slot'].map((id) => q(id)).filter(Boolean));
         E.stage.append(path, E.sign, E.past);
         // this element of the product hears the clicks of the feed and the forecasts, so it stays around them
         E.under = q('#mt-side');
@@ -206,7 +214,9 @@
         const press = (id) => { const node = id && q('.mt-node[data-node="' + id + '"]'); if (node) node.click(); };
         E.scene.addEventListener('click', (event) => { const part = event.target.closest('.rs-part'); if (part) press(part.dataset.part); });
         E.parts.addEventListener('click', (event) => { const b = event.target.closest('button'); if (b) press(b.dataset.part); });
-        E.causes.addEventListener('click', () => { E.open = !E.open; put(E.dock, 'causes', E.open ? '' : null); E.causes.setAttribute('aria-expanded', String(!!E.open)); });
+        E.moreLocal.addEventListener('click', () => { const on = !('local' in E.dock.dataset); put(E.dock, 'local', on ? '' : null); E.moreLocal.setAttribute('aria-expanded', String(on)); fitDock(); });
+        E.dock.addEventListener('click', (event) => { const b = event.target.closest('.rm-rest-b'); if (b) { b.parentElement.dataset.open = ''; fitDock(); } });
+        E.causes.addEventListener('click', () => { E.open = !E.open; put(E.dock, 'causes', E.open ? '' : null); E.causes.setAttribute('aria-expanded', String(!!E.open)); fitDock(); });
         // an incident that is over opens its panel only for somebody who asked for it
         page.addEventListener('click', (event) => { if (event.target.closest('.mt-node, .mt-step, [data-act]')) setTimeout(() => { E.ask = safe(() => mi.faultId, null); E.again(); }); });
         qa('#mt-map .mt-node').forEach((el) => ['pointerleave', 'blur'].forEach((k) => el.addEventListener(k, () => E.again())));
@@ -225,9 +235,11 @@
         paintStates();
         const fault = q('#mt-fault'), local = q('#mt-local'), id = safe(() => mi.faultId, null), inc = id ? safe(() => miIncident(id), null) : null;
         const rests = !!inc && !!over(inc) && String(E.ask) !== String(id);
-        const open = (!!(fault && !fault.hidden && E.dock.contains(fault)) && !rests) || !!(local && !local.hidden);
+        const own = !!(fault && !fault.hidden && E.dock.contains(fault)) && !rests, away = !!(local && !local.hidden), open = own || away;
         put(E.room, 'dock', open ? '' : null);
-        paintDock(open ? inc : null);
+        put(E.dock, 'rests', rests ? '' : null);
+        put(E.dock, 'two', own && away ? '' : null);
+        paintDock(own ? inc : null);
         // one lime button on the page: the fix, else the way to the fix, else Check now
         const act = q('#mt-band-act');
         put(E.room, 'main', (open && q('.mt-btn.is-main', E.dock)) || (act && !act.hidden && q('#mt-band').dataset.s === 'fault') ? '' : null);
@@ -242,6 +254,7 @@
         qa('#mt-map .mt-node').forEach((el) => { const n = el.dataset.node; put(el, 'dim', loud && n !== loud ? '' : null); put(el, 'loud', n === loud || n === E.bad ? '' : null); put(el, 'picked', picked === n ? '' : null); });
         E.room.classList.toggle('is-3d', three);
         paintSay(open);
+        fitDock();
         place();
         paintStrip();
         paintPc();
@@ -264,6 +277,40 @@
         if (held) E.causes.focus({ preventScroll: true });
         E.causes.onfocus = () => { E.held = true; };
         E.dock.onfocusin = (event) => { E.held = event.target === E.causes; };
+    }
+
+    // A long reason: its first sentence stays, the rest opens. The words are the product's, they are only put in two pieces
+    function pieces() {
+        qa('.mt-go-why', E.dock).forEach((p) => {
+            if (q('.rm-rest', p) || p.firstElementChild) return;
+            const cut = /^(.+?[.!?])\s+(?=[A-Z])/.exec(p.textContent.trim());
+            if (!cut || p.textContent.length < 120) return;
+            const rest = document.createElement('span');
+            rest.className = 'rm-rest';
+            rest.textContent = ' ' + p.textContent.trim().slice(cut[0].length);
+            p.replaceChildren(cut[1], rest, make('<button type="button" class="rm-rest-b">More</button>'));
+        });
+    }
+    // The dock beside the picture has a fixed height. Too much in it: long reasons fold. Room left: the parts of it stand
+    // further apart, so no hole stays above the last row
+    function fitDock() {
+        const box = E.dock.firstElementChild, local = q('#mt-local');
+        const step = local && !local.hidden ? q('.mt-local-do', local) || q('.mt-local-top', local) : null;
+        if (step) { if (step.nextElementSibling !== E.moreLocal && step.nextElementSibling) step.after(E.moreLocal); } else E.moreLocal.remove();
+        pieces();
+        const phone = E.mode === 'phone';
+        put(E.dock, 'tight', phone ? '1' : null);
+        put(E.dock, 'air', null);
+        E.dock.style.removeProperty('--rm-air');
+        if (E.mode !== 'wide' || !box.clientHeight) return;
+        const foot = q('.mt-fault:not([hidden]) .mt-fault-foot', box), last = foot && foot.previousElementSibling;
+        const full = () => box.scrollHeight > box.clientHeight + 1;
+        if (full()) { ['1', '1 2', '1 2 3'].some((level) => { put(E.dock, 'tight', level); return !full(); }); return; }
+        const free = last && foot.offsetParent ? foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom : 0;
+        if (free < 90) return;
+        put(E.dock, 'air', '');
+        const left = foot.getBoundingClientRect().top - last.getBoundingClientRect().bottom;
+        E.dock.style.setProperty('--rm-air', Math.max(0, Math.min(56, Math.floor(left / 5))) + 'px');
     }
 
     // ---- the line under the answer: only the sentences that stand nowhere else on the page --------------------------
@@ -492,7 +539,7 @@
         const page = q('#maintenance-page');
         if (page) new MutationObserver((list, self) => { if (build()) { self.disconnect(); paint(); } }).observe(page, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }
-    window.roomLook = { paint: () => paint(), E };
+    window.roomLook = { paint: () => paint(), isCut, E };
     start();
 })();
 // <Jun Kai end>

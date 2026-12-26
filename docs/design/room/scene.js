@@ -164,6 +164,10 @@ window.roomScene = (() => {
         pledge: [hull(flat({ ...AT.pledge, y: AT.pledge.foot })), hull(flat({ x: AT.pledge.x + AT.pledge.w / 2 - 36, y: 0, z: AT.pledge.z - 18, w: 72, h: AT.pledge.foot, d: 44 }))],
         tablets: TABS.map((t) => { const b = P(t.x, 0, t.z), f = (y, z) => [P(t.x - 36, y, t.z + z), P(t.x + 36, y, t.z + z)]; return hull([...f(76, -16), ...f(72, -11), ...f(117, 16), ...f(113, 21), [b[0] - 21, b[1]], [b[0] + 21, b[1]], [b[0], b[1] + 10]]); })
     };
+    // the screens of the stands alone: a foot may be cut off, a screen that matters may not
+    const SCREENS = TABS.map((t) => { const f = (y, z) => [P(t.x - 36, y, t.z + z), P(t.x + 36, y, t.z + z)]; return hull([...f(76, -16), ...f(72, -11), ...f(117, 16), ...f(113, 21)]); });
+    // only the stands that the page knows are drawn, so only these count
+    const shown = (id, known = 3) => (id === 'tablets' ? HULLS.tablets.filter((_, i) => TABS[i].n <= Math.max(1, known)) : HULLS[id]);
     const boxOf = (hs) => { const ps = hs.flat(), xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]); return { l: Math.min(...xs), t: Math.min(...ys), r: Math.max(...xs), b: Math.max(...ys) }; };
     const BOX = Object.fromEntries(ids.map((id) => [id, boxOf(HULLS[id])]));
     const at = (cam, b) => ({ l: b.l * cam.k + cam.x, t: b.t * cam.k + cam.y, r: b.r * cam.k + cam.x, b: b.b * cam.k + cam.y });
@@ -181,7 +185,7 @@ window.roomScene = (() => {
     };
     const seen = (hs, cam) => hs.map((h) => { const o = h.map((p) => [p[0] * cam.k + cam.x, p[1] * cam.k + cam.y]); o.box = boxOf([o]); return o; });
 
-    for (const id of ids) HULLS[id].forEach((h) => { h.box = boxOf([h]); });
+    for (const h of [...ids.flatMap((id) => HULLS[id]), ...SCREENS]) h.box = boxOf([h]);
     const boxes = (k) => (!k ? [] : Array.isArray(k) ? k : [k]);
     // how far a box is from an outline
     const gap = (r, h) => {
@@ -236,15 +240,17 @@ window.roomScene = (() => {
     const onTop = (cam, id) => { const s = AT[id], b = at(cam, BOX[id]); if (id === 'tablets') { const p = P(TABS[2].x, 113, TABS[2].z + 17); return { x: p[0] * cam.k + cam.x, y: p[1] * cam.k + cam.y }; } if (!s) return { x: (b.l + b.r) / 2, y: b.t + 4 * cam.k }; const p = s.w ? P(s.x + s.w / 2, s.y + s.h + (s.foot || 0), s.z + s.d / 2) : P(s.x, s.y + s.h, s.z); return { x: p[0] * cam.k + cam.x, y: p[1] * cam.k + cam.y }; };
     // the sign of a fault: a plate of 40 px on a pole of 16 px. The name of the part stands beside the plate, at the same height
     const signBox = (cam, id) => { const p = onTop(cam, id); return { l: p.x - 20, t: p.y - 56, r: p.x + 20, b: p.y }; };
-    const beside = (sign, s) => [0, 1].flatMap((left) => [0, 6, 12, 18, 24].map((down) => { const x = left ? sign.l - 6 - s.w : sign.r + 6, y = sign.t + 20 - s.h / 2 + down; return { l: x, t: y, r: x + s.w, b: y + s.h, c: left * 30 + down }; }));
+    // Without a plate the name itself is the sign: it stands on the part, its own mark above the middle of the part
+    const beside = (sign, s, plate) => (plate ? [0, 1].flatMap((left) => [0, 6, 12, 18, 24].map((down) => { const x = left ? sign.l - 6 - s.w : sign.r + 6, y = sign.t + 20 - s.h / 2 + down; return { l: x, t: y, r: x + s.w, b: y + s.h, c: left * 30 + down }; }))
+        : [0, 1, 2].flatMap((way) => [0, 8, 16].map((up) => { const x = [sign.l, sign.r - s.w, (sign.l + sign.r - s.w) / 2][way], y = sign.b - 12 - s.h - up; return { l: x, t: y, r: x + s.w, b: y + s.h, c: way * 12 + up }; })));
     const seenPart = (b, w, h) => Math.max(0, Math.min(b.r, w) - Math.max(b.l, 0)) * Math.max(0, Math.min(b.b, h) - Math.max(b.t, 0)) / ((b.r - b.l) * (b.b - b.t));
 
     function solve(cam, sizes, area, deep = 260, one = true) {
-        const { w, h } = area, keep = boxes(area.keepOut), live = ids.filter((id) => id !== 'ai' || sizes.ai), hs = {}, bx = {}, marked = area.sign || area.focus, sign = marked ? signBox(cam, marked) : null;
-        for (const id of live) { hs[id] = seen(HULLS[id], cam); bx[id] = at(cam, BOX[id]); }
+        const { w, h } = area, keep = [...boxes(area.keepOut), ...boxes(area.names)], plate = !!area.sign, live = ids.filter((id) => id !== 'ai' || sizes.ai), hs = {}, bx = {}, marked = area.sign || area.focus, sign = marked ? signBox(cam, marked) : null, post = plate ? sign : null;
+        for (const id of live) { hs[id] = seen(shown(id, area.known), cam); bx[id] = at(cam, BOX[id]); }
         const cuts = (marked && CUTS[marked]) || [], rails = railPts.map((p) => [p[0] * cam.k + cam.x, p[1] * cam.k + cam.y, cuts.includes(p.k) ? 14 : 2.2]), solid = live.filter((id) => id !== 'pc');
         const clear = (r, id, line) => {
-            if (r.l < AIR || r.t < AIR || r.r > w - AIR || r.b > h - AIR || keep.some((k) => meet(r, k, 4)) || (sign && id !== marked && meet(r, sign, 24))) return false;
+            if (r.l < AIR || r.t < AIR || r.r > w - AIR || r.b > h - AIR || keep.some((k) => meet(r, k, 4)) || (post && id !== marked && meet(r, post, 24))) return false;
             const wide = { l: r.l - 3, t: r.t - 3, r: r.r + 3, b: r.b + 3 };
             for (const o of solid) if (meet(r, bx[o], 3) && (o === id ? (id === 'tree' ? touch(r, hs[o][0]) : hs[o].some((q) => touch(r, q))) : hs[o].some((q) => touch(wide, q)))) return false;
             // a name that stands nearer to another part is read as the name of that part
@@ -259,9 +265,9 @@ window.roomScene = (() => {
             // a part that the camera has left, or almost left, has no name
             if (!sizes[id] || seenPart(bx[id], w, h) < 0.6) continue;
             let ok = [];
-            for (const r of id === marked ? beside(sign, sizes[id]) : spots(id, hs[id], bx[id], sizes[id], w, h, one)) { if (clear(r, id)) ok.push(r); if (ok.length === 40) break; }
+            for (const r of id === marked ? beside(sign, sizes[id], plate) : spots(id, hs[id], bx[id], sizes[id], w, h, one)) { if (clear(r, id)) ok.push(r); if (ok.length === 40) break; }
             // the name of the broken part is never missing: rather it covers a quiet part
-            if (id === marked && !ok.length) for (const all of [false, true]) if (!ok.length) ok = beside(sign, sizes[id]).filter((r) => r.l >= AIR && r.r <= w - AIR && !keep.some((k) => meet(r, k, 4)) && (all || !(NEEDS[id] || []).some((o) => hs[o].some((q) => touch(r, q))))).map((r) => ({ ...r, c: r.c + (all ? 1200 : 400) }));
+            if (id === marked && !ok.length) for (const all of [false, true]) if (!ok.length) ok = beside(sign, sizes[id], plate).filter((r) => r.l >= AIR && r.r <= w - AIR && !keep.some((k) => meet(r, k, 4)) && (all || !(NEEDS[id] || []).some((o) => hs[o].some((q) => touch(r, q))))).map((r) => ({ ...r, c: r.c + (all ? 2600 : 2000) }));
             for (const r of ok) {
                 for (const p of rails) if (p[0] > r.l - 2 && p[0] < r.r + 2 && p[1] > r.t - 2 && p[1] < r.b + 2) r.c += p[2];
                 if (!STAGED.has(id) && hs.pc.some((q) => touch(r, q))) r.c += 25;
@@ -314,11 +320,22 @@ window.roomScene = (() => {
 // the usual widths of the names, for a call without sizes
     const USUAL = Object.fromEntries(Object.entries({ tablets: 172, admin: 195, kiosk: 190, database: 168, pc: 84, archive: 193, email: 153, tree: 202, pledge: 228 }).map(([id, w]) => [id, { w, h: 28 }])), LOST = { ...USUAL, kiosk: { w: 172, h: 28 }, tree: { w: 233, h: 28 }, pledge: { w: 262, h: 28 } };
     const memo = new Map();
-    function fit({ w, h, focus = null, keepOut = null, small = false, sizes = focus ? LOST : USUAL, must = [] }) {
-        const key = JSON.stringify([w, h, focus, keepOut, small, sizes, must]), area = { w, h, focus, must, keepOut: small ? null : keepOut };
+    function fit({ w, h, focus = null, keepOut = null, small = false, sizes = focus ? LOST : USUAL, must = null, sign, names = null, known = 3 }) {
+        const key = JSON.stringify([w, h, focus, keepOut, small, sizes, must, sign, names, known]), area = { w, h, focus, must, sign, names, known, keepOut: small ? null : keepOut };
         if (memo.size > 60) memo.clear();
         if (!memo.has(key)) memo.set(key, (!small && focus && near(area, sizes)) || whole(area, small, sizes));
-        return { ...memo.get(key) };
+        const cam = memo.get(key), spot = [w, h, focus, small, sign, known].join('|'), was = stand.get(spot);
+        // other words in the answer are no reason to move the room: the camera stays as long as its view is still good
+        if (was && was !== cam && !small && stays(was, cam, area, sizes)) return { ...was };
+        if (stand.size > 20) stand.clear();
+        stand.set(spot, cam);
+        return { ...cam };
+    }
+    const stand = new Map();
+    const needed = (id, must) => NEEDS[id].filter((o) => !must || must.includes(o));
+    function stays(was, cam, area, sizes) {
+        const { focus: id, must } = area, keep = boxes(area.keepOut), free = (id ? [id, ...needed(id, must)] : ids).flatMap((o) => shown(o, area.known));
+        return was.k > cam.k * 0.88 && !free.some((q) => under(was, q, keep, 4)) && solve(was, sizes, area, 260, 'near').cost < solve(cam, sizes, area, 260, 'near').cost + 130;
     }
     const full = boxOf(Object.values(HULLS).flat());
     // is a part under one of the text boxes? The text goes into the units of the drawing, that is less work
@@ -343,31 +360,40 @@ window.roomScene = (() => {
         }
         return best ? best.cam : top || { k: 0.3, x: 0, y: 0 };
     }
-    // the camera moves in on one part. The part, its sign and the screens that live from it stay in the picture, the rest may leave it
+    // how much of the free height the broken part takes, at best
+    const SHARE = { tree: 0.62, pledge: 0.5, tablets: 0.72 };
+    // the camera moves in on one part. The part, its sign and what gets nothing because of it stay in the picture.
+    // The rest may leave it: at best it is all in or all out
     function near(area, sizes) {
-        const { w, h, focus: id } = area, keep = boxes(area.keepOut), b = BOX[id], k0 = whole({ ...area, focus: null }, false, null).k, need = NEEDS[id].map((o) => HULLS[o][0]), rest = ids.filter((o) => o !== id && o !== 'pc' && !NEEDS[id].includes(o));
-        const inside = (q) => q.l >= AIR && q.t >= AIR && q.r <= w - AIR && q.b <= h - AIR, top = Math.max(0, ...keep.map((r) => r.b));
-        const ends = (CUTS[id] || []).flatMap((k) => RAILS[k].flat().map((p) => P(...p)));
-        let best = null, levels = 0;
-        for (let f = 1.6; f >= 0.9 && levels < 9; f -= 0.035) {
-            // the cut rails are to be followed to their ends
-            const k = Math.min(k0 * f, 1.6), x0 = AIR - b.l * k, x1 = w - AIR - b.r * k, y0 = AIR - b.t * k, y1 = h - AIR - b.b * k, found = [];
+        const { w, h, focus: id, known } = area, keep = boxes(area.keepOut), me = shown(id, known), b = boxOf(me), k0 = whole({ ...area, focus: null, sign: null }, false, null).k, users = needed(id, area.must);
+        const need = users.flatMap((o) => (o === 'tablets' ? SCREENS.filter((_, i) => TABS[i].n <= Math.max(1, known)) : [HULLS[o][0]])), rest = ids.filter((o) => o !== id && o !== 'pc' && !users.includes(o));
+        const inside = (q) => q.l >= AIR && q.t >= AIR && q.r <= w - AIR && q.b <= h - AIR, top = Math.max(0, ...keep.map((r) => r.b)), room = Math.max(60, h - top);
+        const ends = (CUTS[id] || []).filter((k) => users.length && !k.startsWith('d')).flatMap((k) => RAILS[k].flat().map((p) => P(...p)));
+        const best0 = (SHARE[id] || 0.42) * room / (b.b - b.t); let best = null, levels = 0;
+        const level = (k) => {
+            const x0 = AIR - b.l * k, x1 = w - AIR - b.r * k, y0 = AIR - b.t * k, y1 = h - AIR - b.b * k, found = [];
             for (let x = x0; x <= x1; x += 8) for (let y = y0; y <= y1; y += 6) {
-                const cam = { k, x, y }, me = at(cam, b), sign = signBox(cam, id);
-                if (!need.every((n) => inside(at(cam, n.box))) || !inside(sign) || keep.some((r) => meet(sign, r, 4)) || HULLS[id].some((q) => under(cam, q, keep, AIR)) || need.some((q) => under(cam, q, keep, AIR))) continue;
-                let c = Math.abs((me.l + me.r) / 2 / w - 0.5) * 260 + Math.abs(((me.t + me.b) / 2 - top) / Math.max(60, h - top) - 0.6) * 40 - f * 260;
-                for (const o of rest) for (const q of HULLS[o]) if (under(cam, q, keep, 2)) c += 90;
+                const cam = { k, x, y }, m = at(cam, b), sign = signBox(cam, id);
+                if (!inside(sign) || !need.every((n) => inside(at(cam, n.box))) || keep.some((r) => meet(sign, r, 4)) || me.some((q) => under(cam, q, keep, AIR)) || need.some((q) => under(cam, q, keep, AIR))) continue;
+                let c = Math.abs((m.l + m.r) / 2 / w - 0.5) * 260 + Math.abs(((m.t + m.b) / 2 - top) / room - 0.6) * (users.length ? 40 : 150) + (k > best0 ? (k / best0 - 1) * 120 : (1 - k / best0) * 260);
+                for (const o of rest) {
+                    const q = at(cam, BOX[o]), part = seenPart(q, w, h);
+                    c += (NEEDS[id].includes(o) ? 40 : 0) * (1 - part) + (part > 0.04 && part < 0.96 ? 12 : 0);
+                    for (const g of shown(o, known)) if (under(cam, g, keep, 2)) c += 90;
+                }
                 for (const [x2, y2] of ends) if (x2 * k + x < 6 || x2 * k + x > w - 6 || y2 * k + y > h - 9) c += 30;
                 found.push({ c, cam });
             }
-            if (!found.length) continue;
+            if (!found.length) return;
             levels++;
             found.sort((p, q) => p.c - q.c);
             // the best views of this size, and the best ones further left and right: the names may stand better there
             const lanes = new Map(); for (const v of found) if (!lanes.has(v.cam.x)) lanes.set(v.cam.x, v);
             const side = [...lanes.values()], step = Math.max(1, (side.length - 9) / 8), look = new Set([...side.slice(0, 9), ...Array.from({ length: 8 }, (_, i) => side[9 + Math.floor(i * step)]).filter(Boolean), ...found.filter((_, i) => i % 7 === 3).slice(0, 5)]);
-            for (const v of look) { const n = solve(v.cam, sizes, area, 260, 'near').cost, c = v.c + n * 0.25; if (!best || c < best.c) best = { c, cam: { ...v.cam, short: n > 800 } }; }
-        }
+            for (const v of look) { if (best && v.c >= best.c) continue; const n = solve(v.cam, sizes, area, 260, 'near').cost, c = v.c + n * 0.25; if (!best || c < best.c) best = { c, cam: { ...v.cam, short: n > 800 } }; }
+        };
+        for (let k = 1.6; k >= k0 * 0.9 && levels < 12; k *= 0.955) level(k);
+        if (best) for (const f of [1.03, 1.015]) level(best.cam.k * f);
         return best && best.cam;
     }
 

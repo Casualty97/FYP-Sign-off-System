@@ -1617,7 +1617,7 @@ function measureExtents() {
     for (const L of LABELS.values()) {
         L.fw = L.on ? L.w : -1;
         L.fh = L.on ? L.h : -1;
-        if (L.on && !SIGNS.has(L.key)) list.push({ key: L.key, anchor: L.anchor, box: labelBox(L, L.dirs[0], 0, 0) });
+        if (L.on && !SIGNS.has(L.key)) list.push({ key: L.key, anchor: L.anchor, name: L });
     }
     for (const [id, s] of SIGNS) { const b = plateBox(), L = LABELS.get(id); list.push({ key: id, anchor: s.anchor, box: { ...b, r: b.r + (L.on ? L.w : 0) } }); }
     return list;
@@ -1628,6 +1628,8 @@ function boxesNow(ext) {
     for (const [id, p] of Object.entries(PARTS)) if (p.g.visible) out.push({ id, ...boxOf(CORNERS[id].all) });
     for (const e of ext) {
         const [x, y] = toPx(e.anchor);
+        // a name keeps off its own part, so its place depends on how large the part is from here
+        if (e.name) { placeOne(e.name); e.box = labelBox(e.name, e.name.dirs[0], 0, 0); }
         out.push({ id: e.key, name: true, l: x + e.box.l, t: y + e.box.t, r: x + e.box.r, b: y + e.box.b });
     }
     return out;
@@ -1719,6 +1721,8 @@ const viewFns = new Set();
 const chosenIds = () => (chosen ? FOCUS[chosen].filter((id) => PARTS[id].g.visible) : []);
 function focusView() {
     const ids = chosenIds(), also = SEEN[chosen] || [], area = areaNow(), heads = blocks();
+    // a name that was out of the picture until now needs its room too
+    for (const L of LABELS.values()) L.out = false;
     const ext = measureExtents().filter((e) => ids.includes(e.key));
     // the middle of the room that is left under a text as wide as the stage, else the middle of the stage
     const roof = Math.max(0, ...heads.filter((h) => h.t < H * 0.3 && h.r - h.l > W * 0.55).map((h) => h.b));

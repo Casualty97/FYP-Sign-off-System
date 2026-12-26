@@ -214,7 +214,7 @@ html[data-look="room"][data-look] .rm-room .mt-band[data-s="fault"] .mt-band-act
 html[data-look="room"][data-look] .rm-room[data-told] .mt-band-act { display: none; }
 html[data-look="room"][data-look] .rm-room .mt-band .ui-link { color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
 html[data-look="room"][data-look] .rm-room .mt-pill { grid-column: 2; justify-self: start; height: auto; margin-top: 8px; padding: 0; border-radius: 0; background: none; color: var(--c); font-size: 15px; font-weight: 600; }
-html[data-look="room"][data-look] .rm-room .mt-pill i { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-pill i, html[data-look="room"][data-look] .rm-room .mt-pill[data-told] { display: none; }
 
 /* the row of buttons in the top right corner keeps its place, with and without the dock */
 html[data-look="room"][data-look] .rm-room .mt-head-actions { display: flex; align-items: center; gap: 8px; }
@@ -426,6 +426,55 @@ html[data-look="room"][data-look] .rm-dock .mt-cause { grid-template-columns: 76
 html[data-look="room"][data-look] .rm-dock .mt-fault .mt-cause + .mt-cause { margin-top: 2px; }
 html[data-look="room"][data-look] .rm-dock .mt-likely, html[data-look="room"][data-look] .rm-dock .mt-likely.is-low { margin: 0; padding: 0; border-radius: 0; background: none; color: var(--rm-soft); font-size: 13px; font-weight: 400; line-height: 20px; }
 html[data-look="room"][data-look] .rm-dock .mt-fault-foot { margin: auto 0 0; padding: 14px 0 0; border: 0; }
+/* the last row keeps its place at the foot, a longer text goes under it */
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock-in { padding-bottom: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-fault-foot { position: sticky; z-index: 1; bottom: 0; box-sizing: border-box; width: 100%; padding: 12px 0 14px; background: #17413a; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-fault-foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0; border-top: 1px solid var(--rm-line); }
+/* room left in the dock: its parts stand further apart */
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-todo { padding-top: calc(var(--rm-air, 0px) * 0.4); }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-go .mt-go-q { margin-top: 4px; font-size: 22px; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-go .mt-go-why { margin-top: 8px; font-size: 16px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-go .mt-btns { margin-top: calc(20px + var(--rm-air, 0px) * 0.5); }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-known { margin-top: calc(12px + var(--rm-air, 0px)); padding-top: calc(16px + var(--rm-air, 0px)); }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-known :is(h4, .mt-flag) { font-size: 15px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-flag .mt-btn { top: calc(18px + var(--rm-air, 0px)); }
+html[data-look="room"][data-look] .rm-dock[data-air] .rm-causes { margin-top: calc(6px + var(--rm-air, 0px) * 0.2); }
+/* a long reason folds after its first sentence when the dock is full */
+html[data-look="room"][data-look] .rm-rest-b { display: none; margin-left: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--rm-soft); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="1"] .mt-go-why:not([data-open]) .rm-rest { display: none; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="1"] .mt-go-why:not([data-open]) .rm-rest-b { display: inline; }
+/* The database does not answer while an incident is open: the panel about the database comes first, because the answer is
+   about it. Of both panels only what matters now is open */
+html[data-look="room"][data-look] .rm-dock .mt-local-top h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+html[data-look="room"][data-look] .rm-dock .mt-local :is(p, li) { margin: 0; font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do { margin: 12px 0 0; padding: 12px 0 0 !important; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-dock .mt-local-do p.mt-go-k { font-size: 13px; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do p.mt-go-q { margin: 2px 0 0; font-size: 20px; line-height: 1.3; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do p.mt-go-why { margin: 6px 0 0; font-size: 15px; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do :is(.mt-go-dont, .mt-go-tell, .mt-soft) { margin-top: 6px; }
+html[data-look="room"][data-look] .rm-more { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--rm-soft); cursor: pointer; }
+html[data-look="room"][data-look] .rm-more:hover { color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-more::before { content: ""; width: 6px; height: 6px; margin: 0 2px 0 3px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); transition: transform 0.12s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-more[aria-expanded="true"]::before { transform: rotate(135deg); }
+html[data-look="room"][data-look] .rm-dock:not([data-local]) .rm-more ~ .mt-local-part { display: none; }
+html[data-look="room"][data-look] .rm-dock .mt-local-part { margin: 12px 0 0; padding: 0; border: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-local-part h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+html[data-look="room"][data-look] .rm-dock .mt-local-part ul { margin: 0; padding: 0; list-style: none; }
+html[data-look="room"][data-look] .rm-dock[data-rests] #mt-fault-slot { display: none; }
+/* what folds when it still does not fit comes back with "What can still be read" */
+html[data-look="room"][data-look] .rm-dock[data-tight~="1"]:not([data-local]) .mt-local-top h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock[data-tight~="2"]:not([data-local]) :is(.mt-local-top p:nth-of-type(n + 2), .mt-local-do .mt-soft) { display: none; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="3"] .rm-dock-in { padding-top: 10px; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="3"] :is(.mt-known, .mt-local-do) { margin-top: 8px; padding-top: 8px !important; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="3"] .mt-flag .mt-btn { top: 8px; }
+/* of the incident only its name, its fix when one waits, and the way to its file */
+html[data-look="room"][data-look] .rm-dock[data-two] #mt-fault-slot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--rm-line); background: #17413a; flex: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock[data-two] #mt-fault-slot:not(:has(.mt-btn.is-main)) { position: sticky; z-index: 1; bottom: 0; }
+html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault .mt-x, html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault-foot::before { display: none; }
+html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault .mt-fault-head { padding: 0; }
+html[data-look="room"][data-look] .rm-room .rm-dock[data-two] .mt-fault .mt-fault-head strong { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault-body > :not(.mt-todo:has(.mt-btn.is-main:not(:disabled))), html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault-sub { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock[data-two] .mt-fault-foot { padding: 6px 0 14px; }
 html[data-look="room"][data-look] .rm-dock .mt-foot-links .ui-link { font-size: 14px; font-weight: 600; color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
 html[data-look="room"][data-look] .rm-dock .mt-foot-links .mt-false { font-size: 13px; font-weight: 400; color: var(--rm-soft); text-decoration: none; }
 html[data-look="room"][data-look] .rm-dock .mt-foot-links .mt-false:hover { text-decoration: underline; }

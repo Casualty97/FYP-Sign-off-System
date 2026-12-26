@@ -71,16 +71,25 @@
         // "calm" is more than one state: a check that still runs, a kiosk that is closed, or nothing known
         put(answer, 'mark', MARK[s] || (/^Checking/.test(q('strong', answer).textContent) ? 'check' : dot === 'closed' ? 'closed' : 'unknown'));
         put(answer.firstElementChild, 'mark', answer.dataset.mark);
-        const bad = s === 'fault' ? faultPart() : null, lost = LOST[bad] || [], tablets = tabletsOnline();
+        const bad = s === 'fault' ? faultPart() : null, lost = LOST[bad] || [], tablets = tabletsOnline(), list = safe(() => mt.health.find((c) => c.key === 'tablets').detail.devices.length, null);
+        // the same parts as on Maintenance, by its own rule: no AI part while the AI is off, or while the page has not asked yet
+        const noAi = safe(() => !mt.health || !!maintenanceVerdict.nodes(mt.failed ? null : mt.overview, mt.health).ai.gone, true);
         qa('.rs-part', R.scene).forEach((el) => {
             const id = el.dataset.part;
             el.classList.toggle('is-dark', id === bad || lost.includes(id));
             el.classList.toggle('is-dim', !!bad && id !== bad);
-            if (id === 'tablets') put(el, 'online', Math.min(3, tablets || 0));
+            if (id === 'ai') el.toggleAttribute('hidden', noAi);
+            if (id !== 'tablets') return;
+            put(el, 'online', Math.min(3, tablets || 0));
+            // a stand for each tablet the page knows: the list of the health check, else the ones that report. A dark third
+            // stand beside "2 tablets online" would claim a silent tablet that nobody knows about
+            put(el, 'known', list === null && !tablets ? null : Math.max(list || 0, tablets || 0));
         });
         qa('.rs-rail', R.scene).forEach((el) => {
             const edge = safe(() => maintenanceDependencies.EDGES.find((e) => e.key === el.dataset.e), null);
-            el.classList.toggle('is-cut', !!edge && lost.includes(edge.user));
+            // only the lines of the broken part itself are cut: its neighbours still send
+            el.classList.toggle('is-cut', !!edge && edge.provider === bad && lost.includes(edge.user));
+            el.toggleAttribute('hidden', !!edge && edge.key === 'ia' && noAi);
             el.classList.toggle('is-dim', !!bad);
         });
         R.bad = bad;
@@ -133,7 +142,6 @@
         show('pledges', lastDay('pledges', 'pledges?'), (n) => value(n) + ' ' + many(n, 'pledge', 'pledges') + ' today');
     }
 
-    // the camera keeps out of the answer and leaves air at both sides for the numbers. On a narrow page they stand under it
     // too little room beside a long answer: the picture goes under it, as on a phone
     function place() {
         const w = R.room.clientWidth, text = q('#wg-answer > div'), key = [w, text.textContent, R.bad, q('#wg-head-actions').childElementCount].join('|');
@@ -156,6 +164,7 @@
         if (sign) R.sign.style.transform = 'translate(' + Math.round(sign.x) + 'px,' + Math.round(sign.y + R.scene.offsetTop) + 'px)';
     }
 
+    // the camera keeps out of the answer and leaves air at both sides for the numbers. On a narrow page they stand under it
     function camera(w, wide) {
         put(R.room, 'wide', wide ? '' : null);
         const h = R.scene.clientHeight, room = R.room.getBoundingClientRect(), l = wide ? 176 : 0, r = wide ? 172 : 0, range = document.createRange(), text = q('#wg-answer > div');
