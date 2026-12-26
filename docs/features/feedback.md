@@ -50,7 +50,8 @@ Nothing of one visitor reaches the next one (frontend/feedback/js/nextVisitor.js
 - When the kiosk closes, the visit behind the closed screen ends too. The offline screen keeps the visit, so a visitor can go on when the server is back.
 - When the browser's Back button brings the page back from the pledge board, a thank you page that is still open is cleared, and a visit in the middle goes on.
 - The thank you page goes back to the start after 10 minutes without a touch, with the warning of the other pages 30 seconds before.
-- The camera belongs to the camera page. `leaveCamera()` runs when any other page opens: it stops the camera and the countdown. A camera that opens later is closed again. Every step that waits (the face check, the countdown, the pictures of a boomerang, the framed photo) ends with its visitor (`endsWith()`).
+- The camera belongs to the camera page. `leaveCamera()` runs when any other page opens: it stops the camera and the countdown. A camera that opens later is closed again. Every step that waits (the face check, the countdown, the pictures of a boomerang) ends with its visitor (`endsWith()`).
+- A photo that is ready late is nobody's: the framed picture (overlays.js), a saved file name (photo.js), and a photo that the camera app of a tablet hands over after the page went back to the start.
 - When the questions could not be loaded, the page asks again after about 10 seconds. The pause doubles up to 2 minutes and has a random part, so many tablets do not ask at the same moment. The next visitor's details page asks too, unless the last try is less than 10 seconds old. A try without an answer ends after 30 seconds. Once questions are there, the page does not ask again.
 - The thank you page speaks of a photo only when the email has one, and says that it will be sent. The page cannot know whether the email arrives.
 
