@@ -441,6 +441,22 @@ test('old rows are deleted a minute after the start and then every 6 hours, even
     assert.equal(store.cleanUps, 2);
 });
 
+test('a MySQL that is not there a minute after the start: the old rows go a minute after it came, not 6 hours later', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    t.mock.method(console, 'warn', () => {});
+    let calls = 0, fault = 'ECONNREFUSED';
+    const stop = createTracer({ cleanUp: async () => { calls++; if (fault) throw Object.assign(new Error(fault), { code: fault }); } }).startCleanup();
+    const pass = async (ms) => { t.mock.timers.tick(ms); for (let i = 0; i < 10; i++) await Promise.resolve(); };
+    await pass(60 * 1000);
+    await pass(60 * 1000);
+    assert.equal(calls, 2);
+    fault = null;
+    await pass(60 * 1000);
+    await pass(60 * 60 * 1000);
+    assert.equal(calls, 3);
+    stop();
+});
+
 test('each statement gets one value per question mark, and a wall time is checked against when the leaf was made', async () => {
     const made = new Date('2026-12-08T09:00:00.000Z');
     asked.length = 0;

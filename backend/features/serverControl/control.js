@@ -278,9 +278,11 @@ function hibernateNow(reason, { dryRun = false } = {}) {
 // One record of the last kiosk start attempt, shared by the policies (scheduler.js) and the incident fix (aiops/fixes.js),
 // so the two never start the kiosk server twice within the same few minutes
 const START_GAP_MS = 5 * 60 * 1000; // at most one automatic kiosk start in this time
-let lastStartAttemptMs = 0;
-const noteStartAttempt = (at = Date.now()) => { lastStartAttemptMs = at; };
-const lastStartAttempt = () => lastStartAttemptMs;
+// How long ago it was is counted by the running time of this program, so a clock of the PC that is set meanwhile makes that
+// neither longer nor shorter. It is told as a time of the clock as it is now, and as 0 when there was none
+let startAttempt = null;
+const noteStartAttempt = (at = Date.now()) => { startAttempt = performance.now() - (Date.now() - at); };
+const lastStartAttempt = () => (startAttempt === null ? 0 : Math.round(Date.now() - (performance.now() - startAttempt)));
 
 // One kiosk start at a time. A cold start takes up to 30 s, and a second call in that time (the Start kiosk button
 // pressed twice, or the button and a policy together) would start a second kioskServer.js and overwrite

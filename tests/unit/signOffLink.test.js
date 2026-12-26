@@ -521,7 +521,7 @@ test('signing out forgets the way back of a journey, also when the page is kept 
     const code = /\nfunction handleLogout\([\s\S]*?\n\}/.exec(read('core'))[0];
     for (const note of ['The session ended', null]) {
         const state = { hash: '#signoff=7341', state: { signOffAway: true } };
-        const page = vm.createContext({ sessionStorage: { getItem: () => 'staff', clear() {} }, localStorage: { getItem: () => note }, fetch: async () => {}, clearAdminRememberHint() {}, ADMIN_SIGNOUT_NOTE_KEY: 'x',
+        const page = vm.createContext({ sessionStorage: { getItem: () => 'staff', clear() {} }, localStorage: { getItem: () => note }, fetch: async () => {}, clearAdminRememberHint() {}, ADMIN_SIGNOUT_NOTE_KEY: 'x', sessionExpiredHandled: !!note,
             location: { get hash() { return state.hash; }, pathname: '/admin', search: '', reload() {} }, history: { replaceState(next, title, url) { state.state = next; if (url) state.hash = ''; } } });
         page.window = page;
         vm.runInContext(code + '; handleLogout()', page);

@@ -392,7 +392,7 @@ test('the panel has three separate parts with plain names, and says what cannot 
         'Changes that are saved in the database cannot be made now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident fail with an error, or wait without an answer while the database hangs.',
         'Check now still runs, but its result is not saved to the 7 day record.',
         'Detection settings, and Undo or Keep of an Operating Hours change (System Admin only), are kept in files, so they still save. Their audit entries wait on the server PC and go into the audit log once the database answers again.',
-        'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server, but while the database does not work the kiosk server stops again by itself within about 5 minutes.',
+        'Starting the kiosk server on the Operating Hours page (System Admin only) does not stop the admin server. The kiosk server then waits until the database answers. Only when the database answers with a fault, for example that it does not accept the sign in of the kiosk, does it stop again by itself within a minute.',
         'Restarting the app signs every admin out, and signing in again needs the database.'
     ]);
     // a list of names that did not come still says that something cannot be read
