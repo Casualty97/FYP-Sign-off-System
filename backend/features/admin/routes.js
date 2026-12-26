@@ -361,7 +361,7 @@ const PASSPORT_MAX_STAMPS = Object.keys(PASSPORT_STAMP_LABELS).length + Object.k
 function parsePassportMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -1233,7 +1233,7 @@ router.get('/school-summary', auth.requireAuth, auth.requireAdmin, (req, res) =>
         rows.forEach(row => {
             let metadata = {};
             try {
-                metadata = row.metadata ? JSON.parse(row.metadata) : {};
+                metadata = row.metadata ? Object(JSON.parse(row.metadata)) : {}; // <Jun Kai/> a damaged one can hold the word null
             } catch {
                 metadata = {};
             }
