@@ -92,9 +92,8 @@ class Page {
         this.trouble = [];
     }
 
-    // scale: the page is laid out for its real size and painted with fewer pixels. flat: the page has no 3D
-    async start({ url, width, height, scale = 1, gapMs = 100, flat = false, leak = false }) {
-        this.flat = flat;
+    // scale: the page is laid out for its real size and painted with fewer pixels
+    async start({ url, width, height, scale = 1, gapMs = 100, leak = false }) {
         this.profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
         this.chrome = spawn(findChrome(), [
             '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
@@ -102,8 +101,8 @@ class Page {
             '--disable-sync', '--mute-audio', '--hide-scrollbars',
             // the page is always the one in front, as on a real screen
             '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-            // a runner has no graphics card: 3D is drawn by the processor, and a page without 3D is painted without its detour
-            ...(flat ? ['--disable-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']),
+            // a runner has no graphics card: 3D is drawn by the processor
+            '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
             '--ignore-certificate-errors', // the kiosk makes its own certificate
             'about:blank',
         ], { stdio: 'ignore', windowsHide: true });
@@ -251,15 +250,13 @@ class Page {
     // a press of the mouse on nothing, so an admin page is not signed out for being left alone
     stir() { return this.evaluate("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))"); }
 
-    async picture(file) {
-        if (!this.flat) {
-            const { frames } = await this.evaluate('__lab.draw = true, { frames: __lab.frames }');
-            await this.until(`__lab.frames > ${frames} + 1`, 120000);
-        }
+    async picture(file, waitMs = 60000) {
+        const { frames, skipped } = await this.evaluate('__lab.draw = true, { frames: __lab.frames, skipped: __lab.skipped }');
+        if (skipped) await this.until(`__lab.frames > ${frames} + 1`, waitMs);
         try {
-            const { data } = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 }, 120000);
+            const { data } = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 }, waitMs);
             fs.writeFileSync(file, Buffer.from(data, 'base64'));
-        } finally { if (!this.flat) await this.evaluate('__lab.draw = false'); }
+        } finally { await this.until('(__lab.draw = false, true)', 180000); }
     }
 
     async close() {

@@ -49,7 +49,6 @@ const LEGS = {
 };
 const SIZES = { wall: [1920, 1080], tablet: [1280, 800], pulse: [1920, 1080] };
 const SCALE = 0.25, ADMIN_SCALE = 0.5; // painted with a sixteenth and a quarter of the pixels: a runner has no graphics card
-const FLAT = ['pulse', 'dashboard', 'maintenance']; // pages without 3D (and the 2D wall)
 const LOADS = {
     none: { everyMs: 0 },
     day: { everyMs: MINUTE, burst: true, quiet: [0.45, 0.6], devices: 3 },
@@ -189,7 +188,7 @@ async function makeAdmin(conn) {
 }
 
 async function openAdminPage(page, name, account) {
-    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE, flat: FLAT.includes(name) });
+    await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE });
     keepToHalf(await page.processes());
     if (!await page.until("!!document.getElementById('login-form') && typeof handleLogin === 'function'", 60000)) throw new Error('the sign in card did not show');
     await sleep(1500);
@@ -309,7 +308,9 @@ async function main() {
         const parameters = JSON.parse(fs.readFileSync(defaults, 'utf8'));
         parameters.treeParameters.treeDisplayMode = leg.wall || '3d';
         const policies = leg.policies && { 'kiosk-schedules.json': { schedules: leg.policies, last_updated: null }, 'server-control-mode.json': { mode: 'auto', updated_by: 'long run lab', last_updated: null } };
-        const copy = parts.makeCopy({ pages: true, settings: { 'parametersConfig.json': parameters, ...policies } });
+        // a mail account that exists nowhere: a letter is made for every visitor, and the guard writes it down instead of sending it
+        const mail = { provider: 'custom', senderEmail: `long-run@${lab.MAIL_DOMAIN}`, custom: { host: '127.0.0.1', port: 2525, secure: false, user: 'long-run', pass: crypto.randomBytes(12).toString('hex') } };
+        const copy = parts.makeCopy({ pages: true, settings: { 'parametersConfig.json': parameters, 'emailConfig.json': mail, ...policies } });
         const clock = (leg.clock || []).map(([at, to]) => ({ at: startedAt + at * MINUTE, to }));
         const moveClock = () => { while (clock.length && now() >= clock[0].at) { const { to } = clock.shift(); setClock(Date.parse(to)); say(`the clock of the runner is now ${to}`); } };
         moveClock();
@@ -335,7 +336,7 @@ async function main() {
                 else {
                     const [width, height] = SIZES[name];
                     const url = { wall: leg.wall === '2d' ? `${kiosk.base}/tree` : `${kiosk.base}/3dTree`, tablet: `${mainServer.base}/feedback`, pulse: `${kiosk.base}/pulse` }[name];
-                    await page.start({ url, width, height, scale: SCALE, flat: FLAT.includes(name) || (name === 'wall' && leg.wall === '2d'), leak: (leg.pageLeak || []).includes(name) });
+                    await page.start({ url, width, height, scale: SCALE, leak: (leg.pageLeak || []).includes(name) });
                     keepToHalf(await page.processes());
                 }
                 say(`page ${name} is open`);
@@ -410,11 +411,13 @@ async function main() {
             fs.appendFileSync(outFile('.jsonl'), JSON.stringify(row) + '\n');
             if (!pictured && number >= 2) {
                 pictured = true;
-                for (const [name, page] of pages) { try { await page.picture(outFile(`-${name}.jpg`)); } catch { /* no picture */ } }
+                for (const [name, page] of pages) if (name !== 'wall' || leg.wall !== '3d') { try { await page.picture(outFile(`-${name}.jpg`)); } catch (e) { meta.notes.push(`${name}: no picture (${e.message})`); } }
             }
             if (number++ % 15 === 0) say(`row ${number}: main ${row.server.main.after ? row.server.main.after.heapMb : '?'} MB heap, ${row.db.signOffs} sign offs, ${row.db.connected} connections, reading took ${row.tookMs} ms`);
         }
         await snapshots('last');
+        // the 3D tree needs minutes for one picture without a graphics card: now nothing waits for it
+        if (leg.wall === '3d' && pages.has('wall') && !pages.get('wall').gone) { try { await pages.get('wall').picture(outFile('-wall.jpg'), 420000); } catch (e) { meta.notes.push(`wall: no picture at the end (${e.message})`); } }
         // the comparison needs much memory for a moment, so each one is its own process
         for (const [kind, name] of processes()) {
             const [first, last] = ['first', 'last'].map((when) => path.join(copy, `${kind}-${name}-${when}.heapsnapshot`));
