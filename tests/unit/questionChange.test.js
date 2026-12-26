@@ -287,9 +287,9 @@ test('the card is drawn with the first choice picked, and it follows every key',
 test('a slow answer never lands on the card of another question, and it is told all the same', async () => {
     const now = { question_text: OLD, display_order: 2, is_required: false, is_active: true };
     for (const [reply, told, leave] of [
-        [{ status: 409, success: false, now }, 'Nothing was saved. This question was changed in the meantime: it is optional now.', 'cancel'],
-        [{ status: 409, success: false, now }, 'Nothing was saved. This question was changed in the meantime: it is optional now.', 'other'],
-        [{ status: 500, success: false, error: 'Database error: x' }, 'Database error: x', 'other'],
+        [{ status: 409, success: false, now }, `The change of "${OLD}" was not saved. This question was changed in the meantime: it is optional now.`, 'cancel'],
+        [{ status: 409, success: false, now }, `The change of "${OLD}" was not saved. This question was changed in the meantime: it is optional now.`, 'other'],
+        [{ status: 500, success: false, error: 'Database error: x' }, `The change of "${OLD}" was not saved. Database error: x`, 'other'],
         [{ success: true, replaced: true }, 'Saved as a new question. The old one is turned off and keeps its answers. Tablets show it after their page is loaded again.', 'other']
     ]) {
         const page = editCard(SAVED), form = page.part('edit-question-form');
@@ -367,7 +367,7 @@ test('a question that was deleted meanwhile keeps the typed words on the card, a
     late.during = () => { late.open = false; };
     late.reply = { status: 409, success: false, now: { ...late.values(), question_text: 'x' } };
     await late.save();
-    assert.deepEqual(plain(late.told), [['error', 'Nothing was saved. This question was changed in the meantime: it says "x" now.']]);
+    assert.deepEqual(plain(late.told), [['error', `The change of "${OLD}" was not saved. This question was changed in the meantime: it says "x" now.`]]);
 });
 
 test('a list that is loaded again keeps what was typed and still knows what the card was opened with', async () => {

@@ -133,7 +133,7 @@ const questionNews = (was, now) => 'This question was changed in the meantime: '
 // not touched shows what is saved now, so the next Save does not take it back by accident
 async function questionChangedMeanwhile(id, was, now) {
     await loadQuestionManagementData();
-    if (!questionCardIsOpen(id)) return setQuestionStatus('error', 'Nothing was saved. ' + questionNews(was, now));
+    if (!questionCardIsOpen(id)) return setQuestionStatus('error', `The change of "${was.question_text}" was not saved. ${questionNews(was, now)}`);
     const typed = questionEditValues();
     const isThere = [...window.questionsDataMap.values()].some((q) => q.id !== id && q.is_active && sameQuestionField('question_text', q.question_text, typed.question_text));
     Object.keys(typed).forEach((key) => { if (sameQuestionField(key, typed[key], was[key])) typed[key] = now[key]; });
@@ -670,7 +670,7 @@ async function handleEditQuestion(event, questionId) {
         errorDiv.style.display = 'block';
     } finally {
         questionsSaving.delete(questionId); // <Jun Kai/>
-        if (!errorDiv.isConnected && errorDiv.style.display === 'block') setQuestionStatus('error', errorDiv.textContent); // <Jun Kai/> its card is gone
+        if (!errorDiv.isConnected && errorDiv.style.display === 'block') setQuestionStatus('error', `The change of "${seen.question_text}" was not saved. ${errorDiv.textContent}`); // <Jun Kai/> its card is gone
     }
 }
 
