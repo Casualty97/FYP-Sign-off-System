@@ -14,7 +14,7 @@ const rfFindFields = () => document.querySelectorAll('#mt-journey-in .rf-find in
 // opener: the button that gets the keyboard back when the sheet closes
 function rfFindOpen(opener) {
     const dialog = document.getElementById('mt-journey'), now = rfNow(), today = soFields(now).day;
-    if (!dialog || dialog.open) return;
+    if (!dialog) return;
     rf.html.delete(document.getElementById('mt-journey-in')); // the fields start empty again
     // asked: the question that is out. list: the last answer. row and scroll: the place in the list while a journey is open
     rf.find = {
@@ -89,8 +89,11 @@ function rfPaintFind() {
 
 // closing a journey that was opened from the list: back to the same place in it
 function rfFindBack() {
-    const f = rf.find, inner = document.getElementById('mt-journey-in'), row = f.list.rows.findIndex((t) => String(t.id) === f.row);
-    if (row >= 0 && rf.openTrace) { f.list.rows[row] = rf.openTrace; f.row = String(rf.openTrace.id); } // read again meanwhile
+    const f = rf.find, inner = document.getElementById('mt-journey-in'), read = rf.openTrace;
+    if (read) { // it was read again meanwhile
+        f.list.rows = f.list.rows.map((t) => (String(t.id) === f.row ? read : t));
+        f.row = String(read.id);
+    }
     rf.openId = null;
     rf.openTrace = null;
     rf.asked = null;
@@ -123,20 +126,21 @@ function rfFoundHead(list) {
     return [soWhen(data.from, now) + ' to ' + soWhen(data.to, data.from), of > n || of === null ? part + (n === 1 ? ' is shown' : ' are shown') : part + (n === 1 ? ' sign off' : ' sign offs')];
 }
 
-function rfFoundRow(t, ref) {
-    const row = soRow(t, ref);
+function rfFoundRow(t, ref, data) {
+    const row = soRow(t, ref, data);
     return '<button type="button" class="rf-row" data-kind="' + row.kind + '" data-trace="' + miEsc(t.id) + '" title="Open the journey of this feedback">'
         + '<i></i><time>' + (row.day ? '<small>' + miEsc(row.day) + '</small> ' : '') + miEsc(row.time) + '</time><b>' + miEsc(row.title) + (row.missing ? ' <small>' + miEsc(row.missing) + '</small>' : '') + '</b>'
         + '<span>' + miEsc(row.took) + '</span></button>';
 }
 
-// the rows, and between them each stretch in which the kiosk recorded nothing: the nearest first, or in the order of the day
+// the rows, and between them each stretch in which the kiosk recorded nothing: the nearest first. All of a stretch come after its
+// beginning, so the nearest first is the order of the day there
 function rfFoundRows({ kind, query, data, rows, next }) {
-    const near = kind !== 'all', ref = kind === 'newest' ? miMs(data.at) : near ? query.at : data.from, last = next ? miMs(rows.at(-1).received_at) : Infinity;
-    const place = (from, to) => (near ? Math.max(0, from - ref, ref - to) : from), holes = data.recording ? data.recording.holes : [];
+    const ref = kind === 'newest' ? miMs(data.at) : kind === 'near' ? query.at : data.from, times = rows.map((t) => miMs(t.received_at)), last = next ? times.at(-1) : Infinity;
+    const place = (from, to) => Math.max(0, from - ref, ref - to), holes = data.recording ? data.recording.holes : [];
     return [
-        ...rows.map((t) => [place(miMs(t.received_at), miMs(t.received_at)), rfFoundRow(t, ref)]),
-        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to ?? Infinity), '<p class="rf-hole">' + miEsc(holeText(h, ref)) + '</p>'])
+        ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, ref, data)]),
+        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-hole">' + miEsc(holeText(h, ref, times)) + '</p>'])
     ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('');
 }
 
