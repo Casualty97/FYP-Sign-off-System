@@ -59,7 +59,7 @@ function switchParameterTab(tabId) {
 let parameterSnapshot = new Map();
 
 function parameterControls() {
-    return [...document.querySelectorAll('#parameter-adjustment-page [data-pa-group] :is(input, select, textarea)')]
+    return [...document.querySelectorAll('#parameter-adjustment-page [data-pa-group] :is(input, select, textarea), #tree-adjustment-page :is(input, select, textarea)[id]')] // Tree Settings shares the save
         .filter((control) => control.type !== 'file');
 }
 
@@ -71,9 +71,57 @@ function parameterControlValue(control) {
     return control.type === 'checkbox' || control.type === 'radio' ? control.checked : control.value;
 }
 
-function takeParameterSnapshot() {
-    parameterSnapshot = new Map(parameterControls().map((control) => [parameterControlKey(control), parameterControlValue(control)]));
+const parameterValues = () => new Map(parameterControls().map((control) => [parameterControlKey(control), parameterControlValue(control)]));
+
+let parameterLoaded = {}, parameterForm = {}; // the settings as the server gave them, and what the form made of them
+function takeParameterSnapshot(config) {
+    parameterSnapshot = parameterValues();
+    parameterLoaded = config;
+    parameterForm = collectParameterForm();
     updateParameterChanges();
+}
+
+// what this page changed, for the save (uiOnlyChanged in uiKit.js)
+function changedParameters() {
+    const flat = (groups) => Object.fromEntries(Object.entries(groups).flatMap(([group, values]) => Object.entries(values || {}).map(([key, value]) => [`${group}.${key}`, value])));
+    const { seen, ...changed } = uiOnlyChanged(flat(parameterForm), flat(collectParameterForm()), flat(parameterLoaded));
+    const groups = { seen };
+    for (const [name, value] of Object.entries(changed)) (groups[name.split('.')[0]] ||= {})[name.split('.')[1]] = value;
+    return groups;
+}
+
+function setParameterControl(control, values) {
+    const value = values.get(parameterControlKey(control));
+    if (value === undefined || value === parameterControlValue(control)) return;
+    control[control.type === 'checkbox' || control.type === 'radio' ? 'checked' : 'value'] = value;
+    control.dispatchEvent(new Event('input', { bubbles: true })); // the previews and the numbers beside a slider
+}
+
+// a setting in the words of the page: step, heading, label
+function parameterControlName(control) {
+    let heading = control.closest('.ui-field');
+    while (heading && !heading.matches('.pa-subhead')) heading = heading.previousElementSibling;
+    return [control.closest('[data-pa-group]')?.dataset.paName, heading?.textContent, control.labels[0]?.textContent || control.getAttribute('aria-label')]
+        .filter(Boolean).map((text) => text.trim()).join(', ');
+}
+
+// Somebody else saved in between: the form takes what is saved now and keeps the changes of this page. The admin is asked about
+// what both changed. Gives false when the admin goes back: then the form and what it was opened with are as before
+async function takeSavedParameters(saved) {
+    const older = [parameterSnapshot, parameterLoaded, parameterForm], before = parameterSnapshot, mine = parameterValues();
+    populateParameterForm(saved);
+    const now = parameterSnapshot, at = (values, control) => values.get(parameterControlKey(control));
+    const changed = parameterControls().filter((control) => at(mine, control) !== at(before, control));
+    const both = changed.filter((control) => ![at(before, control), at(mine, control)].includes(at(now, control)));
+    const words = (control, values) => [...(control.options || [])].find((option) => option.value === at(values, control))?.textContent.trim() ?? at(values, control);
+    changed.forEach((control) => setParameterControl(control, mine));
+    const yours = both.length ? await uiKeepWhich(both.map((control) => ({ name: parameterControlName(control), before: words(control, before), now: words(control, now), mine: words(control, mine) }))) : [];
+    if (yours) both.forEach((control, i) => { if (!yours[i]) setParameterControl(control, now); });
+    else {
+        [parameterSnapshot, parameterLoaded, parameterForm] = older;
+        parameterControls().forEach((control) => setParameterControl(control, mine));
+    }
+    return Boolean(yours);
 }
 
 function updateParameterChanges() {
@@ -86,6 +134,7 @@ function updateParameterChanges() {
         if (!parameterSnapshot.has(key) || parameterSnapshot.get(key) === parameterControlValue(control)) return;
         if (control.type === 'radio' && !control.checked) return; // a radio pair counts once
         const group = control.closest('[data-pa-group]');
+        if (!group) return; // Tree Settings has its own line
         changed.set(group, (changed.get(group) || 0) + 1);
     });
     page.querySelectorAll('button[data-pa-step]').forEach((button) => {
@@ -744,7 +793,7 @@ function populateParameterForm(config) {
     setInputValue('archive-archiveAfterDays', archive.archiveAfterDays || 90);
     setInputValue('archive-keepRecentFeedbackCount', archive.keepRecentFeedbackCount || 0);
     // <Jun Kai start>
-    takeParameterSnapshot();
+    takeParameterSnapshot(config);
     updateParameterPreview();
     // <Jun Kai end>
 }
@@ -964,14 +1013,19 @@ async function uploadParameterBackground() {
     }
 }
 
-async function saveParameters() {
+async function saveParameters(tries = 0) { // <Jun Kai/> tries
     try {
         setParameterStatus('Saving parameters...', 'info');
         // <Jun Kai start>
         const back = await uiFileIsBack('pa-problem', '/api/admin/parameters', loadParameters);
         if (back) return setParameterStatus(back, 'error');
+        const whole = !document.getElementById('pa-problem').hidden; // a damaged file is written new, with every setting
+        const payload = whole ? collectParameterForm() : changedParameters();
+        if (!whole && !Object.keys(payload.seen).length) {
+            populateParameterForm(parameterLoaded);
+            return setParameterStatus('Nothing was saved, because there is no change on this page.', 'info');
+        }
         // <Jun Kai end>
-        const payload = collectParameterForm();
         const response = await fetch('/api/admin/parameters', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -979,30 +1033,13 @@ async function saveParameters() {
             body: JSON.stringify(payload)
         });
         const data = await response.json();
+        // <Jun Kai start>
+        if (data.changed && !(await takeSavedParameters(data.parameters))) return setParameterStatus('Nothing was saved. Your changes are still on this page.', 'info');
+        if (data.changed && tries < 3) return await saveParameters(tries + 1);
+        // <Jun Kai end>
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to save parameters');
 
-        // Save the layout category explicitly so newer layout controls persist even
-        // if the running main save endpoint has not been restarted yet.
-        const layoutResponse = await fetch('/api/admin/parameters/layoutSettings', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify(payload.layoutSettings)
-        });
-        const layoutData = await layoutResponse.json();
-        if (!layoutResponse.ok || !layoutData.success) {
-            if (layoutResponse.status === 404 && String(layoutData.error || '').includes('layoutSettings')) {
-                populateParameterForm(withLandingLayoutDefaults({
-                    ...(data.parameters || {}),
-                    layoutSettings: payload.layoutSettings
-                }));
-                setParameterStatus('Parameters saved. Restart the Node server once so start screen layout can persist after resets.', 'info');
-                return;
-            }
-            throw new Error(layoutData.error || 'Failed to save start screen layout');
-        }
-
-        populateParameterForm(withLandingLayoutDefaults(layoutData.parameters || data.parameters || {}));
+        populateParameterForm(data.parameters || {}); // <Jun Kai/> one request: it holds the layout of the start screen too
         for (const id of ['pa-problem', 'treeadj-problem']) uiFileProblem(id, null); // <Jun Kai/> the file is new now
         setParameterStatus('Parameters and start screen layout saved successfully.', 'success');
     } catch (error) {

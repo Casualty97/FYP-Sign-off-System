@@ -853,7 +853,7 @@ async function vaSaveSettings(event) {
         return;
     }
     if (!(await vaConfirmRisk(result.settings))) return; // <Jun Kai/>
-    await vaPutSettings(result.settings, '');
+    await vaPutSettings({ ...result.settings, seen: JSON.parse(vaFilledJson) }, '');
 }
 
 // <Jun Kai start>

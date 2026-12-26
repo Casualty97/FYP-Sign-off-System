@@ -20,6 +20,7 @@ const live = require('./live'); // <Jun Kai/>
 const { cpuInfo } = require('./collect');
 const { hourlyDisk } = require('./diskPoints');
 const { logAudit } = require('../../core/audit');
+const { changedMeanwhile } = require('../../core/olderPage');
 
 const router = express.Router();
 const all = (sql, params) => new Promise((resolve, reject) => db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))));
@@ -264,8 +265,9 @@ router.get('/settings', auth.requireAuth, (req, res) => {
 
 // { intervalSeconds, retentionDays, forecastHours }, and with alerts (as below) the whole file, which also repairs a broken one
 router.put('/settings', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
-    const result = settings.validate(req.body);
+    const result = settings.validate(req.body?.seen ? { ...settings.read(), ...req.body } : req.body); // <Jun Kai/> seen: only what was changed
     if (result.error) return res.status(400).json({ success: false, error: result.error });
+    if (changedMeanwhile(res, req.body, settings.read())) return; // <Jun Kai/>
     const lines = req.body.alerts === undefined ? { alerts: null } : settings.validateAlerts(req.body.alerts);
     if (lines.error) return res.status(400).json({ success: false, error: lines.error, field: lines.field });
     try {
@@ -280,6 +282,7 @@ router.put('/settings', auth.requireAdmin, (req, res) => { // <Jun Kai/> System 
 router.put('/alert-lines', auth.requireAdmin, (req, res) => {
     const result = settings.validateAlerts(req.body && req.body.alerts);
     if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
+    if (changedMeanwhile(res, req.body.alerts, settings.readAlerts())) return;
     try {
         settings.writeAlerts(result.alerts);
         logAudit('HARDWARE_ALERT_LINES_UPDATE', req.session.user.username, 'hardware', null, req);

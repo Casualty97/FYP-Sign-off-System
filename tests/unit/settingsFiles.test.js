@@ -1166,7 +1166,7 @@ function hold(t, name) {
 test('the settings pages say why they show the built in settings, and never save those over the real ones', async (t) => {
     const { page, elements, windows, net, parts } = openPage();
     vm.runInContext(`const said = {}; function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {}
-        function populateParameterForm() {} function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function withLandingLayoutDefaults(p) { return p; }
+        function populateParameterForm() {} function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function changedParameters() { return { feedbackMessages: {}, seen: { 'feedbackMessages.thankYouTitle': 'Ours' } }; }
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const badgeTemplateState = {}; const DEFAULT_BADGE_EMAIL_BADGES = []; function prepareBadgeEmailPage() {} function populateBadgeTemplatePicker() {} function renderBadgeTemplateForm() {}
         function readCurrentBadgeTemplateForm() {} function setBadgeTemplateStatus(type, text) { said.last = text; }
@@ -1256,8 +1256,8 @@ test('Tree Settings never saves or resets with the built in settings while the r
         function treeAdjPending() { return { groups: pending, folds: ['one'] }; } function treeAdjSnapshot() { return form.title; } function treeAdjRestore(title) { form.title = title; }
         function treeAdjShowBar(text) { bar = text; } let saved = ''; async function treeAdjReadSaved() { saved = form.title; } function treeAdjChangeMap() { return { one: [] }; } function treeAdjNamed() { return []; } function treeAdjFoldName(x) { return x; }
         async function resetOne() { did.push('reset'); await put('Reset'); }
-        let toast = ''; function showNotification(text) { toast = text; } function treeAdjMode() { return '3d'; } function treeAdjRenderWall() {} function withLandingLayoutDefaults(p) { return p; }
-        function collectParameterForm() { did.push('canopy'); return { feedbackMessages: { thankYouTitle: form.title }, layoutSettings: {} }; }
+        let toast = ''; function showNotification(text) { toast = text; } function treeAdjMode() { return '3d'; } function treeAdjRenderWall() {} function collectParameterForm() { did.push('canopy'); return { feedbackMessages: { thankYouTitle: form.title }, layoutSettings: {} }; }
+        function changedParameters() { return { ...collectParameterForm(), seen: { 'feedbackMessages.thankYouTitle': 'Ours' } }; }
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const canopy = { id: 'canopy', run: () => saveParameters(), owns: () => false };
         window.loadParameters = loadParameters; window.resetOne = resetOne;

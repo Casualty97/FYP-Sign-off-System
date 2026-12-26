@@ -217,7 +217,7 @@ test('while the database is down nothing is claimed that needs it, and what is k
     const calls = [...NEED.map((route) => [route, {}]), ['POST /api/admin/users', USER], ['PUT /api/admin/users/5', { username: 'another', full_name: 'A', role: 'IT_staff' }], ['POST /api/admin/overlays', overlay()],
         ['POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/questions/8', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/countdown-management', { countdown_seconds: 5 }],
         ['PUT /api/pledgeboard/admin/pledges/7/status', { status: 'approved' }], ['POST /api/admin/saved-themes', { theme_name: 'Ours', theme_data: { a: 1 } }], ['POST /api/admin/vips', { name: 'Mei' }]];
-    calls.push(['PATCH /api/admin/lost-found-reports/3/status', { status: 'resolved' }], ['POST /api/admin/lost-found-reports/3/contact', { password: 'x' }], ['POST /api/admin/lost-found-reports/export.csv', { password: 'x' }], ['POST /api/admin/decrypt-email', { feedbackId: 7, password: 'x' }], ['POST /api/admin/verify-password', { password: 'x' }],
+    calls.push(['PATCH /api/admin/lost-found-reports/3/status', { status: 'resolved', from: 'new' }], ['POST /api/admin/lost-found-reports/3/contact', { password: 'x' }], ['POST /api/admin/lost-found-reports/export.csv', { password: 'x' }], ['POST /api/admin/decrypt-email', { feedbackId: 7, password: 'x' }], ['POST /api/admin/verify-password', { password: 'x' }],
         ['POST /api/admin/download-excel', { password: 'x' }]);
     for (const [route, body] of calls) {
         const { status, text } = await send(route, body);

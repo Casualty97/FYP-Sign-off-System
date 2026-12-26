@@ -117,6 +117,30 @@ async function uiFileIsBack(id, url, load) {
 }
 // <Jun Kai end>
 
+// <Jun Kai start> An older page never undoes what somebody else saved: a save sends only what was changed on this page, and in
+// seen what those settings were when it opened. The server answers 409 when one of them is something else now.
+// before and now: the values of the form when it opened and now. loaded: the settings as the server gave them
+function uiOnlyChanged(before, now, loaded = before) {
+    const names = Object.keys(now).filter((name) => JSON.stringify(now[name]) !== JSON.stringify(before[name]));
+    const pick = (from) => Object.fromEntries(names.map((name) => [name, from[name] ?? null]));
+    return { ...pick(now), seen: pick(loaded) };
+}
+
+// Asked when this page and somebody else changed the same setting. rows: { name, before, now, mine } in the words of the page.
+// What is saved stays picked until the admin picks the other one. Gives a list with true for each of yours, or null for Go back
+async function uiKeepWhich(rows) {
+    const content = document.createElement('div');
+    content.className = 'va-dialog-body ui-clash';
+    const words = (value) => (String(value ?? '') === '' ? 'nothing' : `<b>${escapeHtmlSafe(value)}</b>`);
+    const choice = (i, value, text) => `<label><input type="radio" name="ui-clash-${i}" value="${value}"${value === 'now' ? ' checked' : ''}><span>${text}</span></label>`;
+    content.innerHTML = rows.map((row, i) => `<fieldset><legend>${escapeHtmlSafe(row.name)}</legend><p>When you opened this page: ${words(row.before)}</p>
+        ${choice(i, 'now', `Keep what is saved now: ${words(row.now)}`)}${choice(i, 'mine', `Save yours: ${words(row.mine)}`)}</fieldset>`).join('');
+    const yes = await uiConfirm({ title: 'Somebody else changed the same', message: 'Nothing is saved yet. Choose what to keep. Go back leaves your changes on the page.',
+        content, confirmText: 'Save these choices', cancelText: 'Go back' });
+    return yes ? rows.map((row, i) => content.querySelector(`[name="ui-clash-${i}"][value="mine"]`).checked) : null;
+}
+// <Jun Kai end>
+
 // <Jun Kai start>
 // The "i" button (admin redesign): a small round button beside a card title or a control. A click opens a short note
 // about that card, right beside the button; Esc, a click anywhere else or another "i" closes it. The long explaining
@@ -249,7 +273,7 @@ window.addEventListener('resize', () => { if (uiInfoOpenButton) placeUiInfo(); }
 //   await uiAlert({ title: 'Could not save', message: 'The server did not answer.' }); // only when it must be read; else showNotification
 // Texts are set as plain text (line breaks kept), never as HTML.
 function uiDialog(options, input) {
-    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false } = options || {};
+    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false, content = null } = options || {};
     return new Promise((resolve) => {
         const opener = document.activeElement;
         const id = `ui-dialog-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -266,6 +290,7 @@ function uiDialog(options, input) {
             </div>
         </form>`;
         dialog.querySelector('h3').textContent = title;
+        if (content) dialog.querySelector('.va-dialog-foot').before(content);
         if (message) dialog.querySelector('.ui-dialog-text').textContent = message;
         dialog.querySelector('[data-ui-ok]').textContent = confirmText;
         const cancelButton = dialog.querySelector('[data-ui-cancel]');

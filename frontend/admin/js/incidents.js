@@ -1229,7 +1229,8 @@ function incidentsConfirmRisk(check) {
 
 async function saveIncidentSettings() {
     if (incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsSettingsData) return;
-    const payload = readIncidentSettings();
+    const form = readIncidentSettings();
+    const payload = incidentsSettingsData.problem ? form : uiOnlyChanged(JSON.parse(incidentsDrawerSnapshot), form, incidentsSettingsData.settings);
     const buttons = [document.getElementById('incidents-settings-save'), document.getElementById('incidents-settings-cancel')].filter(Boolean);
     incidentsSettingsBusy = true;
     buttons.forEach((b) => { b.disabled = true; });
