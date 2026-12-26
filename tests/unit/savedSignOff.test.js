@@ -27,6 +27,15 @@ const page = vm.createContext({
 });
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceSubmissions.js'), 'utf8'), page);
 
+// the two lines about the leaf and the email that the server sends with the row, a while after the sign off. The feedback
+// itself is still there, the rest cannot be read
+async function nowOf(row, since = 60000) {
+    const { RECORD_SQL, now } = require('../../backend/features/trace/signOffNow');
+    const at = +new Date(row.committed_at || row.received_at);
+    const run = async (sql) => { if (sql !== RECORD_SQL) throw new Error('down'); return [{ id: row.feedback_id, is_active: 1, comment: '', created_at: new Date(at), email_sent_at: null }]; };
+    return now({ ...row, received_at: new Date(at), committed_at: row.committed_at ? new Date(at) : null }, { run, now: () => at + since, settings: { read: () => ({}) }, wall: () => ({ state: 'off' }), systemAdmin: true });
+}
+
 const kiosks = [];
 test.after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
 
@@ -189,13 +198,13 @@ test('an email that was due and never ended is not known, and one that was not d
     const kiosk = open({ settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
     await signOff(kiosk);
     assert.equal(kiosk.table[0].email_state, 'none');
-    const line = (email_state, since = 60000) => page.rfEmail({ email_state, email_ms: null }, since)[2];
-    assert.equal(line('none'), 'No thank you email. The visitor left no email address, or the email is switched off in settings.');
-    assert.equal(line('queued', 1000), 'The thank you email is on its way to the mail server.');
-    assert.equal(line('queued'), 'A thank you email was due, but whether it was sent was not recorded.');
-    assert.equal(line(null, 1000), 'No thank you email recorded yet.');
-    assert.equal(line(null), 'No thank you email recorded, so it is not known whether one was sent.');
-    assert.equal(line('sent'), 'The mail server took the thank you email.');
+    const line = async (email_state, since) => (await nowOf({ feedback_id: 1, outcome: 'saved', committed_at: 1500, email_state, email_ms: null }, since)).email.text;
+    assert.equal(await line('none'), 'None was due. The visitor gave no email address, or the thank you email is switched off.');
+    assert.equal(await line('queued', 1000), 'On its way to the mail server.');
+    assert.equal(await line('queued', 151000), 'One was due, but whether it was sent is not recorded.');
+    assert.equal(await line(null, 1000), 'Nothing is recorded about it yet.');
+    assert.equal(await line(null), 'Nothing is recorded about it, so it is not known whether one was sent.');
+    assert.match(await line('sent'), /^The mail server took it\. /);
     const c = require('../../backend/features/maintenance/impact').countJourneys([{ outcome: 'saved', feedback_id: 1, email_state: 'queued' }]);
     assert.deepEqual([c.emailsSent, c.emailsFailed, c.emailsUnknown], [0, 0, 1]);
     const { countJourneys } = require('../../backend/features/maintenance/impact');
@@ -443,31 +452,37 @@ test('the page and the server read every kind of row the same way', () => {
     assert.equal(saveState({ outcome: 'client_gone', feedback_id: null, line_ms: null, save_ms: null }), 'unknown', 'it still waited in the line');
 });
 
-test('the journey says what the server sent, not what the visitor saw', () => {
+test('the journey says what the server sent, not what the visitor saw', async () => {
     const base = { id: 1, received_at: 1000, committed_at: 1500, line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, email_state: 'sent', email_ms: 900 };
-    const text = (row) => page.rfSheet({ ...base, ...row }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    assert.match(text({ outcome: 'saved', feedback_id: 43 }), /answer that the feedback is saved\. Whether the visitor saw it is not recorded\./);
-    const error = text({ outcome: 'error', feedback_id: 43, email_state: null });
+    const rf = vm.runInContext('rf', page);
+    const text = async (more) => {
+        const row = { ...base, ...more };
+        rf.now = await nowOf(row);
+        return page.rfSheet(row).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    };
+    assert.match(await text({ outcome: 'saved', feedback_id: 43 }), /answer that the feedback is saved\. Whether the visitor saw it is not recorded\./);
+    const error = await text({ outcome: 'error', feedback_id: 43, email_state: null });
     assert.match(error, /Feedback 43/);
     assert.match(error, /sent it an error after the save/);
     assert.match(error, /The server sent an error back to the visitor's screen/);
-    assert.doesNotMatch(error, /nothing was saved/);
+    assert.doesNotMatch(error, /was not saved/);
     const wrote = /wrote it to the database/;
-    assert.match(text({ outcome: 'saved', feedback_id: 43 }), wrote);
-    for (const row of [{ outcome: 'error' }, { outcome: 'client_gone' }, { outcome: 'client_gone', save_ms: null }]) assert.doesNotMatch(text({ ...row, feedback_id: null }), wrote);
-    assert.doesNotMatch(text({ outcome: 'saved', feedback_id: null }), /Feedback null/);
-    assert.match(text({ outcome: 'saved', feedback_id: 43, email_state: 'failed' }), /The thank you email failed: nothing confirmed that it was sent/);
-    assert.match(text({ outcome: 'error', feedback_id: null, committed_at: null }), /nothing was saved/);
-    const unknown = text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
+    assert.match(await text({ outcome: 'saved', feedback_id: 43 }), wrote);
+    for (const row of [{ outcome: 'error' }, { outcome: 'client_gone' }, { outcome: 'client_gone', save_ms: null }]) assert.doesNotMatch(await text({ ...row, feedback_id: null }), wrote);
+    assert.doesNotMatch(await text({ outcome: 'saved', feedback_id: null }), /Feedback null/);
+    assert.match(await text({ outcome: 'saved', feedback_id: 43, email_state: 'failed' }), /Email Nothing confirmed that it was sent\. The try ended after 900 ms\./);
+    assert.match(await text({ outcome: 'error', feedback_id: null, committed_at: null }), /Email None was due, because this sign off was not saved\. Leaf There is no leaf, because this sign off was not saved\./);
+    const unknown = await text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
     assert.match(unknown, /broke before it confirmed the save/);
-    assert.match(unknown, /it is not known whether the feedback was saved/);
+    assert.match(unknown, /Leaf Not known, because it is not known whether this sign off was saved\./);
     assert.match(unknown, /To check Search the visitor's name on the Feedback page\./);
-    assert.match(unknown, /No thank you email was sent, because the visitor was not told/);
-    assert.match(error, /No thank you email was sent, because the visitor was not told/);
+    assert.match(unknown, /Email None was sent, because the visitor was not told/);
+    assert.match(error, /Email None was sent, because the visitor was not told/);
     assert.doesNotMatch(error, /To check/);
     assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
-    assert.doesNotMatch(unknown, /nothing was saved|Feedback 43/);
-    assert.match(text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);
+    assert.doesNotMatch(unknown, /sign off was not saved|Feedback 43/);
+    assert.match(await text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);
+    rf.now = null;
 });
 
 test('the impact of an incident: a save answered with an error is no failure and no proof, and is named', () => {

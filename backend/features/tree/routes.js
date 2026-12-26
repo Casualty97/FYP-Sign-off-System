@@ -82,7 +82,7 @@ function setDatabase(database) {
 function parseMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -106,6 +106,7 @@ function parseTreeYear(value) {
 router.get('/', (req, res) => {
     if (!db) {
         treeProblem('the database is not ready (GET /api/tree)'); // <Jun Kai/>
+        wallWatch.failed(req); // <Jun Kai/>
         return res.status(500).json({ error: 'Database not initialized' });
     }
 
@@ -118,6 +119,7 @@ router.get('/', (req, res) => {
     db.all(vipQuery, [], (vipErr, vipRows) => {
         if (vipErr) {
             treeProblem('the VIP names could not be read', vipErr); // <Jun Kai/>
+            wallWatch.failed(req); // <Jun Kai/>
             return res.status(500).json({ error: NO_LEAVES }); // <Jun Kai/>
         }
 
@@ -133,6 +135,7 @@ router.get('/', (req, res) => {
         loadLeafRows(treeYear, (userErr, visibleRows) => {
             if (userErr) {
                 treeProblem('the leaves could not be read', userErr); // <Jun Kai/>
+                wallWatch.failed(req); // <Jun Kai/>
                 return res.status(500).json({ error: NO_LEAVES }); // <Jun Kai/>
             }
 

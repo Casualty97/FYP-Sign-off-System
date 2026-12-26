@@ -4,7 +4,7 @@
 
 **Where the code is**
 
-- the list: GET /api/admin/audit-logs in backend/features/admin/routes.js; table audit_logs
+- the list: backend/features/admin/auditList.js answers GET /api/admin/audit-logs; table audit_logs; tests in tests/unit/auditList.test.js
 - backend/core/auditActions.js: writes the row of every admin action whose own route writes none (its table ACTIONS); tests in tests/unit/auditActions.test.js
 - tests/unit/auditRoutes.test.js: every route that changes something, with its row or the reason why it has none
 - backend/core/audit.js: the same logAudit for feature routers (the Visitor Data Archive writes VISITOR_ARCHIVE_SETTINGS, _RUN, _AUTO, _UNLOCK, _UNLOCK_FAILED, _DOWNLOAD, _DECRYPT, _DELETE_FILE, _EXPIRE, _DELETE_PHOTOS_STARTED and _DELETE_PHOTOS)
@@ -14,7 +14,7 @@
 
 **What it does**
 
-Every admin action that changes something leaves a row, and the page lists the rows with filters and a CSV export. A row says who did it, what was done, when, and from which address and browser. A text id goes into target_type.
+Every admin action that changes something leaves a row, and the page lists the rows with filters. The whole log as a CSV file is on the Data Export page. A row says who did it, what was done, when, and from which address and browser. A text id goes into target_type.
 
 Logged:
 
@@ -26,6 +26,18 @@ Logged:
 Not logged, because nothing is changed: opening a page, a preview, a check before a save, Check now, Translate, and Close kiosk while it is closed already. A save has its row also when the values were the same as before. What visitors and tablets send is no admin action. A start or stop by the operating hours is in the History list of the Operating Hours page. The retention clean up that runs by itself writes no row, only the one an admin starts does. A visitor archive has its row when the run ends. The full list with the reason for each route is in tests/unit/auditRoutes.test.js, and a new route fails that test until it is on it.
 
 What a row never holds: a password, a login, the name or email of a visitor or a VIP, or the text of a question. An added VIP shows its number, a removed one only that it happened. The username that was typed at a failed sign in is shown.
+
+**The list**
+
+The server searches, filters, sorts and counts the whole log, and the page asks for 50 rows at a time. Before 26 Dec 2026 the page loaded the newest 10,000 rows and searched only those, so "Oldest first", a date or a search on a longer log left out the older rows without a word.
+
+- The search looks in the admin, the sentence of the row ("signed in"), the action, the target, the IP address and the time. A date has its day first: 6/12/2026 is 6 December. It does not look in the browser, because no row shows it. The sentences are not in the database, so a search reads every row that the other filters leave, 5000 at a time, and stops when the browser no longer waits: the page closes a question as soon as it sends the next one. 27,799 rows took about 0.27 seconds on the test PC.
+- The dates are days in Singapore. A row without a time stands under "Unknown date".
+- The Action filter puts the actions in groups (ACTIONS in auditList.js). Download holds every kind of download and export, also those of Data Export. Actions that fit no group, such as a password reset or an email that is sent, only show under "any" or with a search.
+- The answer names the newest row it knew (upTo). The next page sends it back, so rows that are written in the meantime do not move the pages.
+- A question that fails gives an error with Try again, never an empty list.
+
+GET /api/admin/audit-logs takes limit (1 to 10000), offset, order, search, action (a group), user, target, ip, from, to and upTo. With list=1 it also gives the number of all rows, the rows per day and the names for the Admin filter. Without these it gives the newest rows, as the Dashboard asks for them.
 
 **How a row is written**
 

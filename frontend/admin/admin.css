@@ -6773,8 +6773,6 @@ input:checked + .slider:before {
 .pa-screen-green { color: var(--pa-green); }
 .pa-screen-icon { display: inline-flex; margin-bottom: 6px; color: var(--pa-green); }
 .pa-screen-icon svg { width: 34px; height: 34px; }
-.pa-screen-coach { display: grid; gap: 2px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--pa-line); border-radius: 10px; text-align: left; font-size: 12px; color: var(--pa-soft); }
-.pa-screen-coach strong { font-size: 13px; color: var(--pa-ink); }
 .pa-screen-field { display: grid; gap: 3px; margin: 0 0 8px; text-align: left; font-size: 12px; font-weight: 600; color: var(--pa-ink); }
 .pa-screen-field em { font-style: normal; font-weight: 400; color: var(--pa-soft); }
 .pa-screen-field i { display: block; padding: 8px 10px; border: 1px solid var(--pa-line); border-radius: 8px; font-style: normal; font-weight: 400; color: var(--pa-soft); }
@@ -8698,6 +8696,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .fb-answers .ui-link { justify-self: start; font-size: 12px; }
 .fb-facts { padding-top: 16px; border-top: 1px solid var(--theme-border-color); }
 .ui-sidepanel-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--theme-border-color); background: var(--theme-card-bg); }
+/* a phone has no room for Delete, Previous and Next side by side, so Delete has a line of its own */
+@media (max-width: 480px) { .fb-foot { flex-wrap: wrap; } .fb-foot .ui-btn-danger { flex: 1 0 100%; justify-content: center; } }
 .ui-pager-status { margin-left: 12px; font-weight: 600; color: var(--theme-text-color); }
 .ui-pager-status:empty { display: none; }
 /* while a submission is open on a wide window the page makes room for the panel, and the columns the panel shows in full step aside */
@@ -8791,7 +8791,10 @@ html[data-theme="dark"] .ui-tag.is-purple { background: rgba(139, 92, 246, 0.24)
 .audit-ip { flex: 0 0 auto; min-width: 110px; text-align: right; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--color-dark-gray); }
 .audit-time { flex: 0 0 auto; min-width: 92px; text-align: right; font-size: 13px; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .audit-empty { padding: 28px 20px; text-align: center; }
+.audit-timeline[aria-busy="true"] { opacity: 0.5; }
 .audit-error { color: #b91c1c; }
+/* on a phone the table is wider than its frame: the sentence stays inside the part one can see */
+@media (max-width: 640px) { .ui-empty-words { position: sticky; left: 16px; width: calc(100vw - 100px); } }
 html[data-theme="dark"] .audit-error { color: #fca5a5; }
 @media (max-width: 720px) {
     .audit-row { flex-wrap: wrap; row-gap: 2px; padding: 10px 16px; }
@@ -11075,7 +11078,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-fall-track u { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 4px; background: var(--k); }
 .rf-fall b { font-size: 13px; font-weight: 650; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rf-fall b.is-none { font-weight: 400; color: var(--wg-soft); }
-.rf-next em { font-size: 13px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
+.mt-log.rf-next, .rf-next small, .rf-next .rf-usual { font-size: 14px; }
+.rf-next em { font-size: 14px; font-style: normal; line-height: 1.5; white-space: nowrap; color: var(--wg-soft); }
 .rf-foot { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--wg-line); font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 /* a step against its usual time: the line under the step, and the amber tag when it was slower than usual */
 .rf-fall-name em.rf-slow, .rf-next .rf-slow { --k: var(--wg-amber); }

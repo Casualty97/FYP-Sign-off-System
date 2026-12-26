@@ -358,6 +358,81 @@ test('a database outage is written as one finished incident once the database an
     } finally { s.cleanup(); }
 });
 
+// two named tablets that report every minute while the database answers; silentSince: the time of the last report of one
+// that has a fault of its own
+function reporting(s, silentSince = {}) {
+    const last = {};
+    s.world.names = { 'tab-000001': 'Tablet 1', 'tab-000002': 'Tablet 2' };
+    Object.defineProperty(s.world, 'devices', { get: () => Object.keys(s.world.names).map((id) => {
+        if (s.world.dbDown || silentSince[id] !== undefined) last[id] = Math.min(last[id] ?? s.now(), silentSince[id] ?? Infinity);
+        // the first check after an outage comes before the first report
+        else if (s.now() - (s.world.backAt ?? -Infinity) >= MINUTE) last[id] = s.now() - 20 * 1000;
+        return { device_id: id, seconds_ago: (s.now() - (last[id] ?? s.now())) / 1000 };
+    }) });
+}
+const tabletIncidents = async (s) => (await s.store.list({ status: 'all' })).filter((i) => i.fingerprint.startsWith('tablets:')).map((i) => [i.fingerprint, i.status]);
+const outageOf = async (s, minutes) => {
+    s.world.dbDown = true;
+    void s.world.devices; // the last reports are from now
+    await failMinutes(s, minutes);
+    s.world.dbDown = false;
+    s.world.backAt = s.now() + MINUTE;
+};
+
+test('after a database outage no tablet counts as offline for the time in which none could report', async () => {
+    const s = setup();
+    try {
+        await quietly(async () => {
+            reporting(s);
+            await s.minutes(60);
+            await outageOf(s, 30);
+            const back = await s.minutes(1);
+            assert.deepEqual(await tabletIncidents(s), [], 'at the first check the last reports are 31 minutes old');
+            assert.match(back.notes.tablets, /^Watching again for 0 min/);
+            await s.minutes(30);
+            assert.deepEqual(await tabletIncidents(s), [], 'both tablets reported again');
+        });
+    } finally { s.cleanup(); }
+});
+
+test('tablets that stay silent after a database outage are found once the 10 minutes since its end are over', async () => {
+    const s = setup();
+    try {
+        await quietly(async () => {
+            const silent = {};
+            reporting(s, silent);
+            await s.minutes(60);
+            silent['tab-000001'] = silent['tab-000002'] = s.now(); // the router lost its power together with the database
+            await outageOf(s, 30);
+            await s.minutes(11);
+            assert.deepEqual(await tabletIncidents(s), [], '10 minutes after the end is not more than 10');
+            await s.minutes(1);
+            assert.deepEqual(await tabletIncidents(s), [['tablets:all-offline:-', 'open']]);
+        });
+    } finally { s.cleanup(); }
+});
+
+test('one failed check does not start the watch of the tablets again, and an incident from before an outage stays open', async () => {
+    const s = setup();
+    try {
+        await quietly(async () => {
+            const silent = {};
+            reporting(s, silent);
+            await s.minutes(60);
+            silent['tab-000001'] = s.now();
+            await s.minutes(8);
+            await outageOf(s, 1); // too short to count as an outage
+            await s.minutes(2);
+            assert.deepEqual(await tabletIncidents(s), [['tablets:offline:tab-000001', 'open']], 'found after 11 minutes as without the failed check');
+            await outageOf(s, 30);
+            await s.minutes(11);
+            assert.deepEqual(await tabletIncidents(s), [['tablets:offline:tab-000001', 'open']], 'held while the watch starts again');
+            await s.minutes(20);
+            assert.deepEqual(await tabletIncidents(s), [['tablets:offline:tab-000001', 'open']], 'the same incident goes on');
+        });
+    } finally { s.cleanup(); }
+});
+
 test('the visitor path runs from an outage do not open a second incident after it, and the outage counts them', async () => {
     const runs = [];
     const s = setup({}, { maintenance: () => ({ runs, intervalSeconds: 300, lastRunAt: runs.length ? runs[runs.length - 1].at : null }) });

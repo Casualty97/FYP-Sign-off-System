@@ -181,7 +181,7 @@ function getSelectedIP() {
   }
 
   if (!selectedIP) {
-    const availableIPs = getAllNetworkIPs();
+    const availableIPs = require('./core/pcAddress').likeMainServer(getAllNetworkIPs()); // <Jun Kai/>
     if (availableIPs.length > 0) {
       selectedIP = availableIPs[0].address;
       console.log(`📡 Using first available IP: ${selectedIP} (${availableIPs[0].interface})`);
@@ -447,8 +447,8 @@ function startServer() {
 }
 
 // Initialize email service at startup
-const emailInitialized = emailService.initEmailService();
-console.log(emailInitialized ? '📧 Email service initialized successfully' : '⚠️ Email service not initialized');
+// <Jun Kai/> its emails lead to the admin page, which the main server has. That one makes the certificate, so it is looked up for each email
+emailService.startEmail({ linkBase: () => `${require('./core/httpsCert').loadOnly(certsDir) ? 'https' : 'http'}://${pickAddressQuietly(localIP)}:${Number(process.env.PORT) || 3000}` });
 
 startServer();
 // <Jun Kai start> this server's own CPU, memory, delays and database waits every 30 s, for the admin incident file

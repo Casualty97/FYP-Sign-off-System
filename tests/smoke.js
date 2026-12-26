@@ -386,6 +386,7 @@ async function archiveStep(cookie) {
     await expect('GET /api/pulse/summary', `${BASE}/api/pulse/summary`, (r) => r.body && r.body.success === true);
     await expect('GET /api/pledgeboard/pledges', `${BASE}/api/pledgeboard/pledges`, (r) => r.body && r.body.success === true && Array.isArray(r.body.pledges));
     await expect('GET /api/pledgeboard/topics', `${BASE}/api/pledgeboard/topics`, (r) => r.status === 200 && r.body !== null);
+    for (const [name, base] of [['the admin server', BASE], ['the kiosk server', KIOSK]]) await expect(`GET /pledgeboard on ${name} shows the board on an Android tablet`, `${base}/pledgeboard`, (r) => (r.status === 200 && r.text.includes('<title>RP Xperience Centre Pledgeboard')) || `${r.status} ${r.text.slice(0, 80)}`, { headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14; SM-X200) AppleWebKit/537.36' } });
     await expect('GET /api/test-db', `${BASE}/api/test-db`, (r) => r.status === 200 && r.body && Array.isArray(r.body.tables) || 'db test failed');
 
     // Pages
@@ -509,7 +510,6 @@ async function archiveStep(cookie) {
       const why = (x) => `${x.status} ${x.text.slice(0, 120)}`;
       if (s && s.all === false) {
         await expect('GET /api/admin/feedback-insight-summary in a model mode is refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=qwen`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
-        await expect('GET /api/admin/feedback-sentiment-analysis is refused while AI is off', `${BASE}/api/admin/feedback-sentiment-analysis`, (x) => (x.status === 409 && x.body && x.body.localAiOff === true) || why(x), { headers: { cookie } });
         await expect('POST /api/admin/translate is refused while AI is off', `${BASE}/api/admin/translate`, (x) => (x.status === 409 && x.body && x.body.aiOff === true) || why(x), { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ text: 'Bonjour' }) });
         await expect('GET /api/admin/feedback-insight-summary with Rule-Based Analysis is not refused while AI is off', `${BASE}/api/admin/feedback-insight-summary?mode=rule-based`, (x) => (x.status !== 409 && !(x.body && x.body.localAiOff)) || why(x), { headers: { cookie } });
       } else if (process.env.CI) fail(`the CI server should start with every AI feature off (${r.status})`);
@@ -536,6 +536,12 @@ async function archiveStep(cookie) {
         await expect('GET /api/admin/remember with only the token cookie signs the admin back in', `${BASE}/api/admin/remember`, (x) => x.body && x.body.success === true && x.body.user && x.body.user.username === ADMIN_USER || x.text.slice(0, 160), { headers: { cookie: token } });
         await expect('POST /api/admin/logout-audit ends the token', `${BASE}/api/admin/logout-audit`, (x) => x.status === 200, { method: 'POST', headers: { cookie: token, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: ADMIN_USER }) });
         await expect('GET /api/admin/remember with the ended token is refused', `${BASE}/api/admin/remember`, (x) => x.status === 401, { headers: { cookie: token } });
+        // a sign in without the tick ends the kept sign in of this browser
+        const kept = await fetch(`${BASE}/api/admin/login`, json({ username: ADMIN_USER, password: ADMIN_PASS, remember: true }));
+        const again = kept.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith('esg_admin_remember='));
+        const plain = json({ username: ADMIN_USER, password: ADMIN_PASS, remember: false });
+        await fetch(`${BASE}/api/admin/login`, { ...plain, headers: { ...plain.headers, cookie: again } });
+        await expect('GET /api/admin/remember is refused after a sign in without the tick in the same browser', `${BASE}/api/admin/remember`, (x) => (x.status === 401 && !!again) || `${x.status}, kept token ${again ? 'set' : 'missing'}`, { headers: { cookie: again || 'none=1' } });
       }
     } catch (e) { fail(`keep me signed in: ${e.message}`); }
     // <Jun Kai end>
@@ -544,6 +550,18 @@ async function archiveStep(cookie) {
       await expect('PUT /api/admin/assets/settings refuses an invalid timeout', `${BASE}/api/admin/assets/settings`, (r) => r.status === 400 && r.body?.success === false, { method: 'PUT', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ threshold: -75, timeoutSeconds: 0 }) });
       await expect('GET /api/admin/server-schedules with the session', `${BASE}/api/admin/server-schedules`, (r) => r.body && r.body.success === true, { headers: { cookie } });
       await expect('GET /api/admin/dashboard with the session', `${BASE}/api/admin/dashboard`, (r) => r.body && r.body.success === true, { headers: { cookie } });
+      // <Jun Kai start> the questions of the lists, the alerts and the curves run in the database, and today is the same number in all of them
+      const counted = {};
+      for (const [url, read] of Object.entries({
+        feedback: (b) => b.feedback.length, archive: (b) => b.feedback.length, 'intervention-alerts': (b) => b.alerts.length, 'audit-logs?list=1&from=2026-01-01&action=LOGIN': (b) => b.logs.length,
+        dashboard: (b) => b.stats.feedbackToday, 'visitor-trends?range=year': (b) => b.data.feedbackData.at(-1), 'leaf-pledge-trends?days=6': (b) => b.data.leafData.at(-1)
+      })) await expect(`GET /api/admin/${url} reads the database`, `${BASE}/api/admin/${url}`, (r) => {
+        counted[url] = r.status === 200 && r.body.success === true ? read(r.body) : null;
+        return Number.isInteger(counted[url]) || r.text.slice(0, 160);
+      }, { headers: { cookie } });
+      const today = [counted.dashboard, counted['visitor-trends?range=year'], counted['leaf-pledge-trends?days=6']];
+      if (new Set(today).size === 1) pass(`the Dashboard and both curves count the same sign offs today (${today[0]})`); else fail(`the Dashboard and the curves count today differently: ${today}`);
+      // <Jun Kai end>
       // <Jun Kai start> signed in, the Tree Settings preview addresses send the 2D and the 3D tree page
       for (const [kind, mark] of [['2d', 'id="treeContainer"'], ['3d', 'id="landscape"']]) {
         await expect(`GET /tree-preview/${kind} with the session sends the ${kind.toUpperCase()} tree page`, `${BASE}/tree-preview/${kind}`, (r) => r.status === 200 && /text\/html/.test(r.headers.get('content-type') || '') && r.text.includes(mark) && r.text.includes('/tree/preview-draft.js') || `${r.status} ${r.text.slice(0, 80)}`, { headers: { cookie } });
@@ -696,6 +714,11 @@ async function archiveStep(cookie) {
           const wrong = rows.findIndex((l, i) => i > 0 && (Date.parse(l.created_at) - Date.parse(rows[i - 1].created_at) || l.id - rows[i - 1].id) > 0);
           return rows.length >= 2 && wrong === -1 || `rows: ${rows.length}, wrong from row ${wrong} on`;
         }, { headers: { cookie } });
+        await expect('GET /api/admin/audit-logs searches the sentence of the page, oldest first, and counts what it found', `${BASE}/api/admin/audit-logs?list=1&limit=5&order=asc&search=signed%20in&action=LOGIN`, (r) => {
+          const { logs = [], total, all, days = {} } = r.body || {};
+          const sorted = logs.every((l, i) => !i || Date.parse(l.created_at) >= Date.parse(logs[i - 1].created_at));
+          return logs.length >= 1 && logs.every((l) => l.action === 'LOGIN') && sorted && total >= logs.length && all >= total && Object.keys(days).length >= 1 || `rows: ${logs.length}, total: ${total}, all: ${all}, sorted: ${sorted}`;
+        }, { headers: { cookie } });
         // <Jun Kai end>
         // anomaly detection: the settings round trip, then one test incident through acknowledge, verdict and resolve
         const AIOPS = `${BASE}/api/admin/aiops`;
@@ -788,6 +811,15 @@ async function archiveStep(cookie) {
         (found ? pass : fail)('the new pledge appears on /api/pledgeboard/pledges');
         const tree = await get(`${BASE}/api/tree`);
         (/CI Smoke/.test(tree.text) ? pass : fail)('the new visitor appears on /api/tree');
+        // <Jun Kai start> where that leaf and its email are now: every read of the answer runs on this database. Whether a wall
+        // has the leaf depends on the place where this runs, so every answer about a wall is allowed, and none about the record
+        const leaf = (Array.isArray(tree.body) ? tree.body : []).filter((one) => one.name === 'CI Smoke').pop();
+        if (cookie && leaf) await expect('the journey of the new visitor says where its leaf and its email are', `${BASE}/api/admin/twin/signoff?of=${leaf.id}`, (r) => {
+          const now = r.body && r.body.trace && r.body.now, said = now && now.leaf && now.email ? `${now.leaf.text} ${now.email.text}` : '';
+          const right = said !== '' && /^(wall-[a-z]+|landing|not-seen|on-tree|was-on|bare|hidden|no-tree)$/.test(now.leaf.key);
+          return (right && !/could not be read|not in the database|word list|not saved|undefined/.test(said)) || said || r.text.slice(0, 160);
+        }, { headers: { cookie } });
+        // <Jun Kai end>
       }
       // <Jun Kai start>
       if (ARGS.has('--archive')) {

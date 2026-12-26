@@ -24,11 +24,12 @@ router.get('/traces', auth.requireAuth, async (req, res) => {
 });
 
 // GET /api/admin/twin/signoff?of=7341  one sign off, however old while its journey is kept (30 days): by its feedback
-// number, or of=t9912-1766628372123 for one that was not saved. trace is null when no such journey is there
+// number, or of=t9912-1766628372123 for one that was not saved. trace is null when no such journey is there. now holds the
+// two lines about its leaf and its email (signOffNow.js)
 router.get('/signoff', auth.requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
-        const found = await twinFeed.signOff(req.query.of);
+        const found = await twinFeed.signOff(req.query.of, { systemAdmin: req.session.user.role === 'system_admin' });
         if (!found) return res.status(400).json({ success: false, error: 'This is not the number of a sign off.' });
         res.json({ success: true, ...found });
     } catch (error) {
