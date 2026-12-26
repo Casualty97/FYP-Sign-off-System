@@ -105,15 +105,13 @@ function filterLostFoundReports() { // changes made by nick
     if (lostFoundOldestFirst) filteredLostFoundReports.reverse();
 
     // <Jun Kai start> the number on each status chip
-    // without a search it is the count of the database, because the list does not hold every resolved report
-    const counts = { all: 0, new: 0, reviewed: 0, resolved: 0 };
-    const groups = lostFoundCounts && !searchTerm
-        ? lostFoundCounts.filter((group) => !typeFilter || group.report_type === typeFilter)
-        : allLostFoundReports.filter(matchesSearchAndType).map((report) => ({ status: report.status, reports: 1 }));
-    for (const group of groups) {
-        counts.all += Number(group.reports);
-        const status = String(group.status || 'new').toLowerCase();
-        if (status in counts) counts[status] += Number(group.reports);
+    // without a search the older resolved reports count too, the ones that the list does not hold
+    const older = searchTerm ? 0 : lostFoundNotListed(typeFilter);
+    const counts = { all: older, new: 0, reviewed: 0, resolved: older };
+    for (const report of allLostFoundReports.filter(matchesSearchAndType)) {
+        counts.all++;
+        const status = String(report.status || 'new').toLowerCase();
+        if (status in counts) counts[status]++;
     }
     for (const [key, value] of Object.entries(counts)) {
         const chip = document.getElementById(`lost-found-count-${key}`);
@@ -314,9 +312,10 @@ async function exportLostFoundCsvWithPassword() {
 // <Jun Kai start> Lost & Found A (admin redesign)
 let lostFoundCounts = null; // how many reports the database has of each status and type
 // how many resolved reports are too old for the list. The open ones are always in it
-function lostFoundNotListed() {
-    const listed = allLostFoundReports.filter((report) => report.status === 'resolved').length;
-    const all = (lostFoundCounts || []).filter((group) => group.status === 'resolved').reduce((sum, group) => sum + Number(group.reports), 0);
+function lostFoundNotListed(type) {
+    const resolved = (one) => one.status === 'resolved' && (!type || one.report_type === type);
+    const listed = allLostFoundReports.filter(resolved).length;
+    const all = (lostFoundCounts || []).filter(resolved).reduce((sum, group) => sum + Number(group.reports), 0);
     return Math.max(0, all - listed);
 }
 let lostFoundTurn = 0; // the number of the newest load

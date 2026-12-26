@@ -142,7 +142,14 @@ test('a report that is resolved between the two questions to the database is not
         const { counts, reports } = (await ask('GET', 'lost-found-reports')).body;
         const listed = reports.filter((report) => report.status === 'resolved').length, counted = counts.filter((group) => group.status === 'resolved').reduce((sum, group) => sum + group.reports, 0);
         assert.deepEqual([listed, counted], [11, 10]);
-    } finally { between = () => {}; all[0].status = 'new'; TABLE.splice(0, TABLE.length, ...all); }
+        // the page: the numbers, the rows and the line say the same, also when a new report came in between
+        const { show, look } = await page();
+        let left = 1;
+        between = () => { if (left-- > 0) { TABLE[1].status = 'resolved'; TABLE.push({ ...TABLE[2], id: 9000, tracking_code: 'LF-09000' }); } };
+        await show();
+        assert.deepEqual([look().line, look().rows, look().chips], ['41 of 41 reports shown', 41, ['41', '19', '10', '12']]);
+        assert.deepEqual(look({ type: 'found' }).chips.map(Number).reduce((all, n, i) => (i ? all - n : n)), 0);
+    } finally { all[1].status = 'new'; between = () => {}; all[0].status = 'new'; TABLE.splice(0, TABLE.length, ...all); }
 });
 
 test('a search during the first load shows no 0, and an older load that answers last changes nothing', async () => {

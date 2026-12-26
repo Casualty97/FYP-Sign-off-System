@@ -47,17 +47,17 @@ The School Impact Report on the Data Export page measures the pledges of this mo
 
 ## What each file and list holds (26 Dec 2026)
 
-Every CSV file is made by `backend/core/csv.js` (`toCsv` and `listToCsv`), so all of them open in Excel with their Chinese, Tamil, curly quotes and emoji right. The file starts with the mark for UTF-8 (U+FEFF). A text that a spreadsheet would run as a formula, or that Excel would turn into another value (1-2 became 1 February, the class 3E5 became 300000, 0123 lost its 0), gets a ' in front. A number that only looks different afterwards, such as 5.5% that is shown as 5.50%, is left alone.
+Every CSV file is made by `backend/core/csv.js` (`toCsv` and `listToCsv`), so all of them open in Excel with their Chinese, Tamil, curly quotes and emoji right. The file starts with the mark for UTF-8 (U+FEFF). A text that a spreadsheet would run as a formula, or that Excel would turn into another value (1-2 became 1 February, the class 3E5 became 300000, 0123 lost its 0), gets a ' in front. A text that Excel only shows a little differently, such as 5.5% as 5.50%, 24:00 as 24:00:00 or true as TRUE, is left alone. So is a time such as 10:30: it looks the same, and Excel stores it as a time.
 
 | File or list | What it holds | What it says about a limit |
 |---|---|---|
-| School impact report, PDF and CSV | the sign offs that are in Feedback now | says that archived and deleted ones are not counted. Pledges with a flagged word are counted and never printed, and their number is given. A pledge that staff rejected or still has to judge is not printed either, also when the pledge board and Pulse show it again because its words read well. Lists that are cut say so: the newest 10 pledges and the 12 classes with the most pledges |
+| School impact report, PDF and CSV | the sign offs that are in Feedback now | says that archived and deleted ones are not counted. Pledges with a flagged word are counted and never printed, and their number is given. A pledge that staff rejected or still has to judge (a pledge waits when its tone is negative, or when the online check calls it unclear) is not printed either, also when the pledge board and Pulse show it again because its words read well. Lists that are cut say so: the newest 10 pledges and the 12 classes with the most pledges |
 | Full feedback data | every sign off, archived or not | no limit. Records the Visitor Data Archive deleted stand in its zip files |
 | Feedback, not archived and archived | the sign offs of that kind | no limit |
 | Photos: all, not archived, archived | the photos that are on the disk | readme.txt counts what is in the zip and names each missing photo with the reason |
 | Audit log | every row of the log | no limit |
 | Lost & Found, Export CSV | every report, whatever its age, with the contact | no limit |
-| Lost & Found, the list | every report that is not resolved, and the newest 500 resolved ones | the line under the table gives the number that is not listed. The numbers on the chips are counted by the database |
+| Lost & Found, the list | every report that is not resolved, and the newest 500 resolved ones | the line under the table gives the number that is not listed. The numbers on the chips count those too |
 | Lost & Found, the tiles | the sign offs in Feedback now, and every report | the first tile says "in Feedback now" |
 | The zip of the Visitor Data Archive | the records of that run | its manifest names every entry, and the zip is read back before anything is deleted |
 | POST download-excel, download-archive-excel and download-photos under /api/admin | older downloads that no page uses | no limit |

@@ -7,8 +7,8 @@
 //  - a date is written as YYYY-MM-DD HH:mm:ss in Singapore time, not the way JavaScript prints a Date;
 //  - text that a spreadsheet would run as a formula (it starts with = + - @, a tab or a return) gets a ' in front, so
 //    a visitor cannot put a formula into the file through a name or a pledge. A plain number such as -5 is left alone;
-//  - so does text that Excel would turn into another value. Each kind below was opened in Excel. A number that only looks
-//    different afterwards (5.5% becomes 5.50%) is left alone;
+//  - so does text that Excel would turn into something else. Each kind below was opened in Excel. Text that Excel only shows a
+//    little differently (5.5% as 5.50%, 24:00 as 24:00:00, true as TRUE) is left alone;
 //  - the letter with the number 0 is taken out: Excel drops it, and the formula behind it would run.
 const DAY = '(0?[1-9]|[12]\\d|3[01])', MONTH = '(0?[1-9]|1[0-2])', YEAR = '(\\d\\d|[1-9]|19\\d\\d|[2-9]\\d{3})', TO = ' *[-/] *';
 const EXCEL_CHANGES = [
