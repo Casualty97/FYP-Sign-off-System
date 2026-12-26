@@ -366,6 +366,9 @@ try {
     Open-App "$root\app"; Add-Person 'Late'; $was = Read-Db; $said.Clear()
     $end = Invoke-Repair
     Test-That 'an older package opened the kiosk in the meantime: nothing is replaced, and the text says so' ($end -eq 'STOP:3' -and (Read-Db) -ceq $was -and $asked -eq 0 -and (Test-Has 'an older package opened the kiosk again')) "$end, $(Read-Db)"
+    # what the text tells the person to do
+    [IO.File]::Delete((Get-UnfinishedFile $root)); $end = Invoke-Repair; $fault = Get-Fault $end @('Ann', 'Ben', 'Late')
+    Test-That '   and with the note deleted the next run goes on with the database as it is' (-not $fault -and $loads -eq 0) "$end, $(Read-Db), loaded $loads time(s) $fault"
 
     # without a database change there is nothing to decide: the released installer puts build 7 back next to the note
     New-Root; $migration = 'none'; $TestFail = 'after-start'
@@ -569,6 +572,10 @@ try {
             $was = Read-Db; $overKept = $true; $NonInteractive = $night; $end = Invoke-Repair; $overKept = $false
             $fine = if ($late) { $end -eq 'STOP:3' -and (Read-Db) -ceq $was -and $loads -eq 0 -and (Test-Own "$root\data\kept\app") -and (Test-Path (Get-UnfinishedFile $root)) } else { -not (Get-Fault $end @('Ann', 'Ben')) }
             Test-That "the way back had begun, an older uninstall.cmd removed the kiosk, night: $night, signed off in between: $late" ($ready -eq 1 -and $fine) "$end, $(Read-Db), loaded $loads time(s), begun $ready"
+            if ($late) {
+                [IO.File]::Delete((Get-UnfinishedFile $root)); $overKept = $true; $end = Invoke-Repair; $overKept = $false; $fault = Get-Fault $end @('Ann', 'Ben', 'Late')
+                Test-That '   and with the note deleted the kiosk is installed again with the database as it is' (-not $fault -and $loads -eq 0) "$end, $(Read-Db), loaded $loads time(s) $fault"
+            }
         }
     }
 

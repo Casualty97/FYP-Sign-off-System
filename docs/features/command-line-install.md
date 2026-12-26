@@ -201,8 +201,10 @@ package in between. What the next run does then:
 - The package deleted `app.old`, or a part of it, and stopped: the new build stays, because the database still fits it. When
   it stopped because the database is newer, `kiosk-status.cmd` shows the build from before until the next update.
 - It opened the kiosk again, and the stopped update had changed the database: visitors may have signed off since then, so
-  the run stops with exit code 3, changes nothing and names the backup. A developer decides which database counts. The same
-  goes for a new install after that kiosk was removed.
+  the run stops with exit code 3, changes nothing and names the backup. A developer decides which database counts. If it is
+  the present one, delete `data\update-unfinished.json` and run `install.cmd` again: it goes on with every sign off in it. The
+  installer does not load the backup in this case, a developer has to do that by hand. The same goes for a new install after
+  that kiosk was removed.
 - It opened the kiosk again, and that update had not changed the database: there is nothing to decide. The build that runs
   stays, and the run clears the note.
 
