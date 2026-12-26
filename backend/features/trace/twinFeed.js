@@ -158,7 +158,7 @@ const LINK = /^(?:([1-9]\d{0,9})|t([1-9]\d{0,9})-(\d{13}))$/;
 // text names no sign off; trace: null when no such journey is there. saved_at tells then whether the feedback itself is
 // still there. A read that failed is an error and never "not there", only a journey that was found opens without its record.
 async function signOff(asked, { run = onceQuery, now = Date.now, ...more } = {}) {
-    const link = LINK.exec(asked);
+    const link = LINK.exec(asked), at = new Date(now()).toISOString(); // before the reads, or an older reading can count as the newer one
     if (!link) return null;
     const [, number, id, arrived] = link;
     const read = number ? run(signOffNow.RECORD_SQL, [Number(number)]) : null;
@@ -178,7 +178,7 @@ async function signOff(asked, { run = onceQuery, now = Date.now, ...more } = {})
     } else if (number) {
         record = (await read)[0] || null;
     }
-    return { at: new Date(now()).toISOString(), trace, saved_at: record && record.created_at, kept_days: KEEP_DAYS, now: state };
+    return { at, trace, saved_at: record && record.created_at, kept_days: KEEP_DAYS, now: state };
 }
 
 async function readFingerprint() {

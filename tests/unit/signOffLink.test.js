@@ -457,9 +457,19 @@ test('an open journey is read again by itself: with each list while it is young,
     assert.equal(p.asks.length, 5);
     // the clean up took the journey while it was open
     await p.asks[4].ok({ trace: null });
-    assert.match(lines(p)[1], /^On the tree\. Read at .* A newer reading did not work\.$/);
+    assert.match(lines(p)[1], /^On the tree\. Read at .* This journey is not kept any more\.$/);
     p.run('rfFollow()');
-    assert.equal(p.asks.length, 6, 'after a reading that did not work it asks at once');
+    assert.equal(p.asks.length, 5, 'that reading worked, so the next one can wait');
+    p.run('Date.now = () => ' + (NOW + 60000) + '; rfFollow()');
+    await p.asks[5].no(500);
+    p.run('rfFollow()');
+    assert.equal(p.asks.length, 7, 'after a reading that did not work it asks at once');
+    await p.asks[6].ok({ at: iso(NOW + 4 * MIN), trace: young });
+    // the clock of this PC was put back by an hour
+    p.run('rfFollow()');
+    assert.equal(p.asks.length, 7);
+    p.run('Date.now = () => ' + (NOW - 60 * MIN) + '; rfFollow()');
+    assert.equal(p.asks.length, 8);
     // the page asks after each list by itself
     const q = browser('#signoff=7341');
     await q.start();

@@ -498,7 +498,7 @@ function rfNowItem(label, line, bad, usual) {
     const { failed, at } = rf.now || {};
     if (!line) return ['is-none', label, failed === 'gone' ? 'Not known, because this journey is not kept any more.' : failed ? 'Could not be read. It tries again by itself.' : 'Reading…'];
     return [line.ok ? '' : line.ok === false ? bad : RF_SOON.includes(line.key) ? 'is-wait' : 'is-none', label, line.text, usual,
-        failed ? 'Read at ' + miClock(new Date(at).toISOString()) + '. A newer reading did not work.' : ''];
+        failed ? 'Read at ' + miClock(new Date(at).toISOString()) + '. ' + (failed === 'gone' ? 'This journey is not kept any more.' : 'A newer reading did not work.') : ''];
 }
 
 // the live stream, and the fetches that stand in for it

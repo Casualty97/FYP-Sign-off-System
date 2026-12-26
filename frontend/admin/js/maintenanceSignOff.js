@@ -64,7 +64,7 @@ const rfYoung = (t) => (rf.look || rf).at - miMs(t.received_at) < RF_YOUNG_MS;
 // and then, because its leaf can leave the tree and a wall can stop
 function rfFollow() {
     const t = rf.openTrace, now = rf.now;
-    if (t && !rf.asked && (rfYoung(t) || !now || now.failed || Date.now() - now.read >= RF_NOW_MS)) rfAsk(rfLink(t), 'quiet');
+    if (t && !rf.asked && (rfYoung(t) || !now || now.failed === 'unread' || Math.abs(Date.now() - now.read) >= RF_NOW_MS)) rfAsk(rfLink(t), 'quiet');
 }
 
 // the sheet while there is no journey in it: still reading, not read, or not there

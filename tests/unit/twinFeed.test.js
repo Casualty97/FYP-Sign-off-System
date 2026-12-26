@@ -378,7 +378,8 @@ test('a link that names no sign off is told apart from one that is not there, an
 test('a feedback number opens its journey, unless the feedback with that number is another one', async () => {
     // when the record was made, against a form that came at 0 s and was confirmed at 41.5 s. The record has whole seconds
     // -900000: saved the first time, and this row is of the second time the visitor sent it, 15 minutes later
-    const cases = [[-1000, true], [-900000, true], [0, true], [40000, true], [43500, true], [43501, false], [44000, false], [86400000, false]];
+    // -86400000: the record of the day before is from an older copy of the table
+    const cases = [[-1000, true], [-900000, true], [-86399000, true], [-86400000, false], [0, true], [40000, true], [43500, true], [43501, false], [44000, false], [86400000, false]];
     for (const [made, same] of cases) {
         const { asked, found } = await ask('7341', { traces: [row()], made });
         assert.equal(found.trace !== null, same, `record made ${made} ms after the arrival`);
@@ -393,6 +394,10 @@ test('a feedback number opens its journey, unless the feedback with that number 
     assert.match(own.found.now.leaf.text, /^The 2D wall loaded it at 10:00 am\. /);
     assert.deepEqual([Object.keys(own.found.now), own.asked.filter((q) => q.sql === RECORD_SQL).length], [['leaf', 'email'], 1], 'and the record is asked for once');
     assert.match(own.asked[1].sql, /wall2d_at, wall3d_at FROM submission_traces/);
+    // the time of the answer is from before its reads, so a list that was read meanwhile counts as the newer one
+    let clock = ARRIVED + 60000;
+    const slow = await twinFeed.signOff('7341', { now: () => clock, run: async (sql) => { clock += 2000; return /FROM submission_traces/.test(sql) ? [row()] : []; }, settings: { read: () => ({}) }, wall: () => ({ state: 'off' }) });
+    assert.equal(slow.at, new Date(ARRIVED + 60000).toISOString());
     // saved, but its steps were never written down; a row that only a wall wrote is left out by the question itself
     const { asked, found } = await ask('7341', { made: 0 });
     assert.deepEqual([found.trace, +found.saved_at], [null, ARRIVED]);
@@ -453,7 +458,7 @@ test('a page asks for one sign off signed in, and a read that fails or hangs is 
         const ok = await get('7341'), body = await ok.json();
         assert.deepEqual([ok.status, ok.headers.get('cache-control'), body.success, body.trace.id, body.trace.received_at], [200, 'no-store', true, 9, '2026-12-25T02:00:00.000Z']);
         // the address of a visitor can only be read by a system admin
-        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row({ email_state: 'sent', email_ms: 900 })] : []);
+        answer = (sql) => (/FROM submission_traces/.test(sql) ? [row({ email_state: 'sent', email_ms: 900 })] : sql === RECORD_SQL ? [{ id: 7341, is_active: 1, comment: null, email_sent_at: null, created_at: new Date(ARRIVED) }] : []);
         for (const [role, end] of [['system_admin', /and you can check the address on the Feedback page\.$/], ['IT_admin', /or a system admin can check the address on the Feedback page\.$/]]) assert.match((await (await get('7341', { 'x-test-user': '1', 'x-test-role': role })).json()).now.email.text, end);
         // the journey was found and its record cannot be read: it opens, and only the lines that need the record say so
         answer = (sql) => { if (/FROM submission_traces/.test(sql)) return [row()]; throw Object.assign(new Error('down'), { code: 'EHOSTUNREACH' }); };

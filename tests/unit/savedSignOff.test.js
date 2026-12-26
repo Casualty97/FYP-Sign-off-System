@@ -201,7 +201,7 @@ test('an email that was due and never ended is not known, and one that was not d
     const line = async (email_state, since) => (await nowOf({ feedback_id: 1, outcome: 'saved', committed_at: 1500, email_state, email_ms: null }, since)).email.text;
     assert.equal(await line('none'), 'None was due. The visitor gave no email address, or the thank you email is switched off.');
     assert.equal(await line('queued', 1000), 'On its way to the mail server.');
-    assert.equal(await line('queued'), 'One was due, but whether it was sent was not recorded.');
+    assert.equal(await line('queued'), 'One was due, but whether it was sent is not recorded.');
     assert.equal(await line(null, 1000), 'Nothing is recorded about it yet.');
     assert.equal(await line(null), 'Nothing is recorded about it, so it is not known whether one was sent.');
     assert.match(await line('sent'), /^The mail server took it\. /);
@@ -470,7 +470,7 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     assert.match(await text({ outcome: 'saved', feedback_id: 43 }), wrote);
     for (const row of [{ outcome: 'error' }, { outcome: 'client_gone' }, { outcome: 'client_gone', save_ms: null }]) assert.doesNotMatch(await text({ ...row, feedback_id: null }), wrote);
     assert.doesNotMatch(await text({ outcome: 'saved', feedback_id: null }), /Feedback null/);
-    assert.match(await text({ outcome: 'saved', feedback_id: 43, email_state: 'failed' }), /Email It failed after 900 ms: nothing confirmed that it was sent\./);
+    assert.match(await text({ outcome: 'saved', feedback_id: 43, email_state: 'failed' }), /Email Nothing confirmed that it was sent\. The try ended after 900 ms\./);
     assert.match(await text({ outcome: 'error', feedback_id: null, committed_at: null }), /Email None was due, because this sign off was not saved\. Leaf There is no leaf, because this sign off was not saved\./);
     const unknown = await text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
     assert.match(unknown, /broke before it confirmed the save/);
