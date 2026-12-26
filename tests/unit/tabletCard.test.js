@@ -59,7 +59,7 @@ test('a new address of the server PC needs the warning line and then the name', 
 
 test('each sentence tells the step that the model plays for it, and nothing dangerous', () => {
     const TELLS = {
-        power: /^Plug it in and switch it on\.$/, wifi: /[Ll]ook in \*\*Settings\*\*, \*\*Wi-Fi\*\*/, join: /^It is not on the Wi-Fi of the kiosk: join it/, router: /not in the list.*: look whether the Wi-Fi router has power\.$/,
+        power: /^Plug it in, wait a minute and switch it on\.$/, wifi: /[Ll]ook in \*\*Settings\*\*, \*\*Wi-Fi\*\*/, join: /^It is not on the Wi-Fi of the kiosk: join it/, router: /not in the list.*: look whether the Wi-Fi router has power\.$/,
         lamp: /^No lamp on the router is on: switch it on/, open: /[Oo]pen the kiosk page (again: type the address below|with the address below)/, compare: /^Look at the address in the bar/, accept: /press \*\*Advanced\*\* \(or \*\*Show Details\*\*\) and go on to the page\.$/,
         clear: /^Not in use any more: clear its name/, find: /look for an entry that is \*\*Online\*\* and begins with \*\*dev-\*\*/, name: /^Exactly one entry fits: clear the name of the old entry first, then give that name to the new one/,
         pc: /^Look at the server PC: is it on the network/, pcjoin: /^It is not: connect it again, then open the kiosk page again\.$/, it: /call IT support/

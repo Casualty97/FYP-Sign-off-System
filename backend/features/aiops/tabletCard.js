@@ -13,7 +13,7 @@ const OPEN = 'open the kiosk page again: type the address below in the browser o
 // sees: what stands on the screen. short: the line on the card. lines: the whole of it, for who opens the line
 const SHOWS = [
     { key: 'dark', sees: 'Nothing, it is dark', short: 'Plug it in and switch it on.', lines: [
-        ['power', 'Plug it in and switch it on.'],
+        ['power', 'Plug it in, wait a minute and switch it on.'],
         [null, 'If it was only asleep, set its screen to stay on, or it goes dark again.'],
         [null, 'If it stays dark with another cable too, the tablet may be broken: call IT support.']
     ] },
@@ -72,7 +72,7 @@ function tabletSteps(incident, evidence) {
     const go = `go to ${all ? 'the nearest tablet' : !name ? 'the tablet' : /^tablet\b/i.test(name) ? `**${name}**` : `the tablet **${name}**`} and look at its screen before you touch it.`;
     return [
         { text: evidence.test === true ? `This is a test incident, so nobody has to go to a tablet. On a real one, ${go}` : upper(go), lead: true },
-        { text: 'If somebody is using it, wait until they are done. After each step look at the screen again and take the line that fits then.' },
+        { text: 'Take a photo of this card with you, or open this page on your phone. If somebody is using the tablet, wait until they are done. After each step look at the screen again and take the line that fits then.' },
         table('What does it show?', SHOWS),
         { text: 'The kiosk page, with the address that the server PC has now. Type it in the browser of the tablet, or scan the code. An old bookmark or code can lead nowhere.', address: true },
         { ...table('Not solved yet?', AFTER, FOR_IT), soft: 'The line that fits did not help.', fold: true },

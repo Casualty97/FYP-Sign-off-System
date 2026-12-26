@@ -397,7 +397,7 @@ function incidentCard(steps, id) {
         const inner = `<div class="inc-cases">${rows}</div>${step.more.map(said).join('')}`;
         return step.fold ? fold('more', 'inc-more', step.title, step.soft, inner) : `<h5>${incidentStepHtml(step.title)}</h5>${inner}`;
     };
-    return `<div class="inc-card">${steps.map(part).join('')}<button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines, for a photo to take with you</span><span>Close all lines</span></button></div>`;
+    return `<div class="inc-card">${steps.map(part).join('')}<button type="button" class="ui-link inc-card-all" data-act="card-all"><span>Open all lines</span><span>Close all lines</span></button></div>`;
 }
 
 // The address of the kiosk page and its code on that card. The PC can lose its network, or get another address, while the
