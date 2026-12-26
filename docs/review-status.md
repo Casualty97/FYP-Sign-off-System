@@ -111,24 +111,24 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | fixed | questions | the Add Question "Active" checkbox id collided with the schedule modal's checkbox | questions.js | e71ff16 |
 | fixed | questions | unticking Active made a question vanish for good; the admin list now shows inactive ones | questions.js, routes.js | e71ff16 |
 | fixed | feedback routes | daily submission limit day boundary shifted by the session time zone (fixed by the UTC pin, re-check) | feedback/routes.js 1190 | 0d57c1c |
-| open | kiosk page | hidden rating inputs survive form.reset(), so the next visitor can submit the previous rating | old 2284 | |
-| open | kiosk page | no auto-reset after a successful submit; the idle warning hangs over the thank-you page | old 4662 | |
-| open | kiosk page | upload page keeps the previous visitor's photo preview and an enabled Continue | old 3108 | |
-| open | kiosk page | theme reset leaves a stale overlay preview | old 2268 | |
+| fixed | kiosk page | hidden rating inputs survive form.reset(), so the next visitor can submit the previous rating | old 2284 | 2cb45292 |
+| fixed | kiosk page | no auto-reset after a successful submit; the idle warning hangs over the thank-you page | old 4662 | ab044cd2 |
+| fixed | kiosk page | upload page keeps the previous visitor's photo preview and an enabled Continue | old 3108 | c7cc418a |
+| fixed | kiosk page | theme reset leaves a stale overlay preview | old 2268 | c7cc418a |
 | open | kiosk page | the keepsake shows the raw unframed capture | old 3880, 5146 | |
 | open | kiosk page | config.js has no fallback for an empty allowedPhotoFormats list | old 3043 | |
 | open | kiosk page | empty feedbackMessages blank the page text; setText has no fallback | old 6028 | |
 | open | kiosk page | photoRequired does not make a photo required (the page always offers to go on without one, the server accepts photoSkipped) | old 2968 | |
 | open | kiosk page | landing page depends on an async /form-ui fetch: blank kiosk when it fails | old 1018 | |
-| open | kiosk page | camera has no in-flight guard; Back during getUserMedia leaves the camera on | old 3648 | |
-| open | kiosk page | capture countdown is never cancelled on navigation | old 3740 | |
+| fixed | kiosk page | camera has no in-flight guard; Back during getUserMedia leaves the camera on | old 3648 | 9883048a |
+| fixed | kiosk page | capture countdown is never cancelled on navigation | old 3740 | 9883048a |
 | open | kiosk page | Android tablets are treated as "mobile": in-page camera and filters unreachable, upload opens the rear camera | old 2066 | |
 | open | kiosk page | "View Pledgeboards" on tablets redirects back to /feedback | server.js 150 | |
-| open | kiosk page | the thank-you page always says the photo was emailed | feedback.html 1079 | |
+| fixed | kiosk page | the thank-you page always says the photo was emailed | feedback.html 1079 | 100cb650 |
 | open | kiosk page | overlay load failure silently produces an unframed keepsake; schema.sql 289 seeds a wrong Tech mobile overlay path | old 4502 | |
 | open | kiosk page | face-api and MediaPipe load from the internet; offline, every capture fails | old 1170, 3655 | |
 | open | kiosk page | upload size checked on the JPEG but the server checks the PNG | old 3331 | |
-| open | kiosk page | one failed questions fetch disables the feedback step until reload | old 2557 | |
+| fixed | kiosk page | one failed questions fetch disables the feedback step until reload | old 2557 | 9cdb8526 |
 | open | kiosk page | form-ui background overrides the parameters background on every return to landing | old 5846 | |
 | open | kiosk page | idle warning and timeout toast appear on the landing page | old 2165 | |
 | open | kiosk page | confirmStyle error on a hidden page; "N questions answered" counts blanks | old 4590, 4629 | |
@@ -142,7 +142,7 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | feedback routes | school-impact report uses the PULSE_CAMPAIGN_GOAL env while pulse uses campaignSettings.pulseGoal | old 409 | |
 | fixed | feedback routes | GET /api/feedback/test-db never answered; /languages/languages.json served a missing file | old 1510, 1594 | both routes removed, 23 Dec 2026 |
 | fixed | feedback routes | POST /send-email with an empty photoFilename marked every feedback row email_sent=1 | old 1386 | cc53715 |
-| open | feedback routes | visitors are told the email is on its way before the transporter is known to work; failures leave no trace | old 706 | |
+| open | feedback routes | visitors are told the email is on its way before the transporter is known to work; failures leave no trace (the page now says "will be sent", 100cb650) | old 706 | |
 | open | feedback routes | every new sign off is saved as long term, so temporaryRetentionDays only counts for older temporary ones, and nothing removes a new sign off by itself while the automatic archive is off (the default) | old 634 | |
 | open | feedback routes | required questions are enforced client-side only | validationRules.js | |
 | open | feedback routes | unmatched data URLs decoded as garbage and saved as .png; allowedPhotoFormats never enforced server-side | old 282 | |
