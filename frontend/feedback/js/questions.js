@@ -5,7 +5,7 @@
 // Load questions from the database
 async function loadFeedbackQuestions() {
     try {
-        const response = await fetch('/api/feedback/questions', { signal: AbortSignal.timeout?.(10000) }); // <Jun Kai/> no answer is asked for again (nextVisitor.js)
+        const response = await fetch('/api/feedback/questions', { signal: AbortSignal.timeout?.(30000) }); // <Jun Kai/> no answer is asked for again (nextVisitor.js)
         const data = await response.json();
         
         if (data.success && data.questions.length > 0) {

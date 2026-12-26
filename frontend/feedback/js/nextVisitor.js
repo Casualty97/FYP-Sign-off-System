@@ -26,7 +26,8 @@ function clearVisitor() {
     resetBackgroundSelection();
     if (isMirrored) toggleMirror();
     setBeautyFilterSetting('medium');
-    applyParameterOverrides(); // the beauty filter of the settings, when they name one
+    const { beautyFilterEnabled: beautyOn, beautyFilterStrength: strength } = kioskParameters.photoSettings || {};
+    setBeautyFilterSetting(getFeatureFlags().beautyFilterEnabled === false || beautyOn === false ? 'off' : strength);
 
     document.querySelectorAll('form').forEach((form) => form.reset());
     document.querySelectorAll('#questions-container input[type="hidden"], #pledge-topic').forEach((input) => { input.value = ''; });
@@ -83,7 +84,13 @@ function endsWith(name, owner) {
 ['loadCountdownTimer', 'ensureFaceDetectionReady', 'detectFaceInCurrentFrame', 'getCurrentFaceAccessoryLandmarks', 'waitForBackgroundIfNeeded', 'wait']
     .forEach((name) => endsWith(name, () => stream)); // the steps of the camera page: `stream` is one stay on it
 endsWith('detectFaceInImageData', () => document.getElementById('photo-input').files[0] || {}); // the photo that was picked
-endsWith('processFinalPhoto', () => userData);
+
+// The camera app of a tablet can hand over its photo after the page went back to the start: that photo is nobody's.
+document.addEventListener('change', (event) => {
+    if (event.target.id !== 'photo-input' || activeFlowPageId === 'file-upload-page') return;
+    event.stopPropagation(); // before handlePhotoUpload() hears of it
+    event.target.value = '';
+}, true);
 
 // After a reload or a Back the browser would fill in again what the visitor before had typed.
 document.querySelectorAll('form, #photo-input').forEach((element) => { element.autocomplete = 'off'; });

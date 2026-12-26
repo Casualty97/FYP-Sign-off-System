@@ -15,7 +15,7 @@ const settle = async () => { for (let i = 0; i < 30; i += 1) await new Promise((
 
 function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null } = {}) {
     const elements = new Map();
-    const listeners = {};
+    const listeners = {}, documentListeners = {};
     const makeElement = (id) => {
         const classes = new Set();
         const element = {
@@ -23,7 +23,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
             classList: { add: (...names) => names.forEach((name) => classes.add(name)), remove: (...names) => names.forEach((name) => classes.delete(name)), contains: (name) => classes.has(name),
                 toggle: (name, on = !classes.has(name)) => { if (on) classes.add(name); else classes.delete(name); } },
             addEventListener() {}, setAttribute() {}, scrollIntoView() {}, focus() {}, reset() {}, querySelector: () => null, querySelectorAll: () => [], appendChild() {}, children: [], append: (...parts) => element.children.push(...parts), remove() {}, replaceWith: (other) => elements.set(id, other), cloneNode: () => Object.assign(makeElement(id), { src: element.src }),
-            getContext: () => ({ clearRect() {} }), removeAttribute: (name) => { element[name] = ''; }, replaceChildren: () => { element.textContent = ''; element.innerHTML = ''; }
+            drawn: [], getContext: () => ({ clearRect() {}, fillRect() {}, drawImage: (picture) => element.drawn.push(picture.src) }), toDataURL: () => `framed ${element.drawn.join(' in ')}`, removeAttribute: (name) => { element[name] = ''; }, replaceChildren: () => { element.textContent = ''; element.innerHTML = ''; }
         };
         return element;
     };
@@ -33,7 +33,7 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     const field = (id) => get(id);
     lists.form.push(Object.assign(makeElement('details-form'), { reset() { field('user-name').value = ''; field('user-email').value = ''; } }));
     const document = {
-        body: makeElement('body'), documentElement: Object.assign(makeElement('html'), { style: { setProperty() {} } }), addEventListener() {}, getElementById: get, createElement: (tag) => makeElement(tag),
+        body: makeElement('body'), documentElement: Object.assign(makeElement('html'), { style: { setProperty() {} } }), addEventListener: (type, work) => { documentListeners[type] = work; }, getElementById: get, createElement: (tag) => makeElement(tag),
         querySelector: (selector) => (selector === '#questions-container .question-group' ? lists.groups[0] || null : get(selector)),
         querySelectorAll: (selector) => {
             if (selector.startsWith('form')) return lists.form;
@@ -61,6 +61,8 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
         setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
         fetch: (url, options) => { requests.push({ url, options, at: clock.now }); return page.answer(url, options); },
         FileReader: class { readAsDataURL(file) { const read = () => this.onload({ target: { result: file.data } }); if (page.reading) page.reading.push(read); else read(); } },
+        // a picture is loaded at once, or when the test says so (page.pictures)
+        Image: class { set src(src) { this.source = src; const picture = { src, load: () => this.onload(), fail: () => this.onerror() }; if (page.pictures) page.pictures.push(picture); else setImmediate(picture.load); } get src() { return this.source; } },
         // the parts of the page that only draw
         ...Object.fromEntries(['updateRpBearCompanion', 'loadLandingVisitorCount', 'cheerRpBear', 'nudgeRpBear', 'setRpBearSpeech', 'setRpBearMood', 'updateProgressIndicator', 'clearFlowSlideClasses',
             'buildPledgeDropdown', 'initializeProgressIndicators', 'updatePledgeCoach'].map((name) => [name, () => {}])), getPledgePresets: () => [], resetBackgroundSelection: () => { page.background = 'none'; },
@@ -82,6 +84,8 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     page.context = context;
     page.run = run;
     page.event = (type, event) => listeners[type](event);
+    page.documentEvent = (type, event) => documentListeners[type]?.(event);
+    page.intervals = () => [...timers.values()].filter((timer) => timer.every !== null).length;
     context.given = page;
     run(`kioskParameters = given.settings; applyTranslations = () => {}; faceDetectionReady = true;
         detectFaceInCurrentFrameNow = async () => given.face; loadImageElement = async (src) => ({ src }); createBeautyFilteredPhotoDataUrl = (image) => image.src; captureVideoFrameDataUrl = () => 'a camera picture'; updatePreviewWithCutout = () => {};
@@ -220,6 +224,14 @@ test('the next visitor starts with the photo frame and the beauty filter of the 
     assert.equal(page.get('selected-overlay').src, 'ocean.png');
     assert.equal(page.get('selected-overlay-name').textContent, 'Ocean Theme');
     assert.equal(page.run('beautyFilterStrength'), 'light');
+});
+
+test('a beauty filter that the settings switch off stays off for the next visitor', () => {
+    for (const [photoSettings, featureFlags, on] of [[{ beautyFilterEnabled: false }, {}, false], [{}, { beautyFilterEnabled: false }, false], [{}, {}, true], [{ beautyFilterStrength: 'not a strength' }, {}, true]]) {
+        const page = openPage({ settings: { photoSettings, featureFlags } });
+        page.run("setBeautyFilterSetting('strong'); submitAnother()");
+        assert.deepEqual([page.run('beautyFilterEnabled'), page.run('beautyFilterStrength')], [on, 'medium']);
+    }
 });
 
 test('a frame named with a number is found too, although such a name moves to the front of the list', () => {
@@ -479,18 +491,87 @@ test('Continue Without a Photo sends no photo, also when the picked photo is sti
     assert.equal(page.get('upload-continue-btn').disabled, true);
 });
 
-test('a framed picture that is ready after its visitor has left opens no page', async () => {
+// A and then B press "Use this style". page.pictures holds back what each of them loads.
+async function twoStyles(mode, leaves = 'goHomeFromFeedbackForm()') {
     const page = openPage();
-    let ready = null;
-    page.context.given.make = () => new Promise((resolve) => { ready = resolve; });
-    page.run("processFinalPhotoFromStillFrame = () => given.make(); showFlowPage('style-page'); photoData = 'photo of A'; confirmStyle(); goHomeFromFeedbackForm(); showFlowPage('details-page')");
-    ready();
+    page.pictures = [];
+    const style = (who) => page.run(`showFlowPage('style-page'); photoData = 'photo of ${who}'; userData.captureMode = '${mode}'; boomerangFrames = '${mode}' === 'boomerang' ? ['${who}1', '${who}2'] : []; confirmStyle()`);
+    page.run("loadImageElement = (src) => new Promise((resolve, reject) => given.pictures.push({ src, load: () => resolve({ src }), fail: () => reject(new Error('no picture')) }))");
+    // ends the picture and everything that is loaded because of it
+    page.end = async (picture, how = 'load') => { const known = page.pictures.length; picture[how](); await settle(); for (const next of page.pictures.slice(known)) await page.end(next, how === 'late fail' ? 'fail' : how); };
+    style('A');
+    page.run(leaves);
+    style('B');
+    [page.ofA, page.ofB] = page.pictures;
+    return page;
+}
+
+test('the framed picture of a visitor who has left is not the picture of the next one', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        const page = await twoStyles(mode);
+        await page.end(page.ofB);
+        assert.equal(page.shown(), 'confirmation-page', mode);
+        const own = page.run('JSON.stringify([userData.processedPhoto, userData.processedBoomerangFrames])');
+        assert.match(own, mode === 'photo' ? /framed photo of B in / : /framed B1 in /);
+        await page.end(page.ofA);
+        assert.equal(page.run('JSON.stringify([userData.processedPhoto, userData.processedBoomerangFrames])'), own, mode);
+    }
+});
+
+test('a framed picture that is ready while the next visitor still fills in the form opens no page and leaves nothing', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        const page = await twoStyles(mode, "goHomeFromFeedbackForm(); showFlowPage('details-page')");
+        page.run("goHomeFromFeedbackForm(); showFlowPage('details-page')"); // B has left too, C is on the details page
+        await page.end(page.ofA);
+        await page.end(page.ofB);
+        assert.equal(page.shown(), 'details-page', mode);
+        assert.equal(page.run('Object.keys(userData).join()'), 'selectedFaceAccessory,beautyFilterStrength', mode);
+    }
+});
+
+test('a photo frame that cannot be loaded for the visitor before changes nothing for the next one', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        const page = await twoStyles(mode);
+        await page.end(page.ofB);
+        const own = page.run('userData.processedPhoto');
+        if (mode === 'photo') { const known = page.pictures.length; page.ofA.load(); await settle(); page.pictures[known].fail(); } else page.ofA.fail();
+        await settle();
+        assert.equal(page.run('userData.processedPhoto'), own, mode);
+        assert.equal(page.get('photo-form-alert').textContent, '', mode);
+    }
+});
+
+test('the moving preview of a boomerang ends with its page, and runs only once', async () => {
+    const page = openPage();
+    const drawn = [];
+    page.draw = () => new Promise((resolve) => drawn.push(resolve));
+    page.run("renderPreviewPhotoFrame = () => given.draw(); boomerangFrames = ['1', '2']; showFlowPage('style-page')");
+    const before = page.intervals();
+    const start = () => page.run("startBoomerangPreview(document.getElementById('preview-photo'))");
+    start();
+    start();
+    drawn.splice(0).forEach((end) => end());
     await settle();
-    assert.equal(page.shown(), 'details-page');
-    page.run("showFlowPage('style-page'); photoData = 'photo of B'; confirmStyle()");
-    ready();
+    assert.equal(page.intervals(), before + 1);
+    page.run('stopBoomerangPreview()');
+    start();
+    page.run('goHomeFromFeedbackForm()');
+    drawn.splice(0).forEach((end) => end());
     await settle();
-    assert.equal(page.shown(), 'confirmation-page');
+    assert.equal(page.intervals(), before);
+});
+
+test('a photo from the camera app that comes when the upload page is no longer open is nobody\'s photo', () => {
+    for (const open of [true, false]) {
+        const page = openPage();
+        page.run("currentDevice = 'mobile'; showFlowPage('file-upload-page')");
+        if (!open) page.run('returnToLandingPage()');
+        const input = Object.assign(page.get('photo-input'), { value: 'a.jpg' });
+        let stopped = false;
+        page.documentEvent('change', { target: input, stopPropagation: () => { stopped = true; } });
+        assert.equal(stopped, !open);
+        assert.equal(input.value, open ? 'a.jpg' : '');
+    }
 });
 
 // ---------------------------------------------------------------- the camera
@@ -643,7 +724,7 @@ test('questions that could not be loaded are asked for again, with a pause that 
     page.run('loadFeedbackQuestions()');
     await page.pass(10 * 60000);
     assert.deepEqual(page.asked().map((at) => (at - from) / 1000), [0, 10, 30, 70, 150, 270, 390, 510]);
-    assert.equal(page.requests[0].options.signal.ms, 10000); // a server that never answers counts as no answer
+    assert.equal(page.requests[0].options.signal.ms, 30000); // a server that never answers counts as no answer
     assert.equal(page.get('#feedback-page .consent-button').disabled, true);
     page.answer = async () => QUESTIONS;
     await page.pass(2 * 60000);
