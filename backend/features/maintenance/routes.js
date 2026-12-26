@@ -117,7 +117,7 @@ router.get('/overview', auth.requireAuth, async (req, res) => {
 // answers now, the names of what cannot be read without it, and how many audit entries wait on this PC. Read only.
 // Nothing of the request is used, so the request cannot choose what is read.
 router.get('/local', auth.requireAuth, async (req, res) => {
-    res.json({ success: true, local: await localView.build() });
+    res.json({ success: true, local: { ...await localView.build(), itSupport: require('../aiops/settings').contact() } });
 });
 
 // <Jun Kai start>

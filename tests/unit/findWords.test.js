@@ -24,7 +24,7 @@ test.after(() => {
     }
 });
 
-const AWAY = 'the database was away. A form that could not be saved then left no record.', OFF = 'the kiosk recorded no check of itself. It may have been off or without its database, or its clock was changed, so a form sent then may have left no record.';
+const AWAY = 'the database was away. A form that could not be saved then left no record.', OFF = 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.';
 
 test('a stretch without a record names its times, and never claims more than what is known', () => {
     const W = [T(10, 15), T(10, 45)], cases = [
@@ -37,40 +37,51 @@ test('a stretch without a record names its times, and never claims more than wha
         ['it ended before the window', { rounds: every5(T(9, 0), NOW, [T(9, 30)]), outages: [[T(9, 30), T(9, 34)]] }, W, []],
         ['an outage and a second stretch', { rounds: every5(T(10, 10), NOW, [T(10, 20), T(10, 40)]), outages: [[T(10, 18), T(10, 23)]] }, W, ['10:18 am to 10:23 am: ' + AWAY, '10:35 am to 10:45 am: ' + OFF]],
         ['less than a minute, or the clock was set back meanwhile', { rounds: every5(T(10, 10), NOW), outages: [[T(10, 25, 5), T(10, 25, 50)], [T(10, 40), T(10, 40)]] }, W, ['Around 10:25 am: ' + AWAY, 'Around 10:40 am: ' + AWAY]],
-        ['its end is not written down', { rounds: every5(T(9, 0), T(10, 25)), outages: [[T(10, 30), null]] }, W, ['From 10:30 am on: ' + AWAY]]
+        ['the admin server was started again', { rounds: every5(T(9, 0), NOW), outages: [[T(10, 21, 30), T(10, 25, 10), 'restart']] }, W, ['10:21 am to 10:25 am: the kiosk was starting again, and the tablets could not reach it. A form sent then did not arrive.']],
+        ['an update was put back', { rounds: every5(T(9, 0), NOW), outages: [[T(10, 21), T(10, 26), 'update']] }, W, ['10:21 am to 10:26 am: an update ran and was put back. The kiosk was stopped for a part of it, and a form sent then did not arrive.']]
     ];
     for (const [name, { rounds, every = 5 * MIN, outages = [] }, [from, to], want] of cases) {
-        const got = holesOf({ rounds, every, outages, now: NOW }, from, to).map((h) => holeText(h, NOW));
+        const got = holesOf({ rounds, every, away: outages.map(([a, b, why = 'database']) => ({ from: a, to: b, why })), now: NOW }, from, to).map((h) => holeText(h, NOW));
         said.push(...got);
         assert.deepEqual(got, want, name);
     }
+    // a sign off that came in the middle of it proves that the kiosk was on
+    const gap = { from: T(10, 20), to: T(10, 35), why: 'nothing' }, LEFT = '10:20 am to 10:35 am: a regular check of the kiosk is missing, so a form sent then may have left no record.';
+    for (const [times, want] of [[[T(10, 30)], LEFT], [[null, T(10, 21)], LEFT], [[T(10, 20), T(10, 35), T(9, 0), null, undefined], '10:20 am to 10:35 am: ' + OFF]]) assert.equal(holeText(gap, NOW, times), want);
+    assert.equal(holeText({ ...gap, why: 'database' }, NOW, [T(10, 30)]), '10:20 am to 10:35 am: ' + AWAY);
+    said.push(LEFT);
     assert.match(holeText({ from: T(-6, 0), to: T(-5, 0), why: 'database' }, T(-6, 0)), /^6:00 pm to 7:00 pm: /, 'the day that is looked at needs no date');
 });
 
 test('no sign off at that time: what is recorded about it, and never that nobody came', () => {
-    const base = { at: new Date(NOW).toISOString(), kept_days: 30, from: T(7, 15), to: T(7, 45), before: T(-6, -13), after: T(9, 12), recording: { holes: [], known: true }, around: { closed: false, tablets: { online: 1, of: 2 } }, off: false };
-    const GENERIC = 'A form leaves no record when it was never sent, when its photo could not be saved, or when the kiosk refused it.', NEAR = 'The nearest ones came on 25 Dec, 5:47 pm and at 9:12 am.', AGAIN = 'Ask the visitor to sign off again.';
-    const hole = (why, from = T(7, 10), to = T(7, 50)) => ({ recording: { known: true, holes: [{ from, to, why }] } }), title = 'No sign off is recorded between 7:15 am and 7:45 am';
+    const base = { at: new Date(NOW).toISOString(), kept_days: 30, from: T(7, 15), to: T(7, 45), before: T(-6, -13), after: T(9, 12), recording: { holes: [], known: true }, around: { closed: false, tablets: { online: 1, of: 2, named: true } }, off: false };
+    const GENERIC = 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when recording was off.', NEAR = 'The nearest ones came on 25 Dec, 5:47 pm and at 9:12 am.', AGAIN = 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.';
+    const hole = (why, from = T(7, 10), to = T(7, 50)) => ({ recording: { known: true, holes: [{ from, to, why }] } }), title = 'No sign off is recorded between 7:15 am and 7:45 am', OFF_NOW = 'New sign offs are not recorded now, because that is switched off on the server.';
     const cases = [
-        ['nothing explains it', {}, title, [NEAR, GENERIC], null],
-        ['closed', { around: { closed: true, tablets: { online: 0, of: 2 } } }, title, [NEAR, 'The kiosk was closed at that time.', GENERIC], null],
-        ['closed for a part of it', { around: { closed: 'part', tablets: null } }, title, [NEAR, 'The kiosk was closed for a part of that time.', GENERIC], null],
-        ['no tablet was online', { around: { closed: false, tablets: { online: 0, of: 2 } } }, title, [NEAR, 'None of the 2 tablets was online at that time.', GENERIC], null],
-        ['the only tablet was not online', { around: { closed: false, tablets: { online: 0, of: 1 } } }, title, [NEAR, 'The only tablet was not online at that time.', GENERIC], null],
+        ['nothing explains it', {}, title, [NEAR, GENERIC], AGAIN],
+        ['closed', { around: { closed: true, tablets: { online: 0, of: 2, named: true } } }, title, [NEAR, 'The kiosk was closed at that time.', GENERIC], null],
+        ['closed the whole time, and off for a part of it', { ...hole('nothing'), around: { closed: true, tablets: null } }, title, [NEAR, '7:10 am to 7:50 am: ' + OFF, 'The kiosk was closed at that time.'], null],
+        ['closed for a part of it', { around: { closed: 'part', tablets: null } }, title, [NEAR, 'The kiosk was closed for a part of that time.', GENERIC], AGAIN],
+        ['no tablet was online', { around: { closed: false, tablets: { online: 0, of: 2, named: true } } }, title, [NEAR, 'None of the 2 named tablets was online at the checks in that time.', GENERIC], AGAIN],
+        ['the only tablet was not online', { around: { closed: false, tablets: { online: 0, of: 1, named: true } } }, title, [NEAR, 'The named tablet was not online at the checks in that time.', GENERIC], AGAIN],
+        ['no tablet has a name: phones of visitors count too', { around: { closed: false, tablets: { online: 0, of: 37, named: false } } }, title, [NEAR, 'None of the 37 known devices had the feedback page open at the checks in that time.', GENERIC], AGAIN],
+        ['the only device', { around: { closed: false, tablets: { online: 0, of: 1, named: false } } }, title, [NEAR, 'The only known device did not have the feedback page open at the checks in that time.', GENERIC], AGAIN],
         ['a hole', hole('database'), title, [NEAR, '7:10 am to 7:50 am: ' + AWAY], AGAIN],
-        ['a hole beside the window belongs to the list', hole('database', T(7, 45), T(7, 50)), title, [NEAR, GENERIC], null],
-        ['the rounds could not be read', { recording: null }, title, [NEAR, 'Whether the kiosk was recording at that time could not be read just now.', GENERIC], null],
-        ['nothing is kept of the rounds', { recording: { holes: [], known: false } }, title, [NEAR, 'Whether the kiosk was recording at that time is not known.', GENERIC], null],
-        ['the snapshots could not be read', { around: null }, title, [NEAR, 'Whether the kiosk was open then could not be read just now.', GENERIC], null],
-        ['day 9 to 30: no snapshot is kept', { around: { closed: null, tablets: null } }, title, [NEAR, 'Whether the kiosk was open then is not recorded.', GENERIC], null],
-        ['the recording is switched off now', { off: true }, title, [NEAR, 'New sign offs are not recorded now, because that is switched off on the server.'], null],
-        ['the table is empty', { before: null, after: null }, title, ['None is recorded in the last 30 days.', GENERIC], null],
-        ['only one side', { before: null }, title, ['The nearest one came at 9:12 am.', GENERIC], null],
-        ['a stretch does not ask for the nearest ones', { before: undefined, after: undefined }, title, [GENERIC], null],
-        ['another day', { from: T(-9, 45), to: T(-9, 75) }, 'No sign off is recorded between 25 Dec, 3:45 pm and 4:15 pm', ['The nearest ones came at 5:47 pm and on 26 Dec, 9:12 am.', GENERIC], null],
-        ['over midnight', { from: T(0, -10), to: T(0, 20) }, 'No sign off is recorded between 25 Dec, 11:50 pm and 26 Dec, 12:20 am', ['The nearest ones came at 5:47 pm and on 26 Dec, 9:12 am.', GENERIC], null],
-        ['up to now', { from: T(10, 35), to: NOW, after: null }, 'No sign off is recorded between 10:35 am and 10:50 am', ['The nearest one came on 25 Dec, 5:47 pm.', GENERIC], null],
-        ['31 days ago', { from: NOW - 31 * 1440 * MIN, to: NOW - 31 * 1440 * MIN + 30 * MIN, before: null, recording: { holes: [], known: false } }, 'Nothing from before 26 Nov, 10:50 am is kept', ['The steps of a sign off are kept for 30 days.', 'The nearest one came on 26 Dec, 9:12 am.'], null]
+        ['a hole beside the window belongs to the list', hole('database', T(7, 45), T(7, 50)), title, [NEAR, GENERIC], AGAIN],
+        ['the rounds could not be read', { recording: null }, title, [NEAR, 'Whether the kiosk was recording at that time could not be read just now.', GENERIC], AGAIN],
+        ['nothing is kept of the rounds', { recording: { holes: [], known: false } }, title, [NEAR, 'Whether the kiosk was recording at that time is not known.', GENERIC], AGAIN],
+        ['the snapshots could not be read', { around: null }, title, [NEAR, 'Whether the kiosk was open then could not be read just now.', GENERIC], AGAIN],
+        ['day 9 to 30: no snapshot is kept', { around: { closed: null, tablets: null } }, title, [NEAR, 'Whether the kiosk was open then is not recorded.', GENERIC], AGAIN],
+        ['the recording is switched off now', { off: true }, title, [NEAR, OFF_NOW, GENERIC], AGAIN],
+        ['switched off now, and a hole', { off: true, ...hole('database') }, title, [NEAR, '7:10 am to 7:50 am: ' + AWAY, OFF_NOW], AGAIN],
+        ['the nearest one came in the hole', { ...hole('nothing', T(7, 10), T(9, 15)) }, title, [NEAR, '7:10 am to 9:15 am: a regular check of the kiosk is missing, so a form sent then may have left no record.'], AGAIN],
+        ['the table is empty', { before: null, after: null }, title, ['None is recorded in the last 30 days.', GENERIC], AGAIN],
+        ['only one side', { before: null }, title, ['The nearest one came at 9:12 am.', GENERIC], AGAIN],
+        ['a stretch does not ask for the nearest ones', { before: undefined, after: undefined }, title, [GENERIC], AGAIN],
+        ['another day', { from: T(-9, 45), to: T(-9, 75) }, 'No sign off is recorded between 25 Dec, 3:45 pm and 4:15 pm', ['The nearest ones came at 5:47 pm and on 26 Dec, 9:12 am.', GENERIC], AGAIN],
+        ['over midnight', { from: T(0, -10), to: T(0, 20) }, 'No sign off is recorded between 25 Dec, 11:50 pm and 26 Dec, 12:20 am', ['The nearest ones came at 5:47 pm and on 26 Dec, 9:12 am.', GENERIC], AGAIN],
+        ['up to now', { from: T(10, 35), to: NOW, after: null }, 'No sign off is recorded between 10:35 am and 10:50 am', ['The nearest one came on 25 Dec, 5:47 pm.', GENERIC], AGAIN],
+        ['31 days ago', { from: NOW - 31 * 1440 * MIN, to: NOW - 31 * 1440 * MIN + 30 * MIN, before: null, recording: { holes: [], known: false } }, 'This time is more than 30 days ago', ['The steps of a sign off are kept for 30 days, so one from then may be deleted already.', 'The nearest one came on 26 Dec, 9:12 am.'], null]
     ];
     for (const [name, change, wantTitle, lines, todo] of cases) {
         const got = own(noneText({ ...base, ...change }));
@@ -81,13 +92,16 @@ test('no sign off at that time: what is recorded about it, and never that nobody
 
 test('a row says when it came, how it ended, how long it took and what is missing', () => {
     const iso = (ms) => new Date(ms).toISOString(), base = { id: 9, feedback_id: 7, server: 'main', outcome: 'saved', received_at: iso(T(10, 6, 12)), line_ms: 1, gate_ms: 0, save_ms: 46, reply_ms: 5, email_state: 'sent', wall2d_ms: null, wall3d_ms: 6000 };
-    const row = (more) => { const r = own(soRow({ ...base, ...more }, NOW)); said.push(r.title, r.missing); return [r.kind, r.day, r.time, r.title, r.missing, r.took]; };
+    const row = (more, now = NOW) => { const r = own(soRow({ ...base, ...more }, NOW, { at: iso(now), email_try_ms: 150000 })); said.push(r.title, r.missing); return [r.kind, r.day, r.time, r.title, r.missing, r.took]; };
     const ok = ['ok', '', '10:06:12 am', 'Saved', 'Loaded by the wall, emailed', '52 ms'], but = (at, value) => ok.map((v, i) => (i === at ? value : i === 0 ? 'person' : v));
     assert.deepEqual(row(), ok);
     assert.deepEqual(row({ wall3d_ms: null, wall2d_ms: 0 }), ok);
-    assert.deepEqual(row({ wall3d_ms: null }), but(4, 'No wall load recorded, emailed'));
+    assert.deepEqual(row({ wall3d_ms: null }), [...ok.slice(0, 4), 'No wall load recorded, emailed', '52 ms'], 'a wall screen that is off is no fault of the sign off');
     assert.deepEqual(row({ email_state: 'failed' }), but(4, 'Loaded by the wall, email failed'));
-    for (const [state, text] of [['none', 'no email was due'], ['queued', 'email not confirmed'], [null, 'nothing recorded about the email']]) assert.deepEqual(row({ email_state: state }), [...ok.slice(0, 4), 'Loaded by the wall, ' + text, '52 ms']);
+    for (const [state, text] of [['none', 'no email was due'], [null, 'nothing recorded about the email']]) assert.deepEqual(row({ email_state: state }), [...ok.slice(0, 4), 'Loaded by the wall, ' + text, '52 ms']);
+    // on its way until the try must be over, counted from the save like the email line of the journey
+    const queued = (ms) => row({ email_state: 'queued', committed_at: iso(T(10, 6, 13)) }, T(10, 6, 13) + ms);
+    assert.deepEqual([queued(149999), queued(150000)], [[...ok.slice(0, 4), 'Loaded by the wall, email not confirmed', '52 ms'], but(4, 'Loaded by the wall, email not confirmed')]);
     assert.deepEqual([row({ save_ms: 2993 }), row({ save_ms: 2994 })], [[...ok.slice(0, 5), '3.0 s'], but(5, '3.0 s')], 'slow from 3 seconds on, as on the journey');
     assert.deepEqual(row({ received_at: iso(T(0, 0) - 1000) }), ['ok', '25 Dec', '11:59:59 pm', ...ok.slice(3)]);
     const not = { feedback_id: null, email_state: null, wall3d_ms: null };
