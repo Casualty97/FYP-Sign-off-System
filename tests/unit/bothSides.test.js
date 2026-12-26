@@ -107,6 +107,7 @@ test('no journeys of that time (too old, from before, switched off, database dow
         assert.ok(two.all.includes('How they went is not on record, so a failed sign off can be missing here too.' + (reason && ' ' + reason)), two.all);
         assert.equal(none.lead, down ? down + 'the records show no saved visitor sign off while this incident was open.' : 'The records show no saved visitor sign off while this incident was open.', name);
         assert.ok(none.all.includes('Whether one failed is not on record.' + (reason && ' ' + reason)), none.all);
+        assert.match(none.all, /this does not show how many visitors were turned away/);
         assert.doesNotMatch(two.all, /because the database/, 'a fact beside it, and never the cause');
     }
     // the recording began inside the incident: the journeys that are there count, and the rest is not known
@@ -222,7 +223,7 @@ test('one that came in shortly before the incident and was saved in it is told, 
 
 test('a read that reached its limit says "At least", and one that did not get to this time says nothing', () => {
     const rows = [row(T0 + MIN)], one = [alone(T0 + 30 * MIN)];
-    assert.match(file(rows, one, { cut: T0 + MIN }).lead, /^At least 2 visitor/);
+    assert.match(file(rows, one, { cut: T0 + MIN }).all, /^At least 2 visitor.* Not all records of this time could be read/);
     assert.match(file(rows, one, { savedCut: T0 + 30 * MIN }).lead, /^At least 2 visitor/, 'the saved side is read from its newest end');
     assert.match(file(rows, [], { savedCut: T0 + 30 * MIN }).lead, /^At least 1 of 1/);
     assert.match(file(rows, one, { savedCut: T0 - MIN }).lead, /^2 visitor/);
