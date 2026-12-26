@@ -33,7 +33,7 @@
     // and their height, the layer of the PC and the end of the drawing. An open fault changes only what lies under the ground,
     // so the line stays where the eye left it. A low window gets the tighter set, a phone its own way (planDown)
     const FORMS = {
-        tall: { wall: 78, line: 118, mail: 178, ground: 222, calm: { block: 334, size: 64, pc: 398, high: 548 }, fault: { block: 276, size: 56, pc: 332, high: 402 } },
+        tall: { wall: 78, line: 118, mail: 178, ground: 222, calm: { block: 288, size: 60, pc: 348, high: 466 }, fault: { block: 276, size: 56, pc: 332, high: 402 } },
         low: { wall: 74, line: 106, mail: 160, ground: 194, calm: { block: 242, size: 52, pc: 294, high: 382 }, fault: { block: 224, size: 48, pc: 272, high: 328 } }
     };
     const AIR = 4, PAIR = 5, WIDEST = 1400;
@@ -91,15 +91,15 @@
     const canFold = () => ['tablets', ...PATH.slice(0, 4)].every((id) => S.state[id] === 'ok');
 
     // The live twin takes the place of the drawing. The line of the visitors stays over it as a small row
-    const HEAD = 56;
+    const HEAD = 60;
     function planRow(width, fault) {
-        const left = 32, w = Math.min(width - 64, WIDEST), right = left + w, x = { tablets: left + 10 }, y = { tablets: 38 }, first = left + Math.round(w * 0.135), step = (right - 56 - first) / 6;
-        [...PATH, ...WALLS].forEach((id, i) => { x[id] = Math.round(first + i * step); y[id] = 38; });
-        const more = isTall() ? Math.max(0, Math.min(innerHeight - 900, fault ? 40 : 130)) : 0, high = (isTall() ? (fault ? 460 : 548) : fault ? 372 : 440) + more;
+        const left = 32, w = Math.min(width - 64, WIDEST), right = left + w, x = { tablets: left + 10 }, y = { tablets: 42 }, first = left + Math.round(w * 0.135), step = (right - 60 - first) / 6;
+        [...PATH, ...WALLS].forEach((id, i) => { x[id] = Math.round(first + i * step); y[id] = 42; });
+        const more = isTall() ? Math.max(0, Math.min(innerHeight - 900, fault ? 40 : 130)) : 0, high = (isTall() ? (fault ? 424 : 466) : fault ? 372 : 440) + more;
         return { f: { ground: HEAD, block: high, size: 0, pc: high, high }, x, y, left, right, width, row: true, tight: w < 850 };
     }
     // a phone has no room for the row, the answer stands over the twin anyway
-    const planTwin = (width) => ({ f: { ground: 0, block: 420, size: 0, pc: 420, high: 420 }, x: {}, y: {}, left: 16, right: width - 16, width, down: true, row: true, shown: BLOCKS });
+    const planTwin = (width) => ({ f: { ground: 0, block: 520, size: 0, pc: 520, high: 520 }, x: {}, y: {}, left: 16, right: width - 16, width, down: true, row: true, shown: BLOCKS });
     const isTwin = () => mt.el.view.twin.getAttribute('aria-pressed') === 'true';
 
     // ---- the lines ----
@@ -223,7 +223,10 @@
         });
         view.addEventListener('click', (event) => {
             const b = event.target.closest('button');
-            if (b) mt.el.view[b.dataset.view].click();
+            if (!b) return;
+            mt.el.view[b.dataset.view].click();
+            // on a phone the button stands far under the picture it changes
+            if (isPhone()) setTimeout(() => { E.scene.scrollIntoView({ block: 'center' }); q('button[aria-pressed="false"]', view).focus({ preventScroll: true }); }, 60);
         });
         S.built = true;
     }
@@ -335,17 +338,13 @@
         sub.classList.toggle('gl-quiet', !!fault && !!v && String(v.incidentId) === String(mi.faultId));
     }
 
-    // The step that could not be checked stands in the drawing with its reason, and the answer says when the check ran
+    // The step that could not be checked stands in the drawing with its reason
     function paintFeed() {
         document.querySelectorAll('#mt-feed-list .mt-row-tx > span').forEach((el) => {
             wrap(el, /\. The rest could not be checked/, 'gl-rest-said');
             const said = q('.gl-rest-said', el);
             if (said) said.classList.toggle('gl-quiet', S.state.mail === 'idle');
         });
-        const row = q('#mt-feed-list > .mt-row:first-child .mt-row-tx');
-        if (!row || !/checks passed$/.test(q('b', row).textContent)) return;
-        const when = q('time', row);
-        if (when) when.classList.toggle('gl-quiet', isTall() && /Checked /.test(q('#mt-verdict-sub').textContent));
     }
 
     // every fact once in the help
@@ -441,17 +440,16 @@
         setAttr(E.scene, 'data-tall', isTall() ? '' : null);
         setAttr(E.scene, 'data-narrow', P.narrow ? '' : null);
         setAttr(E.scene, 'data-tight', P.tight ? '' : null);
-        // one word for both walls when both say the same, and the archive has the same ring
+        // one word for both walls when both say the same
         const same = !phone && !twin && WALLS.every((id) => S.state[id] === 'unwatched');
         setAttr(E.walls, 'data-same', same ? '' : null);
-        q('.gl-say', E.part.archive).classList.toggle('gl-quiet', same && S.state.archive === 'unwatched');
-        setVar(E.walls, '--half', Math.round((P.x.pledge - P.x.tree) / 2) + 'px');
+        if (!twin) setVar(E.walls, '--half', Math.round((P.x.pledge - P.x.tree) / 2) + 'px');
         [['--h', f.high], ['--ground', f.ground], ['--rock', f.pc], ['--size', f.size]].forEach(([k, v]) => setVar(E.scene, k, v + 'px'));
         E.clips[0].setAttribute('height', f.ground + 10);
         E.clips[1].setAttribute('y', f.ground);
         const put = (el, x, y, w) => { setVar(el, '--x', x + 'px'); setVar(el, '--y', y + 'px'); if (w) setVar(el, '--w', w + 'px'); };
         E.fold.hidden = twin || !phone || !fault || !canFold();
-        if (twin) { if (!phone) ['tablets', ...PATH, ...WALLS].forEach((id) => put(E.part[id] || mt.el.step[id], id === 'tablets' ? P.left : P.x[id], 0)); } else if (phone) putRows(P, put); else {
+        if (twin) { if (!phone) ['tablets', ...PATH, ...WALLS].forEach((id) => put(E.part[id] || mt.el.step[id], id === 'tablets' ? P.left : P.x[id], 4)); } else if (phone) putRows(P, put); else {
             const top = (id) => P.y[id] - 70;
             put(E.part.tablets, P.left, top('tablets'));
             PATH.forEach((id) => put(mt.el.step[id], P.x[id], top(id)));
@@ -552,12 +550,14 @@
         if (!aim) return;
         const a = aim.getBoundingClientRect(), L = Math.round(s.left - zero.left), T = Math.round(s.top - zero.top), r = 20, c = r * 0.45, y = Math.round(a.top - zero.top + a.height / 2), button = aim.matches('.mt-btn');
         const to = Math.round(a.left - zero.left) - (button ? 0 : 8), step = miStepOf(fault);
-        if (S.where !== 'after') { setAttr(E.lead, 'data-gl', 'none'); return; }
-        const hurt = !P.down && !P.row && ['fault', 'warn'].includes(st[id]) && P.lane[id], x = hurt ? P.lane[id] : Math.max(L + 70, P.x[step] || P.x[id] || P.right - 70);
+        // over the live twin no line can start: its parts move. The edge of the sheet carries the colour then
+        setAttr(E.slot, 'data-edge', P.row ? '' : null);
+        if (S.where !== 'after' || P.row) { setAttr(E.lead, 'data-gl', 'none'); return; }
+        const hurt = !P.down && ['fault', 'warn'].includes(st[id]) && P.lane[id], x = hurt ? P.lane[id] : Math.max(L + 70, P.x[step] || P.x[id] || P.right - 70);
         const from = !hurt ? 'M' + x + ' ' + T : 'M' + x + ' ' + (id === 'pc' ? T - 12 : P.f.block + P.f.size) + ' V' + (T - r) + ' C' + x + ' ' + (T - c) + ' ' + (x - c) + ' ' + T + ' ' + (x - r) + ' ' + T;
         // on a phone the block stands right over its sheet: the line leaves the mark and runs down their left edge
         const own = P.down && P.shown !== BLOCKS && P.shown.includes(id) ? P.box[id].y + P.f.size / 2 : 0, h = 11;
-        const d = P.down || P.row ? (own ? 'M' + (L + 14) + ' ' + own + ' H' + (L + h) + ' C' + (L + h * 0.45) + ' ' + own + ' ' + L + ' ' + (own + h * 0.45) + ' ' + L + ' ' + (own + h) : 'M' + L + ' ' + T) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to : from + ' H' + (L + r) + ' C' + (L + c) + ' ' + T + ' ' + L + ' ' + (T + c) + ' ' + L + ' ' + (T + r) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to;
+        const d = P.down ? (own ? 'M' + (L + 14) + ' ' + own + ' H' + (L + h) + ' C' + (L + h * 0.45) + ' ' + own + ' ' + L + ' ' + (own + h * 0.45) + ' ' + L + ' ' + (own + h) : 'M' + L + ' ' + T) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to : from + ' H' + (L + r) + ' C' + (L + c) + ' ' + T + ' ' + L + ' ' + (T + c) + ' ' + L + ' ' + (T + r) + ' V' + (y - r) + ' C' + L + ' ' + (y - c) + ' ' + (L + c) + ' ' + y + ' ' + (L + r) + ' ' + y + ' H' + to;
         const fresh = E.lead.dataset.gl === undefined || E.lead.dataset.gl === 'none', p = line(E.lead, 'lead', 'gl-lead-line', d);
         setAttr(E.lead, 'data-gl', sheet.dataset.tone === 'amber' ? 'warn' : 'fault');
         if (!fresh || calm()) return;

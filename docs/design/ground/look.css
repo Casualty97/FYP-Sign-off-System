@@ -427,16 +427,6 @@ html[data-look="ground"][data-look] .mt-row-tx b { font-size: 15px; line-height:
 html[data-look="ground"][data-look] .mt-fc-disk { padding-bottom: 8px; }
 html[data-look="ground"][data-look] .mt-fc-disk .mt-fc-say { font-size: 15px; line-height: 24px; margin-top: 8px; }
 html[data-look="ground"][data-look] .mt-out-tog strong { font-size: 15px; }
-/* On a tall screen the picture fills the page, and under it stands one line each: the newest event and the next thing that
-   comes. Both say by themselves what they are, so their headings stay for screen readers only */
-@media (min-width: 1025px) and (min-height: 860px) {
-    html[data-look="ground"][data-look] :is(.mt-feed-top, #mt-ahead) > h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    html[data-look="ground"][data-look] .mt-feed-top { min-height: 0; margin: 0; }
-}
-@media (min-width: 1025px) and (min-height: 860px) and (max-height: 960px) {
-    html[data-look="ground"][data-look] .mt-feed-list > .mt-row:nth-child(2) { margin-top: 48px; }
-    html[data-look="ground"][data-look] #mt-ahead > .mt-fc-disk { padding-bottom: 60px; }
-}
 /* one line for a calm forecast. The rest of it opens together with the other forecasts */
 html[data-look="ground"][data-look] #mt-ahead:not(:has(.mt-out-tog[aria-expanded="true"])) .mt-fc-disk:not([data-s="warn"]) .mt-fc-say + .mt-fc-sub { display: none; }
 html[data-look="ground"][data-look] :is(.mt-time, .mt-rel, .mt-sign) { margin-top: 32px; padding: 16px 0 0; border-top: 1px solid var(--gl-hair); }
@@ -451,6 +441,110 @@ html[data-look="ground"][data-look] .mt-name b { font-weight: 600; }
 html[data-look="ground"][data-look] .mt-track { border-radius: 0; background: var(--gl-tint); }
 html[data-look="ground"][data-look] .mt-track b { opacity: 1; border-radius: 0; }
 html[data-look="ground"][data-look] .gl-hidden { display: none; }
+
+/* ---- the live twin ---- */
+
+/* it stands in the ground, in place of the drawing. Over it only the line of the visitors with its marks and names */
+html[data-look="ground"][data-look] .gl-scene[data-view="twin"] > :is(.gl-low, .gl-cap, .gl-fold) { display: none; }
+html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step, .gl-wall, .gl-entry), html[data-look="ground"][data-look] .gl-scene[data-view="twin"][data-form="fault"] :is(.mt-step, .gl-wall, .gl-entry) { --gl-d: 20px; grid-template-rows: 22px 32px; width: 120px; margin-left: -60px; }
+html[data-look="ground"][data-look] .gl-scene[data-view="twin"][data-form] .gl-entry { width: auto; margin-left: 0; }
+html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step-line, .gl-say) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step-ic i, .gl-wall .gl-mark, .gl-entry .gl-mark) { grid-row: 2; transform: none; }
+html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step, .gl-wall)[data-gl="fault"] :is(svg, strong) { transform: none; }
+html[data-look="ground"][data-look] #mt-path { position: absolute; inset: var(--head, 0) 0 0; z-index: 1; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="ground"][data-look] #mt-path.gl-hidden { display: none; }
+html[data-look="ground"][data-look] #mt-path :is(.mt-head, .mt-map) { display: none; }
+html[data-look="ground"][data-look] .mt-twin {
+    --tw-green: var(--gl-ok-low); --tw-red: var(--gl-bad-low); --tw-amber: var(--gl-warn-low); --tw-graphite: #b4cbbd; --tw-blue: #8fbcff; --tw-violet: #cbb9ff;
+    --tw-hw-cpu: #8fbcff; --tw-hw-mem: #43cfa9; --tw-hw-gpu: #e29ad6; --tw-hw-disk: #e6eee3;
+    --tw-glass: #2f6b57; --tw-plate: #1a4d3f; --tw-rail-line: #477a67; --tw-edge3d: #86ad9a; --tw-screen-body: #0b2b21;
+    --tw-dot: rgba(201, 223, 206, 0.16); --tw-card-solid: #1f5040; --tw-soft: var(--gl-soft-low); --tw-ink: #fffefa;
+    --tw-chip: rgba(11, 43, 33, 0.92); --tw-chip-edge: rgba(201, 223, 206, 0.28);
+    inset: 0;
+}
+html[data-look="ground"][data-look] .mt-twin-stage { border-radius: 0; }
+html[data-look="ground"][data-look] .mt-twin-turn { top: 12px; right: 32px; font-size: 13px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-twin-wait { font-size: 15px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-twin .lab { padding: 4px 9px 5px; border-radius: 4px; box-shadow: none; font-family: var(--gl-text); font-size: 13px; }
+html[data-look="ground"][data-look] .mt-twin .lab > b { gap: 7px; font-family: var(--gl-sign); font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
+html[data-look="ground"][data-look] .mt-twin .lab > b i { width: 9px; height: 9px; box-shadow: none; }
+html[data-look="ground"][data-look] .mt-twin .lab > b em { font-family: var(--gl-text); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+html[data-look="ground"][data-look] .mt-twin .lab :is(.sub, .hw) { font-size: 13px; }
+html[data-look="ground"][data-look] .mt-twin .lab[data-s="bad"] { border-color: var(--tw-red); }
+html[data-look="ground"][data-look] .mt-twin .lab[data-s="warn"] { border-color: var(--tw-amber); }
+html[data-look="ground"][data-look] .mt-twin-stage.compact .lab, html[data-look="ground"][data-look] .mt-twin-stage.compact .lab .hw { font-size: 12px; }
+html[data-look="ground"][data-look] .mt-twin-stage.compact .lab > b { font-size: 14px; }
+/* the legend is one quiet line at the foot */
+html[data-look="ground"][data-look] .mt-twin-foot { gap: 4px 16px; min-height: 44px; padding: 0 32px; font-size: 13px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-twin-legend { gap: 2px 14px; }
+html[data-look="ground"][data-look] .mt-twin-legend-cap { font-weight: 400; color: var(--gl-soft); opacity: 1; }
+html[data-look="ground"][data-look] :is(.mt-play-open, .mt-play-live) { height: 32px; padding: 0 12px; border: 1px solid var(--gl-edge); border-radius: 6px; background: transparent; color: var(--gl-ink); font-size: 14px; font-weight: 600; }
+html[data-look="ground"][data-look] :is(.mt-play-open, .mt-play-live):hover { border-color: var(--gl-ink); background: transparent; }
+html[data-look="ground"][data-look] .mt-play-open + .mt-twin-more { margin-left: -8px; }
+html[data-look="ground"][data-look] .mt-play-open[hidden] + .mt-twin-more { margin-left: auto; }
+html[data-look="ground"][data-look] :is(.mt-play-when, .mt-play-inc-name) { font-size: 14px; font-weight: 600; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .mt-play-say { font-size: 13px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-play-range { accent-color: var(--gl-ok); }
+html[data-look="ground"][data-look] .mt-play-tag { border-radius: 4px; font-size: 13px; font-weight: 600; }
+html[data-look="ground"][data-look] .mt-play-inc button { height: 28px; border-color: var(--gl-edge); border-radius: 6px; background: transparent; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .mt-play-inc button[aria-pressed="true"] { border-color: var(--gl-ok); }
+html[data-look="ground"][data-look] #mt-fault-slot[data-edge] .mt-fault[data-live] { border-radius: 0 4px 4px 4px; box-shadow: inset 6px 0 0 var(--gl-cut); }
+html[data-look="ground"][data-look] #mt-fault-slot[data-edge] .mt-fault[data-tone="amber"][data-live] { box-shadow: inset 6px 0 0 var(--gl-cut-warn); }
+
+/* the larger view: the line on top, the twin at the left, the help at the right, the legend at the foot */
+html[data-look="ground"][data-look] .va-dialog.mt-twin-large { border: 0; border-radius: 6px; background: var(--gl-deep); box-shadow: none; }
+html[data-look="ground"][data-look] .mt-twin-large .va-dialog-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr); gap: 0; padding: 0; background: var(--gl-deep); }
+html[data-look="ground"][data-look] .mt-twin-large .va-dialog-head { grid-column: 1 / -1; padding: 16px 24px; border: 0; background: none; }
+html[data-look="ground"][data-look] .mt-twin-large .va-dialog-head h3 { font-size: 15px; font-weight: 400; line-height: 20px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-twin-large .va-dialog-sub { margin: 0; font-size: 20px; font-weight: 700; line-height: 28px; letter-spacing: -0.01em; color: var(--gl-ink); }
+html[data-look="ground"][data-look] #mt-twin-large-close { border-color: var(--gl-edge); background: transparent; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .gl-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 0; margin: 0; padding: 0 24px 16px; list-style: none; border-bottom: 2px solid var(--gl-lime); }
+html[data-look="ground"][data-look] .gl-row li { --gl-d: 20px; display: flex; flex: 1 1 auto; align-items: center; gap: 8px; font-family: var(--gl-sign); font-size: 16px; font-weight: 600; white-space: nowrap; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .gl-row li:last-child { flex: 0 0 auto; }
+html[data-look="ground"][data-look] .gl-row li:not(:last-child, [data-id="mail"])::after { content: ""; flex: 1 1 12px; height: 4px; margin-right: 8px; background: var(--gl-ok); }
+html[data-look="ground"][data-look] .gl-row li:is([data-id="db"], [data-id="tree"]):not(:last-child)::after { height: 3px; background: var(--gl-edge); }
+html[data-look="ground"][data-look] .mt-twin-large .mt-twin { grid-column: 1; padding: 0; }
+html[data-look="ground"][data-look] .gl-side { grid-column: 2; min-width: 0; min-height: 0; overflow-y: auto; }
+html[data-look="ground"][data-look] .gl-side #mt-fault-slot[data-first] { margin: 0; padding: 0; }
+html[data-look="ground"][data-look] .gl-side #mt-fault-slot .mt-fault:not([hidden]) { width: 360px; box-sizing: border-box; min-height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; align-content: start; padding: 20px 24px; border-radius: 0; }
+html[data-look="ground"][data-look] .gl-side .mt-fault :is(.mt-todo, .mt-fault-head, .mt-eff, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
+html[data-look="ground"][data-look] .gl-side .mt-fault[data-fix] .mt-todo { grid-row: 1; padding-right: 24px; }
+html[data-look="ground"][data-look] .gl-side .mt-fault[data-fix] .mt-fault-head { margin-top: 20px; padding: 0; }
+html[data-look="ground"][data-look] .gl-side .mt-fault::after { content: none !important; }
+
+/* ---- the incident file ---- */
+
+/* one calm column in a sheet at the right edge */
+html[data-look="ground"][data-look] .mt-shade { background: rgba(11, 43, 33, 0.5); }
+html[data-look="ground"][data-look] .mt-file { top: 0; right: 0; bottom: 0; width: min(640px, 100%); padding: 24px 32px 20px; border: 0; border-radius: 0; background: var(--gl-page); box-shadow: none; }
+html[data-look="ground"][data-look] .mt-file-kicker { font-size: 14px; font-weight: 600; line-height: 20px; letter-spacing: 0; text-transform: none; color: var(--gl-link); }
+html[data-look="ground"][data-look] .mt-file-head .mt-x { width: 36px; height: 36px; margin: -8px -8px 0 0; }
+html[data-look="ground"][data-look] .mt-file-head h3 { font-size: 24px; font-weight: 700; line-height: 30px; letter-spacing: -0.015em; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .mt-file-meta { gap: 4px 16px; margin-top: 6px; font-size: 14px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-file .mt-end { padding: 0; border-radius: 0; background: none; font-size: 14px; font-weight: 600; }
+html[data-look="ground"][data-look] .mt-file .mt-end[data-s="open"] { color: var(--gl-bad); }
+html[data-look="ground"][data-look] .mt-short { gap: 12px; margin: 20px 0 0; padding: 16px 0; border-top: 1px solid var(--gl-hair); border-bottom: 1px solid var(--gl-hair); border-radius: 0; background: none; font-size: 15px; line-height: 22px; }
+html[data-look="ground"][data-look] .mt-short > div { grid-template-columns: 144px minmax(0, 1fr); gap: 2px 16px; }
+html[data-look="ground"][data-look] .mt-short dt { font-weight: 400; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-short dd { color: var(--gl-ink); }
+html[data-look="ground"][data-look] .mt-file-who { margin-top: 16px; font-size: 13px; line-height: 20px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-file-who span::before { top: 9px; }
+html[data-look="ground"][data-look] .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; margin-top: 4px; }
+html[data-look="ground"][data-look] .mt-file .mt-fsec { margin: 24px 0 0; padding: 0; border: 0; }
+html[data-look="ground"][data-look] .mt-file .mt-fsec > h4 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: 0; text-transform: none; color: var(--gl-ink); }
+html[data-look="ground"][data-look] .mt-file .mt-fsec > h4 > i { flex: 0 0 auto; width: auto; height: auto; background: none; font-family: var(--gl-sign); font-size: 16px; font-style: normal; font-weight: 600; line-height: 22px; color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-file .mt-fsec :is(p, .mt-soft, .mt-cause, li) { font-size: 15px; line-height: 22px; }
+html[data-look="ground"][data-look] .mt-file .mt-likely { padding: 0; border-radius: 0; background: none; font-size: 15px; font-weight: 600; line-height: 22px; color: var(--gl-warn); }
+html[data-look="ground"][data-look] .mt-file .mt-likely.is-low { color: var(--gl-soft); }
+html[data-look="ground"][data-look] .mt-file .mt-cause { grid-template-columns: 96px minmax(0, 1fr); gap: 0 12px; }
+html[data-look="ground"][data-look] .mt-file-foot { gap: 12px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--gl-hair); }
+html[data-look="ground"][data-look] .mt-file-foot > span { font-size: 13px; color: var(--gl-soft); }
+@media (max-width: 760px) {
+    html[data-look="ground"][data-look] .mt-file { padding: 16px 16px 20px; }
+    html[data-look="ground"][data-look] .mt-file-head .mt-x { width: 44px; height: 44px; margin: -8px -10px 0 0; }
+    html[data-look="ground"][data-look] .mt-short > div { grid-template-columns: minmax(0, 1fr); }
+    html[data-look="ground"][data-look] .mt-file-foot .ui-btn { height: 44px; }
+}
 
 /* ---- small windows ---- */
 
@@ -510,6 +604,14 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
 
 /* the phone: everything from top to bottom, one row for each station */
 @media (max-width: 760px) {
+    html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step, .gl-wall, .gl-entry) { display: none; }
+    html[data-look="ground"][data-look] .mt-twin-foot { gap: 4px 12px; padding: 4px 16px 8px; font-size: 12px; }
+    html[data-look="ground"][data-look] .mt-twin-stage .lab, html[data-look="ground"][data-look] .mt-twin-stage.compact .lab { padding: 2px 6px 3px; }
+    html[data-look="ground"][data-look] .mt-twin-stage .lab > b, html[data-look="ground"][data-look] .mt-twin-stage.compact .lab > b { gap: 5px; font-size: 13px; }
+    html[data-look="ground"][data-look] .mt-twin-stage .lab > b i { width: 7px; height: 7px; }
+    html[data-look="ground"][data-look] .mt-twin-stage .lab > b em { display: none; }
+    html[data-look="ground"][data-look] .mt-twin-stage .lab .hw { display: grid; grid-template-columns: auto auto; gap: 1px 10px; font-size: 12px; }
+    html[data-look="ground"][data-look] .mt-twin-turn { right: 16px; }
     html[data-look="ground"][data-look] .admin-header { height: 52px; min-height: 52px; gap: 8px; padding: 0 64px 0 16px; }
     html[data-look="ground"][data-look] .admin-header .header-left { gap: 8px; }
     html[data-look="ground"][data-look] .admin-header .header-left::before { flex: 0 0 auto; width: 22px; height: 26px; }

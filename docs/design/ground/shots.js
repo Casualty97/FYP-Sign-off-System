@@ -253,6 +253,15 @@ async function save(png, file) {
     return Math.round(out.length / 1000) + ' KB' + note;
 }
 
+// the repository is public, so no picture shows which account is signed in
+async function nameless(page) {
+    const { username } = login();
+    await page.evaluate((me) => {
+        const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data.includes(me)) n.data = n.data.split(me).join('staff');
+    }, username);
+}
+
 async function shoot(browser, p) {
     let mine = 1;
     const loaded = () => { loading -= mine; mine = 0; };
@@ -279,6 +288,7 @@ async function shoot(browser, p) {
         if (p.twin) await twin(page);
         loaded();
         await quietReadings(page, p.page);
+        await nameless(page);
         await calm(page);
         await pause(300);
         if (p.page === 'maintenance') await untilState(page, p.state);

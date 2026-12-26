@@ -535,6 +535,16 @@
         const make1 = ensureHardwareCharts;
         window.ensureHardwareCharts = function () { const done = make1.apply(this, arguments); dress(); return done; };
         dress();
+        // a chart can miss the new height of its box when it is still drawing, so it is measured once more
+        let look = null;
+        const boxes = new ResizeObserver(() => {
+            clearTimeout(look);
+            look = setTimeout(() => document.querySelectorAll('#hardware-page .hw-chart-big canvas').forEach((canvas) => {
+                const chart = Chart.getChart(canvas), box = canvas.parentElement;
+                if (chart && box.clientHeight && (Math.abs(chart.height - box.clientHeight) > 1 || Math.abs(chart.width - box.clientWidth) > 1)) chart.resize();
+            }), 300);
+        });
+        document.querySelectorAll('#hardware-page .hw-chart-big').forEach((box) => boxes.observe(box));
         new MutationObserver(() => { C = hardwarePaints(); dress(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
         // the parts stand under the lime line, because they carry the rest. Each gets a bar under its value
