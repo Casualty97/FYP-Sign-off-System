@@ -2,7 +2,7 @@
 // Runs the unit tests and proves that nothing was left out.
 //   node tests/run-unit.js              every test file (npm run test:unit)
 //   node tests/run-unit.js --part 1/2   one of two parts, the way CI runs them on two runners at the same time
-// TEST_FILES=2 in front of it sets by hand how many files run at the same time.
+// The environment variable TEST_FILES sets by hand how many files run at the same time.
 // Node finds the test files and deals them out to the parts by itself (--test-shard), so a new file needs no list. This
 // script looks for the files a second time on its own. A file that did not run, has no test or only skipped its tests
 // fails the run (skipped tests only in CI). In CI each part passes on what it ran, and .github/scripts/ci-summary.js checks that the parts together

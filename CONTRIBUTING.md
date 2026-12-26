@@ -95,6 +95,10 @@ until all are there.
 
 To run one part of the unit tests as CI does: `npm run test:unit -- --part 1/2`.
 
+A whole run on your own PC takes four test files at the same time, or half of the cores when that is more. To choose the
+number yourself, set `TEST_FILES` first: `$env:TEST_FILES = 2` in PowerShell, or `TEST_FILES=2 npm run test:unit` in Git
+Bash. `npm run check` uses it too.
+
 ## Branches, commits, pull requests
 
 - Branch from `main`: `type/short-description`, e.g. `feat/archive-export`, `fix/tree-refresh`.
