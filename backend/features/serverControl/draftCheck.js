@@ -8,7 +8,7 @@ const policies = require('./policies');
 const openState = require('./openState');
 
 // change: { kind: 'save', id (none for a new policy), policy } | { kind: 'toggle', id, is_active } | { kind: 'delete', id }
-// | { kind: 'enable-all' } | { kind: 'disable-all' } | { kind: 'default-order' } | { kind: 'mode', mode: 'auto' or 'manual' }.
+// | { kind: 'enable-all' } | { kind: 'disable-all' } | { kind: 'default-order' } | { kind: 'order', ids } | { kind: 'mode', mode: 'auto' or 'manual' }.
 // Answers { list, policy } or { status, error }.
 function draft(saved, change) {
     const kind = change && change.kind;
@@ -28,7 +28,11 @@ function draft(saved, change) {
     if (kind === 'enable-all' || kind === 'disable-all') return { list: saved.map((p) => ({ ...p, is_active: kind === 'enable-all' })) };
     if (kind === 'mode' && ['auto', 'manual'].includes(change.mode)) return { list: saved, mode: change.mode };
     if (kind === 'default-order') return { list: policies.defaultOrder(saved) };
-    return { status: 400, error: 'kind must be save, toggle, delete, enable-all, disable-all, default-order or mode' };
+    if (kind === 'order' && Array.isArray(change.ids) && change.ids.length === saved.length) {
+        const list = change.ids.map((one) => saved.find((p) => p.id === Number(one)));
+        if (!list.includes(undefined)) return { list };
+    }
+    return { status: 400, error: 'kind must be save, toggle, delete, enable-all, disable-all, default-order, order (with every id) or mode' };
 }
 
 // Open periods per day for the next `days` days, back to back parts joined. null while no policy holds the kiosk to

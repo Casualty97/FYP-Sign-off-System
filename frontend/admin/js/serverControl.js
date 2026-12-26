@@ -108,6 +108,10 @@ let policiesUnknown = false; // <Jun Kai/> the policy file could not be read sin
 // <Jun Kai start>
 let policyListKey = null;   // the state of the list shown. It goes with every change, so the server can refuse a change of an older one
 let policyListDrawn = null; // the state that is drawn, so a refresh leaves an unchanged list alone
+// One change after the other, each on the list that came back with the one before: nobody is refused because of his own change
+let policyTurn = Promise.resolve();
+const policyInTurn = (change) => (policyTurn = policyTurn.then(change, change));
+function policySwitch(id, on) { return policyInTurn(() => toggleScheduleStatus(id, on)); }
 // the list comes with everything else on this page (loadAutomationStatus)
 function loadSchedules(highlightId) {
     return loadAutomationStatus().then(() => { if (highlightId) flashPolicy(highlightId); });
@@ -129,6 +133,7 @@ function policyFocus(slot) {
 function renderPolicies(list) {
     const ol = document.getElementById('policy-list');
     if (!ol) return;
+    policyListDrawn = policyDrag || policiesUnknown ? null : policyListKey; // <Jun Kai/>
     if (policyDrag) {
         policyPendingList = list;
         return;
@@ -161,7 +166,7 @@ function policyRowHtml(p, index, total) {
             <div><div class="policy-name"><span class="policy-dot" style="background:${policyIsStop(p) ? '#94a3b8' : policyColor(p)[1]}" aria-hidden="true"></span>${name}</div><div class="policy-meta">${escapeHtmlSafe(policyRepeatText(p))}</div></div>
             <div>${policyIsStop(p) ? uiPill('down', 'Stop') : uiPill('ok', 'Active')}</div>
             <div class="policy-hours">${escapeHtmlSafe(policyHoursText(p))}</div>
-            <label class="ui-switch" title="${enabled ? 'Enabled' : 'Disabled'}"><input type="checkbox" data-slot="switch-${id}" ${enabled ? 'checked' : ''} onchange="toggleScheduleStatus(${id}, this.checked)" aria-label="${name} enabled"><span class="ui-switch-track"></span></label>
+            <label class="ui-switch" title="${enabled ? 'Enabled' : 'Disabled'}"><input type="checkbox" data-slot="switch-${id}" ${enabled ? 'checked' : ''} onchange="policySwitch(${id}, this.checked)" aria-label="${name} enabled"><span class="ui-switch-track"></span></label>
             <div class="policy-actions">
                 <button type="button" class="ui-btn ui-btn-icon" data-slot="edit-${id}" onclick="editSchedule(${id})" title="Edit" aria-label="Edit ${name}">${uiIcon('edit')}</button>
                 <button type="button" class="ui-btn ui-btn-icon ui-danger" data-slot="delete-${id}" onclick="deleteSchedule(${id})" title="Delete" aria-label="Delete ${name}">${uiIcon('trash')}</button>
@@ -197,7 +202,7 @@ function renumberPolicies(ol) {
 let policyFormWas = null; // <Jun Kai/> the policy as this page had read it when its form was opened
 function showAddScheduleModal() {
     currentScheduleId = null;
-    policyFormWas = null; // <Jun Kai/>
+    policyFormWas = {}; // <Jun Kai/>
     fillPolicyForm({ schedule_name: '', action: 'active', schedule_type: 'daily', start_time: '08:00', end_time: '18:00', is_active: true, color: policyFreeColor() });
     openPolicyModal('New policy', 'Create policy');
 }
@@ -385,6 +390,7 @@ async function saveSchedule() { // <Jun Kai/> async for the check below
         .then((response) => response.json().then((data) => ({ response, data })))
         .then(({ response, data }) => {
             if (!response.ok || !data.success) throw Object.assign(new Error(data.error || 'Could not save the policy'), { data });
+            policyKeep(data); // <Jun Kai/>
             if (formOpen()) closeModal('schedule-modal');
             showNotification(policyPlacementMessage(data, created), data.beatenBy && data.beatenBy.length ? 'warning' : 'success');
             return loadSchedules(data.schedule && data.schedule.id);
@@ -402,12 +408,18 @@ function policyRequest(url, options, failure) {
     return fetch(url, { headers: { 'Content-Type': 'application/json' }, ...options })
         .then((response) => response.json().then((data) => ({ response, data })))
         .then(({ response, data }) => {
-            if (!response.ok || !data.success) throw Object.assign(new Error(data.error || failure), { data });
+            if (!response.ok || !data.success) throw Object.assign(new Error(data.error || failure), { data, status: response.status });
+            policyKeep(data); // <Jun Kai/>
             return data;
         });
 }
 
 // <Jun Kai start>
+// the list right after a change of this page. It is drawn with the refresh that follows
+function policyKeep(data) {
+    if (data.key) [schedulesData, policyListKey] = [data.schedules, data.key];
+}
+
 // What staff read about a policy, part by part, with the fields each part is made of
 const POLICY_PARTS = [
     ['Name', ['schedule_name'], (p) => p.schedule_name], ['Does', ['action'], (p) => (policyIsStop(p) ? 'Stop' : 'Active')],
@@ -448,7 +460,7 @@ async function policyFormOlder(error, typed) {
         fillPolicyForm({ ...now, ...Object.fromEntries(kept) });
         updateFormFields();
     }
-    policyFormWas = gone ? null : now;
+    policyFormWas = gone ? {} : now;
     loadSchedules();
     await uiAlert(gone ? { title: 'Not saved: this policy was deleted', message: `${error.message}\n\nWhat you typed is still in the form. "Create policy" makes a new policy from it.` }
         : { title: 'Not saved: this policy was changed', message: [error.message, policyDifferences(was, now, mine), 'The form has the newer values and keeps what you changed. Save again when it is right.'].filter(Boolean).join('\n\n') });
@@ -459,12 +471,13 @@ async function policyFormOlder(error, typed) {
 
 // <Jun Kai start>
 // Before an Operating Hours change: what it would do. POST /server-schedules/check runs the rules the kiosk uses on a
-// copy of the list and saves nothing. null when the check could not run; the window then says so.
+// copy of the list and saves nothing. null when the check could not run; the window then says so. {} when the server will
+// refuse the change itself, with a better sentence
 function policyCheck(change) {
     return policyRequest('/api/admin/server-schedules/check', { method: 'POST', body: JSON.stringify(change) }, 'Could not check the change')
         .catch((error) => {
             console.warn('⚠️ Operating Hours check skipped:', error.message);
-            return null;
+            return [400, 404].includes(error.status) ? {} : null;
         });
 }
 
@@ -486,7 +499,8 @@ function policyCloseWarning(check) {
 function policyEffect(check) {
     if (!check) return 'What this does to the kiosk now could not be checked.';
     const auto = check.mode === 'auto';
-    if (check.closesNow) return auto ? policyCloseWarning(check) : 'This closes the kiosk now, until somebody presses Start kiosk.';
+    if (!auto && check.kind === 'mode' && !check.open) return `${check.closesNow ? 'This closes the kiosk now' : 'The kiosk stays closed now'}, until somebody presses Start kiosk.`;
+    if (check.closesNow) return policyCloseWarning(check);
     if (!auto && check.kind !== 'mode') {
         return `${check.mode === 'manual' ? 'Manual mode is on' : 'The mode is not known'}, so nothing changes now. ${check.kind === 'disable-all' ? 'In automatic mode the kiosk is then open day and night, because no policy closes it.' : 'The policies count again in automatic mode.'}`;
     }
@@ -511,22 +525,27 @@ async function policyAsk(options, ask = uiConfirm) {
     return yes;
 }
 
-// Asks first when the change opens or closes the kiosk now, or leaves nothing that closes it; true when it should go ahead
-async function policyConfirmClose(change, dialog) {
-    const check = await policyCheck(change);
-    const warning = check && policyWarning(check);
-    if (!warning) return true;
-    return policyAsk({ danger: true, ...dialog, message: warning });
+// Asks first when say has something to tell about the change; true when it should go ahead. After the answer it is worked out
+// once more, and asked again when the change would do something else by then
+async function policyConfirmClose(change, dialog, say = policyWarning) {
+    for (let told = ''; ;) {
+        const check = await policyCheck(change);
+        const message = say(check) || (told && check.kind ? policyEffect(check) : '');
+        if (!message || message === told) return true;
+        if (!(await policyAsk({ danger: Boolean(policyWarning(check)), ...dialog, message }))) return false;
+        told = message;
+    }
 }
 // <Jun Kai end>
 
 async function deleteSchedule(scheduleId) {
+    await policyTurn; // <Jun Kai/>
     const policy = schedulesData.find((s) => Number(s.id) === Number(scheduleId));
     // <Jun Kai start> the check's warning joins the kit window when deleting opens or closes the kiosk now
-    const warning = policyWarning(await policyCheck({ kind: 'delete', id: scheduleId }));
-    if (!(await policyAsk({ title: `Delete "${policy ? policy.schedule_name : 'this policy'}"?`, message: warning ? `This cannot be undone.\n\n${warning}` : 'This cannot be undone.', confirmText: 'Delete', danger: true }))) return;
+    if (!(await policyConfirmClose({ kind: 'delete', id: scheduleId }, { title: `Delete "${policy ? policy.schedule_name : 'this policy'}"?`, confirmText: 'Delete', danger: true },
+        (check) => ['This cannot be undone.', policyWarning(check)].filter(Boolean).join('\n\n')))) return;
     // <Jun Kai end>
-    policyRequest(`/api/admin/server-schedules/${scheduleId}`, { method: 'DELETE', body: JSON.stringify({ seen: policy && policy.key }) }, 'Could not delete the policy')
+    policyTurn = policyRequest(`/api/admin/server-schedules/${scheduleId}`, { method: 'DELETE', body: JSON.stringify({ seen: policy && policy.key }) }, 'Could not delete the policy')
         .then(() => {
             showNotification('Policy deleted', 'success');
             loadSchedules();
@@ -543,7 +562,7 @@ async function toggleScheduleStatus(scheduleId, newStatus) { // <Jun Kai/> async
         return;
     }
     // <Jun Kai end>
-    policyRequest(`/api/admin/server-schedules/${scheduleId}/toggle`, { method: 'PUT', body: JSON.stringify({ is_active: !!newStatus, seen: policy && policy.key }) }, 'Could not change the policy')
+    return policyRequest(`/api/admin/server-schedules/${scheduleId}/toggle`, { method: 'PUT', body: JSON.stringify({ is_active: !!newStatus, seen: policy && policy.key }) }, 'Could not change the policy')
         .then(() => {
             showNotification(`"${policy ? policy.schedule_name : 'Policy'}" ${newStatus ? 'enabled' : 'disabled'}`, 'success');
             loadSchedules();
@@ -556,11 +575,10 @@ async function toggleScheduleStatus(scheduleId, newStatus) { // <Jun Kai/> async
 
 async function enableAllSchedules() {
     // <Jun Kai start> a kit window instead of the browser's box, with what it does to the kiosk now
-    const seen = policyListKey;
-    const check = await policyCheck({ kind: 'enable-all' });
-    if (!(await policyAsk({ title: 'Enable every policy?', message: policyEffect(check), confirmText: 'Enable all', danger: Boolean(check && check.closesNow) }))) return;
+    const seen = await policyTurn.then(() => policyListKey);
+    if (!(await policyConfirmClose({ kind: 'enable-all' }, { title: 'Enable every policy?', confirmText: 'Enable all' }, policyEffect))) return;
     // <Jun Kai end>
-    policyRequest('/api/admin/server-schedules/enable-all', { method: 'POST', body: JSON.stringify({ seen }) }, 'Could not enable the policies')
+    policyTurn = policyRequest('/api/admin/server-schedules/enable-all', { method: 'POST', body: JSON.stringify({ seen }) }, 'Could not enable the policies')
         .then((data) => {
             showNotification(`${data.enabled_count} polic${data.enabled_count === 1 ? 'y' : 'ies'} enabled`, 'success');
             loadSchedules();
@@ -570,10 +588,10 @@ async function enableAllSchedules() {
 
 async function disableAllSchedules() {
     // <Jun Kai start> a kit window instead of the browser's box, with what it does to the kiosk now
-    const seen = policyListKey;
-    if (!(await policyAsk({ title: 'Disable every policy?', message: policyEffect(await policyCheck({ kind: 'disable-all' })), confirmText: 'Disable all', danger: true }))) return;
+    const seen = await policyTurn.then(() => policyListKey);
+    if (!(await policyConfirmClose({ kind: 'disable-all' }, { title: 'Disable every policy?', confirmText: 'Disable all', danger: true }, policyEffect))) return;
     // <Jun Kai end>
-    policyRequest('/api/admin/server-schedules/disable-all', { method: 'POST', body: JSON.stringify({ seen }) }, 'Could not disable the policies')
+    policyTurn = policyRequest('/api/admin/server-schedules/disable-all', { method: 'POST', body: JSON.stringify({ seen }) }, 'Could not disable the policies')
         .then((data) => {
             showNotification(`${data.disabled_count} polic${data.disabled_count === 1 ? 'y' : 'ies'} disabled`, 'success');
             loadSchedules();
@@ -583,12 +601,11 @@ async function disableAllSchedules() {
 
 async function resetPolicyOrder() {
     // <Jun Kai start> a kit window instead of the browser's box, with the check's warning when it opens or closes the kiosk now
-    const seen = policyListKey;
-    const warning = policyWarning(await policyCheck({ kind: 'default-order' }));
+    const seen = await policyTurn.then(() => policyListKey);
     const about = 'Single dates go first, then days of the week, months and every day, with Stop above Active. Orders you dragged by hand are lost.';
-    if (!(await policyAsk({ title: 'Put every policy back in the default order?', message: warning ? `${about}\n\n${warning}` : about, confirmText: 'Use the default order', danger: !!warning }))) return;
+    if (!(await policyConfirmClose({ kind: 'default-order' }, { title: 'Put every policy back in the default order?', confirmText: 'Use the default order' }, (check) => [about, policyWarning(check)].filter(Boolean).join('\n\n')))) return;
     // <Jun Kai end>
-    policyRequest('/api/admin/server-schedules/reorder', { method: 'POST', body: JSON.stringify({ order: 'default', seen }) }, 'Could not reset the order')
+    policyTurn = policyRequest('/api/admin/server-schedules/reorder', { method: 'POST', body: JSON.stringify({ order: 'default', seen }) }, 'Could not reset the order')
         .then(() => {
             showNotification('Policies are back in the default order', 'success');
             loadAutomationStatus();
@@ -726,10 +743,17 @@ function savePolicyOrder(ids, previous, movedRow) {
     const ol = document.getElementById('policy-list');
     policyOrderSaving = true;
     renumberPolicies(ol);
-    return policyRequest('/api/admin/server-schedules/reorder', { method: 'POST', body: JSON.stringify({ ids: ids.map(Number), seen: policyListKey }) }, 'Could not save the order')
+    // <Jun Kai start> asks first when the new order opens or closes the kiosk now; No puts the row back
+    return policyInTurn(async () => {
+        // moved on another order than the one of now: refused like any other older list
+        const seen = schedulesData.every((p, i) => String(p.id) === previous[i]) ? policyListKey : 'older';
+        if (!(await policyConfirmClose({ kind: 'order', ids }, { title: 'Save this order?', confirmText: 'Save anyway' }))) throw Object.assign(new Error('the old order stays'), { kept: true });
+        return policyRequest('/api/admin/server-schedules/reorder', { method: 'POST', body: JSON.stringify({ ids: ids.map(Number), seen }) }, 'Could not save the order');
+    })
+        // <Jun Kai end>
         .then((data) => {
             schedulesData = data.schedules;
-            policyListKey = policyListDrawn = data.key; // <Jun Kai/> the rows already stand like this
+            policyListDrawn = policyListDrawn && data.key; // <Jun Kai/> the rows already stand like this
             const live = document.getElementById('policy-live');
             const name = movedRow && movedRow.querySelector('.policy-name');
             if (live && name) live.textContent = `${name.textContent} is now priority ${ids.indexOf(movedRow.dataset.id) + 1} of ${ids.length}.`;
@@ -742,7 +766,7 @@ function savePolicyOrder(ids, previous, movedRow) {
             if (hadFocus) handle.focus();
             const live = document.getElementById('policy-live');
             if (live) live.textContent = `The order was not saved: ${error.message}`;
-            policyRefused(error); // <Jun Kai/>
+            if (!error.kept) policyRefused(error); // <Jun Kai/>
         })
         .finally(() => {
             policyOrderSaving = false;
@@ -805,6 +829,7 @@ function renderPolicyViewButtons() {
 }
 
 function loadPolicyPreview() {
+    policyDaysAsked = true; // <Jun Kai/> an admin pressed for these days
     renderPolicyViewButtons();
     return loadAutomationStatus();
 }
@@ -950,7 +975,7 @@ function renderPolicyPreview(preview) {
     // the 60 s refresh only moves the "now" line when the bars did not change, so keyboard focus stays put
     const key = JSON.stringify([preview.start, preview.today, preview.mode, preview.days]); // <Jun Kai/>
     const nowLine = box.querySelector('.policy-now');
-    if (key === policyPreviewKey) { // <Jun Kai/> a later week has no such line
+    if (key === policyPreviewKey && box.children.length) { // <Jun Kai/> a later week has no such line
         if (nowLine) nowLine.style.left = `${(preview.nowMin / 14.4).toFixed(3)}%`;
         return;
     }
@@ -1046,16 +1071,16 @@ async function toggleServerMode() {
     const newMode = isAuto ? 'auto' : 'manual';
     // <Jun Kai start>
     // automatic mode hands the kiosk to the policies, so it is confirmed first; manual mode when the kiosk opens or closes by it
-    const check = await policyCheck({ kind: 'mode', mode: newMode });
-    if (isAuto || (check && (check.opensNow || check.closesNow))) {
+    const say = (check) => {
         const closed = check && check.closedByAdmin, at = closed && formatPlannedTime(closed.at);
-        const message = [closed ? `The kiosk was closed by ${closed.by || 'an admin'}${at === '–' ? '' : at.startsWith('Today') ? ` ${at.toLowerCase()}` : ` on ${at}`}${isAuto ? '' : ', and nobody has pressed Start kiosk since'}.` : '',
+        if (!isAuto && check && !closed && !check.opensNow && !check.closesNow) return '';
+        return [closed ? `The kiosk was closed by ${closed.by || 'an admin'}${at === '–' ? '' : at.startsWith('Today') ? ` ${at.toLowerCase()}` : ` on ${at}`}${isAuto ? '' : ', and nobody has pressed Start kiosk since'}.` : '',
             isAuto && !(check && check.why === 'automation-off') ? 'The policies take over.' : '', policyEffect(check)].filter(Boolean).join(' ');
-        if (!(await policyAsk({ title: `Switch to ${isAuto ? 'automatic' : 'manual'} mode?`, message, confirmText: `Switch to ${isAuto ? 'automatic' : 'manual'}` }))) { // <Jun Kai/> a kit window instead of the browser's box
-            toggle.checked = !isAuto;
-            loadAutomationStatus();
-            return;
-        }
+    };
+    if (!(await policyConfirmClose({ kind: 'mode', mode: newMode }, { title: `Switch to ${isAuto ? 'automatic' : 'manual'} mode?`, confirmText: `Switch to ${isAuto ? 'automatic' : 'manual'}`, danger: false }, say))) {
+        toggle.checked = !isAuto;
+        loadAutomationStatus();
+        return;
     }
     // <Jun Kai end>
 
@@ -1550,7 +1575,7 @@ function setAutomationState(label, tone) {
 // <Jun Kai start>
 let lastAutomationStatus = null;
 let policyReads = 0;
-let policyReading = false;
+let policyReading = false, policyDaysAsked = false;
 // The one read of this page: mode, policies, tiles, calendar and History come in one answer that the server made in one
 // moment, so no two parts say two things
 // <Jun Kai end>
@@ -1589,8 +1614,8 @@ async function loadAutomationStatus() {
         schedulesData = data.list.schedules;
         policyListKey = data.list.key;
         if (policyListDrawn !== policyListKey || policiesUnknown) renderPolicies(schedulesData);
-        policyListDrawn = policiesUnknown ? null : policyListKey;
         renderPolicyPlan(data.plan, month);
+        policyDaysAsked = false;
         if (kioskNow) checkServerStatus({ ...kioskNow, kiosk: a.kiosk });
         // <Jun Kai end>
     } catch (error) {
@@ -1608,9 +1633,11 @@ async function loadAutomationStatus() {
             serverModeUnread();
             const policies = document.getElementById('policy-list');
             if (policies) policies.innerHTML = '<li class="policy-empty">The policies could not be read. The page tries again every minute.</li>';
-            renderPolicyPlan({ error: 'The calendar could not be read. The page tries again every minute.' }, policyView === 'month');
         }
-        if (policyMonth || policyPreviewStart) showNotification('The calendar could not be read', 'error');
+        const days = document.getElementById(policyView === 'month' ? 'policy-calendar' : 'policy-preview');
+        if (!lastAutomationStatus || (days && !days.innerHTML)) renderPolicyPlan({ error: 'The calendar could not be read. The page tries again every minute.' }, policyView === 'month');
+        if (policyDaysAsked) showNotification('The calendar could not be read', 'error');
+        policyDaysAsked = false;
         // the kiosk is checked by itself, but it is not shown beside a mode or hours that it does not belong to
         checkServerStatus(kioskNow && (!lastAutomationStatus || kioskNowFits(kioskNow)) ? kioskNow : { success: false });
         // <Jun Kai end>
@@ -1723,7 +1750,7 @@ function renderAutomationStatus(a) {
     setAutomationText('policy-now-hint', !planned ? (a.kiosk && a.kiosk.byAdmin && !isAuto ? 'Closed with Close kiosk: Start kiosk opens it' : off && (lost || !a.enabled) ? off : 'You start and close it yourself')
         : a.currentWindow ? `By the policy "${a.currentWindow.schedule}"` : a.stoppedBy ? `Off hours: "${a.stoppedBy.schedule}"`
             : a.kiosk && a.kiosk.open === false ? (a.kiosk.opensAt ? 'Off hours: the kiosk page shows the closed screen' : 'Closed screen: no policy opens the kiosk again')
-            : 'No policy is enabled: open day and night');
+            : a.activeSchedules ? 'No policy covers this moment' : 'No policy is enabled: open day and night');
     // <Jun Kai end>
 
     setAutomationText('automation-last-tick', a.lastTick ? `Checked ${formatPlannedTime(a.lastTick)}` : (a.enabled ? 'Starting' : 'Off'));

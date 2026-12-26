@@ -7504,7 +7504,7 @@ router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <
     }
     config.schedules = ordered;
     writeSchedulesConfig(config);
-    res.json({ success: true, ...policyChanges.forPage(ordered) });
+    res.json({ success: true, schedules: ordered.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
   } catch (err) {
     console.error('❌ Error reordering policies:', err);
     notSaved(res, err, 'Failed to save the order');
