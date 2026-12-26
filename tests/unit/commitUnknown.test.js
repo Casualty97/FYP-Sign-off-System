@@ -103,6 +103,10 @@ test('one question that MySQL never answers does not use up the time of the othe
     const { error, saved, ms } = await save('breaks', 'silent', 'silent', 0);
     assert.deepEqual([error, saved, looked.length], [null, { feedbackId: 7 }, 3]);
     assert.ok(ms > 110 && ms < 290, ms + ' ms');
+    // and the last question does not go on after the time of the visitor
+    const from = performance.now(), silent = () => ({ on() {}, query() {}, stream: { destroy() {} } });
+    assert.equal(await commitCheck.find(silent, 7, from, { forMs: 200, everyMs: 5, askMs: 190 }), null);
+    assert.ok(performance.now() - from < 320, performance.now() - from + ' ms');
 });
 
 test('no answer in time: not known, the visitor waits no longer, and the end is found later', async () => {
@@ -145,13 +149,21 @@ test('however many are not known, the server has one question open at a time and
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.deepEqual([most, open], [1, 0]);
     Object.assign(commitCheck.LIMITS.later, { forMs: 1500, askMs: 100 });
+    // and nothing runs on when nobody is left
+    const { setTimeout: real } = global, made = [];
+    global.setTimeout = (fn, ms, ...more) => { made.push(ms); return real(fn, ms, ...more); };
+    await new Promise((resolve) => real(resolve, 40));
+    global.setTimeout = real;
+    assert.deepEqual(made, []);
 });
 
 test('whoever finds the answer first tells it, and nothing changes it after that', async () => {
     const answers = [];
     const connect = () => ({ on() {}, query(sql, params, callback) { answers.push(callback); }, stream: { destroy() {} } });
-    commitCheck.LIMITS.later.everyMs = 1e6;
-    const commit = commitCheck.follow(connect, 7, performance.now());
+    Object.assign(commitCheck.LIMITS.later, { everyMs: 1e6, askMs: 3000 });
+    const commit = commitCheck.follow(connect, 7, performance.now()), from = performance.now();
+    await commit.look();
+    assert.ok(answers.pop() && performance.now() - from < 1000, 'a visitor waits for this question, so it has the short limit');
     const slow = commit.look(), quick = commit.look();
     answers[1](null, [{ age: 5 }]);
     await quick;
@@ -160,7 +172,7 @@ test('whoever finds the answer first tells it, and nothing changes it after that
     await slow;
     await commit.look();
     assert.deepEqual([commit.answer, answers.length], ['saved', 2], 'a known end is not asked for again');
-    commitCheck.LIMITS.later.everyMs = 5;
+    Object.assign(commitCheck.LIMITS.later, { everyMs: 5, askMs: 100 });
 });
 
 test('other work than a sign off cannot be looked for, and is told at once that it is not known', async () => {

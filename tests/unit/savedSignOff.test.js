@@ -377,6 +377,10 @@ test('found not saved after the visitor was told that it is not known: the next 
     assert.match(sheet(kiosk), /The server sent it an error: the save failed, or could not be checked at that moment\./, 'the visitor read "could not check"');
     assert.equal((await signOff(kiosk)).status, 200);
     assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.impact().saved, kiosk.impact().failed], [2, 1, 1, 1]);
+    // also in the moment between the answer and the end of the entry
+    const { remember, firstTry } = require('../../backend/features/feedback/openSignOffs'), tap = [{ name: 'Lim', email: 'lim@example.com' }, { socket: {} }];
+    remember(...tap, { later: { feedbackId: 7, answer: 'not-saved', end: new Promise(() => {}) } });
+    assert.equal(firstTry(...tap), null);
 });
 
 test('without an email only the same words on the same device are the same visitor', async () => {
