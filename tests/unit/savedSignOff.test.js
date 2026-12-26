@@ -124,8 +124,10 @@ test('a row that has a feedback id is never shown or counted as not saved, whate
 // makes one line of the route throw: the console line that starts with these words
 const breakLine = (t, words) => {
     const { debug } = console;
+    const mend = () => { console.debug = debug; };
     console.debug = (text) => { if (String(text).includes(words)) throw new Error('broken on purpose'); };
-    t.after(() => { console.debug = debug; });
+    t.after(mend);
+    return mend;
 };
 
 test('a fault between the save and the answer: the visitor is told that it is saved and not to send it again', async (t) => {
@@ -267,7 +269,9 @@ test('while the first try is not known a second tap saves nothing and never read
     assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.table.length], [2, 1, 1]);
     assert.equal(printed.filter((line) => /Saved feedback with ID/.test(line)).length, 1, 'the terminal says saved only after the commit');
     assert.equal(store().unrecorded(from, Date.now()), 1, 'counted as not recorded while the server still looks');
-    // MySQL stays away for longer than the server looks
+    // MySQL stays away for longer than the server looks: an hour goes by
+    const { now } = performance;
+    t.mock.method(performance, 'now', () => now.call(performance) + 3600000);
     await until(() => kiosk.table.length === 2);
     assert.deepEqual(rows(kiosk)[1], ['save_unknown', null, null]);
     assert.deepEqual([card(kiosk)[1], page.rfOutcome(kiosk.table[1]).saved, store().unrecorded(from, Date.now())], ['The database did not confirm the save', null, 0]);
@@ -295,8 +299,47 @@ test('found saved after the visitor was told that it is not known: one row, and 
     const c = kiosk.impact();
     assert.deepEqual([c.received, c.saved, c.answeredError, c.emailsSent, c.emailsUnknown], [1, 1, 0, 1, 0]);
     assert.ok(kiosk.queries.some((q) => /SET email_sent = 1/.test(q.sql) && q.params[0] === id));
+    const third = await signOff(kiosk);
+    assert.deepEqual([third.status, third.body.data.emailQueued, third.body.data.visitorNumber], [200, true, again.body.data.visitorNumber], 'a third tap reads the same');
+    assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.told, rows(kiosk)], [1, 1, 1, [['error', id, 'sent']]], 'nothing is saved or sent again');
+});
+
+test('two second taps at the same moment: both are thanked, one row, one email', async () => {
+    const kiosk = open();
+    noRounds();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    const both = await Promise.all([signOff(kiosk), signOff(kiosk, { ip: '192.168.50.78' })]);
+    assert.deepEqual(both.map(({ status, body }) => [status, body.data?.visitorNumber]), [[200, 1], [200, 1]]);
+    assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.told, rows(kiosk)], [1, 1, 1, [['error', kiosk.looks[0], 'sent']]]);
+    kiosk.look = NONE;
     assert.equal((await signOff(kiosk)).status, 200);
-    assert.deepEqual([kiosk.commits, kiosk.mails.length, rows(kiosk).length], [2, 2, 2], 'after that answer a sign off is a new one');
+    assert.equal(kiosk.commits, 2, 'staff deleted it after the thank you: this tap is saved');
+});
+
+test('each tap counts only the answer to its own question, never an older one', async () => {
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    kiosk.look = null;
+    assert.match((await signOff(kiosk)).body.message, GONE, 'found saved, but MySQL is away now, and staff may have deleted it');
+    kiosk.look = HERE;
+    assert.equal((await signOff(kiosk)).status, 200);
+    kiosk.look = null;
+    assert.match((await signOff(kiosk)).body.message, GONE, 'also after the thank you');
+    assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, 1]);
+    // an entry that came while this tap waited in the line is not the one it asked about
+    const { askAgain, remember, firstTry } = require('../../backend/features/feedback/openSignOffs'), tap = { name: 'Lim', email: 'lim@example.com' };
+    const commit = (feedbackId) => ({ later: { feedbackId, look: async () => 'saved', end: new Promise(() => {}) } });
+    remember(tap, commit(7));
+    const asked = await askAgain(tap);
+    assert.equal(firstTry(tap, asked).feedbackId, 7);
+    remember(tap, commit(8));
+    assert.throws(() => firstTry(tap, asked), { commitUnknown: true });
+    assert.throws(() => firstTry(tap, undefined), { commitUnknown: true });
 });
 
 // the server looks by itself only once in a long time, so what is found out is found by the tap of the visitor
@@ -328,11 +371,14 @@ test('while a second tap waits for a MySQL that says nothing, the line of saves 
     noRounds();
     cut(kiosk);
     await signOff(kiosk);
-    kiosk.look = () => null;
-    require('../../backend/core/commitCheck').LIMITS.visitor.askMs = 400;
+    let end;
+    kiosk.look = (id, metadata, callback) => { end = () => callback(lost()); return null; };
     const second = signOff(kiosk).then(({ body }) => { order.push('second tap'); return body.message; });
-    const other = signOff(kiosk, { name: 'Lim', email: 'lim@example.com' }).then(({ status }) => { order.push('another visitor'); return status; });
-    assert.deepEqual([await other, GONE.test(await second), order], [200, true, ['another visitor', 'second tap']]);
+    await until(() => end);
+    assert.equal((await signOff(kiosk, { name: 'Lim', email: 'lim@example.com' })).status, 200);
+    order.push('another visitor');
+    end();
+    assert.deepEqual([GONE.test(await second), order], [true, ['another visitor', 'second tap']]);
 });
 
 test('the visitor number of a second tap is the number of the first try, also when others signed off in between', async () => {
@@ -413,9 +459,9 @@ test('found not saved after the visitor was told that it is not known: the next 
     crash.look = () => [{ metadata: JSON.stringify({ saveId: 'of the next visitor', pledge: 'I pledge' }) }];
     assert.deepEqual([(await signOff(crash)).status, crash.commits, rows(crash)[0]], [200, 2, ['error', null, null]]);
     // also in the moment between the answer and the end of the entry
-    const { remember, firstTry } = require('../../backend/features/feedback/openSignOffs'), tap = { name: 'Lim', email: 'lim@example.com' };
-    remember(tap, { later: { feedbackId: 7, answer: 'not-saved', end: new Promise(() => {}) } });
-    assert.equal(firstTry(tap), null);
+    const { askAgain, remember, firstTry } = require('../../backend/features/feedback/openSignOffs'), tap = { name: 'Lim', email: 'lim@example.com' };
+    remember(tap, { later: { feedbackId: 7, look: async () => 'not-saved', end: new Promise(() => {}) } });
+    assert.equal(firstTry(tap, await askAgain(tap)), null);
 });
 
 test('without an email nobody is taken for an earlier visitor, or the next one with the same choices is thanked and not saved', async () => {
@@ -483,47 +529,43 @@ test('the email that a second tap is due stands in the row of the first one, als
     assert.deepEqual([rows(kiosk).map(([outcome, , mail]) => [outcome, mail]), kiosk.impact().emailsUnknown], [[['error', 'queued']], 1]);
 });
 
-test('a second tap whose last page cannot be made says that it is saved, never "try again"', async (t) => {
+test('a second tap whose last page cannot be made says that it is saved, never "try again", and the next one gets the email', async (t) => {
     const kiosk = open();
     cut(kiosk);
     await signOff(kiosk);
     kiosk.look = HERE;
     await until(() => kiosk.table.length);
-    breakLine(t, 'Feedback submitted');
+    const mend = breakLine(t, 'Feedback submitted');
     assert.match((await signOff(kiosk)).body.message, /^Your feedback is saved, so please do not send it again/);
-    assert.equal(kiosk.commits, 1);
+    assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, 0]);
+    mend();
+    assert.equal((await signOff(kiosk)).status, 200);
+    assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, 1]);
 });
 
 test('a sign off that was found saved is forgotten after 15 minutes, and takes nothing newer with it', async (t) => {
-    const { KEPT_MS } = require('../../backend/features/feedback/openSignOffs');
-    const plain = setTimeout, soon = () => new Promise((resolve) => { plain(resolve, 5); });
-    const wait = async (test, tick = 0) => {
-        for (let i = 0; i < 200 && !test(); i++) { t.mock.timers.tick(tick); await soon(); }
-        assert.ok(test(), 'it came within a second');
-    };
+    const plain = setTimeout, ends = []; // the ends of the 15 minutes, which come when this test calls them
+    t.mock.method(global, 'setTimeout', (work, ms, ...rest) => (ms === 15 * 60 * 1000 ? { unref() { ends.push(work); } } : plain(work, ms, ...rest)));
     const found = async () => {
         const kiosk = open();
         cut(kiosk);
         await signOff(kiosk);
-        t.mock.timers.enable({ apis: ['setTimeout'] });
         kiosk.look = HERE;
-        await wait(() => kiosk.table.length, 5);
+        await until(() => kiosk.table.length);
         return kiosk;
     };
     const old = await found();
-    t.mock.timers.tick(KEPT_MS);
-    t.mock.timers.reset();
+    ends.pop()();
     assert.equal((await signOff(old)).status, 200);
     assert.equal(old.commits, 2, 'a sign off of its own');
 
     const kiosk = await found();
-    const other = { answers: { 2: 'something else' } };
-    cut(kiosk);
-    const second = signOff(kiosk, other);
-    await wait(() => kiosk.commits === 2);
-    for (let i = 0; i < 12; i++) { t.mock.timers.tick(5); await soon(); }
-    assert.match((await second).body.message, GONE);
-    t.mock.timers.tick(KEPT_MS);
+    const other = { answers: { 2: 'something else' } }, [first] = kiosk.looks;
+    cut(kiosk, (id, metadata) => (id === first ? [{ metadata }] : lost())); // MySQL knows the first one, and not yet the second
+    kiosk.away = true;
+    assert.match((await signOff(kiosk, other)).body.message, GONE);
+    assert.equal(kiosk.commits, 2);
+    ends.pop()();
     assert.match((await signOff(kiosk, other)).body.message, GONE);
     assert.equal(kiosk.commits, 2);
 });

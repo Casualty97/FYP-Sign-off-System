@@ -61,13 +61,14 @@ function standInMysql(kiosk) {
     });
     return {
         // a connection outside the pool only asks how a commit without an answer ended (core/commitCheck.js):
-        // kiosk.look(id, metadata of that save) gives the rows, an error or null (MySQL never answers), and without it
-        // MySQL is away
+        // kiosk.look(id, metadata of that save, callback) gives the rows, an error or null (no answer, or the test gives it
+        // later to callback), and without it MySQL is away. kiosk.away: look() has no answer for the newest save, so the
+        // time of the visitor ends
         createConnection: () => ({
             on() {}, stream: { destroy() {} },
             query(sql, [id], callback) {
                 kiosk.looks.push(id);
-                const rows = kiosk.look ? kiosk.look(id, kiosk.metadata.get(id)) : new Error('connect ECONNREFUSED');
+                const rows = kiosk.look ? kiosk.look(id, kiosk.metadata.get(id), callback) : new Error('connect ECONNREFUSED');
                 if (rows) reply(callback, rows);
             }
         }),
@@ -111,7 +112,12 @@ function create({ settings, answer, users = [], mysql } = {}) {
         return load.call(this, request, ...rest);
     };
     try {
-        Object.assign(require('../../../backend/core/commitCheck').LIMITS, { visitor: { forMs: 40, everyMs: 5, askMs: 20 }, later: { forMs: 400, everyMs: 5, askMs: 40 } });
+        // only while MySQL is away somebody waits for the end of the time. An answer is waited for as long as this computer needs
+        const patient = (ms) => (kiosk.look && !kiosk.away ? 60000 : ms);
+        Object.assign(require('../../../backend/core/commitCheck').LIMITS, {
+            visitor: { get forMs() { return patient(40); }, everyMs: 5, get askMs() { return patient(20); } },
+            later: { forMs: 60000, everyMs: 5, get askMs() { return patient(40); } }
+        });
         const parameters = require('../../../backend/features/parameters/store');
         const config = parameters.readParametersConfig();
         if (settings) settings(config);

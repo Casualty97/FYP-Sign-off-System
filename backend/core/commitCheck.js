@@ -23,7 +23,7 @@ const LIMITS = {
 };
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-let refused = false;
+const refused = new Set(); // the numbers of the errors that were told
 
 // One question on a connection of its own: 'saved', 'not-saved', or null when it cannot be told now
 function ask(connect, { feedbackId, saveId }, limitMs) {
@@ -40,9 +40,9 @@ function ask(connect, { feedbackId, saveId }, limitMs) {
             connection.on('error', () => end(null));
             connection.query(LOOK_SQL, [feedbackId], (error, rows) => {
                 if (error) {
-                    // an error that MySQL sent has an sqlState. Said once, because then this check may never work
-                    if (!refused && error.sqlState && error.errno !== LOCKED) {
-                        refused = true;
+                    // an error that MySQL sent has an sqlState. Each one is told once, because then this check may never work
+                    if (error.sqlState && error.errno !== LOCKED && !refused.has(error.errno)) {
+                        refused.add(error.errno);
                         console.error('MySQL refuses the question whether a sign off was saved:', error.message);
                     }
                     return end(null);
@@ -70,18 +70,19 @@ async function find(connect, save, { forMs, everyMs, askMs } = LIMITS.visitor) {
 const followed = new Set();
 let timer = null;
 
-// Gives { feedbackId, answer, end, look }. answer is null until the end is known. look() asks one question now, for a
-// visitor who sends the sign off again. end is a promise of the answer, whoever finds it, or of null when the time is over
+// Gives { feedbackId, end, look }. look() asks one question now, for a visitor who sends the sign off again, and gives the
+// answer to this question. end is a promise of the first answer, whoever finds it, or of null when the time is over
 function follow(connect, save) {
     const until = performance.now() + LIMITS.later.forMs;
     let tell;
-    const commit = { feedbackId: save.feedbackId, answer: null, end: new Promise((resolve) => { tell = resolve; }) };
+    const commit = { feedbackId: save.feedbackId, end: new Promise((resolve) => { tell = resolve; }) };
     commit.look = async (askMs = LIMITS.visitor.askMs) => {
-        // no answer changes nothing. A sign off that staff deleted since it was found is not saved any more
-        commit.answer = await ask(connect, save, askMs) || commit.answer;
-        if (!commit.answer && performance.now() < until) return;
-        followed.delete(commit);
-        tell(commit.answer);
+        const answer = await ask(connect, save, askMs);
+        if (answer || performance.now() >= until) {
+            followed.delete(commit);
+            tell(answer);
+        }
+        return answer;
     };
     followed.add(commit);
     if (!timer) nextRound();
