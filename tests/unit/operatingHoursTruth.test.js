@@ -304,6 +304,57 @@ test('a policy that is switched, saved or deleted leaves a line when the kiosk o
     assert.deepEqual([openState.work().open, history()], [true, []]);
 });
 
+test('off hours that nobody saw begin are noticed later, without a cause that nobody knows', async (t) => {
+    const lines = () => history().map((line) => line.replace(' (the kiosk page shows the closed screen; the kiosk server keeps running)', ''));
+    const tick = (scheduler, now) => { t.mock.timers.setTime(now.getTime()); control.noteStartAttempt(); scheduler.tick(now); };
+    const NOTICED = 'off: off hours noticed now, at the first check after a pause: by the policies of now they began on Mon, 28 Dec, 6:00 pm';
+    // the PC slept from 17:59 to 18:30, or this server was started again in that time, twice
+    for (const restarts of [0, 2]) {
+        scene(t, { list: [DAY], now: moment(28, 17, 59) });
+        let scheduler = start();
+        tick(scheduler, moment(28, 17, 59));
+        for (const now of [moment(28, 18, 30), moment(28, 18, 31), moment(28, 19)]) {
+            if (restarts) scheduler = start();
+            tick(scheduler, now);
+            assert.deepEqual(lines(), [NOTICED], `${restarts} ${now}`);
+        }
+    }
+    // a policy file that nobody could read until somebody put the old one back by hand is a pause too
+    scene(t, { now: moment(28, 17) });
+    put(POLICIES, '{"cut');
+    const lost = start();
+    for (let minute = 0; minute < 3; minute++) tick(lost, moment(28, 18, 28 + minute));
+    put(POLICIES, { schedules: [DAY] });
+    tick(lost, moment(28, 18, 31));
+    assert.deepEqual(lines(), [NOTICED]);
+    // a gap that ends in a few minutes is no off hours, like without a pause
+    scene(t, { list: [DAY, policy(2, 'Evening', { start_time: '18:04', end_time: '21:00' })], now: moment(28, 17, 58) });
+    tick(start(), moment(28, 18, 2));
+    assert.deepEqual(lines(), []);
+    // other hours after the pause: when they were changed, and by whom, is not known
+    scene(t, { list: [DAY] });
+    let scheduler = start();
+    tick(scheduler, moment(28, 10));
+    put(POLICIES, { schedules: [{ ...DAY, end_time: '09:00' }] });
+    tick(scheduler, moment(28, 12));
+    assert.deepEqual(lines(), ['off: off hours noticed now, at the first check after a pause: they began some time after Mon, 28 Dec, 10:00 am']);
+    // without a pause the cause is known, and what the History has already is not told again
+    for (const [now, over, why] of [[moment(28, 18), {}, '"Day" ends'], [moment(28, 17, 59), { end_time: '09:00' }, 'a policy change, no policy keeps it on']]) {
+        scene(t, { list: [DAY], now: moment(28, 17, 58) });
+        scheduler = start();
+        for (const minute of [58, 59]) if (moment(28, 17, minute) < now) tick(scheduler, moment(28, 17, minute));
+        put(POLICIES, { schedules: [{ ...DAY, ...over }] });
+        tick(scheduler, now);
+        assert.deepEqual(lines(), [`off: off hours started: ${why}`]);
+        tick(start(), moment(28, 20));
+        assert.equal(lines().length, 1);
+    }
+    scene(t, { mode: 'manual', now: moment(28, 22) });
+    await send('POST', '/server/mode', { mode: 'auto' }, 'Bob');
+    tick(start(), moment(28, 22, 30));
+    assert.deepEqual(history().map((line) => line.split(':')[0]), ['mode', 'closed']);
+});
+
 test('the check knows both directions, the three switches, and whether a next change exists at all', async (t) => {
     const ask = async (body) => (await send('POST', `${P}/check`, body)).body;
     const pick = ({ open, closesNow, opensNow, opensAt, closesAt, newlyEndless, why }) => ({ open, closesNow, opensNow, opensAt, closesAt, newlyEndless, why });
