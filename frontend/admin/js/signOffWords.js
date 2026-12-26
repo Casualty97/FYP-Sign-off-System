@@ -99,7 +99,8 @@ function soRow(t, ref) {
 
 // a stretch in which a form can have been refused without leaving a record (holesOf in backend/features/trace/findSignOffs.js)
 function holeText(hole, ref) {
-    return (hole.to === null ? 'From ' + soWhen(hole.from, ref) + ' on' : soWhen(hole.from, ref) + ' to ' + soWhen(hole.to, ref)) + ': '
+    const from = soWhen(hole.from, ref), to = hole.to === null ? null : soWhen(hole.to, ref);
+    return (to === null ? 'From ' + from + ' on' : from === to ? 'Around ' + from : from + ' to ' + to) + ': '
         + (hole.why === 'database' ? 'the database was away. A form that could not be saved then left no record.'
             : 'the kiosk recorded no check of itself. It may have been off or without its database, or its clock was changed, so a form sent then may have left no record.');
 }

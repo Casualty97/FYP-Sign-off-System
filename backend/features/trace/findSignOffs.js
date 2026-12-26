@@ -35,7 +35,7 @@ const ROUNDS_SQL = `${round('< ? ORDER BY checked_at DESC')} AS b UNION ALL ${ro
     UNION ALL ${round('> ? ORDER BY checked_at')} AS a`;
 const OUTAGES_SQL = `SELECT i.id AS incident_id, i.opened_at, i.resolved_at, e.id, e.type, e.at FROM incidents i
     LEFT JOIN incident_events e ON e.incident_id = i.id AND e.type IN ('opened', 'reopened', 'resolved')
-    WHERE i.fingerprint = ? AND i.opened_at <= ? AND (i.resolved_at IS NULL OR i.resolved_at >= ?)`;
+    WHERE i.fingerprint = ? AND i.opened_at <= ? AND (i.resolved_at IS NULL OR i.resolved_at >= ? OR i.opened_at >= ?)`;
 const SNAPS_SQL = `SELECT taken_at, meant_open, tablets_online, tablets_known FROM maintenance_snapshots
     WHERE taken_at >= ? AND taken_at <= ? ORDER BY taken_at`;
 
@@ -84,7 +84,7 @@ function outagesOf(rows) {
     for (const row of rows) byId.set(row.incident_id, [...(byId.get(row.incident_id) || []), row]);
     return [...byId.values()].flatMap((events) => {
         const { opened_at: opened, resolved_at: resolved } = events[0], spans = actualEpisodes(events.filter((e) => e.type), resolved);
-        return spans.length ? spans.map((s) => [s.start, s.end]) : [[+opened, resolved && +resolved]];
+        return spans.length ? spans.map((s) => [s.start, s.end]) : [[+opened, resolved && Math.max(opened, resolved)]];
     });
 }
 
@@ -122,7 +122,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     const parts = [
         part(async () => Number((await read(COUNT_SQL, date(q.from), date(q.to)))[0].n)),
         part(async () => {
-            const [rounds, outages] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(OUTAGES_SQL, OUTAGE_FINGERPRINT, date(to), date(from))]);
+            const [rounds, outages] = await Promise.all([read(ROUNDS_SQL, date(from), SIDE + 1, date(from), date(to), MAX_ROUNDS + 1, date(to), SIDE + 1), read(OUTAGES_SQL, OUTAGE_FINGERPRINT, date(to), date(from), date(from))]);
             if (rounds.length > MAX_ROUNDS) throw new Error('too many health rounds in one day');
             return { rounds: rounds.sort((a, b) => a.id - b.id).map((r) => +r.checked_at), outages: outagesOf(outages), every: every() };
         }),

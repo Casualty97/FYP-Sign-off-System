@@ -139,6 +139,8 @@ test('the stretches come from the tables: the rounds of one check, and each time
     assert.deepEqual(away.recording.holes, [{ from: T(9, 0), to: T(9, 6), why: 'database' }, { from: T(10, 25), to: T(10, 33), why: 'database' }]);
     // its history was never written: then the row itself tells the times
     assert.deepEqual((await at({ from: T(8, 30), to: NOW }, { incidents: twice.incidents })).recording.holes, [{ from: T(9, 0), to: T(10, 33), why: 'database' }]);
+    const back = [{ id: 1, opened_at: T(10, 20), resolved_at: T(9, 40) }], events = [['opened', T(10, 20)], ['resolved', T(9, 40)]].map(([type, t]) => ({ incident_id: 1, type, at: t }));
+    for (const more of [{ incidents: back }, { incidents: back, events }]) assert.deepEqual((await at({ from: T(10, 0), to: NOW }, more)).recording.holes, [{ from: T(10, 20), to: T(10, 20), why: 'database' }], 'the clock was set back during the outage');
     // only what lies between the rows that are listed, or around the moment
     assert.deepEqual((await at({ at: T(10, 30) }, twice)).recording.holes.length, 1);
     assert.deepEqual((await at({ at: T(10, 30) }, { ...twice, rows: [T(8, 40), T(10, 31)] })).recording.holes.length, 2);

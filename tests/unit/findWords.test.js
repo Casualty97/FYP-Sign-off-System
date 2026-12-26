@@ -36,6 +36,7 @@ test('a stretch without a record names its times, and never claims more than wha
         ['the PC was off over night', { rounds: [T(-6, 0), T(8, 10)] }, [T(7, 15), T(7, 45)], ['25 Dec, 6:00 pm to 8:10 am: ' + OFF]],
         ['it ended before the window', { rounds: every5(T(9, 0), NOW, [T(9, 30)]), outages: [[T(9, 30), T(9, 34)]] }, W, []],
         ['an outage and a second stretch', { rounds: every5(T(10, 10), NOW, [T(10, 20), T(10, 40)]), outages: [[T(10, 18), T(10, 23)]] }, W, ['10:18 am to 10:23 am: ' + AWAY, '10:35 am to 10:45 am: ' + OFF]],
+        ['less than a minute, or the clock was set back meanwhile', { rounds: every5(T(10, 10), NOW), outages: [[T(10, 25, 5), T(10, 25, 50)], [T(10, 40), T(10, 40)]] }, W, ['Around 10:25 am: ' + AWAY, 'Around 10:40 am: ' + AWAY]],
         ['its end is not written down', { rounds: every5(T(9, 0), T(10, 25)), outages: [[T(10, 30), null]] }, W, ['From 10:30 am on: ' + AWAY]]
     ];
     for (const [name, { rounds, every = 5 * MIN, outages = [] }, [from, to], want] of cases) {
