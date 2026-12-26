@@ -1,0 +1,72 @@
+// Owner: Role 3, Jun Kai.
+// The sign offs whose COMMIT got no answer and that nobody could check in time (core/commitCheck.js). The visitor was told
+// so, and may tap Submit again. Each tap makes the server look again for up to 5 s, and only the answer of this look counts,
+// because staff can delete a sign off meanwhile. Still not known: nothing is saved. Found saved: it gets the answer and the
+// visitor number of the first one, and the first of these taps the thank you email too. Found not saved: it is saved.
+// Only two hashes, that number, the id of the feedback and its trace are kept, in memory. The key of the hashes is made new
+// at every start. An entry ends when it is found not saved, after about 15 minutes of looking, or 15 minutes after it was
+// found saved, so two taps at the same moment and a third one all get the same thank you. Each entry needs a save that
+// nobody could check for 5 s, and saves go one at a time, so in these 30 minutes there are about 400 at most. With an hour
+// in which every commit breaks and no question gets an answer the looking takes longer, because the questions wait for each
+// other: about 540 entries. Both are less than 2 MB.
+// <Jun Kai start>
+const crypto = require('crypto');
+const traceContext = require('../../core/traceContext');
+const { answerText } = require('./formInput');
+
+const KEPT_MS = 15 * 60 * 1000;
+const key = crypto.randomBytes(32);
+const open = new Map(); // hash of the visitor -> { words, visitorNumber, trace, commit, thanked }, commit from commitCheck.js follow()
+
+const hash = (parts) => crypto.createHmac('sha256', key).update(JSON.stringify(parts)).digest('base64');
+const small = (value) => String(value || '').trim().toLowerCase();
+
+// The visitor is the email and the name, as in the save. The words also say whether there is a photo: a visitor who took it
+// out must not read that this version is saved. Its name says nothing, because the page saves the raw photo again at every tap
+function hashesOf({ email, name, pledge, answers, q1, q2, q3, photoId, processedPhotoId }) {
+    const words = hash([Boolean(photoId || processedPhotoId), pledge, ...[q1, q2, q3, ...Object.entries(answers || {}).flat()].map((value) => answerText(value))]);
+    return { words, visitor: hash([small(email), small(name)]) };
+}
+
+// Looks now how the first try of this visitor ended. Called before the line of saves, so that nobody else waits for
+// the answer. Gives { entry, answer } for firstTry(), or null when there is no first try
+async function askAgain(userData) {
+    const entry = open.size ? open.get(hashesOf(userData).visitor) : null;
+    return entry ? { entry, answer: await entry.commit.look() } : null;
+}
+
+// Called in the line of saves, before anything is saved, with what askAgain() gave. Null for a sign off that is new. Gives
+// the first try when it is saved and these are the same words. Throws commitUnknown while it is not known, also for an entry
+// that is younger than the question
+function firstTry(userData, asked) {
+    const { visitor, words } = hashesOf(userData);
+    const entry = open.get(visitor) || asked?.entry; // it can end while this tap waits in the line
+    if (!entry) return null;
+    const answer = entry === asked?.entry ? asked.answer : null;
+    if (answer === 'not-saved' || (answer === 'saved' && entry.words !== words)) return null;
+    traceContext.note(traceContext.current(), 'same_again', entry.trace);
+    if (!answer) throw Object.assign(new Error('It is still not known whether the first try of this sign off was saved'), { commitUnknown: true });
+    return { feedbackId: entry.commit.feedbackId, visitorNumber: entry.visitorNumber, entry };
+}
+
+// True for the first answer that says "saved": only that one tells the walls and sends the email
+function firstThanks({ entry }) {
+    if (entry?.thanked) return false;
+    if (entry) entry.thanked = true;
+    return true;
+}
+
+// error: from withTransaction (core/db.js). A visitor number that could not be read is left out: null would be visitor 0.
+// Without an email nothing is kept: on a shared tablet two visitors can have the same name, or none, and tap the same
+// choices, and the second one would be thanked for the sign off of the first
+function remember(userData, error) {
+    if (!error.later || !small(userData.email)) return;
+    const { visitor, words } = hashesOf(userData);
+    const entry = { words, visitorNumber: userData.visitorNumber ?? undefined, trace: traceContext.current(), commit: error.later };
+    const forget = () => { if (open.get(visitor) === entry) open.delete(visitor); };
+    open.set(visitor, entry);
+    error.later.end.then((answer) => { if (answer === 'saved') setTimeout(forget, KEPT_MS).unref(); else forget(); });
+}
+
+module.exports = { askAgain, firstTry, firstThanks, remember };
+// <Jun Kai end>
