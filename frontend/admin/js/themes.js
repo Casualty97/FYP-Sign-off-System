@@ -944,36 +944,62 @@ function initThemeSettings() {
     }, 1000);
 }
 
-// Load theme settings from localStorage (USER-SPECIFIC)
+// <Jun Kai start> Colours that an account saved by hand stay in this browser until it picks another theme or resets them, also
+// after the next sign in. The note beside them says which saved theme they sit on (null: none) and whether they were saved
+// by hand (own) or are only a copy of that theme.
+let themeRead = '{}'; // the colours as this page last read or wrote them
+
+const themeAccount = () => sessionStorage.getItem('userId') || sessionStorage.getItem('loggedUser');
+
+function themeNote(note) {
+    const key = `adminThemeNote_user_${themeAccount()}`;
+    if (note) localStorage.setItem(key, JSON.stringify(note));
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
 function loadThemeSettings() {
-    // Get current user ID from session
-    const currentUserId = sessionStorage.getItem('userId') || 
-                         sessionStorage.getItem('loggedUser');
-    
-    if (!currentUserId) {
-        console.log('⚠️ No user logged in - using default theme');
-        themeSettings = getDefaultThemeSettings();
-        return;
-    }
-    
-    // Create user-specific localStorage key
-    const storageKey = `adminThemeSettings_user_${currentUserId}`;
-    const saved = localStorage.getItem(storageKey);
-    
-    if (saved) {
-        try {
-            themeSettings = JSON.parse(saved);
-            migrateOldColors();
-            console.log(`✅ Loaded theme settings for user ${currentUserId}`);
-        } catch (e) {
-            console.error('Failed to parse theme settings:', e);
-            themeSettings = getDefaultThemeSettings();
-        }
-    } else {
-        console.log(`ℹ️ No saved settings for user ${currentUserId} - using defaults`);
-        themeSettings = getDefaultThemeSettings();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(`adminThemeSettings_user_${themeAccount()}`)); } catch (error) { console.error('The saved colours could not be read:', error); }
+    themeSettings = saved || getDefaultThemeSettings();
+    if (saved) migrateOldColors();
+    loadIndividualPageSettings();
+    for (const id of ['global', 'admin-dashboard']) themeAdoptGlassFrame(themeSettings[id] && themeSettings[id].colors);
+    themeRead = JSON.stringify(themeSettings);
+}
+
+// Another tab can have saved since this page read the colours: what was changed here goes on top of what is kept now
+function themeTakeKept() {
+    const mine = themeSettings, read = JSON.parse(themeRead);
+    loadThemeSettings();
+    for (const [id, own] of Object.entries(mine)) {
+        const before = { colors: {}, ...read[id] }, kept = themeSettings[id] = { colors: {}, ...themeSettings[id] };
+        if (own.useGlobal !== before.useGlobal) kept.useGlobal = own.useGlobal;
+        for (const [key, value] of Object.entries(own.colors || {})) if (value !== before.colors[key]) kept.colors[key] = value;
     }
 }
+
+function themeKeep(note) {
+    localStorage.setItem(`adminThemeSettings_user_${themeAccount()}`, JSON.stringify(themeSettings));
+    saveIndividualPageSettings();
+    themeNote(note);
+    themeRead = JSON.stringify(themeSettings);
+}
+
+// the saved theme in use: null when there is none, undefined when the server does not say
+async function themeInUse() {
+    try {
+        const response = await fetch('/api/admin/saved-themes/active', { credentials: 'include' });
+        return response.ok ? (await response.json()).theme || null : undefined;
+    } catch { return undefined; }
+}
+
+// colours saved by hand on top of the theme in use: its card offers Apply again, which puts the theme itself back
+function themeHasOwnOnTop(theme) {
+    const note = themeNote(), kept = (JSON.parse(themeRead).global || {}).colors || {};
+    if (!theme.is_active || !note || !note.own || note.theme !== theme.id) return false;
+    return Object.entries(((theme.theme_data || {}).global || {}).colors || {}).some(([key, value]) => !themeSameColor(kept[key], value));
+}
+// <Jun Kai end>
 
 // Migrate old color values to new defaults
 function migrateOldColors() {
@@ -1185,7 +1211,7 @@ function loadIndividualPageSettings() {
                 
                 // Apply individual settings
                 themeSettings[sectionId].useGlobal = individualSettings[sectionId].useGlobal;
-                themeSettings[sectionId].colors = individualSettings[sectionId].colors || {};
+                if (!individualSettings[sectionId].useGlobal) themeSettings[sectionId].colors = individualSettings[sectionId].colors || {}; // <Jun Kai/> a page on the overall colours keeps its own ones for later
             });
             
             console.log(`✅ Loaded individual page settings for user ${currentUserId}`, individualSettings);
@@ -1208,18 +1234,22 @@ function saveThemeSettings() {
             return;
         }
         
-        // Save global theme settings
-        const storageKey = `adminThemeSettings_user_${currentUserId}`;
-        localStorage.setItem(storageKey, JSON.stringify(themeSettings));
-        
-        // ALSO save individual page settings separately
-        saveIndividualPageSettings();
-        
-        applyThemeSettings();
         // <Jun Kai start>
+        themeTakeKept();
+        themeKeep({ theme: null, ...themeNote(), own: true });
+        applyThemeSettings();
         themeMarkUnsaved(false);
-        themeSay('Your colour changes are saved.', 'ok');
+        themeSay('Your colour changes are saved in this browser. They stay until you pick another theme or reset the colours.', 'ok');
+        // the page can hold a colour of another tab now
         renderSectionList();
+        renderThemeControls(currentSection);
+        updateSectionTitle(currentSection);
+        updateSavedThemesUI();
+        // another browser can have picked a theme since: this save is the newer choice
+        themeInUse().then((theme) => {
+            const note = themeNote();
+            if (theme !== undefined && note && note.own) themeNote({ ...note, theme: theme && theme.id });
+        });
         // <Jun Kai end>
 
         console.log(`✅ Saved theme settings for user ${currentUserId}`);
@@ -1814,7 +1844,7 @@ async function resetSectionToGlobal() { // <Jun Kai/> async: it waits for the ki
 // Reset all to defaults
 async function resetAllToDefaults() {
     // <Jun Kai/> the kit dialog instead of the browser box
-    if (!(await uiConfirm({ title: 'Reset all colours to the defaults?', message: 'Every page goes back to the default colours and no saved theme is in use. Your saved themes stay in the list.', confirmText: 'Reset all', danger: true }))) {
+    if (!(await uiConfirm({ title: 'Reset all colours to the defaults?', message: 'Every page goes back to the default colours in this browser, and no saved theme is in use. Your saved themes stay in the list.', confirmText: 'Reset all', danger: true }))) {
         return;
     }
     
@@ -1830,11 +1860,7 @@ async function resetAllToDefaults() {
             credentials: 'include'
         });
         
-        if (response.ok) {
-            console.log('✅ Active theme deactivated');
-        } else {
-            console.warn('⚠️ Failed to deactivate theme in database');
-        }
+        if (!response.ok) throw new Error('the theme in use could not be given up'); // <Jun Kai/> it would come back at the next sign in
         
         // Step 2: Reset themeSettings to defaults
         themeSettings = getDefaultThemeSettings();
@@ -1844,7 +1870,10 @@ async function resetAllToDefaults() {
                              sessionStorage.getItem('loggedUser');
         if (currentUserId) {
             localStorage.removeItem(`individualPageSettings_user_${currentUserId}`);
-            console.log('🗑️ Cleared individual page settings');
+            // <Jun Kai start>
+            localStorage.removeItem(`adminThemeSettings_user_${currentUserId}`);
+            themeNote({ theme: null, own: true });
+            // <Jun Kai end>
         }
         
         // Step 4: Save the reset state
@@ -2191,10 +2220,11 @@ function renderStarterThemes() {
         const strip = extractPreviewColors({ global: { colors: starter.colors } })
             .map(color => `<span style="--theme-dot: ${themeSafeColor(color)};"></span>`).join('');
         let action = '';
-        if (saved && saved.is_active) action = '<span class="ui-tag is-green">In use</span>';
+        const onTop = saved && themeHasOwnOnTop(saved);
+        if (saved && saved.is_active && !onTop) action = '<span class="ui-tag is-green">In use</span>';
         else action = `<button type="button" class="ui-btn ui-btn-secondary theme-saved-apply" data-starter="${index}"${full ? ' disabled' : ''}>${saved ? 'Apply' : 'Use this theme'}</button>`;
         const note = saved
-            ? 'In your saved themes'
+            ? (onTop ? 'In use, with your colour changes on top' : 'In your saved themes')
             : (full ? 'All 6 places are used. Delete a saved theme first.' : 'Saved into your themes when you use it');
         card.innerHTML = `
             <div class="theme-saved-strip" aria-hidden="true">${strip}</div>
@@ -2237,7 +2267,7 @@ async function useStarterTheme(index) {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-        applyThemeData(themeData);
+        applyThemeData(themeData, data.theme_id);
         themeMarkUnsaved(false);
         renderSectionList();
         renderThemeControls(currentSection);
@@ -2294,6 +2324,7 @@ function createSavedThemeCard(theme) {
 
     const created = new Date(theme.created_at);
     const createdText = isNaN(created) ? '' : created.toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric' });
+    const onTop = themeHasOwnOnTop(theme);
     const strip = extractPreviewColors(theme.theme_data)
         .map(color => `<span style="--theme-dot: ${themeSafeColor(color)};"></span>`).join('');
 
@@ -2301,12 +2332,12 @@ function createSavedThemeCard(theme) {
         <div class="theme-saved-strip" aria-hidden="true">${strip}</div>
         <div class="theme-saved-foot">
             <div class="theme-saved-name"></div>
-            ${theme.is_active
+            ${theme.is_active && !onTop
                 ? '<span class="ui-tag is-green">In use</span>'
                 : '<button type="button" class="ui-btn ui-btn-secondary theme-saved-apply" data-theme-action="apply">Apply</button>'}
         </div>
         <div class="theme-saved-sub">
-            <span>${createdText ? 'Saved ' + escapeHtml(createdText) : ''}</span>
+            <span>${onTop ? 'In use, with your colour changes on top' : createdText ? 'Saved ' + escapeHtml(createdText) : ''}</span>
             <span class="theme-saved-links">
                 <button type="button" class="ui-link" data-theme-action="rename">Rename</button>
                 <button type="button" class="ui-link theme-link-danger" data-theme-action="delete">Delete</button>
@@ -2471,7 +2502,7 @@ async function saveCurrentTheme() {
         console.log('✅ Theme saved successfully:', data);
         // <Jun Kai start>
         if (isActive) {
-            applyThemeData(themeData); // stores and applies the colours the theme was made from
+            applyThemeData(themeData, data.theme_id); // stores and applies the colours the theme was made from
             themeMarkUnsaved(false);
             renderSectionList();
             renderThemeControls(currentSection);
@@ -2500,93 +2531,19 @@ function clearSaveThemeForm() {
 }
 
 
-// Apply theme data to color inputs
-// APPLIES: ONLY Admin Overall (global) colors
-// Individual page overrides remain untouched and apply automatically
-function applyThemeData(themeData) {
-    try {
-        console.log('🎨 Applying theme data (Global Only)...', themeData);
-        
-        if (!themeData || typeof themeData !== 'object') {
-            console.error('Invalid theme data:', themeData);
-            return;
-        }
-        
-        // Only process global section
-        if (!themeData.global || !themeData.global.colors) {
-            console.error('No global colors in theme data');
-            return;
-        }
-        
-        const globalColors = themeData.global.colors;
-        let appliedCount = 0;
-        
-        console.log('  📂 Applying global colors...');
-        
-        // Make sure themeSettings has global section
-        if (!themeSettings.global) {
-            themeSettings.global = { useGlobal: false, colors: {} };
-        }
-        
-        // Apply each color
-        Object.keys(globalColors).forEach(colorKey => {
-            const colorValue = globalColors[colorKey];
-            
-            // Update themeSettings (the actual data store)
-            themeSettings.global.colors[colorKey] = colorValue;
-            
-            // Update both the color picker and hex input
-            const colorPickerId = `color-global-${colorKey}`;
-            const hexInputId = `hex-global-${colorKey}`;
-            
-            const colorPicker = document.getElementById(colorPickerId);
-            const hexInput = document.getElementById(hexInputId);
-            
-            appliedCount++; // <Jun Kai/> a colour was applied to themeSettings above, with or without the old text boxes
-            if (colorPicker && hexInput) {
-                // Extract 6-digit hex for color picker (it doesn't support alpha)
-                const sixDigitHex = colorValue.length === 9 ? colorValue.substring(0, 7) : colorValue;
-                
-                // Set both inputs
-                colorPicker.value = sixDigitHex;
-                hexInput.value = colorValue.toUpperCase();
-                
-                console.log(`    ✓ ${colorKey} = ${colorValue}`);
-            }
-        });
-        
-        // Save to user-specific localStorage so it persists
-        const currentUserId = sessionStorage.getItem('userId') || 
-                             sessionStorage.getItem('loggedUser');
-        if (currentUserId) {
-            const storageKey = `adminThemeSettings_user_${currentUserId}`;
-            localStorage.setItem(storageKey, JSON.stringify(themeSettings));
-            console.log('💾 Saved applied theme to localStorage');
-        } else {
-            console.warn('⚠️ No user ID found - cannot save to localStorage');
-        }
-        
-        // Apply the theme to the actual page elements
-        // This respects individual page toggles automatically
-        if (typeof applyThemeSettings === 'function') {
-            console.log('🔧 Applying theme to page elements...');
-            applyThemeSettings();
-            console.log('ℹ️  Individual page overrides will apply on top if toggles are OFF');
-        } else {
-            console.error('applyThemeSettings function not found!');
-        }
-        
-        console.log(`✅ Theme applied successfully (${appliedCount} global colors)`);
-        
-        if (appliedCount === 0) {
-            console.warn('⚠️ No colors were applied - check if color input IDs match');
-        }
-        
-    } catch (error) {
-        console.error('❌ Error applying theme data:', error);
-        throw error;
+// <Jun Kai start> A theme sets the overall colours only, a colour it does not name is the default. The own colours of a page stay.
+// themeId: the saved theme these colours are a copy of, or null
+function applyThemeData(themeData, themeId = null) {
+    if (!themeData || !themeData.global || !themeData.global.colors) {
+        console.error('This theme holds no overall colours');
+        return;
     }
+    themeTakeKept();
+    themeSettings.global = { useGlobal: false, colors: { ...getDefaultThemeSettings().global.colors, ...themeData.global.colors } };
+    themeKeep({ theme: themeId, own: false });
+    applyThemeSettings();
 }
+// <Jun Kai end>
 
 // Set a saved theme as the active theme
 // This is now the ONLY way to apply a saved theme (Load button removed)
@@ -2625,7 +2582,8 @@ async function activateSavedTheme(themeId) {
         
         // Step 3: Apply the theme immediately to current page
         console.log('🎨 Applying theme to page...');
-        applyThemeData(theme.theme_data);
+        loadThemeSettings(); // <Jun Kai/> changes that were not saved go, as the question above said
+        applyThemeData(theme.theme_data, theme.id);
         
         // Step 4: Reload saved themes UI to show new active state
         await loadSavedThemes();
@@ -2802,59 +2760,23 @@ async function refreshSavedThemes() {
     showNotification('Saved themes refreshed!', 'success');
 }
 
-// Load and apply the user's active theme on page load
-// Call this function after successful login
+// <Jun Kai start> The colours after a sign in: the theme in use, unless the account saved colours on top of it in this browser.
+// When the server does not say which theme is in use, the page shows what this browser has and changes nothing.
 async function loadActiveThemeOnLogin() {
+    const theme = await themeInUse();
+    if (themeUnsaved) return; // core.js calls this twice, and somebody can have picked a colour in between
     try {
-        console.log('🔍 Checking for active theme...');
-        
-        const response = await fetch('/api/admin/saved-themes/active', {
-            method: 'GET',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            credentials: 'include'
-        });
-        
-        const data = await response.json();
-        
-        if (!response.ok) {
-            console.warn('⚠️ Failed to load active theme:', data.error);
-            applyDefaultTheme();
-            // Still load individual page settings
-            loadIndividualPageSettings();
-            return;
-        }
-        
-        if (data.theme) {
-            console.log('✅ Active theme found:', data.theme.theme_name);
-            
-            // Apply theme data (global only)
-            applyThemeData(data.theme.theme_data);
-            
-            // Load individual page settings after theme
-            loadIndividualPageSettings();
-            
-            // Re-apply to ensure individual pages override
-            if (typeof applyThemeSettings === 'function') {
-                applyThemeSettings();
-            }
-            
-            console.log('🎨 Active theme applied with individual page overrides');
-        } else {
-            console.log('ℹ️ No active theme set - applying default colors');
-            applyDefaultTheme();
-            // Still load individual page settings
-            loadIndividualPageSettings();
-        }
-        
+        loadThemeSettings();
+        const note = themeNote();
+        if (theme && !(note && note.own && note.theme === theme.id)) applyThemeData(theme.theme_data, theme.id);
+        else if (theme === null && note && !note.own) applyThemeData(getDefaultThemeSettings()); // a copy of a theme that is not in use any more
+        applyThemeSettings();
     } catch (error) {
-        console.error('❌ Error loading active theme:', error);
+        console.error('The colours could not be loaded:', error);
         applyDefaultTheme();
-        // Still load individual page settings
-        loadIndividualPageSettings();
     }
 }
+// <Jun Kai end>
 
 function applyDefaultTheme() {
     try {

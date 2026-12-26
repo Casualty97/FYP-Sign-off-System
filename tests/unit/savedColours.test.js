@@ -1,0 +1,125 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Style & Theme: colour changes that were saved stay after the next sign in, and two tabs keep each other's changes.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { server, open } = require('./helpers/themePage');
+
+const [NAVY, TEAL, LEAF, AMBER] = ['#0F172A', '#0F766E', '#16A34A', '#D97706'];
+const DEFAULT = '#FFFFFFFF', EMERALD = '#047857'; // the button colour of an untouched account and of the starter theme
+const button = async (...where) => (await open(...where)).colour('button-color');
+
+// Emerald is in use and a teal button was saved on top of it
+async function onTopOfEmerald() {
+    const [here, themes] = [new Map(), server()], tab = await open(here, themes);
+    await tab.run('useStarterTheme(0)');
+    tab.pick('button-color', TEAL);
+    await tab.save();
+    return { here, themes, tab };
+}
+
+test('saved colour changes are there after the next sign in, in this browser and for this account', async () => {
+    const [here, themes] = [new Map(), server()], tab = await open(here, themes);
+    tab.pick('button-color', TEAL);
+    await tab.save();
+    assert.match(tab.says().textContent, /saved in this browser/);
+    for (let i = 0; i < 2; i += 1) assert.equal(await button(here, themes), TEAL);
+    here.delete('adminThemeNote_user_kai');
+    assert.equal(await button(here, themes), TEAL, 'colours saved before there was a note stay too');
+    assert.equal(await button(new Map(), themes), DEFAULT, 'another browser does not have them');
+    assert.equal(await button(here, themes, { name: 'ben' }), DEFAULT, 'nor another account');
+    const page = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
+    assert.match(page, /Changes are kept in this browser; a theme you save is there in every browser\./);
+});
+
+test('changes on top of a theme stay, and its card puts the theme itself back', async () => {
+    const { here, themes } = await onTopOfEmerald();
+    const again = await open(here, themes);
+    assert.deepEqual([again.colour('button-color'), again.colour('page-background')], [TEAL, '#ECFDF5']);
+    await again.run('loadSavedThemes()');
+    assert.equal(again.run('themeHasOwnOnTop(savedThemesCache[0])'), true);
+    await again.run('activateSavedTheme(1)');
+    assert.equal(again.run('themeHasOwnOnTop(savedThemesCache[0])'), false);
+    assert.equal(await button(here, themes), EMERALD);
+});
+
+test('a theme picked in another browser comes here too, and goes when it is given up there', async () => {
+    const { here, themes } = await onTopOfEmerald();
+    themes.add('Amber', { 'button-color': AMBER });
+    const other = await open(new Map(), themes);
+    await other.run('loadSavedThemes()');
+    await other.run('activateSavedTheme(2)');
+    const moved = await open(here, themes);
+    assert.deepEqual([moved.colour('button-color'), moved.colour('page-background')], [AMBER, '#F3F6FA'], 'and nothing of Emerald is left');
+    await other.run('resetAllToDefaults()');
+    assert.equal(await button(here, themes), DEFAULT);
+});
+
+test('a save after another browser picked a theme is the newer choice', async () => {
+    const { here, themes, tab } = await onTopOfEmerald();
+    themes.add('Amber', { 'button-color': AMBER });
+    themes.use(2);
+    tab.pick('button-color', LEAF);
+    await tab.save();
+    assert.equal(await button(here, themes), LEAF);
+});
+
+test('a server that does not answer takes no saved colour away, at the save or at the sign in', async () => {
+    const { here, themes, tab } = await onTopOfEmerald();
+    themes.down = true;
+    tab.pick('button-color', LEAF);
+    await tab.save();
+    assert.equal(await button(here, themes), LEAF);
+    themes.down = false;
+    assert.equal(await button(here, themes), LEAF);
+});
+
+test('a reset stays a reset, and one that the server did not take is not called done', async () => {
+    const { here, themes, tab } = await onTopOfEmerald();
+    themes.down = true;
+    await tab.run('resetAllToDefaults()');
+    assert.match(tab.says().textContent, /could not be reset/);
+    themes.down = false;
+    assert.equal(await button(here, themes), TEAL);
+    await tab.run('resetAllToDefaults()');
+    assert.equal(await button(here, themes), DEFAULT);
+});
+
+test('two tabs: the second save keeps the colours of the first one, and a reset clears both', async () => {
+    const [here, themes] = [new Map(), server()], one = await open(here, themes), two = await open(here, themes, { signIn: false });
+    two.page();
+    one.run("themeSettings['users-page'].useGlobal = false");
+    one.pick('page-background', NAVY, 'users-page');
+    one.pick('navbar-background', LEAF);
+    await one.save();
+    two.pick('button-color', AMBER);
+    await two.save();
+    const both = (tab) => [tab.colour('navbar-background'), tab.colour('button-color'), tab.colour('page-background', 'users-page')];
+    for (const tab of [two, await open(here, themes)]) assert.deepEqual(both(tab), [LEAF, AMBER, NAVY]);
+    await one.run('resetAllToDefaults()');
+    assert.deepEqual(both(await open(here, themes)), ['#FFFFFF', DEFAULT, '#F3F6FA']);
+});
+
+test('the own colours of one page outlive a sign in with a theme in use and a visit to Style & Theme', async () => {
+    const { here, themes, tab } = await onTopOfEmerald();
+    tab.run("themeSettings['users-page'].useGlobal = false");
+    tab.pick('button-color', LEAF, 'users-page');
+    await tab.save();
+    const again = await open(here, themes);
+    again.page();
+    again.pick('button-color', AMBER);
+    await again.save();
+    const last = await open(here, themes);
+    assert.deepEqual([last.colour('button-color', 'users-page'), last.colour('button-color')], [LEAF, AMBER]);
+});
+
+test('a colour that was picked while the sign in still loads is not thrown away', async () => {
+    const { here, themes } = await onTopOfEmerald(), tab = await open(here, themes);
+    const second = tab.run('loadActiveThemeOnLogin()');
+    tab.pick('button-color', LEAF);
+    await second;
+    assert.equal(tab.colour('button-color'), LEAF);
+});
+// <Jun Kai end>
