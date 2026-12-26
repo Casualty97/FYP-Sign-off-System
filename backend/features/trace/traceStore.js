@@ -114,17 +114,17 @@ function safely(write) {
 // the row waits here, in memory, and is tried again until it is in. It holds only what the table holds.
 const AGAIN_MS = 5000;
 const MAX_WAITING = 500;
-const waiting = new Set(); // { at, write, done, tries, busy }; write is null while the end of the save is still looked for
+const waiting = new Set(); // { at, write, done, tries, busy, note }; write is null while the end of the save is still looked for
 const lost = [];           // when the sign offs came in whose row found no place here, the newest 1000
 let timer = null;
 
-// For one sign off. Gives write(fn): fn(again) writes the row, and the promise is true once it is in. A second write takes
-// the place of one that is not in yet
+// For one sign off. Gives write(fn, note): fn(again) writes the row, and the promise is true once it is in. A second write
+// takes the place of one that is not in yet. note: the row is in already, and this only adds to it
 function rowFor(receivedAt) {
-    const entry = { at: receivedAt.getTime(), write: null, done: null, tries: 0, busy: false };
+    const entry = { at: receivedAt.getTime(), write: null, done: null, tries: 0, busy: false, note: false };
     waiting.add(entry);
-    return (write) => new Promise((done) => {
-        Object.assign(entry, { write, done });
+    return (write, note = false) => new Promise((done) => {
+        Object.assign(entry, { write, done, note });
         waiting.add(entry);
         tryRow(entry);
     });
@@ -145,7 +145,7 @@ async function tryRow(entry) {
             waiting.add(entry); // behind the others, so a row that MySQL never takes does not hold them up
             return false;
         }
-        lost.push(entry.at);
+        if (!entry.note) lost.push(entry.at);
         if (lost.length > 1000) lost.shift();
     }
     done(ok);
@@ -159,7 +159,7 @@ async function tryAgain() {
 }
 
 // how many sign offs came in from one time to another (ms) that are not in the table, as far as this server knows
-const unrecorded = (from, to) => [...waiting].map((entry) => entry.at).concat(lost).filter((at) => at >= from && at <= to).length;
+const unrecorded = (from, to) => [...waiting].filter((entry) => !entry.note).map((entry) => entry.at).concat(lost).filter((at) => at >= from && at <= to).length;
 
 module.exports = { store, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, KEEP_DAYS, MAX_WAITING };
 // <Jun Kai end>

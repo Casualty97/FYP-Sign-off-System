@@ -86,11 +86,12 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             addEmail(email);
         }
 
-        // before the row is written the email goes into it; after, it is added once the writes before it are done
+        // before the row is written the email goes into it. After that it is added once the writes before it are done, and
+        // tried again like the row
         function addEmail(result) {
             if (!finished || !written || !feedbackId) return;
             const key = { feedbackId, receivedAt: new Date(steps.received) };
-            written = written.then((ok) => ok && traceStore.safely(() => store.setEmail(key, result)).then(() => ok));
+            written = written.then((ok) => ok && write(() => store.setEmail(key, result), true).then(() => ok));
         }
 
         // body: what the route answers. Only read here, never changed

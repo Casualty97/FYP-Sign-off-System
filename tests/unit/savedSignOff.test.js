@@ -26,6 +26,8 @@ const page = vm.createContext({
     maintenanceTwinPlan: { usual: () => null }
 });
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceSubmissions.js'), 'utf8'), page);
+// "What visitors met" of the incident file
+const words = vm.runInThisContext(`${fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceImpact.js'), 'utf8')};maintenanceImpact;`);
 
 // the two lines about the leaf and the email that the server sends with the row, a while after the sign off. The feedback
 // itself is still there, the rest cannot be read
@@ -629,6 +631,32 @@ test('a row whose write fails is kept and written once, and its email comes afte
     assert.deepEqual([kiosk.table.length, store().unrecorded(from, Date.now())], [1, 0]);
 });
 
+test('the notes about the email of a second tap are tried again like the row, and until then no page says that none was sent', async () => {
+    let away = false;
+    const kiosk = open(), { setEmail } = kiosk.store, from = Date.now();
+    kiosk.store.setEmail = async (...note) => { if (away) throw new Error('the connection broke'); return setEmail(...note); };
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    away = true;
+    assert.equal((await signOff(kiosk)).status, 200);
+    assert.deepEqual([kiosk.mails.length, rows(kiosk)], [1, [['error', kiosk.looks[0], null]]], 'the email went out, and nothing says so yet');
+    assert.equal(store().unrecorded(from, Date.now()), 0, 'the sign off itself is in the records');
+    const line = (await nowOf(kiosk.table[0])).email.text, during = () => words.during(
+        { visitors: 'ok', during: kiosk.impact(), open: true }, { short: String, clock: String }).lines.join(' ');
+    assert.equal(line, 'None is recorded. The server answered this sign off with an error, and after that it sends an email only when the visitor sends the same again.');
+    assert.match(during(), /^It got an error as the answer after the save\. No thank you email is recorded for it, and the visitor may think/);
+    await store().tryAgain();
+    await settle();
+    assert.equal(rows(kiosk)[0][2], null, 'MySQL is still away');
+    away = false;
+    await store().tryAgain();
+    await settle();
+    assert.deepEqual([rows(kiosk), kiosk.table[0].email_ms >= 0], [[['error', kiosk.looks[0], 'sent']], true]);
+    assert.match(during(), /^Thank you emails: 1 sent\./);
+});
+
 test('a newer row for the same sign off is written after the old one, whose write is still on its way', async () => {
     const write = open() && store().rowFor(new Date(5));
     const done = [];
@@ -929,7 +957,7 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     assert.match(unknown, /Leaf Not known, because it is not known whether this sign off was saved\./);
     assert.match(unknown, /To check Search the visitor's name on the Feedback page\./);
     assert.match(unknown, /Email None was sent, because the visitor was not told/);
-    assert.match(error, /Email None was sent, because the visitor was not told/);
+    assert.match(error, /Email None is recorded\. The server answered this sign off with an error, and after that/);
     assert.doesNotMatch(error, /To check/);
     assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
     assert.doesNotMatch(unknown, /sign off was not saved|Feedback 43/);
@@ -939,7 +967,6 @@ test('the journey says what the server sent, not what the visitor saw', async ()
 
 test('the impact of an incident: a save answered with an error is no failure and no proof, and is named', () => {
     const impact = require('../../backend/features/maintenance/impact');
-    const words = vm.runInThisContext(`${fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenanceImpact.js'), 'utf8')};maintenanceImpact;`);
     const MIN = 60000, end = Date.parse('2026-12-20T04:00:00Z');
     const ctx = { test: false, clock: () => '12:00', at: () => 'at 12:00', short: (s) => Math.round(s / 60) + ' min' };
     const row = (t, outcome, more = {}) => ({ t, outcome, feedback_id: null, server: 'main', line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, committed_at: new Date(t).toISOString(), wall2d_ms: null, wall3d_ms: null, ...more });
@@ -958,7 +985,7 @@ test('the impact of an incident: a save answered with an error is no failure and
     assert.equal(lead(lost(5), lost(4)), 'None of the 2 sign offs' + span + 'is known to be saved.');
     assert.equal(lead(row(end - 5 * MIN, 'error')), '0 of 1 sign off' + span + 'were saved.');
     assert.equal(lead(saved(end - 5 * MIN), saved(end - 4 * MIN), lost(3)), 'At least 2 of 3 sign offs' + span + 'were saved.');
-    assert.match(during.lines[0], /so no thank you email was sent/);
+    assert.match(during.lines[0], /No thank you email is recorded for it/);
     assert.match(during.lines[1], /search the visitor's name on the Feedback page\.$/);
     assert.match(during.lines[0], /^It got an error as the answer after the save/);
     const two = read([erred(end - 5 * MIN), erred(end - 4 * MIN), row(end - 3 * MIN, 'error')]);

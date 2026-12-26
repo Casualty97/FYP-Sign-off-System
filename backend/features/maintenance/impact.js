@@ -70,10 +70,10 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
 // where episodes.latestStart puts it, the same way the fault email and the playback find it.
 
 // The submissions received in the stretch: how many were saved (late: of those, how many ended over a minute after the
-// visitor's screen left; answeredError: of those, how many got an error as the answer and nothing after it: a second try
-// that found the first one saved sends its email, feedback/openSignOffs.js), stopped by the daily limit,
+// visitor's screen left; answeredError: of those, how many got an error as the answer and have no email in the records. A
+// second try that found the first one saved sends it, feedback/openSignOffs.js), stopped by the daily limit,
 // failed (nothing was saved), unknown (nobody saw how the save ended), and what happened to their thank you emails
-// (emailsUnknown: saved, and nothing says that no email was due or how it ended. After an error answer none is sent)
+// (emailsUnknown: saved, and nothing says that no email was due or how it ended. After an error answer none is due)
 function countJourneys(rows) {
     const out = { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {

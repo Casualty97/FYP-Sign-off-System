@@ -249,7 +249,7 @@ test('what became of the email', () => {
         [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
-        [{}, { outcome: 'error' }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
+        [{}, { outcome: 'error' }, 'not-started: None is recorded. The server answered this sign off with an error, and after that it sends an email only when the visitor sends the same again.'],
         [{}, { outcome: 'save_unknown', saved: 'unknown', ...unread }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
         [{}, { outcome: 'error', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved.'],
         [{}, { outcome: 'daily_limit', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved. Its email address had reached the daily limit.']

@@ -177,8 +177,10 @@ function emailNow(f) {
     const later = known ? '' : f.record.state === 'unread' ? ' Whether one was sent later could not be read.' : ' Whether one was sent later is not known.';
     // it did not leave, the mail server did not answer in time, or the limit of the kiosk held it back (visitorLimit.js)
     if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ms > 0 ? ` The try ended after ${dur(ms)}.` : ''}${ms !== null && ms < 1000 ? ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.' : ''}${later}`);
-    // the email starts only after the answer that the feedback is saved (feedback/routes.js)
-    if (!state && (f.outcome === 'error' || f.outcome === 'save_unknown')) return say('not-started', null, `None was sent, because the visitor was not told that the feedback is saved.${later}`);
+    // the email starts only after the answer that the feedback is saved (feedback/routes.js). After an error that answer can
+    // still come, when the visitor sends the same again (feedback/openSignOffs.js), and the note about its email can get lost
+    if (!state && f.outcome === 'save_unknown') return say('not-started', null, `None was sent, because the visitor was not told that the feedback is saved.${later}`);
+    if (!state && f.outcome === 'error') return say('not-started', null, `None is recorded. The server answered this sign off with an error, and after that it sends an email only when the visitor sends the same again.${later}`);
     if (state === 'queued' && age >= -SLACK_MS && age < EMAIL_TRY_MS) return say('on-its-way', null, `On its way to the mail server.${age < EMAIL_SOON_MS ? '' : ' The end of the try is not recorded yet.'}`);
     if (!state && age >= -SLACK_MS && age < EMAIL_SOON_MS) return say('not-yet', null, 'Nothing is recorded about it yet.');
     if (state === 'queued') return say('queued', null, `One was due, but whether it was sent is not recorded.${later}`);
