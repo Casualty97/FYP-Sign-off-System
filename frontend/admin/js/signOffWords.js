@@ -36,8 +36,8 @@ const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown
 
 // t: the row of the sign off. leaf, email: the two lines, undefined while they are still being read. failed: they could not
 // be read. now: the server's clock. wallFault: the open fault about the wall. noSignOffs: the last check found that visitors
-// cannot sign off. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
-function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
+// cannot sign off. systemAdmin: only this role can save the tree settings. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
+function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, systemAdmin }) {
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
     const today = soDay(miMs(t.received_at)) === soDay(now), near = 'near ' + (today ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
     const key = leaf ? leaf.key : { 'not-saved': 'not-saved', unknown: 'not-known' }[rfSaveState(t)] || '';
@@ -56,7 +56,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
         const help = act === 'word' ? leaf.listed && { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' shows which word was found. Older rows are under "Show all".' }
-            : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act;
+            : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act === SO_TREE && !systemAdmin ? 'Ask a system admin to change the tree settings.' : act;
         return say('Saved, but ' + text + (lost ? ', and the email failed' : ''), help || (lost ? again : null)); // a lost email is never hidden
     }
     // who has left can only be reached by email. One that went out after this answer told the visitor, so nobody has to do it any more

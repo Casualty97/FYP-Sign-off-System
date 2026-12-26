@@ -93,7 +93,7 @@ test('every other end: the worst thing that is true comes first, and there is ne
         [{ noTree: true, email: queued }, 'Saved, but the layout of the wall has no tree | Send it again'],
         [{ outcome: 'error', email: { ...none, stored: false } }, 'Saved, but the server answered with an error' + TELL], [{ wall: wall('running', 5) }, 'Saved and emailed'],
         [{ loaded: null, wall: wall('closed', 20) }, 'Saved, but the wall has not loaded the leaf yet'], [{ ...gone, loaded: null, wall: wall('silent', 20) }, 'Saved, but the wall has not loaded the leaf' + LOOK], [{ wall: wall('closed', 5) }, 'Saved and emailed'],
-        [{ ...soon }, 'Saved, and its leaf is on the way'], [{ ...soon, loaded: null, wall: wall('running', 0.5), email: queued }, 'Saved, and its leaf is on the way'], [{ ...soon, restsAt: NOW - SEC, email: queued }, 'Saved and on the tree, and the email is on its way'],
+        [{ ...soon }, 'Saved, and its leaf is on the way'], ...[{ place: null }, { bare: null }].map((more) => [{ ...soon, loaded: null, wall: wall('running', 0.5), ...more }, 'Saved and emailed']), [{ ...soon, loaded: null, wall: wall('running', 0.5), email: queued }, 'Saved, and its leaf is on the way'], [{ ...soon, restsAt: NOW - SEC, email: queued }, 'Saved and on the tree, and the email is on its way'],
         [{ ...soon, restsAt: NOW - SEC, email: none }, 'Saved and on the tree'], [{ row: { save_ms: 40994 } }, 'Saved and on the tree, but the answer took 41 s'], [{ row: { save_ms: 2992 } }, 'Saved, on the tree and emailed'], [{ row: { save_ms: 2993 } }, 'Saved and on the tree, but the answer took 3.0 s'],
         [{ outcome: 'saved_late' }, "Saved late, after the visitor's screen had left" + TELL], [{ outcome: 'client_gone', from: NOW - 17 * MIN - 2999 }, "Saved, but the visitor's screen left first" + TELL], [{ ...not, outcome: 'client_gone' }, "Not saved, and the visitor's screen left first | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now."],
         [{ saved: 'unknown', outcome: 'client_gone', loaded: null, email: { ...none, stored: false } }, 'It is not known whether this was saved | Look on the Feedback page If the name is listed there with a time near now, it was saved.'],
@@ -109,6 +109,9 @@ test('every other end: the worst thing that is true comes first, and there is ne
         [{ read: { leaf: undefined, email: undefined } }, 'Saved'], [{ read: { leaf: undefined, email: undefined, failed: 'unread' } }, 'Saved, but its leaf and its email could not be read'], [{ ...not, outcome: 'error', read: { leaf: undefined, email: undefined } }, 'Not saved, because the server hit an error | Ask the visitor to sign off again, unless the name is on the Feedback page with a time near now.']
     ];
     for (const [more, want] of cases) assert.equal(told(more), want, JSON.stringify(more));
+    page.role = 'admin'; // only a system admin can save there
+    assert.deepEqual([told({ bare: true }), told({ hidden: true, email: failed })], ['Saved, but the tree shows no leaves now', 'Saved, but the wall shows no leaves now, and the email failed'].map((title, i) => title + ' | Ask a system admin to change the tree settings.' + (i ? ' | Send it again' : '')));
+    page.role = 'system_admin';
     mt.overview.state = 'down';
     assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
     assert.match(told({ ...not, outcome: 'error', savedAt: NOW - 5 * DAY }), /\| Ask the visitor to sign off again, unless the name is on the Feedback page with a time near then\.$/, 'the checks of today say nothing about that day');

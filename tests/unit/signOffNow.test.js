@@ -167,6 +167,8 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         [{ loaded: own, ...wall('unread', null), ...room }, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. Whether a wall showed it is not known.'],
         [{ loaded: own, ...wall('waiting', null) }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known yet.'],
         [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...wall('running', 0.6) }, 'wall-soon: It is ready. The wall asks for new leaves every few minutes.'],
+        // whether newer ones have its place, or the tree shows any, is not known: then nobody can say that it comes
+        ...[[{ place: null }, 'could not be read'], [{ bare: null }, 'could not be read'], [{ place: 'unsure' }, 'is not known']].map(([more, why]) => [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...wall('running', 0.6), ...more }, `place-unread: Whether it is on the tree now ${why}. The wall asks for new leaves every few minutes.`]),
         [{ loaded: own, from: NOW - 150 * SEC, savedAt: NOW - 150 * SEC, ...wall('running', 3) }, 'wall-soon: It is ready. The wall asks for new leaves every few minutes.'],
         [{ loaded: own, from: NOW - 255 * SEC, savedAt: NOW - 255 * SEC, ...wall('running', 4.3) }, 'wall-behind: It is ready for the wall, but no wall load of it is recorded. The wall last loaded its leaves at 10:15 am, before this sign off.'],
         // a sign off of 20 s ago waits for the next question of the wall only while one is due

@@ -62,6 +62,8 @@ function judge({ rows, watchedMs = 0, provedMs = 0, upMs = 0, openedAt = null, r
     if (!recording) return out('off');
     if (!Array.isArray(rows)) return out('unread');
     const last = newestOf(rows);
+    // the recording can have been switched off until this server started, so it says "nobody uses one" only after some looks
+    if ((!last || last.age > IN_USE_MS) && upMs < LIMIT_MS) return out('waiting', { why: 'looks' });
     if (!last) return out('unused');
     if (Number.isNaN(last.age)) return out('unread');
     const at = now - Math.max(0, last.age), seen = { kind: last.kind, lastAt: new Date(at).toISOString() };
@@ -124,15 +126,18 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
         const passed = tick - last.mono, rows = last.rows && last.rows.map((row) => ({ ...row, age_ms: isNumber(row.age_ms) ? Number(row.age_ms) + passed : null }));
         return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved === null ? 0 : tick - last.proved, upMs: tick - startTick, openedAt, ranLong: ranLongAt !== null && at - ranLongAt < IN_USE_MS, now: at });
     }
-    // A wall that would be said to have stopped is read once more first, or one that somebody has just opened again is blamed
-    // until the next look. Only a page that runs becomes a look: nothing else that this finds may change what the looks proved
+    // A wall that would be said to have stopped, or not to have loaded a new leaf, is read once more first, or one that somebody
+    // has just opened is blamed until the next look. Only a page that runs and has loaded since then becomes a look: nothing else
+    // that this finds may change what the looks proved
     let asked = { tick: -Infinity, done: null };
     async function again() {
-        const rows = await read().catch(() => null), page = rows && newestOf(rows);
-        if (page && page.age < LIMIT_MS) await look();
+        const known = Date.parse(state().lastAt), rows = await read().catch(() => null), page = rows && newestOf(rows);
+        if (page && page.age < LIMIT_MS && !(now() - page.age <= known + 1000)) await look();
     }
     async function sure() {
-        if (['silent', 'not-seen', 'unused'].includes(state().state)) {
+        const { state: is, lastAt } = state();
+        // a page that runs asks at least every ASK_MS, and the last look can be a minute old
+        if (is !== 'off' && !(is === 'running' && now() - Date.parse(lastAt) <= ASK_MS + LOOK_MS)) {
             if (mono() - asked.tick >= SURE_MS) asked = { tick: mono(), done: again() };
             await asked.done;
         }
