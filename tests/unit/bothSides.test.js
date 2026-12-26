@@ -128,7 +128,7 @@ test('what was saved while it was open counts by when it was saved, not by when 
     const after = file([late], one);
     assert.equal(after.lead, '1 visitor sign off was saved while this incident was open, of at least 2 that were sent.');
     assert.match(after.after, /^The first visitor sign off was saved 1 min after it ended/);
-    assert.match(after.all, /1 sign off that came in then was saved only after this time\. The one on record took/);
+    assert.match(after.all, /1 sign off that came in then was saved only after this time\. Thank you emails of the one on record/);
     assert.doesNotMatch(file([late], []).all, /only after/, 'the first sentence speaks of those that were sent');
     assert.equal(file([late], [], { oldest: T0 + MIN }).lead, 'No visitor sign off is known to be saved while this incident was open, of at least 1 that was sent.');
     assert.equal(file([early], one).lead, '2 visitor sign offs were saved while this incident was open.');
