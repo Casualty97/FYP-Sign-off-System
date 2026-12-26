@@ -230,7 +230,7 @@ html[data-look="day"][data-look] .mt-page[data-day-block] :is(.mt-header, .mt-ba
 html[data-look="day"][data-look] .mt-page[data-day-block] #mt-verdict { color: var(--bi); }
 html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-ic { width: 56px; height: 56px; margin: 0; background: var(--bi); }
 /* closed by hand: the block keeps the sentence, the line about it and the product's own button */
-html[data-look="day"][data-look] .mt-page[data-day-block] #mt-verdict-sub { font-size: 20px; line-height: 28px; color: var(--bi); }
+html[data-look="day"][data-look] .mt-page[data-day-block] #mt-verdict-sub { font-size: 20px; line-height: 28px; text-wrap: balance; color: var(--bi); }
 html[data-look="day"][data-look] .mt-page[data-day-block]::before { content: ""; grid-area: air / t; height: 24px; }
 html[data-look="day"][data-look] .mt-page[data-day-block] .mt-band-act { min-width: 200px; height: 48px; margin: 20px 0 0; padding: 0 28px; border-radius: 6px; background: var(--bi); color: var(--bb); text-decoration: none; }
 html[data-look="day"][data-look] .mt-page[data-day-block="gone"] .mt-band-act { border: 1px solid var(--bi); background: none; color: var(--bi); }
