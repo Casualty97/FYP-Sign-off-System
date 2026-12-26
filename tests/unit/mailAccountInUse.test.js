@@ -75,6 +75,9 @@ test('a login saved by the other server is used from the next email on, for ever
         assert.equal((await send()).success, true, name);
         assert.deepEqual(sent.splice(0), [`${login} > ${login}@example.test`], name);
     }
+    otherServerSaves(text('by hand').replace('"custom"', '"Custom"')); // capital letters do not matter
+    await visitor();
+    assert.deepEqual(sent.splice(0), ['by hand > by hand@example.test']);
     otherServerSaves(text('checked'));
     assert.deepEqual([(await service.checkEmailService()).sender, checked.pop()], ['checked@example.test', 'checked'], 'the check of System Health');
 });
