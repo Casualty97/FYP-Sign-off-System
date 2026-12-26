@@ -3,12 +3,14 @@
 // The lines of the school impact report as the PDF needs them (exportRoutes.js, createSimplePdf). The built in font of a PDF,
 // Helvetica, only has the letters of Western Europe. A line with other letters, such as a pledge in Chinese or Tamil or with
 // an emoji, is drawn as a small picture with the fonts of Windows. When this PC does not have the font, the line says that
-// the text stands in the CSV file.
+// the text stands in the CSV file. A pledge of the kiosk has at most 500 letters, a line that is much longer is cut and says so.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
 const ROOM = 487; // points between the two margins of the page
+const LONGEST = 600; // letters in one line of the report
+const HIGHEST = 400; // points: a letter with hundreds of accents gives a picture that is higher than the page
 const DPI = 200;
 const LETTERS = new Map([...new TextDecoder('windows-1252').decode(Uint8Array.from({ length: 224 }, (_, i) => i + 32))].map((letter, i) => [letter, String.fromCharCode(i + 32)]));
 // how wide Helvetica draws the letters from space to ~, in thousandths of the font size. The others count as the widest one
@@ -35,12 +37,13 @@ async function draw(text) {
 
 // One line of the report -> { text } in the bytes of the PDF, or { picture, pixels, width, height } with the sizes in points
 async function pdfText(line) {
-    const text = String(line).replace(/[\s\p{Cc}]+/gu, ' ').toWellFormed();
+    const whole = [...String(line).replace(/[\s\p{Cc}]+/gu, ' ').toWellFormed()];
+    const text = whole.length > LONGEST ? `${whole.slice(0, LONGEST).join('')}... (cut here, the whole text is in the CSV file)` : whole.join('');
     const isPlain = (letter) => LETTERS.has(letter);
     let plain = text;
     if (![...text].every(isPlain)) {
         const drawn = canDraw(text) ? await draw(text).catch(() => null) : null;
-        if (drawn) return drawn;
+        if (drawn && drawn.height <= HIGHEST) return drawn;
         const letters = [...text], first = letters.findIndex((letter) => !isPlain(letter)), last = letters.findLastIndex((letter) => !isPlain(letter));
         plain = `${letters.slice(0, first).join('')}(this text cannot be printed here, read it in the CSV file)${letters.slice(last + 1).join('')}`;
     }

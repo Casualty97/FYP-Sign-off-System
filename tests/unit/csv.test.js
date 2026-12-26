@@ -40,8 +40,10 @@ test('a plain number stays a number, also as text and when negative', () => {
 });
 
 test('text that Excel would change into a date or another number gets a quote mark in front', () => {
-    for (const text of ['1-2', '3/5', '10-12-2026', '2026-12', '+6591234567', '0123', '007', '123456789012']) assert.equal(csvCell(text), `"'${text}"`);
-    for (const text of ['5', '0', '-5', '0.5', '91234567', '2 to 5 times', '1-2 times', '2026-12-26 12:00:00', 'LF-00001', '10.0.0.1']) assert.equal(csvCell(text), `"${text}"`);
+    for (const text of ['1-2', '3/5', '10-12-2026', '2026-12', '+6591234567', '0123', '007', '123456789012', '6591234567',
+        '1 - 2', '1 / 2', ' 3-4 ', '5 May', 'may 5', 'Mar 2026', '5 Jun 2026', 'Sept-5', 'JAN1', '3E5', '2e1', '3.5E5', '7.30', '100.00', '(5)']) assert.equal(csvCell(text), `"'${text}"`);
+    for (const text of ['5', '0', '-5', '0.5', '91234567', '2 to 5 times', '1-2 times', '2026-12-26 12:00:00', 'LF-00001', '10.0.0.1',
+        'May', 'April Tan', 'Junction 8', 'Marina 5', 'Sec 3E5', '3E', 'E5', '1.5', '1-2-3-4', '(5) times']) assert.equal(csvCell(text), `"${text}"`);
     assert.equal(csvCell(123456789012), '"123456789012"', 'a number of the database stays a number');
 });
 

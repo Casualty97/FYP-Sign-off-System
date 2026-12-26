@@ -129,6 +129,32 @@ test('the readme of the photo zip counts the photos in the zip and names the one
     assert.match(unzip((await get('data-export/photos/all')).bytes)['readme.txt'], /^Missing photos: 0$/m);
 });
 
+test('a photo download that is stopped, or that fails, ends at once and never looks like a whole one', async (t) => {
+    for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(paths.UPLOADS, 'photos', `big${i}.png`), require('crypto').randomBytes(1e6));
+    feedback = Array.from({ length: 20 }, (_, i) => signOff('I pledge', {}, { photo_path: `photos/big${i}.png` }));
+    const readFile = fs.promises.readFile;
+    t.after(() => { fs.promises.readFile = readFile; });
+    let reads = 0, fail = false;
+    fs.promises.readFile = (file, ...more) => {
+        if (/big\d+\.png$/.test(String(file)) && ++reads > 5 && fail) return Promise.resolve({ get code() { throw new Error('made up fault'); } });
+        return readFile(file, ...more);
+    };
+    const download = (stopAfter) => new Promise((resolve) => {
+        const request = http.get({ host: '127.0.0.1', port: server.address().port, path: '/api/admin/data-export/photos/all' }, (res) => {
+            let bytes = 0;
+            res.on('data', (part) => { bytes += part.length; if (bytes > stopAfter) request.destroy(); });
+            res.on('end', () => resolve('whole'));
+            res.on('error', () => resolve('cut off'));
+        });
+        request.on('error', () => resolve('cut off'));
+    });
+    assert.equal(await download(2e6), 'cut off');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(reads < 20, `${reads} of 20 photos were read for a download that was stopped after two`);
+    reads = 0; fail = true;
+    assert.equal(await Promise.race([download(Infinity), new Promise((resolve) => setTimeout(resolve, 5000, 'no end').unref())]), 'cut off');
+});
+
 const csvReport = async () => { const got = await get('data-export/school-impact/csv'); assert.equal(got.status, 200, got.text); return got.text; };
 const numberOf = (csv, label) => { const m = new RegExp(`^"${label}[^"]*","([^"]*)"\r?$`, 'm').exec(csv); return m && Number(m[1]); };
 // what stands in the PDF: the texts, where each line ends (measured by the letters of the font) and the pictures
@@ -168,11 +194,13 @@ test('one damaged row never stops the school report', async () => {
     const damaged = [...fields.flatMap((field) => values.map((value) => ({ [field]: value }))), ...['null', '5', '"text"', '[]', '{"pledgeTopic":', '', '{"__proto__":{"a":1}}']];
     const dates = [null, undefined, 'damaged', new Date('nonsense'), 0];
     feedback = [...damaged.map((metadata) => signOff('I pledge to walk', metadata)), ...dates.map((created_at) => signOff('I pledge to walk', {}, { created_at })), signOff(null), signOff('\u0000\u0007 \ud800 & <b>', {}), signOff('The good one 水', { pledgeTopic: 'climate-change' })].reverse();
-    feedback.push(signOff('a'.repeat(60000), {}));
+    feedback.push(signOff('a'.repeat(60000), {}), ...['a', '我', 'walk to school '].map((text) => signOff('I pledge', { classGroup: text.repeat(60000 / text.length) })), signOff(`水${'\u0301'.repeat(500)}`));
     const csv = await csvReport(), pdf = await pdfReport();
     assert.equal(numberOf(csv, 'Feedback Submissions'), feedback.length);
     assert.match(csv, /"The good one 水","Climate Change"/);
     assert.doesNotMatch(csv + pdf.all, /\[object|undefined|NaN|function/);
+    assert.match(pdf.all.replace(/\n/g, ' '), /cut here, the whole text is in the CSV file/);
+    assert.ok(pdf.raw.match(/\/Type \/Page /g).length < 5, 'one long text does not fill the report');
     // nobody is left out of the sums
     const [pledges, ...parts] = ['Feedback With Pledge Added', 'Approved Pledges', 'Pending Pledges', 'Rejected Pledges'].map((label) => numberOf(csv, label));
     assert.equal(parts.reduce((sum, n) => sum + n, 0), pledges);

@@ -7,9 +7,14 @@
 //  - a date is written as YYYY-MM-DD HH:mm:ss in Singapore time, not the way JavaScript prints a Date;
 //  - text that a spreadsheet would run as a formula (it starts with = + - @, a tab or a return) gets a ' in front, so
 //    a visitor cannot put a formula into the file through a name or a pledge. A plain number such as -5 is left alone;
-//  - so does text that Excel would change: the answer 1-2 became 1 February, the phone number +6591234567 became 6.59E+09
-//    and 0123 lost its 0.
-const EXCEL_CHANGES = /^(\d{1,4}[-/]\d{1,4}([-/]\d{1,4})?|\+\d{7,}|0\d+|\d{12,})$/;
+//  - so does text that Excel would change into something else. Each kind below was opened in Excel.
+const EXCEL_CHANGES = [
+    /^\d{1,4} *[-/] *\d{1,4}( *[-/] *\d{1,4})?$/, // the answer 1-2 became 1 February
+    /^(?=.*\d)(\d{1,2}[ -]*)?(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)([ -]*\d{1,4})?$/i, // May 5 became May 2005
+    /^\d+(\.\d+)?e\d+$/i, // the class 3E5 became 300000
+    /^(\+\d{7,}|\d{10,}|0\d+)$/, // the phone number +6591234567 became 6.59E+09, and 0123 lost its 0
+    /^(\d+\.\d*0|\(\d+\))$/ // 7.30 became 7.3, and (5) became -5
+];
 const SGT = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -20,7 +25,7 @@ function csvCell(value) {
     let text;
     if (value instanceof Date) text = Number.isNaN(value.getTime()) ? '' : SGT.format(value);
     else text = String(value);
-    if (typeof value !== 'number' && ((/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d+(\.\d+)?$/.test(text)) || EXCEL_CHANGES.test(text))) text = `'${text}`;
+    if (typeof value !== 'number' && ((/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d+(\.\d+)?$/.test(text)) || EXCEL_CHANGES.some((kind) => kind.test(text.trim())))) text = `'${text}`;
     return `"${text.replace(/"/g, '""')}"`;
 }
 

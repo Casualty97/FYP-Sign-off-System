@@ -613,10 +613,9 @@ function generateSchoolImpactPDF(report) {
     if (report.classParticipation.length) addSectionLines(lines, report.titles.classes,
         report.classParticipation.map(item => `${item.group}: ${item.pledgeCount} pledges, latest ${formatReportDate(item.latestSubmission)}`));
 
-    const sample = (pledge) => [...pledge].length > 400 ? `${[...pledge].slice(0, 400).join('')}... (cut here, the CSV file has the whole pledge)` : pledge;
     // <Jun Kai end>
     addSectionLines(lines, report.titles.samples, report.samplePledges.length // <Jun Kai/>
-        ? report.samplePledges.map(item => `${item.visitor} (${item.topic}): ${sample(item.pledge)}`)
+        ? report.samplePledges.map(item => `${item.visitor} (${item.topic}): ${item.pledge}`)
         : ['No approved pledges available for sampling.']);
 
     return createSimplePdf(lines);
@@ -1014,7 +1013,11 @@ Notes:
             packPhotos(archive, feedbackRows).then((photos) => {
                 archive.append(readme(photos), { name: 'readme.txt' });
                 return archive.finalize();
-            }).catch((error) => (res.destroyed ? resolve() : reject(error)));
+            }).catch((error) => {
+                if (res.destroyed) return resolve();
+                res.destroy(); // half a zip never looks like a whole one
+                reject(error);
+            });
             // <Jun Kai end>
         });
     });
