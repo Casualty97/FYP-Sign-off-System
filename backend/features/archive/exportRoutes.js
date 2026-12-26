@@ -68,6 +68,9 @@ const { createZipArchive } = require('../../core/zip');
 // <Jun Kai start>
 const { readPledgeTopics } = require('../pledgeboard/topics');
 const { formatPledgeRow } = require('../pledgeboard/routes'); // the status of a pledge as the pledge board shows it
+const { isFeedbackFlagged } = require('../analysis/flagged'); // the check that Pulse and the tree use
+const parametersConfigStore = require('../parameters/store');
+const { pdfLines } = require('./pdfText');
 const { topicsOf, appendAndWait } = require('./visitorWriter');
 // <Jun Kai end>
 
@@ -358,7 +361,7 @@ router.get('/school-impact/pdf', requireDataExportUnlocked, requestLimit.heavyWo
 
     try {
         const report = await buildSchoolImpactReport();
-        const pdf = generateSchoolImpactPDF(report);
+        const pdf = await generateSchoolImpactPDF(report); // <Jun Kai/>
 
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', 'attachment; filename=school_impact_report_' + getTimestamp() + '.pdf');
@@ -378,17 +381,14 @@ function parseMetadata(metadata) {
     }
 }
 
+// <Jun Kai start> only a text can be a class, and one with a flagged word is not printed either
+const NO_CLASS = 'Not provided';
 function getGroupFromMetadata(metadata) {
-    return String(
-        metadata.classGroup ||
-        metadata.className ||
-        metadata.schoolClass ||
-        metadata.course ||
-        metadata.department ||
-        metadata.group ||
-        'Not provided'
-    ).trim() || 'Not provided';
+    const group = ['classGroup', 'className', 'schoolClass', 'course', 'department', 'group'].map((name) => metadata[name])
+        .find((value) => typeof value === 'string' && value.trim());
+    return group && !isFeedbackFlagged([group]) ? group.trim() : NO_CLASS;
 }
+// <Jun Kai end>
 
 function queryAll(sql, params = []) {
     return new Promise((resolve, reject) => {
@@ -402,8 +402,9 @@ function queryAll(sql, params = []) {
 async function buildSchoolImpactReport() {
     const topics = readPledgeTopics();
     const topicLabels = new Map(topics.map(topic => [topic.value, topic.label]));
-    const campaignGoal = Number(process.env.PULSE_CAMPAIGN_GOAL || 100);
-    const safeGoal = Number.isFinite(campaignGoal) && campaignGoal > 0 ? campaignGoal : 100;
+    // <Jun Kai/> the goal that Pulse shows: first the one of the running campaign
+    const campaign = parametersConfigStore.readParametersConfig().campaignSettings || {};
+    const safeGoal = [campaign.enabled === true && campaign.pulseGoal, process.env.PULSE_CAMPAIGN_GOAL, 100].map(Number).find((goal) => Number.isFinite(goal) && goal > 0);
 
     const rows = await queryAll(`
         SELECT
@@ -438,6 +439,7 @@ async function buildSchoolImpactReport() {
             approvedPledges: 0,
             pendingPledges: 0,
             rejectedPledges: 0,
+            flaggedPledges: 0, // <Jun Kai/>
             photoSubmissions: 0,
             pledgesThisMonth: 0,
             campaignProgressPercent: 0
@@ -456,7 +458,6 @@ async function buildSchoolImpactReport() {
         const metadata = parseMetadata(row.metadata);
         const pledge = String(row.comment || '').trim();
         const hasPledge = Boolean(pledge) && metadata.pledgeSkipped !== true;
-        const status = metadata.pledgeStatus || 'approved';
         const createdAt = row.created_at ? new Date(row.created_at) : null;
 
         if (row.photo_path || row.processed_photo_path) {
@@ -485,25 +486,30 @@ async function buildSchoolImpactReport() {
         }
 
         report.stats.pledgeCount++;
-        if (status === 'pending') report.stats.pendingPledges++;
-        if (status === 'rejected') report.stats.rejectedPledges++;
-        if (status === 'approved') report.stats.approvedPledges++;
+        // <Jun Kai start> the status of the pledge board. A flagged pledge counts like on Pulse, but its text is never printed
+        const status = formatPledgeRow({ ...row, pledge }).moderation_status;
+        const flagged = isFeedbackFlagged([pledge]);
+        report.stats[status === 'approved' ? 'approvedPledges' : status === 'rejected' ? 'rejectedPledges' : 'pendingPledges']++;
+        if (status === 'approved' && flagged) report.stats.flaggedPledges++;
+        // <Jun Kai end>
 
         if (createdAt && !Number.isNaN(createdAt.getTime()) && monthOf(createdAt) === thisMonth) { // <Jun Kai/>
             report.stats.pledgesThisMonth++;
         }
 
-        const topicValue = metadata.pledgeTopic || 'not-selected';
-        const topicLabel = topicLabels.get(topicValue) || (topicValue === 'not-selected' ? 'Not Selected' : topicValue);
-        topicCounts.set(topicLabel, (topicCounts.get(topicLabel) || 0) + 1);
+        // <Jun Kai start> every topic of the pledge, not only the first one
+        const topicNames = [...new Set(topicsOf(row.metadata).map((topic) => String(topicLabels.get(topic) || topic)).filter((topic) => !isFeedbackFlagged([topic])))];
+        if (!topicNames.length) topicNames.push('Not Selected');
+        for (const topic of topicNames) topicCounts.set(topic, (topicCounts.get(topic) || 0) + 1);
+        // <Jun Kai end>
 
         group.pledgeCount++;
 
-        if (status === 'approved' && report.samplePledges.length < 10) {
+        if (status === 'approved' && !flagged && report.samplePledges.length < 10) { // <Jun Kai/>
             report.samplePledges.push({
                 visitor: `Visitor ${report.samplePledges.length + 1}`,
                 pledge,
-                topic: topicLabel,
+                topic: topicNames.join(', '), // <Jun Kai/>
                 submittedAt: row.created_at,
                 likeCount: Number(row.like_count) || 0
             });
@@ -514,9 +520,20 @@ async function buildSchoolImpactReport() {
     report.topicBreakdown = Array.from(topicCounts.entries())
         .map(([topic, count]) => ({ topic, count }))
         .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic));
-    report.classParticipation = Array.from(classCounts.values())
+    // <Jun Kai start> the kiosk pages ask for no class, so the part about classes is only there when somebody gave one. A list
+    // that is cut says so in its title
+    const classes = classCounts.size === (classCounts.has(NO_CLASS) ? 1 : 0) ? [] : Array.from(classCounts.values());
+    report.classParticipation = classes
         .sort((a, b) => b.pledgeCount - a.pledgeCount || a.group.localeCompare(b.group))
         .slice(0, 12);
+    const printable = report.stats.approvedPledges - report.stats.flaggedPledges;
+    report.titles = {
+        counted: 'This report counts the submissions that are in Feedback now. Archived and deleted ones are not counted.',
+        topics: 'Common Topics (a pledge can have more than one)',
+        classes: `Class/Course Participation${classes.length > 12 ? ` (the 12 with the most pledges of ${classes.length})` : ''}`,
+        samples: `Anonymized Sample Pledges${printable > 10 ? ` (the newest 10 of ${printable})` : ''}`
+    };
+    // <Jun Kai end>
 
     return report;
 }
@@ -525,6 +542,7 @@ function generateSchoolImpactCSV(report) {
     const rows = [
         ['School Impact Report'],
         ['Generated At', `${toSgtDateTime(new Date(report.generatedAt))} (Singapore time)`], // <Jun Kai/> the same day as in the name of the file
+        [report.titles.counted], // <Jun Kai/>
         [],
         ['Summary Metric', 'Value'],
         ['Feedback Submissions', report.stats.feedbackCount],
@@ -533,18 +551,20 @@ function generateSchoolImpactCSV(report) {
         ['Approved Pledges', report.stats.approvedPledges],
         ['Pending Pledges', report.stats.pendingPledges],
         ['Rejected Pledges', report.stats.rejectedPledges],
+        ['Flagged Pledges (approved ones with a flagged word, never printed here)', report.stats.flaggedPledges], // <Jun Kai/>
         ['Photo Submissions', report.stats.photoSubmissions],
         ['Pledges This Month', report.stats.pledgesThisMonth],
         ['Campaign Goal', report.campaignGoal],
         ['Campaign Progress %', report.stats.campaignProgressPercent],
         [],
-        ['Common Topics', 'Pledge Count'],
+        [report.titles.topics, 'Pledge Count'], // <Jun Kai/>
         ...report.topicBreakdown.map(item => [item.topic, item.count]),
         [],
-        ['Class/Course Participation', 'Pledge Count', 'Feedback Count', 'Latest Submission'],
-        ...report.classParticipation.map(item => [item.group, item.pledgeCount, item.feedbackCount, item.latestSubmission || 'N/A']),
-        [],
-        ['Anonymized Sample Pledges', 'Topic', 'Submitted At', 'Likes'],
+        // <Jun Kai start>
+        ...(report.classParticipation.length ? [[report.titles.classes, 'Pledge Count', 'Feedback Count', 'Latest Submission'],
+            ...report.classParticipation.map(item => [item.group, item.pledgeCount, item.feedbackCount, item.latestSubmission || 'N/A']), []] : []),
+        [report.titles.samples, 'Topic', 'Submitted At', 'Likes'],
+        // <Jun Kai end>
         ...report.samplePledges.map(item => [item.pledge, item.topic, item.submittedAt || 'N/A', item.likeCount])
     ];
 
@@ -567,7 +587,7 @@ function addSectionLines(lines, title, rows) {
 function generateSchoolImpactPDF(report) {
     const lines = [];
     lines.push('School Impact Report');
-    lines.push(`Generated: ${formatReportDate(report.generatedAt)}`);
+    lines.push(`Generated: ${formatReportDate(report.generatedAt)}`, report.titles.counted); // <Jun Kai/>
     lines.push('');
 
     addSectionLines(lines, 'Summary', [
@@ -576,25 +596,30 @@ function generateSchoolImpactPDF(report) {
         `Feedback without pledge: ${report.stats.feedbackOnlyCount}`,
         `Approved pledges: ${report.stats.approvedPledges}`,
         `Pending pledges: ${report.stats.pendingPledges}`,
+        // <Jun Kai start>
+        `Rejected pledges: ${report.stats.rejectedPledges}`,
+        `Flagged pledges: ${report.stats.flaggedPledges} of the approved ones have a flagged word, so they are never printed here`,
         `Photo submissions: ${report.stats.photoSubmissions}`,
-        `Campaign progress: ${report.stats.pledgesThisMonth}/${report.campaignGoal} pledges (${report.stats.campaignProgressPercent}%)`
+        `Campaign progress this month: ${report.stats.pledgesThisMonth}/${report.campaignGoal} pledges (${report.stats.campaignProgressPercent}%)`
     ]);
 
-    addSectionLines(lines, 'Common Topics', report.topicBreakdown.length
+    addSectionLines(lines, report.titles.topics, report.topicBreakdown.length
         ? report.topicBreakdown.map(item => `${item.topic}: ${item.count}`)
         : ['No pledge topics recorded yet.']);
 
-    addSectionLines(lines, 'Class/Course Participation', report.classParticipation.length
-        ? report.classParticipation.map(item => `${item.group}: ${item.pledgeCount} pledges, latest ${formatReportDate(item.latestSubmission)}`)
-        : ['No class/course metadata recorded yet.']);
+    if (report.classParticipation.length) addSectionLines(lines, report.titles.classes,
+        report.classParticipation.map(item => `${item.group}: ${item.pledgeCount} pledges, latest ${formatReportDate(item.latestSubmission)}`));
 
-    addSectionLines(lines, 'Anonymized Sample Pledges', report.samplePledges.length
-        ? report.samplePledges.map(item => `${item.visitor} (${item.topic}): ${item.pledge}`)
+    const sample = (pledge) => [...pledge].length > 400 ? `${[...pledge].slice(0, 400).join('')}... (cut here, the CSV file has the whole pledge)` : pledge;
+    // <Jun Kai end>
+    addSectionLines(lines, report.titles.samples, report.samplePledges.length // <Jun Kai/>
+        ? report.samplePledges.map(item => `${item.visitor} (${item.topic}): ${sample(item.pledge)}`)
         : ['No approved pledges available for sampling.']);
 
     return createSimplePdf(lines);
 }
 
+// <Jun Kai/> value: the bytes of the text as pdfText.js gives them
 function escapePdfText(value) {
     return String(value || '')
         .replace(/\\/g, '\\\\')
@@ -602,29 +627,7 @@ function escapePdfText(value) {
         .replace(/\)/g, '\\)');
 }
 
-function wrapPdfLine(line, maxLength = 92) {
-    const text = String(line || '');
-    if (text.length <= maxLength) return [text];
-
-    const words = text.split(/\s+/);
-    const lines = [];
-    let current = '';
-
-    words.forEach((word) => {
-        const next = current ? `${current} ${word}` : word;
-        if (next.length > maxLength && current) {
-            lines.push(current);
-            current = word;
-        } else {
-            current = next;
-        }
-    });
-
-    if (current) lines.push(current);
-    return lines;
-}
-
-function createSimplePdf(lines) {
+async function createSimplePdf(lines) { // <Jun Kai/>
     const pageWidth = 595;
     const pageHeight = 842;
     const marginX = 54;
@@ -635,18 +638,20 @@ function createSimplePdf(lines) {
     let currentPage = [];
     let y = topY;
 
-    lines.forEach((line) => {
-        const wrapped = line === '' ? [''] : wrapPdfLine(line);
-        wrapped.forEach((wrappedLine) => {
-            if (y < bottomY) {
+    // <Jun Kai start> a part is a line of text, or a picture of a text that the font of the PDF does not have
+    for (const line of lines) {
+        for (const part of line === '' ? [{ text: '' }] : await pdfLines(line)) {
+            const below = part.picture ? part.height - 9 : 0; // y is the foot of the first line of letters
+            if (y - below < bottomY) {
                 pages.push(currentPage);
                 currentPage = [];
                 y = topY;
             }
-            currentPage.push({ text: wrappedLine, x: marginX, y });
-            y -= line === '' ? 10 : lineHeight;
-        });
-    });
+            currentPage.push({ ...part, x: marginX, y: y - below });
+            y -= line === '' ? 10 : lineHeight + Math.max(0, below - 3);
+        }
+    }
+    // <Jun Kai end>
 
     if (currentPage.length) pages.push(currentPage);
 
@@ -656,19 +661,24 @@ function createSimplePdf(lines) {
         return objects.length;
     };
 
-    const fontObjectId = addObject('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+    const fontObjectId = addObject('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'); // <Jun Kai/>
     const pageObjectIds = [];
 
     pages.forEach((pageLines) => {
+        const pictures = pageLines.filter(line => line.picture); // <Jun Kai/>
         const content = [
             'BT',
             '/F1 10 Tf',
             '14 TL',
-            ...pageLines.map(line => `1 0 0 1 ${line.x} ${line.y} Tm (${escapePdfText(line.text)}) Tj`),
-            'ET'
+            ...pageLines.filter(line => !line.picture).map(line => `1 0 0 1 ${line.x} ${line.y} Tm (${escapePdfText(line.text)}) Tj`),
+            // <Jun Kai start>
+            'ET',
+            ...pictures.map((line, i) => `q ${line.width} 0 0 ${line.height} ${line.x} ${line.y} cm /P${i} Do Q`)
         ].join('\n');
-        const contentObjectId = addObject(`<< /Length ${Buffer.byteLength(content, 'utf8')} >>\nstream\n${content}\nendstream`);
-        const pageObjectId = addObject(`<< /Type /Page /Parent 0 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 ${fontObjectId} 0 R >> >> /Contents ${contentObjectId} 0 R >>`);
+        const pictureIds = pictures.map((line) => addObject(`<< /Type /XObject /Subtype /Image /Width ${line.pixels[0]} /Height ${line.pixels[1]} /ColorSpace /DeviceGray /BitsPerComponent 8 /Decode [1 0] /Filter /FlateDecode /Length ${line.picture.length} >>\nstream\n${line.picture}\nendstream`));
+        const contentObjectId = addObject(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+        // <Jun Kai end>
+        const pageObjectId = addObject(`<< /Type /Page /Parent 0 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 ${fontObjectId} 0 R >> /XObject << ${pictureIds.map((id, i) => `/P${i} ${id} 0 R`).join(' ')} >> >> /Contents ${contentObjectId} 0 R >>`);
         pageObjectIds.push(pageObjectId);
     });
 
@@ -678,14 +688,14 @@ function createSimplePdf(lines) {
     });
     const catalogObjectId = addObject(`<< /Type /Catalog /Pages ${pagesObjectId} 0 R >>`);
 
-    let pdf = '%PDF-1.4\n';
+    let pdf = '%PDF-1.4\n'; // <Jun Kai/> every character is one byte, so the length of the text is the place in the file
     const offsets = [0];
     objects.forEach((object, index) => {
-        offsets.push(Buffer.byteLength(pdf, 'utf8'));
+        offsets.push(pdf.length);
         pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
     });
 
-    const xrefOffset = Buffer.byteLength(pdf, 'utf8');
+    const xrefOffset = pdf.length;
     pdf += `xref\n0 ${objects.length + 1}\n`;
     pdf += '0000000000 65535 f \n';
     offsets.slice(1).forEach(offset => {
@@ -693,7 +703,7 @@ function createSimplePdf(lines) {
     });
     pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogObjectId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
 
-    return Buffer.from(pdf, 'utf8');
+    return Buffer.from(pdf, 'latin1');
 }
 
 // ==================== 8. HELPER FUNCTIONS - EMAIL DECRYPTION ====================
@@ -880,6 +890,33 @@ async function generateFeedbackExcel(data, title) {
     return toCsv(rows[0], rows.slice(1)); // <Jun Kai/>
 }
 
+// <Jun Kai start>
+// Puts the photos of the rows into the zip, one after the other. Gives how many went in and which ones did not and why, so the
+// readme tells what is in the zip and not what stands in the database
+async function packPhotos(archive, rows) {
+    const packed = { raw: 0, processed: 0 }, missing = [], inZip = new Map();
+    for (const row of rows) {
+        for (const [kind, stored] of [['raw', row.photo_path], ['processed', row.processed_photo_path]]) {
+            if (!stored) continue;
+            const file = insideUploads(stored, paths.UPLOADS); // null when the stored path leaves the uploads folder
+            let name = `photos/${kind}/${path.basename(stored)}`;
+            if (file && inZip.get(name) === file) continue; // two submissions with the same photo
+            const photo = await (file ? fs.promises.readFile(file) : Promise.reject(new Error('it is not in the uploads folder'))).catch((error) => error);
+            if (!Buffer.isBuffer(photo)) {
+                const why = photo.code === 'ENOENT' ? 'the file is gone' : photo.code ? `the file could not be read (${photo.code})` : photo.message;
+                missing.push(`- feedback ${row.id}, ${kind} photo ${path.basename(stored)}: ${why}`);
+                continue;
+            }
+            if (inZip.has(name)) name = `photos/${kind}/${row.id}-${path.basename(stored)}`; // another photo with the same name
+            await appendAndWait(archive, photo, { name });
+            inZip.set(name, file);
+            packed[kind]++;
+        }
+    }
+    return { packed, missing };
+}
+// <Jun Kai end>
+
 // Export photos as ZIP
 async function exportPhotos(res, archiveFilter, exportName, username) {
     return new Promise((resolve, reject) => {
@@ -903,18 +940,8 @@ async function exportPhotos(res, archiveFilter, exportName, username) {
                 return reject(err);
             }
             
-            const uploadsPath = paths.UPLOADS;
-            
-            // Count photos
-            let rawCount = 0;
-            let processedCount = 0;
-            feedbackRows.forEach(f => {
-                if (f.photo_path) rawCount++;
-                if (f.processed_photo_path) processedCount++;
-            });
-            
             // Create readme content
-            const readme = `Data Export: ${exportName}
+            const readme = ({ packed, missing }) => `Data Export: ${exportName}
 Exported at: ${toSgtDateTime(new Date())} (Singapore time)
 Exported by: ${username} (role: system_admin)
 
@@ -926,8 +953,10 @@ Filter applied:
   - archive_status: ${archiveFilter || 'all'}
 
 Number of feedback records: ${feedbackRows.length}
-Number of photo files (raw): ${rawCount}
-Number of photo files (processed): ${processedCount}
+Number of photo files (raw): ${packed.raw}
+Number of photo files (processed): ${packed.processed}
+Missing photos: ${missing.length}
+${missing.join('\n')}
 
 Notes:
 - Contains personal/user data. Handle according to internal policies.
@@ -946,28 +975,13 @@ Notes:
             });
             res.on('finish', resolve);
             archive.pipe(res);
-            
-            // Add readme
-            archive.append(readme, { name: 'readme.txt' });
-            
-            // Add photos
-            feedbackRows.forEach(f => {
-                if (f.photo_path) {
-                    const rawPath = insideUploads(f.photo_path, uploadsPath); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (rawPath && fs.existsSync(rawPath)) {
-                        archive.file(rawPath, { name: `photos/raw/${path.basename(f.photo_path)}` });
-                    }
-                }
-                
-                if (f.processed_photo_path) {
-                    const processedPath = insideUploads(f.processed_photo_path, uploadsPath); // <Jun Kai/> null when the stored path leaves the uploads folder
-                    if (processedPath && fs.existsSync(processedPath)) {
-                        archive.file(processedPath, { name: `photos/processed/${path.basename(f.processed_photo_path)}` });
-                    }
-                }
-            });
-            
-            archive.finalize();
+            // <Jun Kai start> the readme comes last, when it is known what is in the zip
+            res.on('close', () => archive.destroy()); // a download that was stopped
+            packPhotos(archive, feedbackRows).then((photos) => {
+                archive.append(readme(photos), { name: 'readme.txt' });
+                archive.finalize();
+            }).catch((error) => (res.destroyed ? resolve() : reject(error)));
+            // <Jun Kai end>
         });
     });
 }

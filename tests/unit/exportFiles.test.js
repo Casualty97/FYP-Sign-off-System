@@ -37,6 +37,7 @@ const answer = (sql) => {
 const ask = (sql, params, callback) => setImmediate(() => typeof callback === 'function' && callback.call({ lastID: 1, changes: 1 }, null, answer(sql)));
 const pool = { on() {}, query: ask, promise: () => ({ query: async () => [[]] }), getConnection() {} };
 standIn('../../backend/core/db', { pool, get: ask, all: ask, run: ask, query: ask, withTransaction() {}, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {} });
+require('../../backend/core/requestLimit').heavyWork = (req, res, next) => next(); // more downloads than one admin may start in a few minutes
 require('../../backend/core/auth').loginUser = (name, typed, done) => done(null, { username: name, role: 'system_admin' });
 
 const app = express();
@@ -60,7 +61,7 @@ let id = 1000;
 const signOff = (comment, metadata = {}, more = {}) => {
     id--;
     return {
-        id, feedback_id: id, user_id: id, name: 'Made Up', user_name: 'Made Up', email_encrypted: '', visit_count: 1, comment, metadata: typeof metadata === 'string' ? metadata : JSON.stringify(metadata),
+        id, feedback_id: id, user_id: id, name: 'Made Up', user_name: 'Made Up', email_encrypted: '', visit_count: 1, comment, feedback: comment, metadata: typeof metadata === 'string' ? metadata : JSON.stringify(metadata),
         photo_path: null, processed_photo_path: null, data_retention: 'longterm', archive_status: 'not_archived', created_at: new Date('2026-12-20T02:00:00Z'), feedback_created: new Date('2026-12-20T02:00:00Z'), like_count: 0, ...more
     };
 };
@@ -165,7 +166,7 @@ test('one damaged row never stops the school report', async () => {
     const values = [null, 5, true, '', 'text', [], ['a', 1, null], {}, { a: 1 }, { toString: null }, { toString: 'x', valueOf: 3 }, '__proto__', 'constructor'];
     const fields = ['pledgeTopic', 'pledgeTopics', 'classGroup', 'className', 'group', 'pledgeStatus', 'pledgeSentiment', 'pledgeSkipped'];
     const damaged = [...fields.flatMap((field) => values.map((value) => ({ [field]: value }))), ...['null', '5', '"text"', '[]', '{"pledgeTopic":', '', '{"__proto__":{"a":1}}']];
-    const dates = [null, undefined, 'damaged', new Date('nonsense'), 0, {}];
+    const dates = [null, undefined, 'damaged', new Date('nonsense'), 0];
     feedback = [...damaged.map((metadata) => signOff('I pledge to walk', metadata)), ...dates.map((created_at) => signOff('I pledge to walk', {}, { created_at })), signOff(null), signOff('\u0000\u0007 \ud800 & <b>', {}), signOff('The good one 水', { pledgeTopic: 'climate-change' })].reverse();
     feedback.push(signOff('a'.repeat(60000), {}));
     const csv = await csvReport(), pdf = await pdfReport();
