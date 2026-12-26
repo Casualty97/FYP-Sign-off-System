@@ -166,7 +166,10 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
 7. Swap: `app` becomes `app.old`; the app's own data moves from there into `app.new` (`backend\data`, `backend\certs`,
    `backend\cache`, `uploads`, `logs`, the downloaded AI model, and `backend\.env` last); the note is deleted; `app.new`
    becomes `app`. Pictures uploaded on the admin page (every file in `assets` that the old build did not ship, from its
-   `.shipped-assets.txt`) were copied in step 6.
+   `.shipped-assets.txt`) were copied in step 6. When the new build has a picture of the same name, the uploaded one goes
+   into `data\backups\<time>-set-aside`, and the run says so. Photos and settings that are in two folders after a cut go there
+   too, when both have a file of the same name. An update deletes such a folder after 90 days, like the old backups, because
+   there can be photos of deleted visitors in it.
 8. Start, wait for the admin page and check the new version the same way (`update-check.js after`). A step that worked in step 1 and still fails after
    one more try puts the previous version back. A step that failed in step 1 too, or that the check could not run,
    keeps the new version with a note, because the update did not break it.
@@ -180,14 +183,14 @@ database change that was not there yet. A change that stopped half way is not in
 list alone does not decide this.
 
 After a power cut the next `install.cmd` or `update.cmd` (the nightly update included) repairs first and then goes on.
-Two states wait for a person: a cut repair of the same build, because the nightly update sees nothing new, and a missing
-`app` folder, because its script is in there.
+The nightly update leaves two states to a person: a cut repair of the same build, because it sees nothing new, and a missing
+`app` folder, because its script is in there. It also stops, with exit code 3, wherever a developer has to decide.
 Two things on the disk tell it everything: is there a note, and is there an `app` folder.
 
 | The cut came | Note | `app` | A start before the repair | What the next run does |
 |---|---|---|---|---|
 | while the new build was unpacked | no | the old build, open | the kiosk starts as always | deletes `app.new` |
-| from closing the kiosk until the database changes | no | the old build, closed | the kiosk opens itself and starts, because nothing had changed | opens it, deletes the leftovers |
+| from closing the kiosk until the database changes | no | the old build, closed | the kiosk opens itself and starts, because nothing had changed. Only while MySQL was being replaced it can wait for the next run | opens it, deletes the leftovers |
 | during the database changes | yes | the old build, closed | stays closed and says why | loads the backup back, deletes the note, opens the old build |
 | during the swap, before the note is deleted | yes | missing | nothing to start | puts the old build and its data back, then the same as above |
 | during the swap, with no note (deleted, or no database change) | no | missing | nothing to start | finishes the swap: the new build |
@@ -206,7 +209,8 @@ next run does then:
   names the backup. A developer decides which database counts. If it is the present one, delete
   `data\update-unfinished.json` and run `install.cmd` again: it goes on with every sign off in it. The installer does not load
   the backup in this case, a developer has to do that by hand.
-- Its uninstaller removed the kiosk and kept the data: the next `install.cmd` loads the backup first, by the rules below.
+- Its uninstaller removed the kiosk and kept the data: the next `install.cmd` loads the backup first, by the rules below. When
+  there was no `app` folder, that uninstaller has deleted the photos and the key (see Uninstall).
 
 A new install over kept data changes that database too, so it makes the same backup and the same note before it does.
 
@@ -214,16 +218,20 @@ An update that follows a repair in the same run starts the repaired kiosk first.
 with the new one, and without that a build that had failed its check would stay.
 
 "Stays closed" means: the window and a message box say what stopped half way, and which file repairs it.
-`kiosk-status.cmd` shows the same. While an installer or uninstaller is still working, the window says so and ends by
-itself when it is done. `export-data.cmd`, and `uninstall.cmd` without `-RemoveData`, refuse to run while the note is
-there, because the database can be half changed.
+`kiosk-status.cmd` says that the kiosk is closed. While an installer or uninstaller is still working, the window says so and
+ends by itself when it is done. `export-data.cmd`, and `uninstall.cmd` without `-RemoveData`, refuse to run while the note is
+there, because the database can be half changed. `export-data.cmd` also refuses after an uninstall that stopped half way,
+because the settings and photos are in two folders then.
+
+When `data\install.json` itself is damaged or missing, for example after a disk error, the installer changes nothing and
+says so. A developer has to write that file again.
 
 ### Sign offs that are newer than the backup
 
-A database in which a visitor saved something after the backup is never replaced. The kiosk is closed from before the
-backup until the new version starts, so there are only two ways to get such a sign off: in the minute in which the new
-version is checked, and then the check fails; or from a server that the installer did not find, because somebody started it
-with another Node.js (`npm start` in the app folder). Every time before a backup is loaded, the installer therefore:
+A database in which the installer finds something that a visitor saved after the backup is never replaced. The kiosk is closed from before the
+backup until the new version starts, so there are only three ways to get such a sign off: in the minute in which the new
+version is checked, and then the check fails; from a server that the installer did not find, because somebody started it
+with another Node.js (`npm start` in the app folder); or after an older package opened the kiosk again. Every time before a backup is loaded, the installer therefore:
 
 1. checks the SHA-256 of the backup. A missing or different file stops the run with exit code 3 and changes nothing;
 2. counts the sign offs, lost and found reports and likes that were saved after the backup. The note holds the number and
@@ -267,6 +275,10 @@ logs and uploaded pictures go to `data\kept`, the database stays in `mysql-data`
 there. A later `install.cmd` in the same folder finds it and uses it again. Its package must not be older than the removed
 kiosk: a database with changes that the package does not know is refused, and the data stays as it is.
 
+When a program still uses one of the kiosk's two ports after its servers were stopped, `uninstall.cmd` stops there and names
+it. It can be a kiosk server that the automatic update started: that one runs as administrator, and Windows does not tell a
+normal window where it is from. Restart the PC and run `uninstall.cmd` again.
+
 After a power cut in an update, run `install.cmd` first and never the `uninstall.cmd` of an older package. A package
 without the file `installer/app-closed.js` does not know the states above, and in the seconds of the swap its uninstaller can
 delete the photos and the key.
@@ -297,7 +309,7 @@ tables, the old encryption key instead of a new one, and the admin accounts of t
 | version check | build number, database changes, MySQL version |
 | backup before every update | `data\backups` |
 | one run at a time | a system wide lock |
-| unattended use | every question has an option; exit codes 0 done, 1 failed and undone, 2 an administrator step is missing, 3 refused |
+| unattended use | every question has an option; exit codes 0 done, 1 failed, 2 an administrator step is missing, 3 refused or a developer has to decide; the last lines on the screen say what is there now |
 | health check | waits until the admin page and the kiosk screen server answer |
 | status | `app\kiosk-status.cmd` |
 | HTTPS certificate | `app\kiosk-cert.cmd show`, `trust`, `untrust` or `renew` (runs `scripts\cert.js` with the kiosk's own Node.js, because an installed PC has no npm); trust counts for the Windows user who runs it |

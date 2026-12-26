@@ -134,22 +134,6 @@ const emailService = require('./features/email/service');
 const auth = require('./core/auth');
 const parametersConfigStore = require('./features/parameters/store');
 
-function isMobileUserAgent(userAgent) {
-    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent || '');
-}
-
-function requireMobileTokenForPledgeboard(req, res, next) {
-    if (!isMobileUserAgent(req.get('user-agent'))) {
-        return next();
-    }
-
-    if (req.session && req.session.mobileAccessGranted) {
-        return next();
-    }
-
-    return res.redirect('/feedback');
-}
-
 // Import tree routes and wire them to the shared DB
 const { router: treeRoutes, setDatabase: setTreeDatabase, countLiveTreeLeaves } = require('./features/tree/routes');
 const { withAutoTreeStage } = require('./features/parameters/treeStage');
@@ -394,6 +378,7 @@ app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user 
 app.use(adminSessions.dropEnded);
 app.use('/api/admin', rememberRestore);
 app.use('/api/pledgeboard/admin', rememberRestore); // the admin page's pledge routes ask for a sign-in too
+app.use('/api', require('./core/signedInAs').watch); // a change from a page that was opened for another account stops here
 app.use(require('./core/auditActions').watch); // the Audit Logs rows of the admin actions that write none themselves
 app.use('/api/admin/remember', rememberRoutes);
 // sign-out after no activity: the minutes every admin page counts (backend/core/idleSignOut.js)
@@ -593,7 +578,7 @@ app.get('/feedback', (req, res) => {
     res.sendFile(path.join(paths.FRONTEND, 'feedback', 'feedback.html'));
 });
 
-app.get('/pledgeboard', requireMobileTokenForPledgeboard, (req, res) => {
+app.get('/pledgeboard', (req, res) => { // <Jun Kai/> phones and tablets too, as on the kiosk server
     res.sendFile(path.join(paths.FRONTEND, 'Pledgeboard', 'Pledgeboard.html'));
 });
 

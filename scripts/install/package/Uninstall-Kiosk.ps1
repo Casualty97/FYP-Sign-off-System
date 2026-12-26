@@ -97,7 +97,8 @@ function Invoke-Uninstall {
         return $ExitRefused
     }
     $app = Join-Path $root 'app'
-    $keptOnly = [bool]$info.kept
+    # an install over the kept data that was cut off can have put MySQL, and its service, next to it again
+    $keptOnly = [bool]$info.kept -and -not @(@('mysql', 'mysql.new') | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) }).Count
     if ($keptOnly -and -not $RemoveData) {
         Write-Ok "the kiosk is already removed from $root; only its kept data is there. Add -RemoveData to delete it."
         return $ExitOk
@@ -146,6 +147,14 @@ function Invoke-Uninstall {
     if (-not $RemoveData) { Enter-UpdateLock $root } # a start from here on waits, or it would save into folders that go
     $n = Stop-KioskServers $root
     Write-Ok "kiosk servers stopped ($n node process(es) of this folder)"
+    # a server that the automatic update started runs as administrator, and Windows does not tell this window where it is from
+    foreach ($port in @([int]$info.port, $KioskServerPort)) {
+        $owner = Get-PortOwner $port
+        if (-not $owner) { continue }
+        Write-Bad "$($owner.Name) (process $($owner.ProcessId)) still uses port $port. It can be the kiosk, and then a visitor could sign off while the folders go. No data was moved or deleted. Close it, or restart the PC, and run uninstall.cmd again."
+        return $ExitRefused
+    }
+    Remove-OpenedImport
     $mode = "$($info.mode)"
     if ($mode -ne 'service' -and (Test-Path -LiteralPath (Get-MySqlPaths $root).Mysqld)) {
         Stop-KioskMySql $root ([int]$info.mysqlPort) 'process'

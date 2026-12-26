@@ -32,7 +32,7 @@ function readJson(file) {
 function look(app) {
     const data = path.join(app, '..', 'data');
     if (there(path.join(app, PUT_AWAY)) === 'gone') return { state: 'open' };
-    if (installerWorks(path.join(data, LOCK))) return { state: 'running', text: 'The kiosk is being updated or removed right now. After an update it starts by itself.' };
+    if (installerWorks(path.join(data, LOCK))) return { state: 'running', text: 'The kiosk is being updated or removed right now. After an update the installer normally starts it again.' };
     const how = `Run ${path.join(app, 'update.cmd')} or install.cmd of a kiosk package`;
     const note = path.join(data, NOTE);
     if (there(note) !== 'gone') {
@@ -66,7 +66,7 @@ async function run(app, { box = showBox, say = console.log, wait = (ms) => new P
     let said = '';
     for (;;) {
         let now = look(app);
-        if (now.state === 'open') { say('The update is done.'); return 'open'; }
+        if (now.state === 'open') { say('The update or uninstall is done.'); return 'open'; }
         if (now.state === 'ready') {
             let held = null;
             try { fs.renameSync(path.join(app, PUT_AWAY), path.join(app, 'startAll.js')); } catch (error) { held = error; } // takes this file's place in one step

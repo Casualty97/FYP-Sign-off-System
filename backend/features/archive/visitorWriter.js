@@ -422,5 +422,5 @@ async function readArchiveData(file) {
     }
 }
 
-module.exports = { FORMAT, buildSelection, writeArchive, verifyArchive, readArchiveData, topicsOf };
+module.exports = { FORMAT, buildSelection, writeArchive, verifyArchive, readArchiveData, topicsOf, appendAndWait };
 // <Jun Kai end>

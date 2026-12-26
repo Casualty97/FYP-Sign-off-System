@@ -652,7 +652,7 @@ Limits and known gaps:
 
 - Not tested against a real Ollama or a real Xenova model; the calls are fakes.
 - Old "neutral" answers that were cached from failed calls before this change are still in the analysis cache. They cannot be told apart from real neutral answers, so they were left as they are.
-- The separate Xenova sentiment page (/feedback-sentiment-analysis) already stopped with an error when the model failed, so it was not changed, and it still has no time limit.
+- The separate address /feedback-sentiment-analysis, which no page called, was removed on 26 Dec 2026.
 - Translate to English (the previous team's code, not changed here) still has no time limit on its call to Google.
 
 ## A failed AI settings save never leaves a feature on that was not switched on, 23 Dec 2026

@@ -38,7 +38,7 @@ function Tick([string]$What) {
     if ($script:n -ne $script:cut) { return }
     $script:cut = -1
     $script:at = $What
-    Copy-Folder $root $frozen
+    Copy-Folder $script:root $script:frozen # the function that was cut off can have a $Root of its own
     throw 'the PC went off'
 }
 function Copy-Folder([string]$From, [string]$To) {
@@ -49,7 +49,7 @@ function Copy-Folder([string]$From, [string]$To) {
 }
 # every function and command that changes files ends with a tick
 $real = @{}
-foreach ($name in @('Move-Folder', 'Move-File', 'Remove-File', 'Write-TextFile', 'Save-ToDisk', 'Save-WholeJson', 'Enter-UpdateLock', 'Compare-Build')) { $real[$name] = (Get-Item "function:$name").ScriptBlock }
+foreach ($name in @('Move-Folder', 'Move-File', 'Remove-File', 'Write-TextFile', 'Save-ToDisk', 'Save-WholeJson', 'Enter-UpdateLock', 'Compare-Build', 'Close-App')) { $real[$name] = (Get-Item "function:$name").ScriptBlock }
 # $hold: a folder that another program has open, so Windows neither renames nor deletes it
 function Move-Folder($From, $To) { if ($hold -and "$From" -like $hold) { throw "could not move $From to ${To}: it is held" }; & $real['Move-Folder'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 function Move-File($From, $To) { & $real['Move-File'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
@@ -65,7 +65,8 @@ function Remove-Tree($Path) {
 }
 function Write-TextFile($Path, $Text) { & $real['Write-TextFile'] $Path $Text; Tick "wrote $(Split-Path $Path -Leaf)" }
 function Save-ToDisk($Path) { & $real['Save-ToDisk'] $Path; Tick "on the disk: $(Split-Path $Path -Leaf)" }
-foreach ($name in @('Remove-Item', 'New-Item', 'Copy-Item', 'Move-Item')) { Set-Item "function:$name" ([scriptblock]::Create("Microsoft.PowerShell.Management\$name @args; Tick '$name'")) }
+function Copy-Item([string]$LiteralPath, [string]$Destination, [switch]$Force) { [IO.File]::WriteAllText($Destination, 'o'); Tick 'half a copy'; Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters; Tick 'Copy-Item' }
+foreach ($name in @('Remove-Item', 'New-Item', 'Move-Item')) { Set-Item "function:$name" ([scriptblock]::Create("Microsoft.PowerShell.Management\$name @args; Tick '$name'")) }
 
 # ---- stand ins. The database: applied changes | number:name of each sign off | marks of a changed structure
 function Read-Db { return [IO.File]::ReadAllText((Join-Path $root 'mysql-data\db.txt')) }
@@ -74,7 +75,7 @@ function Get-People([string]$Db) { return @(("$Db" -split '\|')[1] -split ',' | 
 function Get-Highest([string]$Db) { return [int](@(Get-People $Db | ForEach-Object { [int]($_ -split ':')[0] }) + 0 | Measure-Object -Maximum).Maximum }
 function Add-Person([string]$Name) { $p = (Read-Db) -split '\|'; $p[1] = (@(Get-People (Read-Db)) + "$((Get-Highest (Read-Db)) + 1):$Name") -join ','; Write-Db ($p -join '|') }
 function Backup-KioskDatabase($Root, $App, $OutFile) {
-    if ($diskFull) { throw 'there is not enough space on the disk' }
+    if ($diskFull) { [IO.File]::WriteAllText($OutFile, 'half'); throw 'there is not enough space on the disk' }
     [IO.File]::WriteAllText($OutFile, 'half'); Tick 'half a dump'; [IO.File]::WriteAllText($OutFile, (Read-Db)); Tick 'dump'
 }
 function Restore-KioskDatabase($Root, $App, $SqlFile) {
@@ -135,7 +136,7 @@ function Test-Package { return (Get-Package) }
 function Test-Admin { return $false }
 function Get-Service { }
 function Get-ServiceState { if ($service -and (Test-Path "$root\mysql\bin\mysqld.exe")) { return 'Running' } }
-function Get-PortOwner($Port) { if ($Port -eq 3307 -and (Get-ServiceState)) { return [pscustomobject]@{ Port = $Port; ProcessId = 4; Name = 'mysqld.exe'; Text = '' } } }
+function Get-PortOwner($Port) { if ($Port -eq $unseen) { return [pscustomobject]@{ Port = $Port; ProcessId = 9; Name = 'node.exe'; Text = '' } }; if ($Port -eq 3307 -and (Get-ServiceState)) { return [pscustomobject]@{ Port = $Port; ProcessId = 4; Name = 'mysqld.exe'; Text = '' } } }
 function Get-CimInstance { return [pscustomobject]@{ PathName = "`"$root\mysql\bin\mysqld.exe`"" } }
 function Read-Answer($Question, $Default) { return $Default }
 function Read-AdminAccount { }
@@ -151,12 +152,14 @@ function Invoke-MachineRemove($Root, $Rules, $All) {
 function Invoke-Machine($What) {
     if ("$What" -like '*Remove*') { return (Invoke-MachineRemove $root '' $false) }
     if ($script:admin -eq 'no') { return [pscustomobject]@{ ok = $false; refused = $true; error = 'administrator rights were not given' } }
-    if (-not (Get-MySqlVersion $root)) { Add-MySql "$root\mysql" 'old' -Halfway; Write-MySqlIni $root 3307 }
+    if (-not (Get-MySqlVersion $root)) { [void](Remove-Tree "$root\mysql.new"); Add-MySql "$root\mysql.new" 'old' -Halfway; [void](Remove-Tree "$root\mysql"); Move-Folder "$root\mysql.new" "$root\mysql" }
+    Write-MySqlIni $root 3307
     [void](Remove-Tree "$root\mysql.old")
     return [pscustomobject]@{ ok = $true; refused = $false; mysql = 'kept'; mysqlVersion = (Get-MySqlVersion $root); items = @([pscustomobject]@{ type = 'service'; id = $ServiceName; text = 'the MySQL service' }) }
 }
 function Move-KioskLog { }
 function Confirm-Choice($Question, $Default) { if ($NonInteractive) { return $Default }; $script:asked++; if ($answer -eq 'default') { return $Default }; return ($answer -eq 'yes') }
+$DefaultRoot = Join-Path $work 'default'; $env:KIOSK_ROOT = '' # never the folder of a real kiosk on this PC
 $NoStart = $false; $PackageDir = Join-Path $work 'package'; $CheckRegressionExit = 4; $NonInteractive = $false; $DryRun = $false
 $Check = $false; $Update = $false; $AllowDowngrade = $false; $NoFirewall = $true; $Role = ''; $Port = 0; $MySqlPort = 0; $Bluetooth = ''
 
@@ -203,7 +206,7 @@ function Add-MySql([string]$To, [string]$What, [switch]$Halfway) {
 }
 function New-Root {
     $script:cut = -1
-    $script:root = Join-Path $work ([guid]::NewGuid().ToString('N').Substring(0, 8))
+    $script:root = Join-Path $work ([guid]::NewGuid().ToString('N').Substring(0, 8)); $script:InstallDir = $root
     $script:frozen = "$root-off"
     foreach ($p in @('app\backend\data', 'app\uploads', 'app\logs', 'mysql-data', 'data\backups\20200101-000000-build1')) { [void][IO.Directory]::CreateDirectory((Join-Path $root $p)) }
     New-Version (Join-Path $root 'app') 7
@@ -258,6 +261,7 @@ function Get-Fault([string]$End, [string[]]$People) {
     if (-not (Test-Own (Join-Path $root 'app'))) { $p += 'photos, keys or settings are not back' }
     $fits = if ($build -eq 7) { $db -like '001|*|plain' } elseif ($build -eq 8) { ($migration -eq 'none' -and $db -like '001|*|plain') -or $db -like '001,002|*|changed' } else { $false }
     if (-not $fits) { $p += "build $build with the database $db" }
+    if (@(Get-ChildItem -Path "$root\app\assets\*.part").Count) { $p += 'half a picture is left' }
     if ((Test-AppClosed (Join-Path $root 'app')) -or (Get-UnfinishedUpdate $root) -or (Test-Path "$root\app.new") -or (Test-Path "$root\app.old") -or (Test-Path "$root\data\backups\unfinished") -or (Test-Path "$root\data\kept") -or (Test-Path "$root\mysql.new") -or (Test-Path "$root\mysql.old") -or (Test-Path "$root\data\install-state.json")) { $p += 'something is left' }
     if (-not (Get-MySqlVersion $root) -or -not (Test-Path "$root\mysql\bin\mysqldump.exe") -or -not (Test-Path "$root\mysql\my.ini")) { $p += 'MySQL is not whole' }
     elseif ((Get-MySqlVersion $root) -ne "$((Get-InstallInfo $root).mysqlVersion)") { $p += 'the record names another MySQL' }
@@ -283,12 +287,15 @@ function Test-Uninstall([string]$Where, [string]$State, [string[]]$People) {
     foreach ($all in @($false, $true)) {
         Use-Copy $State
         $before = @([IO.Directory]::GetFiles($root, '*', 'AllDirectories')).Count
+        # an older package would use kept data without a look at the note
+        $half = (Test-Path (Get-UnfinishedFile $root)) -and -not (Get-InstallInfo $root).kept
         $code = Invoke-Remove -All:$all
         $script:uninstalls++
         if ($all) { if ($code -ne 0 -or (Test-Path -LiteralPath $root)) { Add-Bad "$Where | an uninstall with -RemoveData ends with $code"; continue } }
         elseif ($code -eq 3) { if (@([IO.Directory]::GetFiles($root, '*', 'AllDirectories')).Count -ne $before) { Add-Bad "$Where | a refused uninstall deleted something" } }
+        elseif ($half) { Add-Bad "$Where | an uninstall keeps a database that can be half changed" }
         elseif ($code -ne 0 -or -not (Test-Own "$root\data\kept\app") -or @($People | Where-Object { $_ -like 'Visitor*' -and -not (Test-Path "$root\data\kept\app\uploads\$_.jpg") }).Count) { Add-Bad "$Where | an uninstall that keeps the data ends with $code and lost photos or keys" }
-        elseif (Test-Path "$root\mysql") { Add-Bad "$Where | an uninstall that keeps the data leaves MySQL" }
+        elseif ((Test-Path "$root\mysql") -or (Test-Path "$root\mysql.new")) { Add-Bad "$Where | an uninstall that keeps the data leaves MySQL" }
     }
     [void][IO.Directory]::CreateDirectory($root)
 }
@@ -346,7 +353,7 @@ function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
 }
 
 try {
-    [void][IO.Directory]::CreateDirectory($work)
+    [void][IO.Directory]::CreateDirectory($work); $env:TEMP = $work
     [IO.File]::WriteAllText($driver, $driverJs)
 
     # ---- an update that fails by itself, and one that works
@@ -383,9 +390,9 @@ try {
             @{ Name = 'the backup is gone after it was being loaded'; Do = { Remove-Item "$root\data\backups\*-build7\database.sql"; [IO.File]::WriteAllText("$(@(Get-ChildItem "$root\data\backups\*-build7")[0])\before-put-back.sql", 'everybody') }; Ends = 'STOP:3'; Says = 'before-put-back.sql, the whole database from before' },
             @{ Name = 'a sign off in the half changed database'; Do = { Add-Person 'Late' }; Ends = 'STOP:3'; Says = 'made: 1 sign off(s)' },
             @{ Name = 'a sign off in the half changed database, at night'; Do = { Add-Person 'Late'; $script:NonInteractive = $true }; Ends = 'STOP:3'; Says = 'A developer has to decide' },
-            @{ Name = 'the present database can neither be read nor copied'; Do = { $script:cannotCount = $true; $script:diskFull = $true }; Ends = 'STOP:3' },
-            @{ Name = 'the note is empty'; Note = ''; Ends = 'STOP:3' },
-            @{ Name = 'the note is damaged'; Note = '{"to":8,"data'; Ends = 'STOP:3' },
+            @{ Name = 'the present database can neither be read nor copied'; Do = { $script:cannotCount = $true; $script:diskFull = $true }; Ends = 'STOP:3'; Says = 'make room and run install.cmd again' },
+            @{ Name = 'the note is empty'; Note = ''; Ends = 'STOP:3'; Says = 'cannot be read' },
+            @{ Name = 'the note is damaged'; Note = '{"to":8,"data'; Ends = 'STOP:3'; Says = 'cannot be read' },
             @{ Name = 'the note is null'; Note = 'null'; Ends = 'STOP:3' },
             @{ Name = 'the note is a number'; Note = '5'; Ends = 'STOP:3' },
             @{ Name = 'the note names no build'; Note = '{"from":7}'; Ends = 'STOP:3' },
@@ -399,7 +406,7 @@ try {
         $was = Read-Db
         $end = Invoke-Repair
         $boot = Start-AtSignIn
-        $kept = $end -eq $case.Ends -and (-not $case.Says -or (Test-Has $case.Says)) -and (Read-Db) -ceq $was -and $was -like '*half' -and (Test-Path (Get-UnfinishedFile $root)) -and $boot -eq 'blocked' -and (Test-Own "$root\app")
+        $kept = $end -eq $case.Ends -and (-not $case.Says -or (Test-Has $case.Says)) -and (Read-Db) -ceq $was -and $was -like '*half' -and (Test-Path (Get-UnfinishedFile $root)) -and $boot -eq 'blocked' -and (Test-Own "$root\app") -and -not @(Get-ChildItem -Path "$root\data\backups\*\*.part").Count
         Test-That "$($case.Name): the next run stops, and the kiosk stays closed" $kept "$end, $(Read-Db), at sign in: $boot, $($said[-1])"
         if ($case.Do -and $case.Name -notlike '*backup*') {
             $mysqlAnswers = $true; $cannotCount = $false; $diskFull = $false; $NonInteractive = $false; $said.Clear()
@@ -423,6 +430,9 @@ try {
         Use-Copy $frozen; $cut = -1; $boot = Start-AtSignIn; $end = Invoke-Repair; $fault = Get-Fault $end @('Ann', 'Ben')
         Test-That "off right after a failed check, database changes: $($changes). Build 8 stays, and the next run says that it did not pass" ($boot -like 'started 8*' -and -not $fault -and (Test-Has 'build 8 stays, although its check was not') -and $noted -like 'kept 7 to 8*') "at sign in: $boot, $end, $noted $fault"
     }
+    New-Root; $migration = 'works'; $TestFail = 'after-start'
+    & { function Close-App($App) { if ($starts) { throw 'startAll.js is held' }; & $real['Close-App'] $App }; $script:end = Invoke-Update }; $fault = Get-Fault $(if ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')
+    Test-That 'the kiosk cannot be closed for the way back: its database is not replaced, and the new version stays' (-not $fault -and $loads -eq 0 -and (Get-Build) -eq 8 -and (Test-Has 'startAll.js is held')) "$end, build $(Get-Build), $(Read-Db) $fault"
     New-Root; $migration = 'fails half way'; $diskFull = $false
     & { function Backup-KioskDatabase($Root, $App, $OutFile) { if ($OutFile -like '*before-put-back*') { throw 'there is not enough space on the disk' }; [IO.File]::WriteAllText($OutFile, (Read-Db)) }; $script:end = Invoke-Update }
     $fault = Get-Fault $(if ($end -eq 'STOP:1') { 'done' } else { $end }) @('Ann', 'Ben')
@@ -570,6 +580,9 @@ try {
     New-Root; New-Version "$root\app.new" 8; [IO.File]::Delete("$root\app.new\runtime\node\node.exe"); [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root)
     $overKept = $true; $end = Invoke-Repair; $overKept = $false
     Test-That 'an uninstall was cut off while it deleted app.new: that half version is never taken for the kiosk' ($end -eq 'done' -and (Get-Build) -eq 8 -and (Test-Path "$root\app\runtime\node\node.exe") -and (Test-Own "$root\app")) $end
+    New-Root; $mysqlInPackage = '8.4.12'; [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root)
+    $overKept = $true; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben'); $overKept = $false; $has = (Get-InstallInfo $root).mysqlVersion
+    Test-That 'an uninstall left the MySQL from before, and the package brings a newer one: the record names the one that is there' (-not $fault -and $has -eq '8.4.11') "MySQL $has $fault"
     New-Root; [IO.File]::Delete("$root\app\startAll.js"); $migration = 'fails half way'
     & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }; $noted = [IO.File]::Exists((Get-UnfinishedFile $root))
     $end = Invoke-Repair
@@ -587,6 +600,10 @@ try {
         Stop-OnTheWayBack; foreach ($p in @($half -split ', | and ')) { Microsoft.PowerShell.Management\Remove-Item "$root\app.old\$p" -Recurse }; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
         Test-That "an older package deleted $half of the version from before: the whole one stays" (-not $fault -and (Get-Build) -eq 8 -and $loads -eq 0) "build $(Get-Build), $(Read-Db) $fault"
     }
+    Stop-OnTheWayBack; $first = Get-Item "$root\data\backups\*-build7\before-put-back.sql"; $before = [IO.File]::ReadAllText($first); Write-Db '001||half'; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
+    Test-That 'the backup was cut off while it was loaded: the next run keeps the first copy of the database and names its own' (-not $fault -and $before -like '*changed' -and [IO.File]::ReadAllText($first) -ceq $before -and [IO.File]::ReadAllText("$($first.Directory)\before-put-back-2.sql") -eq '001||half' -and (Test-Has 'before-put-back-2.sql')) "$before $fault"
+    Stop-UpdateAfter 'works' 'logs to logs'; [IO.Directory]::Delete("$root\app.old", $true); $loads = 0; $overKept = $true; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben'); $overKept = $false
+    Test-That 'the PC went off in the swap and app.old was deleted: the new version is installed again with the photos and the backup' (-not $fault -and $loads -eq 1) "$(Read-Db), loaded $loads time(s) $fault"
     # the same build is installed once more: then the number does not tell which of the two is in app
     New-Root; $migration = 'fails half way'; [IO.File]::WriteAllText("$root\app\version.json", '{"build":8,"commit":"c8"}'); $info.build = 8; Save-InstallInfo $root $info
     & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }; $db = Read-Db; [void](Invoke-Repair)
@@ -602,7 +619,7 @@ try {
         if ($late -ne 'nobody') { Open-App "$root\app"; Add-Person $late }
         [void](Remove-AppFolder "$root\app" "$root\data\kept\app" $root); [IO.Directory]::Delete("$root\app.old", $true)
         $was = Read-Db; $overKept = $true; $end = Invoke-Repair
-        $fine = if ($late -ne 'nobody') { $end -eq 'STOP:3' -and (Read-Db) -ceq $was -and $loads -eq 0 -and (Test-Own "$root\data\kept\app") -and (Test-Path (Get-UnfinishedFile $root)) -and (Test-Has 'before-put-back.sql has the whole database from before that') } else { -not (Get-Fault $end @('Ann', 'Ben')) }
+        $fine = if ($late -ne 'nobody') { $end -eq 'STOP:3' -and (Read-Db) -ceq $was -and $loads -eq 0 -and (Test-Own "$root\data\kept\app") -and (Test-Path (Get-UnfinishedFile $root)) -and (Test-Has 'before-put-back.sql before it loaded the backup') } else { -not (Get-Fault $end @('Ann', 'Ben')) }
         Test-That "the way back had begun, an older uninstall.cmd removed the kiosk, signed off in between: $late" ($ready -eq 1 -and $fine) "$end, $(Read-Db), loaded $loads time(s), begun $ready"
         if ($late -ne 'nobody') {
             [IO.File]::Delete((Get-UnfinishedFile $root)); $end = Invoke-Repair; $fault = Get-Fault $end $(if ($late -eq 'Late') { @('Ann', 'Ben', 'Late') } else { @('NewLea') })
@@ -669,9 +686,37 @@ try {
     $info = Get-InstallInfo $root; $info.mysqlPort = 1; Save-InstallInfo $root $info
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Start-KioskDatabase.ps1" | Out-Null
     Test-That 'start-kiosk.cmd reaches the stop sign when the program files of MySQL are missing' ($LASTEXITCODE -eq 0 -and (Start-AtSignIn) -eq 'blocked') "exit $LASTEXITCODE"
-    [IO.File]::WriteAllText((Get-UnfinishedFile $root), '{"to":8}')
-    $told = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Export-KioskData.ps1" -InstallDir $root -NonInteractive) -join ' '
-    Test-That '   and a database that can be half changed is not exported' ($LASTEXITCODE -eq 3 -and $told -like '*Nothing was exported*') "exit $LASTEXITCODE"
+    $told = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Show-KioskStatus.ps1") -join ' '
+    Test-That '   and kiosk-status.cmd says both, and does not send anybody to start-kiosk.cmd' ($told -like '*the kiosk is closed*' -and $told -like '*program files of MySQL are missing*' -and $told -notlike '*start them with*' -and $told -notlike '*start-kiosk.cmd starts it*') $told
+    foreach ($why in @('did not finish', 'stopped half way')) {
+        if ($why -eq 'did not finish') { [IO.File]::WriteAllText((Get-UnfinishedFile $root), '{"to"') } else { [IO.File]::Move((Get-UnfinishedFile $root), "$root\data\other.json"); [void][IO.Directory]::CreateDirectory("$root\data\kept\app") }
+        $told = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$own\Export-KioskData.ps1" -InstallDir $root -NonInteractive) -join ' '
+        Test-That "   and nothing is exported after an update or uninstall that $why" ($LASTEXITCODE -eq 3 -and $told -like "*$why*" -and $told -like '*Nothing was exported*') "exit $LASTEXITCODE, $told"
+    }
+
+    # ---- what the scripts cannot see or cannot know
+    $RemoveData = $false
+    foreach ($taken in @(3000, 3003)) {
+        New-Root; $unseen = $taken; $was = Get-Print; $code = Invoke-Uninstall 6>$null; $unseen = 0
+        Test-That "uninstall.cmd cannot see which program uses port $($taken): nothing is moved, because a visitor could still sign off" ($code -eq 3 -and (Test-Has 'No data was moved or deleted') -and (Get-Print) -ceq $was) "exit $code, $($said[-1])"
+    }
+    New-Root; [void][IO.Directory]::CreateDirectory("$work\rpk-import-1"); $code = Invoke-Uninstall 6>$null
+    Test-That 'an uninstall also deletes the opened data file of an old PC, when loading it was cut off' ($code -eq 0 -and -not (Test-Path "$work\rpk-import-1")) "exit $code"
+    Stop-UpdateAfter 'works' 'app to app.old'; $was = Get-Print; $Check = $true; $overKept = $true; $end = Invoke-Repair; $Check = $false; $overKept = $false
+    Test-That 'install.cmd -Check after a cut in the swap changes nothing and does not send anybody to another folder' ($end -eq 'done' -and -not (Test-Has 'holds other files') -and (Get-Print) -ceq $was) $end
+    & { function Invoke-KioskQuery { return @("feedback`t1`t2026-12-26 10:00:00") }; $script:told = Get-NewerRows $root 'app' 'feedback 2 0;lost_found_reports 0 0' }
+    Test-That 'one table cannot be read and another one has a newer sign off: that one counts' ($told -like '1 sign off(s)*') "$told"
+    foreach ($case in @('the record of the kiosk is damaged', 'a folder that is not a kiosk')) {
+        New-Root; New-Version "$root\app.old" 7; $says = 'its record'; [IO.File]::WriteAllText((Get-InstallFile $root), '{"build":7,')
+        if ($case -like 'a folder*') { [IO.File]::Move("$root\app\backend\.env", "$root\app\other.txt"); $says = 'holds other files' }
+        $was = Get-Print; $overKept = $true; $end = Invoke-Repair; $overKept = $false
+        Test-That "$($case): install.cmd changes nothing in it and says what it found" ($end -eq 'STOP:3' -and (Test-Has $says) -and (Get-Print) -ceq $was) "$end, $($said[-2])"
+    }
+    New-Root; $migration = 'works'; $TestFail = 'after-start'; [IO.File]::Move("$root\app\.shipped-assets.txt", "$root\app\other.txt"); $end = Invoke-Update
+    Test-That 'the version from before lost its list of pictures, and the check fails: the new version stays with the database that fits it' ($end -eq 'STOP:1' -and (Get-Build) -eq 8 -and $loads -eq 0 -and (Read-Db) -like '001,002|*|changed' -and (Test-Has 'build 8 stays')) "$end, build $(Get-Build), $(Read-Db)"
+    New-Root; [IO.File]::WriteAllText("$root\app\.shipped-assets.txt", "other.png`n"); [IO.File]::WriteAllText("$root\app\assets\logo.png", 'uploaded'); $end = Invoke-Update
+    $aside = @(Get-ChildItem "$root\data\backups\*-set-aside\assets\logo.png" | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ''
+    Test-That 'the new version has a picture under the name of an uploaded one: the uploaded one is kept aside, and the text says where' ($end -eq 'done' -and $aside -eq 'uploaded' -and (Test-Has 'The uploaded one is kept in')) "$end, kept aside: $aside"
 
     New-Root; $info.mode = 'service'; Save-InstallInfo $root $info; Add-MySql "$root\mysql.old" 'old'
     & { function Invoke-Machine($What) { $script:asked = $What -join ' '; return [pscustomobject]@{ ok = $true; mysqlVersion = '8.4.12' } }; [void](Invoke-Repair) }
@@ -742,17 +787,17 @@ try {
     Test-That 'an uninstall that removes everything is cut off anywhere: the second try leaves nothing of a visitor' ($count -gt 5 -and $wrong.Count -eq 0) "$count cuts, $($wrong -join ' / ')"
     # ---- a new install over the data that an uninstall kept, also when that uninstaller was an older one that did not know
     # the note of a stopped update: the database it kept is half changed then
-    foreach ($note in @($false, $true)) {
-        $kept = Join-Path $work "kept-$note"
+    foreach ($kind in @('', ', with a note', ', MySQL as a service')) {
+        $kept = Join-Path $work "kept$kind"; $note = $kind -like '*note'; $service = $kind -like '*service'
         New-Root; $migration = 'works'
         if ($note) { $script:migration = 'fails half way'; $cut = 0; [void](Invoke-Update); $steps = $n; for ($c = 1; $c -le $steps -and $at -ne 'half a change'; $c++) { New-Root; $cut = $c; [void](Invoke-Update) }; Use-Copy $frozen; $migration = 'works' }
         & { function Get-UnfinishedUpdate { return $null }; $InstallDir = $root; $RemoveData = $false; $NonInteractive = $true; [void](Invoke-Uninstall 6>$null) }
         Copy-Folder $root $kept
-        Test-That "an uninstall kept the data$(if ($note) { ', and a database that is half changed' })" ((Test-Own "$root\data\kept\app") -and -not (Test-Path "$root\app") -and (Test-Path (Get-UnfinishedFile $root)) -eq $note -and (Read-Db).EndsWith('half') -eq $note) (Read-Db)
+        Test-That "an uninstall kept the data$(if ($note) { ', and a database that is half changed' } else { $kind })" ((Test-Own "$root\data\kept\app") -and -not (Test-Path "$root\app") -and (Test-Path (Get-UnfinishedFile $root)) -eq $note -and (Read-Db).EndsWith('half') -eq $note) (Read-Db)
         $overKept = $true; $cut = 0; $n = 0; $loads = 0; $end = Invoke-Repair; $count = $n; $before = $states
         $fault = Get-Fault $end @('Ann', 'Ben')
         Test-That '   a new install uses it again, with everybody in it' (-not $fault -and (Get-Build) -eq 8 -and $loads -eq [int]$note) "$end, $(Read-Db), backup loaded $loads time(s) $fault"
-        if (-not $note) {
+        if (-not $kind) {
             Use-Copy $kept
             & { function Save-InstallInfo($Root, $Info) { if (Test-Path "$root\app") { throw 'there is not enough space on the disk' } }; $script:end = Invoke-Repair }
             Test-That '   the record cannot be saved at the very end: the photos and the key are back in data\kept' ($end -eq 'STOP:1' -and (Test-Own "$root\data\kept\app")) $end
@@ -761,7 +806,9 @@ try {
             Use-Copy $kept; Write-Db '001,002,003|1:Ann,2:Ben|newer'; $end = Invoke-Repair
             Test-That '   data from a newer kiosk than the package: nothing is installed, and the data stays' ($end -eq 'STOP:3' -and (Test-Has 'changes this package does not know (003)') -and (Test-Own "$root\data\kept\app") -and (Read-Db) -like '*newer' -and -not (Test-Path "$root\app")) $end
             Use-Copy $kept; Write-InstallState $root 'x' $false $true; $temp = $env:TEMP; $env:TEMP = $root; [void][IO.Directory]::CreateDirectory("$root\rpk-import-1"); $end = Invoke-Repair; $env:TEMP = $temp
-            Test-That '   an install that was loading the data file of an old PC is not finished without that file' ($end -eq 'STOP:3' -and (Test-Has '-ImportData') -and -not (Test-Path "$root\app") -and -not (Test-Path "$root\rpk-import-1")) $end
+            Test-That '   an install that was loading the data file of an old PC is not finished without that file' ($end -eq 'STOP:3' -and (Test-Has 'Start over: uninstall.cmd -RemoveData') -and -not (Test-Path "$root\app") -and -not (Test-Path "$root\rpk-import-1")) $end
+            Use-Copy $kept; [IO.Directory]::Move("$root\data\kept", "$root\data\logs"); Write-InstallState $root 'x' $false $true; $end = Invoke-Repair
+            Test-That '   and only where no data is kept the text asks for that file again' ($end -eq 'STOP:3' -and (Test-Has 'give that file (-ImportData)')) $end
             # with the data file again it is finished, with the same database login. The data of a newer kiosk is refused here too
             $oldPc = Join-Path $work 'old-pc'
             foreach ($d in @('uploads', 'backend-data')) { [void][IO.Directory]::CreateDirectory("$oldPc\$d") }
@@ -777,14 +824,14 @@ try {
             $end = 'done'
         }
         for ($c = 1; $c -le $count; $c++) {
-            if (-not (Test-Mine "install over kept data $note $c")) { continue }
+            if (-not (Test-Mine "install over kept data$kind $c")) { continue }
             Use-Copy $kept; $n = 0; $cut = $c
             [void](Invoke-Repair)
             $first = $at
             Use-Copy $frozen
-            Test-Cut "new install over kept data, note $note, off after $c '$first'" @('Ann', 'Ben') 1
+            Test-Cut "new install over kept data$kind, off after $c '$first'" @('Ann', 'Ben') 1
         }
-        Write-Host "     new install over kept data$(if ($note) { ' with a note' }): $count operations, $($states - $before) different states"
+        Write-Host "     new install over kept data${kind}: $count operations, $($states - $before) different states"
     }
     Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states -gt 60) "part ${Part}: $($mine.Count) of $($cuts.Count) cuts, $states states, $bad bad, $lost visitors lost, $refused refused for ever, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
 } catch {

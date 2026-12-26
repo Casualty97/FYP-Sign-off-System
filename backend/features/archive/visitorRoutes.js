@@ -213,7 +213,8 @@ async function parseArchive(file) {
             hasEmail: !!visitor.email_encrypted,
             pledge: f.comment,
             topics: writer.topicsOf(f.metadata),
-            answers: (f.answers || []).map((a) => ({ question: a.question_text, answer: a.answer_text })),
+            // an older archive file can hold the words of a wrong option next to an answer that is not a number
+            answers: (f.answers || []).map((a) => ({ question: a.question_text, answer: /^\d+$/.test(a.answer_value ?? '') ? a.answer_text : a.answer_value ?? a.answer_text })),
             createdAt: f.created_at,
             photos: f.photos || { raw: null, processed: null },
             keptVisitor: !!visitor.keptInDatabase,
@@ -451,6 +452,26 @@ router.post('/runs/:id/decrypt', auth.requireAuth, auth.requireAdmin, requireUnl
         logAudit('VISITOR_ARCHIVE_DECRYPT', req.session.user.username, 'visitor_archive', row.id, req);
         res.json({ success: true, values });
     } catch (error) { fail(res, error, 'decrypt'); }
+});
+
+// How many records of the file are still in the database, by number and time (emptied tables give the same numbers again). A visitor counts alone only without a sign off here
+router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        const row = await loadRun(req);
+        const { feedback, lostFound, visitors } = await writer.readArchiveData(await presentFile(row));
+        if (feedback.length !== row.feedback_count || lostFound.length !== row.lost_found_count || visitors.length !== row.visitor_count) throw new Error('records are missing in the file');
+        const signedOff = new Set(feedback.map((f) => f.user_id));
+        const files = { feedback, lost_found_reports: lostFound, users: visitors.filter((v) => !signedOff.has(v.id)) };
+        let there = 0;
+        for (const [table, records] of Object.entries(files)) {
+            for (let i = 0; i < records.length; i += 500) {
+                const times = new Map(records.slice(i, i + 500).map((r) => [r.id, new Date(r.created_at).getTime()]));
+                const rows = await query(`SELECT id, created_at FROM ${table} WHERE id IN (?)`, [[...times.keys()]]);
+                there += rows.filter((row) => times.get(row.id) === new Date(row.created_at).getTime()).length;
+            }
+        }
+        res.json({ success: true, there, total: Object.values(files).flat().length });
+    } catch (error) { fail(res, error, 'copies'); }
 });
 
 router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req, res) => {
