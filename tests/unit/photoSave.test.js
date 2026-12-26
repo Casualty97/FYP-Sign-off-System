@@ -34,4 +34,12 @@ for (const [name, address] of ROUTES) {
         assert.deepEqual([answer.status, answer.body], [500, { error: WORDS }]);
     });
 }
+
+test('the sign off check of the running server tries the two folders that these routes write into', (t) => {
+    const saveCheck = require('../../backend/features/maintenance/saveCheck'), runner = require('../../backend/features/maintenance/runner');
+    let given = null;
+    t.mock.method(saveCheck, 'createSaveCheck', (options) => { given = options; throw new Error('enough'); });
+    assert.throws(() => runner.startOnServer({ port: 1, host: '127.0.0.1' }), /enough/);
+    assert.deepEqual(given.photoFolders, ROUTES.map(([name]) => path.join(kiosk.uploads, name)));
+});
 // <Jun Kai end>
