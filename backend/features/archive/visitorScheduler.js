@@ -6,6 +6,7 @@ const schedule = require('./visitorSchedule');
 const runner = require('./visitorRunner');
 const saveGate = require('./saveGate');
 const { comesBack } = require('../../core/dbErrors');
+const clockCheck = require('../../core/clockCheck');
 
 const FIRST_TICK_MS = 2 * 60 * 1000;
 const TICK_MS = 15 * 60 * 1000;
@@ -24,6 +25,8 @@ async function automaticArchive(settings, now) {
     const auto = settings.automatic;
     if (!auto.enabled || runner.isBusy()) return;
     const saved = runner.readAutomationState();
+    const { unseen } = schedule.countsFrom(auto, saved, now);
+    if (unseen) runner.writeAutomationState({ ...saved, countFrom: unseen });
     if (!schedule.isDue(auto, saved, now)) return;
     const key = schedule.periodKey(auto, saved, now);
     const at = now.toISOString();
@@ -65,11 +68,13 @@ async function automaticArchive(settings, now) {
 async function tick(now = new Date()) {
     if (state.ticking) return;
     state.ticking = true;
+    const clockSure = !clockCheck.waitMs(); // asked with now: the recovery can take minutes, and the clock can be put right meanwhile
+    state.held = !clockSure;
     try {
         await runner.ensureRecovered(); // tried again here when the database was not reachable at boot
         // nothing is deleted or archived by settings that nobody saved: the next tick reads the file again
         const { settings, problem } = settingsStore.forRun();
-        if (problem) return;
+        if (problem || !clockSure) return;
         try {
             await runner.expireFiles(settings.keepFiles, now);
         } catch (error) {
@@ -97,6 +102,7 @@ function start() {
             const first = setTimeout(() => {
                 tick().catch(() => {});
                 setInterval(() => tick().catch(() => {}), TICK_MS).unref();
+                setInterval(() => state.held && tick().catch(() => {}), 60 * 1000).unref(); // it runs right after the wait for the clock
             }, FIRST_TICK_MS);
             first.unref();
         });

@@ -70,20 +70,23 @@ async function find(connect, save, { forMs, everyMs, askMs } = LIMITS.visitor) {
 const followed = new Set();
 let timer = null;
 
-// Gives { feedbackId, end, look }. look() asks one question now, for a visitor who sends the sign off again, and gives the
-// answer to this question. end is a promise of the first answer, whoever finds it, or of null when the time is over
+// Gives { feedbackId, end, look, lookOnce }. look() is for a visitor who sends the sign off again. It looks for 5 s like the
+// first try, but one question may take all of that time: when MySQL is slow, a new connection alone can need 3 s, and then
+// questions of 2 s never get an answer. It gives the answer to its own questions. lookOnce() is one question of the rounds.
+// end is a promise of the first answer, whoever finds it, or of null when the time is over
 function follow(connect, save) {
     const until = performance.now() + LIMITS.later.forMs;
     let tell;
     const commit = { feedbackId: save.feedbackId, end: new Promise((resolve) => { tell = resolve; }) };
-    commit.look = async (askMs = LIMITS.visitor.askMs) => {
-        const answer = await ask(connect, save, askMs);
+    const told = (answer) => {
         if (answer || performance.now() >= until) {
             followed.delete(commit);
             tell(answer);
         }
         return answer;
     };
+    commit.look = async () => told(await find(connect, save, { ...LIMITS.visitor, askMs: LIMITS.visitor.forMs }));
+    commit.lookOnce = async () => told(await ask(connect, save, LIMITS.later.askMs));
     followed.add(commit);
     if (!timer) nextRound();
     return commit;
@@ -91,7 +94,7 @@ function follow(connect, save) {
 
 function nextRound() {
     timer = setTimeout(async () => {
-        for (const commit of followed) await commit.look(LIMITS.later.askMs);
+        for (const commit of followed) await commit.lookOnce();
         timer = null;
         if (followed.size) nextRound();
     }, LIMITS.later.everyMs);

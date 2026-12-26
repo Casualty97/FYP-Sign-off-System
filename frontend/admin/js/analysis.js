@@ -725,7 +725,7 @@ function createSentimentLineChart(timelineData) {
         return;
     }
     if (typeof Chart === 'undefined') {
-        console.warn('Chart.js not loaded');
+        uiGraphMissing(canvas, 'Positive, Neutral and Negative in the summary open the texts with their dates.'); // <Jun Kai/>
         return;
     }
 
@@ -902,7 +902,7 @@ function createSentimentChart(positive, neutral, negative) {
     }
 
     if (typeof Chart === 'undefined') {
-        console.error('❌ Chart.js library is not loaded');
+        uiGraphMissing(canvas, 'The same numbers are in the summary.'); // <Jun Kai/>
         return;
     }
 

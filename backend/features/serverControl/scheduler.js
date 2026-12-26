@@ -10,10 +10,11 @@
 // KIOSK_AUTOMATION=off disables everything (CI, laptops); KIOSK_AUTOMATION=dry-run logs instead of acting.
 const control = require('./control');
 // <Jun Kai start>
+const os = require('os');
 const policies = require('./policies');
 const openState = require('./openState');
 
-const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null, lastKnown: null };
+const state = { started: false, enabled: true, dryRun: false, lastTick: null, timer: null, lastOn: null, lastKnown: null, lastUp: null };
 // startAll.js starts the kiosk server at the same moment as this server, and a cold start can take half a minute. A
 // second copy started from here in that time would fight it for port 3003. The copy that loses ends with an error
 // that shows in the server window for no real reason (startAll.js keeps this server running when its own copy
@@ -55,27 +56,30 @@ const startIfDown = safely('The kiosk server could not be started by the policie
 // When they began is only known by the policies of now, and why the hours are other ones than at the last check is not
 // known at all. The search starts after the last line of the History that says what the kiosk did
 const PAUSE_MS = 90 * 1000;
-function unseenOff(list, now, before) {
+function unseenOff(list, now, before, clockMoved) {
     const known = [before, ...control.readAutomation().events.filter((e) => ['on', 'off', 'opened', 'closed', 'mode'].includes(e.type)).map((e) => new Date(e.at))].filter((d) => d && d < now);
     const from = known.length ? new Date(Math.max(...known)) : new Date(now.getTime() - 14 * 86400000);
     const began = policies.transitions(list, from, now).filter((c) => !c.on).pop();
     if (!began && !state.lastOn) return null;
     if (policies.transitions(list, now, new Date(now.getTime() + 5 * 60 * 1000)).some((c) => c.on)) return null; // back in a few minutes, like in policies.decide
     const clock = (date) => date.toLocaleString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-    return `off hours noticed now, at the first check after a pause: ${began ? `by the policies of now they began on ${clock(began.at)}` : `they began some time after ${clock(from)}`}`;
+    return `off hours noticed now, at the first check after ${clockMoved ? 'the clock of the PC was set ahead' : 'a pause'}: ${began ? `by the policies of now they began on ${clock(began.at)}` : `they began some time after ${clock(from)}`}`;
 }
 
-function tick(now = new Date()) {
+// up: the uptime of the PC in ms. When the clock went on by more than the uptime since the last check, it was set ahead
+function tick(now = new Date(), up = null) {
     state.lastTick = now.toISOString();
     const { schedules: list, unknown } = control.readSchedulesConfig();
     if (unknown) return; // policies that are not known switch nothing on or off
     const before = state.lastKnown;
     state.lastKnown = now;
+    const clockMoved = !!before && up !== null && state.lastUp !== null && now - before - (up - state.lastUp) > PAUSE_MS;
+    state.lastUp = up;
     // worked out in manual mode too, so switching back to automatic at night is not mistaken for a switch-off
-    const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn });
+    const decision = policies.decide(list, now, control.readAutomation().lastHibernateKey, { lastOn: state.lastOn, before });
     // lastOn is null on the first tick after a start: that is not a switch
     const switchedOn = decision.on && state.lastOn === false;
-    const unseen = (!before || now - before > PAUSE_MS) && !decision.on ? unseenOff(list, now, before) : null;
+    const unseen = (!before || now - before > PAUSE_MS) && !decision.on ? unseenOff(list, now, before, clockMoved) : null;
     state.lastOn = decision.on;
     if (control.readModeConfig().mode !== 'auto') return;
 
@@ -94,7 +98,7 @@ function tick(now = new Date()) {
         control.resolveKioskStatus((status) => startIfDown(status, decision));
     }
 }
-const safeTick = safely('The policies could not be checked', () => tick());
+const safeTick = safely('The policies could not be checked', () => tick(new Date(), os.uptime() * 1000));
 
 function start() {
     if (state.started) return;

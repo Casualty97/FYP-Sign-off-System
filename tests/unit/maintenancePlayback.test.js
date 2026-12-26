@@ -147,19 +147,19 @@ test('the bars show the newest saved PC reading at or before the moment, and non
 test('each feedback belongs to the first stop at or after it, the edges included, and at most three play', () => {
     const points = [T0, T0 + 5 * MIN, T0 + 10 * MIN];
     const j = (id, t) => ({ id, t });
-    const data = { journeys: [j(1, T0 - MIN), j(2, T0 + MIN), j(3, T0 + 5 * MIN), j(4, T0 + 6 * MIN), j(5, T0 + 7 * MIN), j(6, T0 + 8 * MIN), j(7, T0 + 9 * MIN), j(8, T0 + 12 * MIN)] };
+    const data = { from: T0 - 2 * MIN, journeys: [j(1, T0 - MIN), j(2, T0 + MIN), j(3, T0 + 5 * MIN), j(4, T0 + 6 * MIN), j(5, T0 + 7 * MIN), j(6, T0 + 8 * MIN), j(7, T0 + 9 * MIN), j(8, T0 + 12 * MIN)] };
     const ids = (r) => r.items.map((x) => x.id);
     assert.deepEqual(ids(pb.journeysAt(data, points, T0)), [1], 'the first stop takes the ones before it');
     assert.deepEqual(ids(pb.journeysAt(data, points, T0 + 5 * MIN)), [2, 3], 'a feedback at the stop itself belongs to it');
     const last = pb.journeysAt(data, points, T0 + 10 * MIN);
-    assert.deepEqual([ids(last), last.more], [[6, 7, 8], 2], 'the last stop takes the ones after it, the last three play and two are counted');
+    assert.deepEqual([ids(last), last.more, last.later], [[5, 6, 7], 1, 1], 'the last three play and one is counted, and the one after the last stop is only named as later');
     assert.deepEqual(pb.journeysAt(data, points, T0 + 3 * MIN), { known: true, items: [], more: 0 }, 'a time that is not a stop has none');
 });
 
 test('submissions the server could not read are "not known", never "none"', () => {
     assert.deepEqual(pb.journeysAt({ journeys: null }, [T0], T0), { known: false, items: [], more: 0 });
     assert.equal(pb.journeysAt({}, [T0], T0).known, false);
-    assert.deepEqual(pb.journeysAt({ journeys: [] }, [T0], T0), { known: true, items: [], more: 0 });
+    assert.deepEqual(pb.journeysAt({ from: T0 - MIN, journeys: [] }, [T0], T0), { known: true, items: [], more: 0, from: T0 - MIN, to: T0, later: 0 });
 });
 
 test('after the cut of a too busy stretch the feedback is not known, before it is', () => {
@@ -392,17 +392,17 @@ test('the snapshot reader keeps a valid alarm state and reads a database without
 const fiveMin = (a, b) => { const out = []; for (let t = a; t <= b; t += 5 * MIN) out.push({ t }); return out; };
 const stopsOf = (list) => Object.fromEntries(list.map((s) => [s.key, s]));
 
-test('the incident stops land on a snapshot before it opened, at its worst moment and after it closed', () => {
+test('the incident stops land on a snapshot before it opened and after it closed, and on the failed check at its worst moment', () => {
     const now = T0 + 6 * 60 * MIN;
     const data = { from: now - 24 * 60 * MIN, to: now, snaps: fiveMin(now - 24 * 60 * MIN, now).map((x) => ({ t: x.t + 20000 })),
         health: [row('server', T0 + 10 * MIN, 'ok'), row('server', T0 + 20 * MIN, 'down'), row('server', T0 + 30 * MIN, 'warn')], walks: [] };
     const s = stopsOf(pb.incidentStops(data, inc({ openedAt: T0, closedAt: T0 + 60 * MIN }), now));
     assert.deepEqual([s.before.state, s.worst.state, s.after.state], ['saved', 'saved', 'saved']);
-    // the last snapshot at or before 5 minutes before the opening, the snapshot of the down round, the first one at or
-    // after 5 minutes after the close
+    // the last snapshot at or before 5 minutes before the opening, the down round itself (the snapshot nearest to it can be
+    // from before the failure), the first snapshot at or after 5 minutes after the close
     assert.equal(s.before.t, T0 - 10 * MIN + 20000);
     assert.ok(s.before.t < T0);
-    assert.equal(s.worst.t, T0 + 20 * MIN + 20000);
+    assert.equal(s.worst.t, T0 + 20 * MIN);
     assert.equal(s.after.t, T0 + 65 * MIN + 20000);
     assert.ok(s.after.t > T0 + 60 * MIN);
 });

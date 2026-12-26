@@ -10,7 +10,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { JOBS } = require('../../.github/scripts/ci-summary');
+const { JOBS, byHandOnBranch } = require('../../.github/scripts/ci-summary');
+const { readPages } = require('../../.github/scripts/scan-pages');
 
 const FOLDER = path.join(__dirname, '..', '..', '.github', 'workflows');
 const linesOf = (name) => fs.readFileSync(path.join(FOLDER, name), 'utf8').split(/\r?\n/);
@@ -34,16 +35,30 @@ function readJobs(lines = linesOf('ci.yml')) {
 const jobs = readJobs();
 
 // Works out an "if:" of the workflow for one kind of run. Only the few words these conditions use are known here
-function runs(condition, { event, actor, areas }) {
+function runs(condition, { event, actor, areas, ref, scope }) {
     if (!condition) return true;
     const words = condition.match(/'[^']*'|[A-Za-z_][\w.-]*|&&|\|\||==|!=|[()]|\S/g).map((word) => {
-        const known = { 'github.event_name': event, 'github.actor': actor, 'needs.changes.outputs.backend': areas.backend, 'needs.changes.outputs.install': areas.install };
-        if (word in known) return JSON.stringify(known[word]);
-        assert.match(word, /^('[^']*'|&&|\|\||==|!=|[()])$/, `the condition uses "${word}", which this test does not know`);
+        const known = { 'github.event_name': event, 'github.actor': actor, 'github.ref': ref, 'inputs.scope': scope, 'needs.changes.outputs.backend': areas.backend, 'needs.changes.outputs.install': areas.install };
+        if (word in known) return String(JSON.stringify(known[word]));
+        assert.match(word, /^('[^']*'|&&|\|\||==|!=|[()!,]|startsWith)$/, `the condition uses "${word}", which this test does not know`);
         return word === '==' ? '===' : word === '!=' ? '!==' : word;
     });
-    return new Function(`return ${words.join(' ')};`)();
+    return new Function('startsWith', `return ${words.join(' ')};`)((text, start) => text.startsWith(start));
 }
+
+const INSTALLER = ['installer-checks', 'package', 'power-cut', 'put-back'];
+// Every kind of run, and whether it may leave out the installer jobs when no changed file can reach them
+const KINDS = [
+    [{ event: 'pull_request', ref: 'refs/pull/7/merge', scope: '' }, true],
+    [{ event: 'workflow_dispatch', ref: 'refs/heads/fix/a', scope: 'change' }, true],
+    [{ event: 'workflow_dispatch', ref: 'refs/heads/main-2', scope: 'change' }, true],
+    [{ event: 'workflow_dispatch', ref: 'refs/heads/fix/a', scope: 'everything' }, false],
+    [{ event: 'workflow_dispatch', ref: 'refs/heads/fix/a', scope: '' }, false],
+    [{ event: 'workflow_dispatch', ref: 'refs/heads/main', scope: 'change' }, false],
+    [{ event: 'workflow_dispatch', ref: 'refs/tags/build-1', scope: 'change' }, false],
+    [{ event: 'push', ref: 'refs/heads/main', scope: '' }, false],
+    [{ event: 'schedule', ref: 'refs/heads/main', scope: '' }, false],
+];
 
 test('a program that a workflow downloads from a release is checked before anything uses it', () => {
     let downloads = 0;
@@ -79,13 +94,18 @@ test('every job of ci.yml is looked at by ci-summary or by scan-summary, and the
 test('the condition of each job and the rule of the summary agree for every kind of run', () => {
     let compared = 0;
     for (const [name, [expects]] of [...Object.entries(JOBS.required), ...Object.entries(JOBS.scans)]) {
-        for (const event of ['pull_request', 'push', 'workflow_dispatch']) for (const actor of ['a-person', 'dependabot[bot]']) for (const backend of ['true', 'false']) for (const install of ['true', 'false']) {
-            const run = { event, actor, areas: { backend, install } };
+        for (const [kind, less] of KINDS) for (const actor of ['a-person', 'dependabot[bot]']) for (const backend of ['true', 'false', '']) for (const install of ['true', 'false', '']) {
+            const run = { ...kind, actor, areas: { backend, install } };
             assert.equal(runs(jobs[name].condition, run), expects(run), `${name}: ${JSON.stringify(run)}`);
+            // written down a second time here, because the workflow and the script could be wrong in the same way
+            const mayBeLeftOut = name === 'pr-rules' || (INSTALLER.includes(name) ? less : name === 'app-scan' && kind.event === 'pull_request');
+            if (!mayBeLeftOut) assert.equal(expects(run), true, `${name} has to run: ${JSON.stringify(run)}`);
             compared++;
         }
     }
-    assert.ok(compared > 200, `${compared} compared`);
+    assert.ok(compared > 2000, `${compared} compared`);
+    for (const [kind, less] of KINDS) assert.equal(byHandOnBranch(kind), less && kind.event !== 'pull_request', JSON.stringify(kind));
+    assert.ok(jobs['ci-summary'].lines.includes('          REF: ${{ github.ref }}') && jobs['ci-summary'].lines.includes('          SCOPE: ${{ inputs.scope }}'));
     assert.throws(() => runs("always() && needs.static.result == 'success'", { event: 'push', actor: 'x', areas: {} }), /does not know/);
 });
 
@@ -107,8 +127,9 @@ test('only the first try of the MySQL setup may fail without ending its job, and
     assert.ok(jobs.smoke.lines.some((line) => line.trim() === "- if: steps.mysql-first-try.outcome == 'failure'"));
 });
 
-test('the unit tests and the power cuts run in parts that together are the whole, and every part passes on what it ran', () => {
-    for (const [name, step, command] of [['unit', 'tests', 'run: npm run test:unit -- --part'], ['unit-windows', 'tests', 'run: npm run test:unit -- --part'], ['power-cut', 'cuts', '.\\tests\\install\\power-cut.test.ps1 -Part']]) {
+test('the unit tests and the long install tests run in parts that together are the whole, and every part passes on what it ran', () => {
+    for (const [name, step, command] of [['unit', 'tests', 'run: npm run test:unit -- --part'], ['unit-windows', 'tests', 'run: npm run test:unit -- --part'], ['power-cut', 'cuts', '.\\tests\\install\\power-cut.test.ps1 -Part'],
+        ['package', 'flow', '.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist -Part'], ['put-back', 'back', '.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist -Part']]) {
         const lines = jobs[name].lines.map((line) => line.trim());
         const parts = JSON.parse(lines.find((line) => line.startsWith('part: ')).slice(6));
         assert.deepEqual(parts, parts.map((_, i) => i + 1));
@@ -120,6 +141,26 @@ test('the unit tests and the power cuts run in parts that together are the whole
     }
     assert.ok(jobs['unit-windows'].lines.some((line) => line.trim() === 'runs-on: windows-latest'));
     assert.equal(require('../../package.json').scripts['test:unit'], 'node tests/run-unit.js');
+});
+
+test('a download that stands still is given up only where the checkout step tries it again', () => {
+    let full = 0, sparse = 0;
+    for (const name of Object.keys(jobs)) for (const step of stepsOf(name).filter((lines) => /^uses: actions\/checkout@/.test(lines[0]))) {
+        const gives = step.some((line) => /^env: \{ GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' \}/.test(line)), part = step.some((line) => line.startsWith('sparse-checkout: '));
+        if (part) sparse++; else full++;
+        assert.equal(gives, !part, name);
+    }
+    assert.ok(full >= 6 && sparse >= 9, `${full} full, ${sparse} sparse`);
+    assert.equal(linesOf('ci.yml').join(' ').split('GIT_HTTP_LOW_SPEED_TIME:').length - 1, full, 'nowhere else, because a setting for a whole job reaches a sparse checkout too');
+});
+
+test('two runners of one job never upload their files under the same name, because GitHub refuses the second one', () => {
+    let looked = 0;
+    for (const [name, job] of Object.entries(jobs)) if (job.lines.some((line) => /^ {6}matrix:/.test(line))) for (const step of stepsOf(name).filter((lines) => /^uses: actions\/upload-artifact@/.test(lines[0]))) {
+        looked++;
+        assert.match(step.find((line) => line.startsWith('name: ')) || '', /\$\{\{ (matrix\.part|runner\.os) \}\}/, name);
+    }
+    assert.equal(looked, 3);
 });
 
 test('the smoke test says on each system that it got through all its steps', () => {
@@ -136,7 +177,9 @@ test('the page scan works through the same list of pages that its report expects
     const lines = jobs['app-scan'].lines, start = lines.indexOf('      ZAP_PAGES: |');
     const pages = lines.slice(start + 1).filter((line, i, rest) => rest.slice(0, i + 1).every((one) => /^ {8}\S/.test(one))).map((line) => line.trim());
     assert.deepEqual(pages.map((page) => page.split('=')[0]), ['admin-login', 'admin-feedback', 'admin-pledgeboard', 'admin-tree', 'kiosk-feedback']);
-    assert.ok(lines.some((line) => /^ +(echo "\$ZAP_PAGES" \||done <<< "\$ZAP_PAGES"$)/.test(line)), 'the scan step does not read ZAP_PAGES');
+    // both scripts read ZAP_PAGES themselves
+    assert.deepEqual(readPages(pages.join('\n')).map(({ name, url }) => `${name}=${url}`), pages);
+    assert.ok(lines.some((line) => line.trim() === 'node .github/scripts/scan-pages.js zap zap-work'), 'the scan step does not scan them');
     assert.ok(lines.some((line) => line.trim() === 'run: node .github/scripts/scan-report.js zap zap'));
 });
 
@@ -165,10 +208,11 @@ test('the checks run with their full command, in a step without a condition that
         ['installer-checks', ['.\\tests\\install\\kiosk-data.test.ps1', EXIT]],
         ['installer-checks', ['.\\tests\\install\\installer-checks.test.ps1', EXIT]],
         ['power-cut', ['.\\tests\\install\\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}', EXIT]],
+        ['app-scan', ['node .github/scripts/scan-pages.js zap zap-work']],
         ['package', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
-        ['package', ['.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist', EXIT]],
+        ['package', ['.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}', EXIT]],
         ['put-back', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
-        ['put-back', ['.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist', EXIT]],
+        ['put-back', ['.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}', EXIT]],
         ['ci-summary', ['run: node .github/scripts/ci-summary.js required']],
         ['scan-summary', ['run: node .github/scripts/ci-summary.js scans']],
     ];
@@ -192,29 +236,84 @@ test('a step with a condition, and a command that may fail, are only the ones li
         'smoke: if: always()', "smoke: if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'",
         "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
     ]);
-    assert.deepEqual(list(/\|\| (true|:|echo|exit 0)(\s|$)/), ['app-scan: mv "$own/$name.json" "$own/$name.html" zap/ || true', 'dependency-audit: npm audit --json > npm-audit.json || true']);
+    assert.deepEqual(list(/\|\| (true|:|echo|exit 0)(\s|$)/), ['dependency-audit: npm audit --json > npm-audit.json || true']);
     assert.deepEqual([...new Set(list(/^node-version/).map((line) => line.split(': ').slice(1).join(': ')))], ['node-version-file: .nvmrc']);
     // another shell for a whole job could go on after a failed command
     assert.ok(!linesOf('ci.yml').some((line) => /^\s*defaults:/.test(line)));
     assert.deepEqual([...new Set(list(/^shell: /).map((line) => line.split(': ')[2]))].sort(), ['bash', 'powershell', 'pwsh']);
 });
 
+// The lists of paths in the job "changes"
+const plain = (lines) => lines.filter((line) => !/^\s*#/.test(line)).map((line) => line.replace(/ # .*$/, ''));
+const changes = plain(jobs.changes.lines).map((line) => line.trim());
+function paths(area) {
+    const rest = changes.slice(changes.lastIndexOf(`${area}:`) + 1), end = rest.findIndex((line) => !line.startsWith("- '"));
+    return rest.slice(0, end < 0 ? rest.length : end).map((line) => line.slice(3, -1));
+}
+
 test('the workflow starts for every kind of change, and the two lists of paths are whole', () => {
-    const plain = (lines) => lines.filter((line) => !/^\s*#/.test(line)).map((line) => line.replace(/ # .*$/, ''));
     const lines = plain(linesOf('ci.yml')), at = lines.indexOf('on:');
     assert.deepEqual(lines.slice(at + 1, at + 7), ['  pull_request:', '    branches: [main]', '    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]', '  push:', '    branches: [main]', '  workflow_dispatch:']);
-    const changes = plain(jobs.changes.lines).map((line) => line.trim());
-    for (const area of ['backend', 'install']) assert.ok(changes.includes(`${area}: \${{ steps.filter.outputs.${area} }}`), area);
-    const paths = (area) => {
-        const rest = changes.slice(changes.lastIndexOf(`${area}:`) + 1), end = rest.findIndex((line) => !line.startsWith("- '"));
-        return rest.slice(0, end < 0 ? rest.length : end).map((line) => line.slice(3, -1));
-    };
+    // a run by hand takes "change" when nobody chose anything, also when it is started without the page of GitHub
+    assert.deepEqual(lines.slice(at + 7, at + 13).map((line) => line.trim().replace(/^description: .+/, 'description')), ['inputs:', 'scope:', 'description', 'type: choice', 'options: [change, everything]', 'default: change']);
+    // without any changed file, or without a clear answer, the installer jobs run
+    for (const line of ['backend: ${{ steps.filter.outputs.backend }}', "install: ${{ steps.filter.outputs.any == 'true' && steps.filter.outputs.install || 'true' }}"]) assert.ok(changes.includes(line), line);
+    assert.deepEqual(paths('any'), ['**']);
+    // the list belongs to the commit of the run, also when the branch has a newer one by now
+    assert.ok(changes.includes("ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}"));
+    // the list of changed files is made with the rules of the action itself: one matching line is enough, against main
+    assert.deepEqual(changes.slice(changes.indexOf('with:') + 1).filter((line) => /^[a-z-]+: /.test(line)).map((line) => line.split(': ')[0]), ['ref', 'filters', 'unknown']);
+    // two runs of one commit with another scope, or on a branch and on a tag, do not cancel each other, and the list of runs shows the scope
+    assert.ok(lines.includes('  group: ci-${{ github.event_name }}-${{ inputs.scope }}-${{ github.event.pull_request.number || github.sha }}-${{ github.ref }}'));
+    assert.ok(lines.some((line) => line.startsWith('run-name: ') && line.includes("format('CI by hand on {0}, scope {1}', github.ref_name, inputs.scope)")));
     const missing = (area, wanted) => assert.deepEqual(wanted.filter((one) => !paths(area).includes(one)), [], area);
-    missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/workflows/ci.yml', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js']);
+    missing('backend', ['backend/**', 'database/**', 'startAll.js', 'package.json', 'package-lock.json', '.nvmrc', 'tests/**', 'scripts/**', '.github/workflows/ci.yml', '.github/scripts/scan-report.js', '.github/scripts/ci-summary.js', '.github/scripts/scan-pages.js']);
     missing('install', ['scripts/install/**', 'tests/install/**', 'database/**', 'backend/core/db.js', 'backend/core/dbHost.js', 'package.json', 'package-lock.json', '.nvmrc', 'startAll.js', 'restart-app.bat', 'hibernate.bat', 'startup-monitor.bat', 'scripts/cert.js',
-        'backend/features/assets/requirements.txt', 'backend/features/assets/scanner.py', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
-    for (const file of paths('install').filter((one) => !one.includes('*'))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
-    assert.ok(jobs.smoke.lines.some((line) => /^ {8}os: \$\{\{ .*fromJSON\(/.test(line) && line.includes('windows-latest') && line.includes('ubuntu-latest')));
+        'backend/features/assets/**', 'backend/features/maintenance/probes.js', '.github/workflows/ci.yml', '.github/workflows/release.yml']);
+    for (const file of paths('install').map((one) => one.replace(/\/\*\*$/, ''))) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', file)), `${file} is not there any more`);
+});
+
+test('a file outside the areas that were looked at counts for both lists, so everything runs for it', () => {
+    const known = /^- '!\{(.*)\}'$/.exec(changes[changes.indexOf('unknown: &unknown') + 1])[1].split(',');
+    assert.deepEqual(known, ['frontend/**', 'backend/**', 'docs/**', 'tests/unit/**', 'tests/contracts/**', 'tests/smoke.js', 'scripts/load-lab/**', 'scripts/load-lab.js', '.github/CODEOWNERS', '.github/pull_request_template.md', '*.md']);
+    for (const area of ['backend', 'install']) assert.equal(changes[changes.lastIndexOf(`${area}:`) + 1 + paths(area).length], '- *unknown', area);
+    const isKnown = (file) => known.some((one) => (one.endsWith('/**') ? file.startsWith(one.slice(0, -2)) : one === '*.md' ? /^[^/]+\.md$/.test(file) : one === file));
+    for (const file of ['assets/static/a.png', 'install.cmd', 'uninstall.cmd', 'new-folder/a.js', 'notes/README.md', '.gitattributes', 'tests/new.js', 'scripts/new.js', '.github/workflows/capacity.yml', '.github/scripts/check-pr.js', ...paths('install').filter((one) => !one.startsWith('backend/'))]) assert.ok(!isKnown(file), `${file} has to count as unknown`);
+    for (const file of ['frontend/admin/admin.js', 'docs/a.md', 'README.md', 'tests/unit/a.test.js']) assert.ok(isKnown(file), file);
+});
+
+// The files that these programs load, and what those load. Only a require or import with the relative path written out is
+// followed. A path that is put together, a file that is only read and a program that is started are not seen: they go into the list by hand
+const ROOT = path.join(__dirname, '..', '..');
+function loadedBy(start) {
+    const from = new Map(start.map((file) => [file, 'the start'])), queue = [...start];
+    for (let file = queue.shift(); file; file = queue.shift()) {
+        for (const [, name] of fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/(?:require|import)\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+            const wanted = path.posix.join(path.posix.dirname(file), name), found = [wanted, `${wanted}.js`, `${wanted}.json`, `${wanted}/index.js`].find((one) => fs.statSync(path.join(ROOT, one), { throwIfNoEntry: false })?.isFile());
+            if (!found || from.has(found)) continue;
+            from.set(found, file);
+            if (found.endsWith('.js')) queue.push(found);
+        }
+    }
+    return from;
+}
+
+test('every file that a program of an install loads with a plain require stands in the installer list', () => {
+    const inList = (file) => paths('install').some((one) => (one.endsWith('/**') ? file.startsWith(one.slice(0, -2)) : one === file));
+    // the programs are the ones of the list itself
+    const scripts = (folder) => fs.readdirSync(path.join(ROOT, folder), { recursive: true }).map((file) => `${folder}/${file.split(path.sep).join('/')}`).filter((file) => file.endsWith('.js'));
+    const start = [...new Set([...paths('install').filter((one) => one.endsWith('.js')), ...['scripts/install', 'tests/install', 'database'].flatMap(scripts)])];
+    const loaded = loadedBy(start);
+    assert.deepEqual([...loaded].filter(([file]) => !inList(file)).map(([file, by]) => `${file} (loaded by ${by})`), [], 'add them to the list "install" of the job changes');
+    assert.ok(start.length >= 15 && loaded.size > start.length, `${start.length} programs, ${loaded.size} files with what they load`);
+    assert.ok(inList('backend/.env.example'), 'an install reads it');
+});
+
+test('the package holds every file that the two servers load with a plain require', () => {
+    // most of these files are not in the installer list, so a run by hand and a pull request do not try them in an installed kiosk
+    const files = [...loadedBy(['backend/server.js', 'backend/kioskServer.js']).keys()], packed = new Set(require('../../scripts/install/build-package').selectFiles(files));
+    assert.deepEqual(files.filter((file) => !packed.has(file)), [], 'the build leaves them out, so the installed kiosk would not start');
+    assert.ok(files.length > 150, `${files.length} files`);
 });
 
 // Every job, and the head of each file, with a fingerprint of all its lines except comments and the versions of the actions
@@ -223,22 +322,22 @@ test('the workflow starts for every kind of change, and the two lists of paths a
 // if it fails, check that the job still does its whole work, and then write down the new fingerprint.
 const FINGERPRINTS = {
     'ci.yml': {
-        'head': 'f5c32ec5a2d0',
-        'changes': '2579e39a3994',
+        'head': 'c97ba25f491b',
+        'changes': '53f459bef15e',
         'pr-rules': 'c0b55568ab76',
-        'secret-scan': '1a1da995ec73',
+        'secret-scan': '097c3b5b069e',
         'static': 'cc4099492bb0',
         'unit': '58a1401bd08f',
-        'unit-windows': 'd399499485f3',
+        'unit-windows': 'c8a02b7aafef',
         'smoke': '0fe0bc2ca4b8',
         'dependency-audit': 'a85d6434052f',
         'code-scan': '2c756f0f8aaa',
-        'app-scan': 'de30434f31e3',
-        'installer-checks': '07d78bb4ce20',
-        'package': '36e557376e37',
-        'power-cut': 'cde85074a01a',
-        'put-back': '47427d21c07f',
-        'ci-summary': '35843f109d90',
+        'app-scan': 'a03cf3debc2d',
+        'installer-checks': 'bffb0ba60118',
+        'package': '4f0c4d592a8e',
+        'power-cut': '729747d674ad',
+        'put-back': '2850325224fc',
+        'ci-summary': '9131219f81c7',
         'scan-summary': 'b08f647e51e7',
     },
     'release.yml': {
@@ -246,8 +345,9 @@ const FINGERPRINTS = {
         'build': 'c8252d754549',
     },
     'capacity.yml': {
-        'head': '2f22f5f393fc',
-        'capacity': '68609c71898c',
+        'head': 'e8c5b9717d69',
+        'capacity': '8dfdbd8b5723',
+        'long-run': '84fe6a70312d',
     },
     'maintenance.yml': {
         'head': 'cd1211cea2ef',

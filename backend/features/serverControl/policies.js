@@ -109,16 +109,19 @@ function transitions(policies, from, to) {
 
 // What the scheduler should do now. switchedOff is true only right after the kiosk switched off: at an on -> off
 // change in the timeline (within graceMs), or because a policy change turned it off since the last tick (lastOn = what
-// the last tick saw). Never just because the state is off. A gap that ends within minGapMs does not count as a
-// switch-off (the kiosk is back in a few minutes).
-function decide(policies, now, lastKey, { graceMs = 90 * 1000, lastOn = null, minGapMs = 5 * 60 * 1000 } = {}) {
+// the last tick saw, before = when that was). Never just because the state is off. A gap that ends within minGapMs does
+// not count as a switch-off (the kiosk is back in a few minutes).
+function decide(policies, now, lastKey, { graceMs = 90 * 1000, lastOn = null, before = null, minGapMs = 5 * 60 * 1000 } = {}) {
+    const isOn = (win) => !!win && actionOf(win.policy) === 'active';
     const winner = winnerAt(policies, now);
-    const on = !!winner && actionOf(winner.policy) === 'active';
+    const on = isOn(winner);
     const offs = transitions(policies, new Date(now.getTime() - graceMs), new Date(now.getTime() + 1)).filter((c) => !c.on);
     let due = offs.length ? offs[offs.length - 1] : null;
     let key = due ? `off|${due.at.toISOString()}` : null;
     if (!on && !due && lastOn === true) {
-        due = { at: now, on: false, policy: winner ? winner.policy : null, previous: null, edited: true };
+        // the last tick lies ahead, and by these policies the kiosk was on then: nobody changed them, the clock went back
+        const setBack = !!before && before > now && isOn(winnerAt(policies, before));
+        due = { at: now, on: false, policy: winner ? winner.policy : null, previous: null, edited: !setBack, setBack };
         key = `off|edit|${now.toISOString().slice(0, 16)}`;
     }
     const backSoon = !on && !!due && transitions(policies, now, new Date(now.getTime() + minGapMs)).some((c) => c.on);
@@ -127,8 +130,9 @@ function decide(policies, now, lastKey, { graceMs = 90 * 1000, lastOn = null, mi
 
 function offReason(change) {
     if (!change) return 'policies';
-    if (change.edited) {
-        return change.policy ? `a policy change, stop policy "${change.policy.schedule_name}" is in force` : 'a policy change, no policy keeps it on';
+    if (change.edited || change.setBack) {
+        const why = change.setBack ? 'the clock of the PC was set back' : 'a policy change';
+        return change.policy ? `${why}, stop policy "${change.policy.schedule_name}" is in force` : `${why}, no policy keeps it on`;
     }
     if (change.policy && actionOf(change.policy) === 'stop') return `stop policy "${change.policy.schedule_name}" starts`;
     return change.previous ? `"${change.previous.schedule_name}" ends` : 'no policy is in force';

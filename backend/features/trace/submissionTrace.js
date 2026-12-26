@@ -21,7 +21,8 @@
 // reply, and one that cannot be written is tried again later (traceStore.js). Any problem is reported once.
 const traceStore = require('./traceStore');
 const traceContext = require('../../core/traceContext');
-const { untilAnswered } = require('../../core/untilAnswered');
+const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered');
+const clockCheck = require('../../core/clockCheck');
 
 const GONE_WAIT_MS = 60 * 1000;       // a submission whose tablet left is followed this long for its save to end
 const CLEAN_UP_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -236,7 +237,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             let job;
             traceStore.safely(() => (job = store.cleanUp())); // tells about any fault once
             return job;
-        });
+        }, AGAIN_MS, clockCheck.waitMs);
         const first = setTimeout(run, 60 * 1000);
         const timer = setInterval(run, everyMs);
         if (first.unref) first.unref();

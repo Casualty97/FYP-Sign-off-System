@@ -12,11 +12,13 @@ const router = express.Router();
 const feed = twinFeed.createTwinFeed();
 
 // GET /api/admin/twin/traces?limit=50  the newest submissions of the past 7 days, newest first, with when each kind of
-// wall screen started being watched and last loaded the leaves, and which tree the walls are set to show
+// wall screen started being watched and last loaded the leaves, which tree the walls are set to show, and tree: the line
+// about the newest leaves (null when it is not known)
 router.get('/traces', auth.requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store'); // always fresh, and never kept by the browser after the admin signs out
     try {
-        res.json({ success: true, ...(await twinFeed.recent(req.query.limit)) });
+        const [list, tree] = await Promise.all([twinFeed.recent(req.query.limit), twinFeed.treeLine()]);
+        res.json({ success: true, ...list, tree });
     } catch (error) {
         twinFeed.reportOnce(error);
         res.status(500).json({ success: false, error: 'The recent feedback could not be loaded. Try again.' });

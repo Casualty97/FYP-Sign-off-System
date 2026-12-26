@@ -201,7 +201,7 @@ function countLostFoundReports(callback) {
 // <Jun Kai end>
 
 // changes made by nick
-function updateLostFoundReportStatus(id, status, callback) {
+function updateLostFoundReportStatus(id, status, from, callback) {
     const numericId = Number.parseInt(id, 10);
     const normalizedStatus = trimTo(status, 20).toLowerCase();
 
@@ -213,15 +213,23 @@ function updateLostFoundReportStatus(id, status, callback) {
         return callback(new Error('Status must be new, reviewed, or resolved.'));
     }
 
+    if (!VALID_STATUSES.has(from) || from === normalizedStatus) return callback(new Error('Load the page again (F5), then click once more.')); // <Jun Kai/> an old page sends no from
     ensureLostFoundTable((tableErr) => {
         if (tableErr) return callback(tableErr);
 
         db.run(`
             UPDATE lost_found_reports
             SET status = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-        `, [normalizedStatus, numericId], function(updateErr) {
+            WHERE id = ? AND status = ?
+        `, [normalizedStatus, numericId, from], function(updateErr) { // <Jun Kai/>
             if (updateErr) return callback(updateErr);
+            // <Jun Kai start> somebody else was first: what it is now, and who did that when the Audit Logs have it already
+            if (!this.changes) return db.get(`
+                SELECT r.status, r.updated_at AS at, (SELECT a.admin_username FROM audit_logs a WHERE a.target_type = 'lost_found_report' AND a.target_id = r.id
+                    AND a.action IN ('EDIT_LOST_FOUND_REPORT', 'REOPEN_LOST_FOUND_REPORT') AND a.created_at >= r.updated_at - INTERVAL 1 SECOND ORDER BY a.id DESC LIMIT 1) AS who
+                FROM lost_found_reports r WHERE r.id = ?
+            `, [numericId], (err, now) => callback(err, { changes: 0, now }));
+            // <Jun Kai end>
             callback(null, { changes: this.changes });
         });
     });

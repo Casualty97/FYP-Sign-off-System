@@ -46,6 +46,7 @@ const engine = require('../../backend/features/aiops/engine');
 const hardware = require('../../backend/features/hardware/settings');
 const sampler = require('../../backend/features/hardware/sampler');
 const samplerDb = require('../../backend/core/db');
+const clockCheck = require('../../backend/core/clockCheck');
 const hardwareRoutes = require('../../backend/features/hardware/routes');
 const health = require('../../backend/features/health/settings');
 const healthRoutes = require('../../backend/features/health/routes');
@@ -831,7 +832,7 @@ test('User Management tells that the sign in file is broken, and a time chosen f
 const OTHER_PROBLEM = 'Nothing was saved. The settings file has another problem now. Read the note, check the settings and your change, then save again.';
 test('the detection settings tell that their file is broken, and never save other settings over the real ones', async (t) => {
     const { elements, seen, parts, run } = openPage();
-    run(`let incidentsSettingsBusy = false; let incidentsSettingsData = null; let incidentsDrawerDirty = false; let incidentsDrawerSnapshot = ''; let said = ''; let form = null; const INCIDENT_ADVANCED = [];
+    run(`let incidentsSettingsBusy = false; let incidentsSettingsData = null; let incidentsDrawerDirty = false; let incidentsDrawerSnapshot = ''; let said = ''; let form = null; const INCIDENT_ADVANCED = [], INCIDENT_TEXTS = [];
         function incidentsIsAdmin() { return true; } async function incidentsLoadAiAll() {} function renderIncidentFixes() {} function renderIncidentDetectors() {} function incidentsSelectValue() {} function incidentDuration() {} function escapeHtmlSafe(x) { return x; }
         function readIncidentSettings() { return form; } function incidentsApplyFixesState() {} function incidentsAdvancedTexts() {} function incidentsAiState() {} function renderIncidentTestBox() {} async function fillIncidentAdvisorModels() {}
         function incidentsSettingsStatus(text) { said = text; } function incidentsSavedText() { return 'Saved'; } async function incidentsConfirmRisk() { return true; } function incidentsFieldControl() { return null; } function loadIncidents() {}
@@ -1054,6 +1055,8 @@ test('a save of the sampling or of the alert lines never writes the other half w
 test('no hardware sample is deleted while the saved number of days cannot be read, and the saved one counts after that', async (t) => {
     let clock = Date.parse('2026-12-24T04:00:00.000Z');
     t.mock.method(Date, 'now', () => clock);
+    t.mock.method(os, 'uptime', () => clock / 1000); // the PC counts on with the clock
+    clockCheck.reset();
     const days = async () => {
         clock += 61 * 60 * 1000;
         const deleted = [];
@@ -1090,8 +1093,8 @@ test('the Hardware page tells that its file is broken, and its Settings never sa
     run(`let hardwareSaved = null; let hardwareProblem = null; let hardwareAlerts = null; let hardwareDrawerBusy = false; let hardwareDrawerWaiting = false; let said = ''; let form = null; let formAlerts = null; let filled = 0; let closed = 0;
         const hardwareLastOverview = null; const hardwareCharts = {}; const HARDWARE_SETTING_FIELDS = { interval: { key: 'intervalSeconds' }, retention: { key: 'retentionDays' } };
         function hardwareIsSystemAdmin() { return true; } function hardwareDrawerStatus(text) { said = text; } function closeHardwareSettings() { closed++; } function loadHardware() {} function hardwarePartWords() {} function fillHardwareAlertRows() {}
-        function hardwareFieldError() {} function readHardwareField(name) { return { value: form[HARDWARE_SETTING_FIELDS[name].key] }; } function readHardwareAlerts() { return { alerts: formAlerts }; } function hardwareAlertsDirty() { return JSON.stringify(formAlerts) !== JSON.stringify(hardwareAlerts); }
-        function fillHardwareDrawer() { filled++; form = { ...hardwareSaved }; formAlerts = JSON.parse(JSON.stringify(hardwareAlerts)); uiFileProblem('hardware-drawer-problem', hardwareProblem); }
+        function hardwareFieldError() {} function readHardwareField(name) { return { value: form[HARDWARE_SETTING_FIELDS[name].key] }; } function readHardwareAlerts() { return { alerts: formAlerts }; } function hardwareAlertsDiffer(lines) { return JSON.stringify(formAlerts) !== JSON.stringify(lines); } let hardwareShown = {};
+        function fillHardwareDrawer() { filled++; hardwareShown = { ...hardwareSaved, alerts: hardwareAlerts }; form = { ...hardwareSaved }; formAlerts = JSON.parse(JSON.stringify(hardwareAlerts)); uiFileProblem('hardware-drawer-problem', hardwareProblem); }
         ${parts('hardware.js', 'refillHardwareDrawer', 'saveHardwareSettings', 'hardwarePut', 'hardwareSaveAll')}`);
     clear();
     // the page itself: its line on top, and the drawer filled from the same answer

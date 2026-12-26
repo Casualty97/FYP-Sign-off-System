@@ -8,6 +8,7 @@
 // playback says "Not recorded then" instead of "none". Rows older than 8 days go, the same as maintenance_checks.
 // rowOf, tabletsOf, wallsOf, openOf and cleanReason are pure and unit-tested in tests/unit/maintenanceSnapshots.test.js.
 const db = () => require('../../core/db');
+const clockCheck = require('../../core/clockCheck');
 
 const KEEP_DAYS = 8;
 const MAX_TABLETS = 20;
@@ -135,7 +136,7 @@ async function save(entry, { now = Date.now } = {}) {
             if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
             return run(INSERT_OLD_SQL, row.slice(0, -1));
         });
-        if (now() - lastPrune >= PRUNE_EVERY_MS) {
+        if (clockCheck.due(lastPrune, now(), PRUNE_EVERY_MS)) {
             lastPrune = now();
             await run('DELETE FROM maintenance_snapshots WHERE taken_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [KEEP_DAYS]);
         }

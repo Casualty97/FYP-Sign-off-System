@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { detectPath, STREAK, SPAN } = require('../../backend/features/maintenance/detector');
 const { MISSING_TABLE } = require('../../backend/features/maintenance/probes');
+const { PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck');
 
 const NOW = Date.parse('2026-12-05T06:40:00Z'); // 2:40 pm in Singapore
 const SECOND = 1000;
@@ -151,6 +152,23 @@ test('a missing check table is a warning that says to run the migration', () => 
     assert.equal(missing.findings[0].title, 'Database table missing: run npm run db:migrate (2 checks in a row)');
     assert.match(missing.findings[0].explanation, /Run npm run db:migrate/);
     assert.deepEqual(detect([run(60, { db: 'warn' }, { db: 'odd' }), run(0, { db: 'warn' }, { db: 'odd' })]).findings, []);
+});
+
+test('photos that cannot be saved are a warning of their own with the reason, and any other warning of that step opens nothing', () => {
+    const save = (ago, state, summary, photo) => { const r = run(ago); r.steps.push({ key: 'save', state, summary, detail: photo ? { photo } : null }); return r; };
+    const photos = detect([save(60, 'warn', PHOTO_FAILED, 'EPERM'), save(0, 'warn', PHOTO_FAILED, 'ENOSPC')]);
+    assert.deepEqual(prints(photos), ['path:fault:save']);
+    const { severity, title, explanation } = photos.findings[0];
+    assert.deepEqual([severity, title], ['warn', 'Photos cannot be saved (2 checks in a row)']);
+    assert.ok(explanation.endsWith('Without a photo it works. Last answer: A photo could not be saved (ENOSPC)'), explanation);
+    const refused = 'The settings turn down a sign off: Name is required';
+    assert.deepEqual(detect([save(60, 'warn', refused), save(0, 'warn', refused)]).findings, []);
+    // that answer does not show either that the photos work again
+    assert.deepEqual(detect([save(120, 'warn', PHOTO_FAILED, 'EPERM'), save(60, 'warn', PHOTO_FAILED, 'EPERM'), save(0, 'warn', refused)]).held, ['path:fault:save']);
+    // a sign off that cannot be saved at all is worse, and tells no reason of the photos
+    const worse = detect([save(60, 'down', 'A sign off could not be saved: x'), save(0, 'down', 'A sign off could not be saved: x')]).findings[0];
+    assert.equal(worse.severity, 'critical');
+    assert.ok(worse.explanation.endsWith('Last answer: A sign off could not be saved: x'), worse.explanation);
 });
 
 test('mail never raises, however long it fails', () => {

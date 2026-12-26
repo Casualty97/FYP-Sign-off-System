@@ -121,8 +121,9 @@
     <!-- <Jun Kai end> -->
     <link rel="stylesheet" href="/tree/position-demo.css?v=wall-panels-1">
 
-    <!-- <Jun Kai start> the published Chart.js file with its hash: the browser refuses it if the CDN ever sends anything else -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js" integrity="sha256-Mh46P6mNpKqpV9EL5Xy7UU3gmJ7tj51ya10FkCzQGQQ=" crossorigin="anonymous"></script>
+    <!-- <Jun Kai start> Chart.js 4.4.0, the published file, from this server: the graphs work without internet. The browser
+         refuses a file that is damaged or changed (its hash), and then each graph says that the library did not load -->
+    <script src="/admin/vendor/chart.umd.js" integrity="sha256-Mh46P6mNpKqpV9EL5Xy7UU3gmJ7tj51ya10FkCzQGQQ="></script>
     <!-- <Jun Kai end> -->
 </head>
 <body>
@@ -195,6 +196,7 @@
 
     <!-- Admin Dashboard (DONE BY PRETI)-->
     <div id="admin-dashboard" style="display: none;">
+        <button type="button" class="ui-btn ui-btn-primary nav-skip" id="nav-skip">Skip to the page</button> <!-- <Jun Kai/> past the menu by keyboard (sidebar.js); a button, because a link with # opens the Dashboard -->
         <!-- Header -->
         <header class="admin-header">
             <div class="header-left">
@@ -2742,7 +2744,7 @@
                             <label class="ui-search">
                                 <span class="ui-sr-only">Search the reports</span>
                                 <span class="ui-search-icon" data-fb-icon="search"></span>
-                                <input type="search" id="lost-found-search-input" placeholder="Search item, location, contact or details" autocomplete="off" oninput="filterLostFoundReports()">
+                                <input type="search" id="lost-found-search-input" placeholder="Search code, item, location or details" autocomplete="off" oninput="filterLostFoundReports()">
                             </label>
                             <div class="ui-chips lf-status" role="radiogroup" aria-label="Status">
                                 <label class="ui-chip"><input type="radio" name="lost-found-status" value="" checked onchange="filterLostFoundReports()"><span>All <b class="lf-count" id="lost-found-count-all">0</b></span></label>
@@ -2900,7 +2902,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Style &amp; Theme</h2>
-                            <p>Colours for the admin page and every screen. They are kept for your account only.</p>
+                            <p>Colours for the admin page and every screen, for your account only. Changes are kept in this browser; a theme you save is there in every browser.</p>
                         </div>
                         <div class="ui-row">
                             <button type="button" class="ui-btn ui-btn-secondary" onclick="resetAllToDefaults()">Reset all to defaults</button>
@@ -3915,7 +3917,7 @@
                                             <button type="button" data-seconds="10" aria-pressed="false" aria-label="10 seconds" onclick="pickTimerCountdown(10)">10 s</button>
                                         </div>
                                     </div>
-                                    <span class="ui-help">Whole numbers only. 0 switches the countdown off.</span>
+                                    <span class="ui-help">Whole numbers from 0 to 30. 0 switches the countdown off.</span>
                                 </div>
                             </div>
                         </section>
@@ -4124,12 +4126,13 @@
                     <section class="mt-card mt-sign" id="mt-sign" aria-labelledby="mt-sign-title">
                         <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span><button type="button" class="ui-link" id="mt-sign-all" hidden>See all</button></div>
                         <div class="rf-list" id="mt-sign-list"><p class="mt-soft">Loading the recent feedback…</p></div>
+                        <p class="mt-soft rf-tree" id="mt-sign-tree" hidden></p>
                     </section>
                     <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->
                     <div class="mt-shade" id="mt-shade" hidden></div>
                     <aside class="mt-file" id="mt-file" role="dialog" aria-modal="true" aria-labelledby="mt-file-title" hidden></aside>
-                    <!-- the journey of one feedback: each step on the server with its time, then the visitor's screen, the email and the walls -->
-                    <dialog class="rf-sheet" id="mt-journey" aria-labelledby="mt-journey-title"><div class="rf-sheet-in" id="mt-journey-in"></div></dialog>
+                    <!-- the journey of one feedback: the answer, its email and its leaf, and each step on the server with its time -->
+                    <dialog class="rf-sheet" id="mt-journey" aria-labelledby="mt-journey-title"><div class="rf-sheet-in" id="mt-journey-in"></div><p class="ui-sr-only" id="mt-journey-say" role="status"></p></dialog>
                     <!-- the detection settings drawer and the approve dialog (incidents.js) -->
                 <div id="incidents-page" class="mt-incidents">
                     <!-- the detection settings: a drawer from the right in two columns (a modal dialog: Esc or Close discards the unsaved changes) -->
@@ -4187,6 +4190,18 @@
                                         <span class="ui-switch"><input type="checkbox" id="incidents-fault-emails"><span class="ui-switch-track"></span></span>
                                         <span class="inc-toggle-text"><strong>Email every admin about faults</strong><small>Sends an email when the kiosk server goes down, when a step of the visitor path fails several checks in a row, or when the database stops answering, whatever sensitivity is set above. Every active admin with an email address gets it. A reminder follows after 30 minutes if it is still open, and one more email once the incident has stayed closed for at least 10 minutes, with what is recorded about the fix and the closing. The database gets no reminder, only an email once it has answered again for at least 10 minutes. A fault that comes back within an hour of that last email is emailed again at once, and the email about its end then waits until it has been over for an hour. Warnings are never emailed. The emails are sent by the server PC itself, with the account on the Email page, so no email comes while that PC is switched off or has no network.</small></span>
                                     </label>
+                                </section>
+                                <section class="inc-drawer-section">
+                                    <div class="inc-drawer-title">IT support</div>
+                                    <div class="ui-field inc-drawer-field">
+                                        <label class="ui-label" for="incidents-it-name">Who to call</label>
+                                        <input type="text" class="ui-input" id="incidents-it-name" maxlength="60" autocomplete="off" aria-describedby="incidents-it-hint">
+                                    </div>
+                                    <div class="ui-field inc-drawer-field">
+                                        <label class="ui-label" for="incidents-it-reach">Phone or how to reach them</label>
+                                        <input type="text" class="ui-input" id="incidents-it-reach" maxlength="80" autocomplete="off">
+                                    </div>
+                                    <span class="ui-fact-hint" id="incidents-it-hint">Shown where a page tells staff to ask IT, and in the fault emails. A team name is enough.</span>
                                 </section>
                                 <section class="inc-drawer-section">
                                     <div class="inc-drawer-title">Advice on incidents</div>
@@ -4510,7 +4525,7 @@
                                 <div class="hw-plot" data-part-panel="all">
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-all-chart" aria-label="CPU, memory, GPU and disk usage on one graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-all-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-all-empty">Loading the graph</div>
                                     </div>
                                     <!-- <Jun Kai start> Forecast: where each part is heading (the Forecast card used to say it) -->
                                     <div class="ui-facts hw-part-facts" id="hardware-forecast-facts" hidden></div>
@@ -4519,28 +4534,28 @@
                                 <div class="hw-plot" data-part-panel="cpu" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-cpu-chart" aria-label="CPU usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-cpu-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-cpu-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-cpu-facts"></div>
                                 </div>
                                 <div class="hw-plot" data-part-panel="memory" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-memory-chart" aria-label="Memory usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-memory-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-memory-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-memory-facts"></div>
                                 </div>
                                 <div class="hw-plot" data-part-panel="gpu" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-gpu-chart" aria-label="GPU usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-gpu-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-gpu-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-gpu-facts"></div>
                                 </div>
                                 <div class="hw-plot" data-part-panel="disk" hidden>
                                     <div class="hw-chart hw-chart-big">
                                         <canvas id="hardware-disk-chart" aria-label="Disk usage graph" role="img"></canvas>
-                                        <div class="hw-chart-empty" id="hardware-disk-empty">Waiting for samples</div>
+                                        <div class="hw-chart-empty" id="hardware-disk-empty">Loading the graph</div>
                                     </div>
                                     <div class="ui-facts hw-part-facts" id="hardware-disk-facts"></div>
                                 </div>
@@ -5670,6 +5685,7 @@
     <script src="/admin/js/maintenanceIncidents.js"></script>
     <script src="/admin/js/maintenanceTimeline.js"></script>
     <script src="/admin/js/maintenanceReliability.js"></script>
+    <script src="/admin/js/signOffWords.js"></script>
     <script src="/admin/js/maintenanceSubmissions.js"></script>
     <script src="/admin/js/maintenanceSignOff.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->

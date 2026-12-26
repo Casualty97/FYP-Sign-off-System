@@ -227,16 +227,37 @@ test('whoever finds the answer first tells it, and each question gives its own a
     Object.assign(commitCheck.LIMITS, structuredClone(KIOSK), { later: { ...KIOSK.later, everyMs: 1e6 } });
     const commit = commitCheck.follow(connect, MINE);
     assert.equal(await run(commit.look()), null);
-    assert.ok(answers.pop());
-    assert.equal(performance.now(), 2000, 'a visitor waits for this question, so it has the short limit');
+    assert.deepEqual([performance.now(), answers.length], [5000, 1], 'a visitor waits 5 s at most, and one question may take all of it');
     const slow = commit.look(), quick = commit.look();
-    answers[1](null, [HERE]);
+    answers[2](null, [HERE]);
     assert.deepEqual([await quick, await commit.end], ['saved', 'saved']);
-    answers[0](new Error('gone'));
-    assert.equal(await slow, null, 'an older answer does not take its place');
+    answers[1](new Error('gone'));
     const deleted = commit.look();
-    answers[2](null, []);
+    answers[3](null, []);
     assert.deepEqual([await deleted, await commit.end], ['not-saved', 'saved'], 'staff deleted the row after it was found');
+    await run(new Promise((resolve) => { setTimeout(resolve, 250); }));
+    assert.equal(answers.length, 5, 'the question that broke off is asked again');
+    answers[4](null, []);
+    assert.equal(await run(slow), 'not-saved', 'an older answer does not take its place');
+});
+
+test('MySQL answers, but every packet of a new connection comes 1 s late: the first try is not known in time, and the next tap finds out', async (t) => {
+    const run = standingClock(t);
+    for (const [found, answer] of [[[HERE], 'saved'], [[], 'not-saved']]) {
+        // a new connection needs three packets of MySQL one after the other: the greeting, the login and the answer
+        let open = 0;
+        const connect = () => {
+            let there = true;
+            open++;
+            return { on() {}, query(sql, params, callback) { setTimeout(() => { if (there) callback(null, found); }, 3 * 1000); }, stream: { destroy() { there = false; open--; } } };
+        };
+        Object.assign(commitCheck.LIMITS, structuredClone(KIOSK), { later: { ...KIOSK.later, everyMs: 1e6 } });
+        const from = performance.now();
+        assert.equal(await run(commitCheck.find(connect, MINE)), null);
+        const told = performance.now();
+        assert.equal(await run(commitCheck.follow(connect, MINE).look()), answer);
+        assert.deepEqual([told - from, performance.now() - told, open], [5000, 3000, 0]);
+    }
 });
 
 test('other work than a sign off cannot be looked for, and is told at once that it is not known', async (t) => {

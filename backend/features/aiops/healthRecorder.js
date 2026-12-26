@@ -8,6 +8,7 @@
 // <Jun Kai start>
 const settings = require('./settings');
 const { LATENCY_FLOOR_MS } = require('./detectors');
+const clockCheck = require('../../core/clockCheck');
 
 const FIRST_RUN_DELAY_MS = 20 * 1000;
 const SOON_MS = 5 * 1000;
@@ -101,7 +102,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
     async function prune() {
         const days = retentionDays();
         if (settings.note().problem) return; // the file with the saved number of days cannot be used now: nothing is deleted
-        if (now() - state.lastPrune < PRUNE_EVERY_MS) return;
+        if (!clockCheck.due(state.lastPrune, now(), PRUNE_EVERY_MS)) return;
         state.lastPrune = now();
         try {
             await run('DELETE FROM health_check_results WHERE checked_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [days]);

@@ -63,7 +63,7 @@ function hideIdleWarning() {
 }
 
 function stayOnForm() {
-    resetInactivityTimer();
+    startInactivityTimer(); // <Jun Kai/> also while a sign off is being sent
 }
 
 // Return to landing page when timeout reached

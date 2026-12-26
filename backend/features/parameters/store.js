@@ -432,7 +432,7 @@ module.exports = {
   saveProblem: () => refused,
   readNote: () => settingsFile.note(),
   // why a save that does not send every group of the Kiosk Settings page is refused just now, or null
-  partProblem: (sent) => (KIOSK_SETTINGS_PAGE.every((group) => sent[group]) ? null : settingsFile.partProblem()),
+  partProblem: (sent) => (!sent.seen && KIOSK_SETTINGS_PAGE.every((group) => sent[group]) ? null : settingsFile.partProblem()), // seen: only what was changed
   KIOSK_SETTINGS_PAGE,
   // <Jun Kai end>
   updateParameter,

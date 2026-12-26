@@ -28,6 +28,7 @@ const router = express.Router();
 const db = require('../../core/db');
 const auth = require('../../core/auth'); // <Jun Kai/> the sign-in check of the /admin routes below
 const { forLog } = require('../../core/log'); // <Jun Kai/> request values are printed without line breaks
+const { changedMeanwhile } = require('../../core/olderPage'); // <Jun Kai/>
 const { detectPledgeSentimentRule } = require('../feedback/pledgeSentiment');
 
 const { readPledgeTopics, savePledgeTopics } = require('./topics'); // <Jun Kai/>
@@ -370,13 +371,14 @@ router.put('/admin/pledges/:feedbackId/status', auth.requireAuth, (req, res) => 
         return res.status(400).json({ success: false, error: 'Invalid pledge status' });
     }
 
-    db.get('SELECT metadata FROM feedback WHERE id = ?', [feedbackId], (err, row) => {
+    db.get('SELECT comment AS pledge, metadata FROM feedback WHERE id = ?', [feedbackId], (err, row) => { // <Jun Kai/> pledge
         if (err) {
             return res.status(500).json({ success: false, error: 'Database error' });
         }
         if (!row) {
             return res.status(404).json({ success: false, error: 'Pledge not found' });
         }
+        if (changedMeanwhile(res, req.body, { status: formatPledgeRow(row).moderation_status })) return; // <Jun Kai/>
 
         const metadata = parseMetadata(row.metadata);
         metadata.pledgeStatus = status;

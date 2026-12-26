@@ -231,6 +231,7 @@ async function updatePledgeModerationStatus(feedbackId, status) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 status,
+                seen: { status: pledgeStatusOf(allPledgeboardData.find((pledge) => Number(pledge.id) === id)) }, // <Jun Kai/>
                 username: sessionStorage.getItem('loggedUser') || 'admin'
             })
         });

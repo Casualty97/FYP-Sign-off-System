@@ -5,7 +5,10 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSaveCheck, buildSignOff, pickPreset, EVERY_MS } = require('../../backend/features/maintenance/saveCheck');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createSaveCheck, buildSignOff, pickPreset, EVERY_MS, PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck');
 const { validateFeedbackSubmission } = require('../../backend/features/feedback/validationRules');
 const { detectPledgeSentimentRule } = require('../../backend/features/feedback/pledgeSentiment');
 const DEFAULTS = require('../../backend/config/defaults/parametersConfig.json');
@@ -20,7 +23,7 @@ const CONFIG = {
 
 // a database with a users table: a save inside a transaction only lands in it on commit. commitAnyway: a broken
 // transaction that commits even when it is told to roll back
-function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true } = {}) {
+function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true, photoFolders, photoMs, featureFlags = {} } = {}) {
     let clock = START;
     const users = [];
     const calls = { save: 0, deletes: 0, validate: 0 };
@@ -58,8 +61,8 @@ function fakes({ saveError = null, questionsError = null, deleteError = null, co
         return valid ? { valid: true, errors: [] } : { valid: false, errors: [{ field: 'name', message: 'Name is required' }] };
     };
     const check = createSaveCheck({
-        save, withTransaction, pool, validate,
-        readConfig: () => CONFIG,
+        save, withTransaction, pool, validate, photoFolders, photoMs,
+        readConfig: () => ({ ...CONFIG, featureFlags }),
         score: () => ({ sentiment: 'positive', confidence: 0.9 }),
         now: () => clock,
         log: (line) => logs.push(line),
@@ -89,6 +92,77 @@ test('a pass saves through the real save signature, keeps nothing, and is used a
     tick(2000);
     await check.run({ trigger: 'timer' });
     assert.equal(calls.save, 2, 'after an hour the timer saves again');
+});
+
+// two folders below a temp folder, not made yet, and a file where the second one should be when blocked is set
+function photoFolders(t, { blocked = false } = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'photo-check-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const folders = ['photos', 'processed'].map((name) => path.join(root, name));
+    if (blocked) fs.writeFileSync(folders[1], 'a file stands here');
+    return folders;
+}
+
+test('the photo folders are tried on every check: made when they are missing, and nothing stays in them', async (t) => {
+    const folders = photoFolders(t);
+    const { check, calls } = fakes({ photoFolders: folders });
+    const passed = await check.run({ trigger: 'timer' });
+    assert.deepEqual([passed.state, passed.detail.photo], ['ok', undefined]);
+    assert.deepEqual(folders.map((folder) => fs.readdirSync(folder)), [[], []]);
+    // the save is not tried again within the hour, and the folders are
+    fs.rmSync(folders[0], { recursive: true });
+    fs.writeFileSync(folders[0], 'a file stands here');
+    const failed = await check.run({ trigger: 'timer' });
+    assert.equal(calls.save, 1);
+    assert.deepEqual([failed.state, failed.summary, failed.detail.photo, failed.detail.reused], ['warn', PHOTO_FAILED, 'EEXIST', true]);
+    assert.equal(failed.detail.testedAt, new Date(START).toISOString(), 'the sign off itself was saved, and the check still tells when');
+    fs.rmSync(folders[0]);
+    assert.equal((await check.run({ trigger: 'timer' })).state, 'ok', 'it is good again with the next check');
+});
+
+test('one bad folder is enough, and without a camera and an upload nobody needs them', async (t) => {
+    const folders = photoFolders(t, { blocked: true });
+    for (const [featureFlags, state] of [[{}, 'warn'], [{ cameraCaptureEnabled: false }, 'warn'], [{ photoUploadEnabled: false }, 'warn'], [{ cameraCaptureEnabled: false, photoUploadEnabled: false }, 'ok']]) {
+        assert.equal((await fakes({ photoFolders: folders, featureFlags }).check.run()).state, state, JSON.stringify(featureFlags));
+    }
+});
+
+test('a disk that takes a few bytes and has no room for a picture is a full disk', async (t) => {
+    const folders = photoFolders(t), MB = 1024 * 1024;
+    let free = 0;
+    t.mock.method(fs.promises, 'statfs', async () => ({ bavail: free / 4096, bsize: 4096 }));
+    for (const [room, state] of [[50 * MB - 4096, 'warn'], [50 * MB, 'ok']]) {
+        free = room;
+        const answer = await fakes({ photoFolders: folders }).check.run();
+        assert.deepEqual([answer.state, answer.detail.photo], [state, state === 'warn' ? 'the disk is full' : undefined]);
+        assert.deepEqual(fs.readdirSync(folders[0]), [], 'the test file is gone in both cases');
+    }
+});
+
+test('a test file that another program holds is no fault, and a sign off that fails is told first', async (t) => {
+    const folders = photoFolders(t);
+    t.mock.method(fs.promises, 'rm', async () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); });
+    for (let i = 0; i < 2; i++) assert.equal((await fakes({ photoFolders: folders }).check.run()).state, 'ok');
+    assert.deepEqual(folders.map((folder) => fs.readdirSync(folder).length), [1, 1], 'the second check wrote over the file of the first');
+    const both = await fakes({ photoFolders: photoFolders(t, { blocked: true }), saveError: Object.assign(new Error('x'), { code: 'ER_DISK_FULL' }) }).check.run();
+    assert.deepEqual([both.state, both.summary], ['down', 'A sign off could not be saved: ER_DISK_FULL']);
+});
+
+test('a disk that hangs is a photo fault, never a sign off that is down, and its writes do not pile up', async (t) => {
+    const waiting = [];
+    t.mock.method(fs.promises, 'writeFile', () => new Promise((resolve) => { waiting.push(resolve); }));
+    const { check, calls } = fakes({ photoFolders: photoFolders(t).slice(0, 1), photoMs: 40 });
+    for (let i = 1; i <= 3; i++) {
+        const answer = await check.run({ trigger: 'button' });
+        assert.deepEqual([answer.state, answer.summary, answer.detail.photo, calls.save, waiting.length], ['warn', PHOTO_FAILED, 'no answer in 0.04 s', i, 1]);
+    }
+    waiting[0](); // the disk goes on
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    const next = check.run({ trigger: 'button' });
+    for (let i = 0; i < 500 && waiting.length < 2; i++) await new Promise(setImmediate);
+    assert.equal(waiting.length, 2, 'a new write starts once the old one is over');
+    waiting[1]();
+    assert.equal((await next).state, 'ok');
 });
 
 test('Check now always saves again', async () => {

@@ -47,7 +47,8 @@ const settingsFile = require('../../core/settingsFile').open('parametersConfig.j
 const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
 const { comesBack, errorText } = require('../../core/dbErrors'); // <Jun Kai/>
-const { untilAnswered } = require('../../core/untilAnswered'); // <Jun Kai/>
+const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered'); // <Jun Kai/>
+const clockCheck = require('../../core/clockCheck'); // <Jun Kai/>
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
 const LONGTERM_RETENTION_VALUES = new Set(['longterm', 'indefinite']);
@@ -284,9 +285,9 @@ function initializeCleanup() {
     console.debug('   3. Manual trigger via admin panel');
     console.debug('============================================\n');
 
-    // <Jun Kai start> a run that meets a database that does not answer is done again every minute until it could ask
-    const cleanFeedback = untilAnswered(cleanupExpiredData);
-    const cleanAuditLogs = untilAnswered(() => new Promise((resolve) => { cleanupAuditLogs(resolve); }));
+    // <Jun Kai start> a run that meets a database that does not answer, or a clock that is not sure, is done again every minute
+    const cleanFeedback = untilAnswered(cleanupExpiredData, AGAIN_MS, clockCheck.waitMs);
+    const cleanAuditLogs = untilAnswered(() => new Promise((resolve) => { cleanupAuditLogs(resolve); }), AGAIN_MS, clockCheck.waitMs);
     // <Jun Kai end>
 
     // Run feedback cleanup 5 seconds after server starts

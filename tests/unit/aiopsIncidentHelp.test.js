@@ -12,6 +12,7 @@ const playbooks = require('../../backend/features/aiops/playbooks');
 const settings = require('../../backend/features/aiops/settings');
 const { detectPath, RULES } = require('../../backend/features/maintenance/detector');
 const { MISSING_TABLE, NO_QUESTIONS } = require('../../backend/features/maintenance/probes');
+const { PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck');
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -40,8 +41,18 @@ const PATH_CASES = {
     'db warn': pathIncident('db', 'warn', MISSING_TABLE),
     'questions down': pathIncident('questions', 'down', 'The questions answered 500'),
     'questions warn': pathIncident('questions', 'warn', NO_QUESTIONS),
+    'save warn': pathIncident('save', 'warn', PHOTO_FAILED),
     'save down': pathIncident('save', 'down', 'A sign off could not be saved: ER_LOCK_WAIT_TIMEOUT')
 };
+
+test('photos that cannot be saved get their own words: visitors can go on without one', () => {
+    const incident = PATH_CASES['save warn'], facts = advisor.ruleAdvice(incident);
+    const steps = playbooks.helpFor(incident, facts).steps;
+    assert.equal(steps.find((s) => s.means).text, RULES.save.warn.means);
+    assert.match(steps.find((s) => s.tell).text, /Continue Without a Photo/);
+    assert.match(facts.summary, /folders of the photos/);
+    assert.doesNotMatch(advisor.ruleAdvice(PATH_CASES['save down']).summary, /photo/);
+});
 
 test('every visitor path fault gets steps of its own: what is broken, what to look at first and when to get help', () => {
     const first = new Set();

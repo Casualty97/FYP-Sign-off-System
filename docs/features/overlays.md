@@ -37,6 +37,7 @@ Admins upload desktop and mobile frame images per theme; the kiosk draws the cho
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
+- Fixed 26 Dec 2026: when two admins added the same theme ID at the same moment, the second one read the error text of the database. Now the page says that another overlay already uses this theme ID.
 - The required Display Order field is discarded on save (overlays.js 723; routes 4513, 4690 old).
 - Preview onclick breaks on names with an apostrophe (overlays.js 131).
 - POST /overlays overwrites the live overlay files when the theme id already exists (routes 759-761, 4657 old).

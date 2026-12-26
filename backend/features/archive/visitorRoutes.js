@@ -10,6 +10,7 @@ const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request l
 const db = require('../../core/db');
 const zip = require('../../core/zip');
 const { logAudit } = require('../../core/audit');
+const { changedMeanwhile } = require('../../core/olderPage');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
@@ -257,6 +258,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         const previous = settingsStore.read();
         const result = settingsStore.validate(body, previous);
         if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });
+        const older = (now) => !settingsStore.note().problem && changedMeanwhile(res, body, now); // a damaged file is written new
+        if (older(previous)) return;
         const settings = result.settings;
         const folderError = await files.folderRealProblem(settings.folder);
         if (folderError) return res.status(400).json({ success: false, error: folderError, field: 'folder' });
@@ -278,6 +281,7 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
             await checkPassword(req, body.password, 'settings');
         }
         const { warnings } = settingsReview.review(previous, settings, { now, state: runner.readAutomationState() }); // <Jun Kai/>
+        if (older(settingsStore.read())) return; // saved by somebody else while the folder and the password were checked
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         if (!expiring.length) return res.json({ success: true, settings, warnings });

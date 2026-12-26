@@ -658,6 +658,8 @@ async function treeAdjShowOnWall() {
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.error || 'The wall could not be switched.');
         treeAdjEl('param-treeDisplayMode').value = mode;
+        parameterSnapshot.set('param-treeDisplayMode', mode); // saved, so it is no change for the next save
+        for (const held of [parameterForm, parameterLoaded]) if (held.treeParameters) held.treeParameters.treeDisplayMode = mode;
         await treeAdjFileNote();
         showNotification(`The wall now shows the ${name}.`, 'success');
     } catch (error) {
@@ -713,6 +715,7 @@ function treeAdjPending() {
 function treeAdjSnapshot() {
     return [...document.querySelectorAll('#tree-adjustment-page input, #tree-adjustment-page select, #tree-adjustment-page textarea')]
         .filter((field) => field.type !== 'file' && field.type !== 'button')
+        .filter((field) => parameterSnapshot.get(parameterControlKey(field)) !== parameterControlValue(field)) // the 3D fields, which are not in it, and what was changed here: the rest stays as saved now
         .map((field) => [field, field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value]);
 }
 function treeAdjRestore(snapshot) {
@@ -740,6 +743,11 @@ async function treeAdjSaveAll() {
         for (const group of back ? [] : groups) {
             treeAdjRestore(snapshot);
             try { await group.run(); } catch (error) { console.warn(`Tree Settings: the ${group.id} save failed.`, error); }
+            if (group.id === 'canopy') { // as picked in its question, also in the 3D field of the same setting. After Go back the 3D saves would save it
+                if (Object.keys(changedParameters().seen).length) break;
+                const shared = (field) => treeAdjEl(TREEADJ_TWINS.find(([own, twin]) => twin === field.id && own.startsWith('param-'))?.[0]) || field;
+                snapshot.forEach((entry) => { if (!shared(entry[0]).id.startsWith('tree3d-')) entry[1] = parameterControlValue(shared(entry[0])); });
+            }
             await treeAdjFileNote();
         }
         if (!back) treeAdjRestore(snapshot);
