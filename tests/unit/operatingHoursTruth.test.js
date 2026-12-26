@@ -606,7 +606,6 @@ test('page: the three switches say what happens now, when the next change comes,
     assert.equal(await asks(disable, { mode: 'manual' }), 'Manual mode is on, so nothing changes now. In automatic mode the kiosk is then open day and night, because no policy closes it.');
     assert.equal(await asks(enable, { now: night }), 'The kiosk stays closed now. It opens again Tomorrow 8:00 am.');
     assert.equal(await asks(enable, { mode: 'manual' }), 'Manual mode is on, so nothing changes now. The policies count again in automatic mode.');
-    // back to manual: only when the kiosk opens or closes by it
     assert.equal(await asks(manual), null);
     assert.equal(await asks(manual, { closed }), 'The kiosk was closed by Ann on Sun, 27 Dec 8:20 pm, and nobody has pressed Start kiosk since. This closes the kiosk now, until somebody presses Start kiosk.');
     assert.equal(await asks(manual, { now: night }), 'This opens the kiosk now, and nothing closes it again: in manual mode you close it yourself.');
@@ -627,10 +626,12 @@ test('page: the three switches say what happens now, when the next change comes,
     assert.equal(await asks((a) => a.page.deleteSchedule(1), { list: [DAY], now: night }), 'This cannot be undone.\n\nThis opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night.');
     assert.equal(await asks((a) => a.page.deleteSchedule(2)), 'This cannot be undone.');
     const a = await opened('Ann', t);
-    a.seen.gone = `${P}/check`;
-    a.seen.answer = () => false;
+    Object.assign(a.seen, { gone: `${P}/check`, answer: () => false });
     for (const act of [disable, manual, off(1), drag]) await act(a);
     assert.deepEqual(a.seen.windows.map((w) => w.message), Array(4).fill('What this does to the kiosk now could not be checked.'));
+    // without the permission or the sign in the server refuses the change itself, so nothing is asked
+    const asked = async (status) => { a.seen.windows.length = 0; a.page.policyRequest = async () => { throw Object.assign(new Error('x'), { status }); }; await a.page.policyConfirmClose({ kind: 'disable-all' }, { title: 'x' }); return a.seen.windows.length; };
+    assert.deepEqual([await asked(401), await asked(403), await asked(503)], [0, 0, 1]);
 });
 
 test('page: a window whose words are not true any more when its button is pressed asks again', async (t) => {
