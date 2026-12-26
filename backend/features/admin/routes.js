@@ -3283,7 +3283,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
                 // <Jun Kai end>
                 
                 db.run(updateQuery, updateParams, function(err) {
-                    if (!err && !this.changes) return res.status(409).json({ error: 'Nothing was saved, because somebody else changed this account just now. Press Save again.' }); // <Jun Kai/>
+                    if (!err && !this.changes) return res.status(409).json({ error: 'Nothing was saved, because this account was changed somewhere else just now. Press Save again.' }); // <Jun Kai/>
                     if (accountEmail.isDuplicateEmail(err)) return res.status(400).json({ error: 'That email is already used by another account.' }); // <Jun Kai/>
                     if (err) {
                         console.error('❌ Error updating user:', err);

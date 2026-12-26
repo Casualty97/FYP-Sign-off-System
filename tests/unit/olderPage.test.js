@@ -11,6 +11,7 @@ const vm = require('node:vm');
 
 for (const name of ['log', 'warn', 'debug', 'error', 'info']) console[name] = () => {};
 const FRONTEND = path.join(__dirname, '../../frontend');
+fs.fsyncSync = () => {}; // the many saves here need not reach the disk itself
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'older-page-'));
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 const at = (name) => path.join(DIR, name);
@@ -48,7 +49,7 @@ const clean = () => {
     world.asked = [];
     world.answer = () => undefined;
 };
-const REFUSED = /^Somebody else changed this after the page was opened, so your change was not saved\. Load the page again \(F5\)/;
+const REFUSED = /^This was changed somewhere else after the page was opened, so your change was not saved\. Load the page again \(F5\)/;
 
 test('only a setting that is something else now is refused, and never one that both chose the same', () => {
     const ask = (body, stored) => { let said = null; const res = { status(code) { said = { code }; return res; }, json(value) { Object.assign(said, value); } }; return [changedMeanwhile(res, body, stored), said]; };
@@ -125,15 +126,17 @@ test('Kiosk Settings: a new kiosk without a file and a damaged file can be saved
 
 // The page itself: Kiosk Settings with the fields that admin.html really has
 const html = fs.readFileSync(path.join(FRONTEND, 'admin/admin.html'), 'utf8');
+const labels = new Map([...html.matchAll(/<label[^>]*for="([^"]+)"[^>]*>([^<]*)/g)].reverse().map(([, id, text]) => [id, text]));
+const steps = [...html.matchAll(/data-pa-group="[^"]*"[^>]*data-pa-name="([^"]*)"/g)].map((match) => [match.index, match[1]]);
 function openSettings(more = {}) {
     const start = html.indexOf('id="parameter-adjustment-page"'), end = html.indexOf('</main>', start) > 0 ? html.indexOf('</main>', start) : html.length;
-    const step = (index) => ([...html.slice(start, index).matchAll(/data-pa-group="[^"]*"[^>]*data-pa-name="([^"]*)"/g)].pop() || [])[1];
+    const step = (index) => (steps.filter(([from]) => from > start && from < index).pop() || [])[1];
     const control = (match, i) => {
         const get = (name) => (new RegExp(`\\b${name}="([^"]*)"`).exec(match[0]) || [])[1];
         let text = get('type') === 'radio' ? get('value') : '';
         const group = { dataset: { paName: step(match.index) } };
-        const label = get('id') && new RegExp(`<label[^>]*for="${get('id')}"[^>]*>([^<]*)`).exec(html);
-        const own = { id: get('id') || '', name: get('name'), type: get('type') || match[1], checked: false, dataset: {}, style: {}, labels: label ? [{ textContent: label[1] }] : [], i, addEventListener() {}, getAttribute: () => null, setAttribute() {},
+        const label = labels.get(get('id'));
+        const own = { id: get('id') || '', name: get('name'), type: get('type') || match[1], checked: false, dataset: {}, style: {}, labels: label === undefined ? [] : [{ textContent: label }], i, addEventListener() {}, getAttribute: () => null, setAttribute() {},
             classList: { toggle() {}, add() {}, remove() {} }, closest: (what) => (what === '[data-pa-group]' && group.dataset.paName ? group : null), events: 0, dispatchEvent() { own.events++; },
             get value() { return text; }, set value(next) { text = String(next ?? ''); } };
         return own;
@@ -254,7 +257,7 @@ test('a third admin who saves while the question is open is not undone either', 
     await stubborn.save();
     assert.equal((await settingsNow()).archiveSettings.archiveAfterDays, day);
     assert.ok(stubborn.asked.length <= 4, `${stubborn.asked.length} questions`);
-    assert.match(stubborn.says(), /Somebody else changed this/);
+    assert.match(stubborn.says(), /This was changed somewhere else/);
 });
 
 test('a damaged settings file is saved with every setting of the page, as before', async () => {
@@ -327,7 +330,7 @@ test('Users: a change in the middle of a save is not undone, and a password is c
     accounts(MEI, { changes: 0 });
     const late = await send(routes, 'PUT', '/users/5', { full_name: 'Mei Lin', seen: { full_name: 'Mei Tan' } });
     assert.deepEqual([late.status, late.body.success], [409, undefined]);
-    assert.match(late.body.error, /somebody else changed this account just now\. Press Save again\./);
+    assert.match(late.body.error, /this account was changed somewhere else just now\. Press Save again\./);
     accounts({ ...MEI, username: 'longusername' });
     const password = await send(routes, 'PUT', '/users/5', { password: 'longusername', seen: {} });
     assert.deepEqual([password.status, update()], [400, undefined], 'the user name as the password is refused, though the page did not send the name');
@@ -594,7 +597,7 @@ test('Start Screen Text and Badge Emails can be saved twice in a row on one page
     vm.runInContext("subject('Four')", ctx);
     await ctx.saveBadgeEmailTemplates();
     assert.equal(sent.pop().status, 409);
-    assert.match(box('badge-template-status').innerHTML + box('badge-template-status').textContent, /Somebody else changed this/);
+    assert.match(box('badge-template-status').innerHTML + box('badge-template-status').textContent, /This was changed somewhere else/);
 });
 
 test('the other pages say what they were opened with', () => {

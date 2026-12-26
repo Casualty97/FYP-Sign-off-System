@@ -12,7 +12,7 @@ function changedMeanwhile(res, body, stored, more = {}) {
     const changed = Object.keys(body?.seen || {}).filter((name) => ![body.seen[name], at(body, name)].some((value) => isDeepStrictEqual(value, at(now, name))));
     if (!changed.length) return false;
     res.status(409).json({ success: false, changed, now: Object.fromEntries(changed.map((name) => [name, at(now, name)])), ...more,
-        error: 'Somebody else changed this after the page was opened, so your change was not saved. Load the page again (F5) to see what is saved now, then make your change once more.' });
+        error: 'This was changed somewhere else after the page was opened, so your change was not saved. Load the page again (F5) to see what is saved now, then make your change once more.' });
     return true;
 }
 
