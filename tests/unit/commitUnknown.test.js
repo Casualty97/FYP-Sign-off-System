@@ -4,7 +4,8 @@
 // breaks the connection at the commit or answers it with an error.
 // Run: npm run test:unit
 // <Jun Kai start>
-const test = require('node:test');
+const { it, before, beforeEach, after } = require('node:test');
+const test = (name, work) => it(name, { timeout: 120000 }, work); // a wait without an end fails instead of going on
 const assert = require('node:assert/strict');
 const mysql = require('mysql2');
 
@@ -51,7 +52,7 @@ server.on('connection', (connection) => {
 // of the time set it themselves, and the times of the kiosk itself are tested with a clock of its own (standingClock)
 const PATIENT = { visitor: { forMs: 60000, everyMs: 5, askMs: 60000 }, later: { forMs: 60000, everyMs: 5, askMs: 100 } };
 let db, traceContext, commitCheck, KIOSK;
-test.before(async () => {
+before(async () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     process.env.DB_HOST = '127.0.0.1';
     process.env.DB_PORT = String(server._server.address().port);
@@ -60,8 +61,8 @@ test.before(async () => {
     commitCheck = require('../../backend/core/commitCheck');
     KIOSK = structuredClone(commitCheck.LIMITS);
 });
-test.beforeEach(() => { Object.assign(commitCheck.LIMITS, structuredClone(PATIENT)); });
-test.after(async () => {
+beforeEach(() => { Object.assign(commitCheck.LIMITS, structuredClone(PATIENT)); });
+after(async () => {
     await new Promise((resolve) => db.pool.end(resolve));
     open.forEach((connection) => connection.stream.destroy());
     await new Promise((resolve) => server.close(resolve));

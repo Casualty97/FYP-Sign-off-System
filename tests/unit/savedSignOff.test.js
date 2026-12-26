@@ -4,7 +4,8 @@
 // an incident. The sign offs go through the real route, middleware and recorder; MySQL is a stand in.
 // Run: npm run test:unit
 // <Jun Kai start>
-const test = require('node:test');
+const { it, after } = require('node:test');
+const test = (name, work) => it(name, { timeout: 120000 }, work); // a wait without an end fails instead of going on
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -39,7 +40,7 @@ async function nowOf(row, since = 60000) {
 }
 
 const kiosks = [];
-test.after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
+after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
 
 // a kiosk with the recorder in front. table is what submission_traces would hold, told how often the walls were told
 function open(options = {}) {
