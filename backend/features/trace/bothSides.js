@@ -67,7 +67,7 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
         // one that waits in memory can be one of the saved ones, so the bigger number counts
         sent: own.length + Math.max(alone.length - pairs, waiting),
         alone: alone.length,
-        fresh: has(now) ? alone.filter((f) => now - f.t < STILL_MS && now - f.t >= -2 * SEC).length : 0,
+        fresh: alone.filter((f) => now - f.t < STILL_MS && now - f.t >= -2 * SEC).length, // now null gives 0: it is far below that
         pairs,
         early: journeys.filter((r) => r.t < from && isSaved(r) && end(r) >= from && end(r) <= to).length
     };

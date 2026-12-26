@@ -41,6 +41,8 @@ test('one saved feedback without a journey counts as saved, and the file says th
     assert.equal(more.lead, '4 visitor sign offs were saved while this incident was open, of at least 5 that were sent.');
     assert.match(more.all, /How 2 of the saved ones went is not on record/);
     // the read begins 10 minutes earlier and goes on for an hour, and those are not of this time
+    // created_at has whole seconds, so one saved in the second of the opening counts as saved while it was open
+    assert.equal(file([], [alone(T0)], { incident: { opened_at: new Date(T0 + 400).toISOString() } }).lead, one.lead);
     for (const saved of [[], [alone(T0 - MIN), alone(END + MIN)]]) assert.equal(file([], saved).lead, 'The records show no saved or failed visitor sign off while this incident was open.');
     // the emails and the slowest sign off are known of the ones on record only
     const rows = [row(T0 + MIN, 'saved', { email_state: 'sent' }), row(T0 + 2 * MIN, 'saved', { email_state: 'sent' })];
@@ -82,7 +84,7 @@ test('the journeys cannot be read: no number and never "none", whatever the othe
     for (const saved of [[], [alone(T0 + MIN), alone(END + MIN)], null]) {
         const got = file(null, saved);
         assert.equal(got.lead, 'The sign off records of this time could not be read.');
-        assert.doesNotMatch(got.all + got.after, /\d visitor|records show|was saved/);
+        assert.doesNotMatch(got.all + got.after, /\d visitor|records show|was saved|Not all records/);
     }
 });
 
