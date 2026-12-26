@@ -86,7 +86,7 @@ function Set-PackageScripts([string]$Package, [string]$Commit) {
     if ($LASTEXITCODE -ne 0) { throw "the installer of commit $Commit could not be read (is the whole git history here?)" }
     [IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $folder)
     $scripts = Join-Path $folder 'scripts\install\package'
-    foreach ($name in @('app-closed.js', 'newer-sign-offs.js')) { Remove-Item -LiteralPath (Join-Path $Package "installer\$name") -Force -ErrorAction Stop }
+    Remove-Item -LiteralPath (Join-Path $Package 'installer\app-closed.js') -Force -ErrorAction Stop
     Copy-Item -Path (Join-Path $scripts '*.ps1'), (Join-Path $scripts 'update-check.js') -Destination (Join-Path $Package 'installer') -Force -ErrorAction Stop
     $zip = [IO.Compression.ZipFile]::Open((Join-Path $Package 'payload\app.zip'), 'Update')
     try {
@@ -226,44 +226,38 @@ try {
     Test-That 'the backup of the killed update is still there, unchanged' ((Test-Path -LiteralPath $sql) -and (Get-Sha256 $sql) -eq $sum) $sql
     Test-That 'nothing half made is left' (-not (Test-Path -LiteralPath $new) -and -not (Test-Path -LiteralPath (Join-Path $Root 'app.old')) -and -not (Test-Path -LiteralPath (Get-UnfinishedFile $Root))) 'leftovers'
 
-    Write-Part 'A visitor who is only in the database that has to be replaced'
-    Stop-UpdateHalfway $bad
-    $backup = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory | Sort-Object Name | ForEach-Object { $_.FullName })[-1]
-    Test-HalfChanged
-    Test-That 'a second visitor is written into the half changed database' (Invoke-Check @('visitor', 'add', $app)) 'not written'
-    $changed = Get-Contents $app
-    # as after a power cut: the first login after a start of MySQL is the one of the installer, and it needs more than later ones
-    Stop-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process'
-    $code = Invoke-Ps (Join-Path $good 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive', '-OnlyNewer')
-    Test-That 'a run without a person stops (exit 3) and says how many sign offs there are' ($code -eq 3 -and (Test-Said '1 sign off, 1 lost and found report(s) saved after the backup was made')) "exit $code"
-    [void](Start-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process')
-    Test-That 'and it left that database as it was' ($changed -and (Get-Contents $app) -ceq $changed) 'the lines marked = differ'
-    Stop-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process'
-    $said = @('' | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $good 'installer\Install-Kiosk.ps1') -InstallDir $Root 2>&1 | ForEach-Object { "$_" })
-    $code = $LASTEXITCODE
-    $said | ForEach-Object { Write-Host "     | $_" }
-    Test-That 'a person who presses Enter gets the backup with the new sign off copied into it (exit 0)' ($code -eq 0 -and @($said | Where-Object { $_.Contains('copied into it: 1 sign off') }).Count -eq 1) "exit $code"
-    $after = Get-Contents $app
-    $rows = @{}
-    foreach ($l in @($before -split "`n")) { $rows[$l.Split(' ')[0]] = $l }
-    $grown = @(@($after -split "`n") | Where-Object { $rows[$_.Split(' ')[0]] -cne $_ } | ForEach-Object { $name = $_.Split(' ')[0]; "$name +$([int]$_.Split(' ')[1] - [int]$rows[$name].Split(' ')[1])" }) -join ', '
-    Test-That 'only the tables of a visitor differ from before, each by the rows of the second one' ($grown -match '^users \+1, feedback \+1, feedback_answers \+[1-9]\d*, lost_found_reports \+1$') $grown
-    & (Join-Path $app 'runtime\node\node.exe') (Join-Path $good 'installer\newer-sign-offs.js') newer --app $app --since (Join-Path $backup 'last.json') --out (Join-Path $work 'again.json') --summary (Join-Path $work 'again-summary.json')
-    # left out: the column that only the half changed database had, and the ones a running kiosk writes itself
-    $texts = foreach ($file in @((Join-Path $backup 'newer-sign-offs.json'), (Join-Path $work 'again.json'))) { @([IO.File]::ReadAllLines($file) | Where-Object { $_ -notmatch '^\s*"(ci_half|email_lookup\w*|last_visit)": ' } | ForEach-Object { $_.TrimEnd(',') }) -join "`n" }
-    Test-That 'the second visitor is the same in every column, and every locked email opens' ($texts[0].Length -gt 500 -and $texts[0] -ceq $texts[1] -and (Invoke-Check @('visitor', 'opens', $app))) 'they differ'
-    Test-That 'the replaced database is kept next to the backup' ((Get-Item -LiteralPath (Join-Path $backup 'before-put-back.sql')).Length -gt 1000) $backup
-    $before = $after
-
     Write-Part 'The uninstaller released before this one comes in between'
     Stop-UpdateHalfway $bad
     $code = Invoke-Ps (Join-Path $older 'installer\Uninstall-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive')
     Test-That 'it keeps the data (exit 0), and the note is still there' ($code -eq 0 -and (Test-Path -LiteralPath (Get-UnfinishedFile $Root)) -and -not (Test-Path -LiteralPath $app)) "exit $code"
     $code = Invoke-Ps (Join-Path $good 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-Role', 'Laptop', '-NoService', '-NonInteractive')
-    Test-That 'a new install loads the backup before it uses the kept database (exit 0)' ($code -eq 0 -and (Test-Said 'its backup is loaded first')) "exit $code"
+    Test-That 'a new install loads the backup before it uses the kept database (exit 0)' ($code -eq 0 -and (Test-Said 'the backup from before them is loaded first')) "exit $code"
     Test-That 'every compared table, the structure and the photos are the same, and the locked emails open' ((Get-Contents $app) -ceq $before -and (Invoke-Check @('visitor', 'opens', $app))) 'the lines marked = differ, or could not be read'
 
+    Write-Part 'An uninstall that cannot finish, and then install.cmd'
+    $open = [IO.File]::Open((Join-Path $Root 'mysql\my.ini'), 'Open', 'Read', 'None')
+    try { $code = Invoke-Ps (Join-Path $good 'installer\Uninstall-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive') } finally { $open.Dispose() }
+    Test-That 'it says what is still there (exit 1), and the app is gone' ($code -eq 1 -and (Test-Said 'still there: folder') -and -not (Test-Path -LiteralPath $app)) "exit $code"
+    $code = Invoke-Ps (Join-Path $good 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-Role', 'Laptop', '-NoService', '-NonInteractive')
+    Test-That 'the kiosk is installed again with its data (exit 0)' ($code -eq 0 -and (Get-Contents $app) -ceq $before -and (Invoke-Check @('visitor', 'opens', $app))) "exit $code"
+
+    Write-Part 'A visitor who is only in the half changed database'
+    Stop-UpdateHalfway $bad
+    Test-HalfChanged
+    Test-That 'a second visitor is written into it' (Invoke-Check @('visitor', 'add', $app)) 'not written'
+    $changed = Get-Contents $app
+    # as after a power cut: the first login after a start of MySQL is the one of the installer, and it needs more than later ones
+    Stop-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process'
+    $code = Invoke-Ps (Join-Path $good 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive', '-OnlyNewer')
+    Test-That 'the installer stops (exit 3) and says what was saved after the backup' ($code -eq 3 -and (Test-Said 'was made: 1 sign off(s), 1 lost and found report(s), the first on 20')) "exit $code"
+    [void](Start-KioskMySql $Root ([int](Get-InstallInfo $Root).mysqlPort) 'process')
+    Test-That 'and it left that database as it was' ($changed -and (Get-Contents $app) -ceq $changed) 'the lines marked = differ'
+    Remove-Item -LiteralPath (Get-UnfinishedFile $Root)
+    $code = Invoke-Ps (Join-Path $good 'installer\Install-Kiosk.ps1') @('-InstallDir', $Root, '-NonInteractive')
+    Test-That 'with the note deleted, as the text says, the kiosk goes on with that database (exit 0)' ($code -eq 0 -and (Get-Contents $app) -ceq $changed -and (Test-TcpOpen 3000)) "exit $code"
+
     Write-Part 'An uninstall that removes everything, in the middle of an update'
+    Set-PackageChange $bad ($build + 2) 'DO SLEEP(900);'
     Stop-UpdateHalfway $bad
 } catch {
     Write-Host "FAIL the test itself stopped: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" -ForegroundColor Red

@@ -26,10 +26,12 @@ ONE COMMAND INSTALL (downloads this same package and runs this same install.cmd)
 UPDATE (all data is kept)
   Run install.cmd or update.cmd of a newer package, or C:\RPXperienceKiosk\app\update.cmd (downloads the newest).
   It backs up the database and settings first (C:\RPXperienceKiosk\data\backups). If any step fails, the previous
-  version and the database are put back. Running the same package again repairs the install.
+  version and the database are put back. Only when a visitor has already signed off with the new version, it stays.
+  Running the same package again repairs the install.
   If the PC goes off during an update, run install.cmd or update.cmd again: it repairs first. When the database was
-  being changed at that moment, the kiosk stays closed until then and says so in a window. No sign off gets lost: what
-  visitors saved after the backup is copied back, or kept in the backup folder with a file NOT-IN-THE-DATABASE.txt.
+  being changed at that moment, the kiosk stays closed until then and says so in a window. No sign off gets lost: a
+  database that holds newer ones than the backup is never replaced, and any other one is copied into the backup folder
+  first (before-put-back.sql).
 
 UNINSTALL
   C:\RPXperienceKiosk\app\uninstall.cmd, or uninstall.cmd in this folder.

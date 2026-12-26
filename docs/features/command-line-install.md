@@ -158,11 +158,11 @@ Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
 4. Back up: `mysqldump` of the database, `backend\.env` and `backend\data` into `data\backups\<time>-build<N>`
    (the last five are kept, but none that is older than 90 days, because deleted visitors are still in there; the one
    of this update always stays). The folder is called `unfinished` until everything is in it. The update stops here
-   when one of the three cannot be copied. `last.json` in it holds the number of the last sign off.
+   when one of the three cannot be copied.
 5. A newer MySQL replaces the program files (the data is upgraded when MySQL starts); an older one is refused.
 6. Copy `backend\.env` into `app.new`. Only when the package brings a database change that this database does not have
-   yet: write the note `data\update-unfinished.json`, which says "take this update back" and names the backup and its
-   SHA-256. Then make the database changes (`setup.js install` never drops a table).
+   yet: write the note `data\update-unfinished.json`, which says "take this update back" and names the backup, its
+   SHA-256 and the last sign off in it. Then make the database changes (`setup.js install` never drops a table).
 7. Swap: `app` becomes `app.old`; the app's own data moves from there into `app.new` (`backend\data`, `backend\certs`,
    `backend\cache`, `uploads`, `logs`, the downloaded AI model, and `backend\.env` last); the note is deleted; `app.new`
    becomes `app`. Pictures uploaded on the admin page (every file in `assets` that the old build did not ship, from its
@@ -180,7 +180,8 @@ database change that was not there yet. A change that stopped half way is not in
 list alone does not decide this.
 
 After a power cut the next `install.cmd` or `update.cmd` (the nightly update included) repairs first and then goes on.
-Only a cut repair of the same build waits for a person or a newer release, because the nightly update sees nothing new.
+Two states wait for a person: a cut repair of the same build, because the nightly update sees nothing new, and a missing
+`app` folder, because its script is in there.
 Two things on the disk tell it everything: is there a note, and is there an `app` folder.
 
 | The cut came | Note | `app` | A start before the repair | What the next run does |
@@ -190,62 +191,58 @@ Two things on the disk tell it everything: is there a note, and is there an `app
 | during the database changes | yes | the old build, closed | stays closed and says why | loads the backup back, deletes the note, opens the old build |
 | during the swap, before the note is deleted | yes | missing | nothing to start | puts the old build and its data back, then the same as above |
 | during the swap, with no note (deleted, or no database change) | no | missing | nothing to start | finishes the swap: the new build |
-| after the last rename | no | the new build | the new build starts | keeps it, deletes `app.old` |
-| on the way back after a failed check | yes | either build, closed, or missing | stays closed and says why | finishes the way back: the old build |
+| after the last rename, in the check, or right after it failed | no | the new build | the new build starts | keeps it, says that its check was not finished or not passed, deletes `app.old` |
+| on the way back after a failed check, when the database goes back too | yes | either build, closed, or missing | stays closed and says why | finishes the way back: the old build |
+| while an uninstall moves the data or deletes the programs | no | the old build, closed, half deleted or gone | stays closed and says why | `uninstall.cmd` finishes the uninstall, `install.cmd` puts the data back and keeps the kiosk |
 
-An update without database changes never loads a backup. It writes a note only on the way back after a failed check, so
-that the folders are finished too. The note is only deleted after the old build and its database are back, so a second
-power cut during the repair changes nothing: the next run does it again. One case is different: when somebody ran an older
-package in between. What the next run does then:
+The note always means that the database was being changed. An update without database changes never has one and never loads
+a backup. The note is only deleted after the old build and its database are back, so a second power cut during the repair
+changes nothing: the next run does it again. One case is different: when somebody ran an older package in between. What the
+next run does then:
 
 - The package deleted `app.old`, or a part of it, and stopped: the new build stays, because the database still fits it. When
   it stopped because the database is newer, `kiosk-status.cmd` shows the build from before until the next update.
-- It opened the kiosk again, and the stopped update had changed the database: visitors may have signed off since then, so
-  the run stops with exit code 3, changes nothing and names the backup. A developer decides which database counts. If it is
-  the present one, delete `data\update-unfinished.json` and run `install.cmd` again: it goes on with every sign off in it. The
-  installer does not load the backup in this case, a developer has to do that by hand. The same goes for a new install after
-  that kiosk was removed.
-- It opened the kiosk again, and that update had not changed the database: there is nothing to decide. The build that runs
-  stays, and the run clears the note.
+- It opened the kiosk again: visitors may have signed off since then, so the run stops with exit code 3, changes nothing and
+  names the backup. A developer decides which database counts. If it is the present one, delete
+  `data\update-unfinished.json` and run `install.cmd` again: it goes on with every sign off in it. The installer does not load
+  the backup in this case, a developer has to do that by hand.
+- Its uninstaller removed the kiosk and kept the data: the next `install.cmd` loads the backup first, by the rules below.
+
+A new install over kept data changes that database too, so it makes the same backup and the same note before it does.
 
 An update that follows a repair in the same run starts the repaired kiosk first. Only a version that runs can be compared
 with the new one, and without that a build that had failed its check would stay.
 
-"Stays closed" means: the window and a message box say that an update stopped half way, and which file repairs it.
+"Stays closed" means: the window and a message box say what stopped half way, and which file repairs it.
 `kiosk-status.cmd` shows the same. While an installer or uninstaller is still working, the window says so and ends by
 itself when it is done. `export-data.cmd`, and `uninstall.cmd` without `-RemoveData`, refuse to run while the note is
 there, because the database can be half changed.
 
 ### Sign offs that are newer than the backup
 
-The kiosk is closed from before the backup until the new version starts, so there are only two ways to get some: a
-visitor signs off in the minute in which the new version is checked, and then the check fails; or a server runs that the
-installer did not find, because somebody started it with another Node.js (`npm start` in the app folder). Every time
-before a database is replaced, the installer therefore:
+A database in which a visitor saved something after the backup is never replaced. The kiosk is closed from before the
+backup until the new version starts, so there are only two ways to get such a sign off: in the minute in which the new
+version is checked, and then the check fails; or from a server that the installer did not find, because somebody started it
+with another Node.js (`npm start` in the app folder). Every time before a backup is loaded, the installer therefore:
 
 1. checks the SHA-256 of the backup. A missing or different file stops the run with exit code 3 and changes nothing;
-2. counts the visitors saved after the backup, and since when. Their rows go to `newer-sign-offs.json` in the backup folder;
-3. saves the whole present database next to it as `before-put-back.sql`;
-4. loads the backup and copies those rows into it. All of them or none.
+2. counts the sign offs, lost and found reports and likes that were saved after the backup. The note holds the number and
+   the time of the last row of each table, and a row counts as newer when one of the two is higher;
+3. saves the whole present database as `before-put-back.sql` in the backup folder and names that file.
 
-| | A person runs it | The nightly update (`-NonInteractive`) |
+| | The new version was open for its check | The kiosk was closed the whole time |
 |---|---|---|
-| no newer sign offs | puts everything back | the same |
-| newer sign offs, counted | says how many and since when, asks (Enter means yes) and copies them into the backup | changes nothing, exit code 3 |
-| it cannot be counted | asks (Enter means no) | changes nothing, exit code 3 |
+| nobody saved anything | the build before and the backup come back | the same |
+| somebody did | the new build stays, with everybody in it | exit code 3, nothing changes, a developer decides |
+| it cannot be read | the new build stays | the backup is loaded, and the run says in which file the present database is |
+| the present database cannot be copied (a full disk) | the new build stays | the backup is only loaded when nobody saved anything |
 
-One exception: a change that stops half way can leave a database that cannot be counted. When the same run closed the
-kiosk before the backup, nobody can be missing, so the backup is loaded without a question.
+A person and the nightly update get the same answer, and there is no question to get wrong. It has a price: when a visitor
+signs off in the minute of a check that fails, the build that failed stays until a newer one comes. The run ends with exit
+code 3 and says so.
 
-If the rows do not fit into the older database, the file `NOT-IN-THE-DATABASE.txt` in the backup folder says so. An update
-never deletes that folder, and every run of the installer and `kiosk-status.cmd` name it until somebody deletes the file.
-Staff can open `newer-sign-offs.json` in Notepad and read the names, comments and times. Emails and contact details are
-locked in there the same way as in the database. `before-put-back.sql` is for a developer: it can be loaded into a MySQL on
-a test PC.
-
-What stays impossible: only new rows are copied back. A change to an older row in that time (an admin who edited a
-visitor, a visit counter, the log of admin actions) is only in `before-put-back.sql`. The same goes for a table that only
-the new version has. Values of a new column are named in the log, and stay in `newer-sign-offs.json`.
+What stays impossible: what an admin changed in the minute of a check that then fails is only in `before-put-back.sql`. That
+file is for a developer, who can load it into a MySQL on a test PC. An update deletes it together with its old backup.
 
 ### The update history
 

@@ -172,10 +172,6 @@ try {
             foreach ($d in $case.Days) { $names["$d"] = (Get-Date).AddDays(-$d).ToString('yyyyMMdd-HHmmss') + '-build1' }
             # names the installer does not give are left alone
             foreach ($n in @($names.Values) + @('copy for the visit', '20200101-120000-mine', '20200101-120000-build1 - Copy', '20260230-120000-build1', '20200101-build1')) { New-Item -ItemType Directory -Path (Join-Path $folder $n) -Force | Out-Null }
-            # one with sign offs that are not in the database stays, however old it is
-            $holds = Join-Path $folder '20190101-000000-build1'
-            New-Item -ItemType Directory -Path $holds -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $holds 'NOT-IN-THE-DATABASE.txt') -Value 'made up'
             $gone = @(Get-OldBackups $folder $names['0'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) -join ', '
             $expected = @($case.Gone | ForEach-Object { $names["$_"] } | Sort-Object) -join ', '
             Test-That "backups an update deletes: $($case.Name)" ($gone -eq $expected) "deletes $gone, expected $expected"
@@ -185,10 +181,10 @@ try {
     & {
         . (Join-Path $src 'KioskCommon.ps1')
         function Backup-KioskDatabase($Root, $App, $OutFile) { if ($held -eq 'the database') { throw 'no copy' }; Set-Content -LiteralPath $OutFile -Value 'made up' }
-        function Invoke-SignOffs($App, $Arguments) { if ($held -eq 'the last number') { return 1 }; Set-Content -LiteralPath $Arguments[-1] -Value '{}'; return 0 }
+        function Get-LastRows { return 'feedback 2 1766700000' }
         $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install-Kiosk.ps1'), [ref]$null, [ref]$null)
         . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Save-Backup' }, $true).Extent.Text))
-        foreach ($held in @('', 'the database', 'the last number', 'backend\.env', 'backend\data\settings.json')) {
+        foreach ($held in @('', 'the database', 'backend\.env', 'backend\data\settings.json')) {
             $root = Join-Path $work ([guid]::NewGuid().ToString('N'))
             $app = Join-Path $root 'app'
             foreach ($p in @((Join-Path $root 'data\backups\20200101-000000-build1'), (Join-Path $app 'backend\data'))) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
@@ -201,8 +197,8 @@ try {
             $dated = @(Get-ChildItem -LiteralPath (Join-Path $root 'data\backups') -Directory | Where-Object { $_.Name -match '^\d' } | ForEach-Object { $_.Name }) -join ', '
             if ($held) { Test-That "half a backup never looks like a whole one ($held was missing in it), and the older one stays" (-not $first -and $dated -eq '20200101-000000-build1') "with a date: $dated"; continue }
             $second = Save-Backup $root $app 7
-            $files = @(@('database.sql', 'last.json', 'env.txt', 'backend-data\settings.json') | Where-Object { Test-Path -LiteralPath (Join-Path $first.Folder $_) }).Count
-            Test-That 'a whole backup holds the database, the last numbers and the settings, and the note can name it' ($files -eq 4 -and $first.Name -match '^\d{8}-\d{6}-build7$' -and $first.Sha256 -eq (Get-Sha256 (Join-Path $first.Folder 'database.sql'))) "$files files in $($first.Name)"
+            $files = @(@('database.sql', 'env.txt', 'backend-data\settings.json') | Where-Object { Test-Path -LiteralPath (Join-Path $first.Folder $_) }).Count
+            Test-That 'a whole backup holds the database and the settings, and the note can name it and its last row' ($files -eq 3 -and $first.LastRows -eq 'feedback 2 1766700000' -and $first.Name -match '^\d{8}-\d{6}-build7$' -and $first.Sha256 -eq (Get-Sha256 (Join-Path $first.Folder 'database.sql'))) "$files files in $($first.Name)"
             Test-That 'two backups in the same second get two folders' ($first.Name -ne $second.Name -and (Test-Path -LiteralPath $first.Folder) -and (Test-Path -LiteralPath $second.Folder)) "$($first.Name), $($second.Name)"
         }
     }
