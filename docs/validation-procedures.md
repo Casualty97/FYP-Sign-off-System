@@ -1616,6 +1616,20 @@ In the second steady run a typical sign off took 0.4 s in the first third and 0.
 slower over about 3 minutes. The run is too short to say anything about a whole day. The server was held up for up to 0.6 s
 at a time with 5 tablets.
 
+### The long run
+
+The same workflow has a second kind of run for the question whether the servers or the pages grow while they stay open for
+hours (`scripts/long-run.js`). It is started by filling in "long_legs", runs only on a computer of GitHub and refuses to start
+anywhere else. How it works, what it measured and what it cannot tell stands in [the long run](benchmarks/long-run.md).
+
+Its guards are those of the next section, with four differences that hold only on such a computer, where no kiosk can run:
+
+- It uses the ports 3000 and 3003, as a kiosk does.
+- The lab's servers may start the three programs they need to read the state of the PC (PowerShell, `nvidia-smi` and
+  `typeperf`). Every other program is still refused, the ones that shut down the PC or plan a task among them.
+- `KIOSK_AUTOMATION` is on, so the timers that run on a kiosk run there too.
+- The search for faults (the incidents) is on, with the settings of a new kiosk.
+
 ### What its guards refuse
 
 Before it starts (`refusals` in `scripts/load-lab/lab.js`), it refuses to run when:
@@ -1920,9 +1934,9 @@ Device recovery:
 
 Load benchmark:
 
-- No other page of `docs` describes the load lab, and `docs/benchmarks/load-lab.md` does not exist yet. The two
-  recorded runs were on computers of GitHub ([The same lab on GitHub](#the-same-lab-on-github)). No result of a PC
-  like the one at the centre is recorded.
+- `docs/benchmarks/load-lab.md` does not exist yet. The two recorded runs of the load lab were on computers of GitHub
+  ([The same lab on GitHub](#the-same-lab-on-github)), and so were [the long runs](benchmarks/long-run.md). No result of a
+  PC like the one at the centre is recorded.
 - The three gaps listed under
   [How the test records are kept apart from real visitors](#how-the-test-records-are-kept-apart-from-real-visitors).
 - The lab only accepts MySQL on port 3306, so it cannot use the MySQL of an installed kiosk, which listens on
