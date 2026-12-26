@@ -560,7 +560,7 @@ test('an email that staff sent again is still known after the record is gone, bu
 test('"Send the email again" is refused while the first try can run, and when one went out already', async (t) => {
     const record = { id: 25, created_at: date(T), email_sent_at: null }, first = (email_state, savedMs, more) => ({ id: savedMs, email_state, received_at: date(savedMs - SEC), committed_at: date(savedMs), ...more });
     const says = async (trace, { audit = [], own = {}, ...more } = {}) => {
-        const asked = [], run = async (sql, params) => { asked.push(params); return /submission_traces WHERE feedback_id = \?/.test(sql) ? (trace ? [trace] : []) : audit.map(([action, ms]) => ({ action, created_at: date(ms) })); };
+        const asked = [], run = async (sql, params) => { asked.push(params); const columns = /SELECT (.*) FROM submission_traces WHERE feedback_id = \?/.exec(sql); return columns ? (trace ? [Object.fromEntries(columns[1].split(', ').map((name) => [name, trace[name]]))] : []) : audit.map(([action, ms]) => ({ action, created_at: date(ms) })); };
         const stop = await noResend({ ...record, ...own }, { run, now: () => NOW, ...more });
         assert.ok(asked.every((params) => params.at(-1) === 25), JSON.stringify(asked));
         return stop && stop.join(' ');
@@ -589,6 +589,8 @@ test('"Send the email again" is refused while the first try can run, and when on
     assert.equal(await says(row, { own, now: () => NOW + 2 * MIN }), null, 'and not once more after it has caught up');
     const seen = (id) => emailNow(facts({ id, savedAt: NOW + MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
     assert.deepEqual([seen(5), seen(6)], ['queued', 'on-its-way'], 'the page offers the button when the server would send it');
+    const read = async (id) => (await ask(answers({ rows: rowsOf(39) }), { trace: trace({ ...row, id }) })).email.key;
+    assert.deepEqual([await read(5), await read(7)], ['queued', 'on-its-way'], 'each row has its own time');
     assert.equal(await says(first('queued', NOW - 4 * MIN), young), null, 'a row of an older sign off with this number');
     assert.equal(await says(first('queued', NOW - MIN, { committed_at: null }), young), RUNS, 'without the time of the save its arrival counts');
     for (const state of ['failed', 'none', null]) assert.equal(await says(first(state, NOW - MIN), young), null, String(state));
