@@ -24,6 +24,13 @@ permissions:
 
 env:
   FORCE_COLOR: '0'
+  # <Jun Kai start>
+  # Now and then the download of the code stands still for minutes, and a job runs into its time limit because of it (three
+  # runs from 23 to 26 December 2026). With these two git gives up a download that brought less than 1000 bytes a second for
+  # 30 seconds, and actions/checkout tries it again.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
+  # <Jun Kai end>
 
 jobs:
   # ------------------------------------------------------------------ which areas changed

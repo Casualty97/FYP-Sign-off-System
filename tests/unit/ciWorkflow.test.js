@@ -237,7 +237,7 @@ test('the workflow starts for every kind of change, and the two lists of paths a
 // if it fails, check that the job still does its whole work, and then write down the new fingerprint.
 const FINGERPRINTS = {
     'ci.yml': {
-        'head': 'f5c32ec5a2d0',
+        'head': 'c8c97129f636',
         'changes': 'ab1aa15345a7',
         'pr-rules': 'c0b55568ab76',
         'secret-scan': '1a1da995ec73',
