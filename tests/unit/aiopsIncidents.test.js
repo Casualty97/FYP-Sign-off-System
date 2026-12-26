@@ -174,7 +174,7 @@ test('severity goes up with a severity event and never comes down', async () => 
     await engine.tick();
     let [incident] = await store.list();
     assert.equal(incident.severity, 'critical');
-    assert.deepEqual((await store.events(incident.id)).map((e) => [e.type, e.detail]), [['opened', { severity: 'warn', title: 'CPU far above the last 24 hours' }], ['severity', { from: 'warn', to: 'critical' }]]);
+    assert.deepEqual((await store.events(incident.id)).map((e) => [e.type, e.detail]), [['opened', { severity: 'warn', title: 'CPU far above the last 24 hours' }], ['severity', { from: 'warn', to: 'critical', title: 'CPU far above the last 24 hours' }]]);
 
     plant(anomaly({ severity: 'info' }));
     advance(MINUTE);
