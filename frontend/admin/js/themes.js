@@ -2239,7 +2239,9 @@ async function loadSavedThemes() {
         console.log(`✅ Loaded ${savedThemesCache.length} saved themes`);
         
         // Update UI
+        const box = document.getElementById('rename-theme-input'), had = document.activeElement === box; // <Jun Kai/> a new name stays open when the list comes late
         updateSavedThemesUI();
+        if (box && box.value.trim() !== unsavedWas(box)) { document.querySelector(`.theme-saved-card[data-theme-id="${box.closest('[data-theme-id]').dataset.themeId}"] .theme-saved-foot`)?.replaceChildren(box.form); if (had) box.focus(); } // <Jun Kai/>
         
         return savedThemesCache;
         
@@ -2720,7 +2722,8 @@ async function renameSavedTheme(themeId) {
                 <button type="button" class="ui-btn ui-btn-secondary" data-rename="cancel">Cancel</button>
             </form>`;
         const input = foot.querySelector('#rename-theme-input');
-        input.defaultValue = theme.theme_name; // unsaved.js compares with it
+        input.value = theme.theme_name;
+        unsavedBase.set(input.id, theme.theme_name); // unsaved.js compares with it
         foot.querySelector('form').addEventListener('submit', (event) => { event.preventDefault(); performRename(theme.id); });
         foot.querySelector('[data-rename="cancel"]').addEventListener('click', () => updateSavedThemesUI());
         input.addEventListener('keydown', (event) => { if (event.key === 'Escape') updateSavedThemesUI(); });
@@ -2776,6 +2779,7 @@ async function performRename(themeId) {
         
         console.log('✅ Theme renamed successfully');
         showNotification('Theme renamed successfully!', 'success');
+        unsavedBase.set(input.id, newName); // <Jun Kai/>
         
         // Close modal
         closeRenameModal();

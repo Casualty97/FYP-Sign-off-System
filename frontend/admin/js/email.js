@@ -498,15 +498,13 @@ const badgeTemplateText = (template, part) => [template?.[part] || []].flat().ma
 const badgeTemplateChanged = (mine, was) => ['subject', 'message', 'highlights'].filter(part => badgeTemplateText(mine, part) !== badgeTemplateText(was, part));
 function badgeTemplatesChanged() {
     readCurrentBadgeTemplateForm();
-    const { badges, templates, loaded } = badgeTemplateState;
-    return badges.filter(({ key }) => badgeTemplateChanged(templates[key], loaded?.[key]).length).map(badge => badge.name);
+    return badgeTemplateState.badges.filter(({ key }) => badgeTemplateChanged(badgeTemplateState.templates[key], badgeTemplateState.loaded?.[key]).length).map(({ name }) => name);
 }
 // The texts the server has now. What was typed since `before` stays, also in a badge that is not open
 function takeBadgeTemplates(now, before) {
     readCurrentBadgeTemplateForm();
     const typed = badgeTemplateState.templates;
-    badgeTemplateState.loaded = { ...now };
-    badgeTemplateState.templates = { ...now };
+    Object.assign(badgeTemplateState, { loaded: { ...now }, templates: { ...now } });
     for (const key in typed) for (const part of badgeTemplateChanged(typed[key], before?.[key])) badgeTemplateState.templates[key] = { ...badgeTemplateState.templates[key], [part]: typed[key][part] };
 }
 // <Jun Kai end>

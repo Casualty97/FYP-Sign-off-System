@@ -37,7 +37,7 @@ function open(saved = {}, more = {}) {
         const { value = '', checked = false, label = id, inside = {}, options, ...rest } = own;
         let text = String(value);
         const f = element(id, { type: 'text', name: '', inputMode: '', checked, defaultChecked: checked, defaultValue: text, selectionStart: null, labels: [{ textContent: label, querySelector: () => null }], matches: () => true,
-            closest: (selector) => (selector === '.page.active' ? byId.get(`${p.run('unsavedOpen')}-page`) : inside[selector] || null), setSelectionRange(from) { f.selectionStart = from; },
+            closest: (selector) => (selector === '.page.active' ? byId.get(`${p.run('unsavedOpen')}-page`) : selector.split(', ').map((one) => inside[one]).find(Boolean) || null), setSelectionRange(from) { f.selectionStart = from; },
             dispatchEvent: (event) => fire(event.type, { target: f, isTrusted: false }), ...rest });
         Object.defineProperty(f, 'value', { get: () => text, set(next) { text = String(next); if (f.selectionStart !== null) f.selectionStart = text.length; } }); // a browser puts the caret at the end
         if (options) f.options = options.map((one) => ({ value: one, defaultSelected: one === text }));
@@ -96,7 +96,7 @@ function open(saved = {}, more = {}) {
     if (fs.existsSync(file)) vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: 'unsaved.js' });
     for (const page of pages) page.classList.add('page');
     pages[0].classList.add('active');
-    Object.assign(p, { ctx, fire, field, element, settle, session,
+    Object.assign(p, { ctx, fire, field, element, byId, settle, session,
         run: (code) => vm.runInContext(code, ctx), get: (id) => byId.get(id), value: (id) => byId.get(id).value,
         ready: () => (hears.document.DOMContentLoaded || []).slice(others).forEach((run) => run()), // the page is read to its end
         page: () => pages.find((one) => one.classList.contains('active')).id.slice(0, -5),

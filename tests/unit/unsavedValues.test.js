@@ -14,6 +14,8 @@ const theme = require('./helpers/themePage');
 const read = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin', name), 'utf8');
 const TEXTS = { 'form-ui': { background: 'sky', landingTitle: 'Welcome', landingSubtitle: 'Sign off here', showLandingPageQRCode: true } };
 const COUNTDOWN = { 'countdown-management': { countdown_seconds: 5 } };
+// one function of a page file by itself
+const part = (file, name) => read(`js/${file}.js`).split('\r\n').join('\n').match(new RegExp(`^(?:async )?function ${name}\\(.*?^}$`, 'ms'))[0];
 const FIELDS = ['fm-bg', 'fm-title', 'fm-subtitle'];
 
 async function texts(typed = 'Typed title') {
@@ -55,6 +57,18 @@ test('the keyboard goes back to the field after Stay, and to the heading of the 
     p.fire('keydown', {});
     await p.show('audit');
     assert.equal(p.heading, true);
+});
+
+test('the keyboard goes back to the field after Stay when the page search had it, because the search closes', async () => {
+    const p = await texts();
+    p.fire('keydown', {});
+    p.focused = null;
+    await p.show('audit');
+    assert.equal(p.focused?.id, 'fm-title');
+    const link = p.element('link');
+    link.focus();
+    await p.show('audit');
+    assert.equal(p.focused.id, 'link', 'a link of the menu keeps the keyboard');
 });
 
 test('nothing is asked when the values are the same as before', async () => {
@@ -289,6 +303,14 @@ test('Tree Leaves: the next VIP name, typed while the first one is saved, stays 
     assert.deepEqual([p.value('vip-name-input'), p.names()], ['', []]);
 });
 
+test('Tree Leaves: a name that is on the VIP list already leaves the box', async () => {
+    const p = open({}, { loadVipData() {}, setVipStatus() {}, vipAlready() {}, saveVipName: async () => ({ existing: 'Ada Tan' }) });
+    await p.show('digital-tree');
+    p.type('vip-name-input', 'ADA TAN');
+    await p.run('addVip()');
+    assert.deepEqual([p.value('vip-name-input'), p.names()], ['', []]);
+});
+
 // Kiosk Settings and Tree Settings share functions that fill many fields at once
 function kiosk(more) {
     const p = open({}, { loadParameters: async () => { await settle(); if (p.server) p.ctx.populateParameterForm(p.server); }, populateParameterForm(values) { for (const [id, value] of Object.entries(values)) p.get(id).value = value; }, takeSavedParameters: async (go) => go, ...more });
@@ -324,6 +346,49 @@ test('Kiosk Settings: the values of a save count as saved once it is through, "G
     assert.deepEqual(p.names(), ['Start screen step']);
     assert.equal(await p.run('takeSavedParameters(true)'), true);
     assert.deepEqual(p.names(), []);
+});
+
+test('Kiosk Settings: a save that ends after the page was left touches no value of the page that is open now', async () => {
+    const p = kiosk();
+    await p.show('parameter-adjustment');
+    p.type('param-title', 'Typed');
+    p.answer = true;
+    await p.show('timer-countdown');
+    p.type('timer-countdown-seconds', '4');
+    await p.run('takeSavedParameters(true)');
+    assert.deepEqual(p.names(), ['timer-countdown-seconds']);
+});
+
+test('Kiosk Settings: when a save finds no change, the field goes back and nothing is asked', async () => {
+    const p = kiosk({ changedParameters: () => ({ seen: {} }), parameterValues: () => ({}), setParameterStatus: (text) => { p.status = text; } });
+    p.element('pa-problem', { hidden: true });
+    p.server = { 'param-title': 'Thanks' };
+    await p.show('parameter-adjustment');
+    p.type('param-title', 'Thanks ');
+    assert.deepEqual(p.names(), ['Start screen step']);
+    await p.run('saveParameters()');
+    assert.match(p.status, /no change on this page/);
+    assert.deepEqual([p.value('param-title'), p.names()], ['Thanks', []]);
+});
+
+test('Tree Settings: a save of the shared settings without a change leaves the other sections alone', async () => {
+    const p = tree({ changedParameters: () => ({ seen: {} }), parameterValues: () => ({}), setParameterStatus() {} });
+    p.element('pa-problem', { hidden: true });
+    await p.show('tree-adjustment');
+    p.type('tree3d-speed', '9');
+    await p.run('saveParameters()');
+    assert.deepEqual([p.value('tree3d-speed'), p.names()], ['9', ['Section visual3d']]);
+});
+
+test('a settings file that is good again after its page was left changes nothing on the page that is open now', async () => {
+    let good;
+    const p = open(COUNTDOWN, { uiFileIsBack: (id, url, load) => { good = load; } });
+    await p.show('form-management');
+    p.run("uiFileIsBack('x', '/x', () => 'loaded')");
+    await p.show('timer-countdown');
+    p.type('timer-countdown-seconds', '9');
+    assert.equal(good(), 'loaded');
+    assert.deepEqual([p.value('timer-countdown-seconds'), p.names()], ['9', ['timer-countdown-seconds']]);
 });
 
 test('a long list of names is cut in the question', async () => {
@@ -367,6 +432,82 @@ test('Tree Settings: a save or a load that fills one form again does not wipe th
     assert.deepEqual(p.names(), ['Section visual3d'], '3 is the saved value now, so 2 is a change');
     p.type('tree3d-speed', '3');
     assert.deepEqual(p.names(), []);
+});
+
+test('Tree Settings: a name for a view counts until it is used, also when a section is saved in between', async () => {
+    const p = tree();
+    p.tree.push(p.field('tree3d-viewName'));
+    p.ctx.treeAdjPending = () => ({ folds: [] }); // no section of the Save bar knows it
+    await p.show('tree-adjustment');
+    p.type('tree3d-viewName', 'Evening');
+    assert.deepEqual(p.names(), ['the name of a view']);
+    await p.run('treeAdjReadSaved()');
+    assert.deepEqual(p.names(), ['the name of a view']);
+    p.type('tree3d-viewName', '');
+    assert.deepEqual(p.names(), []);
+});
+
+test('Tree Settings: a title in capitals is another title, a colour in capitals is the same colour', () => {
+    const ctx = vm.createContext({});
+    vm.runInContext(part('treeAdjustment', 'treeAdjSame'), ctx);
+    assert.deepEqual([['Our tree', 'our tree'], ['#A1B2C3', '#a1b2c3'], [' Our tree ', 'Our tree'], [1, '1.0'], ['', undefined]].map(([now, saved]) => ctx.treeAdjSame(now, saved)), [false, true, true, true, true]);
+});
+
+test('System Hardware: lines that somebody else saved while the drawer is open are no change of this page', async () => {
+    const shown = { cpu: 80 }, now = { cpu: 90 }, field = { cpu: 80 };
+    const p = open({}, { hardwareShown: { alerts: shown }, hardwareSamplingDirty: () => false, hardwareAlertsDirty: () => now.cpu !== field.cpu, hardwareAlertsDiffer: (lines) => lines.cpu !== field.cpu });
+    p.element('hardware-drawer', { open: true });
+    p.run("unsavedOpened('hardware')");
+    assert.deepEqual(p.names(), []);
+    field.cpu = 85;
+    assert.deepEqual(p.names(), ['the hardware settings']);
+});
+
+// Style & Theme: the cards of the saved themes, each with a foot that can hold the form of a new name
+function themes() {
+    const p = open(), cards = new Map();
+    let list = [{ id: 1, theme_name: 'Alpha' }, { id: 2, theme_name: 'Beta' }];
+    const draw = () => { if (p.focused === p.get('rename-theme-input')) p.focused = null; p.byId.delete('rename-theme-input'); cards.clear(); for (const { id } of list) cards.set(id, { replaceChildren: ({ box }) => p.byId.set(box.id, box) }); };
+    Object.assign(p.ctx, { savedThemesCache: list, updateSavedThemesUI: draw, closeRenameModal() {}, fetch: async (url, { method }) => {
+        if (method === 'PUT') { list = list.map((one) => (url.endsWith(`/${one.id}`) ? { ...one, theme_name: 'New' } : one)); return { ok: true, status: 200, json: async () => ({}) }; }
+        return { ok: true, status: 200, json: async () => ({ themes: list }) };
+    } });
+    const search = p.ctx.document.querySelector;
+    p.ctx.document.querySelector = (selector) => {
+        const id = Number(/^(?:#saved-themes-list )?\.theme-saved-card\[data-theme-id="(\d+)"\]/.exec(selector)?.[1]);
+        if (!id) return search(selector);
+        if (selector.endsWith('.theme-saved-foot')) return cards.get(id) || null;
+        const parts = { '#rename-theme-input': () => p.get('rename-theme-input'), form: () => ({ addEventListener() {} }) };
+        return { querySelector: () => ({ set innerHTML(text) { const box = p.field('rename-theme-input', { inside: { '[data-theme-id]': { dataset: { themeId: String(id) } } } }); Object.assign(box, { form: { box }, select() {} }); }, querySelector: (one) => parts[one]?.() || { addEventListener() {} } }) };
+    };
+    for (const name of ['renameSavedTheme', 'performRename', 'loadSavedThemes']) vm.runInContext(part('themes', name), p.ctx);
+    vm.runInContext('var themeUnsaved = false;', p.ctx);
+    draw();
+    return p;
+}
+
+test('Style & Theme: a rename that was only opened is no change, for any theme', async () => {
+    const p = themes();
+    await p.show('theme-settings');
+    await p.run('renameSavedTheme(1)');
+    await p.show('audit');
+    await p.show('theme-settings');
+    await p.run('renameSavedTheme(2)');
+    assert.deepEqual([p.value('rename-theme-input'), p.names()], ['Beta', []]);
+});
+
+test('Style & Theme: a list of themes that comes late leaves a new name open, a saved name closes', async () => {
+    const p = themes();
+    await p.show('theme-settings');
+    await p.run('renameSavedTheme(1)');
+    await p.run('loadSavedThemes()');
+    assert.equal(p.get('rename-theme-input'), undefined, 'nothing typed: the cards are drawn new');
+    await p.run('renameSavedTheme(1)');
+    p.type('rename-theme-input', 'New');
+    await p.run('loadSavedThemes()');
+    assert.deepEqual([p.value('rename-theme-input'), p.names(), p.focused.id], ['New', ['rename-theme-input'], 'rename-theme-input']);
+    await p.run('performRename(1)');
+    assert.deepEqual([p.get('rename-theme-input'), p.names()], [undefined, []]);
 });
 
 test('Tree Settings: a section that somebody else saved is no change of this page', async () => {
@@ -539,9 +680,6 @@ test('Leave empties a field that no load fills again', async () => {
     await p.show('digital-tree');
     assert.deepEqual([p.value('vip-name-input'), p.names()], ['', []]);
 });
-
-// one function of a page file by itself
-const part = (file, name) => read(`js/${file}.js`).split('\r\n').join('\n').match(new RegExp(`^(?:async )?function ${name}\\(.*?^}$`, 'ms'))[0];
 
 test('Tree Settings: Discard gives the typed values up before the saved ones are loaded', async () => {
     const order = [], word = (name) => () => { order.push(name); };
