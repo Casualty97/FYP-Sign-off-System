@@ -18,7 +18,7 @@ What this screen and the cards on the wall show to everybody (since 26 Dec 2026,
 
 - Newest pledges: the newest 8 that the pledge board shows. A pledge that waits for staff or was rejected is left out, and so is one whose words keep its leaf off the tree, also when staff approved it.
 - Digital Leaves: the number of leaves that the 2D and 3D trees load for this year. The preview below it still draws the newest 80 visitors.
-- Badge earners: only visitors whose name may be kept. Two visitors with the same name are two badge earners (27 Dec 2026). A visitor who comes back with the same email and the same name stays one, because the sign off keeps one row for them. The page gets the name and no number, email or hash of it. Two rows of one person cannot be told from two people: a person who types another email or another spelling of the name, or whose saved email cannot be decrypted any more, is shown as two.
+- Badge earners: only visitors whose name may be kept. Two visitors with the same name are two badge earners (27 Dec 2026). A visitor who comes back with the same email and the same name stays one, because the sign off keeps one row for them. The page gets the name and no number, email or hash of it. Two rows of one person cannot be told from two people: a person who types another email or another spelling of the name, or whose saved email cannot be decrypted any more, is shown as two, and so is a visitor who gave no email and comes back.
 - When one of these cannot be read, the answer is an error and the screen keeps its last numbers.
 <!-- <Jun Kai end> -->
 

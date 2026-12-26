@@ -6,6 +6,8 @@
 const crypto = require('crypto');
 const { clock } = require('../../core/clock');
 const forecast = require('../hardware/forecast');
+const { NOW_HOURS, NOW_DAYS, newestOf } = require('../hardware/diskTrend');
+const { diskOutlook, atNow } = require('../maintenance/predict');
 
 const K = { 1: 6, 2: 4.5, 3: 3.5, 4: 2.8, 5: 2.2 };          // robust z threshold
 const H = { 1: 8, 2: 6.5, 3: 5, 4: 4, 5: 3 };                // CUSUM limit, in sigmas
@@ -462,11 +464,47 @@ function shapeOf(incident) {
     return (evidence && evidence.shape) || null;
 }
 
+// Whether a rise of the disk needs somebody. The rise itself says nothing about that: a disk that grows 0.5 GB a day rises
+// for months. { soon, text, calm, stale }:
+// soon: the disk would be full within the days of this level (D, as in detectDisk) by the forecast of the Maintenance page or at
+//   the speed of the newest 24 hours, or within 3 days at the speed of the newest 3. text says which of them
+// calm: none of these is near, also with a margin and at the speed since the last clean up, so an open incident closes.
+//   Between soon and calm nothing opens and nothing closes. It is never calm on a disk that is 90 % full, right after a start
+//   or a clean up (newestOf), or without a new reading for 26 hours (stale)
+// disk: what detectDisk reads. Without it the averages themselves are read, on a disk of 100 %
+const MARGIN = 1.25;
+function diskRise({ disk, series, now, sensitivity }) {
+    const nowMs = toMs(now), limit = D[sens(sensitivity)], total = Number(disk && disk.totalGb);
+    const used = total > 0 ? clean(disk.points || []).filter((p) => !(p.t > nowMs)) : [];
+    const [points, size] = used.length ? [used, total] : [clean(series || []), 100];
+    const last = points[points.length - 1];
+    if (!last) return { soon: false, calm: false };
+    const card = atNow(diskOutlook(points, size), nowMs);
+    if (card.stale) return { soon: false, calm: false, stale: true };
+    const full = (gain, hours) => (gain > 0 ? (Math.max(0, size - last.v) / gain) * (hours / 24) : Infinity); // days
+    const newest = newestOf(points), hours = Math.min(24, (last.t - points[0].t) / HOUR), day = full(newest.gb, hours), now3 = full(newest.gbNow, NOW_HOURS);
+    const after = newestOf(points, size / 100); // since the last clean up, so freed space does not hide what goes on
+    const forecastDays = card.state === 'filling' || card.state === 'far' ? card.days : Infinity;
+    const no = { soon: false, calm: after.known && last.v < 0.9 * size && full(after.gbNow, NOW_HOURS) > NOW_DAYS && Math.min(full(after.gb, after.hours), forecastDays) > MARGIN * limit };
+    const inDays = (days) => `in ${days < 1 ? 'less than a day' : `about ${daysText(Math.round(days))}`}`;
+    const bySpeed = (hours, days) => ({ soon: true, text: ` At the speed of the newest ${hoursText(hours)} of these readings the disk would be full ${inDays(days)}.` });
+    if (card.state !== 'learning') {
+        if (card.lately && card.lately.days !== null) return bySpeed(card.lately.hours, card.lately.days);
+        if (forecastDays <= limit) return { soon: true, text: ` The disk forecast said then that the disk may be full ${inDays(forecastDays)}.` };
+        const found = bySpeed(24, day);
+        return day <= limit ? { ...found, text: `${found.text} The disk forecast goes by whole days, so it can still give a later date.` } : no;
+    }
+    if (day <= limit) return bySpeed(hours, day);
+    return now3 <= NOW_DAYS ? bySpeed(NOW_HOURS, now3) : no;
+}
+
 // series: evenly spaced means (memory: 10-minute means over 24 h; disk: hourly % over 7 days). CUSUM against the
 // mean of the first third; fires when the cumulative rise passes H sigmas, the fitted slope is up and the level
-// is over the floor. A sudden rise fires too, so riseOf decides what the incident says.
-function detectDrift({ series, metric, now, sensitivity }) {
+// is over the floor. A sudden rise fires too, so riseOf decides what the incident says. A rise of the disk also has to
+// need somebody (diskRise). While nobody can tell, an open incident is held, as in detectDisk
+function detectDrift({ series, metric, now, sensitivity, disk }) {
     const points = clean(series || []);
+    const need = metric === 'disk' ? diskRise({ disk, series: points, now, sensitivity }) : { soon: true };
     if (!points.length) return noData(`No ${label(metric)} averages yet`);
     if (points.length < MIN_DRIFT_POINTS) return learning(`Needs ${MIN_DRIFT_POINTS} averages to see a trend (has ${points.length})`);
     const values = points.map((p) => p.v);
@@ -488,9 +526,10 @@ function detectDrift({ series, metric, now, sensitivity }) {
     const last = values[values.length - 1];
     const floor = DRIFT_FLOORS[metric] === undefined ? 70 : DRIFT_FLOORS[metric];
     if (s <= h || slopePerHour <= 0 || last < floor) return null;
+    if (!need.soon) return need.calm ? null : { ...(need.stale ? noData('No disk sample for more than a day') : { state: 'ok' }), held: ['drift:rising:disk'] };
     const rise = riseOf(points, start);
     const said = riseText(metric, rise, { points, start, now: toMs(now) });
-    return anomaly('drift', 'rising', metric, 'warn', said.title, said.text, {
+    return anomaly('drift', 'rising', metric, 'warn', said.title, said.text + (need.text || ''), {
         metric, value: round1(last), shape: rise.shape, ...said.facts,
         cusum: round1(s), limit: round1(h), unit: '%', points: thin(points)
     });
@@ -779,7 +818,8 @@ function combine(results, fault) {
     const state = states.includes('ok') ? 'ok' : states.includes('learning') ? 'learning' : 'no-data';
     const pending = results.find((r) => r.result && !isAnomaly(r.result) && r.result.state === state);
     const unread = fault ? results.filter((r) => r.result && !isAnomaly(r.result)).map((r) => fault + r.metric) : null;
-    return { anomalies, unread, state, note: state === 'ok' || !pending ? null : `${label(pending.metric)}: ${pending.result.note}` };
+    const held = results.flatMap((r) => (r.result && r.result.held) || []);
+    return { anomalies, unread, held, state, note: state === 'ok' || !pending ? null : `${label(pending.metric)}: ${pending.result.note}` };
 }
 
 // input: see the Interfaces section of the design (now, intervalSeconds, samples, hourSeries, driftSeries, disk,
@@ -802,8 +842,9 @@ function runAll(input, settings) {
     const closed = []; // prefixes of detectors that are switched off: their open incidents are closed
     const still = [];  // fingerprints the newest check still finds: their open incidents stay open and count as seen
     const unread = []; // prefixes this check did not judge and does not keep open either: nothing says that their fault is gone
+    const calm = [];   // fingerprints of a rise that needs nobody at the speed of now: an open incident closes with that reason
     const metrics = (group, keys, detect, sensitivity, fault) => combine(keys.map((metric) => ({
-        metric, result: detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds })
+        metric, result: detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds, disk: data.disk })
     })), fault);
     const runners = {
         spike: (sensitivity) => (settling
@@ -812,10 +853,13 @@ function runAll(input, settings) {
         timeOfDay: (sensitivity) => (settling
             ? { anomalies: [], state: 'muted', note: settleNote, held: ['timeOfDay:'] }
             : metrics(data.hourSeries, ['cpu', 'memory', 'gpu'], detectTimeOfDay, sensitivity, 'timeOfDay:unusual:')),
-        drift: (sensitivity) => metrics(data.driftSeries, ['memory', 'disk'], detectDrift, sensitivity, 'drift:rising:'),
+        drift: (sensitivity) => {
+            const need = diskRise({ disk: data.disk, series: (data.driftSeries || {}).disk, now, sensitivity });
+            return { ...metrics(data.driftSeries, ['memory', 'disk'], detectDrift, sensitivity, 'drift:rising:'), calm: need.calm ? ['drift:rising:disk'] : null };
+        },
         disk: (sensitivity) => {
             const result = detectDisk({ ...(data.disk || {}), sensitivity, now });
-            return { ...combine([{ metric: 'disk', result }]), held: result ? result.held : null };
+            return combine([{ metric: 'disk', result }]);
         },
         services: (sensitivity) => {
             const runs = (data.health && data.health.runs) || [];
@@ -878,13 +922,14 @@ function runAll(input, settings) {
             if (result.held) held.push(...result.held);
             if (result.still) still.push(...result.still);
             if (result.unread) unread.push(...result.unread);
+            if (result.calm) calm.push(...result.calm);
         } catch (error) {
             states[key] = 'error';
             notes[key] = `Detector failed: ${error && error.message ? error.message : String(error)}`;
             held.push(`${key}:`);
         }
     }
-    return { anomalies, states, notes, held, closed, still, unread };
+    return { anomalies, states, notes, held, closed, still, unread, calm };
 }
 
 // What each sensitivity level means for each detector, in numbers, for the settings drawer of the Incidents panel. Built
@@ -899,7 +944,10 @@ function levels() {
     return {
         spike: { short: times(K), sentence: `Alarms when a reading is {v} its usual swing above normal (${floors}).` },
         timeOfDay: { short: times(K), sentence: `Alarms when this hour is {v} its usual swing above the same hour on earlier days (${floors}).` },
-        drift: { short: times(H), sentence: `Alarms when memory or disk use stays above its usual level after a slow climb or a sudden rise: {v} its usual swing, added up over the averages (memory over ${DRIFT_FLOORS.memory} %, disk over ${DRIFT_FLOORS.disk} %).` },
+        drift: {
+            short: times(H), long: steps.map((s) => `${H[s]}× its usual swing, added up over the averages (memory over ${DRIFT_FLOORS.memory} %, disk over ${DRIFT_FLOORS.disk} %). A rise of the disk only counts while it could fill the disk within ${D[s]} days`),
+            sentence: 'Alarms when memory or disk use stays above its usual level after a slow climb or a sudden rise: {v}.'
+        },
         disk: { short: steps.map((s) => `${D[s]} d`), long: steps.map((s) => `${D[s]} days`), sentence: 'Alarms when the disk will be full within {v} at the current growth, and always at 90 % full.' },
         services: { short: times(K), sentence: `Down after 2 failed checks in a row at any level. Slow when 2 database checks in a row answer {v} its usual swing slower than normal and take at least ${LATENCY_FLOOR_MS} ms. The first check after the PC wakes up or the server starts is not counted for the slow alarm or the mail login.` },
         tablets: { short: steps.map((s) => `${M[s]} min`), long: steps.map((s) => `${M[s]} minutes`), sentence: 'Alarms when a named tablet has not reported for {v}.' },

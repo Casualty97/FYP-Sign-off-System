@@ -444,10 +444,13 @@ const mtlPart = (k, html) => `<div class="mt-fc-more" id="mt-out-${k}"${mtlOpenR
 // the growth (hardware/diskTrend.js): one jump, up to three clean ups, big files that came and went. One sentence each, as
 // text without HTML. More than one jump is growth, so these are named: staff know whether they were installs
 const MTL_FRESH_DAYS = 6; // a jump or a clean up this close to the newest reading can still turn out to be something else
-function mtlDiskNews(d) {
+function mtlDiskNews(d, watched = false) {
     const list = (key) => (Array.isArray(d[key]) ? d[key] : []), out = [], left = list('leftOut'), f = d.faster, on = (iso) => mtlDay(Date.parse(iso)), size = (gb) => Math.round(Math.abs(gb)) + ' GB';
     if (f) out.push(`It fills faster now: ${mtlGb(f.gbPerDay)} a day in the last ${mtlDays(f.days)}, ${f.before > 0 ? mtlGb(f.before) + ' a day' : 'no growth'} before that.`);
-    if (d.lately && !d.lately.told && d.lately.days === null) out.push(`About ${size(d.lately.gb)} came in the newest 24 hours of readings. That is not counted yet.`);
+    const late = !!d.lately && !d.lately.told && d.lately.days === null, came = watched ? mtlNum(d.newestGb) : null, days = came > 0 ? mtlNum(d.freeGb) / came : Infinity;
+    if (days <= 2 * (mtlNum(d.aheadDays) || 14) && !(d.state === 'filling' && d.days <= days)) out.push(`About ${size(came)} came in the newest 24 hours of readings. At that speed the disk would be full in ${days < 1 ? 'less than a day' : 'about ' + mtlDays(Math.round(days))}.${late ? ' That is not counted yet.' : ''}`);
+    else if (late) out.push(`About ${size(d.lately.gb)} came in the newest 24 hours of readings. That is not counted yet.`);
+    if (watched && d.state !== 'filling') out.push('The incident about the rise of disk use is still open, so the disk can be full sooner than this.');
     const jumps = list('jumps').slice(-3);
     if (jumps.length) out.push(`Big jumps are counted as growth here: ${jumps.map((e) => `${size(e.gb)} on ${on(e.at)}`).join(', ')}. If these were installs that are done, the disk fills more slowly than this.`);
     for (const e of list('files')) out.push(`About ${size(e.gb)} came on ${on(e.at)} and were gone again on ${on(e.goneAt)}. That is not counted.`);
@@ -460,9 +463,12 @@ function mtlDiskNews(d) {
     return out;
 }
 
+// whether an incident about a rise of the disk is open. The card then never says just "not growing" or "not expected to fill"
+const mtlDiskWatched = () => typeof incidentsList !== 'undefined' && Array.isArray(incidentsList) && incidentsList.some((i) => i.fingerprint === 'drift:rising:disk' && incidentIsOpen(i));
+
 // The disk at first sight: how much is free, when it may be full, the range of that, and from when an old estimate is.
 // What it rests on is behind "Show details", and how it is worked out behind one more click
-function mtlDisk(disk) {
+function mtlDisk(disk, watched = mtlDiskWatched()) {
     // an estimate without its days is no estimate, so it never reads as "within a day"
     const d = disk && MTL_STATES.includes(disk.state) && (['learning', 'steady'].includes(disk.state) || mtlNum(disk.days) !== null) ? disk : null;
     const num = (k) => mtlNum(d[k]), free = d ? num('freeGb') : null, used = d ? num('usedGb') : null, total = d ? num('totalGb') : null;
@@ -495,8 +501,9 @@ function mtlDisk(disk) {
     if (d.state === 'steady') {
         const net = num('netGb'), over = !span ? '.' : old ? ` over the ${span} before that.` : ` over the last ${span}.`;
         const left = Array.isArray(d.leftOut) ? d.leftOut : [], jump = left.some((e) => e.gb > 0);
+        const flat = (it) => (watched ? `Apart from the rise in the open incident, ${it} is not growing.` : `${it[0].toUpperCase() + it.slice(1)} is not growing${jump ? ', apart from one jump' : ''}.`);
         const apart = [jump && 'the jump', left.some((e) => e.gb < 0) && 'the clean up'].filter(Boolean).join(' and ');
-        return part(full ? `The disk is ${full} % full. It is not growing${jump ? ', apart from one jump' : ''}.` : jump ? 'The disk is not growing, apart from one jump.' : 'The disk is not growing.', net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + (apart ? over.replace(/\.$/, `, apart from ${apart}.`) : over), { tone: full ? 'warn' : 'ok', news: mtlDiskNews(d) });
+        return part(full ? `The disk is ${full} % full. ${flat('it')}` : flat('the disk'), net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + (apart ? over.replace(/\.$/, `, apart from ${apart}.`) : over), { tone: full || watched ? 'warn' : 'ok', news: mtlDiskNews(d, watched) });
     }
     const days = Math.max(0, num('days')), low = num('daysLow'), high = num('daysHigh'), left = mtlDays(Math.round(days));
     // the range comes from how much the daily steps differ. No latest day: the slowest likely growth is none
@@ -507,7 +514,7 @@ function mtlDisk(disk) {
     const frees = mtlRoomFrees();
     const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : frees === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
         : (frees === 'settings' ? '<span>With the current Archive settings an archive would free nothing.</span>' : '') + '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
-    const news = mtlDiskNews(d), warn = { tone: 'warn', facts, news, act: typeof withItSupport === 'function' ? withItSupport(`<p class="mt-fc-act">${next}</p>`) : `<p class="mt-fc-act">${next}</p>` };
+    const news = mtlDiskNews(d, watched), warn = { tone: 'warn', facts, news, act: typeof withItSupport === 'function' ? withItSupport(`<p class="mt-fc-act">${next}</p>`) : `<p class="mt-fc-act">${next}</p>` };
     const was = `It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>`;
     if (old && d.passed) return part('The estimated full date has passed.', was + '.', warn);
     // an old estimate whose date is over while its range is not: nobody knows yet, so no "within a day"
@@ -517,7 +524,7 @@ function mtlDisk(disk) {
             : low === high ? `Around <b>${mtlDay(from)}</b>.` : `Between <b>${low} and ${mtlDays(high)}</b>, ${mtlRange(from, to)}.`;
         return part(days < 1 ? 'The disk may be full within a day.' : `The disk may be full in about ${left}.`, sub, warn);
     }
-    return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { facts, news });
+    return part(`${watched ? 'Apart from the rise in the open incident, it is n' : 'N'}ot expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { tone: watched ? 'warn' : 'ok', facts, news });
 }
 
 // ---- the sign off time, sign offs at this hour and answer time outlook (backend/features/maintenance/outlook.js) ----

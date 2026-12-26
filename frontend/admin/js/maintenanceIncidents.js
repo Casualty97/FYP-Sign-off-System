@@ -411,6 +411,7 @@ function miClosed(inc) {
     if (reason === 'database-back' && still) return ['itself', 'Working again ' + at, still + 'It answered again ' + at + ', so the incident closed by itself. No fix was run.'];
     if (reason === 'database-back') return ['itself', 'Working again' + after, 'The database answered again, so the incident closed by itself. No fix was run.'];
     if (reason === 'detector-off') return ['person', 'Closed' + after, ran + 'Its check was switched off in Detection settings, so the incident was closed. The app does not know whether the fault is gone.'];
+    if (reason === 'not-soon') return ['itself', 'Closed by itself' + after, ran + 'At the speed of the newest readings the disk would not be full soon enough for this alarm, so the incident closed by itself ' + at + '.'];
     if (by) {
         const did = reason === 'false-alarm' ? ' marked it as a false alarm ' + at + ', so the incident closed.' + (inc.verdict === 'false-alarm' ? '' : ' That mark was changed later.')
             : (reason === 'person' ? ' marked it as fixed ' : ' closed this incident ') + at + '.';
@@ -1626,6 +1627,7 @@ function miFileSteps(inc, data) {
             case 'resolved':
                 if (d.reason === 'false-alarm') break;
                 out.push(['', ev.at, d.reason === 'detector-off' ? 'Closed, because its detector was switched off'
+                    : d.reason === 'not-soon' ? 'At the speed of the newest readings the disk would not be full soon enough for this alarm, so the incident closed'
                     : d.reason === 'database-back' ? (d.endKnown === false || (miEndUnknown(inc) && miMs(ev.at) === miMs(inc.resolved_at)) ? 'The last failed check on record. ' + (wentOn(ev) ? 'The checks paused after it' : 'When the database answered again is not known') : 'The database answered again, so the incident closed')
                         : d.reason === 'starter-restart' ? 'startAll.js started the admin server again'
                             : d.reason === 'update-put-back' ? 'The installer put ' + miBuild(miEv(inc).from, 'the previous build') + ' back'

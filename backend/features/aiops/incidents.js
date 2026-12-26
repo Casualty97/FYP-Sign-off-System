@@ -290,7 +290,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             .catch((error) => console.warn(`[aiops] after opening incident ${id}: ${error.message}`));
     };
 
-    // reason: why it closed without the readings going back to normal ('detector-off'); none for the normal case
+    // reason: why it closed without the readings going back to normal ('detector-off', 'not-soon'); none for the normal case
     const autoResolve = async (incident, at, reason) => {
         await store.update(incident.id, { status: 'resolved', resolved_at: at, resolved_by: 'auto', resolve_note: null });
         await store.addEvent(incident.id, 'resolved', reason ? { auto: true, reason } : { auto: true }, at);
@@ -365,6 +365,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // still: the newest check still finds the fault, but not enough of it for an alarm. It is not over, so its incident
         // stays open and counts as seen
         const still = Array.isArray(detected.still) ? detected.still : [];
+        // calm: a rise that needs nobody at the speed of now, so its incident says that when it closes
+        const calm = Array.isArray(detected.calm) ? detected.calm : [];
         // unread: this check did not judge these either, so they may close, but nobody may say that their fault is gone
         const unread = Array.isArray(detected.unread) ? detected.unread : [];
         quiet.clear();
@@ -400,7 +402,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
                 else notFound.set(incident.id, ms(at));
                 continue;
             }
-            await autoResolve(incident, at);
+            await autoResolve(incident, at, calm.includes(incident.fingerprint) ? 'not-soon' : null);
             result.resolved++;
         }
         gone = notFound;

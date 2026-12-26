@@ -25,9 +25,10 @@ const careful = (localAi = true) => (localAi
     : `${CAREFUL} Leave **Node.js** and **MySQL** running: the kiosk runs on Node.js, with MySQL as its database.`);
 
 // the help each detector may show, its default first: an advisor answer outside this list falls back to the default.
-// 'none' ("Nothing to do yet") only where waiting is a real answer: a PC that is busier than usual, or a rise whose
-// readings show that it came at once or is over. A climb, a rise that may be one, and something that is down, full,
-// silent or failing never get it, whatever the advisor answers.
+// 'none' ("Nothing to do yet") only where waiting is a real answer: a PC that is busier than usual, or a rise of
+// memory whose readings show that it came at once or is over. A climb, a rise that may be one, a rise of the disk (it is only
+// an incident while it can fill the disk), and something that is down, full, silent or failing never get it, whatever the
+// advisor answers.
 function allowedFor(incident) {
     const detector = incident && incident.detector;
     const subject = String((incident && incident.subject) || '');
@@ -40,7 +41,7 @@ function allowedFor(incident) {
             const own = subject === 'disk' ? 'free-disk-space' : 'close-heavy-apps';
             // the archive and the restart are for a climb that goes on, not for a rise that came at once
             if (shape === 'climb') return [subject === 'disk' ? 'run-archive-now' : 'restart-kiosk-server', own];
-            return ['step', 'jumps', 'level'].includes(shape) ? orWait([own]) : [own];
+            return subject !== 'disk' && ['step', 'jumps', 'level'].includes(shape) ? orWait([own]) : [own];
         }
         case 'disk': return ['free-disk-space', 'run-archive-now'];
         case 'services':
@@ -68,10 +69,11 @@ function evidenceOf(incident) {
     return evidence && typeof evidence === 'object' ? evidence : {};
 }
 
-// detectDrift looks at the whole rise, so its alarm goes on long after the level went flat: for memory while the rise is
-// in the last 24 hours, for disk use while it is in the last 7 days
+// detectDrift looks at the whole rise, so its alarm goes on after the level went flat: for memory while the rise is in the
+// last 24 hours. For disk use it goes on while the speed of the last 24 hours, or the disk forecast, says that the disk can
+// be full soon, and on a disk that is 90 % full while the rise is in the last 7 days (diskRise)
 const riseStays = (subject) => (subject === 'disk'
-    ? 'This incident can stay open for days after disk use stopped going up, because it looks at the whole rise. **Hardware** in the sidebar shows the level now.'
+    ? 'This incident can stay open for about a day after disk use stopped going up, and longer while the disk may be full soon or is 90 % full. **Hardware** in the sidebar shows the level now.'
     : 'This incident can stay open for hours after memory use stopped going up, because it looks at the whole rise. **Hardware** in the sidebar shows the level now.');
 
 // CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed
