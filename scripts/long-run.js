@@ -41,6 +41,10 @@ const LEGS = {
     idle: { load: 'none', wall: '3d', pages: ['wall', 'tablet', 'dashboard', 'maintenance'] },
     // the wall that stays open for weeks, alone on its computer, so that it draws more often
     wall3d: { load: 'none', wall: '3d', pages: ['wall'] },
+    // two experiments: the same screens with one setting of the kiosk changed. The 3D view goes once round the tree in ten minutes
+    // and not in a day, and a leaf of the 2D tree stays light for half an hour and not for a day
+    turn: { load: 'none', wall: '3d', pages: ['wall'], set: { tree3dParameters: { orbitSeconds: 600 } } },
+    tint: { load: 'day', wall: '2d', pages: ['wall', 'pulse'], set: { badgeLeafStyles: { tintDurationHours: 0.5 } } },
     // one hour over the last day of the year: the kiosk opens by its policy, a UTC day ends (8 am in Singapore), then the PC
     // is found at a quarter to twelve at night, the policy closes the kiosk, and midnight brings a new day, month and year
     newyear: { load: 'brisk', wall: '3d', pages: ['wall', 'tablet', 'pulse', 'dashboard'], clock: [[0, '2026-12-31T07:40:00+08:00'], [30, '2026-12-31T23:45:00+08:00']],
@@ -309,7 +313,7 @@ async function main() {
     const startedAt = now();
     const endAt = startedAt + minutes * MINUTE;
     const load = LOADS[leg.load];
-    const meta = { leg: legName, minutes, everyMs, warmUpMinutes: warmUp, startedAt: new Date(startedAt).toISOString(), load: leg.load, wall: leg.wall || null, pages: leg.pages, leak: leg.leak || null, pageLeak: leg.pageLeak || null, notes: [] };
+    const meta = { leg: legName, minutes, everyMs, warmUpMinutes: warmUp, startedAt: new Date(startedAt).toISOString(), load: leg.load, wall: leg.wall || null, pages: leg.pages, set: leg.set || null, leak: leg.leak || null, pageLeak: leg.pageLeak || null, notes: [] };
     const saveMeta = () => fs.writeFileSync(outFile('-meta.json'), JSON.stringify(meta, null, 1));
     let conn = null, load1 = null, admin = null, error = null;
     const servers = [], pages = new Map();
@@ -319,6 +323,7 @@ async function main() {
         const defaults = path.join(ROOT, 'backend', 'config', 'defaults', 'parametersConfig.json');
         const parameters = JSON.parse(fs.readFileSync(defaults, 'utf8'));
         parameters.treeParameters.treeDisplayMode = leg.wall || '3d';
+        for (const [part, values] of Object.entries(leg.set || {})) parameters[part] = { ...parameters[part], ...values };
         const policies = leg.policies && { 'kiosk-schedules.json': { schedules: leg.policies, last_updated: null }, 'server-control-mode.json': { mode: 'auto', updated_by: 'long run lab', last_updated: null } };
         // a mail account that exists nowhere: a letter is made for each visitor until the kiosk's own limit for a day, and the guard
         // writes it down instead of sending it
