@@ -388,9 +388,10 @@ test('a run that another server works on is never touched, whatever its clock sa
     await look;
     assert.deepEqual([row(id).status, row(id).stage, zips()], ['running', 'writing', 1]);
     db.names.clear();
-    const from = performance.now();
+    const looks = [];
+    db.before = (sql) => { if (/_LOCK\(/.test(sql)) looks.push(performance.now()); return null; };
     await runner.ensureRecovered();
-    assert.ok(performance.now() - from >= 4900, 'the second look comes after 5 seconds: a working server takes its name again every second');
+    assert.ok(looks.length === 2 && looks[1] - looks[0] >= 4900, `the second look comes after 5 seconds, because a working server takes its name again every second: ${looks}`);
     assert.equal(row(id).status, 'saved', 'nobody works on it any more');
     assert.equal(db.names.size, 0, 'and its name is given back');
 });
