@@ -609,6 +609,23 @@ test('the second reading corrects the first one, up and down, and one that fails
     await slow.pass(2000);
     assert.deepEqual([slow.counters(), slow.sentence()], ['9 / 42 / 32', '#61! reached 42 pledges.']);
 
+    // the sentence asks for itself at first. An answer that comes after the second reading is older than what is on the page
+    for (const fault of [null, 'gone']) {
+        const crossed = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
+        const held = [];
+        let asked = 0;
+        const own = () => asked > 3 && asked <= 6;
+        crossed.fault = () => { asked += 1; return own() ? fault : null; };
+        crossed.wait = () => (own() ? new Promise((resolve) => held.push(resolve)) : null);
+        await crossed.signOff();
+        assert.deepEqual([held.length, crossed.counters(), crossed.sentence()], [3, '8 / 41 / 31', '#61! reached -- pledges.']);
+        crossed.save(); // another visitor
+        await crossed.pass(3000);
+        held.forEach((letGo) => letGo());
+        await settle();
+        assert.deepEqual([crossed.counters(), crossed.sentence()], ['9 / 42 / 32', '#61! reached 42 pledges.'], `${fault}`);
+    }
+
     const lost = countingKiosk({ visitors: 60, pledges: 40, month: 7, leaves: 30 });
     await lost.signOff();
     lost.fault = () => 'gone';

@@ -509,12 +509,14 @@ async function setupVisitorMilestone(data = {}) {
     const visitorNumber = Number(data.visitorNumber) || NaN;
 
     renderVisitorMilestoneMessage(visitorNumber, NaN);
+    const waiting = ensureVisitorMilestonePanel()?.innerHTML;
     // <Jun Kai end>
     launchVisitorMilestoneConfetti(visitorNumber);
 
     try {
         const snapshot = await fetchCelebrationImpactSnapshot();
         if (mine !== userData) return; // <Jun Kai/> the next visitor is here
+        if (ensureVisitorMilestonePanel()?.innerHTML !== waiting) return; // <Jun Kai/> the second reading of the counters was faster
         renderVisitorMilestoneMessage(visitorNumber, snapshot.totalPledges); // <Jun Kai/>
     } catch (error) {
         console.warn('Visitor milestone pledge count unavailable:', error);
@@ -580,8 +582,9 @@ async function loadCelebrationImpactCounters(data = {}) { // <Jun Kai/>
             const refreshedSnapshot = await fetchCelebrationImpactSnapshot();
             if (mine !== userData) return; // <Jun Kai/>
             renderCelebrationImpactCounters(refreshedSnapshot, false);
-            // <Jun Kai/> the sentence above the counters says the same total
+            // <Jun Kai start> the sentence above the counters says the same total
             if (Number.isFinite(refreshedSnapshot.totalPledges)) renderVisitorMilestoneMessage(data.visitorNumber, refreshedSnapshot.totalPledges);
+            // <Jun Kai end>
         } catch (error) {
             console.warn('Celebration counter refresh unavailable:', error);
         }
