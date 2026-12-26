@@ -11,12 +11,14 @@ const mysql = require('mysql2');
 for (const name of ['log', 'warn', 'error', 'debug']) console[name] = () => {};
 
 let atCommit = 'ok';
-// what the questions about the row get, one after the other, the last one for ever: seconds since the row was made, 'none'
-// (no such row), 'locked', 'breaks', 'silent' (no answer at all) or 'broken' (an error of its own)
+// what the questions about the row get, one after the other, the last one for ever: a row ('here', or one with other
+// metadata), 'none' (no such row), 'locked', 'breaks', 'silent' (no answer at all) or 'broken' (an error of its own)
 let looks = [];
 const looked = []; // the questions that came
 let asking = [];   // the connections they came on
-const AGE = [{ catalog: 'def', schema: '', table: '', orgTable: '', name: 'age', orgName: 'age', characterSet: 63, columnLength: 21, columnType: 8, flags: 0, decimals: 0 }];
+const MINE = { feedbackId: 7, saveId: 'm-7' };
+const HERE = { metadata: '{"saveId":"m-7","device":"tablet"}' };
+const METADATA = [{ catalog: 'def', schema: '', table: '', orgTable: '', name: 'metadata', orgName: 'metadata', characterSet: 33, columnLength: 65535, columnType: 253, flags: 0, decimals: 0 }];
 function answerLook(connection, sql) {
     looked.push(sql);
     asking.push(connection);
@@ -25,7 +27,7 @@ function answerLook(connection, sql) {
     if (look === 'breaks') return connection.stream.destroy();
     if (look === 'locked') return connection.writeError({ code: 3572, message: 'Statement aborted because lock(s) could not be acquired immediately and NOWAIT is set.' });
     if (look === 'broken') return connection.writeError({ code: 1146, message: 'no such table' });
-    return connection.writeTextResult(look === 'none' ? [] : [{ age: String(look) }], AGE);
+    return connection.writeTextResult(look === 'none' ? [] : [look === 'here' ? HERE : look], METADATA);
 }
 const open = [];
 const server = mysql.createServer();
@@ -59,14 +61,15 @@ test.after(async () => {
 });
 
 function save(how, ...answers) {
-    atCommit = how;
+    const result = how.gives; // what other work than a sign off hands back, and then the commit breaks
+    atCommit = result ? 'breaks' : how;
     looks = answers;
     looked.length = 0;
     const steps = [], from = performance.now();
     let ended = 0;
     return new Promise((resolve) => {
         traceContext.runWith({ mark: (step) => steps.push(step) }, () => db.withTransaction(
-            (tx, finish) => tx.run('INSERT INTO feedback VALUES (1)', [], function (error) { finish(error, how === 'other work' ? 1 : { feedbackId: this.lastID }); }),
+            (tx, finish) => tx.run('INSERT INTO feedback VALUES (1)', [], function (error) { finish(error, result || { ...MINE, feedbackId: this.lastID }); }),
             (error, saved) => { ended++; resolve({ error, saved, steps, ms: performance.now() - from, ended: () => ended }); }));
     });
 }
@@ -74,12 +77,12 @@ function save(how, ...answers) {
 test('a commit that MySQL confirmed is saved', async () => {
     const { error, saved, steps } = await save('ok');
     assert.equal(error, null);
-    assert.deepEqual([saved, steps], [{ feedbackId: 7 }, ['committed']]);
+    assert.deepEqual([saved, steps], [MINE, ['committed']]);
 });
 
 test('the connection breaks at the commit and the row is there: saved, like every other save', async () => {
-    const { error, saved, steps } = await save('breaks', 0);
-    assert.deepEqual([error, saved, steps, looked.length], [null, { feedbackId: 7 }, ['committed'], 1]);
+    const { error, saved, steps } = await save('breaks', 'here');
+    assert.deepEqual([error, saved, steps, looked.length], [null, MINE, ['committed'], 1]);
     assert.match(looked[0], /WHERE id = 7 FOR SHARE NOWAIT$/, 'a read that sees the newest state and says when the row is locked');
 });
 
@@ -91,7 +94,7 @@ test('the connection breaks at the commit and there is no such row: not saved, a
 
 test('while the row is locked the old transaction is still open: nothing is said before it is over', async () => {
     asking = [];
-    const saved = await save('breaks', 'locked', 'locked', 'locked', 0);
+    const saved = await save('breaks', 'locked', 'locked', 'locked', 'here');
     assert.deepEqual([saved.error, saved.steps, looked.length], [null, ['committed'], 4]);
     const lost = await save('breaks', 'locked', 'breaks', 'none');
     assert.deepEqual([lost.error.commitUnknown, lost.steps, looked.length], [undefined, [], 3], 'a second break is only asked again');
@@ -100,43 +103,47 @@ test('while the row is locked the old transaction is still open: nothing is said
 });
 
 test('one question that MySQL never answers does not use up the time of the others', async () => {
-    const { error, saved, ms } = await save('breaks', 'silent', 'silent', 0);
-    assert.deepEqual([error, saved, looked.length], [null, { feedbackId: 7 }, 3]);
+    const { error, saved, ms } = await save('breaks', 'silent', 'silent', 'here');
+    assert.deepEqual([error, saved, looked.length], [null, MINE, 3]);
     assert.ok(ms > 110 && ms < 290, ms + ' ms');
     // and the last question does not go on after the time of the visitor
     const from = performance.now(), silent = () => ({ on() {}, query() {}, stream: { destroy() {} } });
-    assert.equal(await commitCheck.find(silent, 7, from, { forMs: 600, everyMs: 5, askMs: 400 }), null);
+    assert.equal(await commitCheck.find(silent, MINE, { forMs: 600, everyMs: 5, askMs: 400 }), null);
     assert.ok(performance.now() - from < 760, performance.now() - from + ' ms');
 });
 
-test('no answer in time: not known, the visitor waits no longer, and the end is found later', async () => {
+test('no answer in time: not known, the visitor waits no longer, and the end is found later', async (t) => {
+    const said = [];
+    t.mock.method(console, 'error', (...words) => { if (/refuses the question/.test(words[0])) said.push(words.join(' ')); });
     for (const nothing of ['silent', 'locked', 'breaks', 'broken']) {
         const { error, saved, steps, ms, ended } = await save('breaks', nothing);
         assert.equal(error.commitUnknown, true, nothing);
         assert.deepEqual([saved, steps], [undefined, ['commit_unknown']]);
         assert.ok(ms > 250 && ms < 900, `${nothing}: ${ms} ms`);
         assert.ok(!Object.keys(error).includes('later'), 'the route prints the error');
-        looks = [nothing === 'locked' ? 'none' : 1];
+        assert.deepEqual(said, nothing === 'broken' ? ['MySQL refuses the question whether a sign off was saved: no such table'] : [], 'an error that asking again does not cure is said once');
+        looks = [nothing === 'locked' ? 'none' : 'here'];
         assert.equal(await error.later.end, nothing === 'locked' ? 'not-saved' : 'saved');
         assert.deepEqual([error.later.feedbackId, ended()], [7, 1], 'the caller hears one end only');
     }
 });
 
-test('a row that is younger than the commit belongs to another visitor who got the same id after a crash', async () => {
-    const find = (sentAgoMs, age) => { looks = [age]; return commitCheck.find(connect, 7, performance.now() - sentAgoMs, { forMs: 40, everyMs: 5, askMs: 40 }); };
-    const connect = () => mysql.createConnection({ host: '127.0.0.1', port: server._server.address().port });
-    assert.deepEqual([await find(10000, 10), await find(10900, 10), await find(10000, 8), await find(10000, 0), await find(200, 0)], ['saved', 'saved', null, null, 'saved']);
-    assert.equal(await commitCheck.find(() => { throw new Error('no socket'); }, 7, performance.now(), { forMs: 20, everyMs: 5, askMs: 20 }), null);
+test('a row with another mark belongs to another visitor who got the same id after a crash: this one is not saved', async () => {
+    for (const metadata of ['{"saveId":"m-8"}', '{"pledge":"m-7"}', '{"saveId":"undefined"}', null]) {
+        const { error, saved } = await save('breaks', { metadata });
+        assert.deepEqual([error.commitUnknown, saved, looked.length], [undefined, undefined, 1], metadata);
+    }
+    assert.equal(await commitCheck.find(() => { throw new Error('no socket'); }, MINE, { forMs: 20, everyMs: 5, askMs: 20 }), null);
 });
 
 test('however many are not known, the server has one question open at a time and forgets none', async () => {
     let away = true, open = 0, most = 0;
     const connect = () => {
         most = Math.max(most, ++open);
-        return { on() {}, query(sql, params, callback) { if (!away) setImmediate(callback, null, [{ age: 5 }]); }, stream: { destroy() { open--; } } };
+        return { on() {}, query(sql, [id], callback) { if (!away) setImmediate(callback, null, [{ metadata: `{"saveId":"m-${id}"}` }]); }, stream: { destroy() { open--; } } };
     };
     commitCheck.LIMITS.later.askMs = 5;
-    const all = Array.from({ length: 30 }, (_, i) => commitCheck.follow(connect, i + 1, performance.now()));
+    const all = Array.from({ length: 30 }, (_, i) => commitCheck.follow(connect, { feedbackId: i + 1, saveId: 'm-' + (i + 1) }));
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.deepEqual([most, all.map((commit) => commit.answer)], [1, Array(30).fill(null)]);
     away = false;
@@ -145,7 +152,7 @@ test('however many are not known, the server has one question open at a time and
     // and each one ends by itself when MySQL never comes back
     away = true;
     commitCheck.LIMITS.later.forMs = 20;
-    assert.deepEqual(await Promise.all(all.map((commit, i) => commitCheck.follow(connect, i + 1, performance.now()).end)), Array(30).fill(null));
+    assert.deepEqual(await Promise.all(all.map((commit, i) => commitCheck.follow(connect, { feedbackId: i + 1, saveId: 'm-' + (i + 1) }).end)), Array(30).fill(null));
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.deepEqual([most, open], [1, 0]);
     Object.assign(commitCheck.LIMITS.later, { forMs: 1500, askMs: 100 });
@@ -157,30 +164,33 @@ test('however many are not known, the server has one question open at a time and
     assert.deepEqual(made, []);
 });
 
-test('whoever finds the answer first tells it, and nothing changes it after that', async () => {
+test('whoever finds the answer first tells it, and a later question without an answer does not take it away', async () => {
     const answers = [];
     const connect = () => ({ on() {}, query(sql, params, callback) { answers.push(callback); }, stream: { destroy() {} } });
     Object.assign(commitCheck.LIMITS.later, { everyMs: 1e6, askMs: 3000 });
-    const commit = commitCheck.follow(connect, 7, performance.now()), from = performance.now();
+    const commit = commitCheck.follow(connect, MINE), from = performance.now();
     await commit.look();
     assert.ok(answers.pop() && performance.now() - from < 1000, 'a visitor waits for this question, so it has the short limit');
     const slow = commit.look(), quick = commit.look();
-    answers[1](null, [{ age: 5 }]);
+    answers[1](null, [HERE]);
     await quick;
     assert.deepEqual([commit.answer, await commit.end], ['saved', 'saved']);
     answers[0](new Error('gone'));
     await slow;
-    await commit.look();
-    assert.deepEqual([commit.answer, answers.length], ['saved', 2], 'a known end is not asked for again');
+    assert.equal(commit.answer, 'saved');
+    const deleted = commit.look();
+    answers[2](null, []);
+    await deleted;
+    assert.deepEqual([commit.answer, await commit.end], ['not-saved', 'saved'], 'staff deleted the row after it was found');
     Object.assign(commitCheck.LIMITS.later, { everyMs: 5, askMs: 100 });
 });
 
 test('other work than a sign off cannot be looked for, and is told at once that it is not known', async () => {
-    const breaks = save('other work', 0);
-    atCommit = 'breaks';
-    const { error, steps, ms } = await breaks;
-    assert.deepEqual([error.commitUnknown, error.later, steps, looked.length], [true, null, ['commit_unknown'], 0]);
-    assert.ok(ms < 250, `${ms} ms`);
+    for (const gives of [1, { feedbackId: 7 }]) { // without its saveId a row cannot be told from the row of somebody else
+        const { error, steps, ms } = await save({ gives }, 'here');
+        assert.deepEqual([error.commitUnknown, error.later, steps, looked.length], [true, null, ['commit_unknown'], 0]);
+        assert.ok(ms < 250, `${ms} ms`);
+    }
 });
 
 test('a commit that MySQL answered with an error is not saved, and that is known', async () => {

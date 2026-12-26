@@ -4,9 +4,10 @@
 // saved: it gets the answer, the visitor number and the thank you email of the first one, which had none. Found not saved:
 // it is saved.
 // Only two hashes, that number, the id of the feedback and its trace are kept, in memory. The key of the hashes is made new
-// at every start. An entry ends when it is found not saved, after 15 minutes of looking, or 15 minutes after it was found
-// saved. Each one needs a save that nobody could check for 5 s, and saves go one at a time, so in these 30 minutes there
-// are never more than 400, a little over 1 MB.
+// at every start. An entry ends when it is found not saved, after about 15 minutes of looking, or 15 minutes after it was
+// found saved. Each one needs a save that nobody could check for 5 s, and saves go one at a time, so in these 30 minutes
+// there are about 400 at most, a little over 1 MB. With an hour in which every commit breaks and no question gets an
+// answer the looking takes longer, because the questions wait for each other: 541 entries, about 1.5 MB.
 // <Jun Kai start>
 const crypto = require('crypto');
 const traceContext = require('../../core/traceContext');
@@ -23,7 +24,7 @@ const small = (value) => String(value || '').trim().toLowerCase();
 // The visitor is the email and the name, as in the save. Without an email only the same words on the same device count
 function hashesOf({ email, name, pledge, answers, q1, q2, q3 }, req) {
     const words = hash([pledge, ...[q1, q2, q3, ...Object.entries(answers || {}).flat()].map((value) => answerText(value))]);
-    return { words, visitor: hash(small(email) ? [small(email), small(name)] : [small(name), plain(req.socket?.remoteAddress), words]) };
+    return { words, visitor: hash(small(email) ? [small(email), small(name)] : [small(name), plain(req.socket.remoteAddress), words]) };
 }
 
 // Asks MySQL now, when the first try of this visitor is not known. Called before the line of saves, so that nobody else

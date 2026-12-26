@@ -1342,7 +1342,9 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
             pledgeAnalysis = { sentiment: 'neutral', moderationStatus: 'approved', source: 'fallback' };
         }
 
+        const saveId = crypto.randomUUID(); // <Jun Kai/> a new one for every save, so commitCheck.js knows this row again
         const metadata = JSON.stringify({
+            saveId, // <Jun Kai/>
             device: device,
             theme: theme,
             retention: retention,
@@ -1392,7 +1394,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
                     console.debug(`📊 Feedback saved successfully - User: ${userId}, Feedback: ${feedbackId}`);
                     console.debug(`📝 Pledge: ${userData.pledge ? forLog(userData.pledge.length) + ' characters' : 'None'}`); // <Jun Kai/> never the words of a visitor
                     console.debug(`📅 Retention: ${retention}`);
-                    callback(null, { userId, feedbackId });
+                    callback(null, { userId, feedbackId, saveId }); // <Jun Kai/> saveId
                 });
             }
         );

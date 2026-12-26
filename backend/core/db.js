@@ -242,21 +242,21 @@ function withTransaction(work, done) {
             });
         };
         // <Jun Kai start>
-        // Only a sign off can be looked for, because only it hands back a feedbackId. Found: it goes on as after any other
-        // commit, or ends as not saved. Otherwise the error says commitUnknown, and its later is what follow() of
+        // Only a sign off can be looked for, because only it hands back a feedbackId and a saveId. Found: it goes on as after
+        // any other commit, or ends as not saved. Otherwise the error says commitUnknown, and its later is what follow() of
         // commitCheck.js gives: the server goes on looking for the end. It is not printed with the error
         const findOut = async (commitErr, result, sentAt) => {
-            const feedbackId = result?.feedbackId;
-            const answer = feedbackId ? await commitCheck.find(connect, feedbackId, sentAt) : null;
+            const canLook = Boolean(result?.feedbackId && result.saveId);
+            const answer = canLook ? await commitCheck.find(connect, result) : null;
             if (answer === 'saved') {
                 traceContext.note(trace, 'committed', result);
                 return done(null, result);
             }
             if (answer === null) {
                 commitErr.commitUnknown = true;
-                const later = feedbackId ? commitCheck.follow(connect, feedbackId, sentAt) : null;
+                const later = canLook ? commitCheck.follow(connect, result) : null;
                 Object.defineProperty(commitErr, 'later', { value: later });
-                traceContext.note(trace, 'commit_unknown', later && { feedbackId, end: later.end, waitedMs: performance.now() - sentAt });
+                traceContext.note(trace, 'commit_unknown', later && { feedbackId: later.feedbackId, end: later.end, waitedMs: performance.now() - sentAt });
             }
             done(commitErr);
         };

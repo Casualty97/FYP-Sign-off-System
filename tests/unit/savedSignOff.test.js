@@ -217,7 +217,7 @@ function cut(kiosk, there) {
     kiosk.look = there;
 }
 const GONE = /could not check whether your feedback was saved\. Please tell a staff member/;
-const HERE = () => [{ age: 1 }], NONE = () => [];
+const HERE = (id, metadata) => [{ metadata }], NONE = () => [];
 const rows = (kiosk) => kiosk.table.map((r) => [r.outcome, r.feedback_id, r.email_state]);
 const store = () => require('../../backend/features/trace/traceStore');
 const sheet = (kiosk) => page.rfSheet(kiosk.table[0]).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -367,6 +367,24 @@ test('found saved, and the visitor sends other words: a sign off of its own, nev
     assert.deepEqual([kiosk.commits, kiosk.mails.length], [2, 1]);
 });
 
+test('found saved, and staff deleted it before the second tap: the tap is saved, and nobody is thanked for nothing', async () => {
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    kiosk.look = NONE;
+    assert.equal((await signOff(kiosk)).status, 200);
+    assert.equal(kiosk.commits, 2);
+});
+
+test('every save has a mark of its own in its row, also when the form sends one', async () => {
+    const kiosk = open();
+    for (const name of ['Tan', 'Lim']) assert.equal((await signOff(kiosk, { name, email: name + '@example.com', saveId: 'from the form' })).status, 200);
+    const marks = [...kiosk.metadata.values()].map((metadata) => JSON.parse(metadata).saveId);
+    assert.ok(marks.length === 2 && marks[0] !== marks[1] && marks.every((mark) => /^[0-9a-f-]{36}$/.test(mark)), marks.join(' '));
+});
+
 test('found not saved after the visitor was told that it is not known: the next tap is saved', async () => {
     const kiosk = open();
     cut(kiosk);
@@ -377,6 +395,12 @@ test('found not saved after the visitor was told that it is not known: the next 
     assert.match(sheet(kiosk), /The server sent it an error: the save failed, or could not be checked at that moment\./, 'the visitor read "could not check"');
     assert.equal((await signOff(kiosk)).status, 200);
     assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.impact().saved, kiosk.impact().failed], [2, 1, 1, 1]);
+    // the same when the next visitor got the id of the first one, after a crash of MySQL
+    const crash = open();
+    cut(crash);
+    await signOff(crash);
+    crash.look = () => [{ metadata: JSON.stringify({ saveId: 'of the next visitor', pledge: 'I pledge' }) }];
+    assert.deepEqual([(await signOff(crash)).status, crash.commits, rows(crash)[0]], [200, 2, ['error', null, null]]);
     // also in the moment between the answer and the end of the entry
     const { remember, firstTry } = require('../../backend/features/feedback/openSignOffs'), tap = [{ name: 'Lim', email: 'lim@example.com' }, { socket: {} }];
     remember(...tap, { later: { feedbackId: 7, answer: 'not-saved', end: new Promise(() => {}) } });
@@ -504,6 +528,21 @@ test('with the recorder off a second tap is still not saved twice', async () => 
 });
 
 // ---- a row that could not be written ----
+
+test('a second write that hangs counts as not in the records until it is in', async () => {
+    open();
+    const { rowFor, unrecorded } = store();
+    const at = new Date(), write = rowFor(at), count = () => unrecorded(at.getTime(), at.getTime());
+    assert.equal(count(), 1);
+    await write(async () => {});
+    assert.equal(count(), 0);
+    let end;
+    const second = write(() => new Promise((resolve) => { end = resolve; }));
+    assert.equal(count(), 1);
+    end();
+    await second;
+    assert.equal(count(), 0);
+});
 
 test('a row whose write fails is kept and written once, and its email comes after it', async () => {
     let fails = 1;

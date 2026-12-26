@@ -111,7 +111,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 saveMs: gap('gate_passed', 'committed'), committedAt: new Date(steps.committed), outcome: 'saved_late', waitedBehind
             };
             // also when the first write failed: this one holds the whole row
-            written = write((again) => store.savedLate(late, again));
+            written = write(() => store.savedLate(late));
         }
 
         // Nobody could check the commit in time. answer: 'saved', 'not-saved', or null when it stays not known
