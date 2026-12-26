@@ -20,7 +20,7 @@ const FILL_EVERY_MS = 30 * 1000;
 const BATCH = 200;
 
 let ready = false;
-let checkedAt = 0;
+let checkedAt = -Infinity; // by performance.now(): with the clock of the PC, a clock that is set back stopped the asking
 let checking = null;
 
 function side() {
@@ -30,8 +30,8 @@ function side() {
 // Are the columns there? Asked again every minute until they are, so a database migrated while the server runs is
 // picked up without a restart
 function checkColumns() {
-    if (ready || checking || Date.now() - checkedAt < RECHECK_MS) return checking || Promise.resolve(ready);
-    checkedAt = Date.now();
+    if (ready || checking || performance.now() - checkedAt < RECHECK_MS) return checking || Promise.resolve(ready);
+    checkedAt = performance.now();
     checking = side().query(
         `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'
