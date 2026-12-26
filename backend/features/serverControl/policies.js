@@ -333,7 +333,7 @@ function normalize(input, previous = {}) {
 
 module.exports = {
     TYPES, SPECIFICITY, TYPE_LABEL,
-    actionOf, isEnabled, parseTime, numberList, localYmd, appliesOn, windowOn, winnerAt, timeline, transitions,
+    FIELDS, actionOf, isEnabled, parseTime, numberList, localYmd, appliesOn, windowOn, winnerAt, timeline, transitions,
     decide, offReason, status, wakeTimes, preview, rank, insertIndex, place, beatenBy, defaultOrder, placementReason, normalize, overlaps, COLORS
 };
 // <Jun Kai end>

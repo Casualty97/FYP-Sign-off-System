@@ -83,7 +83,7 @@ test('a pass saves through the real save signature, keeps nothing, and is used a
     assert.equal(calls.save, 1, 'the timer does not save again within the hour');
     assert.equal(reused.state, 'ok');
     assert.equal(reused.ms, null);
-    assert.equal(reused.summary, 'A test sign off was saved and undone at 14:00');
+    assert.equal(reused.summary, 'A test sign off was saved and undone at 2:00 pm');
     assert.equal(reused.detail.reused, true);
     assert.equal(reused.detail.testedAt, new Date(START).toISOString(), 'a reused pass keeps the time its test save ran');
     tick(2000);
@@ -97,6 +97,17 @@ test('Check now always saves again', async () => {
     await check.run({ trigger: 'button' });
     await check.run({ trigger: 'button' });
     assert.equal(calls.save, 3);
+});
+
+test('after the clock was set back a pass is never used again: its age is not known', async () => {
+    const { check, calls, tick } = fakes();
+    await check.run({ trigger: 'timer' });
+    tick(-24 * 3600000);
+    const back = await check.run({ trigger: 'timer' });
+    assert.equal(calls.save, 2);
+    assert.notEqual(back.detail.reused, true);
+    tick(60000);
+    assert.equal((await check.run({ trigger: 'timer' })).detail.reused, true, 'the pass from after the change is');
 });
 
 test('the check after a kiosk fix always saves again, so an older pass never counts for it', async () => {

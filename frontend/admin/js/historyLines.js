@@ -19,6 +19,7 @@ const HISTORY_TYPES = {
     hibernate: ['Hibernated the PC (Stop button)', 'warn', 'power'],
     off: ['Off hours started (recorded)', 'warn', 'schedule'], on: ['On hours started', 'ok', 'schedule'],
     start: ['Starting the kiosk', 'muted', 'schedule'], 'start-ok': ['Kiosk started', 'ok', 'schedule'], 'start-failed': ['Kiosk start failed', 'down', 'schedule'],
+    opened: ['Kiosk page opened', 'ok', 'schedule'], closed: ['Kiosk page closed', 'warn', 'schedule'],
     mode: ['Mode changed', 'muted', 'schedule'], history: ['Older History not readable', 'warn', 'schedule']
 };
 
@@ -44,7 +45,7 @@ function scheduleHistoryEscape(text) {
 function scheduleHistoryRow(event, year = new Date().getFullYear()) {
     const { label, tone } = scheduleHistoryLine(event);
     const date = new Date(event.at);
-    const when = date.toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, ...(date.getFullYear() === year ? {} : { year: 'numeric' }) });
+    const when = date.toLocaleString('en-SG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', ...(date.getFullYear() === year ? {} : { year: 'numeric' }) });
     return `<li>
                     <span class="ui-time">${scheduleHistoryEscape(when)}</span>
                     <span class="ui-type"><span class="history-dot is-${tone}" aria-hidden="true"></span>${scheduleHistoryEscape(label)}${event.dryRun ? ' (dry run)' : ''}</span>

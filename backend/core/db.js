@@ -99,31 +99,36 @@ const answers = () => guardReads().answers();
 // <Jun Kai end>
 
 // =================== 2. DATABASE CONNECTION TEST =================== 
-// Test connection on startup; retry a few times before giving up (MySQL may still be waking up)
+// Test connection on startup
 // <Jun Kai start>
-// A server that gives up here ends, startAll.js then stops the other server too, and nothing starts them again. After
-// a power cut Windows can sign in while MySQL is still starting, so a MySQL that does not answer yet is waited for 5
-// minutes instead of 30 seconds. A MySQL that answers with an error (wrong password, no such database) will not get
-// better by waiting: that still ends after 6 tries.
-const { NOT_ANSWERING } = require('./dbErrors');
-const WAIT_FOR_MYSQL_MS = 5 * 60 * 1000;
-const firstTryAt = Date.now();
-// <Jun Kai end>
-function testConnection(attempt = 1) {
+// A MySQL that does not answer yet is waited for without an end: after a power cut or a wake up Windows can sign in long
+// before MySQL runs, and a server that ended here stayed off when MySQL came. Nobody asks here how long it has been,
+// because a PC that slept or a clock that was set would give a wrong answer. A fault that somebody has to repair, such as
+// a wrong login, ends the server after 6 tries in a row. Those tries begin again when MySQL goes away in between: what it
+// said before says nothing about the one that comes back.
+const TRY_EVERY_MS = 5000;
+const { comesBack, errorText } = require('./dbErrors');
+let reached = false; // the database has taken a connection since this server started
+let refusals = 0; // told so far. A MySQL that changes between the two kinds of fault for hours does not fill the log
+function testConnection(waited = 0, refused = 0) {
     pool.getConnection((err, connection) => {
         if (!err) {
-            console.log('✅ Connected to MySQL database:', process.env.DB_NAME || 'dp_kiosk_db');
+            reached = true;
+            const minutes = Math.round(performance.now() / 60000);
+            console.log('✅ Connected to MySQL database:', process.env.DB_NAME || 'dp_kiosk_db',
+                ...(waited ? [`(it answered ${minutes ? `${minutes} min` : 'less than a minute'} after this server started)`] : []));
             connection.release();
             return;
         }
-        // <Jun Kai start>
-        const starting = NOT_ANSWERING.includes(err.code);
-        const again = starting ? Date.now() - firstTryAt < WAIT_FOR_MYSQL_MS : attempt < 6;
-        // every try at first, then one line a minute while MySQL is waited for
-        if (attempt <= 6 || attempt % 12 === 0 || !again) {
-            console.error(`❌ Error connecting to MySQL database (attempt ${attempt}${starting ? ', MySQL is not answering yet: trying for 5 minutes' : '/6'}):`, err.message);
+        if (comesBack(err)) {
+            // the first tries, then one line about every minute. Only the first ones are errors: a long wait is one fault
+            if (waited < 3) console.error('❌ Error connecting to MySQL database (MySQL is not answering yet, it is tried until it answers):', errorText(err));
+            else if (waited % 12 === 11) console.log(`⏳ Still waiting for MySQL (${errorText(err)}). Please check that MySQL Server is running.`);
+            // a script that has nothing else to do may end meanwhile, a server has its port open
+            return setTimeout(testConnection, TRY_EVERY_MS, waited + 1, 0).unref();
         }
-        if (again) return setTimeout(() => testConnection(attempt + 1), 5000);
+        if (refused === 5 || refusals++ < 5) console.error(`❌ Error connecting to MySQL database (attempt ${refused + 1}/6):`, errorText(err));
+        if (refused < 5) return setTimeout(testConnection, TRY_EVERY_MS, waited, refused + 1);
         // <Jun Kai end>
         console.error('   Please check:');
         console.error('   1. MySQL Server is running');
@@ -285,6 +290,7 @@ module.exports = {
     sidePool,
     pools,
     onNewPool,
+    reached: () => reached,
     guardReads,
     round,
     late,

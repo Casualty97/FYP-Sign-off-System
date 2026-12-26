@@ -132,7 +132,6 @@ function recommend({ now, hours, list, hoursKnown = true, evidence, archiveRuns,
     };
 }
 
-const FEEDBACK_SQL = `SELECT created_at FROM feedback WHERE created_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY AND created_at <= ?`;
 const WATCH_SQL = `SELECT checked_at AS at, check_key, status FROM health_check_results
     WHERE check_key IN ('database', 'kiosk') AND checked_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND checked_at <= ?`;
 const SNAP_SQL = `SELECT taken_at AS at, meant_open FROM maintenance_snapshots WHERE taken_at >= ? - INTERVAL ${EVIDENCE_DAYS} DAY - INTERVAL 1 HOUR AND taken_at <= ?`;
@@ -143,15 +142,15 @@ const query = async (sql, params) => (await require('../../core/db').sidePool('o
 // no hour has a known open state; any other failure fails the whole read
 async function loadRows({ run = query, now = Date.now() } = {}) {
     const at = new Date(now);
-    const [feedback, watch, snaps] = await Promise.all([
-        run(FEEDBACK_SQL, [at, at]),
+    const [times, watch, snaps] = await Promise.all([
+        outlook.signOffTimes(run, at),
         run(WATCH_SQL, [at, at]),
         run(SNAP_SQL, [at, at]).catch((error) => {
             if (reliability.notMigrated(error)) return null;
             throw error;
         })
     ]);
-    return { at: now, times: feedback.map((r) => r.created_at), rounds: reliability.roundsOf(watch), snaps };
+    return { at: now, times, rounds: reliability.roundsOf(watch), snaps };
 }
 
 // the rows are read again at most every 10 minutes (outlook.outlooker); the answer itself is worked out on every

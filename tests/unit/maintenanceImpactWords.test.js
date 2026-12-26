@@ -23,7 +23,7 @@ test('a quiet incident says nobody sent a sign off, and never turns it into miss
     const out = words.during(base(), ctx);
     assert.equal(out.lead, 'No visitor sign off was recorded while this incident was open.');
     assert.deepEqual(out.soft, [words.QUIET]);
-    assert.ok(out.lines.includes('The kiosk was meant to be open the whole time. 2 of 2 tablets were online.'));
+    assert.ok(out.lines.includes('The kiosk was meant to be open the whole time. 2 of 2 known devices had the feedback page open.'));
     assert.ok(!JSON.stringify(out).match(/missed|lost \d|would have/i));
 });
 
@@ -58,10 +58,10 @@ test('a read cut at its row limit says "at least", and a day long incident says 
 
 test('open and closed time, and a changing tablet count, are worded from the snapshots', () => {
     assert.equal(words.opening({ openMs: 30 * MIN, closedMs: 30 * MIN, unknownMs: 0, tabletsMin: 1, tabletsMax: 2, tabletsKnown: 2 }, ctx),
-        'The kiosk was meant to be open for 30 min and closed for 30 min. Between 1 and 2 of 2 tablets were online.');
+        'The kiosk was meant to be open for 30 min and closed for 30 min. Between 1 and 2 of 2 known devices had the feedback page open.');
     assert.equal(words.opening({ openMs: 0, closedMs: 60 * MIN, unknownMs: 0, tabletsMin: null, tabletsMax: null, tabletsKnown: null }, ctx), 'The kiosk was closed the whole time.');
     assert.equal(words.opening({ openMs: 20 * MIN, closedMs: 0, unknownMs: 40 * MIN, tabletsMin: 1, tabletsMax: 1, tabletsKnown: 1 }, ctx),
-        'The kiosk was meant to be open for 20 min, and it is not recorded for 40 min. 1 of 1 tablet was online.');
+        'The kiosk was meant to be open for 20 min, and it is not recorded for 40 min. 1 of 1 known device had the feedback page open.');
     assert.equal(words.opening(null, ctx), 'Whether the kiosk was meant to be open then is not recorded.');
 });
 
@@ -76,7 +76,7 @@ test('parts that are not recorded say so instead of showing zero', () => {
 test('a kiosk server incident words its proof by the kiosk server or a wall screen, and the tablets apart', () => {
     const counts = { received: 3, saved: 2, limit: 0, failed: 1, emailsSent: 0, emailsFailed: 0, slowestMs: null };
     const out = words.during(base({ server: 'kiosk', tabletsSaved: 2, during: counts }), ctx);
-    assert.ok(out.lines.includes('The tablets kept working: 2 sign offs were saved through the main server, which does not need the kiosk server.'));
+    assert.ok(out.lines.includes('The feedback page kept working: 2 sign offs were saved through the main server, which does not need the kiosk server.'));
     const after = (firstSignOff) => ({ end: new Date(T).toISOString(), lookedMs: 60 * MIN, walksKnown: false, failedBefore: 0, signOffsKnown: true, firstSignOff, firstPassedCheck: null });
     assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after({ at: new Date(T + 4 * MIN).toISOString(), afterMs: 4 * MIN, email: 'sent', via: 'wall' }) }), ctx),
         ['A visitor\'s leaf reached a wall screen 4 min after it ended (16:14). The wall screens load their leaves from the kiosk server.']);
@@ -157,11 +157,11 @@ test('a save that ended late is worded apart from the failed ones', () => {
 
 test('the time with no tablet count is said, and only then', () => {
     const o = { openMs: 60 * MIN, closedMs: 0, unknownMs: 0, tabletsMin: 2, tabletsMax: 2, tabletsKnown: 2 };
-    assert.equal(words.opening({ ...o, tabletsUnknownMs: 0 }, ctx), 'The kiosk was meant to be open the whole time. 2 of 2 tablets were online.');
+    assert.equal(words.opening({ ...o, tabletsUnknownMs: 0 }, ctx), 'The kiosk was meant to be open the whole time. 2 of 2 known devices had the feedback page open.');
     assert.equal(words.opening({ ...o, tabletsUnknownMs: 25 * MIN }, ctx),
-        'The kiosk was meant to be open the whole time. 2 of 2 tablets were online. Whether the tablets were online is not known for 25 min.');
+        'The kiosk was meant to be open the whole time. 2 of 2 known devices had the feedback page open. Whether a device had it open is not known for 25 min.');
     assert.equal(words.opening({ ...o, tabletsMin: null, tabletsMax: null, tabletsKnown: null, tabletsUnknownMs: 60 * MIN }, ctx),
-        'The kiosk was meant to be open the whole time. Whether the tablets were online is not recorded.');
+        'The kiosk was meant to be open the whole time. Whether a device had the feedback page open is not recorded.');
 });
 
 test('a passed check that reused a save test from before the end is not worded as proof', () => {

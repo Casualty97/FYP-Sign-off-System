@@ -70,8 +70,11 @@ async function hold(t, name, ms = 0) {
 }
 async function whileHeld(t, name, work) {
     const letGo = await hold(t, name);
-    assert.throws(() => fs.readFileSync(at(name)), { code: 'EBUSY' }, 'the file is really held');
-    try { await work(); } finally { await letGo(); }
+    // the check stands inside the try: a holder that nobody ends would keep this test file running for ever
+    try {
+        assert.throws(() => fs.readFileSync(at(name)), { code: 'EBUSY' }, 'the file is really held (on Windows not from Git Bash as administrator: there a held file can be read)');
+        await work();
+    } finally { await letGo(); }
 }
 
 function press(store, body) {

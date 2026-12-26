@@ -92,7 +92,15 @@ function newScheduler() {
     return require(file);
 }
 const session = { user: { id: 1, username: 'tester', role: 'system_admin' } };
-function send(method, url, body = {}, query = {}) {
+// a change is sent like a page does that has just read the list: with the key of what it saw (policyChanges.newer)
+function seenBy(method, url) {
+    const id = Number(url.split('/')[2]);
+    if (!url.startsWith('/server-schedules/') || method === 'GET' || url.endsWith('/again')) return {};
+    const { key, schedules } = require('../../backend/features/serverControl/policyChanges').forPage(control.readSchedulesConfig().schedules);
+    return { seen: id ? schedules.find((p) => p.id === id)?.key : key };
+}
+function send(method, url, change = {}, query = {}) {
+    const body = { ...seenBy(method, url), ...change };
     return new Promise((resolve, reject) => {
         const finished = [];
         const req = { method, url, originalUrl: url, body, query, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {}, sessionID: 'one', session, get() { return undefined; } };
@@ -621,7 +629,7 @@ test('a file that was only held while the server started is saved later without 
     assert.deepEqual([names().length, data(MODE).mode], [2, 'manual']);
 });
 
-test('the same mode saved again keeps Close kiosk and writes no History line; a switch of the mode takes the mark away', async () => {
+test('the same mode saved again keeps Close kiosk and writes no History line; a switch of the mode keeps it too, until Start kiosk', async () => {
     scene();
     mode('manual', { kioskClosed: { by: 'boss' } });
     control.readModeConfig();
@@ -629,7 +637,10 @@ test('the same mode saved again keeps Close kiosk and writes no History line; a 
     assert.equal((await send('POST', '/server/mode', { mode: 'manual' })).status, 200);
     assert.deepEqual([data(MODE).kioskClosed, events()], [{ by: 'boss' }, ['mode']]);
     for (const next of ['auto', 'manual']) assert.equal((await send('POST', '/server/mode', { mode: next })).status, 200);
-    assert.deepEqual([data(MODE).kioskClosed, events()], [undefined, ['mode', 'mode', 'mode']]);
+    // whether the switch opened or closed the kiosk page depends on the time of day here: operatingHoursTruth.test.js has those lines
+    assert.deepEqual([data(MODE).kioskClosed, events().filter((type) => type === 'mode')], [{ by: 'boss' }, ['mode', 'mode', 'mode']]);
+    assert.equal((await send('POST', '/server/start')).body.opened, true);
+    assert.equal(data(MODE).kioskClosed, undefined);
 });
 
 test('the History keeps its lines, and off hours are written down once, whatever happens to its file', async (t) => {
@@ -756,7 +767,7 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     page.showNotification = (words) => seen.toasts.push(words);
     page.checkServerStatus = () => {}; // it asks whether the kiosk server answers
     const settle = async () => { for (let i = 0; i < 60; i++) await new Promise(setImmediate); };
-    const open = async () => { page.loadServerMode(); page.loadSchedules(); await settle(); };
+    const open = async () => { page.loadSchedules(); await settle(); };
     const show = (...ids) => ids.map((id) => (elements[id].hidden ? null : elements[id].textContent || elements[id].innerHTML));
     const NOTES = ['policies-problem', 'policies-again', 'mode-problem', 'mode-again'];
 
@@ -765,7 +776,7 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     put(POLICIES, { schedules: [policy(1, 'Lunch', { action: 'stop', schedule_type: 'specific_date', specific_date: '2026-12-01' }), policy(2, 'Day', { start_time: '00:00', end_time: '00:00' })] });
     await send('POST', '/server-schedules', NEW);
     await open();
-    assert.deepEqual([show('policies-problem', 'policies-again', 'mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].checked, elements['mode-status'].textContent], [[null, null, null], true, true, 'Automatic mode']);
+    assert.deepEqual([show('policies-problem', 'policies-again', 'mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].checked, elements['mode-status'].textContent], [[null, null, null], true, true, 'Automatic mode: on']);
     assert.match(elements['policy-list'].innerHTML, /Lunch/);
 
     put(POLICIES, '{"cut');
@@ -814,10 +825,12 @@ test('the Operating Hours page says what is not known, offers the buttons, and l
     assert.deepEqual([elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden, elements['policy-mode'].textContent], [false, true, 'Mode not known', true, 'Not known']);
     assert.deepEqual([elements['automation-next-stop-hint'].textContent, elements['automation-state'].innerHTML], ['The mode is not known', '<span class="ui-dot"></span>Not known']);
     assert.match(elements['policy-calendar'].innerHTML, /The mode is not known, so no policy runs now/);
+    assert.equal(elements['now-controls'].hidden, true, 'Start and Close are not offered while the mode is not known');
     page.saveModeAgain('manual');
     await settle();
+    assert.equal(elements['now-controls'].hidden, false, 'manual mode shows them under Right now');
     assert.equal(seen.toasts.at(-1), 'Manual mode is saved', 'nobody knows which mode it was');
-    assert.deepEqual([data(MODE).mode, show('mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden], ['manual', [null], true, false, 'Manual mode', false]);
+    assert.deepEqual([data(MODE).mode, show('mode-problem'), elements['mode-again'].hidden, elements['auto-mode-toggle'].disabled, elements['mode-status'].textContent, elements['manual-controls'].hidden], ['manual', [null], true, false, 'Automatic mode: off', false]);
     // the server runs and its file breaks: the same mode is no switch, the other one is
     put(MODE, '{"cut');
     await open();

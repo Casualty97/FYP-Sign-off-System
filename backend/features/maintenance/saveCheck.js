@@ -4,17 +4,15 @@
 // that the live settings accept a sign off and that every insert of the save works. It does not prove the route itself,
 // the commit, the wall or the email.
 const crypto = require('crypto');
+const { clock } = require('../../core/clock');
 
 // a rolled back insert still uses up its id, so a passed check is used again for an hour; a failed one is tried each run
 const EVERY_MS = 60 * 60 * 1000;
 // the save decrypts every visitor's email to find a returning visitor, so it gets longer than the other steps
 const GUARD_MS = 15 * 1000;
 const DEVICE = 'save-check';
-const SGT_MS = 8 * 60 * 60 * 1000;
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
-const pad = (n) => String(n).padStart(2, '0');
-const clock = (ms) => { const d = new Date(ms + SGT_MS); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 const elapsed = (start) => Math.round(Number(process.hrtime.bigint() - start) / 1e6);
 const result = (state, ms, summary, detail = null) => ({ state, ms, summary, detail });
 const reason = (error) => String((error && (error.code || error.message)) || 'unknown error').slice(0, 120);
@@ -127,7 +125,8 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
     // trigger 'button' (Check now) and 'fix' (the check after a kiosk fix, aiops/verifyFix.js) always save again; the
     // timer uses a pass from the last hour
     async function run({ trigger } = {}) {
-        if (last && last.result.state === 'ok' && trigger !== 'button' && trigger !== 'fix' && now() - last.at < everyMs) {
+        const age = last ? now() - last.at : -1; // below 0: the clock was set back, so nobody knows how old the pass is
+        if (last && last.result.state === 'ok' && trigger !== 'button' && trigger !== 'fix' && age >= 0 && age < everyMs) {
             return { ...last.result, ms: null, summary: `${last.result.summary} at ${clock(last.at)}`, detail: { ...last.result.detail, reused: true } };
         }
         if (running) return result('down', null, 'The last save check has still not finished');

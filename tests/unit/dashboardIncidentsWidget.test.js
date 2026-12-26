@@ -29,6 +29,7 @@ async function rowsOf(open, closed) {
     await context.widgets.load(context.widgets.needsOf(it));
     const html = context.widgets.html(it, { w: 600, h: 400 }, 'Incidents');
     assert.equal(asked.length, 2);
+    assert.equal(html.split('<div class="wg-item" data-open-incident=').length - 1, open.length + closed.length, 'a click on a row opens its incident');
     return [...html.matchAll(/<i class="is-(\w+)"[^>]*><\/i><div><strong title="([^"]*)">.*?<\/strong><span title="([^"]*)">/g)].map((m) => m.slice(1));
 }
 
@@ -41,6 +42,6 @@ test('the last closed incident is called closed, whatever closed it, and a false
     const unseen = { ...closed, title: 'Database down', closing: { reason: 'database-back', endKnown: false } };
     assert.deepEqual(await rowsOf([], [unseen]), [['soft', 'Database down', 'Last failed check 5 min ago']]);
     assert.deepEqual(await rowsOf([], [{ ...unseen, verdict: 'false-alarm' }]), [['soft', 'Database down', 'False alarm, last failed check 5 min ago']]);
-    assert.deepEqual(await rowsOf([{ title: 'CPU busy', severity: 'warn', opened_at: '2026-12-23T01:00:00Z' }], [closed]), [['amber', 'CPU busy', 'Attention · opened 5 min ago'], ['soft', 'Kiosk server down', 'Closed 5 min ago']]);
+    assert.deepEqual(await rowsOf([{ title: 'CPU busy', severity: 'warn', opened_at: '2026-12-23T01:00:00Z' }], [closed]), [['amber', 'CPU busy', 'Needs a look · 5 min ago'], ['soft', 'Kiosk server down', 'Closed 5 min ago']]);
 });
 // <Jun Kai end>

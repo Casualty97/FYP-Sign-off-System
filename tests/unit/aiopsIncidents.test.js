@@ -449,6 +449,24 @@ test('an onOpen that fails or throws is logged and never stops the check', async
     }
 });
 
+test('a mail incident takes the newest answer of the check, because its steps follow from it', async () => {
+    const { engine, store, plant, advance } = setup();
+    const mail = (summary, over = {}) => anomaly({ detector: 'services', kind: 'down', subject: 'email', title: 'Mail login failing', explanation: summary, evidence: { summary }, ...over });
+    const now = async (one) => { plant(one); await engine.tick(); advance(5 * MINUTE); return (await store.list({}))[0]; };
+    assert.deepEqual((await now(mail('Cannot reach the mail server'))).evidence, { summary: 'Cannot reach the mail server' });
+    const next = await now(mail('Cannot log in to the mail server'));
+    assert.deepEqual([next.evidence.summary, next.explanation, next.occurrences], ['Cannot log in to the mail server', 'Cannot log in to the mail server', 2]);
+    assert.equal((await now(mail('x', { evidence: {} }))).evidence.summary, 'Cannot log in to the mail server', 'an answer without words changes nothing');
+    // a refused sign in stays known when a later answer is about the network, whatever comes after that
+    const net = await now(mail('Cannot reach the mail server'));
+    assert.deepEqual(net.evidence, { summary: 'Cannot reach the mail server', refused: true });
+    assert.equal((await now(mail('The mail server asks to try again later'))).evidence.refused, true);
+    // every other incident keeps the facts of its opening
+    const db = setup();
+    for (const summary of ['first', 'second']) { db.plant(anomaly({ detector: 'services', kind: 'down', subject: 'database', evidence: { summary } })); await db.engine.tick(); db.advance(5 * MINUTE); }
+    assert.equal((await db.store.list({}))[0].evidence.summary, 'first');
+});
+
 test('the incident shows the worst state seen: a higher value or severity replaces the text, a lower one does not', async () => {
     const { engine, store, plant, advance } = setup();
     plant(anomaly());
@@ -922,7 +940,7 @@ test('a database outage is saved as one incident that is already over, with the 
     assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'down', 'database', 'critical', 'resolved', 'auto', 1]);
     assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(20 * MINUTE), at(21 * MINUTE)]);
     assert.equal(row.title, 'Database down for 21 minutes');
-    assert.match(row.explanation, /from 10:00 to 10:21 Singapore time \(21 failed checks\)\./);
+    assert.match(row.explanation, /from 10:00 am to 10:21 am Singapore time \(21 failed checks\)\./);
     assert.match(row.explanation, /could not save its test row 4 times/);
     assert.match(row.explanation, /Last error: connect ECONNREFUSED 127\.0\.0\.1:3306$/);
     const e = row.evidence;
@@ -932,8 +950,8 @@ test('a database outage is saved as one incident that is already over, with the 
 
     // the PC went to sleep during the outage, so the time the database answered again is not known
     const asleep = await s.store.get(await s.engine.recordOutage({ since: START + 2 * DAY, until: START + 2 * DAY + 5 * MINUTE, lastFailedAt: START + 2 * DAY + 5 * MINUTE, failures: 6, endKnown: false }));
-    assert.equal(asleep.title, 'Database down (last failed check 10:05)');
-    assert.match(asleep.explanation, /The last failed check was at 10:05, then the server stopped or the PC went to sleep/);
+    assert.equal(asleep.title, 'Database down (last failed check 10:05 am)');
+    assert.match(asleep.explanation, /The last failed check was at 10:05 am, then the server stopped or the PC went to sleep/);
     assert.doesNotMatch(asleep.explanation, /test row|Last error/, 'no path failures and no message, so no sentence for them');
     assert.equal(await s.engine.recordOutage({ since: START, until: START - MINUTE }), null, 'an end before the start is refused');
     assert.equal(await s.engine.recordOutage(null), null);
@@ -944,35 +962,35 @@ test('two times that are not on the same day in Singapore each get their date, a
     const outage = async (since, until, more = {}) => s.store.get(await s.engine.recordOutage({ since, until, lastFailedAt: until - MINUTE, failures: 9, endKnown: true, ...more }));
     // START is 10:00 am on 11 Nov 2026 in Singapore, 2:00 am in UTC
     const long = await outage(START, START + 26 * HOUR);
-    assert.match(long.explanation, / from 10:00 on 11 Nov 2026 to 12:00 on 12 Nov 2026 Singapore time \(9 failed checks\)\./);
+    assert.match(long.explanation, / from 10:00 am on 11 Nov 2026 to 12:00 pm on 12 Nov 2026 Singapore time \(9 failed checks\)\./);
     assert.equal(long.title, 'Database down for 26 hours');
     assert.equal(long.evidence.minutes, 1560);
     // over midnight in Singapore: short, but not on one day
     const night = START + 13.9 * HOUR + 7 * 24 * HOUR;
     const over = await outage(night, night + 12 * MINUTE);
     assert.equal(over.title, 'Database down for 12 minutes');
-    assert.match(over.explanation, / from 23:54 on 18 Nov 2026 to 00:06 on 19 Nov 2026 Singapore time /);
+    assert.match(over.explanation, / from 11:54 pm on 18 Nov 2026 to 12:06 am on 19 Nov 2026 Singapore time /);
     // the same day in Singapore over midnight in UTC, and 24 hours apart to the minute
     const morning = START + 21.5 * HOUR + 9 * 24 * HOUR;
-    assert.match((await outage(morning, morning + HOUR)).explanation, / from 07:30 to 08:30 Singapore time /);
+    assert.match((await outage(morning, morning + HOUR)).explanation, / from 7:30 am to 8:30 am Singapore time /);
     const day = await outage(START + 20 * 24 * HOUR, START + 21 * 24 * HOUR);
-    assert.match(day.explanation, / from 10:00 on 1 Dec 2026 to 10:00 on 2 Dec 2026 Singapore time /);
+    assert.match(day.explanation, / from 10:00 am on 1 Dec 2026 to 10:00 am on 2 Dec 2026 Singapore time /);
     // the end is not known: the last failed check is the second time
     const lost = await outage(START + 30 * 24 * HOUR, START + 32 * 24 * HOUR, { endKnown: false });
-    assert.equal(lost.title, 'Database down (last failed check 09:59 on 13 Dec 2026)');
-    assert.match(lost.explanation, / from 10:00 on 11 Dec 2026 Singapore time\. The last failed check was at 09:59 on 13 Dec 2026, then /);
+    assert.equal(lost.title, 'Database down (last failed check 9:59 am on 13 Dec 2026)');
+    assert.match(lost.explanation, / from 10:00 am on 11 Dec 2026 Singapore time\. The last failed check was at 9:59 am on 13 Dec 2026, then /);
     for (const [minutes, text] of [[120, '120 minutes'], [121, '2 hours 1 minute'], [185, '3 hours 5 minutes'], [180, '3 hours']]) {
         const since = START + 40 * 24 * HOUR + minutes * 24 * HOUR;
         assert.equal((await outage(since, since + minutes * MINUTE)).title, `Database down for ${text}`);
     }
     // the times are cut to the minute, so the length is the one between the two times that are shown
-    for (const [from, seconds, text, shown] of [[0, 3576, '59 minutes', '10:00 to 10:59'], [0, 7236, '120 minutes', '10:00 to 12:00'], [50, 7230, '2 hours 1 minute', '10:00 to 12:01'], [50, 70, '2 minutes', '10:00 to 10:02'], [10, 30, '1 minute', '10:00 to 10:00']]) {
+    for (const [from, seconds, text, shown] of [[0, 3576, '59 minutes', '10:00 am to 10:59 am'], [0, 7236, '120 minutes', '10:00 am to 12:00 pm'], [50, 7230, '2 hours 1 minute', '10:00 am to 12:01 pm'], [50, 70, '2 minutes', '10:00 am to 10:02 am'], [10, 30, '1 minute', '10:00 am to 10:00 am']]) {
         const since = START + 300 * DAY + seconds * DAY + from * 1000, row = await outage(since, since + seconds * 1000);
         assert.deepEqual([row.title, row.evidence.minutes === Math.max(1, Math.floor((from + seconds) / 60))], [`Database down for ${text}`, true]);
         assert.ok(row.explanation.includes(` from ${shown} Singapore time `), row.explanation);
     }
     const back = await s.store.get(await s.engine.recordPutBack({ since: night, until: night + 12 * MINUTE, from: '7', to: '8', check: 'regression', summary: 'x', tried: true }));
-    assert.match(back.explanation, /started at 23:54 on 18 Nov 2026 Singapore time\. .* so the installer put build 7 back at 00:06 on 19 Nov 2026\./);
+    assert.match(back.explanation, /started at 11:54 pm on 18 Nov 2026 Singapore time\. .* so the installer put build 7 back at 12:06 am on 19 Nov 2026\./);
 });
 
 test('an outage soon after another reopens it, an open one is closed, and the same outage is never saved twice', async () => {
@@ -1221,7 +1239,7 @@ test('a restart by startAll.js is saved as one warning that is already over, in 
     assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'restarted', 'admin', 'warn', 'resolved', 'auto', 1]);
     assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(3000), at(3000)]);
     assert.equal(row.title, 'Admin server stopped and was started again by itself');
-    assert.equal(row.explanation, 'The admin server stopped by itself at 10:00 Singapore time (exit code 1). startAll.js started it again 3 seconds later. '
+    assert.equal(row.explanation, 'The admin server stopped by itself at 10:00 am Singapore time (exit code 1). startAll.js started it again 3 seconds later. '
         + 'In that time the tablets could not reach it, so visitors could not give feedback, and the admin pages and the health checks were not available. '
         + 'The admin server was still running a minute after that start, so the restart worked. How it stopped: backend/server.js ended (code 1).');
     assert.deepEqual(row.evidence, {
@@ -1239,7 +1257,7 @@ test('a restart that did not last says so, the signal and the tries are named, a
     const s = setup();
     const lost = await s.store.get(await s.engine.recordRestart({ since: START + 2 * DAY, until: START + 2 * DAY + 75 * 1000, code: null, signal: 'SIGKILL', attempts: 3, held: false }));
     assert.equal(lost.title, 'Admin server stopped, and its restart did not last');
-    assert.match(lost.explanation, /^The admin server stopped by itself at 10:00 Singapore time \(signal SIGKILL\)\. startAll\.js started it again 75 seconds later, after 3 tries\. /);
+    assert.match(lost.explanation, /^The admin server stopped by itself at 10:00 am Singapore time \(signal SIGKILL\)\. startAll\.js started it again 75 seconds later, after 3 tries\. /);
     assert.match(lost.explanation, /It stopped again before a check could see it running for a minute, so this restart is not counted as a fix\.$/);
     assert.deepEqual([lost.evidence.held, lost.evidence.attempts, lost.evidence.signal, lost.evidence.code, lost.evidence.summary], [false, 3, 'SIGKILL', null, '']);
 
@@ -1294,8 +1312,8 @@ test('an update the installer put back is saved as one warning that is already o
     assert.deepEqual([row.detector, row.kind, row.subject, row.severity, row.status, row.resolved_by, row.occurrences], ['services', 'put-back', 'update', 'warn', 'resolved', 'auto', 1]);
     assert.deepEqual([row.opened_at, row.last_seen_at, row.resolved_at], [at(0), at(4 * MINUTE), at(4 * MINUTE)]);
     assert.equal(row.title, 'Update to build 8 failed its check and was put back');
-    assert.equal(row.explanation, 'An update from build 7 to build 8 started at 10:00 Singapore time. '
-        + 'The new version failed a visitor path step that worked before the update, so the installer put build 7 back at 10:04. '
+    assert.equal(row.explanation, 'An update from build 7 to build 8 started at 10:00 am Singapore time. '
+        + 'The new version failed a visitor path step that worked before the update, so the installer put build 7 back at 10:04 am. '
         + 'The start screen worked before the update and failed after it (HTTP 500). '
         + 'The database changes of the update were undone from the backup taken before it. '
         + 'The kiosk was stopped while the update ran, so visitors could not give feedback in that time. '
@@ -1315,11 +1333,11 @@ test('an update that stopped for another reason says why, each put back is its o
     assert.notEqual(second, first, 'inside the cooldown, still its own incident');
     const row = await s.store.get(second);
     assert.equal(row.title, 'Update to build 9 failed and was put back');
-    assert.equal(row.explanation, 'An update from build 7 to build 9 started at 10:10 Singapore time. The update did not finish, so the installer put build 7 back at 10:11. '
+    assert.equal(row.explanation, 'An update from build 7 to build 9 started at 10:10 am Singapore time. The update did not finish, so the installer put build 7 back at 10:11 am. '
         + 'What stopped it: the kiosk server did not answer after the update. The kiosk was stopped while the update ran, so visitors could not give feedback in that time. '
         + 'The nightly update (when it is on) tries it again.');
     const kept = await s.store.get(await s.engine.recordPutBack({ ...early, since: START + DAY, until: START + DAY + 1000, check: 'kept-failing', tried: true, reason: null }));
-    assert.match(kept.explanation, /put build 7 back at 10:00\. The database was not changed\. /);
+    assert.match(kept.explanation, /put build 7 back at 10:00 am\. The database was not changed\. /);
     assert.deepEqual([kept.evidence.tried, kept.evidence.restored, kept.evidence.minutes], [true, false, 1]);
     for (const broken of [null, 'put back', {}, { since: START }, { since: START, until: START - 1 }, { since: 'x', until: START }, { since: 0, until: START }]) {
         assert.equal(await s.engine.recordPutBack(broken), null);

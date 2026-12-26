@@ -275,6 +275,7 @@ const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then
 });
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
 const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
+const crypto = require('crypto'); // <Jun Kai/> a name for an upload that is not checked yet
 const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
 // <Jun Kai end>
 const bcrypt = require('bcrypt');
@@ -314,6 +315,7 @@ const aiSettings = require('../aiSettings/store'); // <Jun Kai/> the AI Settings
 const { saveRoute } = require('../aiSettings/saveRoute'); // <Jun Kai/> saving the AI Settings page
 const feedbackModels = require('./feedbackModels'); // <Jun Kai/> Feedback Reports' model calls
 const { feedbackSummary, manyNegative } = require('../analysis/summary'); // <Jun Kai/> its summary in plain sentences
+const { judge, names } = require('../analysis/wordRules'); // <Jun Kai/> what the visitors' words say
 const LOCAL_AI_OFF_TEXT = 'The Feedback Reports AI modes are switched off on the AI Settings page. Use Rule-Based Analysis, or switch them on there.';
 // <Jun Kai end>
 
@@ -501,9 +503,10 @@ router.get('/intervention-alerts', auth.requireAuth, (req, res) => {
     `;
 
     const answersQuery = `
-        SELECT fa.answer_value AS text, fa.created_at
+        SELECT fa.answer_value AS text, q.question_text AS question, fa.created_at
         FROM feedback_answers fa
         JOIN feedback f ON fa.feedback_id = f.id
+        LEFT JOIN questions q ON fa.question_id = q.id
         WHERE fa.answer_value IS NOT NULL
           AND TRIM(fa.answer_value) != ''
           AND f.is_active = 1
@@ -810,21 +813,10 @@ const storage = multer.diskStorage({
         cb(null, destFolder);
     },
     filename: (req, file, cb) => {
-        const themeId = req.body.theme_id;
         // Preserve PNG/GIF extension for animated overlay uploads - changes made by nick
         const extension = path.extname(file.originalname).toLowerCase();
-        let filename;
-        
-        if (file.fieldname === 'desktop_file') {
-            filename = `${themeId}ThemeDesktop${extension}`;
-        } else if (file.fieldname === 'mobile_file') {
-            filename = `${themeId}ThemeMobile${extension}`;
-        } else {
-            return cb(new Error('Invalid file type'));
-        }
-        
-        console.debug('Saving file as:', filename); // Debug log
-        cb(null, filename);
+        // <Jun Kai/> a name of its own: under its theme name a refused upload replaced and then deleted the files of a frame in use
+        cb(null, `new-${crypto.randomUUID()}${extension}`);
     }
 });
 
@@ -1718,8 +1710,12 @@ router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
           AND TRIM(fa.answer_value) != ''
           AND f.is_active = 1
           AND f.archive_status = 'not_archived'
+        UNION ALL
+        SELECT f.id, u.name, DATE_FORMAT(CONVERT_TZ(f.created_at, '+00:00', '+08:00'), '%Y-%m-%d %H:%i:%s'), u.name, 'Name', 'Visitor name'
+        FROM feedback f JOIN users u ON f.user_id = u.id
+        WHERE f.is_active = 1 AND f.archive_status = 'not_archived'
         ORDER BY date DESC
-    `;
+    `; // <Jun Kai/> the names too: a name stands on the tree and on the pledge board
 
     db.all(query, [], (err, rows) => {
         if (err) {
@@ -1744,12 +1740,15 @@ router.get('/flagged-feedback', auth.requireAuth, (req, res) => {
             })
             .filter(Boolean);
 
-        const flaggedFeedbackIds = [...new Set(flagged.map(item => item.feedback_id))];
+        // <Jun Kai start> a word in the name hides nothing from the tree, so it is on the list but not in these numbers
+        const texts = flagged.filter(item => item.source !== 'Name');
+        const flaggedFeedbackIds = [...new Set(texts.map(item => item.feedback_id))];
+        // <Jun Kai end>
 
         return res.json({
             success: true,
             keywords: FLAGGED_FEEDBACK_KEYWORDS,
-            flaggedCount: flagged.length,
+            flaggedCount: texts.length,
             flaggedFeedbackIds,
             feedbackCount: flaggedFeedbackIds.length,
             flagged
@@ -1939,21 +1938,6 @@ function throwIfAnalysisAborted(signal) {
     }
 }
 
-const INSIGHT_POSITIVE_KEYWORDS = [
-    'good', 'great', 'excellent', 'amazing', 'awesome', 'wonderful', 'fantastic',
-    'love', 'best', 'perfect', 'beautiful', 'happy', 'enjoy', 'impressed',
-    'satisfied', 'recommend', 'superb', 'outstanding', 'brilliant', 'nice',
-    'helpful', 'clear', 'easy', 'friendly', 'interesting', 'fun', 'smooth'
-];
-
-const INSIGHT_NEGATIVE_KEYWORDS = [
-    'bad', 'terrible', 'awful', 'horrible', 'worst', 'hate', 'poor',
-    'disappointing', 'disappointed', 'useless', 'waste', 'angry', 'frustrated',
-    'annoyed', 'unhappy', 'dislike', 'rubbish', 'pathetic', 'mediocre',
-    'negative', 'concerning', 'problem', 'issue', 'difficult', 'confusing',
-    'slow', 'broken', 'error', 'unclear', 'boring', 'hard', 'cannot', "can't"
-];
-
 const INSIGHT_CONCERN_CATEGORIES = [
     {
         label: 'Usability or navigation confusion',
@@ -2000,18 +1984,12 @@ function isUsefulInsightText(text) {
     return true;
 }
 
+// <Jun Kai/> the rules also read "fun", "bad" and "ok". All of them count, or five times "bad" beside twenty "ok" looks like nothing but complaints
+const rulesCanRead = (text) => isUsefulInsightText(text) || (!!text && text.length < 4 && !/^([0-9.\-/]+|yes|no|n\/a)$/i.test(text));
+
 function countKeywordHits(text, keywords) {
     const lower = text.toLowerCase();
     return keywords.reduce((count, keyword) => count + (lower.includes(keyword) ? 1 : 0), 0);
-}
-
-function classifyRuleBasedSentiment(text) {
-    const positiveScore = countKeywordHits(text, INSIGHT_POSITIVE_KEYWORDS);
-    const negativeScore = countKeywordHits(text, INSIGHT_NEGATIVE_KEYWORDS);
-
-    if (positiveScore > negativeScore) return 'positive';
-    if (negativeScore > positiveScore) return 'negative';
-    return 'neutral';
 }
 
 // Xenova Analysis Engine
@@ -2073,7 +2051,7 @@ async function classifySentiment(text, mode, signal) {
         case analysis_modes.GEMMA: return await analyzeWithGemma(text, signal);
 
         case analysis_modes.RULE_BASED:
-        default: return classifyRuleBasedSentiment(text);
+        default: return judge(text).tone; // <Jun Kai/>
     }
 }
 
@@ -2083,6 +2061,9 @@ function buildInsightCategories(items, categories, sentimentFilter) {
     return categories.map(category => {
         const matches = items.filter(item => {
             if (sentimentFilter && item.sentiment !== sentimentFilter) return false;
+            // <Jun Kai start> by the rules: the parts of the text that made its tone. An engine's answers as before
+            if (item.about !== undefined) return names(item.about, category.keywords);
+            // <Jun Kai end>
             return countKeywordHits(item.text, category.keywords) > 0;
         });
 
@@ -2106,7 +2087,10 @@ function buildInsightCategories(items, categories, sentimentFilter) {
         .slice(0, 5);
 }
 
-function buildSuggestedActions(concerns, sentiment) {
+// <Jun Kai/> when the Dashboard asks for a review, the report by the rules never says that there is nothing to act on
+const asksForReview = (negative, opinions) => negative >= 3 && negative / opinions >= 0.3;
+
+function buildSuggestedActions(concerns, sentiment, byRules) {
     const total = sentiment.total || 0;
     const actions = concerns
         .filter(concern => concern.action)
@@ -2117,10 +2101,10 @@ function buildSuggestedActions(concerns, sentiment) {
             priority: concern.count >= 3 ? 'High' : 'Medium'
         }));
 
-    if (manyNegative(sentiment)) { // <Jun Kai/> says how many, there is no normal value to compare with
+    if (manyNegative(sentiment) || (byRules && asksForReview(sentiment.negative, total))) { // <Jun Kai/> says how many, there is no normal value to compare with
         actions.unshift({
             title: 'Many negative answers',
-            action: `${sentiment.negative} of ${total} responses are negative. Read the newest ones and repair what they name most often.`,
+            action: `${sentiment.negative} of ${total} counted responses are negative. Read the newest ones and repair what they name most often.`,
             priority: 'High'
         });
     }
@@ -2128,7 +2112,7 @@ function buildSuggestedActions(concerns, sentiment) {
     if (actions.length === 0) {
         actions.push({
             title: 'Nothing to act on yet',
-            action: 'No common concern was found in the negative responses.',
+            action: 'No common concern was found in the negative responses. The ratings are not read for this.', // <Jun Kai/>
             priority: 'Low'
         });
     }
@@ -2233,24 +2217,17 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
     (feedbackRows || []).forEach(row => {
         const metadata = parseAlertMetadata(row.metadata);
         const dateKey = getSgtDateKey(row.created_at);
-        const pledge = normalizeInsightText(row.comment);
-        if (isUsefulInsightText(pledge)) {
-            textItems.push({
-                text: pledge,
-                dateKey,
-                created_at: row.created_at,
-                source: 'Pledge'
-            });
-        }
+        // <Jun Kai/> a pledge says nothing about the visit, so only the answers are read below
         row._alertMetadata = metadata;
         row._alertDateKey = dateKey;
     });
 
     (answerRows || []).forEach(row => {
         const text = normalizeInsightText(row.text);
-        if (isUsefulInsightText(text)) {
+        if (rulesCanRead(text)) { // <Jun Kai/>
             textItems.push({
                 text,
+                question: row.question, // <Jun Kai/>
                 dateKey: getSgtDateKey(row.created_at),
                 created_at: row.created_at,
                 source: 'Answer'
@@ -2266,32 +2243,15 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
 
     const thisWeekItems = textItems.filter(item => item.dateKey >= thisWeekStart);
     const previousWeekItems = textItems.filter(item => item.dateKey >= previousWeekStart && item.dateKey < thisWeekStart);
-    //const negativeThisWeek = thisWeekItems.filter(item => classifySentiment(item.text) === 'negative');
-    const negativeThisWeekResults = await Promise.all(
-        thisWeekItems.map(async item => {
-            const sentiment = await classifySentiment(item.text, analysis_modes.RULE_BASED);
-            return sentiment === 'negative';
-        })
-    );
+    const opinionsThisWeek = thisWeekItems.map(item => judge(item.text, item.question)).filter(one => one.words.length > 0); // <Jun Kai/> the rule of Feedback Reports
+    const negativeThisWeek = opinionsThisWeek.filter(one => one.tone === 'negative'); // <Jun Kai/>
 
-    const negativeThisWeek = thisWeekItems.filter((_, index) => negativeThisWeekResults[index]);
-    //const negativePreviousWeek = previousWeekItems.filter(item => classifySentiment(item.text) === 'negative');
-    const negativePreviousWeekResults = await Promise.all(
-        previousWeekItems.map(async item => {
-            const sentiment = await classifySentiment(item.text, analysis_modes.RULE_BASED);
-            return sentiment === 'negative';
-        })
-    );
-
-    const negativePreviousWeek = previousWeekItems.filter((_, index) => negativePreviousWeekResults[index]);
-
-    const negativeRate = thisWeekItems.length > 0 ? negativeThisWeek.length / thisWeekItems.length : 0;
 
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
     const focusKeywords = campaignKeywords.length > 0 ? campaignKeywords : foodWasteKeywords;
-    const focusThisWeek = thisWeekItems.filter(item => countKeywordHits(item.text, focusKeywords) > 0);
-    const focusPreviousWeek = previousWeekItems.filter(item => countKeywordHits(item.text, focusKeywords) > 0);
+    const focusThisWeek = thisWeekItems.filter(item => names(item.text, focusKeywords)); // <Jun Kai/> whole words
+    const focusPreviousWeek = previousWeekItems.filter(item => names(item.text, focusKeywords)); // <Jun Kai/>
     const pendingPledges = (feedbackRows || []).filter(row => {
         const metadata = row._alertMetadata || {};
         return normalizeInsightText(row.comment) && metadata.pledgeStatus === 'pending';
@@ -2326,14 +2286,17 @@ async function getInterventionAlertsFromRows(feedbackRows, answerRows, health, c
         ));
     }
 
-    if ((negativeThisWeek.length >= 3 && negativeRate >= 0.3) || pendingPledges.length >= 2) {
+    const manyNegativeAnswers = asksForReview(negativeThisWeek.length, opinionsThisWeek.length); // <Jun Kai/>
+    if (manyNegativeAnswers || pendingPledges.length >= 2) {
         alerts.push(buildInterventionAlert(
             'negative-feedback-spike',
-            negativeThisWeek.length >= 5 || pendingPledges.length >= 4 ? 'high' : 'medium',
-            'Negative feedback needs review',
-            `${negativeThisWeek.length} negative text response(s) and ${pendingPledges.length} pending pledge(s) were detected in the active feedback set.`,
-            'Open the feedback insight summary and pledge moderation table, then resolve the repeated concern before the next kiosk session.',
-            `${negativeThisWeek.length} negative`
+            (manyNegativeAnswers && negativeThisWeek.length >= 5) || pendingPledges.length >= 4 ? 'high' : 'medium', // <Jun Kai/>
+            manyNegativeAnswers ? 'Negative feedback needs review' : 'Pledges wait for a decision', // <Jun Kai/>
+            `${negativeThisWeek.length} of ${opinionsThisWeek.length} opinions are negative this week (answers read: ${thisWeekItems.length}). Pledges waiting for a decision: ${pendingPledges.length}.`, // <Jun Kai/>
+            // <Jun Kai start>
+            manyNegativeAnswers ? 'Open the feedback insight summary and pledge moderation table, then resolve the repeated concern before the next kiosk session.' : 'Open the Pledgeboard page and approve or reject the pledges that wait.',
+            manyNegativeAnswers ? `${negativeThisWeek.length} negative` : `${pendingPledges.length} waiting`
+            // <Jun Kai end>
         ));
     }
 
@@ -2441,12 +2404,15 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
         try {
             throwIfAnalysisAborted(signal);
             const modelName = getAnalysisModelName(mode);
-            const rawItems = (rows || []).map(row => ({
+            // <Jun Kai start> a pledge says nothing about the visit: it is only counted
+            const answers = (rows || []).filter(row => row.source !== 'Pledge'), pledgesLeftOut = (rows || []).length - answers.length;
+            // <Jun Kai end>
+            const rawItems = answers.map(row => ({
                 text: normalizeInsightText(row.text),
                 question: row.question || row.source || 'Feedback',
                 source: row.source || 'Feedback',
                 date: row.created_at
-            })).filter(item => isUsefulInsightText(item.text));
+            })).filter(item => (modelModes.includes(mode) ? isUsefulInsightText(item.text) : rulesCanRead(item.text))); // <Jun Kai/>
 
             const cacheableMode = mode !== analysis_modes.RULE_BASED;
             const uniqueItems = [];
@@ -2473,7 +2439,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             // cached), and switching the model modes off on the AI Settings page stops a running analysis
             const usesModel = modelModes.includes(mode);
             const run = await feedbackModels.analyseAll({
-                items: uniqueItems,
+                items: usesModel ? uniqueItems : [], // the rules read each answer below, together with its question
                 cached: cachedItems,
                 classify: (text) => classifySentiment(text, mode, signal),
                 signal,
@@ -2495,7 +2461,13 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             }
             // <Jun Kai end>
 
-            const items = rawItems.map(item => {
+            const judged = rawItems.map(item => { // <Jun Kai/>
+                // <Jun Kai start>
+                if (!usesModel) {
+                    const { tone, words, about } = judge(item.text, item.question);
+                    return { ...item, sentiment: tone, words, about, cached: false };
+                }
+                // <Jun Kai end>
                 const normalizedText = feedbackAnalysisCacheStore.normalizeAnalysisText(item.text);
 
                 return {
@@ -2506,6 +2478,8 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             });
 
             throwIfAnalysisAborted(signal);
+            // <Jun Kai/> by the rules, "Climate Change" or "I learned about turtles" is read but judges nothing, so it is no opinion
+            const items = usesModel ? judged : judged.filter(item => item.words.length > 0);
 
             const sentiment = items.reduce((counts, item) => {
                 counts[item.sentiment]++;
@@ -2527,15 +2501,16 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 
             const suggestedActions = buildSuggestedActions(
                 topConcerns,
-                sentiment
+                sentiment,
+                !usesModel // <Jun Kai/>
             );
 
-            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments); // <Jun Kai/>
+            const summary = feedbackSummary(items, sentiment, topConcerns, topCompliments, pledgesLeftOut, rawItems); // <Jun Kai/>
 
             return res.json({
                 success: true,
                 sentiment,
-                analyzedItems: items,
+                analyzedItems: items.map(({ about, ...item }) => item), // <Jun Kai/>
                 insights: {
                     summary,
                     topConcerns,
@@ -3039,6 +3014,11 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
             feedbackData = feedbackData.filter((feedback) => !vipIds.has(feedback.id));
             if (feedbackData.length === 0) {
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
+            }
+            // the last window named a number. When it is another one by now, the person has not agreed to it
+            const { expected } = req.body;
+            if (expected !== undefined && Number(expected) !== feedbackData.length) {
+                return res.status(409).json({ success: false, count: feedbackData.length, error: `Nothing was deleted. The number has changed to ${feedbackData.length} since it was counted. Close this window and press Preview how many again.` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
             const photos = photosOfDeleted(feedbackData); // they go after the rows
@@ -4218,7 +4198,7 @@ router.post('/download-photos', auth.requireAuth, auth.requireAdmin, requestLimi
         const zipBuffer = await createUploadsZip(uploadsPath);
         
         res.setHeader('Content-Type', 'application/zip');
-        res.setHeader('Content-Disposition', 'attachment; filename=uploads_backup_' + new Date().toISOString().split('T')[0] + '.zip');
+        res.setHeader('Content-Disposition', 'attachment; filename=uploads_backup_' + toSgtDay(new Date()) + '.zip'); // <Jun Kai/> the day in Singapore
         res.setHeader('Content-Length', zipBuffer.length);
         res.send(zipBuffer);
         
@@ -4453,8 +4433,10 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                     }
                     
                     // Generate filenames from the saved upload names so PNG and GIF overlays are both supported.
-                    const desktop_filename = `/assets/overlays/DesktopOverlay/${req.files.desktop_file[0].filename}`;
-                    const mobile_filename = `/assets/overlays/MobileOverlay/${req.files.mobile_file[0].filename}`;
+                    // <Jun Kai start>
+                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop${path.extname(req.files.desktop_file[0].filename)}`;
+                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile${path.extname(req.files.mobile_file[0].filename)}`;
+                    // <Jun Kai end>
                     
                     // Get next display order
                     const maxOrderQuery = 'SELECT MAX(display_order) as max_order FROM overlays';
@@ -4497,11 +4479,30 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                             
                             console.debug(`✅ New overlay added with ID: ${this.lastID}`);
                             
+                            // <Jun Kai start>
+                            // The database takes each theme id once, so from here on these two names belong to this frame alone
+                            const id = this.lastID;
+                            const moves = [['DesktopOverlay', req.files.desktop_file[0].path, desktop_filename], ['MobileOverlay', req.files.mobile_file[0].path, mobile_filename]]
+                                .map(([folder, ...names]) => names.map((name) => path.join(paths.ASSETS, 'overlays', folder, path.basename(name))));
+                            try {
+                                moves.forEach(([from, to]) => fs.renameSync(from, to));
+                            } catch (moveError) {
+                                console.error('❌ Error saving the overlay files:', moveError.message);
+                                for (const file of moves.flat()) try { fs.rmSync(file, { force: true }); } catch (_) { /* in use: it stays, no frame points to it */ }
+                                return db.run('DELETE FROM overlays WHERE id = ?', [id], (deleteError) => {
+                                    if (deleteError) console.error('❌ Error taking the overlay back:', deleteError.message);
+                                    res.status(500).json({ error: deleteError
+                                        ? 'The pictures could not be saved, but the overlay stands in the list. Delete it there and add it again.'
+                                        : 'The pictures could not be saved, so the overlay was not added. Please try again.' });
+                                });
+                            }
+                            // <Jun Kai end>
+                            
                             res.json({
                                 success: true,
                                 message: 'Overlay added successfully',
                                 overlay: {
-                                    id: this.lastID,
+                                    id, // <Jun Kai/>
                                     display_name,
                                     theme_id,
                                     desktop_filename,
@@ -7394,6 +7395,13 @@ const notSaved = (res, err, sentence) => res.status(err.status || 500).json({ su
 
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
+// true when the change was refused: its page had read an older state than the list of now (policyChanges.newer)
+function olderPage(req, res, list, id) {
+  const no = policyChanges.newer(list, (req.body || {}).seen, id);
+  if (no) res.status(no.status).json({ success: false, ...no.body });
+  return Boolean(no);
+}
+
 // Where a saved policy ended up, for the toast on the page
 function placement(list, policy) {
   const index = list.indexOf(policy);
@@ -7413,7 +7421,7 @@ function placement(list, policy) {
 router.get('/server-schedules', auth.requireAuth, (req, res) => {
   try {
     const config = readSchedulesConfig();
-    res.json({ success: true, unknown: Boolean(config.unknown), schedules: config.schedules.map((s) => ({ ...s, action: schedulePolicies.actionOf(s) })) });
+    res.json({ success: true, unknown: Boolean(config.unknown), ...policyChanges.forPage(config.schedules) });
   } catch (err) {
     console.error('❌ Error fetching schedules:', err);
     res.status(500).json({ success: false, error: 'Failed to load the policies' });
@@ -7451,6 +7459,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
   try {
     const config = policiesToChange();
     const index = config.schedules.findIndex((s) => s.id === scheduleId);
+    if (olderPage(req, res, config.schedules, scheduleId)) return;
     if (index === -1) return res.status(404).json({ success: false, error: 'Policy not found' });
     const existing = config.schedules[index];
     const checked = schedulePolicies.normalize(req.body || {}, existing);
@@ -7477,6 +7486,7 @@ router.put('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Jun K
 router.post('/server-schedules/reorder', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const config = policiesToChange();
+    if (olderPage(req, res, config.schedules)) return;
     const body = req.body || {};
     let ordered;
     if (body.order === 'default') {
@@ -7504,8 +7514,9 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
   try {
     const again = policyChanges.saveAgain();
     if (!again || again.key !== (req.body || {}).key) return res.status(409).json({ success: false, error: 'This list has changed in the meantime. Load the page again.' });
+    const { schedules: before } = readSchedulesConfig();
     writeSchedulesConfig({ schedules: again.schedules });
-    kioskOpenState.reset();
+    kioskOpenState.noteChange({ readPolicies: () => before }, () => `${req.session.user.username} put the policies back`);
     console.log(`✅ The policy file was saved again with ${again.schedules.length} policies by ${req.session.user.username}`);
     res.json({ success: true, saved_count: again.schedules.length });
   } catch (err) {
@@ -7517,7 +7528,8 @@ router.post('/server-schedules/again', auth.requireAdmin, (req, res) => {
 // GET /api/admin/server-schedules/preview?days=7[&from=2026-11-10]  which policy decides each part of those days (up to
 // 42 days: the month calendar asks for a whole month);
 // manual: true in manual mode, where the policies are paused and the page shows the days empty
-router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
+// { preview } or { status, error }
+function policyPlan(req) {
   try {
     const days = Math.min(42, Math.max(1, parseInt(req.query.days, 10) || 7));
     const now = new Date();
@@ -7526,17 +7538,21 @@ router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.from));
       start = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
       if (!start || start.getMonth() !== Number(m[2]) - 1 || Math.abs(start - now) > 10 * 366 * 86400000) {
-        return res.status(400).json({ success: false, error: 'from must be a date like 2026-11-10, within 10 years of today' });
+        return { status: 400, error: 'from must be a date like 2026-11-10, within 10 years of today' };
       }
     }
     const { mode } = serverControl.readModeConfig();
     const { schedules, unknown } = readSchedulesConfig();
-    if (unknown) return res.status(503).json({ success: false, error: 'The policies are not known, so there is no plan to show.' });
-    res.json({ success: true, preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } });
+    if (unknown) return { status: 503, error: 'The policies are not known, so there is no plan to show.' };
+    return { preview: { ...schedulePolicies.preview(schedules, now, days, start), manual: mode !== 'auto', mode } };
   } catch (err) {
     console.error('❌ Error building the policy preview:', err);
-    res.status(500).json({ success: false, error: 'Failed to build the preview' });
+    return { status: 500, error: 'Failed to build the preview' };
   }
+}
+router.get('/server-schedules/preview', auth.requireAuth, (req, res) => {
+  const { status, error, preview } = policyPlan(req);
+  res.status(status || 200).json(error ? { success: false, error } : { success: true, preview });
 });
 
 // POST /api/admin/server-schedules/check  { kind, id, policy, is_active }  what a change would do, before the page saves
@@ -7563,6 +7579,7 @@ router.delete('/server-schedules/:id', auth.requireAdmin, (req, res) => { // <Ju
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
     const originalLength = config.schedules.length;
     
     config.schedules = config.schedules.filter(s => s.id !== scheduleId);
@@ -7599,6 +7616,7 @@ router.put('/server-schedules/:id/toggle', auth.requireAdmin, (req, res) => { //
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules, scheduleId)) return; // <Jun Kai/>
     const schedule = config.schedules.find(s => s.id === scheduleId);
     
     if (!schedule) {
@@ -7635,6 +7653,7 @@ router.post('/server-schedules/enable-all', auth.requireAdmin, (req, res) => { /
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules)) return; // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = true;
@@ -7661,6 +7680,7 @@ router.post('/server-schedules/disable-all', auth.requireAdmin, (req, res) => { 
   
   try {
     const config = policiesToChange(); // <Jun Kai/>
+    if (olderPage(req, res, config.schedules)) return; // <Jun Kai/>
     
     config.schedules.forEach(schedule => {
       schedule.is_active = false;
@@ -7959,12 +7979,17 @@ router.post('/parameters/vip-leaf/select', auth.requireAdmin, (req, res) => {
     }
 });
 
+// <Jun Kai/> Start, Close and Stop and hibernate are for manual mode
+const MANUAL_FIRST = 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open';
+
 // POST /api/admin/server/start
 // Manually start the kiosk service
 router.post('/server/start', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     console.log('▶️  Manual server start requested');
     // <Jun Kai start> a start by hand goes into the History list too, with who pressed it
     const username = (req.session.user && req.session.user.username) || 'unknown';
+    // the page has no Start button in automatic mode, so this comes from a page that still shows the other mode
+    if (serverControl.readModeConfig().mode === 'auto') return res.status(409).json({ success: false, error: MANUAL_FIRST });
     // a kiosk closed with Close kiosk opens again: the kiosk pages take their closed screen away by themselves
     const opened = Boolean(serverControl.readModeConfig().kioskClosed);
     try {
@@ -8042,9 +8067,7 @@ router.post('/server/restart', auth.requireAdmin, (req, res) => { // <Jun Kai/> 
 // admin page keeps working; the hibernate below is the button that puts the whole server PC to sleep.
 router.post('/server/close', auth.requireAdmin, (req, res) => {
     const username = (req.session.user && req.session.user.username) || 'unknown';
-    if (serverControl.readModeConfig().mode === 'auto') {
-        return res.status(409).json({ success: false, error: 'Switch to manual mode first: in automatic mode the policies decide when the kiosk is open' });
-    }
+    if (serverControl.readModeConfig().mode === 'auto') return res.status(409).json({ success: false, error: MANUAL_FIRST });
     if (serverControl.readModeConfig().kioskClosed) return res.json({ success: true, message: 'The kiosk is already closed' });
     try {
         serverControl.setKioskClosed(username);
@@ -8062,6 +8085,10 @@ router.post('/server/close', auth.requireAdmin, (req, res) => {
 // Manually stop the kiosk service
 router.post('/server/stop', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
     const username = (req.session.user && req.session.user.username) || 'unknown';
+    // <Jun Kai start>
+    const { mode } = serverControl.readModeConfig();
+    if (mode !== 'manual') return res.status(409).json({ success: false, error: mode === 'auto' ? MANUAL_FIRST : 'The mode is not known. Choose it again on Operating Hours first.' });
+    // <Jun Kai end>
     console.log('⏹️  Manual stop requested by', username);
     res.json({ success: true, message: 'Computer entering hibernate mode. Please wait...' });
     // let the response reach the page first
@@ -8107,13 +8134,21 @@ router.post('/server/mode', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
     };
     
     // <Jun Kai start>
-    // the same mode saved again (after its file was damaged) is no switch: Close kiosk stays, and so does the History
+    // Close kiosk stays until Start kiosk is pressed: automatic mode only sets it aside (openState.js)
     const before = readModeConfig();
-    if (before.mode === mode && before.kioskClosed) config.kioskClosed = before.kioskClosed;
+    const closed = before.kioskClosed;
+    if (closed) config.kioskClosed = closed;
     writeModeConfig(config);
+    // the same mode saved again (after its file was damaged) is no switch, so the History gets no line
     if (before.mode === mode) return res.json({ success: true, mode, again: true, message: `${mode.toUpperCase()} mode was saved again` });
     console.log(`✅ Server mode changed to ${mode.toUpperCase()} by ${config.updated_by}`);
     serverControl.recordEvent('mode', mode === 'auto' ? `Automatic mode was switched on by ${config.updated_by}: the policies decide when the kiosk runs` : `Manual mode was switched on by ${config.updated_by}: the policies are paused`);
+    kioskOpenState.noteChange({ readMode: () => before.mode, readClosed: () => closed }, (is) => {
+      const switched = `${config.updated_by} switched ${mode === 'auto' ? 'automatic' : 'manual'} mode on`;
+      if (mode === 'manual') return is.open ? switched : `${switched}, and ${closed.by || 'somebody'} had closed the kiosk with Close kiosk before`;
+      if (is.open) return `${switched}. ${closed.by || 'Somebody'} had closed it with Close kiosk`;
+      return `${switched} (${is.closedBy ? `"${is.closedBy}" keeps it closed now` : 'no Active policy covers this moment'})`;
+    });
     // <Jun Kai end>
     
     res.json({
@@ -8143,7 +8178,10 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
             platform: process.platform,
             health,
             // <Jun Kai start> whether the kiosk page is open now (the kiosk pages' own answer), who closed it by
-            // hand, and the server PC's name for the hibernate warning
+            // hand, and the server PC's name for the hibernate warning. The mode and the key of the policies tell an
+            // open Operating Hours page that somebody else changed them
+            mode: serverControl.readModeConfig().mode,
+            list_key: policyChanges.forPage(readSchedulesConfig().schedules).key,
             kiosk: kioskOpenState.current(),
             closed_by_admin: serverControl.readModeConfig().kioskClosed || null,
             server_name: require('os').hostname()
@@ -8155,12 +8193,15 @@ router.get('/server/status', auth.requireAuth, (req, res) => {
 // GET /api/admin/server/automation
 // What the scheduler will do next: mode, next stop and start, wake timer state, recent automatic actions
 router.get('/server/automation', auth.requireAuth, (req, res) => {
-    // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it)
+    // <Jun Kai start> ?limit= how many History lines, 1 to 500 (10 without it). With ?days= and ?from= the policies and
+    // the calendar of those days come along, read in the same moment, so the page never shows two states at once
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 10));
     const again = policyChanges.saveAgain();
     const files = { ...serverControl.fileNotes(), again: again && { label: again.label, ask: again.ask, key: again.key } };
     if (again && again.note) files.policies.problem = again.note;
-    scheduler.getStatus((automation) => res.json({ success: true, automation, files }), { limit });
+    const { schedules, unknown } = readSchedulesConfig();
+    const page = req.query.days === undefined ? {} : { list: { unknown: Boolean(unknown), ...policyChanges.forPage(schedules) }, plan: policyPlan(req) };
+    scheduler.getStatus((automation) => res.json({ success: true, automation, files, ...page }), { limit });
     // <Jun Kai end>
 });
 

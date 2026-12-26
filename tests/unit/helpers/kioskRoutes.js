@@ -140,7 +140,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
 
 // One request. text is the exact body, for values JSON.stringify cannot make. Gives { status, body, text } or { hung: true }
 let address = 0;
-function request(kiosk, method, url, { body, text, session = {}, ip, waitMs = 2000 } = {}) {
+function request(kiosk, method, url, { body, text, session = {}, ip, waitMs = 15000 } = {}) {
     address++;
     const bytes = Buffer.from(text !== undefined ? text : (body === undefined ? '' : JSON.stringify(body)));
     const socket = Object.assign(new PassThrough(), {

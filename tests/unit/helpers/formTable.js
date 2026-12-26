@@ -96,12 +96,13 @@ const notPlain = (value) => value !== null && !['string', 'number', 'boolean'].i
     const replace = () => { kiosk = fresh(); kiosks.push(kiosk); };
     const results = [];
 
-    async function once(form, body, raw) {
+    // an answer that never comes is found after waitMs. On a PC that is busy with other programs a good one can need seconds
+    async function once(form, body, raw, waitMs = 10000) {
         const from = kiosk.queries.length;
         const errorsBefore = uncaught.length;
         const text = raw !== undefined ? raw : JSON.stringify(body).split(`"${DEEP}"`).join(deepText);
         const start = process.cpuUsage(); // the time this process really worked, so another program on a busy PC does not count
-        const answer = await request(kiosk, form.method, form.url, { text, waitMs: 1000 });
+        const answer = await request(kiosk, form.method, form.url, { text, waitMs });
         await settle();
         const { user, system } = process.cpuUsage(start);
         const ms = Math.round((user + system) / 1000);
@@ -127,7 +128,7 @@ const notPlain = (value) => value !== null && !['string', 'number', 'boolean'].i
     // the listeners above do see an error thrown in a database callback, and a rejected promise nobody waits for
     const [signOff] = forms(kiosk.config);
     kiosk.throwInCallback = true;
-    results.push({ control: 'a throw in a database callback', ...(await once(signOff, signOff.body())) });
+    results.push({ control: 'a throw in a database callback', ...(await once(signOff, signOff.body(), undefined, 1000)) });
     const before = uncaught.length;
     Promise.reject(new Error('rejected on purpose'));
     await settle();

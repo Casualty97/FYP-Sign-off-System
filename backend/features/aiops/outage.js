@@ -13,7 +13,7 @@ const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { NOT_ANSWERING, errorText, isHeld } = require('../../core/dbErrors');
 
 const FILE_NAME = 'aiops-outage.json';
-const START_GRACE_MS = 5 * 60 * 1000; // db.js waits up to 5 minutes for MySQL after a start, so a slow MySQL then is normal
+const START_GRACE_MS = 5 * 60 * 1000; // after a boot MySQL often starts later than the servers, which wait for it (db.js): no incident yet
 const MIN_FAILURES = 2;
 const KEEP_FINISHED = 5;
 

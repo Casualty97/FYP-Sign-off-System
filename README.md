@@ -22,7 +22,7 @@ local AI models (Ollama and the pledge sentiment model) on or off for the whole 
 The kiosk PC installs from the offline package on the GitHub Release: unzip `rp-xperience-kiosk-windows-x64.zip` and
 run `install.cmd`, or paste one line into PowerShell. Node.js, MySQL and the pledge sentiment model are inside the
 package, so the PC needs nothing else to install. Every green push to main builds the package and publishes it as
-the newest GitHub Release (only the newest one is kept). See
+the newest GitHub Release (the newest one and the two before it are kept). See
 [docs/features/command-line-install.md](docs/features/command-line-install.md).
 
 ## Install for development (any computer)

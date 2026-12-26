@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const lab = require('../../scripts/load-lab/lab');
+const { startServer } = require('./helpers/serverProcess');
 
 const TEST_ENV = { DB_NAME: 'dp_kiosk_db_citest', DB_USER: 'kiosk_user', DB_PASSWORD: 'x', DB_HOST: '127.0.0.1' };
 
@@ -95,8 +96,10 @@ test('the lab runs its own main server and kiosk server from the copy, each with
 });
 
 test('the kiosk server takes its port from KIOSK_PORT and keeps 3003 without it', () => {
-    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'backend', 'kioskServer.js'), 'utf8');
-    assert.match(source, /const PORT = Number\(process\.env\.KIOSK_PORT\) \|\| 3003;/);
+    // the server really starts and says which port it wants to open, on both addresses of this PC (helpers/serverProcess.js)
+    const wants = (KIOSK_PORT) => startServer('kioskServer.js', { env: { KIOSK_PORT } }).ports;
+    assert.deepEqual(wants('3193'), [{ port: 3193, host: '127.0.0.1' }, { port: 3193, host: '::1' }]);
+    assert.deepEqual(wants(''), [{ port: 3003, host: '127.0.0.1' }, { port: 3003, host: '::1' }]);
 });
 
 test('the wall time counts a leaf that shows up before the sign off reply as 0, not as missed', () => {
@@ -394,7 +397,7 @@ test('run options take whole numbers in range and refuse anything else instead o
     assert.deepEqual(given.options, { steps: [1, 8, 40], perTablet: 50, repeat: 3, warmUp: 0, recovery: false });
     assert.deepEqual(from({ full: true }).options.steps, lab.STEPS_FULL);
     assert.deepEqual(from({ 'per-tablet': '100' }).options.perTablet, 100);
-    for (const [name, raw] of [['per-tablet', '0'], ['per-tablet', '101'], ['per-tablet', 'abc'], ['per-tablet', '2.5'], ['per-tablet', true], ['per-tablet', ''],
+    for (const [name, raw] of [['per-tablet', '0'], ['per-tablet', '501'], ['per-tablet', 'abc'], ['per-tablet', '2.5'], ['per-tablet', true], ['per-tablet', ''],
         ['per-tablet', '1e1'], ['per-tablet', '0x10'], ['per-tablet', ' 5'], ['per-tablet', '+5'],
         ['repeat', '0'], ['repeat', '6'], ['warm-up', '-1'], ['warm-up', '21']]) {
         const { problems } = from({ [name]: raw });

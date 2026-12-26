@@ -4,6 +4,7 @@
 // Pure functions with no clock, database or network, unit-tested in tests/unit/aiopsDetectors.test.js.
 // <Jun Kai start>
 const crypto = require('crypto');
+const { clock } = require('../../core/clock');
 const forecast = require('../hardware/forecast');
 
 const K = { 1: 6, 2: 4.5, 3: 3.5, 4: 2.8, 5: 2.2 };          // robust z threshold
@@ -48,7 +49,6 @@ const SETTLE_SECONDS = 15 * 60; // after a start or a wake-up from hibernation t
 const round1 = (n) => Math.round(n * 10) / 10;
 const pct = (n) => `${Math.round(n)} %`;
 const saidPct = (n) => pct(round1(n)); // the evidence keeps one decimal, so the title and the advice round the same number
-const pad = (n) => String(n).padStart(2, '0');
 const sens = (s) => Math.min(5, Math.max(1, Math.round(Number(s) || 3)));
 const cut = (text, max) => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text);
 const label = (metric) => LABEL[metric] || metric;
@@ -119,10 +119,7 @@ function windowMean(series, fromMs, toMs) {
 const sgtHour = (t) => new Date(toMs(t) + SGT_OFFSET).getUTCHours();
 const sgtWeekday = (t) => new Date(toMs(t) + SGT_OFFSET).getUTCDay();
 const sgtDayKey = (t) => Math.floor((toMs(t) + SGT_OFFSET) / DAY);
-const sgtTime = (t) => {
-    const d = new Date(toMs(t) + SGT_OFFSET);
-    return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-};
+const sgtTime = (t) => clock(toMs(t));
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // the time in Singapore, with the date when it is not today
 function sgtStamp(t, now) {
@@ -194,7 +191,7 @@ function anomaly(detector, kind, subject, severity, title, explanation, evidence
     return {
         detector, kind, subject: id,
         fingerprint: `${detector}:${kind}:${id || '-'}`,
-        severity, title: cut(title, 80), explanation, evidence: evidence || {}
+        severity, title: cut(title, 90), explanation, evidence: evidence || {}
     };
 }
 
@@ -271,7 +268,7 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
     if (!result.fires) return null;
     const { value, stats } = result;
     const hour = sgtHour(nowMs);
-    const hourText = `${pad(hour)}:00`;
+    const hourStart = nowMs - (nowMs % HOUR), hourText = clock(hourStart);
     const baselineDays = useWeekday ? new Set(sameWeekday.map((p) => sgtDayKey(p.t))).size : days.size;
     const when = useWeekday ? `On the ${baselineDays} earlier ${WEEKDAYS[weekday]}s` : `On the ${baselineDays} earlier days`;
     const byDay = new Map();
@@ -286,7 +283,7 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
         useWeekday
             ? `${label(metric)} at ${pct(value)}, usually ${pct(stats.median)} on ${WEEKDAYS[weekday]}s at ${hourText}`
             : `${label(metric)} at ${pct(value)}, usually ${pct(stats.median)} at ${hourText}`,
-        `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. ${when} with samples, this hour (${hourText} to ${pad((hour + 1) % 24)}:00 Singapore time) usually ran at ${pct(stats.median)} ${spreadText(stats)}.`,
+        `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. ${when} with samples, this hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) usually ran at ${pct(stats.median)} ${spreadText(stats)}.`,
         {
             metric, value: round1(value), baseline: round1(stats.median), spread: round1(stats.mad), z: round1(stats.z), unit: '%',
             windowSeconds, samples: recent.length, above: result.above, hour, baselineKind: useWeekday ? 'weekday' : 'hour',
@@ -452,8 +449,9 @@ function riseText(metric, rise, { points, start, now }) {
     };
 }
 
-// The two ends of the time a level went up in, as they are saved on the incident; null when they do not read like times
-const RISE_TIME = /^\d\d:\d\d(?: on \d{1,2} [A-Z][a-z]{2})?$/;
+// The two ends of the time a level went up in, as they are saved on the incident (older ones say 09:48); null when they do
+// not read like times
+const RISE_TIME = /^\d\d?:\d\d(?: [ap]m)?(?: on \d{1,2} [A-Z][a-z]{2})?$/;
 const riseSpan = ({ riseFrom, riseTo }) => (RISE_TIME.test(String(riseFrom)) && RISE_TIME.test(String(riseTo)) ? [riseFrom, riseTo] : null);
 
 // The shape saved on a drift incident, for its help (advisor.js, playbooks.js): null when it was saved before the shape
@@ -498,9 +496,22 @@ function detectDrift({ series, metric, now, sensitivity }) {
     });
 }
 
-// points: 30 days of hourly used GB; percent: disk_percent now. Straight-line forecast from forecast.diskForecast,
-// trusted once the points span forecast.DISK_READY_DAYS (6 days, the same wait as every page that shows a full date;
-// a day was enough before 16 Dec 2026); the percent rules need no history. readAt: when percent was read. When the newest
+// What the disk text says about the growth: the last week against the days before it, the jumps that count as growth, and
+// what is no part of it (forecast.diskForecast)
+function diskGrowthText(fit) {
+    const day = (iso) => sgtStamp(Date.parse(iso), 0).split(' on ')[1];
+    const faster = fit.faster ? ` In the days before it was ${fit.faster.before > 0 ? `${fit.faster.before} GB per day` : 'not growing'}.` : '';
+    const left = fit.leftOut.map((e) => (e.gb > 0 ? `a single jump of ${Math.round(e.gb)} GB on ${day(e.at)}` : `${Math.round(-e.gb)} GB freed on ${day(e.at)}`))
+        .concat(fit.files.map((e) => `${Math.round(e.gb)} GB that came on ${day(e.at)} and went on ${day(e.goneAt)}`));
+    const jumps = fit.jumps.slice(-3).map((e) => `${Math.round(e.gb)} GB on ${day(e.at)}`);
+    return faster + (jumps.length ? ` Big jumps are counted as growth: ${jumps.join(', ')}.` : '') + (left.length ? ` Left out of this: ${left.join(', ')}.` : '');
+}
+
+const diskRange = (fit) => (fit.daysHigh === null ? ` (not before ${daysText(fit.daysLow)})` : fit.daysLow === fit.daysHigh ? '' : ` (rough range ${fit.daysLow} to ${daysText(fit.daysHigh)})`);
+
+// points: 30 days of hourly used GB; percent: disk_percent now. The forecast is forecast.diskForecast, the same as on
+// every page, trusted once there are readings on forecast.DISK_READY_DAYS days (6; a day was enough before 16 Dec
+// 2026); the percent rules need no history. readAt: when percent was read. When the newest
 // reading is too old for the pages that show a full date (forecast.ageOf, 26 hours), nothing is known about the disk now,
 // however full it was then. An open incident is held, or it would be closed as if the disk had recovered.
 function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
@@ -519,11 +530,11 @@ function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
     const usedGb = last ? last.v : total ? (percentNow / 100) * total : null;
     const usedText = usedGb !== null && total ? ` (${Math.round(usedGb)} of ${Math.round(total)} GB)` : '';
     const growth = !ready ? ''
-        : fit.daysUntilFull !== null ? ` At the current growth of ${fit.gbPerDay} GB per day it will be full in about ${daysText(fit.daysUntilFull)}.`
-            : ` Disk use has not been growing over the last ${Math.round(fit.spanDays)} days.`;
+        : fit.daysUntilFull !== null ? ` At the current growth of ${fit.gbPerDay} GB per day it will be full in about ${daysText(fit.daysUntilFull)}${diskRange(fit)}.${diskGrowthText(fit)}`
+            : ` Disk use has not been growing over the last ${Math.round(fit.spanDays)} days.${diskGrowthText(fit)}`;
     const evidence = {
         metric: 'disk', value: usedGb === null ? null : round1(usedGb), unit: 'GB', percent: round1(percentNow), totalGb: total,
-        gbPerDay: ready ? fit.gbPerDay : null, daysUntilFull: ready ? fit.daysUntilFull : null, spanDays: fit ? fit.spanDays : 0,
+        gbPerDay: ready ? fit.gbPerDay : null, daysUntilFull: ready ? fit.daysUntilFull : null, spanDays: fit ? (ready ? fit.rateDays : fit.spanDays) : 0,
         points: thin(list)
     };
     if (percentNow >= 90) {
@@ -531,13 +542,14 @@ function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
             `The disk is ${pct(percentNow)} full${usedText}.${growth}`, evidence);
     }
     if (!ready) {
-        const days = list.length >= 2 ? round1((last.t - list[0].t) / (24 * HOUR)) : 0;
+        const span = list.length >= 2 ? round1((last.t - list[0].t) / (24 * HOUR)) : 0;
+        const days = fit && span >= forecast.DISK_READY_DAYS ? fit.recordedDays : span; // enough time, but readings on too few days
         return learning(`Needs ${forecast.DISK_READY_DAYS} days of disk samples to forecast (has ${days} ${days === 1 ? 'day' : 'days'})`);
     }
     if (fit.daysUntilFull !== null && fit.daysUntilFull <= D[sens(sensitivity)]) {
         return anomaly('disk', 'filling', null, 'warn',
             `Disk full in about ${daysText(fit.daysUntilFull)} at ${fit.gbPerDay} GB per day`,
-            `Disk use grew by about ${fit.gbPerDay} GB per day over the last ${daysText(Math.round(fit.spanDays))}. It is ${pct(percentNow)} full now${usedText}, so at that rate it will be full in about ${daysText(fit.daysUntilFull)}.`,
+            `Disk use grew by about ${fit.gbPerDay} GB per day over the last ${daysText(fit.rateDays)}.${diskGrowthText(fit)} It is ${pct(percentNow)} full now${usedText}, so at that rate it will be full in about ${daysText(fit.daysUntilFull)}${diskRange(fit)}.`,
             evidence);
     }
     return null;

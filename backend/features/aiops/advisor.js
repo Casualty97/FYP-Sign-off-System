@@ -227,7 +227,8 @@ const FROM_HISTORY = ': seen more often before incidents like this ('; // a caus
 // at first), so the rules' advice for one is worked out from its evidence of now, and only what its history found stays
 function shownAdvice(detail, incident = null) {
     if (!detail || detail.source !== 'rules' || !Array.isArray(detail.causes)) return detail;
-    if (incident && incident.detector === 'drift') {
+    // the answer of the mail check can change while its incident is open too
+    if (incident && (incident.detector === 'drift' || (incident.detector === 'services' && incident.subject === 'email'))) {
         const advice = ruleAdvice(incident);
         const found = detail.causes.filter((c) => c && String(c.cause).includes(FROM_HISTORY));
         return { ...detail, ...advice, causes: [...found, ...advice.causes].slice(0, MAX.causes), actionText: ACTIONS[advice.action] };
@@ -255,7 +256,8 @@ const PATH_ADVICE = {
     'db:warn': ['The table that the database check writes to is missing, so this step cannot run.', [['The database changes of an update have not been run yet']]],
     questions: ['The check could not load the questions of the feedback form.', [['The admin server or the database did not answer in time'], ['An error in the part of the server that reads the questions']]],
     'questions:warn': ['The feedback form gets an empty list of questions.', [['Every question is switched off or deleted'], ['The questions could not be read from the database']]],
-    save: ['The check could not save a test sign off.', [['The database refused a part of the save, or took too long'], ['A table or a column is missing after an update', 'low']]]
+    save: ['The check could not save a test sign off.', [['The database refused a part of the save, or took too long'], ['A table or a column is missing after an update', 'low']]],
+    wall: ['The page on the wall stopped loading its leaves. A sign off does not need it.', [['The browser on the wall was closed, or its page is frozen'], ['The page shows an earlier year, or was opened at the address of the admin server']]]
 };
 function pathAdvice(incident) {
     const known = pathCase(incident);
@@ -303,18 +305,20 @@ function ruleAdvice(incident) {
                 ? advice('check-mysql', 'The database answers slowly.', [['Another program keeps the PC busy or short of memory'], ['Many saves or a large read at the same moment']], 'Every save waits for the database, so visitors wait longer.')
                 : advice('check-mysql', 'The database does not answer.', [['The MySQL service stopped or is starting up'], ['The PC is short of memory or disk']], 'Nothing on the kiosk works without the database.');
         }
-        if (subject === 'kiosk') return advice('restart-kiosk-server', 'The kiosk server does not answer.', [['The kiosk server process stopped or hung'], ['Another program took its port', 'low']], 'The tablets cannot load the kiosk page while it is down.');
+        if (subject === 'kiosk') return advice('restart-kiosk-server', 'The kiosk server does not answer.', [['The kiosk server process stopped or hung'], ['Another program took its port', 'low']], 'The wall screens cannot load their pages while it is down. The tablets do not use this server.');
         if (subject === 'email') {
             // checks.js words a refused login and an unreachable server differently, so the summary says which one
             if (/log in/i.test(said)) return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed'], ['The mail provider blocked or locked the account']], 'Thank-you emails are not sent while the login fails.');
             if (/reach/i.test(said)) return advice('check-mail-login', 'The mail server cannot be reached.', [['No internet connection on the server PC'], ['The mail server address or port is wrong or blocked']], 'Thank-you emails are not sent while the mail server cannot be reached.');
+            if (/later/i.test(said)) return advice('check-mail-login', 'The mail server asks to try again later.', [['Too many sign ins or emails in a short time'], ['The mail provider has a problem of its own']], 'Thank-you emails are not sent meanwhile.');
+            if (/certificate/i.test(said)) return advice('check-mail-login', 'The certificate of the mail server is not accepted.', [['The date or the time of the server PC is wrong'], ['The mail provider changed its certificate']], 'Thank-you emails are not sent while the certificate is not accepted.');
             return advice('check-mail-login', 'The mail check keeps failing.', [['The password or app password changed'], ['No internet connection']], 'Thank-you emails are not sent while the mail check fails.');
         }
         return advice('review-server-log', 'A service check keeps failing.', [['The service stopped']], 'The log shows what failed.');
     }
     if (detector === 'tablets') return advice('check-tablet', kind === 'all-offline' ? 'None of the named tablets is reporting.' : 'A named tablet stopped reporting.', kind === 'all-offline' ? [['The Wi-Fi or the network is down'], ['The server PC changed its address']] : [['The tablet is off, asleep or out of battery'], ['It lost the Wi-Fi'], ['The kiosk page was closed']], 'A tablet that does not report cannot take sign-offs.');
     if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again'], ['The database or a file was not reachable for a moment']], 'The log lines say which part failed.');
-    if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident), PATH_WHY);
+    if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident), subject === 'wall' ? 'A person has to look at the page on the wall.' : PATH_WHY);
     if (detector === 'drift') return riseAdvice(advice, incident, subject);
     if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC'], ['Windows updates or a virus scan'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
     if (detector === 'test') return advice('none', 'This is a test incident, so it needs no action.', [['Its numbers are made up']], 'It closes by itself.');

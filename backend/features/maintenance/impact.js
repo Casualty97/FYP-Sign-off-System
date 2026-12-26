@@ -254,9 +254,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const end = win.realTo;
         const later = (t) => t > end && t <= win.afterTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
-        const signOffsKnown = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later)) && !missing(end + 1, win.afterTo);
-        const proofs = signOffsKnown ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
+        const readableAfter = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later)) && !missing(end + 1, win.afterTo);
+        const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
+        // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known
+        const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut);
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
@@ -320,15 +322,17 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         const told = incident.id ? await events(incident.id) : [], win = windowOf(incident, now, latestStart(told));
         const last = (type) => inOrder(told).filter((e) => e.type === type).pop() || null;
         const closing = closingOf(incident, { resolved: last('resolved'), reopened: last('reopened') });
-        // one read covers the incident and the hour after it; an incident cut at a day reads its last hour apart, so
-        // the read's row caps can never hide the visitors after it
+        // one read covers the incident and the hour after it. An incident cut at a day reads its last hour apart, and one
+        // with more sign offs than a read keeps (journeysCut) too, so the row caps can never hide the visitors after it
         const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
-        if (!win.open && win.cut) {
-            const after = await load(Math.max(win.to + 1, win.realTo - HUNG_MS), win.afterTo);
-            data.journeys = data.journeys && after.journeys ? data.journeys.concat(after.journeys) : null;
-            data.walks = (data.walks || []).concat(after.walks || []);
-            data.health = (data.health || []).concat(after.health || []);
-            data.incidents = (data.incidents || []).concat(after.incidents || []);
+        if (!win.open && (win.cut || data.journeysCut)) {
+            const after = await load(win.cut ? Math.max(win.to + 1, win.realTo - HUNG_MS) : win.realTo - HUNG_MS, win.afterTo);
+            // only what came or was saved after the end, and nothing twice
+            const read = new Set((data.journeys || []).map((r) => r.id)), late = (r) => Math.max(r.t, savedAt(r)) > win.realTo && !read.has(r.id);
+            data.journeys = data.journeys && after.journeys ? data.journeys.concat(after.journeys.filter(late)) : null;
+            data.afterCut = after.journeysCut;
+            // the first read already holds the rest of that hour, unless the incident is cut at a day
+            for (const part of win.cut ? ['walks', 'health', 'incidents'] : []) data[part] = (data[part] || []).concat(after[part] || []);
         }
         let snapEveryMs = SNAP_EVERY_MS;
         try { snapEveryMs = snapEvery(); } catch { /* the default period */ }

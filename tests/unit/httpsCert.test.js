@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const forge = require('node-forge');
 const selfsigned = require('selfsigned');
 const httpsCert = require('../../backend/core/httpsCert');
 
@@ -38,6 +39,37 @@ test('a PC with no certificate gets one that names localhost and its addresses, 
     assert.deepEqual(fs.readdirSync(dir).sort(), [httpsCert.KEY_FILE, httpsCert.CERT_FILE].sort()); // no temp files left
 });
 
+// what the library does by chance about once in 65,000 times: a serial number that starts with two zero bytes
+function badSerials(t, times) {
+    const real = forge.random.getBytesSync;
+    const drawn = [];
+    t.mock.method(forge.random, 'getBytesSync', (count) => {
+        if (count !== 9 || drawn.length >= times) return real.call(forge.random, count);
+        drawn.push(count);
+        return '\x00\x00' + 'x'.repeat(7);
+    });
+    return drawn;
+}
+
+test('a certificate that no program can read is made again, so a new PC does not start on plain http', (t) => {
+    const drawn = badSerials(t, 2);
+    assert.throws(() => new crypto.X509Certificate(selfsigned.generate([], { days: 30 }).cert), /illegal padding/, 'the library made a bad one');
+    const dir = path.join(tempDir(), 'certs');
+    const said = [];
+    const made = httpsCert.loadOrMake(dir, { log: (line) => said.push(line), warn: (line) => said.push(line) });
+    assert.equal(drawn.length, 2, 'the kiosk got a bad one too');
+    assert.ok(made, said.join(' '));
+    assert.equal(httpsCert.problemWith(files(dir).cert, files(dir).key), '');
+    assert.match(said.join(' '), /New HTTPS certificate made for localhost/);
+});
+
+test('a library that only makes bad ones does not hold up the start: the server says that it runs on http', (t) => {
+    badSerials(t, 100);
+    const said = [];
+    assert.equal(httpsCert.loadOrMake(path.join(tempDir(), 'certs'), { log() {}, warn: (line) => said.push(line) }), null);
+    assert.match(said.join(' '), /Running in HTTP mode/);
+});
+
 test('the addresses given are named too', () => {
     const cert = new crypto.X509Certificate(httpsCert.makeCert({ addresses: ['192.168.1.20'] }).cert);
     assert.equal(cert.checkIP('192.168.1.20'), '192.168.1.20');
@@ -53,7 +85,9 @@ test('a good certificate is kept as it is at the next start', () => {
 
 test('the old form (a certificate authority that names no address) is replaced', () => {
     const dir = tempDir();
-    const old = selfsigned.generate([{ name: 'commonName', value: '192.168.1.73' }], { days: 365, keySize: 2048 });
+    let old;
+    do old = selfsigned.generate([{ name: 'commonName', value: '192.168.1.73' }], { days: 365, keySize: 2048 });
+    while (httpsCert.problemWith(old.cert, old.private) === 'it cannot be read');
     write(dir, { cert: old.cert, key: old.private });
     assert.match(httpsCert.problemWith(old.cert, old.private), /old form/);
     const made = httpsCert.loadOrMake(dir, quiet);

@@ -13,7 +13,7 @@ const { withReadiness } = require('./helpers/readiness');
 const ROOT = path.join(__dirname, '..', '..');
 // in the order of admin.html; the server hands out dependencies.js under the name maintenanceDependencies.js
 const SCRIPTS = ['uiKit', 'incidents', 'maintenanceDependencies', 'maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'maintenanceLanes', 'maintenanceLocal',
-    'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'maintenanceSubmissions']
+    'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'maintenanceSubmissions', 'maintenanceSignOff']
     .map((name) => (name === 'maintenanceDependencies' ? path.join(ROOT, 'backend', 'features', 'maintenance', 'dependencies.js') : path.join(ROOT, 'frontend', 'admin', 'js', name + '.js')))
     .map((file) => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: path.basename(file) }));
 // showPage() of navigation.js
@@ -204,7 +204,7 @@ test('an answer that nothing renewed for more than 3 minutes is told as old, and
         const p = await goodPage();
         p.t += 181000; // the PC slept: its clock moved on, but no timer ran
         p.run('mtPaint()');
-        assert.match(p.head(), /^The last answer of the server is from /, name);
+        assert.match(p.head(), /^It is not known if visitors can sign off now: the last answer of the server is from /, name);
         await answer(p);
         p.id('maintenance-page').classList.add('active');
         p.run('mtPaint()');
@@ -216,7 +216,7 @@ test('a click on a button that is not green never opens an old green page first'
     const p = await goodPage();
     const red = await leaveAndFail(p);
     await p.open();
-    assert.deepEqual([p.head(), p.button()], ['The database does not answer.', red], 'before the overview has answered');
+    assert.deepEqual([p.head(), p.button()], ['Visitors may not be able to sign off: the database does not answer.', red], 'before the overview has answered');
     await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
     assert.equal(p.head(), FINE);
     // the same when the status could not be read at all, or in time
@@ -257,7 +257,7 @@ test('a status that was asked before the newest overview changes nothing', QUICK
         await p.open();
         await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t, 'db') });
         const said = [p.head(), p.button().join()];
-        assert.deepEqual([said[0], p.button()[0]], ['The database does not answer.', 'fault']);
+        assert.deepEqual([said[0], p.button()[0]], ['Visitors may not be able to sign off: the database does not answer.', 'fault']);
         // also when the page was left again before the old answer came
         p.leave();
         await end(p);
@@ -299,7 +299,7 @@ test('a status that was asked before the page was opened never replaces what Che
         await p.pass(2000);
         await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
         const said = [p.head(), p.button().join()];
-        assert.deepEqual([said[0], p.button()[0]], ['The database does not answer.', 'fault']);
+        assert.deepEqual([said[0], p.button()[0]], ['Visitors may not be able to sign off: the database does not answer.', 'fault']);
         await end(p);
         p.run('mtPaint()');
         assert.deepEqual([p.head(), p.button().join()], said, String(end));
@@ -343,7 +343,7 @@ test('the result of Check now is not replaced by an older overview request', QUI
         assert.equal(p.last(CHECK).options.method, 'POST');
         await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t, 'db') });
         const found = p.head();
-        assert.equal(found, 'The database does not answer.');
+        assert.equal(found, 'Visitors may not be able to sign off: the database does not answer.');
         // the overview is asked again at once, also while the older request is still out
         assert.equal(p.asks(OVERVIEW).length, 3, end);
         assert.notEqual(p.last(OVERVIEW), old);
@@ -371,10 +371,10 @@ test('Check now ends after its time limit, and an answer that comes later is not
     await p.pass(44900);
     assert.equal(p.id('mt-check').textContent, 'Checking');
     await p.pass(100);
-    assert.deepEqual([p.id('mt-check').textContent, p.id('mt-check').disabled, p.head()], ['Check now', false, 'The database does not answer.']);
+    assert.deepEqual([p.id('mt-check').textContent, p.id('mt-check').disabled, p.head()], ['Check now', false, 'Visitors may not be able to sign off: the database does not answer.']);
     assert.deepEqual(p.notes, ['Check now gave no answer in 45 seconds. If the check still ends, the Maintenance page shows its result by itself.']);
     await check.answer({ success: true, run: {}, status: status(p.t - 44000) });
-    assert.equal(p.head(), 'The database does not answer.');
+    assert.equal(p.head(), 'Visitors may not be able to sign off: the database does not answer.');
 });
 
 test('the time limit of Check now is longer than the longest path check', () => {

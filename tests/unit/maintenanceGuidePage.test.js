@@ -22,7 +22,7 @@ const read = (name) => fs.readFileSync(path.join(ADMIN_DIR, name), 'utf8');
 const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf('>') + 1)).join(' ').replace(/ +/g, ' ').replace(/ ([.,:])/g, '$1').trim();
 const count = (text, part) => text.split(part).length - 1;
 const HELP = { steps: [{ text: 'Ask IT to look at the database.' }] };
-const LIST = '<p class="mt-go-q">What to try</p>';
+const LIST = '<div class="mt-do"><div class="mt-next"><ol class="inc-steps">';
 const BOX = '<div class="mt-go mt-walk" tabindex="-1" role="group" aria-label="Your next step">';
 const KNOWN = '</div><div class="mt-known">';
 const urlOf = (w, route) => `/api/admin/maintenance/guide/${w.id}/${route}`;

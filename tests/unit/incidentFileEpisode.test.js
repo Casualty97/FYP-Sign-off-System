@@ -296,6 +296,15 @@ test('an answer from an older read never undoes a newer read that failed', async
     assert.ok(page.html().includes('What changed could not be read.'));
 });
 
+test('the file of a wall incident says which check wrote it', async () => {
+    for (const [subject, words] of [['wall', 'Logged by the wall screen check'], ['save', 'Logged by the path check']]) {
+        const page = await closedAndRead();
+        page.setRow({ detector: 'path', kind: 'fault', subject });
+        await page.paint();
+        assert.ok(page.html().includes(words), subject);
+    }
+});
+
 test('many paints in a row start at most one read', async () => {
     const page = await closedAndRead();
     reopenLive(page);
@@ -475,10 +484,14 @@ test('an open incident that closes keeps its file on screen, and its count is re
     page.story = story(row, [ev(1, 'opened', OPENED)]);
     await page.open();
     await page.answer(page.lastFile(), fileOf(OPENED, { advice: ONE, open: true }));
+    // one main button: the next step while there is one, and the report once there is none
+    const main = () => [...page.html().matchAll(/ui-btn-primary[^>]*data-act="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(main(), ['to-panel']);
     page.clock.now += 5 * SEC;
     page.setRow({ status: 'resolved', resolved_at: iso(T0) });
     page.story = story(page.ctx.incidentsList[0], [ev(1, 'opened', OPENED), ev(2, 'resolved', T0)]);
     page.run('miPaintFile()');
+    assert.deepEqual(main(), ['print']);
     assert.ok(page.html().includes(ONE), 'the same opening stays on screen');
     assert.ok(!page.html().includes('mt-file-ep'));
     assert.equal(page.files().length, 2);

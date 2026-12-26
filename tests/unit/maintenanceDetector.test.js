@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { detectPath, STREAK, SPAN } = require('../../backend/features/maintenance/detector');
 const { MISSING_TABLE } = require('../../backend/features/maintenance/probes');
 
-const NOW = Date.parse('2026-12-05T06:40:00Z'); // 14:40 in Singapore
+const NOW = Date.parse('2026-12-05T06:40:00Z'); // 2:40 pm in Singapore
 const SECOND = 1000;
 const SUMMARY = { ok: 'fine', down: 'No answer: ECONNREFUSED', warn: 'The feedback form has no questions to show', skipped: 'Not checked: needs the database' };
 
@@ -34,7 +34,7 @@ test('no runs, a check that stopped running and a single run all hold the open p
     // 3 intervals of 5 minutes plus 30 s
     const stale = detect([run(1000, { start: 'down' }), run(931, { start: 'down' })]);
     assert.equal(stale.state, 'no-data');
-    assert.match(stale.note, /has not run lately \(last at 14:24\)/);
+    assert.match(stale.note, /has not run lately \(last at 2:24 pm\)/);
     assert.deepEqual(stale.held, ['path:']);
     assert.deepEqual(stale.findings, []);
     assert.equal(detect([run(1000, { start: 'down' }), run(929, { start: 'down' })]).state, 'ok', 'still fresh 929 s after the last run');
@@ -54,7 +54,7 @@ test('two failed runs at least 60 s apart raise; two runs 10 s apart or an ok ru
     assert.equal(f.step, 'start');
     assert.equal(f.severity, 'critical');
     assert.equal(f.title, 'Kiosk start screen not loading (2 checks in a row)');
-    assert.match(f.explanation, /2 times in a row since 14:39 \(Singapore time\)/);
+    assert.match(f.explanation, /2 times in a row since 2:39 pm \(Singapore time\)/);
     assert.match(f.explanation, /Last answer: No answer: ECONNREFUSED/);
     assert.deepEqual(f.evidence, { step: 'start', state: 'down', runs: 2, value: 2, unit: 'checks in a row', since: new Date(NOW - 60 * SECOND).toISOString(), summary: 'No answer: ECONNREFUSED' });
 
@@ -140,7 +140,7 @@ test('the database step stays quiet while the health check already reports the d
     const raised = detect(runs, { health: [healthRun('ok')] });
     assert.deepEqual(prints(raised), ['path:fault:db']);
     assert.equal(raised.findings[0].severity, 'critical');
-    assert.equal(raised.findings[0].title, 'Feedback cannot be saved (2 checks in a row)');
+    assert.equal(raised.findings[0].title, 'Feedback may not be saved (2 checks in a row)');
     assert.deepEqual(prints(detect(runs)), ['path:fault:db'], 'no health runs: the database step decides alone');
 });
 
@@ -175,8 +175,8 @@ test('very high alarms at the first failed run, and says 1 failed check instead 
     const runs = [run(300), run(0, { db: 'down' })];
     assert.deepEqual(detect(runs, { sensitivity: 4 }).findings, [], 'high still needs a second run');
     const [f] = detect(runs, { sensitivity: 5 }).findings;
-    assert.equal(f.title, 'Feedback cannot be saved (1 failed check)');
-    assert.match(f.explanation, /failed the visitor path check at \d\d:\d\d \(Singapore time\)/);
+    assert.equal(f.title, 'Feedback may not be saved (1 failed check)');
+    assert.match(f.explanation, /failed the visitor path check at \d\d?:\d\d [ap]m \(Singapore time\)/);
     assert.equal(f.evidence.unit, 'failed check');
     assert.deepEqual(detect([run(0, { db: 'down' })], { sensitivity: 5 }).findings, [], 'one run in memory is still learning');
 });

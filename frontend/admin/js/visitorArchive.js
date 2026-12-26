@@ -95,10 +95,10 @@ function vaSgt(value) {
     };
 }
 
-// "9 Nov 2026, 14:32"
+// "9 Nov 2026, 2:32 pm"
 function vaDateTime(value) {
     const t = vaSgt(value);
-    return t ? `${t.day} ${VA_MONTHS[t.month]} ${t.year}, ${t.time}` : '–';
+    return t ? `${t.day} ${VA_MONTHS[t.month]} ${t.year}, ${Number(t.time.slice(0, 2)) % 12 || 12}${t.time.slice(2)} ${t.time < '12' ? 'am' : 'pm'}` : '–';
 }
 
 // '2025-11-09' -> "9 Nov 2025"
@@ -1120,14 +1120,21 @@ function vaRunRow(run) {
         + '</tr>';
 }
 
+// the line over the history: how many archives there are, how many of their files are on the disk, and how many should be
+// there and are not
+function vaHistoryTotals(totals) {
+    const runs = Number(totals.runs || 0), files = Number(totals.files || 0), missing = Number(totals.missing || 0);
+    if (!runs) return '';
+    return `${vaPlural(runs, 'archive')} · ${files ? `${vaPlural(files, 'file')} kept (${vaBytes(totals.bytes)})` : 'no files kept'}${missing ? ` · ${vaPlural(missing, 'file')} not found on the disk` : ''}`;
+}
+
 // failed: 'overview' when the page itself did not load (the banner says why), 'runs' when only the history did not
 function vaRenderHistory(failed) {
     const body = document.getElementById('va-history-rows');
     const foot = document.getElementById('va-history-foot');
     const totals = (vaData && vaData.totals) || {};
     const runs = Number(totals.runs || 0);
-    const files = Number(totals.files || 0);
-    vaSetText('va-history-totals', runs ? `${vaPlural(runs, 'archive')} · ${files ? `${vaPlural(files, 'file')} kept (${vaBytes(totals.bytes)})` : 'no files kept'}` : '');
+    vaSetText('va-history-totals', vaHistoryTotals(totals));
     if (failed && !vaRuns.length) {
         const text = failed === 'overview' ? 'History not loaded yet.' : 'The history could not be loaded. The page tries again every 30 seconds.';
         body.innerHTML = `<tr><td colspan="6" class="ui-empty">${escapeHtmlSafe(text)}</td></tr>`;

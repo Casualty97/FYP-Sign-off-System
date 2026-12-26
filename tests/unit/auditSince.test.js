@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const auditSince = require('../../backend/core/auditSince');
+const { startServer } = require('./helpers/serverProcess');
 
 const FIRST = Date.UTC(2026, 11, 25, 0, 10);
 const LATER = FIRST + 7 * 24 * 60 * 60 * 1000;
@@ -61,7 +62,8 @@ test('a disk that is full does not stop the start', (t) => {
 });
 
 test('the admin server starts it, and the kiosk server, which writes no such rows, does not', () => {
-    const starts = (file) => (fs.readFileSync(path.join(__dirname, '..', '..', 'backend', file), 'utf8').match(/^ *require\('\.\/core\/auditSince'\)\.start\(\);/gm) || []).length;
+    // both servers really start, with stand ins for MySQL and the ports (helpers/serverProcess.js)
+    const starts = (name) => { const run = startServer(name, { watch: ['./core/auditSince'] }); assert.ok(run.ports.length, run.text.slice(-600)); return run.started['./core/auditSince'] || 0; };
     assert.deepEqual([starts('server.js'), starts('kioskServer.js')], [1, 0]);
 });
 // <Jun Kai end>

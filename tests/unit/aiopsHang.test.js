@@ -21,7 +21,7 @@ const { createRecorder } = require('../../backend/features/aiops/healthRecorder'
 const { createReadGuard } = require('../../backend/core/readGuard');
 const vm = require('vm');
 
-const START = Date.parse('2026-12-23T01:00:00Z'); // 09:00 in Singapore
+const START = Date.parse('2026-12-23T01:00:00Z'); // 9:00 am in Singapore
 const MINUTE = 60 * 1000;
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve)); };
 const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true });
@@ -210,7 +210,7 @@ test('a database that hangs: each check ends, counts as a failed database check,
         assert.equal(Date.parse(row.opened_at), firstAt);
         assert.equal(Date.parse(row.resolved_at), backAt);
         assert.ok(firstAt - hangFrom <= MINUTE, 'the incident begins at the first check after the hang began');
-        assert.match(row.explanation, /^The anomaly detection got no answer from the MySQL database from 09:10 to 09:20 Singapore time \(10 failed checks\)\. Each of these checks ended because the database did not answer in time \(the longest wait for an answer was 9 minutes\)\./);
+        assert.match(row.explanation, /^The anomaly detection got no answer from the MySQL database from 9:10 am to 9:20 am Singapore time \(10 failed checks\)\. Each of these checks ended because the database did not answer in time \(the longest wait for an answer was 9 minutes\)\./);
         assert.doesNotMatch(`${row.title} ${row.explanation}`, /down|could not reach/i);
         assert.equal(row.evidence.timedOut, 10);
         assert.deepEqual(s.w.backMails, [{ at: backAt, since: firstAt, until: backAt }]);
@@ -231,7 +231,7 @@ test('a database that refuses the connection keeps its words (the control)', asy
         await s.check();
         const [row] = await s.memory.list({ status: 'all' });
         assert.equal(row.title, 'Database down for 3 minutes');
-        assert.match(row.explanation, /^The anomaly detection could not reach the MySQL database from 09:10 to 09:13 Singapore time \(3 failed checks\)\. Feedback,/);
+        assert.match(row.explanation, /^The anomaly detection could not reach the MySQL database from 9:10 am to 9:13 am Singapore time \(3 failed checks\)\. Feedback,/);
         assert.equal('timedOut' in row.evidence, false);
     } finally { s.cleanup(); }
 });
@@ -310,7 +310,7 @@ test('a write of the check itself that never ends is given up after 20 seconds a
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' });
         assert.deepEqual(rows.map((row) => row.fingerprint), ['services:down:kiosk'], 'one incident, and none about the database, which answered all the time');
-        assert.match(rows.find((row) => row.fingerprint === 'services:down:kiosk').explanation, /in the last 2 runs, since 09:04 Singapore time/, 'the time it was measured, not the time the database went on');
+        assert.match(rows.find((row) => row.fingerprint === 'services:down:kiosk').explanation, /in the last 2 runs, since 9:04 am Singapore time/, 'the time it was measured, not the time the database went on');
     } finally { s.cleanup(); }
 });
 
@@ -990,7 +990,7 @@ test('the words of an outage: time limits read "not answering" and "got no answe
     const base = { since: START, until: START + 6 * MINUTE, lastFailedAt: START + 5 * MINUTE, failures: 6, message: 'The database does not answer', endKnown: true, pathFailures: 0 };
     const all = incidents.outageAnomaly({ ...base, timedOut: 6, waitedMs: 8000 });
     assert.equal(all.title, 'Database not answering for 6 minutes');
-    assert.equal(all.explanation, 'The anomaly detection got no answer from the MySQL database from 09:00 to 09:06 Singapore time (6 failed checks). Each of these checks ended because the database did not answer in time (the longest wait for an answer was 8 seconds). Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again. Last error: The database does not answer');
+    assert.equal(all.explanation, 'The anomaly detection got no answer from the MySQL database from 9:00 am to 9:06 am Singapore time (6 failed checks). Each of these checks ended because the database did not answer in time (the longest wait for an answer was 8 seconds). Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again. Last error: The database does not answer');
     assert.equal(all.evidence.timedOut, 6);
     assert.deepEqual([all.fingerprint, all.kind, all.severity, all.evidence.status], ['services:down:database', 'down', 'critical', 'down'], 'the same incident for the rules, the emails and the page');
 
@@ -1002,12 +1002,12 @@ test('the words of an outage: time limits read "not answering" and "got no answe
     assert.equal(one.evidence.timedOut, 1, 'never more time limits than failed checks');
     assert.match(incidents.outageAnomaly({ ...base, timedOut: 6, waitedMs: 120000 }).explanation, /the longest wait for an answer was 2 minutes\)/);
     const open = incidents.outageAnomaly({ ...base, endKnown: false, timedOut: 6 });
-    assert.equal(open.title, 'Database not answering (last failed check 09:05)');
-    assert.match(open.explanation, /^The anomaly detection got no answer from the MySQL database from 09:00 Singapore time\. The last failed check was at 09:05,/);
+    assert.equal(open.title, 'Database not answering (last failed check 9:05 am)');
+    assert.match(open.explanation, /^The anomaly detection got no answer from the MySQL database from 9:00 am Singapore time\. The last failed check was at 9:05 am,/);
 
     const plain = incidents.outageAnomaly({ ...base, message: 'connect ECONNREFUSED' });
     assert.equal(plain.title, 'Database down for 6 minutes');
-    assert.match(plain.explanation, /^The anomaly detection could not reach the MySQL database from 09:00 to 09:06 Singapore time \(6 failed checks\)\. Feedback/);
+    assert.match(plain.explanation, /^The anomaly detection could not reach the MySQL database from 9:00 am to 9:06 am Singapore time \(6 failed checks\)\. Feedback/);
     assert.equal('timedOut' in plain.evidence, false);
     for (const odd of [0, -3, 'x', null, NaN]) assert.equal(incidents.outageAnomaly({ ...base, timedOut: odd }).title, 'Database down for 6 minutes');
 });
@@ -1022,18 +1022,18 @@ test('the services rule: database checks that got no answer in time are not call
 
     const [slow] = found([run(0, ok), run(5, ok), run(10, late), run(15, late)]);
     assert.equal(slow.title, 'Database not answering (2 checks in a row)');
-    assert.equal(slow.explanation, 'The health check got no answer from the MySQL database in the last 2 runs, since 09:10 Singapore time: each time no answer came in time. Last message: No answer within 5 seconds');
+    assert.equal(slow.explanation, 'The health check got no answer from the MySQL database in the last 2 runs, since 9:10 am Singapore time: each time no answer came in time. Last message: No answer within 5 seconds');
     assert.doesNotMatch(`${slow.title} ${slow.explanation}`, /down|could not reach|Not reachable/i);
     assert.equal(slow.evidence.noAnswer, 2);
     assert.deepEqual([slow.severity, slow.kind, slow.evidence.status], ['critical', 'down', 'down']);
 
     const [mixed] = found([run(0, ok), run(5, away), run(10, late), run(15, away)]);
     assert.equal(mixed.title, 'Database not answering (3 checks in a row)');
-    assert.equal(mixed.explanation, 'The health check got no answer from the MySQL database in the last 3 runs, since 09:05 Singapore time: in 1 of them no answer came in time, in the others the connection failed. Last message: Not reachable');
+    assert.equal(mixed.explanation, 'The health check got no answer from the MySQL database in the last 3 runs, since 9:05 am Singapore time: in 1 of them no answer came in time, in the others the connection failed. Last message: Not reachable');
 
     const [gone] = found([run(0, ok), run(5, away), run(10, away)]);
     assert.equal(gone.title, 'Database down (2 checks in a row)');
-    assert.equal(gone.explanation, 'The health check could not reach the MySQL database in the last 2 runs, since 09:05 Singapore time. Last message: Not reachable');
+    assert.equal(gone.explanation, 'The health check could not reach the MySQL database in the last 2 runs, since 9:05 am Singapore time. Last message: Not reachable');
     assert.equal('noAnswer' in gone.evidence, false);
     assert.equal(found([run(0, ok), run(5, late)]).length, 0, 'one check alone is still not enough');
     // a mark on the result of another service changes nothing

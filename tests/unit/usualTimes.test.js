@@ -29,6 +29,12 @@ test('the percentile is the nearest rank: 9 in 10 of the times are equal to it o
     assert.equal(hundred.filter((ms) => ms <= usual.percentile(hundred, 0.9)).length, 90);
 });
 
+test('a feedback id means the save went through, whatever went wrong after it', () => {
+    const all = [saved(10), { ...saved(20), outcome: 'error' }, { ...saved(30), outcome: 'client_gone' }, { ...saved(40), outcome: 'saved_late' }, { ...saved(50), outcome: 'error', feedback_id: null }, { ...saved(60), outcome: 'client_gone', feedback_id: null }, { ...saved(70), outcome: 'daily_limit', feedback_id: null }];
+    assert.deepEqual(all.map(usual.saved), [true, true, true, true, false, false, false]);
+    assert.deepEqual([usual.summarise(all).save.n, usual.summarise(all).reply.n], [4, 1], 'an answer time only when the answer was a success');
+});
+
 test('below the minimum number of past times a step has no usual time yet', () => {
     const steps = usual.summarise(range(1, usual.MIN_TIMES - 1).map((ms) => saved(ms)));
     assert.deepEqual(steps.line, { n: usual.MIN_TIMES - 1, median: null, p90: null, floor: 25 });
@@ -36,6 +42,18 @@ test('below the minimum number of past times a step has no usual time yet', () =
     assert.equal(enough.line.n, usual.MIN_TIMES);
     assert.equal(enough.line.median, 10);
     assert.equal(enough.line.p90, 18);
+});
+
+test('one day of a load test does not say what is usual, unless there is nearly nothing else', () => {
+    // newest first, as they are read: 12 days of 5 sign offs at 2 ms, and on the third one 200 more that waited 450 ms
+    const on = (day, i, ms) => saved(ms, { received_at: new Date(Date.UTC(2026, 11, 20 - day, 4, 0) - i * 1000) });
+    const rows = range(0, 11).flatMap((day) => [...(day === 2 ? range(1, 200).map((i) => on(day, i, 450)) : []), ...range(201, 205).map((i) => on(day, i, 2))]);
+    assert.deepEqual(usual.summarise(rows).line, { n: 65, median: 2, p90: 450, floor: 25 });
+    // the newest 10 of a day in Singapore: 1 am there is still the day before in UTC
+    const night = [...range(1, 10).map((i) => on(0, i, 7)), ...range(1, 10).map((i) => saved(300, { received_at: new Date(Date.UTC(2026, 11, 19, 17, 0) - i * 1000) })), ...range(1, 20).map((i) => on(1, i, 9))];
+    assert.deepEqual([usual.summarise(night).line.n, usual.summarise(night).line.p90], [20, 9]);
+    // a history of one long day: all of it, or there would be no usual time at all
+    assert.equal(usual.summarise(range(1, 60).map((i) => on(0, i, 5))).line.n, 60);
 });
 
 test('each step only counts the past submissions where that step really happened', () => {
@@ -88,13 +106,30 @@ test('usualTimes asks for the 30 days before the time asked for, newest first, c
     const answer = await usual.usualTimes('2026-12-14T09:00:00.000Z', { run, now });
     assert.equal(asked.length, 1);
     assert.match(asked[0].sql, /received_at < \? AND received_at >= \? - INTERVAL 30 DAY/);
-    assert.match(asked[0].sql, /ORDER BY received_at DESC, id DESC LIMIT 2000/);
+    assert.match(asked[0].sql, /WHERE k <= 100 ORDER BY received_at DESC, id DESC$/, 'summarise takes the newest ones first');
+    assert.match(asked[0].sql, /^SELECT received_at, feedback_id, outcome, /, 'without its time a sign off has no day, and a load test day would count in full');
     assert.deepEqual(asked[0].params.map((d) => d.toISOString()), ['2026-12-14T09:00:00.000Z', '2026-12-14T09:00:00.000Z']);
     assert.equal(answer.before, '2026-12-14T09:00:00.000Z');
     assert.equal(answer.days, 30);
     assert.equal(answer.min, usual.MIN_TIMES);
     assert.equal(answer.steps.line.median, 15);
     assert.equal(answer.steps.line.p90, 27);
+});
+
+test('a load test of thousands does not push the other days out of the read', async () => {
+    const { DatabaseSync } = require('node:sqlite');
+    const lite = new DatabaseSync(':memory:'), HOUR = 3600000, DAY = 24 * HOUR, NOW = Date.parse('2026-12-20T10:00:00Z');
+    lite.function('CONVERT_TZ', { varargs: true }, (ms) => new Date(Number(ms) + 8 * HOUR).toISOString());
+    lite.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, received_at INTEGER, feedback_id INTEGER, outcome TEXT, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER, reply_ms INTEGER, email_state TEXT, email_ms INTEGER, committed_at INTEGER, wall2d_at INTEGER, wall3d_at INTEGER)');
+    const put = lite.prepare("INSERT INTO submission_traces (received_at, feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, committed_at, wall2d_at) VALUES (?, ?, 'saved', ?, 1, 20, 2, 0, ?)");
+    let id = 0;
+    for (let day = 1; day <= 20; day++) for (let i = 0; i < 8; i++) put.run(NOW - day * DAY + i * 60000, ++id, 2, day === 20 ? 700 : null);
+    for (let i = 0; i < 2300; i++) put.run(NOW - HOUR - i * 1000, ++id, 450, null); // from noon to 5 pm of today
+    for (let i = 0; i < 150; i++) put.run(NOW - 5 * DAY - HOUR + i * 1000, ++id, 900, null); // earlier on one day, before its 8 usual ones
+    const run = async (sql, params) => lite.prepare(sql.replace(/INTERVAL (\d+) DAY/g, (_, n) => String(n * DAY)).replace(/TIMESTAMPDIFF\(MICROSECOND, (\w+), (\w+)\) DIV 1000/g, '$2 - $1')).all(...params.map(Number));
+    const { steps } = await usual.usualTimes(undefined, { run, now: () => NOW });
+    assert.deepEqual([steps.line.n, steps.line.median, steps.line.p90], [172, 2, 2], '8 of each of the 20 days before, 2 more of the one with 158, and 10 of today');
+    assert.equal(steps.wall2d.n, 8, 'the oldest day is read as well');
 });
 
 // the page's rule, with 100 past times of 1 to 100 ms for each step and the given floor

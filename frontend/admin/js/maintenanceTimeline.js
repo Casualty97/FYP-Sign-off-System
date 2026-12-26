@@ -440,6 +440,26 @@ const mtlOldDisk = (at, failed) => `Last estimate from ${mtlDay(Date.parse(at))}
 const mtlMore = (k, show, hide) => `<button type="button" class="ui-link" data-act="outlook-${k}" aria-expanded="${mtlOpenRows.has(k)}" aria-controls="mt-out-${k}">${mtlOpenRows.has(k) ? hide : show}</button>`;
 const mtlPart = (k, html) => `<div class="mt-fc-more" id="mt-out-${k}"${mtlOpenRows.has(k) ? '' : ' hidden'}>${html}</div>`;
 
+// What the full date does not show by itself: that the disk fills faster than before, what came today, and what is no part of
+// the growth (hardware/diskTrend.js): one jump, up to three clean ups, big files that came and went. One sentence each, as
+// text without HTML. More than one jump is growth, so these are named: staff know whether they were installs
+const MTL_FRESH_DAYS = 6; // a jump or a clean up this close to the newest reading can still turn out to be something else
+function mtlDiskNews(d) {
+    const list = (key) => (Array.isArray(d[key]) ? d[key] : []), out = [], left = list('leftOut'), f = d.faster, on = (iso) => mtlDay(Date.parse(iso)), size = (gb) => Math.round(Math.abs(gb)) + ' GB';
+    if (f) out.push(`It fills faster now: ${mtlGb(f.gbPerDay)} a day in the last ${mtlDays(f.days)}, ${f.before > 0 ? mtlGb(f.before) + ' a day' : 'no growth'} before that.`);
+    if (d.lately && !d.lately.told && d.lately.days === null) out.push(`About ${size(d.lately.gb)} came in the newest 24 hours of readings. That is not counted yet.`);
+    const jumps = list('jumps').slice(-3);
+    if (jumps.length) out.push(`Big jumps are counted as growth here: ${jumps.map((e) => `${size(e.gb)} on ${on(e.at)}`).join(', ')}. If these were installs that are done, the disk fills more slowly than this.`);
+    for (const e of list('files')) out.push(`About ${size(e.gb)} came on ${on(e.at)} and were gone again on ${on(e.goneAt)}. That is not counted.`);
+    for (const e of left) {
+        const since = (Date.parse(d.measuredAt) - Date.parse(e.at)) / 86400000, n = Math.max(1, Math.floor(since)), gb = `About ${size(e.gb)}`;
+        out.push(e.gb > 0 ? `${gb} came at once on ${on(e.at)}. That one jump is not counted as growth${since < MTL_FRESH_DAYS ? ', and it is too early to tell whether more will follow' : ''}.`
+            : `${gb} were freed on ${on(e.at)}. That is not counted${since < MTL_FRESH_DAYS ? `, and with ${mtlDays(n)} of readings since then the date can still move` : ''}.`);
+    }
+    if (d.cleanUps > 3) out.push(`Space was freed ${d.cleanUps} times in the last ${mtlDays(Math.round(d.spanDays))}, so the growth is the average with that included.`);
+    return out;
+}
+
 // The disk at first sight: how much is free, when it may be full, the range of that, and from when an old estimate is.
 // What it rests on is behind "Show details", and how it is worked out behind one more click
 function mtlDisk(disk) {
@@ -448,15 +468,15 @@ function mtlDisk(disk) {
     const num = (k) => mtlNum(d[k]), free = d ? num('freeGb') : null, used = d ? num('usedGb') : null, total = d ? num('totalGb') : null;
     const old = !!d && d.stale === true && !!d.measuredAt;
     // tone: warn when the disk may be full soon. facts: [name, value] of the details, more: a button beside the range
-    const part = (say, sub, { tone = 'ok', facts = null, act = '' } = {}) => {
+    const part = (say, sub, { tone = 'ok', facts = null, act = '', news = [] } = {}) => {
         const share = free !== null && used !== null && total ? Math.round((used / total) * 100) : null;
         return `<div class="mt-fc-disk" data-k="disk" data-s="${tone}">` +
             (share === null ? '' : `<p class="mt-fc-big"><b>${mtlGb(free)}</b> ${old ? 'was free on ' + mtlDay(Date.parse(d.measuredAt)) : 'free on the disk'}</p><div class="mt-fc-bar" role="img" aria-label="${share} % of the disk is used"><i style="width:${share}%"></i></div>`) +
             `<p class="mt-fc-say">${say}</p>` + (old ? `<p class="mt-fc-old">${mtlOldDisk(d.measuredAt, d.refreshFailed)}</p>` : '') +
-            (sub || facts ? `<p class="mt-fc-sub">${sub ? `<span>${sub}</span>` : ''}${facts ? mtlMore('disk', 'Show details', 'Hide details') : ''}</p>` : '') + act +
+            (sub || facts ? `<p class="mt-fc-sub">${sub ? `<span>${sub}</span>` : ''}${facts ? mtlMore('disk', 'Show details', 'Hide details') : ''}</p>` : '') + news.map((text) => `<p class="mt-why">${text}</p>`).join('') + act +
             (facts ? mtlPart('disk', '<dl class="mt-fc-facts">' + facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('') + '</dl>' +
                 '<p class="mt-why">Actual use can change. This estimate has not been checked against what the disk did later.</p>' + mtlMore('how', 'How is this worked out?', 'Hide how it is worked out') +
-                mtlPart('how', '<p class="mt-why">A straight line is drawn through the average use of each day. The range is a rough spread, worked out from how much the days move around that line. It is not a probability.</p>')) : '') + '</div>';
+                mtlPart('how', '<p class="mt-why">The page takes the middle reading of each day and looks at the step from one day to the next. The average step is the growth, once over all days and once over the last 7. The faster one counts, so a disk that starts to fill faster is seen within days.</p><p class="mt-why">One single jump (an install), up to three clean ups and a big file that came and was gone again within 10 days are left out. The range is a rough spread, worked out from how much the daily steps differ. It is not a probability. A new change of speed is not in it.</p>')) : '') + '</div>';
     };
     if (!d) return part('The disk forecast is not available.', 'The disk readings could not be read just now. The page asks again in a moment.');
     if (d.state === 'learning') {
@@ -464,20 +484,30 @@ function mtlDisk(disk) {
         return part(`The disk forecast needs ${more} more ${more === 1 ? 'day' : 'days'} of readings.`, `${have} of ${need} days recorded so far. Until then the &quot;Disk filling up&quot; detector still warns when the disk is 90% full.`);
     }
     const span = num('spanDays') === null ? '' : mtlDays(Math.max(1, Math.round(num('spanDays')))), from = Date.parse(d.earliestAt), to = Date.parse(d.latestAt);
+    // something fills the disk at this moment, sooner than the first day of the range: the days cannot know it yet
+    const today = !old && d.lately && mtlNum(d.lately.days) !== null && !(num('daysLow') !== null && num('daysLow') <= d.lately.days) ? d.lately : null;
+    if (today) {
+        const hours = Math.round(today.days * 24);
+        return part('The disk is filling up right now.', `${mtlGb(today.gbNow)} came in the last ${today.hours} hours and ${mtlGb(today.gb)} in the last 24. At this pace the disk is full in about <b>${hours < 36 ? mtlCount(Math.max(1, hours), 'hour', 'hours') : mtlDays(Math.round(today.days))}</b>.`,
+            { tone: 'warn', news: d.faster ? mtlDiskNews(d).slice(0, 1) : [], act: '<p class="mt-fc-act"><span>A big copy or an install stops by itself. If nobody is doing one, find out what writes to this disk.</span></p>' });
+    }
+    const full = used !== null && total && used / total >= 0.9 ? Math.floor((used / total) * 100) : 0;
     if (d.state === 'steady') {
         const net = num('netGb'), over = !span ? '.' : old ? ` over the ${span} before that.` : ` over the last ${span}.`;
-        return part('The disk is not growing.', net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + over);
+        const left = Array.isArray(d.leftOut) ? d.leftOut : [], jump = left.some((e) => e.gb > 0);
+        const apart = [jump && 'the jump', left.some((e) => e.gb < 0) && 'the clean up'].filter(Boolean).join(' and ');
+        return part(full ? `The disk is ${full} % full. It is not growing${jump ? ', apart from one jump' : ''}.` : jump ? 'The disk is not growing, apart from one jump.' : 'The disk is not growing.', net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + (apart ? over.replace(/\.$/, `, apart from ${apart}.`) : over), { tone: full ? 'warn' : 'ok', news: mtlDiskNews(d) });
     }
     const days = Math.max(0, num('days')), low = num('daysLow'), high = num('daysHigh'), left = mtlDays(Math.round(days));
-    // the range is how far the daily averages spread around the straight line. No latest day: the slowest likely growth is none
+    // the range comes from how much the daily steps differ. No latest day: the slowest likely growth is none
     const range = low === null ? '' : high === null || high > 3650 ? 'not before ' + mtlDays(low) : low === high ? '' : low + ' to ' + mtlDays(high);
-    const facts = [['Used', used !== null && total ? `${mtlGb(used)} of ${mtlGb(total)}` : ''], ['Daily growth', num('gbPerDay') === null ? '' : mtlGb(num('gbPerDay'))],
+    const facts = [['Used', used !== null && total ? `${mtlGb(used)} of ${mtlGb(total)}` : ''], ['Daily growth', num('gbPerDay') === null ? '' : mtlGb(num('gbPerDay')) + (num('rateDays') !== null && num('rateDays') < Math.round(num('spanDays')) ? ` (last ${mtlDays(num('rateDays'))})` : '')],
         ['Readings used', !span ? '' : old ? `${span} up to ${mtlDay(Date.parse(d.measuredAt))}` : 'the last ' + span], ['Time left', days < 1 ? 'less than a day' : 'about ' + left], ['Rough range', range]].filter(([, value]) => value);
     // what helps: the archive, unless it is known that it would free nothing now. When only its settings are in the way, the page of these settings helps
     const frees = mtlRoomFrees();
     const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : frees === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
         : (frees === 'settings' ? '<span>With the current Archive settings an archive would free nothing.</span>' : '') + '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
-    const warn = { tone: 'warn', facts, act: `<p class="mt-fc-act">${next}</p>` };
+    const news = mtlDiskNews(d), warn = { tone: 'warn', facts, news, act: `<p class="mt-fc-act">${next}</p>` };
     const was = `It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>`;
     if (old && d.passed) return part('The estimated full date has passed.', was + '.', warn);
     // an old estimate whose date is over while its range is not: nobody knows yet, so no "within a day"
@@ -487,11 +517,13 @@ function mtlDisk(disk) {
             : low === high ? `Around <b>${mtlDay(from)}</b>.` : `Between <b>${low} and ${mtlDays(high)}</b>, ${mtlRange(from, to)}.`;
         return part(days < 1 ? 'The disk may be full within a day.' : `The disk may be full in about ${left}.`, sub, warn);
     }
-    return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { facts });
+    return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { facts, news });
 }
 
 // ---- the sign off time, sign offs at this hour and answer time outlook (backend/features/maintenance/outlook.js) ----
 
+// "4 am on Fri 25 Dec"
+const mtlAtHour = (at) => { const h = new Date(at).getHours(); return `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'} on ${mtlDay(Date.parse(at))}`; };
 const mtlMs = (v) => (v >= 1000 ? (Math.round(v / 100) / 10) + ' s' : Math.round(v) + ' ms');
 // the same time in plain words: "0.8 seconds"
 const mtlSec = (v) => (v < 95 ? Math.round(v) + ' ms' : (Math.round(v / 100) / 10) + (Math.round(v / 100) === 10 ? ' second' : ' seconds'));
@@ -597,8 +629,15 @@ function mtlVisitors(v, painted = Date.now()) {
 }
 
 function mtlSignoff(s) {
-    const row = (name, value, more, on = {}) => ({ k: 'signoff', name, value, more, ...on });
-    if (!s || !['learning', 'steady', 'rising'].includes(s.state)) return null;
+    // the sign offs without a time to save are no part of any number here, so the row says how many there were
+    const out = mtlNum(s && s.leftOut) || 0;
+    const without = out ? `<p class="mt-why">${mtlCount(out, 'more sign off has', 'more sign offs have')} no time here, because ${out === 1 ? 'it was' : 'they were'} not saved or nobody saw the end.</p>` : '';
+    // the newest ones in a row without a save: no time of an earlier sign off says that all is well, so this comes first
+    const un = s && s.unsaved && mtlNum(s.unsaved.n) ? s.unsaved : null, open = un ? un.unknown || 0 : 0;
+    const row = (name, value, more, on = {}) => (un
+        ? { k: 'signoff', name: open ? 'No save on record' : 'Sign offs not saved', value: open ? `newest ${un.n} sign offs` : `the newest ${un.n}`, warn: true, more: `<p class="mt-why">Since ${mtlAtHour(un.since)} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'any' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
+        : { k: 'signoff', name, value, more: more + without, ...on });
+    if (!s || !['learning', 'untested', 'steady', 'changed', 'tail', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {
         const n = mtlNum(s.n) || 0, need = mtlNum(s.need) || 20, days = mtlNum(s.days) || 0, needDays = mtlNum(s.needDays) || 3;
         const more = Math.max(0, need - n), moreDays = Math.max(0, needDays - days);
@@ -608,22 +647,42 @@ function mtlSignoff(s) {
         return row('Sign off time', 'not ready yet', `<p class="mt-why">The forecast needs ${ask}. ${have}</p>`, { wait: true });
     }
     const n = mtlNum(s.n) || 0;
+    // of a busy day only some count in what is usual, so one load test does not decide it
+    const counted = mtlNum(s.counted) || n, share = counted < n ? ` (at most ${mtlNum(s.dayShare) || 10} of each day)` : '';
+    const took = `half of ${counted} recent sign offs${share} took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}`;
+    // the usual time is known, but nobody looked for a rise yet, so it is not called steady
+    if (s.state === 'untested') {
+        const have = mtlNum(s.trendDays) || 0, need = mtlNum(s.needTrendDays) || 10;
+        return row('Sign off time', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}. Too few days to see a trend (${have} of ${need}). A day counts with at least ${mtlNum(s.dayMin) || 3} sign offs.</p>`);
+    }
+    // how many of the sign offs since that day were the slow ones, and the middle time of these
+    const slowest = (t) => `${mtlNum(t.count) || 0} of ${mtlCount(mtlNum(t.newN) || 0, 'sign off', 'sign offs')} ${(mtlNum(t.newDays) || 1) > 1 ? 'since' : 'on'} ${mtlDay(Date.parse(t.since))} took much longer, about ${mtlMs(mtlNum(t.newTime) || 0)}`;
+    // one step up or down some days ago is no rise a day: both times, and one day alone does not count as lasting
+    if (s.state === 'changed') {
+        const lately = mtlNum(s.newTime) || 0, days = mtlNum(s.newDays) || 1, on = mtlDay(Date.parse(s.since)), slower = s.slower === true;
+        return row(slower ? 'Sign offs take longer now' : 'Sign offs are faster now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: half of ${mtlCount(mtlNum(s.newN) || 0, 'sign off', 'sign offs')} ${days > 1 ? 'since' : 'on'} ${on} took ${mtlMs(lately)} or more. Before that the middle time was ${mtlMs(mtlNum(s.oldTime) || 0)}.${s.tail ? ` The slow ones began earlier: ${slowest(s.tail)}.` : days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: slower && (days > 1 || !!s.tail) });
+    }
+    // the usual sign off is as quick as before, and the slowest ones are not
+    if (s.state === 'tail') {
+        const days = mtlNum(s.newDays) || 1, lately = mtlNum(s.newTime) || 0;
+        return row('Some sign offs are slow now', 'about ' + mtlSec(lately), `<p class="mt-why">Why: ${slowest(s)}. Before that 9 in 10 took under ${mtlMs(mtlNum(s.oldTime) || 0)}.${days > 1 ? '' : ' One day does not show whether it stays that way.'}</p>`, { warn: days > 1 });
+    }
     if (s.state === 'steady') {
-        return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: half of ${n} recent sign offs took under ${mtlMs(mtlNum(s.median) || 0)}, 9 in 10 under ${mtlMs(mtlNum(s.p90) || 0)}, and no rise is clear.</p>`);
+        return row('Sign off time is steady', 'about ' + mtlSec(mtlNum(s.median) || 0), `<p class="mt-why">Why: ${took}, and no rise is clear.</p>`);
     }
     const per = mtlNum(s.msPerDay) || 0, low = mtlNum(s.lowPerDay) || 0, high = mtlNum(s.highPerDay) || 0;
     return row('Sign off gets slower', `by ${mtlMs(per)} a day`, `<p class="mt-why">With the day to day ups and downs seen so far: ${mtlMs(low)} to ${mtlMs(high)} a day (a rough spread, not a probability). In ${mtlDays(mtlNum(s.aheadDays) || 14)}: about ${mtlMs(mtlNum(s.inAhead) || 0)}.</p>` +
-        `<p class="mt-why">Why: on ${mtlNum(s.tried) || 0} past days a line through the daily times guessed better than the usual time (off by ${mtlMs(mtlNum(s.lineMiss) || 0)} against ${mtlMs(mtlNum(s.flatMiss) || 0)}).</p>`, { warn: true });
+        `<p class="mt-why">Why: on ${mtlNum(s.tried) || 0} past days a line through the daily times guessed better than the usual time and than the day before (off by ${mtlMs(mtlNum(s.lineMiss) || 0)} against ${mtlMs(mtlNum(s.flatMiss) || 0)}).</p>`, { warn: true });
 }
 
 function mtlService(s) {
     if (!s || !s.checks) return null;
-    const row = (value, more, wait = false) => ({ k: 'service', wait, name: 'Response time', value, more });
+    const row = (value, more, on = {}) => ({ k: 'service', name: 'Response time', value, more, ...on });
     const days = mtlNum(s.days) || 7, need = mtlNum(s.needHours) || 48;
     const one = (name, c) => (c && mtlNum(c.low) !== null && mtlNum(c.high) !== null ? `${name} ${mtlMs(c.low)} to ${mtlMs(c.high)}` : null);
     if (s.state !== 'ready') {
         const have = Math.min(...['database', 'kiosk'].map((k) => mtlNum(s.checks[k] && s.checks[k].hours) || 0));
-        return row('not ready yet', `<p class="mt-why">The usual range needs ${need} hours of checks in the past ${mtlDays(days)}. ${have} so far.</p>`, true);
+        return row('not ready yet', `<p class="mt-why">The usual range needs ${need} hours of checks in the past ${mtlDays(days)}. ${have} so far.</p>`, { wait: true });
     }
     const named = [['Database', s.checks.database], ['Kiosk server', s.checks.kiosk]].filter(([name, c]) => one(name, c));
     if (!named.length) return null;
@@ -644,6 +703,12 @@ function mtlService(s) {
         return ` ${name}: the range held for ${mtlNum(c.held) || 0} of ${tried} hours${vs}.`;
     }).join('');
     const lead = forecast ? '' : ' This is the usual range, not a forecast.';
+    // the newest hours come first when they are slow: a range over a week hardly moves for some hours
+    const slow = named.filter(([, c]) => c.lately);
+    if (slow.length) {
+        const told = slow.map(([name, c]) => `${name}: about ${mtlMs(mtlNum(c.lately.ms) || 0)} in the last ${mtlCount(mtlNum(c.lately.hours) || 0, 'hour', 'hours')} with a check, since ${mtlAtHour(c.lately.since)}. Before that 9 in 10 hours were at ${mtlMs(mtlNum(c.lately.high) || 0)} or less.`).join(' ');
+        return row('slower than usual now', `<p class="mt-why">${told}</p><p class="mt-why">The past ${mtlDays(days)}: ${parts.join(', ')} (8 in 10 hours).${replay}</p>`, { front: true });
+    }
     return row(`${forecast ? 'usually' : 'usual range'} under ${mtlMs(top)}`, `<p class="mt-why">${parts.join(', ')} (8 in 10 hours of the past ${mtlDays(days)}).${lead}${replay}</p>`);
 }
 

@@ -137,6 +137,31 @@ test('a row changed between the read and the write is left for the next sweep', 
     assert.strictEqual(users[0].email_lookup, auth.emailLookup('c@d.co'));
 });
 
+test('the columns are looked for again a minute after MySQL did not answer, whatever the clock of the PC says', async (t) => {
+    let away = true, asked = 0;
+    const fake = fakeDb([]);
+    const conn = fake.exports.sidePool().promise();
+    const ask = conn.query;
+    conn.query = async (...args) => { asked++; if (away) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }); return ask(...args); };
+    const steady = performance.now(), date = Date.now();
+    let passed = 0;
+    t.mock.method(performance, 'now', () => steady + passed);
+    t.mock.method(Date, 'now', () => date - 8 * 60 * 60 * 1000); // set back by 8 hours right after the start
+    const mod = loadWith({ exports: { sidePool: () => ({ promise: () => conn }) } });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    await settle();
+    away = false;
+    passed = 59 * 1000;
+    mod.where('a@b.co');
+    await settle();
+    assert.strictEqual(asked, 1, 'not at every question');
+    passed = 60 * 1000;
+    mod.where('a@b.co');
+    await settle();
+    assert.strictEqual(asked, 2);
+    assert.match(mod.where('a@b.co').sql, /email_lookup = \?/);
+});
+
 test('with EMAIL_LOOKUP_FILL=off (the load lab) start() writes no row, also not rows of other visitors', async () => {
     const users = [{ id: 3, email_encrypted: encryptWithOtherKey('other@b.co') }, { id: 4, email_encrypted: '', email_lookup: 'old' }];
     const fake = fakeDb(users);

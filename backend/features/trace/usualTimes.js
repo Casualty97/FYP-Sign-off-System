@@ -2,13 +2,14 @@
 // <Jun Kai start>
 // The usual time of each step of a feedback submission, so the journey sheet on Maintenance and Diagnostics can say
 // whether one step of one submission was slower than usual, instead of only which step took longest. Each step is
-// compared with the same step of the submissions before it: the 30 days that submission_traces keeps, newest
-// MAX_ROWS rows. For each step it gives how many past times there are, the median (half took less) and the 90th
-// percentile (9 in 10 took less). Below MIN_TIMES past times nothing is worked out, because a few submissions do not
+// compared with the same step of the submissions before it: the 30 days that submission_traces keeps, at most the
+// newest 10 of one day. For each step it gives how many of these times there are, the median
+// (half took less) and the 90th percentile (9 in 10 took less). Below MIN_TIMES past times nothing is worked out, because a few submissions do not
 // show what is usual. The page decides "slower than usual" from these numbers (maintenanceTwinPlan.usual).
 const DAYS = 30;           // the same 30 days submissionTrace keeps (traceStore.js KEEP_DAYS)
-const MAX_ROWS = 2000;     // the newest rows only, so one request never reads a very busy month in full
 const MIN_TIMES = 20;      // fewer past times than this: the usual time is not known yet
+const DAY_SHARE = 10;      // the newest so many of a day count, or one load test day would say what is usual
+const DAY_ROWS = 100;      // read for each day: a step that 1 in 10 of them has still finds its 10 times
 const CACHE_MS = 60000;    // the answer for "now" is reused this long
 
 // Each step, which past submissions it is compared with, and how much longer than the median a time must be before it
@@ -27,21 +28,22 @@ const STEPS = {
     wall2d: { floor: 2000, take: (r) => r.wall2d_ms },
     wall3d: { floor: 2000, take: (r) => r.wall3d_ms }
 };
-// the save went through: saved, saved late, or the visitor's screen left after the feedback got its id
-function saved(r) {
-    return r.outcome === 'saved' || r.outcome === 'saved_late' || (r.outcome === 'client_gone' && r.feedback_id !== null && r.feedback_id !== undefined);
-}
+// the save went through, whatever went wrong after it: the one rule of saveState.js
+const saved = (r) => saveState(r) === 'saved';
 
-// The submissions that arrived in the 30 days before the time asked for, newest first. A wall time is counted from
-// the save's commit, as on the journey sheet (twinFeed.js LIST_SQL).
-const PAST_SQL = `SELECT feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, email_state, email_ms,
-    TIMESTAMPDIFF(MICROSECOND, committed_at, wall2d_at) DIV 1000 AS wall2d_ms,
-    TIMESTAMPDIFF(MICROSECOND, committed_at, wall3d_at) DIV 1000 AS wall3d_ms
-    FROM submission_traces
-    WHERE received_at IS NOT NULL AND received_at < ? AND received_at >= ? - INTERVAL ${DAYS} DAY
-    ORDER BY received_at DESC, id DESC LIMIT ${MAX_ROWS}`;
+// The submissions that arrived in the 30 days before the time asked for, newest first, and of each day in Singapore the
+// newest DAY_ROWS: a limit over all days together let a load test of thousands push every other day out of the read. A
+// wall time is counted from the save's commit, as on the journey sheet (twinFeed.js LIST_SQL).
+const PAST_SQL = `SELECT received_at, feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, email_state, email_ms, wall2d_ms, wall3d_ms FROM (
+    SELECT id, received_at, feedback_id, outcome, line_ms, gate_ms, save_ms, reply_ms, email_state, email_ms,
+        TIMESTAMPDIFF(MICROSECOND, committed_at, wall2d_at) DIV 1000 AS wall2d_ms,
+        TIMESTAMPDIFF(MICROSECOND, committed_at, wall3d_at) DIV 1000 AS wall3d_ms,
+        ROW_NUMBER() OVER (PARTITION BY DATE(CONVERT_TZ(received_at, '+00:00', '+08:00')) ORDER BY received_at DESC, id DESC) AS k
+    FROM submission_traces WHERE received_at < ? AND received_at >= ? - INTERVAL ${DAYS} DAY) t
+    WHERE k <= ${DAY_ROWS} ORDER BY received_at DESC, id DESC`;
 
 const { pageQuery } = require('./twinFeed');
+const { saveState } = require('./saveState');
 
 // a time in whole ms, or null when it was not recorded. A wall screen can load the leaf a moment before the save's
 // commit time is written, so a time below 0 counts as 0, as on the journey sheet.
@@ -57,12 +59,26 @@ function percentile(sorted, share) {
     return sorted[Math.max(0, Math.ceil(share * sorted.length) - 1)];
 }
 
-// rows: the past submissions. For each step: n past times, and median and p90 in ms once n reaches MIN_TIMES (null
-// before that), and the floor for that step.
+// the times that count: at most DAY_SHARE of each day in Singapore, the newest ones (the list is newest first). All of them
+// while that would leave too few, for example when the history is one or two days long
+function shareOf(times) {
+    const days = new Map();
+    const some = times.filter(({ t }) => {
+        if (!Number.isFinite(t)) return true;
+        const day = Math.floor((t + 8 * 3600000) / 86400000), n = days.get(day) || 0;
+        days.set(day, n + 1);
+        return n < DAY_SHARE;
+    });
+    return some.length >= MIN_TIMES ? some : times;
+}
+
+// rows: the past submissions, newest first. For each step: n past times that count, and median and p90 in ms once n reaches
+// MIN_TIMES (null before that), and the floor for that step.
 function summarise(rows) {
     const steps = {};
+    const list = (Array.isArray(rows) ? rows : []).map((r) => ({ r, t: r.received_at ? new Date(r.received_at).getTime() : NaN }));
     for (const [key, step] of Object.entries(STEPS)) {
-        const times = (Array.isArray(rows) ? rows : []).map((r) => wholeMs(step.take(r))).filter((ms) => ms !== null).sort((a, b) => a - b);
+        const times = shareOf(list.map(({ r, t }) => ({ t, ms: wholeMs(step.take(r)) })).filter(({ ms }) => ms !== null)).map(({ ms }) => ms).sort((a, b) => a - b);
         const known = times.length >= MIN_TIMES;
         steps[key] = { n: times.length, median: known ? percentile(times, 0.5) : null, p90: known ? percentile(times, 0.9) : null, floor: step.floor };
     }
@@ -81,12 +97,12 @@ async function usualTimes(asked, { run = pageQuery, now = Date.now } = {}) {
     const at = now();
     const before = beforeTime(asked, at);
     const forNow = before.getTime() === at;
-    if (forNow && cached && at - cached.at < CACHE_MS && run === pageQuery) return cached.answer;
+    if (forNow && cached && at >= cached.at && at - cached.at < CACHE_MS && run === pageQuery) return cached.answer; // not when the clock was set back
     const rows = await run(PAST_SQL, [before, before]);
     const answer = { before: before.toISOString(), days: DAYS, min: MIN_TIMES, steps: summarise(rows) };
     if (forNow && run === pageQuery) cached = { at, answer };
     return answer;
 }
 
-module.exports = { usualTimes, summarise, percentile, wholeMs, beforeTime, STEPS, DAYS, MIN_TIMES, MAX_ROWS };
+module.exports = { usualTimes, summarise, saved, percentile, wholeMs, beforeTime, STEPS, DAYS, MIN_TIMES };
 // <Jun Kai end>

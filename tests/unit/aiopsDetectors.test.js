@@ -8,7 +8,7 @@ const d = require('../../backend/features/aiops/detectors');
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-const NOW = Date.parse('2026-11-11T06:40:00Z'); // Wednesday 14:40 in Singapore
+const NOW = Date.parse('2026-11-11T06:40:00Z'); // Wednesday 2:40 pm in Singapore
 
 // one sample a minute for `minutes` minutes up to now; valueAt(minutesAgo)
 const minuteSeries = (minutes, valueAt, now = NOW) => Array.from({ length: minutes + 1 }, (_, i) => {
@@ -67,7 +67,7 @@ test('sgtHour and sgtWeekday are Singapore time, including the day roll-over', (
     const t = Date.parse('2026-11-11T02:30:00Z');
     assert.equal(d.sgtHour(t), 10);
     assert.equal(d.sgtWeekday(t), 3); // Wednesday
-    const evening = Date.parse('2026-11-11T17:05:00Z'); // 01:05 on Thursday in Singapore
+    const evening = Date.parse('2026-11-11T17:05:00Z'); // 1:05 am on Thursday in Singapore
     assert.equal(d.sgtHour(evening), 1);
     assert.equal(d.sgtWeekday(evening), 4);
     assert.equal(d.sgtDayKey(evening), d.sgtDayKey(t) + 1);
@@ -162,7 +162,7 @@ test('spike window grows with the sampler interval', () => {
 
 // samples of the Singapore hour of NOW (14:00-14:59) on the `days` earlier days plus today up to now
 function hourSeries(days, valueAt) {
-    const hourStart = NOW - 40 * MINUTE; // 14:00 SGT today
+    const hourStart = NOW - 40 * MINUTE; // 2:00 pm SGT today
     const points = [];
     for (let day = days; day >= 1; day--) {
         for (let m = 0; m < 60; m++) points.push({ t: hourStart - day * DAY + m * MINUTE, v: valueAt(day, m) });
@@ -183,9 +183,9 @@ test('timeOfDay fires when this hour is far above its usual level', () => {
     const a = d.detectTimeOfDay({ series, metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
     checkShape(a);
     assert.equal(a.fingerprint, 'timeOfDay:unusual:cpu');
-    assert.equal(a.title, 'CPU at 72 %, usually 11 % at 14:00');
+    assert.equal(a.title, 'CPU at 72 %, usually 11 % at 2:00 pm');
     assert.match(a.explanation, /CPU use averaged 72 % over the last 15 minutes/);
-    assert.match(a.explanation, /On the 5 earlier days with samples, this hour \(14:00 to 15:00 Singapore time\)/);
+    assert.match(a.explanation, /On the 5 earlier days with samples, this hour \(2:00 pm to 3:00 pm Singapore time\)/);
     assert.equal(a.evidence.baselineKind, 'hour');
     assert.equal(a.evidence.baselineDays, 5);
     assert.equal(a.evidence.points.length, 6, 'one point per earlier day plus today');
@@ -206,7 +206,7 @@ test('timeOfDay switches to the same-weekday baseline at 14 days', () => {
     checkShape(a);
     assert.equal(a.evidence.baselineKind, 'weekday');
     assert.equal(a.evidence.baselineDays, 2);
-    assert.equal(a.title, 'CPU at 95 %, usually 70 % on Wednesdays at 14:00');
+    assert.equal(a.title, 'CPU at 95 %, usually 70 % on Wednesdays at 2:00 pm');
     assert.match(a.explanation, /On the 2 earlier Wednesdays with samples/);
 });
 
@@ -333,7 +333,7 @@ test('services needs two down runs in a row and ignores other keys', () => {
     assert.equal(found[0].fingerprint, 'services:down:database');
     assert.equal(found[0].severity, 'critical');
     assert.equal(found[0].title, 'Database down (3 checks in a row)');
-    assert.match(found[0].explanation, /in the last 3 runs, since 14:30 Singapore time\. Last message: connect ECONNREFUSED/);
+    assert.match(found[0].explanation, /in the last 3 runs, since 2:30 pm Singapore time\. Last message: connect ECONNREFUSED/);
     assert.equal(found[0].evidence.runs, 3);
 });
 
@@ -382,7 +382,7 @@ test('services flags a slow database only after two slow answers in a row', () =
     assert.equal(found[0].fingerprint, 'services:slow:database');
     assert.equal(found[0].severity, 'warn');
     assert.match(found[0].title, /^Database slow: 820 ms, usually 1\d ms$/);
-    assert.match(found[0].explanation, /^The last 2 database checks in a row were slow, since 14:35 Singapore time: the latest took 820 ms and the one before it 790 ms\. Before that the checks usually took 1\d ms /);
+    assert.match(found[0].explanation, /^The last 2 database checks in a row were slow, since 2:35 pm Singapore time: the latest took 820 ms and the one before it 790 ms\. Before that the checks usually took 1\d ms /);
     assert.equal(found[0].evidence.unit, 'ms');
     assert.equal(found[0].evidence.rule, 2);
     assert.equal(found[0].evidence.value, 820);
@@ -404,7 +404,7 @@ test('services: the newest check names what it still finds, also when that is no
     // rounds from before the PC slept: nothing has looked since, so every incident stays open and none counts as seen
     const slept = look([run(35, [ok('database'), ok('kiosk')]), run(16, [ok('database', 760), down('kiosk')])]);
     assert.deepEqual([slept.still, slept.held.filter((name) => name.startsWith('services:'))], [[], ['services:']]);
-    assert.deepEqual([slept.states.services, slept.notes.services], ['no-data', 'The last health check ran at 14:24']);
+    assert.deepEqual([slept.states.services, slept.notes.services], ['no-data', 'The last health check ran at 2:24 pm']);
     // the kiosk server that was down for two rounds before the PC slept is not found again in the morning
     const night = [run(610, [ok('database'), down('kiosk')]), run(600, [ok('database'), down('kiosk')])];
     assert.deepEqual([look(night).anomalies, look(night).still, look(night).held], [[], [], ['services:']]);
@@ -433,7 +433,7 @@ test('services: what is usual comes from the rounds before the start as well, bu
     assert.deepEqual(find([run(25 * 60 + 10, [ok('database', 700)]), run(25 * 60 + 5, [ok('database', 760)]), run(25 * 60, [ok('database', 770)])], dbRounds(quietDb(20), 26 * 60)), []);
     // slow since yesterday: the text names the day, and the chart shows the last 24 hours
     const [long] = find([26 * 60, 60, 30, 5, 0].flatMap((ago) => [run(ago + 5, [ok('database', 760)]), run(ago, [ok('database', 760)])]), dbRounds(quietDb(20), 27 * 60));
-    assert.match(long.explanation, /were slow, since \d\d:\d\d on \d+ [A-Z][a-z]+ Singapore time/);
+    assert.match(long.explanation, /were slow, since \d\d?:\d\d [ap]m on \d+ [A-Z][a-z]+ Singapore time/);
     assert.ok(long.evidence.points.every((p) => p.t >= NOW - 24 * HOUR) && long.evidence.points.length > 1);
     // only the newest 288 regular rounds count, so what was usual before a change is forgotten in time
     assert.match(find(slow, [...dbRounds(Array(400).fill(900), 289 * 5 + 15), ...dbRounds(Array.from({ length: 288 }, (_, i) => 11 + (i % 3)), 15)])[0].title, /usually 12 ms$/);
@@ -491,7 +491,7 @@ test('services: a failed mail login on the wake round is not one of the two fail
     const failing = services([...before, wake, failedRound(5), failedRound(0)]);
     assert.deepEqual(failing.map((a) => a.fingerprint), ['services:down:email']);
     assert.equal(failing[0].title, 'Mail login failing (3 checks in a row)');
-    assert.match(failing[0].explanation, /in the last 3 runs, since 14:30 Singapore time/);
+    assert.match(failing[0].explanation, /in the last 3 runs, since 2:30 pm Singapore time/);
     // the database and the kiosk server keep the plain rule, where the wake round counts
     const database = services([...before, run(5, [down('database')]), run(0, [down('database')])]);
     assert.deepEqual(database.map((a) => a.title), ['Database down (2 checks in a row)']);
