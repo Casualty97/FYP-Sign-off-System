@@ -91,6 +91,31 @@ test('a sender address changed in place is a change too, with the same length', 
     assert.deepEqual(sent, ['first > other@example.test']);
 });
 
+test('two saves inside one tick of the clock are two changes', async (t) => {
+    const real = fs.statSync; // Windows can give two saves the same times, so the size and the number of the file count too
+    t.mock.method(fs, 'statSync', (file, options) => { const info = real(file, options); return file === FILE && options?.bigint ? { ino: info.ino, size: info.size, mtimeNs: 1n, ctimeNs: 1n } : info; });
+    await visitor();
+    otherServerSaves(text('other')); // another file of the same size
+    await visitor();
+    fs.writeFileSync(FILE, text('the third')); // the same file with another size
+    await visitor();
+    assert.deepEqual(sent, ['first > first@example.test', 'other > other@example.test', 'the third > the third@example.test']);
+});
+
+test('an account saved while the file is being read reaches the next email', async (t) => {
+    const real = fs.readFileSync;
+    let saved = false;
+    otherServerSaves(text('second'));
+    t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        const got = real(file, ...rest);
+        if (file === FILE && !saved) { saved = true; otherServerSaves(text('third')); }
+        return got;
+    });
+    await visitor();
+    await visitor();
+    assert.deepEqual(sent, ['second > second@example.test', 'third > third@example.test']);
+});
+
 test('a file that cannot be read keeps the login in use, and the next good file is used', async () => {
     const whole = text('second');
     const broken = {
