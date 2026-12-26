@@ -66,9 +66,10 @@ unit tests also run on Windows. Runner time is free for a public repository.
 Changes of the installer: with the tests for power cuts and failed updates, a change of the installer needed three long jobs, and the way
 to a finished `ci-summary` took 9 min 37 s without the waiting for runners (the middle value of 18 runs of 26 December 2026,
 the slowest 11 min 48 s). Now `package` and `put-back` run in three parts each and `power-cut` in six, and it takes
-6 min 58 s (4 runs, from 6 min 34 s to 8 min 45 s, so a small sample). More parts would not help much: a part needs about
+about 7 minutes (4 runs: 6 min 34 s and 6 min 44 s with an earlier state of the parts, 7 min 11 s and 8 min 45 s with this
+one, so a small sample). More parts would not help much: a part needs about
 3 and a half minutes to build the package and to install the kiosk it works on, and its own checks take 1 and a half to
-2 and a half. The price is about 13 minutes more on Windows runners for each run (61 instead of 48).
+2 and a half. The price is about 15 minutes more on Windows runners for each run (61 to 64 instead of 48).
 
 How a job that did not run is kept from looking green:
 

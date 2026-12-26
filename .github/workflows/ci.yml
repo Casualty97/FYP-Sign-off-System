@@ -229,9 +229,9 @@ jobs:
           cache: npm
       - run: npm ci
       # The test of the asset scanner gives Python 5 seconds to start, and the first real start on a new runner once needed
-      # more. It is slow because the library of Python is read for the first time (up to 2.8 s in 30 runs). Every later start
-      # took at most 0.2 s, also in the middle of the tests. So the command of that test and the modules of scanner.py run
-      # here once. "python --version" is no help, because it answers before the library is read
+      # more. The likely reason is that the library of Python is read for the first time then: on 30 runners that took up to
+      # 2.8 s, and every later start at most 0.2 s, also in the middle of the tests. So the command of that test and the
+      # modules of scanner.py run here once. "python --version" answered in 0.7 s on the runner where the test had no time
       - name: The slow first start of Python
         run: |
           python -c "import sys; print(sys.executable)"
@@ -490,7 +490,7 @@ jobs:
       - name: Scan the pages that need no sign-in
         run: |
           docker pull --quiet ghcr.io/zaproxy/zaproxy:stable
-          # a page that does not answer would leave a report without findings, so each page is opened once first
+          # the scanner also gives a normal report for a page that answers with an error (404, 500), so each page is opened once first
           for page in $ZAP_PAGES; do curl -skfL --max-time 20 -o /dev/null "${page#*=}" || { echo "::error::${page%%=*} does not answer"; exit 1; }; done
           node .github/scripts/scan-pages.js zap zap-work
           for log in zap-work/*/output.log; do echo "::group::$log"; cat "$log"; echo "::endgroup::"; done
