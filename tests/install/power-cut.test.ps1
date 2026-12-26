@@ -551,8 +551,9 @@ try {
         Test-That "an older package put its own version in after an update without a database change, and left $($rest): its version stays" (-not $fault -and (Get-Build) -eq 7 -and ($rest -ne 'nothing' -or $stops -eq 0)) "$end, build $(Get-Build), stopped $stops times $fault"
     }
 
-    foreach ($changes in @('works', 'none')) {
-        Stop-OnTheWayBack $changes; [IO.Directory]::Delete("$root\app.old\backend", $true)
+    foreach ($changes in @('works', 'none', 'none, the same build')) {
+        Stop-OnTheWayBack ($changes -split ',')[0]; [IO.Directory]::Delete("$root\app.old\backend", $true)
+        if ($changes -like '*same*') { $note = Read-UnfinishedNote $root; $note.from = 8; Save-WholeJson (Get-UnfinishedFile $root) $note }
         $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
         Test-That "an older package deleted half of the version from before, database changes: $($changes). The whole one stays" (-not $fault -and (Get-Build) -eq 8 -and $loads -eq 0) "build $(Get-Build), $(Read-Db) $fault"
     }
@@ -567,6 +568,11 @@ try {
             Test-That "the way back had begun, an older uninstall.cmd removed the kiosk, night: $night, signed off in between: $late" ($ready -eq 1 -and $fine) "$end, $(Read-Db), loaded $loads time(s), begun $ready"
         }
     }
+
+    New-Root; $migration = 'works'; $TestFail = 'after-start'; $signOffInCheck = $true
+    & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }; $ready = @(Get-ChildItem "$root\data\backups\*\put-back.json").Count
+    $end = Invoke-Repair; $fault = Get-Fault $end @('Ann', 'Ben', 'InCheck')
+    Test-That 'the way back had begun with a newer sign off, and nobody came after it: the next run finishes it' ($ready -eq 1 -and -not $fault -and $loads -eq 1) "$end, $(Read-Db), loaded $loads time(s), begun $ready $fault"
 
     foreach ($folder in @('app.old', 'app.new')) {
         foreach ($emptied in @($true, $false)) {
