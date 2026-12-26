@@ -715,7 +715,7 @@ function treeAdjPending() {
 function treeAdjSnapshot() {
     return [...document.querySelectorAll('#tree-adjustment-page input, #tree-adjustment-page select, #tree-adjustment-page textarea')]
         .filter((field) => field.type !== 'file' && field.type !== 'button')
-        .filter((field) => field.id.startsWith('tree3d-') || parameterSnapshot.get(parameterControlKey(field)) !== parameterControlValue(field)) // the rest stays as saved now, also by somebody else
+        .filter((field) => parameterSnapshot.get(parameterControlKey(field)) !== parameterControlValue(field)) // the 3D fields, which are not in it, and what was changed here: the rest stays as saved now
         .map((field) => [field, field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value]);
 }
 function treeAdjRestore(snapshot) {

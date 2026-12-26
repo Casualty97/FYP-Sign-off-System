@@ -1291,7 +1291,6 @@ function incidentsConfirmRisk(check) {
 async function saveIncidentSettings() {
     if (incidentsSettingsBusy || !incidentsIsAdmin() || !incidentsSettingsData) return;
     const form = readIncidentSettings();
-    const payload = incidentsSettingsData.problem ? form : uiOnlyChanged(JSON.parse(incidentsDrawerSnapshot), form, incidentsSettingsData.settings);
     const buttons = [document.getElementById('incidents-settings-save'), document.getElementById('incidents-settings-cancel')].filter(Boolean);
     incidentsSettingsBusy = true;
     buttons.forEach((b) => { b.disabled = true; });
@@ -1304,6 +1303,8 @@ async function saveIncidentSettings() {
             incidentsSettingsStatus(back, 'error');
             return;
         }
+        const { builtIn } = await incidentsFetch('/api/admin/aiops/settings'); // the file was damaged after this window was opened: every setting is saved, as it shows them
+        const payload = incidentsSettingsData.problem || builtIn ? form : uiOnlyChanged(JSON.parse(incidentsDrawerSnapshot), form, incidentsSettingsData.settings);
         // what this save changes; an allowed value that leaves the kiosk less watched is confirmed first
         const check = await incidentsFetch('/api/admin/aiops/settings/review', { method: 'POST', body: JSON.stringify(payload) });
         if ((check.warnings || []).length && !(await incidentsConfirmRisk(check))) {

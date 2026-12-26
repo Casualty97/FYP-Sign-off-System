@@ -96,7 +96,7 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31. Update 
 
 An admin page holds the settings as they were when it was opened. Until 26 Dec 2026 a save sent all of them back. When Anna saved a setting while Ben had the same page open, the next save of Ben put the old value back, and nobody was told. This could switch the deletion of visitor data on again, or make somebody a System Admin again who had just lost that role.
 
-Now a save sends, next to the new values, a list called `seen`: what each setting that it saves was when the page was opened. `backend/core/olderPage.js` compares that list with what is saved now. When a setting is something else now, and not what this page chose too, the server answers 409 with `changed` (the names) and `now` (the values), and writes nothing. A request without `seen` (a script, or the wall layout) is saved as before.
+Now a save sends, next to the new values, a list called `seen`: what each setting that it saves was when the page was opened. `backend/core/olderPage.js` compares that list with what is saved now. When a setting is something else now, and not what this page chose too, the server answers 409 with `changed` (the names) and `now` (the values), and writes nothing. Lost & Found has a check of its own, because there it is one status. A request without `seen` (a script, or the wall layout) is saved as before.
 
 | Page | What a save sends | When somebody else changed it in between |
 |---|---|---|
@@ -104,7 +104,7 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 | Users | only the changed fields | the same field: refused with a sentence in the window |
 | Lost & Found | the new status and the status that the page showed | refused. The page says what the report is now, who marked it and when, and loads the list again |
 | Pledgeboard | the decision and the one that the page showed | another decision: refused with a sentence |
-| Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes | the same setting: refused with a sentence |
+| Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes and the AI adviser (its switch and its model) | the same setting: refused with a sentence |
 | Hardware settings | only the changed numbers and the lines of the changed parts | the same number or part: refused with a sentence |
 | Visitor Data Archive, Start Screen Text, Badge Emails | the whole form | any setting of that form: refused with a sentence |
 | Feedback QR Code | reads the saved texts again right before it saves its switch | the texts stay |
@@ -115,9 +115,9 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 - A second click on Save while the first save of Kiosk Settings is still on its way does nothing. What is typed in the meantime stays on the page as a change that is not saved yet.
 - Tree Settings puts the typed values back after each of its saves, because a save fills the form again. It only puts back what was changed on the page, so the other fields show what is saved now. The 3D fields are still put back as they were, except Maximum Visible Leaves, Time at the bottom middle and the tree stage, which both trees share: they follow the answer to the question. "Go back" also stops the saves that would come after it.
 - The Detection settings window stays open after a save. The fields that were not saved still count as opened with the values that they show.
-- A settings file that is damaged is written new with every setting of the form, as before (docs/features/parameters.md). While it is damaged, a save of only some settings is refused, because the other ones would become the built in ones. When the file is cut off after Kiosk Settings was opened, its save still works: the server adds the settings that it read last, and after a restart, when it only has the built in ones, the page sends every setting as it shows them. When only a few values in the file cannot be used, that save is refused until the page is loaded again (F5) and shows the note about them, because the older page does not know what the others are now. The Detection settings window has to be closed and opened again first.
+- A settings file that is damaged is written new with every setting of the form, as before (docs/features/parameters.md). While it is damaged, a save of only some settings is refused, because the other ones would become the built in ones. When the file is cut off after Kiosk Settings was opened, its save still works: the server adds the settings that it read last, and after a restart, when it only has the built in ones, the page sends every setting as it shows them. When only a few values in the file cannot be used, that save is refused until the page is loaded again (F5) and shows the note about them, because the older page does not know what the others are now. The Detection settings window does the same after a restart.
 - In `frontend/admin/js/uiKit.js`, `uiOnlyChanged()` makes the list and `uiKeepWhich()` is the window that asks.
-- Not covered: the 2D and 3D display settings of the tree and the wall layout. They have a save of their own that still sends their whole group. The Questions page is not covered here either.
+- Not covered: the 2D and 3D display settings of the tree and the wall layout. They have a save of their own that still sends their whole group. When a value was saved that way and somebody else sets it back to exactly the old one, the next shared save of the same page brings it back without a question. The Questions page is not covered here either.
 
 Tests: tests/unit/olderPage.test.js.
 

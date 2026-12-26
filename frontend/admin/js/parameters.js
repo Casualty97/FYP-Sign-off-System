@@ -102,8 +102,7 @@ function setParameterControl(control, values) {
 function parameterControlName(control) {
     let heading = control.closest('.ui-field');
     while (heading && !heading.matches('.pa-subhead')) heading = heading.previousElementSibling;
-    return [control.closest('[data-pa-group]')?.dataset.paName, heading?.textContent, control.labels?.[0]?.textContent || control.getAttribute('aria-label')]
-        .filter(Boolean).map((text) => text.trim()).join(', ');
+    return [control.closest('[data-pa-group]')?.dataset.paName, heading?.textContent, control.labels[0]?.textContent || control.getAttribute('aria-label')].filter(Boolean).map((text) => text.trim()).join(', ');
 }
 
 // Somebody else saved in between: the form takes what is saved now and keeps the changes of this page. The admin is asked about
@@ -1033,7 +1032,7 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
         });
         const data = await response.json();
         if (data.changed && !(await takeSavedParameters(data.parameters))) return setParameterStatus('Nothing was saved. Your changes are still on this page.', 'info'); // <Jun Kai/>
-        if ((data.changed || data.builtIn) && !whole && tries < 3) return await sendParameters(tries + 1, data.builtIn); // <Jun Kai/> builtIn: the file was damaged after this page was opened
+        if ((data.changed || data.builtIn) && tries < 3) return await sendParameters(tries + 1, data.builtIn); // <Jun Kai/> builtIn: the file was damaged after this page was opened
         if (!response.ok || !data.success) throw new Error(data.error || 'Failed to save parameters');
 
         for (const id of ['pa-problem', 'treeadj-problem']) uiFileProblem(id, null); // <Jun Kai/> the file is new now

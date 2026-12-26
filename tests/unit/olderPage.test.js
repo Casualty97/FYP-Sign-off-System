@@ -98,7 +98,9 @@ test('Kiosk Settings: what somebody else saved stays, and the same setting is re
     const other = await send(routes, 'PUT', '/parameters', { feedbackMessages: { thankYouTitle: 'Bye' }, seen: { 'feedbackMessages.thankYouTitle': opened.feedbackMessages.thankYouTitle } });
     assert.equal(other.status, 200);
     assert.deepEqual([other.body.parameters.archiveSettings.archiveAfterDays, other.body.parameters.feedbackMessages.thankYouTitle], [30, 'Bye']);
-    assert.deepEqual(other.body.parameters, await settingsNow(), 'the answer is what the page would load');
+    const rounded = await send(routes, 'PUT', '/parameters', { contentSettings: { temporaryRetentionDays: 2.6 } });
+    assert.equal(rounded.body.parameters.contentSettings.temporaryRetentionDays, 3);
+    assert.deepEqual(rounded.body.parameters, await settingsNow(), 'the answer is what the page would load');
     const bytes = fs.readFileSync(at(PARAMS));
     const same = await send(routes, 'PUT', '/parameters', { archiveSettings: { archiveAfterDays: 7 }, seen: { 'archiveSettings.archiveAfterDays': opened.archiveSettings.archiveAfterDays } });
     assert.deepEqual([same.status, same.body.changed, same.body.now, same.body.parameters], [409, ['archiveSettings.archiveAfterDays'], { 'archiveSettings.archiveAfterDays': 30 }, await settingsNow()]);
@@ -205,6 +207,7 @@ test('both changed the same kiosk setting: the page asks, and saves what was cho
         clean();
         await anna('archiveSettings', 'archiveAfterDays', 60);
         const page = openSettings({ pick: (rows) => rows.map(() => mine) });
+        page.fields.get(DAYS).options = [['30', ' 1 month '], ['60', '2 months'], ['90', '3 months']].map(([value, textContent]) => ({ value, textContent }));
         await page.load();
         page.set(DAYS, '90');
         page.set(TITLE, 'Bye');
@@ -212,7 +215,7 @@ test('both changed the same kiosk setting: the page asks, and saves what was cho
         await anna('feedbackMessages', 'thankYouMessage', 'From Anna');
         await page.save();
         assert.equal(page.asked.length, 1);
-        assert.deepEqual(page.asked[0].map(({ before, now, mine: yours }) => [before, now, yours]), [['60', '30', '90']], 'only the setting that both changed');
+        assert.deepEqual(page.asked[0].map(({ before, now, mine: yours }) => [before, now, yours]), [['2 months', '1 month', '3 months']], 'only the setting that both changed, in the words of its list');
         assert.match(page.asked[0][0].name, /, /, 'step and label');
         const now = await settingsNow();
         assert.deepEqual([now.archiveSettings.archiveAfterDays, now.feedbackMessages.thankYouTitle, now.feedbackMessages.thankYouMessage], [days, 'Bye', 'From Anna']);
@@ -407,7 +410,8 @@ test('Tree Settings: its save never puts back what somebody else saved, also not
     for (const [name, first, width, pick, want] of [['another setting', false, null, null, [900, 0.5]], ['after a save that fills the form again', true, null, null, [900, 0.5]],
         ['the same setting, and what is saved stays', false, '700', false, [900, 0.5]], ['the same setting, and mine is picked', false, '700', true, [700, 0.5]]]) {
         clean();
-        const page = openSettings({ pick: (rows) => rows.map(() => pick) });
+        let fills = () => {};
+        const page = openSettings({ pick: (rows) => rows.map(() => pick), fetch: async (...what) => { if (what[0] === 'PUT') fills(); return send(routes, ...what); } });
         await page.load();
         const other = page.fields.get(SCENE) || [...page.fields.values()].find((field) => field.id.startsWith('tree3d-') && field.type === 'number' && !/threshold|maxVisible|Showcase/.test(field.id));
         const save = treeSave(page, first ? ['leafPic', 'canopy'] : ['canopy']);
@@ -416,6 +420,7 @@ test('Tree Settings: its save never puts back what somebody else saved, also not
         page.set(OPACITY, '0.5');
         if (width) page.set(WIDTH, width);
         other.value = '7'; // a change of another card, that its own save did not take
+        fills = () => { other.value = '3'; }; // its own script fills that card again in the middle
         for (const click of [1, 2]) {
             await save();
             const { ovalWidth, leafOpacity, vipLeafDisplayScale } = read(PARAMS).treeParameters;
@@ -471,6 +476,9 @@ test('Tree Settings: a wall that somebody switched back stays, also when this pa
         page.set('param-leafOpacity', '0.5');
         await page.save();
         assert.deepEqual([read(PARAMS).treeParameters.treeDisplayMode, page.asked.length], ['2d', both ? 1 : 0]);
+        vm.runInContext('parameterForm = parameterLoaded = {}', page.ctx); // the settings could not be loaded: the wall switches all the same
+        await page.ctx.treeAdjShowOnWall();
+        assert.deepEqual([said.length, said[1], read(PARAMS).treeParameters.treeDisplayMode], [2, said[0], '3d']);
     }
 });
 
@@ -785,6 +793,12 @@ test('Detection settings: after a save the window still knows what it shows, so 
     form.detectors.spike.sensitivity = 5; // the cards were drawn again, so they show what is saved
     await ctx.saveIncidentSettings();
     assert.deepEqual([said.pop(), settings.read().intervalSeconds, settings.read().detectors.spike.sensitivity], ['saved', 60, 5]);
+    // the file is cut off and the server started again: the window writes every setting that it shows
+    fs.writeFileSync(at(settings.FILE_NAME), '{"cut');
+    forget(settings.FILE_NAME);
+    form.intervalSeconds = 120;
+    await ctx.saveIncidentSettings();
+    assert.deepEqual([said.pop(), read(settings.FILE_NAME).intervalSeconds, read(settings.FILE_NAME).detectors.spike.sensitivity, read(settings.FILE_NAME).advisor], ['saved', 120, 5, { enabled: true, model: 'qwen2.5:3b' }]);
 });
 
 test('Hardware settings: only the changed parts are saved, and a line that somebody else moved is refused', async () => {
