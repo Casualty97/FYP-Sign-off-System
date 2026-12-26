@@ -87,7 +87,7 @@ function awayOf(rows) {
     const byId = new Map();
     for (const row of rows) byId.set(row.incident_id, [...(byId.get(row.incident_id) || []), row]);
     return [...byId.values()].flatMap((events) => episodesOf(events[0], events).filter((ep) => ep.resolvedAt !== null && (ep.past || ep.reason === 'database-back'))
-        .map((ep) => ({ from: ep.past ? ep.openedAt : Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt), to: ep.resolvedAt, why: WHY[events[0].fingerprint] })));
+        .map((ep) => ({ from: ep.startedAt ?? ep.openedAt, to: ep.resolvedAt, why: WHY[events[0].fingerprint] })));
 }
 
 // What the snapshots tell about the time from from to to. A snapshot counts until the next one, for holdMs at most, and never
@@ -102,17 +102,18 @@ function aroundOf(rows, holes, from, to, holdMs) {
         const all = r.tablets, named = all.filter((d) => d.named), last = all[all.length - 1];
         return named.length && !(all.length < r.tablets_known && (last.named || last.online)) ? { online: named.filter((d) => d.online).length, of: named.length } : null;
     };
-    const read = rows.filter((r) => known(r.tablets_known)), byName = read.every(namedOf), counts = [];
+    const counts = [];
     rows.forEach((r, i) => {
         const t = +r.taken_at, start = Math.max(t, from);
         const end = Math.min(t + holdMs, to, rows[i + 1] ? +rows[i + 1].taken_at : to, ...holes.map((h) => (h.from >= t ? h.from : to)));
         if (end <= start) return;
-        if (known(r.tablets_known)) { sum.tablets += end - start; counts.push(byName ? namedOf(r) : { online: Number(r.tablets_online), of: Number(r.tablets_known) }); }
+        if (known(r.tablets_known)) { sum.tablets += end - start; counts.push({ online: Number(r.tablets_online), of: Number(r.tablets_known), named: namedOf(r) }); }
         if (Number(r.meant_open) === 1) sum.open += end - start;
         else if (known(r.meant_open)) sum.closed += Math.max(0, (+r.opens_at > t ? Math.min(end, r.opens_at) : end) - start);
     });
-    const whole = (ms) => ms > 0 && ms === to - from, of = whole(sum.tablets) ? counts[counts.length - 1].of : 0;
-    return { closed: whole(sum.closed) || (sum.closed ? 'part' : whole(sum.open) ? false : null), tablets: of ? { online: Math.max(...counts.map((c) => c.online)), of, named: byName } : null };
+    const named = counts.every((c) => c.named), list = counts.map((c) => (named ? c.named : c));
+    const whole = (ms) => ms > 0 && ms === to - from, of = whole(sum.tablets) ? list[list.length - 1].of : 0;
+    return { closed: whole(sum.closed) || (sum.closed ? 'part' : whole(sum.open) ? false : null), tablets: of ? { online: Math.max(...list.map((c) => c.online)), of, named } : null };
 }
 
 // each part as it comes, and null for one that takes longer than PART_MS from now

@@ -163,8 +163,11 @@ test('the stretches come from the tables: the rounds of one check, and each time
         events: [...past(1, [[T(9, 0), T(9, 6)]]).events, { incident_id: 1, type: 'reopened', at: T(10, 30), detail: '{}' }, ...(open ? [] : [{ incident_id: 1, type: 'resolved', at: T(10, 31), detail: JSON.stringify({ reason }) }])] });
     const first = { from: T(9, 0), to: T(9, 6), why: 'database' };
     for (const [w, more] of [[seen('database-back', T(10, 21)), [{ from: T(10, 21), to: T(10, 31), why: 'database' }]], [seen('gone', T(10, 21)), []], [seen(null, T(10, 21), true), []]]) {
-        assert.deepEqual((await at({ from: T(8, 30), to: NOW }, w)).recording.holes, [first, ...more]);
+        assert.deepEqual((await at({ from: T(9, 3), to: NOW }, w)).recording.holes, [first, ...more]);
     }
+    // its end is not written down yet: nobody can tell until when
+    const half = past(1, [[T(9, 0), T(9, 6)]]);
+    assert.deepEqual((await at({ from: T(8, 30), to: NOW }, { ...half, events: half.events.slice(0, 1) })).recording.holes, []);
     // off from 6 pm to 8:10 am: the rounds on both sides are needed, also when they are more than 12 hours away
     const night = { rounds: [...every5(T(-8, 0), T(-6, 0)), ...every5(T(8, 10), NOW)] };
     for (const query of [{ at: T(7, 30) }, { from: T(7, 15), to: T(7, 45) }]) assert.deepEqual((await at(query, night)).recording, { holes: [{ from: T(-6, 0), to: T(8, 10), why: 'nothing' }], known: true });
@@ -200,9 +203,10 @@ test('closed, or no device online: only when the snapshots say it for the whole 
     const tablets = async (more) => (await around(snaps(...all, more))).tablets;
     assert.deepEqual(await tablets({ tablets_online: 1, tablets_known: 37, ...named([1, false, true], [2, true, false], [17, false, false]) }), { online: 0, of: 2, named: true }, 'a phone that is online says nothing about the tablets');
     assert.deepEqual(await tablets({ tablets_online: 0, tablets_known: 37, ...named([20, false, false]) }), { online: 0, of: 37, named: false }, 'no device has a name');
-    for (const cut of [named([20, false, true]), named([19, false, true], [1, true, false])]) assert.deepEqual(await tablets({ tablets_online: 19, tablets_known: 30, ...cut }), { online: 19, of: 30, named: false }, 'a tablet can be cut from the list');
+    for (const cut of [named([20, false, true]), named([19, false, true], [1, true, false]), named([1, true, false], [19, false, true])]) assert.deepEqual(await tablets({ tablets_online: 19, tablets_known: 30, ...cut }), { online: 19, of: 30, named: false }, 'a tablet can be cut from the list');
     assert.deepEqual(await tablets({ tablets_online: 0, tablets_known: 1, ...named([1, true, false]) }), { online: 0, of: 1, named: true });
     assert.deepEqual(await tablets((t) => ({ tablets_online: 0, ...(t < T(10, 0) ? named([2, false, false]) : named([2, true, false])) })), { online: 0, of: 2, named: false }, 'named in the middle of the time');
+    assert.deepEqual(await tablets((t) => ({ tablets_online: 0, ...(t < T(9, 40) ? {} : named([2, true, false])) })), { online: 0, of: 2, named: true }, 'named before it');
     // closed until it opens: the check of 8:59 knows nothing about 9:02
     const shut = { meant_open: 0, opens_at: T(9, 0) }, early = every5(T(8, 4), T(8, 59));
     const morning = (now) => ask({ at: T(9, 2) }, { rounds: early, snaps: early.map((t) => ({ taken_at: t, ...shut })) }, { now: () => now }).then((found) => found.around.closed);
@@ -213,6 +217,10 @@ test('closed, or no device online: only when the snapshots say it for the whole 
     assert.deepEqual(await around(before, T(10, 10), off, hourly), { closed: null, tablets: null });
     assert.deepEqual(await around(before, T(10, 0), off, hourly), { closed: 'part', tablets: null });
     assert.deepEqual(await around(snaps(...all), T(10, 0), { rounds: [] }), { closed: null, tablets: null }, 'no round is kept, so nobody knows how long a check holds');
+    // only what lies in the time counts: it opened before it, and the checks went on after a gap in the middle
+    assert.equal((await around([{ taken_at: T(9, 40), meant_open: 0, opens_at: T(9, 42) }, ...snaps(T(9, 50), T(10, 30))])).closed, null);
+    assert.equal((await around(snaps(...all, (t) => ({ meant_open: t < T(10, 5) ? 1 : 0 })).filter((s) => ![T(9, 55), T(10, 0)].includes(s.taken_at)), T(10, 0), { rounds: every5(T(8, 0), NOW, [T(9, 55), T(10, 0)]) })).closed, 'part');
+    assert.equal((await around(snaps(...all), T(10, 0), {}, { every: () => MIN })).closed, false, 'a check holds for 10 minutes at least: the setting was longer then');
     // an hourly check holds until the next one, also the one from before the time
     const hours = { rounds: list(9, (i) => T(2, 50) + i * 60 * MIN) }, hour = { taken_at: T(9, 40), meant_open: 0, tablets_online: 0, tablets_known: 2 };
     assert.deepEqual(await around([hour], T(10, 10), { rounds: [...hours.rounds.slice(0, 6), T(8, 40), T(9, 40), T(10, 40)] }, hourly), { closed: true, tablets: { online: 0, of: 2, named: false } });
