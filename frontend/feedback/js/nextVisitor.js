@@ -67,6 +67,7 @@ function selectFirstFrame() {
 
 // showFlowPage() (flowPages.js) calls this before it opens a page.
 function pageOpens(pageId) {
+    userData = { ...userData }; // a framed photo that the page before still makes finds nobody (`mine` in overlays.js)
     if (pageId !== 'photo-page') leaveCamera();
     // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
     if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();

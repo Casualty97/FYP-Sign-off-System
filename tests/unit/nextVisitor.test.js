@@ -531,6 +531,22 @@ test('a framed picture that is ready while the next visitor still fills in the f
     }
 });
 
+test('a visitor who presses Use and then goes back stays there, and a photo that is not wanted any more is not sent', async () => {
+    for (const mode of ['photo', 'boomerang']) {
+        for (const [away, page, wanted] of [["currentDevice = 'mobile'; retakePhotoFromStyle()", 'file-upload-page', true], ["currentDevice = 'mobile'; retakePhotoFromStyle(); goBackToPledge(); skipPhoto()", 'confirmation-page', false]]) {
+            const one = await twoStyles(mode, 'goHomeFromFeedbackForm()');
+            await one.end(one.ofB); // B is on the last check with a framed photo
+            one.run('goBackToStyle(); confirmStyle()');
+            const again = one.pictures.at(-1);
+            one.run(away);
+            await one.end(again);
+            assert.equal(one.shown(), page, mode);
+            assert.equal(Boolean(one.run('userData.processedPhoto')), wanted, mode); // the framed photo of the first time stays until a new one is there
+            assert.equal(one.run('Boolean(userData.photoSkipped)'), !wanted);
+        }
+    }
+});
+
 test('a photo frame that cannot be loaded for the visitor before changes nothing for the next one', async () => {
     for (const mode of ['photo', 'boomerang']) {
         const page = await twoStyles(mode);
