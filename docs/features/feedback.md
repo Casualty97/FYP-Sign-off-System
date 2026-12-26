@@ -52,6 +52,7 @@ Nothing of one visitor reaches the next one (frontend/feedback/js/nextVisitor.js
 - The thank you page goes back to the start after 10 minutes without a touch, with the warning of the other pages 30 seconds before.
 - The camera belongs to the camera page. `leaveCamera()` runs when any other page opens: it stops the camera and the countdown. A camera that opens later is closed again. Every step that waits (the face check, the countdown, the pictures of a boomerang) ends with its visitor (`endsWith()`).
 - A photo that is ready late is nobody's: the framed picture (overlays.js), a saved file name (photo.js), and a photo that the camera app of a tablet hands over after the page went back to the start.
+- While a sign off is being sent there is no Back. One that gets no answer can only be left with Reset Now, when the warning comes. Its late answer then does nothing, and the next visitor's data is sent only when that visitor presses Submit.
 - When the questions could not be loaded, the page asks again after about 10 seconds. The pause doubles up to 2 minutes and has a random part, so many tablets do not ask at the same moment. The next visitor's details page asks too, unless the last try is less than 10 seconds old. A try without an answer ends after 30 seconds. Once questions are there, the page does not ask again.
 - The thank you page speaks of a photo only when the email has one, and says that it will be sent. The page cannot know whether the email arrives.
 
@@ -112,6 +113,7 @@ What a visitor is told when something goes wrong (the end of POST /submit-feedba
 - face-api script and model come from the internet; offline, every capture and upload fails with a camera error (old 1170, 3655).
 - Upload size is checked on the JPEG file but the server checks the re-encoded PNG (old 3331; routes 466).
 - Fixed 26 Dec 2026: one failed questions fetch disabled the feedback step until a reload.
+- A sign off that never gets an answer has no time limit. The page shows "Submitting..." until the warning after 9.5 minutes, and then it does not go back to the start by itself: somebody has to press Reset Now.
 - form-ui background overrides the parameters background on every return to landing (old 5846).
 - Idle warning and timeout toast appear on the landing page itself (old 2165).
 - confirmStyle writes its error to an alert on a hidden page (old 4590).
