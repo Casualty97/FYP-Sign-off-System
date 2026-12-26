@@ -74,7 +74,7 @@ function questionRowHtml(question) {
 // or another card never wipes what was typed.
 function questionEditIsDirty() {
     const form = document.getElementById('edit-question-form');
-    const saved = form && questionEditSeen;
+    const saved = form && window.questionsDataMap.get(Number(form.dataset.questionId));
     if (!saved) return false;
     return document.getElementById('edit-question-text').value !== String(saved.question_text ?? '')
         || (parseInt(document.getElementById('edit-display-order').value) || 0) !== (Number(saved.display_order) || 0)
