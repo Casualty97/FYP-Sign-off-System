@@ -993,6 +993,14 @@ RP Xperience Centre Team`;
 // ==================== EMAIL CONFIGURATION ====================
 let account = null; // <Jun Kai/> the login in use: { transporter, senderEmail, provider, mark }
 
+// <Jun Kai start> every try of an email ends in a known time, also when the mail server never answers
+const SILENT_MS = 2 * 60 * 1000;   // every email of this account: so long the mail server may be silent. The library waits 10 minutes
+// A visitor email all together. A server that is slow but never silent, or a large photo on a slow line, ends here too: 10 MB
+// need about 0.5 Mbit/s. "Send the email again" needs a real end, or the visitor gets two (trace/signOffNow.js)
+const SENDING_MS = 4 * 60 * 1000;
+const EMAIL_TRY_MS = SENDING_MS + 30 * 1000; // from the save until the end of its email is written down: with the count of visitorLimit.js
+// <Jun Kai end>
+
 // <Jun Kai/> the transporter and the sender of these settings, nothing is switched yet. limits: extra settings of the library
 function buildTransport(cfg, limits = {}) {
     const provider = (cfg.provider || '').toLowerCase();
@@ -1099,7 +1107,7 @@ function loadAccount() {
     const problem = emailConfigProblem();
     if (problem) throw new Error(problem);
     account = null;
-    account = { ...buildTransport(cfg), mark };
+    account = { ...buildTransport(cfg, { socketTimeout: SILENT_MS }), mark };
     console.log(`✅ Email service reloaded using provider: ${account.provider}`);
 }
 
@@ -1392,7 +1400,7 @@ ${footerNote}
 
         console.debug(`📤 Sending email to: ${emailForLog(email)}`); // <Jun Kai/>
         // <Jun Kai start>
-        const info = await login.transporter.sendMail(mailOptions);
+        const info = await login.transporter.sendMail({ ...mailOptions, signal: AbortSignal.timeout(SENDING_MS) }); // it closes the connection too
         // <Jun Kai end>
         
         console.debug('✅ Email sent successfully!');
@@ -1732,6 +1740,7 @@ module.exports = {
     initEmailService,
     reloadEmailService,
     checkMailAccount, // <Jun Kai/>
+    SILENT_MS, SENDING_MS, EMAIL_TRY_MS, // <Jun Kai/>
     sendThankYouEmail: sendThankYouEmailTraced, // <Jun Kai/>
     sendEmailAndUpdateFlag,
     sendLostFoundAlertEmail: (report) => visitorLimit.sendReport(() => sendLostFoundAlertEmail(report)), // <Jun Kai/>
