@@ -228,6 +228,8 @@ async function checkServer() {
 }
 
 // <Jun Kai start>
+const { MAX_DEVICES } = require('./heartbeatLimit');
+const SHOWN_DEVICES = 50;
 let heartbeatTableWarned = false;
 async function checkTablets() {
     const base = { key: 'tablets', label: 'Tablets' };
@@ -237,15 +239,23 @@ async function checkTablets() {
                    TIMESTAMPDIFF(SECOND, last_seen, NOW()) AS seconds_ago
             FROM device_heartbeats
             ORDER BY last_seen DESC
-            LIMIT 50`, []);
+            LIMIT ${MAX_DEVICES}`, []);
         const names = tabletNames.all();
         const windowSeconds = tabletWindowSeconds(); // <Jun Kai/> Offline after, on the Tablets list (3 minutes by default)
-        const devices = tabletNames.sortDevices(rows.map((r) => ({ ...r, name: names[r.device_id] || null, online: r.seconds_ago <= windowSeconds })));
-        const online = devices.filter((d) => d.online);
+        // named tablets come first, so the cut only takes devices without a name: the phones of visitors report here too, and
+        // they must not push a silent tablet off the list
+        const all = tabletNames.sortDevices(rows.map((r) => ({ ...r, name: names[r.device_id] || null, online: r.seconds_ago <= windowSeconds }))), devices = all.slice(0, SHOWN_DEVICES);
+        const online = all.filter((d) => d.online), named = all.filter((d) => d.name), namedOnline = named.filter((d) => d.online).length;
         let status = 'ok';
-        let summary = `${online.length} online of ${devices.length} known`;
+        let summary = `${online.length} online of ${all.length} known`;
         if (!devices.length) { status = 'unknown'; summary = 'No tablet has reported yet'; }
-        else if (!online.length) { status = 'warn'; summary = `None of the ${devices.length} known tablets reported in the last ${windowSeconds / 60} minutes`; }
+        else if (named.length) { // a phone that is online says nothing about the tablets
+            const others = online.length - namedOnline;
+            summary = (namedOnline ? `${namedOnline} of ${named.length} named ${named.length === 1 ? 'tablet' : 'tablets'} online` : named.length === 1 ? `The named tablet has not reported in the last ${windowSeconds / 60} minutes` : `None of the ${named.length} named tablets reported in the last ${windowSeconds / 60} minutes`)
+                + (others ? `, ${namedOnline ? 'and ' : ''}${others} other ${others === 1 ? 'device' : 'devices'}${namedOnline ? '' : ' did'}` : '');
+            if (!namedOnline) status = 'warn';
+        }
+        else if (!online.length) { status = 'warn'; summary = `None of the ${all.length} known tablets reported in the last ${windowSeconds / 60} minutes`; }
         return { ...base, status, summary, detail: { devices, onlineWindowSeconds: windowSeconds }, latencyMs: null };
     } catch (error) {
         if (['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(error.code)) {
