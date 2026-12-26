@@ -10,7 +10,8 @@ const db = () => require('../../core/db');
 const { isTest } = require('../aiops/fixes');
 const { actualEpisodes, timeOf } = require('../aiops/episodes');
 const { STEP_TIMEOUT_MS } = require('./probes');
-const { GUARD_MS } = require('./saveCheck');
+const { GUARD_MS, PHOTO_FAILED } = require('./saveCheck');
+const { RULES } = require('./detector');
 const twinFeed = require('../trace/twinFeed');
 
 const MIN = 60000;
@@ -85,7 +86,8 @@ function snapOf(r) {
 }
 
 // the saved reason of each step (step_detail, from migration 018) added to the steps of a walk, and when the save
-// step's test sign off ran (testedAt, read by impact.js)
+// step's test sign off ran (testedAt, read by impact.js). A save step that only could not save a photo says so as the live
+// check does, because its box is the server PC and not the database (maintenanceVerdict.js)
 function withReasons(steps, detail) {
     const reasons = {}, tested = {};
     (Array.isArray(detail) ? detail : []).forEach((d) => {
@@ -94,7 +96,8 @@ function withReasons(steps, detail) {
         if (typeof d.testedAt === 'string') tested[d.key] = d.testedAt;
     });
     return steps.map((s) => {
-        const out = reasons[s.key] ? { ...s, summary: reasons[s.key] } : s;
+        const out = reasons[s.key] ? { ...s, summary: reasons[s.key] } : { ...s };
+        if (s.key === 'save' && s.state === 'warn' && out.summary === PHOTO_FAILED) out.detail = { photo: true };
         return tested[s.key] ? { ...out, testedAt: tested[s.key] } : out;
     });
 }
@@ -135,6 +138,35 @@ function stretchesOf(events) {
     return out;
 }
 
+// A sign off that is not saved ('down', the database) and a photo that is not ('warn', the server PC) are one incident, and
+// its row only keeps the newest state. The events hold the state as a severity (detector.js RULES.save). A critical one that
+// changes writes no event: it takes the state of a longer row of failed checks (incidents.js mergeIncident), so that is
+// counted from the saved checks. The alarm looks after the check, so the stop of the check itself still has the old state
+const isSave = (r) => r.detector === 'path' && r.subject === 'save';
+const savesAs = (state) => ({ state, title: (state === 'warn' ? RULES.save.warn : RULES.save).title });
+function withSaveState(s, walks) {
+    const checks = walks.map((w) => ({ at: w.known, step: w.steps.find((x) => x.key === 'save') })).filter((c) => c.step && c.step.state !== 'skipped');
+    const worse = [];
+    let now = s.severity === 'warn' ? 'warn' : 'down', critical = now === 'down', last = null, inRow = 0, longest = 0;
+    for (const c of [...checks, ...(s.worse || [])].sort((a, b) => a.at - b.at)) {
+        if (c.severity) {
+            worse.push({ ...c, ...savesAs('down') });
+            [now, critical, longest] = ['down', true, inRow];
+            continue;
+        }
+        const state = c.step.state === 'down' ? 'down' : c.step.detail ? 'warn' : null;
+        inRow = state && state === last ? inRow + 1 : 1;
+        last = state;
+        if (c.at <= s.from) longest = inRow;
+        else if (state && critical && inRow > longest) {
+            longest = inRow;
+            if (state !== now) worse.push({ at: c.at + 1, severity: 'critical', ...savesAs(state) });
+            now = state;
+        }
+    }
+    return { ...s, state: s.severity === 'warn' ? 'warn' : 'down', ...(worse.length ? { worse } : {}) };
+}
+
 // The stretches an incident was really open, oldest first, as [from, to] pairs (to is null while it is still open),
 // from its opened, reopened and resolved events. A reopened incident keeps its first opening time and only its last
 // closing time on the incidents row, so without these the playback shows it open through the hours it was resolved.
@@ -167,7 +199,7 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
     const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
         all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
-        all('SELECT id, fingerprint, detector, kind, subject, severity, title, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) ORDER BY opened_at DESC LIMIT ?', [new Date(to), new Date(from), MAX_INCIDENTS]),
+        all("SELECT id, fingerprint, detector, kind, subject, severity, title, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.state')) AS state, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) ORDER BY opened_at DESC LIMIT ?", [new Date(to), new Date(from), MAX_INCIDENTS]),
         // a sample can be up to 10 minutes apart (the Hardware page setting); a table that cannot be read only loses the bars.
         // The average of a minute holds its last sample, so it has the time of that one
         all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, UNIX_TIMESTAMP(MAX(sampled_at)) * 1000 AS last, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null),
@@ -183,6 +215,10 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
     ]);
     const detailAt = new Map((reasons || []).map((r) => [ms(r.t), parse(r.step_detail)]));
+    const walked = walks.map((r) => {
+        const t = ms(r.t), steps = stepsOf(r.steps), detail = detailAt.get(t);
+        return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
+    });
     const shown = incidents.filter((r) => !isTest(r));
     // events that cannot be read leave every incident on its row's times, as before
     const episodes = await readEpisodes(shown.map((r) => r.id)).catch(() => null);
@@ -194,18 +230,18 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
         from,
         to,
         health: health.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' })),
-        walks: walks.map((r) => {
-            const t = ms(r.t), steps = stepsOf(r.steps), detail = detailAt.get(t);
-            return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
-        }),
+        walks: walked,
         snaps: snaps === null ? null : snaps.map(snapOf),
         incidents: shown.map((r) => {
             const out = {
                 id: r.id, detector: r.detector, kind: r.kind, subject: r.subject, severity: r.severity, title: r.title,
-                openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t)
+                openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t),
+                ...(isSave(r) && r.state ? { evidence: { state: r.state } } : {}) // of today, for a fault without its events
             };
             const events = episodes ? episodes.byId.get(r.id) : null, spans = spansOf(events, out.closedAt);
-            return spans ? { ...out, spans, stretches: stretchesOf(events) } : out;
+            if (!spans) return out;
+            const stretches = stretchesOf(events);
+            return { ...out, spans, stretches: isSave(r) ? stretches.map((s) => withSaveState(s, walked)) : stretches };
         }),
         load: load === null ? null : load.map((r) => ({ t: ms(r.last), cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
         journeys: fb,

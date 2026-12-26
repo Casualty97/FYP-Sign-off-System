@@ -11,11 +11,11 @@ const vm = require('node:vm');
 const ROOT = path.join(__dirname, '..', '..');
 const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', `${name}.js`), 'utf8').replace(/\r\n/g, '\n');
 const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
-const page = vm.createContext({ console, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), miMs: ms, setInterval() {}, addEventListener() {}, incidentsPageOpen: () => false,
+const page = vm.createContext({ console, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), miMs: ms, setInterval() {}, addEventListener() {}, incidentsPageOpen: () => false, incidentText: String,
     document: { addEventListener() {}, getElementById: () => null, querySelector: () => null } });
-vm.runInContext(`${['maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'signOffWords', 'maintenanceSubmissions'].map(read).join('\n;\n')}
-    ;globalThis.out = { pb: maintenancePlayback, plan: maintenanceTwinPlan, rfDotItem };`, page);
-const { pb, plan, rfDotItem } = page.out;
+vm.runInContext(`${['maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'signOffWords', 'maintenanceSubmissions', 'maintenanceIncidents'].map(read).join('\n;\n')}
+    ;globalThis.out = { pb: maintenancePlayback, plan: maintenanceTwinPlan, rfDotItem, verdict: maintenanceVerdict, tones: mtIncidentTones };`, page);
+const { pb, plan, rfDotItem, verdict, tones } = page.out;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const SEC = 1000, MIN = 60 * SEC;
@@ -180,12 +180,14 @@ test('a visitor path check counts from the end of its last step', () => {
 
 const DB = require.resolve('../../backend/core/db'), PLAYBACK = require.resolve('../../backend/features/maintenance/playback');
 // the answer of load() with these rows. The events are filtered as the database would, by the types in the statement
-async function loaded({ events = [], incidents = [5], walks = [], detail = [], load = [] }, options) {
+async function loaded({ events = [], incidents = [5], walks = [], detail = [], load = [], health = [], row = null }, options) {
     const had = require.cache[DB], asked = [];
     const answer = (sql, params) => {
+        if (sql.includes('FROM incidents') && row) return [{ ...row, evidence: undefined, state: /JSON_EXTRACT\(evidence, ["']\$\.state["']\)\) AS state/.test(sql) && row.evidence ? row.evidence.state : null }];
         if (sql.includes('FROM incidents')) return incidents.map((id) => ({ id, detector: 'services', kind: 'slow', subject: 'database', severity: 'critical', title: 'Database slow: 4200 ms', opened: T, closed: null }));
         if (sql.includes('incident_events')) { asked.push([sql, params]); return events.filter((e) => new RegExp(`'${e.type}'`).test(sql)); }
         if (sql.includes('step_detail IS NOT NULL')) return detail;
+        if (sql.includes('health_check_results')) return health;
         return sql.includes('FROM maintenance_checks') ? walks : sql.includes('hardware_samples') ? load.map((r) => (/MAX\(sampled_at\)/.test(sql) ? r : { ...r, last: null })) : [];
     };
     require.cache[DB] = { id: DB, filename: DB, loaded: true, exports: { all: (sql, params, done) => done(null, answer(sql, params)) } };
@@ -243,6 +245,96 @@ test('the answer of a visitor path check was there after its steps', async () =>
     assert.equal(await known('db:ok,questions:skipped,save:ok'), 21 * SEC, 'no times were kept with this check');
     // the photo folders are tried beside the save for up to 5 s, and only the time of the save is kept
     for (const [ran, all] of [[400, 6 * SEC], [null, 6 * SEC], [7000, 7 * SEC]]) assert.equal(await known('save:warn,mail:warn', [{ key: 'save', ms: ran }, { key: 'mail', ms: null }]), all);
+});
+
+// ---- a fault of the photo folders belongs to the server PC, and one of the save to the database ----
+
+const { createEngine, memoryStore } = require('../../backend/features/aiops/incidents');
+const checksLog = require('../../backend/features/maintenance/checksLog');
+const PHOTO = { state: 'warn', summary: 'A photo could not be saved', detail: { photo: 'the disk is full' } };
+const SAVE = { ok: { state: 'ok', summary: 'Saved' }, photo: PHOTO, down: { state: 'down', summary: 'The database refused it' }, off: { state: 'warn', summary: 'Switched off in the settings' }, skipped: { state: 'skipped', summary: 'Not checked' } };
+const DETECTORS = Object.fromEntries(['spike', 'timeOfDay', 'drift', 'disk', 'services', 'tablets', 'logs', 'path'].map((key) => [key, { enabled: key === 'path', sensitivity: 3 }]));
+const noCount = (title) => title.replace(/ \(\d+ .*\)$/, '');
+const boxes = (nodes) => ['pc', 'database'].map((k) => nodes[k].s + (nodes[k].s === 'ok' ? '' : ' ' + nodes[k].line)).join(' | ');
+
+// A path check every 5 minutes with these save steps, looked at 40 s later by the real alarm code, and a health round 20 s
+// after that. seen: what the live twin showed when each check had answered and after each health round
+async function lived(steps) {
+    let now = T;
+    const runs = [], seen = [], health = [{ check_key: 'disk', t: T - MIN, status: 'ok', summary: '' }], store = memoryStore();
+    const engine = createEngine({ store, now: () => new Date(now), settings: () => ({ clearAfterMinutes: 10, cooldownMinutes: 30, intervalSeconds: 60, detectors: DETECTORS }),
+        load: async () => ({ now, path: { runs, intervalSeconds: 300, lastRunAt: runs[runs.length - 1].at } }) });
+    const look = async (t) => {
+        const open = await store.listOpen(), run = runs[runs.length - 1];
+        const nodes = verdict.nodes({ lastRun: run, faults: [] }, [{ key: 'disk', status: 'ok', summary: '' }], t);
+        tones(nodes, open);
+        seen.push([t, boxes(nodes), ...open.map((inc) => noCount(inc.title) + ', ' + inc.severity)]);
+    };
+    for (const [i, name] of steps.entries()) {
+        const at = T + 5 * i * MIN;
+        const list = [{ key: 'db', state: 'ok', ms: 10, summary: 'ok' }, { key: 'save', ms: name === 'skipped' ? null : 90, ...SAVE[name] }];
+        runs.push({ at: iso(at), state: SAVE[name].state, trigger: 'timer', steps: list });
+        await look(at + (name === 'photo' || name === 'off' ? 6010 : name === 'skipped' ? 10 : 100));
+        now = at + 40 * SEC;
+        await engine.tick();
+        health.push({ check_key: 'disk', t: at + MIN, status: 'ok', summary: '' });
+        await look(at + MIN);
+    }
+    const [inc] = await store.list({ status: 'all' }), saved = runs.map((r) => ({ t: Date.parse(r.at), row: checksLog.rowOf(r), step_detail: checksLog.detailOf(r) }));
+    return { seen, rows: {
+        row: { ...inc, opened: Date.parse(inc.opened_at), closed: inc.resolved_at && Date.parse(inc.resolved_at) }, health,
+        walks: saved.map((r) => ({ t: r.t, state: r.row[1], run_trigger: 'timer', steps: r.row[3] })), detail: saved,
+        events: (await store.events(inc.id)).map((e) => ({ ...e, t: Date.parse(e.at) }))
+    } };
+}
+// the same for a moment of the playback
+const played = (data, t) => {
+    let nodes;
+    const words = pb.stateAt(data, t).incidents.map((inc) => pb.faultName(inc) + ', ' + inc.severity);
+    pb.model(data, t, { tones: (n, list) => { tones(n, list); nodes = n; } });
+    return [t, boxes(nodes), ...words.map((w) => w.replace(/ \(\d+ [a-z ]+\)/, ''))];
+};
+const cases = {
+    'photos only': ['ok', 'photo', 'photo', 'photo', 'ok', 'ok', 'ok', 'ok'],
+    'the save only': ['ok', 'down', 'down', 'down', 'ok', 'ok', 'ok', 'ok'],
+    'photos, then the save': ['photo', 'photo', 'photo', 'photo', 'down', 'down', 'down', 'ok'],
+    'the save, then photos': ['down', 'down', 'down', 'photo', 'photo', 'photo', 'photo', 'photo', 'ok', 'ok'],
+    'there and back': ['photo', 'photo', 'photo', 'photo', 'down', 'down', 'photo', 'photo', 'photo', 'down', 'down', 'down', 'down', 'down'],
+    'a check in between that says nothing about it': ['down', 'down', 'photo', 'off', 'photo', 'photo', 'skipped', 'photo', 'photo', 'ok'],
+    'closed and back': ['down', 'down', 'down', 'down', 'ok', 'ok', 'ok', 'photo', 'photo', 'photo', 'photo', 'down', 'down', 'photo', 'photo', 'photo']
+};
+
+for (const [name, steps] of Object.entries(cases)) test('the playback colours the box that the live twin coloured: ' + name, async () => {
+    const { seen, rows } = await lived(steps), data = await loaded(rows);
+    const wrong = seen.map((live) => [live, plain(played(data, live[0]))]).filter(([live, then]) => JSON.stringify(live) !== JSON.stringify(then));
+    assert.deepEqual(wrong, []);
+});
+
+test('the row under the twin names the fault as it was at the stop, and outside of it as it was at its nearer end', async () => {
+    const { rows } = await lived([...cases['the save, then photos'], 'ok', 'ok']), data = await loaded(rows), named = [];
+    const el = () => ({ setAttribute() {}, style: {} }), P = { range: el(), when: {}, tag: { hidden: false }, say: {} };
+    const ctx = vm.createContext({ maintenancePlayback: pb, mt: { play: { data, stops: pb.stops(data, data.from, data.to), pin: null }, el: { play: P }, twin: null }, mtPlayClock: String, miStopAfter: () => '',
+        MT_STOP_SAY: {}, MT_PLAY_DOTS: 3, MT_PLAY_SETTLE_MS: 0, mtTwinRepaint() {}, setTimeout() {}, clearTimeout() {}, mtPlayStopsShow: (p) => named.push(noCount(pb.faultName(p.pin))) });
+    vm.runInContext(/function mtPlayGo\([\s\S]*?\n\}/.exec(read('maintenance'))[0], ctx);
+    for (const [m, stop] of [[11], [31], [11], [31], [-1, 'before'], [58, 'after']]) ctx.mtPlayGo(T + m * MIN, stop);
+    const [save, photos] = ['Sign offs may not be saved', 'Photos cannot be saved'];
+    assert.deepEqual(named, [save, photos, save, photos, save, photos]);
+});
+
+test('a photo fault with nothing recorded of then keeps the box that fits the words of its entry', async () => {
+    const { rows } = await lived(cases['the save, then photos']), at = T + 31 * MIN;
+    const told = async (more, options) => plain(played(await loaded({ ...rows, ...more }, options), at)).slice(1);
+    const today = "Today's title: Photos cannot be saved, critical", none = { walks: [], detail: [] };
+    // the events cannot be read: the entry has the words of today, and so does the box
+    const noEvents = { readEpisodes: async () => { throw new Error('no table'); } };
+    assert.deepEqual(await told(none, noEvents), ['warn Unknown | idle Not recorded then', today]);
+    assert.deepEqual(await told({ ...none, events: [{ ...rows.events[0], detail: null }] }), ['warn Unknown | idle Not recorded then', today]);
+    // nor a state on the row: the box of the step, as live
+    assert.deepEqual(await told({ ...none, row: { ...rows.row, evidence: null } }, noEvents), ['ok | warn Fault open', today]);
+    // the checks cannot be read, or hold no reason (before migration 018): nothing shows that the fault changed
+    for (const more of [none, { detail: [] }]) assert.match((await told(more)).join(), /warn (Fault open|Needs a look),Sign offs may not be saved, critical$/);
+    // and no other incident is sent a state
+    assert.equal((await loaded({ ...rows, row: { ...rows.row, subject: 'db' } })).incidents[0].evidence, undefined);
 });
 
 test('the load of a minute counts from its last sample', async () => {

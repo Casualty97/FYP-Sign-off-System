@@ -69,12 +69,14 @@ const maintenancePlayback = (() => {
         return null;
     }
     // what the events said about an incident open at t: the title of its opening and how bad it had become by then (stretches,
-    // from playback.js). Without them only the row is left, with the title and the severity of today (later)
+    // from playback.js). Without them only the row is left, with the title and the severity of today (later). The state is
+    // what miPartOf (maintenanceIncidents.js) reads to find the box of a sign off or a photo that is not saved
     function saidAt(inc, t) {
         const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && !(num(x.to) <= t)).pop();
         if (!s || !s.title || !s.severity) return { later: true };
         const worse = list(s.worse).filter((w) => num(w.at) <= t).pop();
-        return { title: s.title, severity: worse ? worse.severity : s.severity, past: !!s.past, foundAt: s.foundAt };
+        const { title = s.title, severity, state } = worse || s;
+        return { title, severity, past: !!s.past, foundAt: s.foundAt, ...(state ? { evidence: { state } } : {}) };
     }
     // the words for an incident of a past moment (from stateAt). The facts that are not from then stand first, where a long
     // title does not push them out of the row
@@ -83,6 +85,11 @@ const maintenancePlayback = (() => {
         if (inc.later) return "Today's title: " + title;
         if (!inc.past) return title;
         return 'Found out ' + (Number.isFinite(num(inc.foundAt)) ? maintenanceVerdict.when(num(inc.foundAt), num(inc.openedAt)).replace(/^(?=\d)/, 'at ') : 'later (time not recorded)') + ': ' + title;
+    }
+    // the chosen incident (pin, from stateAt) in the words of the stop t, or of the nearer end when it was not open then
+    function pinAt(data, pin, t) {
+        const end = num(pin.closedAt), at = Math.max(num(pin.openedAt), Number.isFinite(end) ? Math.min(t, end - 1) : t);
+        return stateAt(data, at).incidents.find((inc) => inc.id === pin.id && inc.openedAt === pin.openedAt) || pin;
     }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
@@ -117,6 +124,7 @@ const maintenancePlayback = (() => {
         // step 1 carries whether the kiosk was meant to be open, the same shape as the live walk (probes.js)
         const stepOf = (s) => {
             const out = { key: s.key, state: s.state, summary: s.summary || '' };
+            if (s.detail) out.detail = s.detail;
             if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null,
                 byAdmin: snap.closedBy === 'admin' && !snap.opensAt }; // snapshots.js: 'admin', or the name of the policy
             return out;
@@ -323,6 +331,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, faultName, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, faultName, pinAt, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>
