@@ -315,9 +315,9 @@ async function runJob(job) {
 
 // write <name>.partial -> check it -> rename -> sidecar; any error removes every file of this run
 async function writeAndCheck(job) {
-    const finalPath = path.join(job.folder, job.fileName);
+    let finalPath = path.join(job.folder, job.fileName);
     const partial = `${finalPath}.partial`;
-    const sidecar = `${finalPath}.sha256`;
+    let sidecar = `${finalPath}.sha256`;
     try {
         await setStage(job.runId, 'writing');
         const meta = {
@@ -335,7 +335,9 @@ async function writeAndCheck(job) {
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
         job.fileSize = written.size;
     } catch (error) {
-        for (const file of error.takenOver ? [partial] : [partial, finalPath, sidecar]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
+        // another server may have finished the file by now, so only the unfinished one of this server goes
+        if (error.takenOver) finalPath = sidecar = partial;
+        for (const file of [partial, finalPath, sidecar]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
         throw error;
     }
 }
