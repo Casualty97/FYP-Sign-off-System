@@ -37,7 +37,8 @@ const server = { host: 'mail.example.test', port: 587, ...login };
 test('each kind of file gives its own code, and a login is there for the code "set" alone', () => {
     const rows = {
         'not-set-up': [null, SHIPPED, '{}', { provider: 'outlook' }, { provider: '' }, { provider: 'custom', senderEmail: 'a@example.test', custom: { host: '', port: 25, secure: true, user: '', pass: '' } }, { gmail: null, custom: null }],
-        unreadable: ['', JSON.stringify({ provider: 'custom', custom: server }).slice(0, 60), '[]', 'null', { provider: 'pigeon' }, { provider: 'constructor', gmail: login }, { provider: 7 }],
+        unreadable: ['', JSON.stringify({ provider: 'custom', custom: server }).slice(0, 60), '[]', 'null', { provider: 'pigeon' }, { provider: 'constructor', gmail: login }, { provider: 7 },
+            '{"provider":{"toString":null}}', `{"provider":${'['.repeat(20000)}${']'.repeat(20000)}}`], // these two cannot even be made a text
         incomplete: [
             { provider: 'gmail', gmail: { user: login.user } }, { provider: 'outlook', outlook: { pass: login.pass } }, { provider: 'custom', custom: { host: server.host } },
             { provider: 'custom', custom: { ...server, port: '' } }, { provider: 'custom', custom: login },
