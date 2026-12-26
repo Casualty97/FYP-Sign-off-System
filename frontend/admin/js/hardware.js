@@ -546,6 +546,15 @@ function ensureHardwareCharts() {
     return true;
 }
 
+// <Jun Kai start> what an empty graph says. "Waiting for samples" only when none was ever saved: a range without samples,
+// or samples without this part's reading, is something else
+function hardwareEmptyText(key) {
+    if (hardwareLastPoints.length) return key === 'gpu' ? 'No GPU reading on this PC' : `No ${key === 'cpu' ? 'CPU' : key} reading in this range`;
+    const stored = hardwareLastOverview && hardwareLastOverview.stored;
+    return stored && stored.total > 0 ? 'No samples in this range' : 'Waiting for samples';
+}
+// <Jun Kai end>
+
 function renderHardwareSeries(data) {
     const points = data.points || [];
     const rangeKey = data.range || hardwareRange;
@@ -590,10 +599,7 @@ function renderHardwareSeries(data) {
         // <Jun Kai end>
     }
     if (typeof Chart === 'undefined') {
-        for (const key of HARDWARE_METRICS) {
-            const empty = document.getElementById(`hardware-${key}-empty`);
-            if (empty) { empty.hidden = false; empty.textContent = 'The graph library did not load (no internet). Use Table view.'; }
-        }
+        for (const key of ['all', ...HARDWARE_METRICS]) uiGraphMissing(document.getElementById(`hardware-${key}-chart`), 'Use Table view.'); // <Jun Kai/>
         return;
     }
     // the server sends only the periods that have samples: a hole longer than a few periods (the PC hibernating
@@ -669,7 +675,7 @@ function renderHardwareSeries(data) {
         if (empty) {
             const hasValue = history.some((p) => p.y !== null && p.y !== undefined);
             empty.hidden = hasValue;
-            empty.textContent = key === 'gpu' && !hasValue && shown.length ? 'No GPU reading on this PC' : 'Waiting for samples';
+            empty.textContent = hardwareEmptyText(key); // <Jun Kai/>
         }
     }
     const together = hardwareCharts.all;
@@ -700,7 +706,7 @@ function renderHardwareSeries(data) {
         const empty = document.getElementById('hardware-all-empty');
         if (empty) {
             empty.hidden = shown.length > 0;
-            empty.textContent = 'Waiting for samples'; // <Jun Kai/> also after an error said why the graph did not load
+            empty.textContent = hardwareEmptyText('all'); // <Jun Kai/> also after an error said why the graph did not load
         }
     }
     hardwareDrawn = true;
@@ -1180,7 +1186,7 @@ async function loadHardware() {
     } catch (error) {
         console.error('❌ Error loading hardware:', error);
         hardwareShowError(error.message);
-        if (stage === 'series') hardwareSeriesError(error.message); // <Jun Kai/>
+        if (stage === 'series' || !hardwareDrawn) hardwareSeriesError(error.message); // <Jun Kai/>
     } finally {
         hardwareLoading = false;
         if (grid) grid.classList.remove('is-loading');

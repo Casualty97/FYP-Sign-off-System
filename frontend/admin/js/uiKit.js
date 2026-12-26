@@ -83,6 +83,22 @@ function uiIcon(name, size = 16) {
 }
 
 // tone: ok | warn | down | muted | info
+// <Jun Kai start> A graph whose library (admin/vendor/chart.umd.js) did not load says so in its own box, in the same words
+// on every page. instead: where the reader finds the numbers now. Every new graph with Chart.js calls this too.
+function uiGraphMissing(canvas, instead) {
+    if (!canvas) return;
+    const box = canvas.parentElement;
+    let note = box.querySelector('.hw-chart-empty');
+    if (!note) {
+        note = document.createElement('div');
+        note.className = 'hw-chart-empty';
+        box.appendChild(note);
+    }
+    note.hidden = false;
+    note.textContent = `The graph library did not load. ${instead}`;
+}
+// <Jun Kai end>
+
 function uiPill(tone, text) {
     return `<span class="ui-pill ui-pill-${tone}"><span class="ui-dot"></span>${escapeHtmlSafe(text)}</span>`;
 }
