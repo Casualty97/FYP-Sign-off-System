@@ -284,6 +284,7 @@ const bcrypt = require('bcrypt');
 const lostFoundStore = require('../lostFound/store'); // changes made by nick
 const db = require('../../core/db');
 const multer = require('multer');
+const { pictureStorage, saveWithPicture, hasContent, whyRefused } = require('./pictureUpload'); // <Jun Kai/>
 const path = require('path');
 const paths = require('../../core/paths');
 const fs = require('fs');
@@ -754,7 +755,7 @@ router.patch('/lost-found-reports/:id/status', auth.requireAdmin, (req, res) => 
 // ==================== 3. FILE UPLOAD CONFIGURATION ====================
 
 // Configure multer for file uploads
-const storage = multer.diskStorage({
+const storage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         let destFolder;
         if (file.fieldname === 'desktop_file') {
@@ -810,7 +811,7 @@ function handleOverlayUploadErrors(err, req, res, next) {
     console.error('❌ Overlay upload failed:', err.message);
     return res.status(400).json({
         success: false,
-        error: err.message || 'Overlay upload failed'
+        error: whyRefused(err) || 'Overlay upload failed' // <Jun Kai/>
     });
 }
 
@@ -820,7 +821,7 @@ function handleOverlayUploadErrors(err, req, res, next) {
 const PICTURE_ENDINGS = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
 // <Jun Kai end>
 
-const parameterBackgroundStorage = multer.diskStorage({
+const parameterBackgroundStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'backgrounds');
         if (!fs.existsSync(destFolder)) {
@@ -849,7 +850,7 @@ const uploadParameterBackground = multer({
 });
 
 // Storage for custom leaf image uploads
-const leafStorage = multer.diskStorage({
+const leafStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'leaf');
         console.debug('📂 Destination folder:', destFolder);
@@ -893,7 +894,7 @@ const uploadParameterLeaf = multer({
 });
 
 // Storage for custom tree background image uploads
-const treeBackgroundStorage = multer.diskStorage({
+const treeBackgroundStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'background');
         try {
@@ -3845,8 +3846,9 @@ router.post('/overlays', auth.requireAuth, auth.requireAdmin, upload.fields([ //
                     
                     // Generate filenames from the saved upload names so PNG and GIF overlays are both supported.
                     // <Jun Kai start>
-                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop${path.extname(req.files.desktop_file[0].filename)}`;
-                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile${path.extname(req.files.mobile_file[0].filename)}`;
+                    const stamp = Date.now(); // <Jun Kai/> never the name of a frame that comes with the kiosk: an update puts that picture back
+                    const desktop_filename = `/assets/overlays/DesktopOverlay/${theme_id}ThemeDesktop-${stamp}${path.extname(req.files.desktop_file[0].filename)}`;
+                    const mobile_filename = `/assets/overlays/MobileOverlay/${theme_id}ThemeMobile-${stamp}${path.extname(req.files.mobile_file[0].filename)}`;
                     // <Jun Kai end>
                     
                     // Get next display order
@@ -4208,10 +4210,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
                 insertNext();
             });
         }, (err, questionId) => {
-            if (err) {
-                console.error('❌ Error adding question:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
+            if (err) return require('./questionChange').answerNo(res, err, 'added'); // <Jun Kai/> it can be saved all the same
             console.debug(`✅ Question added with ID: ${questionId}`);
             res.json({
                 success: true,
@@ -4223,7 +4222,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
 });
 
 // Delete question with soft-delete logic when answers exist
-router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./questionChange').sameAsSeen, (req, res) => { // <Jun Kai/> system admins only, and not from an older page
+router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
@@ -4242,60 +4241,8 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./
             return res.status(403).json({ error: 'Insufficient permissions. System Admin required.' });
         }
         
-        // Check if question has existing answers
-        const checkAnswersQuery = 'SELECT COUNT(*) as answer_count FROM feedback_answers WHERE question_id = ?';
-        
-        db.get(checkAnswersQuery, [id], (err, result) => {
-            if (err) {
-                console.error('❌ Error checking question answers:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
-            
-            const hasAnswers = result && result.answer_count > 0;
-            
-            if (hasAnswers) {
-                // Soft delete keep question for historical data
-                const softDeleteQuery = 'UPDATE questions SET is_active = 0 WHERE id = ?';
-                
-                db.run(softDeleteQuery, [id], function(err) {
-                    if (err) {
-                        console.error('❌ Error soft-deleting question:', err);
-                        return res.status(500).json({ error: 'Database error: ' + err.message });
-                    }
-                    
-                    console.debug(`✅ Question ID ${forLog(id)} soft-deleted, historical answers preserved`); // <Jun Kai/>
-                    
-                    res.json({
-                        success: true,
-                        message: 'Question deactivated. Historical answers preserved.',
-                        changes: this.changes
-                    });
-                });
-            } else {
-                // No answers safe to hard delete (question and options)
-                db.withTransaction(require('./questionChange').untouched(req, (tx, finish) => { // <Jun Kai/>
-                    tx.run('DELETE FROM question_options WHERE question_id = ?', [id], (optionErr) => {
-                        if (optionErr) return finish(optionErr);
-                        tx.run('DELETE FROM questions WHERE id = ?', [id], function(questionErr) {
-                            if (questionErr) return finish(questionErr);
-                            finish(null, this.changes);
-                        });
-                    });
-                }), (err, changes) => { // <Jun Kai/>
-                    if (err && err.status) return require('./questionChange').answerNo(res, err); // <Jun Kai/>
-                    if (err) {
-                        console.error('❌ Error deleting question:', err);
-                        return res.status(500).json({ error: 'Database error: ' + err.message });
-                    }
-                    console.debug(`✅ Question completely deleted (no historical answers): ${forLog(id)}`); // <Jun Kai/>
-                    res.json({
-                        success: true,
-                        message: 'Question and associated options deleted successfully (no historical answers)',
-                        changes: changes
-                    });
-                });
-            }
-        });
+        // <Jun Kai/> with answers it is turned off, without them it is deleted. One look with its row locked decides
+        require('./questionChange').remove(req, res);
     });
 });
 
@@ -5633,7 +5580,7 @@ router.post('/parameters/background', auth.requireAdmin, uploadParameterBackgrou
       ...normalizeFeedbackPageStyle({ backgroundCss, backgroundDescription: req.body?.backgroundDescription })
     };
 
-    const success = parametersConfigStore.writeParametersConfig(config);
+    const success = saveWithPicture(config, req.file); // <Jun Kai/>
     if (!success) {
       return res.status(500).json({ success: false, error: 'Failed to save uploaded background setting' });
     }
@@ -5678,7 +5625,7 @@ router.post('/parameters/leaf', auth.requireAdmin, uploadParameterLeaf.single('l
         }
         config.visualAssets = { ...config.visualAssets, leafImage: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             console.error('❌ Failed to save parameters config');
             return res.status(500).json({ success: false, error: 'Failed to save leaf image setting' });
@@ -5770,7 +5717,7 @@ router.get('/parameters/leaf/list', auth.requireAdmin, (req, res) => {
         
         files.forEach(file => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(leafDir, file)) { // <Jun Kai/>
                 leafImages.push({
                     filename: file,
                     path: `/assets/Tree/leaf/${file}`,
@@ -5864,7 +5811,7 @@ router.get('/parameters/tree-background/list', auth.requireAuth, (req, res) => {
 
         files.forEach((file) => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(backgroundDir, file)) { // <Jun Kai/>
                 backgroundImages.push({
                     filename: file,
                     path: `/assets/Tree/background/${file}`,
@@ -5942,7 +5889,7 @@ function handleTreeBackgroundUploadErrors(err, req, res, next) {
     console.error('❌ Upload rejected:', err.message);
     return res.status(400).json({
         success: false,
-        error: err.message || 'Upload failed'
+        error: whyRefused(err) || 'Upload failed' // <Jun Kai/>
     });
 }
 
@@ -5961,7 +5908,7 @@ router.post('/parameters/tree-background/upload', auth.requireAdmin, uploadTreeB
         const config = parametersConfigStore.readParametersConfig();
         config.visualAssets = { ...config.visualAssets, treeBackground: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             console.error('❌ Failed to save parameters config');
             return res.status(500).json({ success: false, error: 'Failed to save tree background setting' });
@@ -7127,7 +7074,7 @@ function resolveHealthDetails() {
 
 // POST /api/admin/parameters/vip-leaf - Upload a custom VIP leaf image and activate it
 // Storage for custom VIP leaf image uploads
-const vipLeafStorage = multer.diskStorage({
+const vipLeafStorage = pictureStorage({ // <Jun Kai/>
     destination: (req, file, cb) => {
         const destFolder = path.join(paths.ASSETS, 'Tree', 'vip-leaf');
         console.debug('📂 VIP leaf destination folder:', destFolder);
@@ -7187,7 +7134,7 @@ router.post('/parameters/vip-leaf', auth.requireAdmin, uploadParameterVipLeaf.si
 
         config.visualAssets = { ...config.visualAssets, vipLeafImage: assetPath };
 
-        const success = parametersConfigStore.writeParametersConfig(config);
+        const success = saveWithPicture(config, req.file); // <Jun Kai/>
         if (!success) {
             return res.status(500).json({ success: false, error: 'Failed to save VIP leaf image setting' });
         }
@@ -7259,7 +7206,7 @@ router.get('/parameters/vip-leaf/list', auth.requireAdmin, (req, res) => {
         const files = fs.readdirSync(vipLeafDir);
         files.forEach(file => {
             const ext = path.extname(file).toLowerCase();
-            if (imageExtensions.includes(ext)) {
+            if (imageExtensions.includes(ext) && hasContent(vipLeafDir, file)) { // <Jun Kai/>
                 vipLeafImages.push({
                     filename: file,
                     path: `/assets/Tree/vip-leaf/${file}`,
