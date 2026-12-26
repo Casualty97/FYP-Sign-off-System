@@ -15,6 +15,18 @@ const db = require('../../core/db');
 const parametersConfigStore = require('../parameters/store');
 // <Jun Kai start>
 const deletedCounts = require('../archive/deletedCounts');
+// <Jun Kai start>
+const { formatPledgeRow } = require('../pledgeboard/routes');
+const { isFeedbackFlagged } = require('../analysis/flagged');
+const { countLiveTreeLeaves } = require('../tree/routes');
+
+// This page and the cards on the wall are public. They show a pledge only when the pledge board shows it (one that waits for
+// staff or was rejected stays off) and when its words do not keep its leaf off the tree.
+const PLEDGES_SHOWN = 8, PLEDGES_READ = 200;
+const mayBeShown = (row) => formatPledgeRow({ ...row, pledge: row.comment }).moderation_status === 'approved' && !isFeedbackFlagged([row.comment]);
+// the visitor agreed that the name is kept
+const mayBeNamed = (row) => ['longterm', 'indefinite'].includes(String(row.data_retention || '').toLowerCase());
+// <Jun Kai end>
 // <Jun Kai end>
 
 const CAMPAIGN_GOAL = Number(process.env.PULSE_CAMPAIGN_GOAL || 100);
@@ -45,7 +57,7 @@ function queryOne(sql, params = []) {
 function parseMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -93,7 +105,7 @@ function anonymizePledge(row, index) {
 function buildBadgeEarners(rows) {
     const earners = new Map();
 
-    rows.forEach((row) => {
+    rows.filter(mayBeNamed).forEach((row) => { // <Jun Kai/>
         const name = String(row.name || 'Anonymous Visitor').trim() || 'Anonymous Visitor';
         const metadata = parseMetadata(row.metadata);
         const badges = ['Feedback Contributor'];
@@ -156,7 +168,7 @@ router.get('/summary', async (req, res) => {
         const safeBadgeLeafScale = Number.isFinite(badgeLeafScale)
             ? Math.min(2, Math.max(0.4, badgeLeafScale))
             : 1;
-        const [today, week, month, total, recentPledges, badgeRows, treeVisitors] = await Promise.all([
+        const [today, week, month, total, recentPledges, badgeRows, treeVisitors, treeLeaves] = await Promise.all([
             queryOne(`
                 SELECT COUNT(*) AS count
                 FROM feedback
@@ -202,10 +214,10 @@ router.get('/summary', async (req, res) => {
                   AND comment IS NOT NULL
                   AND comment != ''
                 ORDER BY created_at DESC
-                LIMIT 8
+                LIMIT ${PLEDGES_READ}
             `),
             queryAll(`
-                SELECT u.name, f.comment, f.metadata, f.created_at
+                SELECT u.name, f.comment, f.metadata, f.created_at, f.data_retention
                 FROM feedback f
                 JOIN users u ON f.user_id = u.id
                 WHERE f.is_active = 1
@@ -228,7 +240,8 @@ router.get('/summary', async (req, res) => {
                   AND f.archive_status = 'not_archived'
                 ORDER BY f.created_at DESC, f.id DESC
                 LIMIT 80
-            `)
+            `),
+            countLiveTreeLeaves() // <Jun Kai/> the leaves on the tree now. The 80 rows above are only the ones this page draws
         ]);
 
         const pledgesThisMonth = Number(month.count || 0);
@@ -248,7 +261,7 @@ router.get('/summary', async (req, res) => {
                 totalPledges: Number(total.count || 0),
                 campaignGoal: goal,
                 progressPercent,
-                treeLeaves: treeVisitors.length
+                treeLeaves // <Jun Kai/>
             },
             activeCampaign: activeCampaign ? {
                 title: activeCampaign.title || 'Current RP Xperience Centre Campaign',
@@ -256,7 +269,7 @@ router.get('/summary', async (req, res) => {
                 badgeEmphasis: activeCampaign.badgeEmphasis || '',
                 treeSubtitle: activeCampaign.treeSubtitle || ''
             } : null,
-            newestPledges: recentPledges.map(anonymizePledge),
+            newestPledges: recentPledges.filter(mayBeShown).slice(0, PLEDGES_SHOWN).map(anonymizePledge), // <Jun Kai/>
             topBadgeEarners: buildBadgeEarners(badgeRows),
             badgeBreakdown: buildBadgeBreakdown(badgeRows, activeCampaign),
             treeVisitors: treeVisitors.map((visitor, index) => {
