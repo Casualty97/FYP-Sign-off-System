@@ -93,7 +93,7 @@ test('only the admin pages get the script rule, and the other rules stay on ever
         for (const p of ['/admin', '/admin/', '/admin/recovery.html']) {
             const csp = (await fetch(base + p)).headers.get('content-security-policy');
             assert.equal(csp, securityHeaders.ADMIN_POLICY, p);
-            assert.match(csp, /script-src 'self' 'unsafe-inline' https:\/\/cdn\.jsdelivr\.net\/npm\/chart\.js@4\.4\.0\/dist\/chart\.umd\.js$/);
+            assert.match(csp, /; script-src 'self' 'unsafe-inline'$/, 'no other host may send a script');
             assert.match(csp, /^frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; /);
         }
         for (const p of ['/admin/js/core.js', '/feedback', '/api/x']) {

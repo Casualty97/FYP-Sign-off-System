@@ -10,6 +10,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { JOBS, review, unitParts, describeScans } = require('../../.github/scripts/ci-summary');
 const runUnit = require('../run-unit');
+delete process.env.TEST_FILES; // who runs these tests with it set gets the same answers
 
 const FILES = ['a.test.js', 'b.test.js', 'c.test.js'];
 const part = (index, files, more = {}) => JSON.stringify({ part: index, of: 2, found: 3, all: runUnit.digest(FILES), files, tests: files.length * 2, passed: files.length * 2, skipped: 0, system: 'linux', ...more });
@@ -161,8 +162,19 @@ test('a part takes one test file for each core, and every run ends a file that h
     const [whole, one] = [{ index: 1, total: 1 }, { index: 2, total: 3 }].map((p) => runUnit.nodeArgs(p, 'out.jsonl', 4));
     const value = (args, name) => args.filter((arg) => arg.startsWith(`--test-${name}=`)).map((arg) => arg.split('=')[1]);
     assert.deepEqual([value(one, 'shard'), value(one, 'concurrency')], [['2/3'], ['4']]);
-    assert.deepEqual([value(whole, 'shard'), value(whole, 'concurrency')], [[], []], 'on a PC in use Node decides');
+    assert.deepEqual([value(whole, 'shard'), value(whole, 'concurrency')], [[], ['4']]);
     for (const args of [whole, one]) assert.deepEqual([value(args, 'timeout'), args.at(-1), args.slice(0, 2)], [['300000'], 'tests/unit/**/*.test.js', ['--require', './tests/unit/consoleToStderr.js']]);
+});
+
+test('a whole run takes four files on a small PC and half of the cores on a big one, and TEST_FILES sets it by hand', () => {
+    const [whole, one] = [{ index: 1, total: 1 }, { index: 1, total: 2 }];
+    assert.deepEqual([1, 2, 4, 8, 9, 22].map((cores) => runUnit.filesAtOnce(whole, cores)), [4, 4, 4, 4, 5, 11]);
+    assert.deepEqual([1, 2, 4, 22].map((cores) => runUnit.filesAtOnce(one, cores)), [1, 2, 4, 22], 'a runner of CI has nothing else to do');
+    assert.deepEqual([whole, one].map((part) => runUnit.filesAtOnce(part, 22, '2')), [2, 2]);
+    assert.equal(runUnit.filesAtOnce(whole, 22, ''), 11);
+    process.env.TEST_FILES = '3';
+    try { assert.ok(runUnit.nodeArgs(whole, 'out.jsonl', 22).includes('--test-concurrency=3')); } finally { delete process.env.TEST_FILES; }
+    for (const wrong of ['0', '-1', 'two', '1.5', '100', '3 4']) assert.throws(() => runUnit.filesAtOnce(whole, 22, wrong), /TEST_FILES has to be a number from 1 to 99/, wrong);
 });
 
 test('a test file that hangs is ended, red and named, also when its tests passed', () => {
