@@ -276,7 +276,7 @@ const ensureEmailColumn = (req, res, next) => accountEmail.ensureColumn(db).then
 const loginLimit = require('../../core/loginLimit'); // a limit on wrong passwords at the sign-in
 const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const crypto = require('crypto'); // <Jun Kai/> a name for an upload that is not checked yet
-const { csvCell } = require('../../core/csv'); // one CSV cell: 0 is kept, dates in Singapore time, no formulas
+const { listToCsv: convertToCSV } = require('../../core/csv'); // 0 is kept, dates in Singapore time, no formulas, opens right in Excel
 // <Jun Kai end>
 const bcrypt = require('bcrypt');
 const lostFoundStore = require('../lostFound/store'); // changes made by nick
@@ -565,7 +565,7 @@ const { logAudit } = require('../../core/audit');
 
 // Lost & Found reports for the admin Administration section - changes made by nick
 router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
-    lostFoundStore.listLostFoundReports((err, reports) => {
+    lostFoundStore.listLostFoundReports((err, reports, counts) => { // <Jun Kai/> counts: of all reports, the list leaves out old resolved ones
         if (err) {
             console.error('Error loading Lost & Found reports:', err);
             return res.status(500).json({ success: false, error: err.message });
@@ -573,9 +573,9 @@ router.get('/lost-found-reports', auth.requireAdmin, (req, res) => {
 
         res.json({
             success: true,
-            // <Jun Kai/> no contact (only through the password check below) and no feedback_progress, the kiosk answers
-            // saved with the report, which can hold the visitor's name and email; the page uses neither
-            reports: (reports || []).map((report) => { const listed = lostFoundContact.withoutContact(report); delete listed.feedback_progress; return listed; })
+            counts, // <Jun Kai/>
+            // <Jun Kai/> no contact (only through the password check below)
+            reports: (reports || []).map(lostFoundContact.withoutContact)
         });
     });
 });
@@ -628,6 +628,7 @@ function exportLostFoundCsv(req, res, username) {
         // <Jun Kai/> each contact decrypted; one that cannot be read says so instead of stopping the export
         const contactOf = (report) => { try { return lostFoundContact.revealContact(report, auth.decryptEmail) || ''; } catch (e) { return '(could not decrypt)'; } };
         logAudit('DOWNLOAD_LOST_FOUND_CSV', username, 'lost_found_report', (reports || []).length, req); // <Jun Kai/> target id = number of reports
+        const header = ['TrackingCode', 'Type', 'Item', 'Location', 'Contact', 'Details', 'Photo', 'CurrentPage', 'Status', 'CreatedAt', 'UpdatedAt']; // <Jun Kai/>
         const csvData = convertToCSV((reports || []).map(report => ({
             TrackingCode: report.tracking_code || '',
             Type: report.report_type || '',
@@ -640,12 +641,12 @@ function exportLostFoundCsv(req, res, username) {
             Status: report.status || '',
             CreatedAt: report.created_at || '',
             UpdatedAt: report.updated_at || ''
-        })));
+        })), header);
 
         res.setHeader('Content-Type', 'text/csv');
         res.setHeader('Content-Disposition', `attachment; filename=lost_found_reports_${Date.now()}.csv`);
-        res.send(csvData || 'TrackingCode,Type,Item,Location,Contact,Details,Photo,CurrentPage,Status,CreatedAt,UpdatedAt\n');
-    });
+        res.send(csvData);
+    }, { every: true }); // <Jun Kai/> the page says that this file holds every report
 }
 
 router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick feature usage analytics for admin dashboard (DONE BY NICK)
@@ -653,15 +654,13 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
         SELECT metadata, photo_path, processed_photo_path
         FROM feedback
         WHERE is_active = 1 AND archive_status = 'not_archived'
-        ORDER BY created_at DESC
-        LIMIT 1000
-    `, [], (feedbackErr, feedbackRows) => {
+    `, [], (feedbackErr, feedbackRows) => { // <Jun Kai/> all of them: a limit of 1000 cut the numbers without a word
         if (feedbackErr) {
             console.error('Error loading Nick usage analytics:', feedbackErr);
             return res.status(500).json({ success: false, error: feedbackErr.message });
         }
 
-        lostFoundStore.listLostFoundReports((lostFoundErr, reports) => {
+        lostFoundStore.countLostFoundReports((lostFoundErr, reports) => { // <Jun Kai/> one row for each status and type
             if (lostFoundErr) {
                 console.error('Error loading Lost & Found analytics:', lostFoundErr);
                 return res.status(500).json({ success: false, error: lostFoundErr.message });
@@ -674,7 +673,7 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
                 filterUses: {},
                 beautyFilterStrengths: {},
                 lostFound: {
-                    total: reports.length,
+                    total: 0,
                     withPhotos: 0,
                     byStatus: { new: 0, reviewed: 0, resolved: 0 },
                     byType: { lost: 0, found: 0 }
@@ -711,14 +710,13 @@ router.get('/nick-usage-analytics', auth.requireAdmin, (req, res) => { // Nick f
                 const status = String(report.status || 'new').toLowerCase();
                 const type = String(report.report_type || '').toLowerCase();
                 if (analytics.lostFound.byStatus[status] !== undefined) {
-                    analytics.lostFound.byStatus[status] += 1;
+                    analytics.lostFound.byStatus[status] += Number(report.reports); // <Jun Kai/>
                 }
                 if (analytics.lostFound.byType[type] !== undefined) {
-                    analytics.lostFound.byType[type] += 1;
+                    analytics.lostFound.byType[type] += Number(report.reports); // <Jun Kai/>
                 }
-                if (report.item_photo_path) {
-                    analytics.lostFound.withPhotos += 1;
-                }
+                analytics.lostFound.total += Number(report.reports); // <Jun Kai/>
+                analytics.lostFound.withPhotos += Number(report.photos); // <Jun Kai/>
             });
 
             res.json({ success: true, analytics });
@@ -2090,57 +2088,6 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
             if (!res.headersSent) {
                 return res.status(500).json({ success: false, error: error.message });
             }
-        }
-    });
-});
-
-// Sentiment AI analysis of feedback answers (added by Yu Kang)
-router.get('/feedback-sentiment-analysis', auth.requireAuth, auth.requireAdmin, async (req, res) => { // <Jun Kai/> system admins only
-    // <Jun Kai start> the Xenova model is a local AI model too
-    if (!aiSettings.on('reportModels')) return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true }); // <Jun Kai/>
-    // <Jun Kai end>
-    console.debug('🧠 Running LOCAL AI sentiment analysis...');
-
-    const query = `
-        SELECT answer_value
-        FROM feedback_answers
-        WHERE answer_value IS NOT NULL AND answer_value != ''
-    `;
-
-    db.all(query, [], async (err, answers) => {
-        if (err) {
-            return res.status(500).json({ success: false, error: err.message });
-        }
-
-        try {
-            const model = await getModel();
-
-            let positive = 0, neutral = 0, negative = 0;
-
-            for (const answer of answers) {
-                const text = answer.answer_value;
-
-                const result = await model(text);
-                const label = result[0].label;
-
-                if (label.includes('5') || label === 'POSITIVE') positive++;
-                else if (label.includes('1') || label === 'NEGATIVE') negative++;
-                else neutral++;
-            }
-
-            res.json({
-                success: true,
-                sentiment: {
-                    positive,
-                    neutral,
-                    negative,
-                    total: answers.length
-                }
-            });
-
-        } catch (error) {
-            console.error('❌ AI Error:', error);
-            res.status(500).json({ success: false, error: error.message });
         }
     });
 });
@@ -4561,20 +4508,6 @@ Backup includes all files in the uploads directory.`;
             reject(error);
         }
     });
-}
-
-// Helper function to convert data to CSV
-function convertToCSV(data) {
-    if (!data.length) return '';
-    
-    const headers = Object.keys(data[0]).join(',');
-    const rows = data.map(row => 
-        Object.values(row).map(field => 
-            csvCell(field) // <Jun Kai/> backend/core/csv.js
-        ).join(',')
-    );
-    
-    return [headers, ...rows].join('\n');
 }
 
 // ==================== 18. SAVED THEMES ROUTES ====================

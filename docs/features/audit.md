@@ -14,7 +14,7 @@
 
 **What it does**
 
-Every admin action that changes something leaves a row, and the page lists the rows with filters and a CSV export. A row says who did it, what was done, when, and from which address and browser. A text id goes into target_type.
+Every admin action that changes something leaves a row, and the page lists the rows with filters. The whole log as a CSV file is on the Data Export page. A row says who did it, what was done, when, and from which address and browser. A text id goes into target_type.
 
 Logged:
 

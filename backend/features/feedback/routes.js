@@ -73,7 +73,7 @@ const emailService = require('../email/service');
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
-const { plainName, insideUploads, isPngOrJpeg } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads, isPngOrJpeg, isPicture } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -309,11 +309,11 @@ async function saveLostFoundItemPhoto(report) { // Optional Lost & Found item ph
 
     const photoBuffer = Buffer.from(parsedPhoto.base64Data, 'base64');
     const maxBytes = 4 * 1024 * 1024;
-    if (!photoBuffer.length) {
-        throw new Error('Lost & Found item photo could not be read.');
-    }
     if (photoBuffer.length > maxBytes) {
         throw new Error('Lost & Found item photo must be 4MB or smaller.');
+    }
+    if (!isPicture(photoBuffer)) { // <Jun Kai/> words or an empty value were saved as a .png that nothing can open
+        throw new Error('Lost & Found item photo could not be read.');
     }
 
     const safeBaseName = sanitizeLostFoundPhotoName(report.itemPhotoName || report.photoName);

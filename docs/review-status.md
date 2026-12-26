@@ -65,11 +65,11 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | archive | /archive/delete-selected and the export downloads answer 401 on a wrong password (should be 403) | routes.js, exportRoutes.js | |
 | fixed | analysis | engine failures are cached as "neutral" forever; Ollama failures show nothing in the admin page | old 2426 | 19dab8f2 |
 | open | analysis | cacheStore never persists hit statistics and rewrites the whole JSON cache every run | analysis/cacheStore.js 404 | |
-| open | analysis | /feedback-sentiment-analysis downloads a 164 MB model (it asks for a system admin sign-in since 19 Nov 2026, and no page calls it) | routes.js | |
+| fixed | analysis | /feedback-sentiment-analysis downloads a 164 MB model (it asks for a system admin sign-in since 19 Nov 2026, and no page calls it) | routes.js | 26 Dec 2026: the route is gone |
 | fixed | admin routes | three queries used a `feedback.rating` column that does not exist: the count in GET /api/admin/test-db always failed, and the two old CSV downloads had a Rating column that was always empty. Both are gone | routes.js | 19 Nov 2026 |
 | fixed | archive | auto-archive never runs when the PC hibernates every night (now checked at start and every 15 minutes, once per Singapore day; shipped default off) | old 6466 | feat/role3-archive |
 | open | archive | no new sign off is temporary, so the clean-up only meets the old ones, and both servers look at the same old rows again at every run (nothing is cleared twice or too early any more, see docs/features/archive.md) | archive/retention.js | |
-| fixed | archive | CSV export turned 0 into a blank, had no formula neutralisation and printed raw Date strings. The cells of the CSV files the server builds go through `backend/core/csv.js`, and the audit page's own download follows the same rules: 0 is kept, a date is YYYY-MM-DD HH:mm:ss in Singapore time, and text that starts with = + - @ gets a ' in front | core/csv.js | 19 Nov 2026 |
+| fixed | archive | CSV export turned 0 into a blank, had no formula neutralisation and printed raw Date strings. The CSV files the server builds go through `backend/core/csv.js` (since 26 Dec 2026 the whole file, with the mark that Excel needs for Chinese and Tamil): 0 is kept, a date is YYYY-MM-DD HH:mm:ss in Singapore time, and text that starts with = + - @ gets a ' in front | core/csv.js | 19 Nov 2026 |
 | fixed | email | initEmailService always reports success | email/service.js 1085 | 26 Dec 2026 |
 | fixed | email | transport reloads only in the server.js process; the kiosk server keeps stale credentials | email/service.js | 26 Dec 2026 |
 | open | email | custom provider insists on user and password | email/service.js | |
@@ -148,11 +148,11 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 | open | feedback routes | visitors are told the email is on its way before the transporter is known to work; failures leave no trace | old 706 | |
 | open | feedback routes | every new sign off is saved as long term, so temporaryRetentionDays only counts for older temporary ones, and nothing removes a new sign off by itself while the automatic archive is off (the default) | old 634 | |
 | open | feedback routes | required questions are enforced client-side only | validationRules.js | |
-| open | feedback routes | unmatched data URLs decoded as garbage and saved as .png; allowedPhotoFormats never enforced server-side | old 282 | |
+| open | feedback routes | allowedPhotoFormats is only checked by the page, not by the server (data that is no picture is refused: visitor photos since #309, Lost & Found since 26 Dec 2026) | old 282 | |
 | closed | overlays | the required Display Order field is discarded on save | overlays.js 723 | a8499e5d: the field is gone, the server gives the next place |
 | fixed | overlays | Preview onclick breaks on names with an apostrophe | overlays.js 131 | 99d88841 |
 | fixed | overlays | POST /overlays overwrites the live files when the theme id already exists | old routes 759, 4657 | 26 Dec 2026: an upload gets its theme name only after the frame is saved |
-| open | pledgeboard | phones are always bounced off /pledgeboard: req.session.mobileAccessGranted is set by nothing | server.js 140 | |
+| fixed | pledgeboard | phones are always bounced off /pledgeboard: req.session.mobileAccessGranted is set by nothing | server.js 140 | 26 Dec 2026 |
 | open | pledgeboard | unlimited likes: the identity is a browser-made string sent in the body | Pledgeboard.js 65, routes 161 | |
 | fixed | pledgeboard | the public /pledges API returns every visitor's survey answers and photo ids | pledgeboard/routes.js 62 | 550a6e8b |
 | open | pledgeboard | one request per pledge on every search keystroke | Pledgeboard.js 386 | |
