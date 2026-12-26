@@ -958,7 +958,6 @@ function themeNote(note) {
     try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 
-// false: the storage holds no colours that can be used, so the page has the default ones
 function loadThemeSettings() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(`adminThemeSettings_user_${themeAccount()}`)); } catch (error) { console.error('The saved colours could not be read:', error); }
@@ -968,7 +967,7 @@ function loadThemeSettings() {
     loadIndividualPageSettings();
     for (const id of ['global', 'admin-dashboard']) themeAdoptGlassFrame(themeSettings[id] && themeSettings[id].colors);
     themeRead = JSON.stringify(themeSettings);
-    return Boolean(saved);
+    return Boolean(saved); // false: nothing there that can be used, so these are the default colours
 }
 
 // Another tab can have saved since this page read the colours: what was changed here goes on top of what is kept now
@@ -990,8 +989,7 @@ function themeKeep(note) {
     themeWrites += 1;
 }
 
-// the saved theme in use: null when there is none, undefined when the server does not say or speaks of another account, which
-// signed in in another tab (signedInAs.js)
+// the saved theme in use: null when there is none, undefined when the server does not say or speaks of another account (signedInAs.js)
 async function themeInUse() {
     try {
         const response = await fetch('/api/admin/saved-themes/active', { credentials: 'include' });
@@ -1256,7 +1254,7 @@ function saveThemeSettings() {
         // another browser can have picked a theme since: this save is the newer choice
         themeInUse().then((theme) => {
             const note = themeNote(), id = theme && theme.id;
-            if (theme === undefined || !note || !note.own || note.theme === id) return;
+            if (theme === undefined || !note || note.theme === id) return;
             themeNote({ ...note, theme: id });
             loadSavedThemes(); // the cards say which one is in use
         });

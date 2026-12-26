@@ -88,11 +88,10 @@ test('a server that does not answer takes no saved colour away, at the save or a
         assert.equal(await button(here, themes), LEAF);
         themes.down = false;
         assert.equal(await button(here, themes), LEAF);
-        // only the copy of a theme: it stays too
         await tab.run('loadSavedThemes()');
         await tab.run('activateSavedTheme(1)');
         themes.down = down;
-        assert.equal(await button(here, themes), EMERALD);
+        assert.equal(await button(here, themes), EMERALD, 'a copy of a theme stays too');
     }
 });
 
