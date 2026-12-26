@@ -371,9 +371,9 @@ try {
     New-Root; $migration = 'none'; $TestFail = 'after-start'
     & { function Undo-Update { throw 'off' }; [void](Invoke-Update) }
     [IO.Directory]::Delete("$root\app.old", $true); [IO.File]::WriteAllText("$root\app\version.json", '{"build":7,"commit":"c7"}')
-    Open-App "$root\app"; Add-Person 'Late'; $noted = Test-Path (Get-UnfinishedFile $root)
+    Open-App "$root\app"; Add-Person 'Late'; $says = "$(Get-UnfinishedUpdate $root)"
     $end = Invoke-Repair; $fault = Get-Fault $end @('Ann', 'Ben', 'Late')
-    Test-That 'the same without a database change: the next run clears the note, and nobody has to decide' ($noted -and -not $fault -and $loads -eq 0) "note: $noted, $end, $(Read-Db) $fault"
+    Test-That 'the same without a database change: the next run clears the note, and nobody has to decide' ($says -like '*run update.cmd*' -and -not $fault -and $loads -eq 0) "$end, $(Read-Db) $fault, before it: $says"
 
     New-Root; $migration = 'fails half way'; $diskFull = $false
     & { function Backup-KioskDatabase($Root, $App, $OutFile) { if ($OutFile -like '*before-put-back*') { throw 'there is not enough space on the disk' }; [IO.File]::WriteAllText($OutFile, (Read-Db)) }; $script:end = Invoke-Update }
