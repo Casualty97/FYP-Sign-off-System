@@ -257,6 +257,29 @@ test('a run that ended while the recovery looked at it is left as it is', async 
     assert.deepEqual([row(id).status, row(id).error_message, audits(), said.filter((line) => line.includes(`archive ${id} saved`)).length], ['saved', 'ended by the other server', [], 1], 'said once, by the run itself');
 });
 
+test('a run that stopped in its delete step is saved while any of its records is there, also the last of many or a lost item', async () => {
+    fresh(0);
+    db.exec('BEGIN');
+    for (let n = 1; n <= 501; n++) {
+        db.add('users', { id: n, name: `Visitor ${n}`, created_at: OLD, last_visit: OLD });
+        db.add('feedback', { id: n, user_id: n, comment: 'x', metadata: '{}', created_at: OLD });
+    }
+    db.exec('COMMIT');
+    let id = await leftOver('deleting');
+    const { ids } = await writer.readArchiveData(path.join(ZIPS, row(id).file_name)).then(({ manifest }) => manifest);
+    db.exec(`DELETE FROM feedback WHERE id <> ${ids.feedback.at(-1)}`);
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).status, row(id).error_message, left().records], ['saved', KEPT, 1]);
+
+    fresh(0);
+    db.add('lost_found_reports', { id: 5, status: 'resolved', created_at: OLD, updated_at: OLD });
+    id = await start({ deleteAfter: false, criteria: { ...CRITERIA, types: ['lostFound'], lostFoundBefore: CRITERIA.feedbackBefore } });
+    await idle();
+    db.exec(`UPDATE visitor_archives SET status = 'deleting', stage = 'deleting', finished_at = NULL, delete_records = 1 WHERE id = ${id}`);
+    await runner.ensureRecovered();
+    assert.deepEqual([row(id).lost_found_count, row(id).status, row(id).error_message], [1, 'saved', KEPT]);
+});
+
 test('a run that another server ended while the photos were cleaned keeps the end it has', async () => {
     fresh();
     const id = await leftOver('cleaning');
