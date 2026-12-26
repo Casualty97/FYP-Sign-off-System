@@ -1487,6 +1487,7 @@ function getThemeColorPresets(option) {
         if (id.includes('button-text') || id.includes('badge') || id.includes('login-card')) {
             return THEME_COLOR_PRESETS.textOnDark;
         }
+        if (THEME_PANEL_TEXTS[id]) return THEME_COLOR_PRESETS.textOnLight.concat(THEME_COLOR_PRESETS.textOnDark); // <Jun Kai/> a dark sidebar needs a light one
         return THEME_COLOR_PRESETS.textOnLight;
     }
 
@@ -1651,6 +1652,85 @@ function themeKitDark(colors, scope) {
 }
 // <Jun Kai end>
 
+// <Jun Kai start> The words on the top bar and the sidebar. Both are glass over the page, so what a word stands on is the panel's
+// colour mixed with the page behind it. A text colour nobody picked takes the nearest shade that can be read there (4.5:1).
+// A picked one stays, and the page says when it is hard to read.
+const THEME_PANELS = { 'admin-header-bg': 62, 'navbar-background': 55 }; // how solid admin.css makes them, in %
+const THEME_PANEL_TEXTS = { 'primary-header-text': 'admin-header-bg', 'secondary-header-text': 'admin-header-bg', 'navbar-primary-text': 'navbar-background', 'navbar-secondary-text': 'navbar-background' };
+const THEME_SOLID = 92;
+const THEME_WASH = '#D9F2E4'; // the lightest spot of the colour wash behind them (--l3-wash)
+
+// goal: the contrast to look for first, because the page names should be clearer than the group names above them
+function themeShade(color, backgrounds, goal = 5) {
+    for (const least of [goal, 5]) {
+        const shade = themeReadable(color, backgrounds, least, '#000000') || themeReadable(color, backgrounds, least, '#FFFFFF');
+        if (shade) return shade;
+    }
+    return ['#FFFFFF', '#000000'].find((most) => backgrounds.every((bg) => themeContrast(most, bg) >= 4.5)) || null;
+}
+
+// how solid a panel is, and its darkest and lightest spot. On a dark page the wash makes these so different that no single
+// text colour may fit; the panel is then made nearly solid, like a dark one
+function themePanel(colors, key) {
+    const tint = themeHex(colors[key]) || '#FFFFFF', overall = (themeSettings.global && themeSettings.global.colors) || {};
+    const page = themeHex(overall['page-background']) || themeHex(THEME_GLASS_PAGE);
+    const at = (share) => (isDarkThemeColor(page) ? [page, THEME_WASH] : [page]).map((spot) => themeMixHex(spot, tint, share / 100));
+    const share = isDarkThemeColor(tint) || !themeShade('#64748B', at(THEME_PANELS[key])) ? THEME_SOLID : THEME_PANELS[key];
+    return { share, spots: at(share) };
+}
+
+// one text on its panel, or on the pill of the open or the pointed row: its colour, whether staff picked it (a starter theme
+// is no pick of a single colour), and the lowest contrast of the colour as it was set
+function themePanelText(colors, option, pill) {
+    const value = colors[option] || THEME_GLASS_FRAME[option], alpha = pill && pill.length === 9 ? parseInt(pill.slice(7), 16) / 255 : 1;
+    const picked = Boolean(themeChosen(colors, option)) && !THEME_STARTERS.some((starter) => themeSameColor(starter.colors[option], value));
+    const spots = themePanel(colors, THEME_PANEL_TEXTS[option]).spots.map((spot) => (pill ? themeMixHex(spot, themeHex(pill.slice(0, 7)), alpha) : spot));
+    const low = Math.min(...spots.map((spot) => themeContrast(themeHex(value), spot)));
+    return { color: (picked && !pill) || low >= 4.5 ? value : themeShade(themeHex(value), spots, /^(primary-header|navbar-secondary)/.test(option) ? 7 : 5) || value, picked, low };
+}
+
+// Logout has the colours of the other buttons. A button text that cannot be read there is left out, as it is on them
+function themeLogout(colors) {
+    const kit = themeKitColours(colors), own = themeChosen(colors, 'button-text-color'), background = kit.accent || '#FFFFFF';
+    const low = own ? themeContrast(own, background) : 21;
+    return { background, color: kit.accent ? kit.onAccent : own && low >= 4.5 ? own : '#000000', low };
+}
+
+function themeFrameCss() {
+    const colors = themeEffectiveColors('admin-dashboard'), at = '#admin-dashboard ', logout = themeLogout(colors);
+    const text = (option, pill) => themePanelText(colors, option, pill).color;
+    const rule = (names, color) => `${names.map((name) => at + name).join(', ')} { color: ${color} !important; }\n`;
+    const open = text('navbar-secondary-text', colors['navbar-active-selection']);
+    let css = `:root { --l3-header-tint-share: ${themePanel(colors, 'admin-header-bg').share}%; --l3-nav-tint-share: ${themePanel(colors, 'navbar-background').share}%; }\n`
+        + rule(['.header-left h1', '.username', '.theme-toggle'], text('primary-header-text')) + rule(['.header-left p', '.user-role'], text('secondary-header-text'))
+        + rule(['.sidebar-section h3'], text('navbar-primary-text')) + rule(['.nav-item'], text('navbar-secondary-text'))
+        + rule(['.nav-item.active'], open) + rule(['.nav-item:hover'], text('navbar-secondary-text', colors['navbar-hover']))
+        + `${at}.logout-btn { background-color: ${logout.background} !important; color: ${logout.color} !important; }\n`;
+    // the search box and its texts, the menu button of a narrow window and the ring of the keyboard read the kit's variables
+    const usual = { ...colors, ...THEME_GLASS_FRAME, 'navbar-background': colors['navbar-background'] };
+    const [heading, item] = [themePanelText(usual, 'navbar-primary-text').color, themePanelText(usual, 'navbar-secondary-text').color];
+    if (heading === THEME_GLASS_FRAME['navbar-primary-text'] && item === THEME_GLASS_FRAME['navbar-secondary-text']) return css;
+    const dark = isDarkThemeColor(item) ? '' : ` --l3-focus: ${item}; --l3-field: rgba(0, 0, 0, 0.22); --l3-field-edge: rgba(255, 255, 255, 0.45); --l3-nav-hover: rgba(0, 0, 0, 0.2);`;
+    css += `${at}.sidebar { --l3-nav-heading: ${heading}; --l3-nav-strong: ${item};${dark} }\n`;
+    if (dark) css += `${at}.nav-item.active { --l3-focus: ${open}; }\n`;
+    return css;
+}
+
+// the line under a picked text colour that cannot be read where it stands, or ''
+function themeTextHint(sectionId, option) {
+    if (sectionId !== 'global' && sectionId !== 'admin-dashboard') return '';
+    const colors = themeEffectiveColors(sectionId), ratio = (low) => `${(Math.floor(low * 10) / 10).toFixed(1)} to 1, 4.5 is needed`;
+    if (option === 'button-text-color') {
+        const { background, low } = themeLogout(colors);
+        if (low >= 4.5) return '';
+        return background === '#FFFFFF' ? `This cannot be read on the white Logout button (${ratio(low)}), so Logout shows black letters.` : `This cannot be read on the button colour (${ratio(low)}), so the buttons show white letters.`;
+    }
+    if (!THEME_PANEL_TEXTS[option]) return '';
+    const { picked, low } = themePanelText(colors, option);
+    return picked && low < 4.5 ? `This is hard to read on the ${THEME_PANEL_TEXTS[option] === 'admin-header-bg' ? 'header' : 'sidebar'} (${ratio(low)}). Pick a lighter or a darker colour.` : '';
+}
+// <Jun Kai end>
+
 function applyBackgroundCompanionColors(sectionId, backgroundColor) {
     if (!themeSettings[sectionId]?.colors) return;
 
@@ -1690,6 +1770,7 @@ function createColorControl(option, sectionId, isDisabled) {
 
     const currentColor = themeSafeColor(normalizeThemeColor(themeSettings[sectionId]?.colors[option.id] || option.default), normalizeThemeColor(option.default)); // <Jun Kai/>
     
+    const hint = themeTextHint(sectionId, option.id); // <Jun Kai/>
     const selectors = getSelectorsForOption(sectionId, option.id);
     const selectorCount = selectors.length;
     
@@ -1716,6 +1797,7 @@ function createColorControl(option, sectionId, isDisabled) {
             ${selectorCount > 1 ? `<span class="selector-count">(${selectorCount} elements)</span>` : ''}
         </div>
         <div class="theme-control-description">${option.description || ''}</div>
+        ${hint ? `<div class="theme-status theme-control-hint" data-kind="warn">${hint}</div>` : ''}
         <div class="theme-control-input">
             <div class="theme-swatch-list" role="list" aria-label="${option.label} color presets">
                 ${swatches}
@@ -1894,10 +1976,10 @@ function updatePreview(sectionId) {
     const title = themeChosen(colors, 'primary-text');
     const pageColour = themeHex(colors['page-background']) || '#F3F6FA';
     set('--preview-title', title && themeContrast(title, pageColour) >= 4.5 ? title : null, THEME_KIT.text);
-    set('--preview-header-bg', frame['admin-header-bg'], '#FFFFFF');
-    set('--preview-header-text', frame['primary-header-text'], '#1E293B');
-    set('--preview-nav-bg', frame['navbar-background'], '#FFFFFF');
-    set('--preview-nav-text', frame['navbar-text'] || frame['nav-text-color'], '#334155');
+    set('--preview-header-bg', themePanel(frame, 'admin-header-bg').spots[0], '#FFFFFF');
+    set('--preview-header-text', themePanelText(frame, 'primary-header-text').color, '#1E293B');
+    set('--preview-nav-bg', themePanel(frame, 'navbar-background').spots[0], '#FFFFFF');
+    set('--preview-nav-text', themePanelText(frame, 'navbar-secondary-text').color, '#334155');
     // in dark mode the preview is a dark admin page with only the theme's accent, as the real pages show it (themeKitDark)
     if (document.documentElement.dataset.theme === 'dark') {
         const dark = { '--preview-bg': '#0B1120', '--preview-header-bg': '#0F172A', '--preview-header-text': '#F1F5F9', '--preview-nav-bg': '#0F172A',
@@ -1969,10 +2051,7 @@ function applyThemeSettings() {
                 // and the overall page colour sits under the colour wash, so none of them is painted solid. A page
                 // with its own colours switched on is still painted in its own page colour.
                 if (THEME_GLASS_VARIABLES[optionId]) {
-                    // a dark colour stays nearly solid: mixed with the pale page it would turn pale, and the
-                    // light text picked for it could no longer be read
-                    const solid = isDarkThemeColor(cssValue) ? ` ${THEME_GLASS_VARIABLES[optionId]}-share: 92%;` : '';
-                    css += `:root { ${THEME_GLASS_VARIABLES[optionId]}: ${cssValue};${solid} }\n`;
+                    css += `:root { ${THEME_GLASS_VARIABLES[optionId]}: ${cssValue}; }\n`; // how solid it is: themeFrameCss
                     return;
                 }
                 // a page text colour that cannot be read on the page colour (below 4.5:1, like the old default grey
@@ -2072,6 +2151,7 @@ function applyThemeSettings() {
         document.head.appendChild(darkEl);
     }
     darkEl.textContent = dark;
+    css += themeFrameCss();
     // <Jun Kai end>
     styleEl.textContent = css;
 }
