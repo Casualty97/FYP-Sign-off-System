@@ -61,6 +61,7 @@ async function handlePhotoUpload(event) {
 
         // Apply the local beauty filter to uploaded mobile photos.
         const uploadedImage = await loadImageElement(dataUrl);
+        if (event.target.files[0] !== file) return; // <Jun Kai/> this visitor has left, or picked another photo
         photoData = createBeautyFilteredPhotoDataUrl(uploadedImage, faceDetection);
         // Uploaded mobile photos are treated as normal photos - changes made by nick
         userData.photoSkipped = false;
@@ -791,6 +792,7 @@ function continueToStyle() {
 // Save original photo to server
 function saveOriginalPhoto() {
     if (!photoData) return Promise.resolve();
+    const mine = userData; // <Jun Kai/>
     
     return fetch('/api/feedback/save-photo', {
         method: 'POST',
@@ -809,6 +811,7 @@ function saveOriginalPhoto() {
             throw new Error(data.error || 'Original photo could not be saved.');
         }
         console.log('Original photo saved successfully:', data);
+        if (mine !== userData) return data; // <Jun Kai/> saved too late, the next visitor is here
         userData.photoId = data.filename;
         userData.device = currentDevice;
         return data;
@@ -822,6 +825,7 @@ function saveOriginalPhoto() {
 // Save processed photo with overlay to server
 function saveProcessedPhoto() {
     if (!userData.processedPhoto) return Promise.resolve();
+    const mine = userData; // <Jun Kai/>
     
     return fetch('/api/feedback/save-processed-photo', {
         method: 'POST',
@@ -845,6 +849,7 @@ function saveProcessedPhoto() {
             throw new Error(data.error || 'Processed photo could not be saved.');
         }
         console.log('Processed photo saved:', data);
+        if (mine !== userData) return data; // <Jun Kai/> saved too late, the next visitor is here
         if (userData.captureMode === 'boomerang' && !String(data.filename || '').toLowerCase().endsWith('.gif')) {
             throw new Error('Boomerang was not saved as a GIF. Please try capturing it again.');
         }

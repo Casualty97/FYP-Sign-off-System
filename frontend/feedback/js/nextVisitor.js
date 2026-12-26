@@ -12,7 +12,12 @@ const VISITOR_TEXTS = '#confirm-pledge, #confirm-name, #confirm-email, #confirm-
 // leaves the hidden inputs, everything outside a form, the pictures, the texts and the choices kept in variables.
 // The language and the bear's voice stay: they belong to the screen, not to a visitor.
 function clearVisitor() {
+    stopBoomerangPreview();
     userData = { selectedFaceAccessory: 'none' };
+    photoData = null;
+    boomerangFrames = [];
+    clearRestorableBoomerang();
+    setupKeepsakeDownload({});
     captureMode = 'photo';
     selectedFaceAccessory = 'none';
     updateCaptureModeButtons();
@@ -27,7 +32,52 @@ function clearVisitor() {
     document.querySelectorAll('.selected').forEach((element) => element.classList.remove('selected'));
     clearValidationMessages();
     document.querySelectorAll(VISITOR_TEXTS).forEach((element) => element.replaceChildren());
+
+    emptyUploadPage();
+    document.getElementById('video').srcObject = null; // it still shows the last camera picture
+    document.getElementById('photo-canvas').width = 0;
+    document.getElementById('celebration-photo').removeAttribute('src');
+    // a new element: a preview that is still being drawn goes into the old one
+    const preview = document.getElementById('preview-photo');
+    const empty = preview.cloneNode();
+    empty.removeAttribute('src');
+    preview.replaceWith(empty);
+    selectFirstFrame();
 }
+
+function emptyUploadPage() {
+    document.getElementById('photo-input').value = '';
+    document.getElementById('photo-preview').style.display = 'none';
+    document.getElementById('uploaded-photo-preview').removeAttribute('src');
+    document.getElementById('upload-continue-btn').disabled = true;
+    updateFaceDetectionStatus('Upload a photo to run face detection.', 'info', 'upload-face-detection-status');
+}
+
+// The photo frame a fresh page starts with (loadOverlayOptions in overlays.js): the one of the settings, or the first one.
+// It is picked the same way a visitor picks it, so the frame on the screen is always the frame that is saved.
+function selectFirstFrame() {
+    selectedTheme = 'nature';
+    const frames = Array.from(document.querySelectorAll('.theme-option'));
+    const chosen = overlayData[kioskParameters.visualAssets?.defaultOverlayTheme]?.display_name;
+    (frames.find((frame) => frame.querySelector('.theme-name').textContent === chosen) || frames[0])?.onclick();
+}
+
+// showFlowPage() (flowPages.js) calls this before it opens a page.
+function pageOpens(pageId) {
+    // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
+    if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();
+}
+
+// An answer that comes when its visitor is gone reaches nobody: the step that waits for it does not go on.
+function endsWith(name, owner) {
+    const step = window[name];
+    window[name] = (...given) => new Promise((resolve, reject) => {
+        const mine = owner();
+        step(...given).then((answer) => { if (owner() === mine) resolve(answer); }, (error) => { if (owner() === mine) reject(error); });
+    });
+}
+endsWith('detectFaceInImageData', () => document.getElementById('photo-input').files[0] || {}); // the photo that was picked
+endsWith('processFinalPhoto', () => userData);
 
 // After a reload or a Back the browser would fill in again what the visitor before had typed.
 document.querySelectorAll('form, #photo-input').forEach((element) => { element.autocomplete = 'off'; });

@@ -31,6 +31,7 @@ function showLandingPages() {
 }
 
 function showFlowPage(pageId) {
+    pageOpens(pageId); // <Jun Kai/> nextVisitor.js
     // Stop boomerang animation when leaving the style preview - changes made by nick
     if (pageId !== 'style-page') {
         stopBoomerangPreview();
