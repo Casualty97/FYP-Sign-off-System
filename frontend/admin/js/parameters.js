@@ -179,12 +179,10 @@ function updateParameterPreview() {
     setPreviewText(preview, 'questions', textOrOwn('param-feedbackPrompt'));
     showPreviewPart(preview, 'questions-required', getCheckedValue('rule-requiredQuestionsEnabled'));
 
-    const campaignTitle = getInputValue('campaign-title');
     // <Jun Kai start> Zihan's work takes the pledge switch out of Kiosk Settings, so the pledge step is always on
     const pledgeOn = true;
     // <Jun Kai end>
     setPreviewText(preview, 'pledge', textOrOwn('param-pledgePrompt'));
-    setPreviewText(preview, 'coach', getCheckedValue('campaign-enabled') && campaignTitle ? `${campaignTitle}: Smart Pledge Coach` : 'Smart Pledge Coach');
     setPreviewText(preview, 'pledge-need', '(required)'); // <Jun Kai/> a pledge is always required with Zihan's work
     setPreviewText(preview, 'pledge-rule', `${getInputValue('rule-pledgeMinLength') || '0'} to ${getInputValue('rule-pledgeMaxLength') || '500'} characters`);
     showPreviewPart(preview, 'pledge-topic', getCheckedValue('rule-pledgeTopicRequired'));

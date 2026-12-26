@@ -3454,7 +3454,7 @@
                                 </div>
                                 <div class="ui-card-body" id="content-tab">
                                     <h4 class="pa-subhead">Pledge examples</h4>
-                                    <p class="ui-help pa-subhead-help">Three example pledge lines. The pledge screen shows the Smart Pledge Coach in their place at the moment. Campaign examples are in <button type="button" class="ui-link" onclick="showParameterStep('campaign', true)">Smart campaign mode</button>.</p>
+                                    <p class="ui-help pa-subhead-help">Three example pledge lines. They are saved, but the pledge screen does not show them at the moment. Campaign examples are in <button type="button" class="ui-link" onclick="showParameterStep('campaign', true)">Smart campaign mode</button>.</p>
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-pledgeExample1">Pledge example 1</label>
@@ -3521,8 +3521,8 @@
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-maxPhotoFileSizeMb">Max photo file size (MB)</label>
-                                            <input type="number" id="rule-maxPhotoFileSizeMb" class="ui-input" min="1" max="100" step="1">
-                                            <span class="ui-help">Largest photo a visitor can upload</span>
+                                            <input type="number" id="rule-maxPhotoFileSizeMb" class="ui-input" min="5" max="100" step="1">
+                                            <span class="ui-help">Largest photo the kiosk takes or a visitor uploads, 5 or more</span>
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-allowedPhotoFormats">Allowed photo formats</label>
@@ -3558,12 +3558,12 @@
                                         <div class="ui-field">
                                             <label class="ui-label" for="param-thankYouSubtitle">Thank you subtitle</label>
                                             <input type="text" id="param-thankYouSubtitle" class="ui-input" placeholder="e.g., Your feedback makes a difference" maxlength="200">
-                                            <span class="ui-help">Shown instead of the message when the message is empty</span>
+                                            <span class="ui-help">Takes the place of the message below when that one is empty</span>
                                         </div>
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-thankYouMessage">Thank you message</label>
                                             <textarea id="param-thankYouMessage" class="ui-input pa-textarea" placeholder="Your feedback has been recorded and a new leaf has been added to our digital tree!" maxlength="500" rows="3"></textarea>
-                                            <span class="ui-help">Main message under the title</span>
+                                            <span class="ui-help">Under the title. After a sign off the kiosk writes the earned badge there instead, so visitors do not see this text at the moment</span>
                                         </div>
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-thankYouFooter">Thank you footer</label>
@@ -3670,7 +3670,7 @@
 
                             <!-- Behind the scenes: Smart campaign mode (was part of the Consent & Pledge Text tab) -->
                             <section class="ui-card pa-group" id="pa-group-campaign" data-pa-group="campaign" data-pa-name="Smart campaign mode" hidden>
-                                <div class="ui-card-header"><div><h3>Behind the scenes: Smart campaign mode</h3><p>When it is on, the pledge screen carries the campaign title, and the 2D tree, the pulse page, the dashboard alerts and the School Impact Report use the campaign. The cadence and the pledge examples are saved, but shown nowhere at the moment.</p></div></div>
+                                <div class="ui-card-header"><div><h3>Behind the scenes: Smart campaign mode</h3><p>When it is on, the 2D tree, the pulse page, the dashboard alerts and the School Impact Report use the campaign. The cadence and the pledge examples are saved, but shown nowhere at the moment.</p></div></div>
                                 <div class="ui-card-body">
                                     <div class="pa-settings">
                                         <label class="pa-setting">
@@ -3794,7 +3794,6 @@
                                     <div class="pa-device"><div class="pa-screen"><div class="pa-screen-card">
                                         <h4 class="pa-screen-title">Make Your Pledge</h4>
                                         <p class="pa-screen-text" data-pa-text="pledge"></p>
-                                        <div class="pa-screen-coach"><strong data-pa-text="coach"></strong><span>Make your pledge easier to act on</span></div>
                                         <div class="pa-screen-field"><span>Your pledge <em data-pa-text="pledge-need"></em></span><i data-pa-text="pledge-rule"></i></div>
                                         <p class="pa-screen-small" data-pa-show="pledge-topic">A topic must be picked</p>
                                         <span class="pa-screen-btn">Next</span>
@@ -3838,7 +3837,7 @@
                                         <p class="pa-mail-footer" data-pa-text="mail-footer"></p>
                                     </div></div>
                                     <p class="pa-preview-note" data-pa-show="mail-off">The photo thank you email and the badge details are off, so visitors get no email.</p>
-                                    <p class="pa-preview-note" data-pa-show="mail-no-photo">The photo thank you email is off, so the email goes out without the visitor's photo.</p>
+                                    <p class="pa-preview-note" data-pa-show="mail-no-photo">The photo thank you email is off, so the email goes out without the visitor's photo. An introduction in your own words is sent as it is: take out what it says about a photo.</p>
                                     <p class="pa-preview-note" data-pa-show="mail-on">Shown for a sample visitor called Alex. Empty boxes use the kiosk's default text.</p>
                                 </div>
 
