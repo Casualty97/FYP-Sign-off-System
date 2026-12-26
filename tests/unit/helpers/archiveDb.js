@@ -113,6 +113,7 @@ function archiveDb(folder) {
         return later(() => {
             if (db.away || (connection && connection.broken)) throw lost();
             const [name] = params || [];
+            if (name) db.asked.push({ sql, params });
             if (/GET_LOCK/.test(sql)) {
                 const free = !db.names.has(name) || db.names.get(name) === connection;
                 if (free) db.names.set(name, connection);

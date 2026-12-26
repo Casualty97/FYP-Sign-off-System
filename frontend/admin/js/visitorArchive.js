@@ -405,7 +405,7 @@ function vaRenderSummary() {
     vaSetText('va-auto-value', vaScheduleText({ ...schedule, enabled: !!auto.enabled }));
     const failing = !!auto.enabled && !!auto.failingSince;
     document.getElementById('va-auto-value').parentElement.classList.toggle('is-problem', failing);
-    const next = !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${vaDateTime(auto.nextDueAt)}` : 'Next run not planned yet';
+    const next = !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${new Date(auto.nextDueAt) - Date.now() < 60000 ? 'within 15 minutes' : vaDateTime(auto.nextDueAt)}` : 'Next run not planned yet';
     vaSetText('va-auto-hint', failing ? `Not working since ${vaDateTime(auto.failingSince)}. ${vaSentence((auto.lastResult || {}).error || 'The records were not archived')} ${next}` : next);
 
     const last = d.lastRun;
@@ -2141,7 +2141,7 @@ async function vaShowCopies(runId) {
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
     if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
     else if (there === total) note.textContent = 'The records in this file are still in the database.';
-    else note.textContent = `${there ? `${total - there} of the ${total}` : 'The'} records in this file are not in the database any more, so this file is the only copy left.`;
+    else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file is the only copy of the rest.` : 'The records in this file are not in the database any more, so this file is the only copy left.';
     note.classList.toggle('ui-note-warn', total === undefined || there !== total);
     button.disabled = false;
 }

@@ -186,7 +186,8 @@ test('the delete window asks the database before it lets a file go', async () =>
     const cases = [
         [(a) => a.give({ success: true, total: 3, there: 3 }), 'The records in this file are still in the database.', false],
         [(a) => a.give({ success: true, total: 3, there: 0 }), `The records in this file are not in the database any more, ${ONLY}`, true],
-        [(a) => a.give({ success: true, total: 3, there: 1 }), `2 of the 3 records in this file are not in the database any more, ${ONLY}`, true],
+        [(a) => a.give({ success: true, total: 3, there: 1 }), 'Only 1 of the 3 records in this file is still in the database, so this file is the only copy of the rest.', true],
+        [(a) => a.give({ success: true, total: 3, there: 2 }), 'Only 2 of the 3 records in this file are still in the database, so this file is the only copy of the rest.', true],
         [(a) => a.give({ success: false, error: 'x' }, 500), 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.', true],
         [(a) => a.fail(), 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.', true]
     ];
@@ -226,13 +227,15 @@ test('the tile of the automatic archive says since when it does not work', () =>
         vm.runInContext('vaData = data; vaRenderSummary();', context);
         return [part('va-auto-hint').textContent, part('va-auto-value').parentElement.classes.has('is-problem')];
     };
-    const [since, next] = ['2026-12-24T04:00:00.000Z', '2026-12-26T01:00:00.000Z'];
+    const [since, next] = ['2026-12-24T04:00:00.000Z', new Date(Date.now() + 5 * 3600 * 1000).toISOString()];
     const time = (value) => context.vaDateTime(value);
     const failing = { enabled: true, nextDueAt: next, failingSince: since, lastResult: { at: since, status: 'failed', error: 'The database did not answer.' } };
     assert.deepEqual(tile(failing), [`Not working since ${time(since)}. The database did not answer. Next: ${time(next)}`, true]);
     assert.deepEqual(tile({ ...failing, lastResult: { at: since, status: 'saved', error: null } }), [`Not working since ${time(since)}. The records were not archived. Next: ${time(next)}`, true]);
     assert.deepEqual(tile({ ...failing, failingSince: null }), [`Next: ${time(next)}`, false]);
     assert.deepEqual(tile({ ...failing, enabled: false }), ['Switched off', false]);
+    // it is due already: the server says "now" then, and looks every 15 minutes
+    assert.deepEqual(tile({ enabled: true, nextDueAt: new Date().toISOString() }), ['Next: within 15 minutes', false]);
 });
 
 test('the copies of a file are counted by number and time, whatever the history says', async (t) => {

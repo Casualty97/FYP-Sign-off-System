@@ -65,7 +65,7 @@ const idle = async () => { await until(() => !runner.isBusy()); await wait(5); }
 const row = (id) => db.rows('SELECT * FROM visitor_archives WHERE id = ?', id)[0];
 const left = () => ({ records: db.rows('SELECT id FROM feedback').length, visitors: db.rows('SELECT id FROM users').length, photos: [1, 2].filter((n) => fs.existsSync(photo(n))).length });
 const NOTHING_LEFT = { records: 0, visitors: 0, photos: 0 }, ALL_LEFT = { records: 2, visitors: 2, photos: 2 };
-const audits = () => db.rows('SELECT action, admin_username, target_id FROM audit_logs').map((a) => `${a.action} ${a.admin_username} ${a.target_id}`);
+const audits = (id = null) => db.rows('SELECT action, admin_username, target_id FROM audit_logs').filter((a) => id === null || a.target_id === id).map((a) => `${a.action} ${a.admin_username} ${a.target_id}`);
 const zips = () => fs.readdirSync(ZIPS).filter((name) => name.endsWith('.zip')).length;
 const told = async (id) => { const run = await runner.describeRun(await runner.getRunRow(id)); return [run.status, run.error]; };
 const KEPT = 'Stopped before the records were deleted; they are still in the database.';
@@ -191,6 +191,21 @@ test('the clean up stays open while the database is away, and says when the pled
     assert.deepEqual([row(id).status, row(id).error_message, left()], ['done', null, NOTHING_LEFT]);
 });
 
+test('the answer to the end of a run is lost after a commit without an answer: one end, one audit line', async () => {
+    fresh();
+    db.onCommit = 'lost before';
+    let lostOne = false;
+    db.before = (sql, params) => {
+        if (lostOne || !/^UPDATE visitor_archives SET \? WHERE id = \? AND stage = 'recovering'/.test(sql)) return null;
+        lostOne = true;
+        db.exec(`UPDATE visitor_archives SET status = 'saved', stage = 'finished', error_message = '${params[0].error_message}' WHERE id = ${params[1]}`);
+        return errorOf('PROTOCOL_CONNECTION_LOST', { fatal: true });
+    };
+    const id = await start();
+    await idle();
+    assert.deepEqual([lostOne, row(id).status, row(id).error_message, left(), audits(id)], [true, 'saved', KEPT, ALL_LEFT, [`VISITOR_ARCHIVE_RUN staff ${id}`]]);
+});
+
 // a run that a server left behind: the row and its file as they were when it stopped
 async function leftOver(status, { stage = status, fileState = 'present', trigger = 'manual', deletes = true } = {}) {
     const id = await start({ deleteAfter: false });
@@ -221,6 +236,15 @@ test('a run that no server works on is ended without a restart, at the next look
         await wait(5);
         assert.deepEqual([row(id).status, row(id).error_message, audits()], ['saved', KEPT, [`VISITOR_ARCHIVE_AUTO system ${id}`]]);
     }
+});
+
+test('a run that ended while the recovery looked at it is left as it is', async () => {
+    fresh();
+    const id = await leftOver('deleting');
+    db.before = (sql) => { if (/SET stage = 'recovering'/.test(sql)) db.exec("UPDATE visitor_archives SET status = 'saved', stage = 'finished', error_message = 'ended by the other server'"); return null; };
+    await runner.ensureRecovered();
+    await wait(5);
+    assert.deepEqual([row(id).status, row(id).error_message, audits(), said.filter((line) => line.includes(`archive ${id} saved`)).length], ['saved', 'ended by the other server', [], 1], 'said once, by the run itself');
 });
 
 test('a checked file is not thrown away when only the last line of the run was not saved', async () => {
@@ -267,8 +291,10 @@ test('a run of this server is not a left over, and it holds its name until its e
     const id = await start();
     await until(() => go && db.names.has(nameOf(id)));
     const first = db.names.get(nameOf(id));
+    db.asked.length = 0;
     await runner.ensureRecovered();
     assert.deepEqual([row(id).status, row(id).stage], ['running', 'writing']);
+    assert.ok(!db.asked.some(({ sql }) => /IS_FREE_LOCK/.test(sql)), 'it knows its own run without asking for the name, which can be free for a moment');
     // its connection breaks, so the name is free, and it is taken again
     first.destroy();
     assert.equal(db.names.has(nameOf(id)), false);
