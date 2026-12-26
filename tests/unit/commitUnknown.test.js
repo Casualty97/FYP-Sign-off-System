@@ -101,6 +101,7 @@ function standingClock(t) {
             const next = [...timers].reduce((a, b) => (b.at < a.at ? b : a));
             timers.delete(next);
             now = next.at;
+            assert.ok(now < 24 * 60 * 60 * 1000, 'it still waits after a day');
             next.work();
         }
     };
