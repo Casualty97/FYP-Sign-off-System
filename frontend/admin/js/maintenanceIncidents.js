@@ -619,8 +619,10 @@ function miStepsOf(data, afterFail) {
     const help = data && data.help;
     if (!help) return '';
     const fallback = help.fallback && Array.isArray(help.fallback.steps) && help.fallback.steps.length ? help.fallback.steps : null;
-    return incidentStepsList((afterFail && fallback ? fallback : Array.isArray(help.steps) ? help.steps : []).filter((step) => !step || step.means !== true));
+    return incidentStepsList((afterFail && fallback ? fallback : Array.isArray(help.steps) ? help.steps : []).filter((step) => !step || step.means !== true), true, data.incident ? data.incident.id : '');
 }
+// the card of a silent tablet stands in the incident file too, '' for every other help
+const miCardOf = (data) => (data && data.help && (data.help.steps || []).some((step) => step && step.cases) ? miStepsOf(data, false) : '');
 
 // under a start or checks that failed: what a person can try, and when the fix runs again by itself (fix null: it does not)
 function miNextHtml(steps, fix) {
@@ -1991,7 +1993,7 @@ function miFileShort(key, inc, extra, end) {
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
         test ? null : ['What visitors met', extra.error ? 'It could not be read.' : !extra.file ? 'Counting the sign offs.' : met ? met.lead : ''],
         ['What to do', done ? none + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 2.' : '')
-            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? none : '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
+            : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? none : miCardOf(miData(key)) || '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
     ].filter((row) => row && row[1]);
     return '<dl class="mt-short">' + rows.map(([name, text, html]) => '<div><dt>' + name + '</dt><dd>' + (html ? text : miEsc(text)) + '</dd></div>').join('') + '</dl>';
 }
@@ -2148,6 +2150,11 @@ function miAct(event) {
         case 'open-inc': if (el.dataset.inc) miShowFault(el.dataset.inc); break;
         case 'again': mtCheckNow().then(() => loadIncidents(true)); break;
         case 'ask': if (id) askIncidentAdvice(id, el); break;
+        case 'card-all': {
+            const lines = [...el.closest('.inc-card').querySelectorAll('details')], open = lines.some((line) => !line.open);
+            lines.forEach((line) => { line.open = open; });
+            break;
+        }
         case 'approve': if (id) openIncidentApprove(id); break;
         case 'false': if (id) miAskFalse(id, el); break;
         case 'file': if (id) miOpenFile(id); break;
