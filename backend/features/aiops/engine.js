@@ -450,7 +450,7 @@ function createRunner(overrides = {}) {
             if (!result.skipped) await relearn(nowMs).catch((error) => logOnce(`learning: ${error.message}`));
             // fault emails in the background, also while the detection is off: reminders and fixed emails fall due by time
             mailLater(() => faultMail.sweep());
-            await prune(d.now().getTime(), current()); // the time now: the clock can have been put right since the check began
+            await prune(Math.min(nowMs, d.now().getTime()), current()); // the earlier one: the clock can have been set since the check began
             state.lastError = null;
             return result;
         } catch (error) {
