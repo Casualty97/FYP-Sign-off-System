@@ -96,7 +96,7 @@ async function rfResend() {
     put('sending', 'Sending it. A slow mail server can take up to 2 minutes.');
     let answer = null, status = 0;
     try {
-        const response = await fetch('/api/feedback/feedback/' + encodeURIComponent(id) + '/retry-email', { method: 'POST' });
+        const response = await fetch(`/api/feedback/feedback/${encodeURIComponent(id)}/retry-email`, { method: 'POST' });
         status = response.status;
         answer = await response.json();
     } catch { /* told below */ }
