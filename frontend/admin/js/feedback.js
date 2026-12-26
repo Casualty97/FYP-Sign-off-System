@@ -4,56 +4,7 @@
 
 
 // Load ALL feedback data (archive_status = 'not_archived')
-async function loadFeedbackData() {
-    try {
-        console.log('📊 Loading feedback data (not_archived)...');
-        
-        const response = await fetch('/api/admin/feedback', {
-            headers: {
-                'x-username': sessionStorage.getItem('loggedUser')
-            }
-        });
-        
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-        
-        const data = await response.json();
-        
-        if (data.success) {
-            allFeedbackData = data.feedback || [];
-            feedbackCurrentPage = 1;
-            
-            console.log(`✅ Loaded ${allFeedbackData.length} feedback records`);
-            
-            // Reset decryption
-            decryptedEmailMap = {};
-            isAnyEmailDecrypted = false;
-            
-            // Apply filters
-            filterFeedbackData();
-        } else {
-            throw new Error(data.error || 'Failed to load feedback data');
-        }
-    } catch (error) {
-        console.error('❌ Error loading feedback:', error);
-        
-        // Show error in table
-        const tbody = document.getElementById('feedback-table-body');
-        if (tbody) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="10" style="text-align: center; padding: 40px; color: #ef4444;">
-                        ❌ Error connecting to server<br>
-                        <small class="text-muted">${error.message}</small>
-                    </td>
-                </tr>
-            `;
-        }
-        
-        updateFeedbackPaginationControls(0, 0);
-    }
-}
+function loadFeedbackData() { return feedbackView.load(); } // <Jun Kai/> submissionList.js
 
 // ── Singapore-time helpers ──────────────────────────────────────────────────
 // SGT = UTC+8. All date-picker values are plain "YYYY-MM-DD" strings.
@@ -225,9 +176,9 @@ function filterFeedbackData() {
 
 // <Jun Kai start>
 // The Feedback page since the admin redesign (Feedback A). The rows, the pager and the side panel are drawn by
-// submissionList.js, which the Archived Feedback page uses too; this file keeps loading, filtering and sorting.
+// submissionList.js, which the Archived Feedback page uses too; this file keeps filtering and sorting.
 const feedbackView = makeSubmissionList({
-    key: 'feedback', name: 'feedbackView', pageId: 'feedback-data-page', columns: 8, perPage: feedbackItemsPerPage,
+    key: 'feedback', url: '/api/admin/feedback', name: 'feedbackView', pageId: 'feedback-data-page', columns: 8, perPage: feedbackItemsPerPage,
     all: () => allFeedbackData, setAll: (rows) => { allFeedbackData = rows; },
     list: () => filteredFeedbackData, setList: (rows) => { filteredFeedbackData = rows; },
     page: () => feedbackCurrentPage, setPage: (number) => { feedbackCurrentPage = number; },

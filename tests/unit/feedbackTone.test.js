@@ -18,8 +18,10 @@ let answers = [], pledges = [], waiting = false;
 const now = () => new Date().toISOString();
 const kiosk = create({ answer: (sql) => {
     if (/'Pledge' AS source/.test(sql)) return [...answers.map(([question, text]) => ({ text, question, source: 'Answer', created_at: now() })), ...pledges.map((text) => ({ text, question: 'Visitor pledge', source: 'Pledge', created_at: now() }))];
-    if (/SELECT id, comment, metadata, photo_path/.test(sql)) return pledges.map((comment, i) => ({ id: i + 1, comment, metadata: '{}', photo_path: 'x', ...(waiting && { metadata: '{"pledgeStatus":"pending"}' }), created_at: now() }));
-    if (/fa\.answer_value AS text, /.test(sql)) return answers.map(([question, text]) => ({ text, question, created_at: now() }));
+    // the Dashboard: the same rows, counted by the database. A pledge waits on the Pledgeboard only when it is marked as negative
+    if (/AS photos/.test(sql)) return [{ feedback: pledges.length, pledges: pledges.length, photos: pledges.length }];
+    if (/f\.comment AS pledge, /.test(sql)) return pledges.map((pledge) => ({ pledge, metadata: waiting ? '{"pledgeStatus":"pending","pledgeSentiment":"negative"}' : '{}' }));
+    if (/MD5\(fa\.answer_value\)/.test(sql)) return answers.map(([question, text]) => ({ text, question, thisWeek: 1, n: 1, open: 1 }));
     return undefined;
 } });
 const paths = require('../../backend/core/paths');

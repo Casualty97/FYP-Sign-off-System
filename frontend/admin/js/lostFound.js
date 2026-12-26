@@ -394,38 +394,6 @@ function lostFoundNextStep(report, status, code) {
 }
 // <Jun Kai end>
 
-// Update pagination
-function updateAuditPagination(total) {
-    const totalPages = Math.ceil(total / auditLogsPerPage);
-    // <Jun Kai start> the redesigned page says which events it shows, like the Feedback list
-    const first = (currentAuditPage - 1) * auditLogsPerPage + 1;
-    const last = Math.min(total, currentAuditPage * auditLogsPerPage);
-    const filtered = total !== allAuditLogs.length ? ` (${allAuditLogs.length} in total)` : '';
-    document.getElementById('audit-page-info').textContent = total > 0 ? `Showing ${first} to ${last} of ${total}${filtered}` : 'Nothing to show';
-    // <Jun Kai end>
-    document.getElementById('prev-audit-btn').disabled = currentAuditPage <= 1;
-    document.getElementById('next-audit-btn').disabled = currentAuditPage >= totalPages;
-}
-
-// Previous page
-function prevAuditPage() {
-    if (currentAuditPage > 1) {
-        currentAuditPage--;
-        displayAuditLogsPage();
-        updateAuditPagination(filteredAuditLogs.length);
-    }
-}
-
-// Next page
-function nextAuditPage() {
-    const totalPages = Math.ceil(filteredAuditLogs.length / auditLogsPerPage);
-    if (currentAuditPage < totalPages) {
-        currentAuditPage++;
-        displayAuditLogsPage();
-        updateAuditPagination(filteredAuditLogs.length);
-    }
-}
-
 // Clear all filters
 function clearAllFilters() {
     // Clear search
@@ -471,70 +439,5 @@ function setDateRangePreset(preset) {
     filterDateTo.value = formatDateToSGTString(today);
     filterDateFrom.value = formatDateToSGTString(startDate);
     filterAuditLogs();
-}
-
-// Download audit logs as Excel
-async function downloadAuditExcel() {
-    const userRole = sessionStorage.getItem('userRole');
-    if (userRole !== 'system_admin') {
-        showNotification('Only a System Admin can download the audit logs.', 'error'); // <Jun Kai/>
-        return;
-    }
-    
-    try {
-        // Prepare data for Excel (use filtered results)
-        const excelData = filteredAuditLogs.map(log => ({
-            'Time': new Date(log.created_at).toLocaleString(),
-            'User': log.admin_username,
-            'Action': log.action,
-            'Target Type': log.target_type || '',
-            'Target ID': log.target_id || '',
-            'IP Address': log.ip_address || '',
-            'User Agent': log.user_agent || ''
-        }));
-        
-        if (excelData.length === 0) {
-            showNotification('No audit logs to download. Try other filters.', 'info'); // <Jun Kai/>
-            return;
-        }
-        
-        // Convert to CSV
-        const headers = Object.keys(excelData[0]);
-        const csvContent = [
-            headers.join(','),
-            ...excelData.map(row => 
-                headers.map(header => {
-                    // <Jun Kai start> every cell in quotes, 0 kept, and text a spreadsheet would run as a formula gets a '
-                    // in front: a username typed at the login and a browser's user agent both land in this file
-                    const raw = row[header];
-                    let value = raw === null || raw === undefined ? '' : String(raw);
-                    if (/^[=+\-@\t\r]/.test(value) && !/^[+-]?\d+(\.\d+)?$/.test(value)) value = `'${value}`;
-                    return `"${value.replace(/"/g, '""')}"`;
-                    // <Jun Kai end>
-                }).join(',')
-            )
-        ].join('\n');
-        
-        // Create blob and download
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.setAttribute('href', url);
-        link.setAttribute('download', `audit_logs_${todaySGT()}.csv`);
-        link.style.visibility = 'hidden';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        
-        console.log(`✅ Downloaded ${excelData.length} audit logs`);
-        
-        // <Jun Kai start> A call to /api/admin/logout-audit stood here "to log the download". That route is the Logout:
-        // it wrote a LOGOUT line and ended the session, so the admin was signed out right after every download.
-        // <Jun Kai end>
-        
-    } catch (error) {
-        console.error('❌ Error downloading audit logs:', error);
-        showNotification('Could not download the audit logs: ' + error.message, 'error'); // <Jun Kai/>
-    }
 }
 
