@@ -39,6 +39,8 @@ const LEGS = {
     admin: { load: 'day', wall: '3d', pages: ADMIN_PAGES },
     // screens without a single visitor: what grows with time alone
     idle: { load: 'none', wall: '3d', pages: ['wall', 'tablet', 'dashboard', 'maintenance'] },
+    // the wall that stays open for weeks, alone on its computer, so that it draws more often
+    wall3d: { load: 'none', wall: '3d', pages: ['wall'] },
     // one hour over the last day of the year: the kiosk opens by its policy, a UTC day ends (8 am in Singapore), then the PC
     // is found at a quarter to twelve at night, the policy closes the kiosk, and midnight brings a new day, month and year
     newyear: { load: 'brisk', wall: '3d', pages: ['wall', 'tablet', 'pulse', 'dashboard'], clock: [[0, '2026-12-31T07:40:00+08:00'], [30, '2026-12-31T23:45:00+08:00']],
