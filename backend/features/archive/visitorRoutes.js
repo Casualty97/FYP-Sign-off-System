@@ -302,7 +302,7 @@ router.post('/settings/review', auth.requireAuth, auth.requireAdmin, (req, res) 
 
 router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
-        res.json({ success: true, folder: await files.checkFolder(req.body ? req.body.folder : '') });
+        res.json({ success: true, folder: await files.checkFolder(req.body ? req.body.folder : '', { write: true }) });
     } catch (error) { fail(res, error, 'folder check'); }
 });
 

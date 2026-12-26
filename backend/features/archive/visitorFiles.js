@@ -90,12 +90,14 @@ async function folderRealProblem(folder) {
     return placeProblem(target, served, root, data);
 }
 
-// What the Storage card shows about a folder; no side effects
-async function checkFolder(folder) {
+// What the Storage card shows about a folder. Windows answers access() from the read only mark alone and never from the
+// permissions, so only a real file proves that the server may write: with write (the button Check folder) one is written into
+// a folder that exists and deleted again. Without it nothing is changed, and tested stays false
+async function checkFolder(folder, { write = false } = {}) {
     const value = typeof folder === 'string' ? folder.trim() : '';
     const isDefault = value === '';
     const target = isDefault ? DEFAULT_FOLDER : value;
-    const report = { path: target, isDefault, exists: false, writable: false, willCreate: false, freeBytes: null, totalBytes: null, problem: isDefault ? null : await folderRealProblem(folder) };
+    const report = { path: target, isDefault, exists: false, writable: false, tested: false, willCreate: false, freeBytes: null, totalBytes: null, problem: isDefault ? null : await folderRealProblem(folder) };
     if (report.problem) return report;
     const resolved = path.resolve(target);
     const existing = await nearestExisting(resolved);
@@ -104,8 +106,9 @@ async function checkFolder(folder) {
         if (!(await fs.promises.stat(existing)).isDirectory()) {
             return { ...report, problem: existing === resolved ? 'This path is a file, not a folder.' : 'Part of this path is a file, not a folder.' };
         }
-        const canWrite = await fs.promises.access(existing, fs.constants.W_OK).then(() => true, () => false);
         report.exists = existing === resolved;
+        report.tested = write && report.exists;
+        const canWrite = await (report.tested ? tryWrite(existing) : fs.promises.access(existing, fs.constants.W_OK)).then(() => true, () => false);
         if (report.exists) report.writable = canWrite;
         else report.willCreate = canWrite;
         const stats = await fs.promises.statfs(existing);
@@ -122,11 +125,15 @@ async function checkFolder(folder) {
 // Before a run: create the folder, prove a file can be written and removed, return the free bytes
 async function prepareFolder(dir) {
     await fs.promises.mkdir(dir, { recursive: true });
+    await tryWrite(dir);
+    const stats = await fs.promises.statfs(dir);
+    return stats.bavail * stats.bsize;
+}
+
+async function tryWrite(dir) {
     const probe = path.join(dir, `.write-test-${process.pid}-${Date.now()}.tmp`);
     await fs.promises.writeFile(probe, 'ok');
     await fs.promises.rm(probe, { force: true, maxRetries: 5 });
-    const stats = await fs.promises.statfs(dir);
-    return stats.bavail * stats.bsize;
 }
 
 function photoEntryName(table, id, column, dbPath) {

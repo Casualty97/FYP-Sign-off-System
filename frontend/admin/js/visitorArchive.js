@@ -1050,8 +1050,11 @@ function vaRenderFolderStatus(folder) {
     let state = ['muted', 'Not checked', 'Press Check folder to test this folder.'];
     if (folder && folder.checking) state = ['muted', 'Checking', 'Testing the folder.'];
     else if (folder && folder.problem) state = ['down', 'Problem', vaSentence(folder.problem)];
-    else if (folder && folder.exists && folder.writable) state = ['ok', 'Ready', `${folder.isDefault ? 'Default folder. ' : ''}Writable${free ? `, ${free} free of ${vaBytes(folder.totalBytes)}` : ''}.`];
-    else if (folder && !folder.exists && folder.willCreate) state = ['info', 'Will be created', `The folder is created on the first archive.${free ? ` ${free} free.` : ''}`];
+    else if (folder && folder.exists && folder.writable) {
+        const room = (folder.isDefault ? 'Default folder. ' : '') + (free ? `${free} free of ${vaBytes(folder.totalBytes)}. ` : '');
+        state = folder.tested ? ['ok', 'Ready', room + 'A test file was written and deleted again.'] : ['muted', 'Not tested', room + 'Press Check folder to write a test file.'];
+    }
+    else if (folder && !folder.exists && folder.willCreate) state = ['info', 'Will be created', `It does not exist yet. The first archive creates it.${free ? ` ${free} free.` : ''}`];
     else if (folder) state = ['down', 'Not writable', 'This PC cannot write to the folder. Choose another one.'];
     // the box is a live region: rewriting the same words on every refresh would read them out again
     const key = state.join('|');
