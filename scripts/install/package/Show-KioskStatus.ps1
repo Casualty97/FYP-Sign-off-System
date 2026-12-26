@@ -14,7 +14,6 @@ Write-Ok "build $($info.build) in $root ($($info.role)), installed $($info.insta
 if ($version) { Write-Info "Node.js $($version.node), MySQL $($info.mysqlVersion), commit $($version.commit)" }
 $unfinished = Get-UnfinishedUpdate $root
 if ($unfinished) { Write-Bad "$unfinished.$(if (Test-AppClosed (Join-Path $root 'app')) { ' The kiosk does not start until then' })" }
-foreach ($line in @(Get-MissingSignOffs $root)) { Write-Bad $line }
 if ($info.mode -eq 'service') {
     $state = Get-ServiceState
     if ($state -eq 'Running') { Write-Ok "MySQL service $ServiceName is running (port $($info.mysqlPort))" }

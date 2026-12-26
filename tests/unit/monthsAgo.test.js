@@ -22,7 +22,8 @@ const SOURCE = [
     /^const SGT_OFFSET_MS = .*$/m.exec(feedback)[0],
     ...['getSGTDateComponents', 'formatDateToSGTString', 'monthsAgoSGT'].map((name) => part(feedback, name)),
     part(deletion, 'setQuickDeleteDate'), part(deletion, 'showDeletionConfirmationModal'),
-    part(read('lostFound.js'), 'setDateRangePreset'), part(read('analysis.js'), 'filterItemsByRange')
+    part(read('lostFound.js'), 'setDateRangePreset'), ...['buildTimelineFromItems', 'rangeStart', 'updateLineChartForRange'].map((name) => part(read('analysis.js'), name)),
+    part(feedback, 'todaySGT')
 ].join('\n');
 
 function pageAt(moment) {
@@ -115,14 +116,43 @@ inEveryZone('Audit Logs: Past month begins on the same day of the month before, 
     assert.equal(parts['filter-date-from'].value, '2026-12-25');
 });
 
-inEveryZone('sentiment chart: the past month and the past year begin at the same time of the right day', () => {
-    const first = (moment, range) => {
-        const { page, now } = pageAt(moment);
-        const hours = Array.from({ length: 24 * 400 }, (_, i) => ({ date: new Date(now - i * 3600000).toISOString() }));
-        return page.filterItemsByRange(hours, range).pop().date;
-    };
-    assert.equal(first('2027-03-31T12:00:00+08:00', 'monthly'), '2027-02-28T04:00:00.000Z');
-    assert.equal(first('2027-01-01T00:00:00+08:00', 'monthly'), '2026-11-30T16:00:00.000Z');
-    assert.equal(first('2028-02-29T12:00:00+08:00', 'yearly'), '2027-02-28T04:00:00.000Z');
+// what the chart of Feedback Reports draws for a range, and its heading
+function chartAt(moment, range, items) {
+    const { page, parts, now } = pageAt(moment);
+    page.window = { latestFeedbackInsightItems: items || Array.from({ length: 24 * 400 }, (_, i) => ({ date: new Date(now - i * 3600000).toISOString(), sentiment: 'neutral' })) };
+    let drawn = null;
+    page.createSentimentLineChart = (timeline) => { drawn = timeline; };
+    page.updateLineChartForRange(range);
+    return { drawn: JSON.parse(JSON.stringify(drawn)), heading: (parts.feedbackDemographicsHeading || {}).textContent };
+}
+
+inEveryZone('sentiment chart: the past week, month and year begin on the right day, and that day is whole', () => {
+    const first = (moment, range) => { const { drawn } = chartAt(moment, range); assert.equal(drawn[0].neutral, 24, 'from midnight on'); return [drawn[0].date, drawn.at(-1).date]; };
+    assert.deepEqual(first('2027-03-31T12:00:00+08:00', 'monthly'), ['2027-02-28', '2027-03-31']);
+    assert.deepEqual(first('2027-01-01T00:00:00+08:00', 'monthly'), ['2026-12-01', '2027-01-01']);
+    assert.deepEqual(first('2028-02-29T12:00:00+08:00', 'yearly'), ['2027-02-28', '2028-02-29']);
+    assert.deepEqual(first('2027-01-01T07:59:59+08:00', 'weekly'), ['2026-12-25', '2027-01-01']);
+});
+
+inEveryZone('sentiment chart: a day without feedback stands in it as 0, up to today, and the heading says what is counted', () => {
+    const items = ['2026-11-01', '2026-11-02', '2026-11-02', '2026-11-30', '2026-12-24'].map((day) => ({ date: day + 'T05:00:00.000Z', sentiment: 'Positive' }));
+    const all = chartAt('2026-12-26T09:00:00+08:00', 'all', [...items, { sentiment: 'positive' }, { date: 'damaged', sentiment: 'positive' }, { date: '#', sentiment: 'positive' }]);
+    assert.deepEqual([all.drawn.length, all.drawn[0].date, all.drawn.at(-1).date], [56, '2026-11-01', '2026-12-26']);
+    assert.deepEqual(all.drawn.filter((day) => day.positive).map((day) => [day.date, day.positive]), [['2026-11-01', 1], ['2026-11-02', 2], ['2026-11-30', 1], ['2026-12-24', 1]]);
+    assert.ok(all.drawn.every((day) => day.neutral === 0 && day.negative === 0));
+    assert.equal(all.heading, 'Text responses over time (all time)');
+    const page = read('analysis.js');
+    assert.match(page, /<h4 id="feedbackDemographicsHeading">Text responses over time \(all time\)<\/h4>/);
+    assert.match(page, /Each point counts the text responses of one day that hold an opinion\. One visitor can give several\. Archived feedback is not counted\./);
+    const week = chartAt('2026-12-26T09:00:00+08:00', 'weekly', items);
+    assert.deepEqual([week.heading, week.drawn.map((day) => day.positive)], ['Text responses over time (weekly)', [0, 0, 0, 0, 0, 1, 0, 0]]);
+    assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', 'weekly', items.slice(0, 4)).drawn.map((day) => day.positive), Array(8).fill(0), 'a week with nothing in it');
+    assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', 'all', []).drawn, []);
+});
+
+inEveryZone('sentiment chart: it begins with the oldest text that was read, never with days whose feedback is archived, and ends today', () => {
+    const items = ['2026-12-24', '2026-12-25', '2037-01-10'].map((day) => ({ date: day + 'T05:00:00.000Z', sentiment: 'neutral' }));
+    for (const range of ['all', 'yearly', 'monthly', 'weekly']) assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', range, items).drawn.map((day) => [day.date, day.neutral]), [['2026-12-24', 1], ['2026-12-25', 1], ['2026-12-26', 0]], range);
+    assert.deepEqual(chartAt('2026-12-26T09:00:00+08:00', 'all', items.slice(2)).drawn, [], 'only a text of the future');
 });
 // <Jun Kai end>

@@ -6,6 +6,7 @@
 // Incident = { id, fingerprint, detector, kind, subject, severity info|warn|critical, status open|acknowledged|resolved,
 //   title, explanation, evidence (object), opened_at, last_seen_at, acknowledged_at, acknowledged_by, resolved_at,
 //   resolved_by ('auto' when it cleared by itself), resolve_note, verdict, verdict_by, verdict_at, occurrences }; dates are ISO strings.
+const { clock: clockText } = require('../../core/clock');
 const { TEST_PREFIX, isTest } = require('./fixes');
 const { FAULTS } = require('../email/mailFault');
 const { testIncident, testKinds, TEST_KIND_DEFAULT } = require('./testIncidents');
@@ -87,8 +88,7 @@ function cleanAnomaly(raw) {
 // answer", which is true for both kinds, and not "down" or "could not reach".
 const OUTAGE_FINGERPRINT = 'services:down:database';
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
-const pad = (n) => String(n).padStart(2, '0');
-const clock = (value) => { const d = new Date(ms(value) + SGT_OFFSET); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+const clock = (value) => clockText(ms(value));
 const dateOf = (value) => new Date(ms(value) + SGT_OFFSET).toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 // two times of one text; both get their date when they are not on the same day in Singapore
 const clocks = (a, b) => [a, b].map((value) => (dateOf(a) === dateOf(b) ? clock(value) : `${clock(value)} on ${dateOf(value)}`));

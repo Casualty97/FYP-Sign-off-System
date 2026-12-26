@@ -1,4 +1,5 @@
-# Only for a measurement by hand, never to be merged: every repair after a power cut is cut off once more
+# Only for a measurement by hand, never to be merged: every repair after a power cut is cut off once more, and every rule
+# of the installer is taken out once
 name: CI
 on:
   workflow_dispatch:
@@ -7,15 +8,28 @@ permissions:
 jobs:
   two-cuts:
     strategy:
-      fail-fast: false # and at most 6 at a time, the other checks need runners too
+      fail-fast: false # and not all at a time, the other checks need runners too
       max-parallel: 6
       matrix:
         program: [powershell, pwsh]
         part: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
       - name: Two cuts
         shell: cmd
         run: ${{ matrix.program }} -NoProfile -ExecutionPolicy Bypass -File tests\install\power-cut.test.ps1 -Twice -Part ${{ matrix.part }}/6
+  rules:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - name: Each rule taken out once
+        shell: cmd
+        run: node measure\rules.js ${{ matrix.part }} 8

@@ -67,6 +67,7 @@ const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored
 const { createZipArchive } = require('../../core/zip');
 
 const { readPledgeTopics } = require('../pledgeboard/topics'); // <Jun Kai/>
+const parametersConfigStore = require('../parameters/store'); // <Jun Kai/> the campaign goal of the school impact report
 
 // ==================== 2. MIDDLEWARE FUNCTIONS ====================
 
@@ -369,7 +370,7 @@ router.get('/school-impact/pdf', requireDataExportUnlocked, requestLimit.heavyWo
 function parseMetadata(metadata) {
     if (!metadata || typeof metadata !== 'string') return {};
     try {
-        return JSON.parse(metadata);
+        return Object(JSON.parse(metadata)); // <Jun Kai/> a damaged one can hold the word null
     } catch {
         return {};
     }
@@ -396,11 +397,21 @@ function queryAll(sql, params = []) {
     });
 }
 
+// <Jun Kai start>
+// The goal that staff set under Smart campaign mode in Kiosk Settings: { goal }, or { none } with the reason why there is
+// nothing to measure against, so a built in goal is not printed as theirs while the settings cannot be read
+function readCampaignGoal() {
+    const { enabled, pulseGoal } = parametersConfigStore.readParametersConfig().campaignSettings;
+    if (parametersConfigStore.readNote().builtIn) return { none: 'Not known, the kiosk settings could not be read' };
+    if (enabled !== true) return { none: 'None, Smart campaign is off in Kiosk Settings' };
+    return Number(pulseGoal) > 0 ? { goal: Number(pulseGoal) } : { none: 'None is set in Kiosk Settings' };
+}
+// <Jun Kai end>
+
 async function buildSchoolImpactReport() {
     const topics = readPledgeTopics();
     const topicLabels = new Map(topics.map(topic => [topic.value, topic.label]));
-    const campaignGoal = Number(process.env.PULSE_CAMPAIGN_GOAL || 100);
-    const safeGoal = Number.isFinite(campaignGoal) && campaignGoal > 0 ? campaignGoal : 100;
+    const { goal, none } = readCampaignGoal(); // <Jun Kai/>
 
     const rows = await queryAll(`
         SELECT
@@ -427,7 +438,7 @@ async function buildSchoolImpactReport() {
 
     const report = {
         generatedAt: new Date().toISOString(),
-        campaignGoal: safeGoal,
+        campaignGoal: goal ?? none, // <Jun Kai/>
         stats: {
             feedbackCount: rows.length,
             pledgeCount: 0,
@@ -437,7 +448,7 @@ async function buildSchoolImpactReport() {
             rejectedPledges: 0,
             photoSubmissions: 0,
             pledgesThisMonth: 0,
-            campaignProgressPercent: 0
+            campaignProgressPercent: 'N/A' // <Jun Kai/>
         },
         topicBreakdown: [],
         classParticipation: [],
@@ -507,7 +518,7 @@ async function buildSchoolImpactReport() {
         }
     });
 
-    report.stats.campaignProgressPercent = Math.min(100, Math.round((report.stats.pledgesThisMonth / safeGoal) * 100));
+    if (goal) report.stats.campaignProgressPercent = Math.min(100, Math.round((report.stats.pledgesThisMonth / goal) * 100)); // <Jun Kai/>
     report.topicBreakdown = Array.from(topicCounts.entries())
         .map(([topic, count]) => ({ topic, count }))
         .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic));
@@ -574,7 +585,10 @@ function generateSchoolImpactPDF(report) {
         `Approved pledges: ${report.stats.approvedPledges}`,
         `Pending pledges: ${report.stats.pendingPledges}`,
         `Photo submissions: ${report.stats.photoSubmissions}`,
-        `Campaign progress: ${report.stats.pledgesThisMonth}/${report.campaignGoal} pledges (${report.stats.campaignProgressPercent}%)`
+        // <Jun Kai start>
+        typeof report.campaignGoal === 'number' ? `Campaign progress: ${report.stats.pledgesThisMonth}/${report.campaignGoal} pledges (${report.stats.campaignProgressPercent}%)`
+            : `Pledges this month: ${report.stats.pledgesThisMonth}. Campaign goal: ${report.campaignGoal}`
+        // <Jun Kai end>
     ]);
 
     addSectionLines(lines, 'Common Topics', report.topicBreakdown.length

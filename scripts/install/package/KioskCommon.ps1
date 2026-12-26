@@ -193,8 +193,9 @@ function Get-StampedFolder([string]$Root, [string]$End) {
 # Two facts on the disk say it, and every script reads only these two:
 #   1. The app is closed: its real start file is put away and a stop sign (app-closed.js) stands in its place. The
 #      installer closes the app before the backup, so from then on no visitor can save anything, in any version.
-#   2. The note data\update-unfinished.json: this update has to be taken back. It is written just before the first
-#      database change and deleted just before the new version takes its place.
+#   2. The note data\update-unfinished.json: the database is being changed, so this update has to be taken back. It is
+#      written just before the first change and deleted just before the new version takes its place. An update without a
+#      database change never has one.
 # What the next run does with them (Repair-Leftovers):
 #   no note, app is there      app is the right version: leftovers are cleared and it is opened. The database stays.
 #   no note, app is missing    only the last rename of the update was cut off: it is finished.
@@ -226,9 +227,8 @@ function Get-UnfinishedUpdate([string]$Root) {
     $note = Read-UnfinishedNote $Root
     if (-not $note) { return "an update did not finish, and its note $file cannot be read" }
     $half = "the update to build $($note.to) stopped half way (was the PC turned off?)"
-    # Next to the note the kiosk is always closed. Only an older package, which does not know the note, can have opened it.
-    # When that update did not touch the database, there is only one that can count
-    if ($note.database -and (Test-AppOpen (Join-Path $Root 'app'))) { return "$half, and then an older package opened the kiosk again. A developer has to decide which database counts: the one of now or the backup $($note.backup)" }
+    # next to the note the kiosk is closed. Only something that does not know the note opens it, like an older package
+    if (Test-AppOpen (Join-Path $Root 'app')) { return "$half, and then the kiosk was opened again, as an older package does it. A developer has to decide which database counts: the one of now or the backup $($note.backup)" }
     return "$half, and the version and database from before it still have to be put back: run update.cmd, or install.cmd of a package of build $($note.to) or newer"
 }
 
@@ -251,12 +251,6 @@ function Test-UpdateRunning([string]$Root) {
     try { [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite').Dispose(); return $false } catch { return $true }
 }
 
-# Sign offs that an earlier put back could not copy into the database: one line for each backup folder that holds some
-function Get-MissingSignOffs([string]$Root) {
-    foreach ($f in @(Get-ChildItem -Path (Join-Path $Root 'data\backups\*\NOT-IN-THE-DATABASE.txt') -ErrorAction SilentlyContinue)) {
-        "$(@([IO.File]::ReadAllLines($f.FullName))[0]) See $($f.FullName)"
-    }
-}
 # KEY=value lines of a .env file, the raw text after the = (quotes and all)
 function Read-EnvLines([string]$Path) {
     $values = @{}
@@ -381,9 +375,12 @@ function Merge-Folder([string]$From, [string]$Into, [string]$Aside) {
     Write-Note "$From and $Into both had files: $moved of them were put together$(if ($same) { ", and $same with a name that was taken are in $Aside" })"
 }
 # Deletes an app folder that is not needed any more. Own data that is still in it goes to $KeepIn first, so no path
-# through the installer can delete the photos or the key together with the program files.
+# through the installer can delete the photos, the key or an uploaded picture together with the program files.
 function Remove-AppFolder([string]$Path, [string]$KeepIn, [string]$Root) {
     if (-not (Test-Path -LiteralPath $Path)) { return $true }
+    # the list goes first: a folder without it was cut off in here, so its own pictures are in the other one already
+    $list = Join-Path $Path '.shipped-assets.txt'
+    if (Test-Path -LiteralPath $list) { [void](Copy-UserAssets $Path $KeepIn); Remove-File $list }
     Move-AppData $Path $KeepIn $Root
     return (Remove-Tree $Path)
 }
@@ -690,14 +687,38 @@ function Restore-KioskDatabase([string]$Root, [string]$App, [string]$SqlFile) {
     } finally { Remove-Item -LiteralPath $cnf -Force -ErrorAction SilentlyContinue }
     if ($code -ne 0) { throw "the database copy could not be loaded back (exit code $code)" }
 }
-function Get-AppliedMigrations([string]$Root, [string]$App) {
+# Asks the database with the app's own login and gives the lines back. A question it cannot answer gives no line, and the
+# next one is still asked (--force)
+function Invoke-KioskQuery([string]$Root, [string]$App, [string]$Sql) {
     $m = Get-MySqlPaths $Root
     $login = Get-AppDbLogin $App
     $cnf = New-ClientCnf $login.User $login.Password $login.Port
     try {
-        $out = & $m.Client "--defaults-extra-file=$cnf" '-N' '-B' '-e' "SELECT name FROM ``$($login.Database)``.schema_migrations ORDER BY name" 2>$null
+        $out = & $m.Client "--defaults-extra-file=$cnf" '--force' '-N' '-B' '-e' $Sql $login.Database 2>$null
     } finally { Remove-Item -LiteralPath $cnf -Force -ErrorAction SilentlyContinue }
     return @($out | Where-Object { $_ } | ForEach-Object { "$_".Trim() })
+}
+function Get-AppliedMigrations([string]$Root, [string]$App) { return @(Invoke-KioskQuery $Root $App 'SELECT name FROM schema_migrations ORDER BY name') }
+
+# The tables that visitors write into, and their names in a sentence
+$VisitorTables = [ordered]@{ feedback = 'sign off(s)'; lost_found_reports = 'lost and found report(s)'; pledge_likes = 'like(s)' }
+# The number and the time of the last row in each of them, for the note: "feedback 12 1766700000;pledge_likes 0 0"
+function Get-LastRows([string]$Root, [string]$App) {
+    $sql = foreach ($t in $VisitorTables.Keys) { "SELECT '$t', COALESCE(MAX(id), 0), COALESCE(UNIX_TIMESTAMP(MAX(created_at)), 0) FROM $t;" }
+    return (@(Invoke-KioskQuery $Root $App ($sql -join ' ')) -join ';') -replace "`t", ' '
+}
+# What visitors saved after that, in words. '' when it is nothing, and $null when it cannot be read: that is never "nothing".
+# The time counts as well, because a database that was made new in between starts again with number 1
+function Get-NewerRows([string]$Root, [string]$App, [string]$LastRows) {
+    $after = @{}
+    foreach ($line in @($LastRows -split ';' | Where-Object { $_ })) { $t, $id, $time = $line -split ' '; $after[$t] = "id > $id OR created_at > FROM_UNIXTIME($time)" }
+    $sql = foreach ($t in $VisitorTables.Keys) { "SELECT '$t', COUNT(*), MIN(created_at) FROM $t WHERE $(if ($after[$t]) { $after[$t] } else { 'TRUE' });" }
+    $found = @{}
+    foreach ($line in @(Invoke-KioskQuery $Root $App ($sql -join ' '))) { $t, $count, $first = $line -split "`t"; $found[$t] = [pscustomobject]@{ Count = [int]$count; First = $first } }
+    if (-not $after['feedback'] -or @($after.Keys | Where-Object { -not $found[$_] }).Count) { return $null }
+    $some = @($VisitorTables.Keys | Where-Object { $found[$_] -and $found[$_].Count })
+    if (-not $some.Count) { return '' }
+    return "$(@($some | ForEach-Object { "$($found[$_].Count) $($VisitorTables[$_])" }) -join ', '), the first on $(@($some | ForEach-Object { $found[$_].First } | Sort-Object)[0])"
 }
 
 # Unpacks MySQL beside its place and gives that folder back. The caller renames it, so the folder mysql is always whole or
@@ -714,11 +735,6 @@ function Expand-MySql([string]$Root, [string]$Zip) {
     return $next
 }
 
-# Counts, saves or copies back what visitors saved after a backup (newer-sign-offs.js beside this script has the modes and
-# the exit codes). It runs with the Node.js, the settings and the database module of the given app folder.
-function Invoke-SignOffs([string]$App, [string[]]$Arguments) {
-    return (Invoke-Native (Join-Path $App 'runtime\node\node.exe') (@((Join-Path $PSScriptRoot 'newer-sign-offs.js'), $Arguments[0], '--app', $App) + @($Arguments | Select-Object -Skip 1)))
-}
 
 # ---- Windows items: firewall rule, shortcuts, service ----
 function Get-OwnFirewallRules {

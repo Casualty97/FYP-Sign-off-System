@@ -4,7 +4,7 @@
 // (start-kiosk.cmd, restart-app.bat, startup-monitor.bat, npm start), so none of them can start it on a half changed
 // database, also not in a version that is older than this rule.
 // It says why the kiosk does not start, in the window and in a message box, because the window opens minimised.
-// When the update was cut off before anything was at stake, it puts the real file back and starts the kiosk.
+// When the update was cut off with nothing at stake, it puts the real file back and starts the kiosk.
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
@@ -41,10 +41,11 @@ function look(app) {
         const next = build ? ` of build ${build} or newer: it repairs this first.` : ': it says what to do, because the note of that update cannot be read.';
         return { state: 'blocked', text: `The kiosk was not started: the update${build ? ` to build ${build}` : ''} stopped half way (was the PC turned off?), and the version and database from before it have to be put back first. No visitor can sign off until then. ${how}${next}` };
     }
-    // the repair of a cut uninstall removes this folder, and update.cmd with it: only install.cmd of a package helps
-    for (const needed of [path.join(app, 'backend', '.env'), path.join(app, '..', 'mysql', 'bin', 'mysqld.exe')]) {
-        if (there(needed) === 'gone') return { state: 'blocked', text: `The kiosk was not started: an update or uninstall stopped half way and ${needed} is missing. Run install.cmd of a kiosk package: it repairs this first.` };
-    }
+    // the uninstaller moves the settings, the keys and the photos there first, so a kiosk that starts now would make new ones
+    const kept = path.join(data, 'kept', 'app');
+    if (there(kept) !== 'gone') return { state: 'blocked', text: `The kiosk was not started: an uninstall stopped half way, and settings and photos are in ${kept}. Run uninstall.cmd again to finish it, or install.cmd of a kiosk package to keep the kiosk.` };
+    const mysql = path.join(app, '..', 'mysql', 'bin', 'mysqld.exe');
+    if (there(mysql) === 'gone') return { state: 'blocked', text: `The kiosk was not started: an update stopped half way and ${mysql} is missing. Run install.cmd of a kiosk package: it repairs this first.` };
     return { state: 'ready' };
 }
 
@@ -70,7 +71,7 @@ async function run(app, { box = showBox, say = console.log, wait = (ms) => new P
             let held = null;
             try { fs.renameSync(path.join(app, PUT_AWAY), path.join(app, 'startAll.js')); } catch (error) { held = error; } // takes this file's place in one step
             if (!held) {
-                say('An update or uninstall was cut off before it changed the database: the kiosk starts as before.');
+                say('An update or uninstall was cut off. Nothing has to be put back, so the kiosk starts with the version that is there.');
                 start(path.join(app, 'startAll.js'));
                 return 'started';
             }

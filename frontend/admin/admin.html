@@ -518,7 +518,7 @@
                         </div>
 
                         <div class="ui-pager">
-                            <span><span id="feedback-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="feedback-status" role="status"></span></span>
+                            <span><span id="feedback-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="feedback-status" role="status"></span><span class="ui-pager-status" id="feedback-loading" role="status"></span></span>
                             <span class="ui-pager-buttons">
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="prevFeedbackPage()" id="prev-feedback-btn" disabled>Previous</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="nextFeedbackPage()" id="next-feedback-btn" disabled>Next</button>
@@ -2568,7 +2568,7 @@
                         </div>
 
                         <div class="ui-pager">
-                            <span><span id="archive-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="archive-status" role="status"></span></span>
+                            <span><span id="archive-page-info" aria-live="polite">Loading</span><span class="ui-pager-status" id="archive-status" role="status"></span><span class="ui-pager-status" id="archive-loading" role="status"></span></span>
                             <span class="ui-pager-buttons">
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="prevArchivePage()" id="prev-archive-btn" disabled>Previous</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" onclick="nextArchivePage()" id="next-archive-btn" disabled>Next</button>
@@ -2634,7 +2634,7 @@
                             <label class="ui-search">
                                 <span class="ui-sr-only">Search the audit log</span>
                                 <span class="ui-search-icon" data-fb-icon="search"></span>
-                                <input type="search" id="audit-search-input" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
+                                <input type="search" id="audit-search-input" maxlength="200" placeholder="Search user, action, target or IP" autocomplete="off" oninput="filterAuditLogs()">
                             </label>
                             <button type="button" class="ui-filter" id="audit-date-button" popovertarget="audit-date-pop" aria-haspopup="dialog">
                                 <span data-fb-icon="calendar"></span><span id="audit-date-label">Any date</span>
@@ -3084,7 +3084,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Badge Emails</h2>
-                            <p>The email a visitor gets with each badge.</p>
+                            <p>An email for each badge. The kiosk names the badge in the thank you email instead, so visitors do not see these texts at the moment.</p>
                         </div>
                         <div class="be-actions">
                             <button class="ui-btn ui-btn-secondary" type="button" onclick="loadBadgeEmailTemplates()">Reset</button>
@@ -3318,7 +3318,7 @@
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-consentPrompt">Consent prompt</label>
-                                            <textarea id="param-consentPrompt" class="ui-input pa-textarea" placeholder="Consent message..." maxlength="500" rows="3"></textarea>
+                                            <textarea id="param-consentPrompt" class="ui-input pa-textarea" placeholder="Your feedback helps us create a more sustainable future. Your responses will be kept confidential." maxlength="500" rows="3"></textarea>
                                             <span class="ui-help">Text under the title of the consent screen</span>
                                         </div>
                                         <div class="ui-field">
@@ -3338,7 +3338,7 @@
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-detailsPrompt">Details prompt</label>
-                                            <textarea id="param-detailsPrompt" class="ui-input pa-textarea" placeholder="Details prompt..." maxlength="500" rows="3"></textarea>
+                                            <textarea id="param-detailsPrompt" class="ui-input pa-textarea" placeholder="Please provide your details so we can track your contributions." maxlength="500" rows="3"></textarea>
                                             <span class="ui-help">Text under the title of the details screen</span>
                                         </div>
                                     </div>
@@ -3352,7 +3352,8 @@
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-nameMinLength">Name minimum length</label>
-                                            <input type="number" id="rule-nameMinLength" class="ui-input" min="0" max="50" step="1">
+                                            <input type="number" id="rule-nameMinLength" class="ui-input" min="0" max="2" step="1">
+                                            <span class="ui-help">2 or less, because some names have two letters</span>
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-nameMaxLength">Name maximum length</label>
@@ -3374,7 +3375,7 @@
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-feedbackPrompt">Feedback prompt</label>
-                                            <textarea id="param-feedbackPrompt" class="ui-input pa-textarea" placeholder="Feedback prompt..." maxlength="500" rows="3"></textarea>
+                                            <textarea id="param-feedbackPrompt" class="ui-input pa-textarea" placeholder="Share your thoughts on our sustainability initiatives." maxlength="500" rows="3"></textarea>
                                             <span class="ui-help">Text under the title of the questions screen</span>
                                         </div>
                                     </div>
@@ -3396,7 +3397,7 @@
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-pledgePrompt">Pledge prompt</label>
-                                            <textarea id="param-pledgePrompt" class="ui-input pa-textarea" placeholder="Pledge prompt..." maxlength="500" rows="3"></textarea>
+                                            <textarea id="param-pledgePrompt" class="ui-input pa-textarea" placeholder="Would you like to make a pledge to support sustainability?" maxlength="500" rows="3"></textarea>
                                             <span class="ui-help">Text under the title of the pledge screen</span>
                                         </div>
                                         <!-- <Jun Kai start> Zihan's Pledges per visitor in the kit look, like the fields around it -->
@@ -3454,7 +3455,7 @@
                                 </div>
                                 <div class="ui-card-body" id="content-tab">
                                     <h4 class="pa-subhead">Pledge examples</h4>
-                                    <p class="ui-help pa-subhead-help">Three example pledge lines. The pledge screen shows the Smart Pledge Coach in their place at the moment. Campaign examples are in <button type="button" class="ui-link" onclick="showParameterStep('campaign', true)">Smart campaign mode</button>.</p>
+                                    <p class="ui-help pa-subhead-help">Three example pledge lines. They are saved, but the pledge screen does not show them at the moment. Campaign examples are in <button type="button" class="ui-link" onclick="showParameterStep('campaign', true)">Smart campaign mode</button>.</p>
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-pledgeExample1">Pledge example 1</label>
@@ -3521,8 +3522,8 @@
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-maxPhotoFileSizeMb">Max photo file size (MB)</label>
-                                            <input type="number" id="rule-maxPhotoFileSizeMb" class="ui-input" min="1" max="100" step="1">
-                                            <span class="ui-help">Largest photo a visitor can upload</span>
+                                            <input type="number" id="rule-maxPhotoFileSizeMb" class="ui-input" min="5" max="100" step="1">
+                                            <span class="ui-help">Largest photo the kiosk takes or a visitor uploads, 5 or more</span>
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="rule-allowedPhotoFormats">Allowed photo formats</label>
@@ -3539,7 +3540,7 @@
                                         <div class="ui-field">
                                             <label class="ui-label" for="param-gifOverlaySpeed">GIF overlay speed</label>
                                             <input type="number" id="param-gifOverlaySpeed" class="ui-input" min="0.25" max="4" step="0.25" placeholder="1">
-                                            <span class="ui-help">Playback speed of animated GIF overlays. 1 is normal, 2 is twice as fast.</span>
+                                            <span class="ui-help">Saved, but not used by the kiosk at the moment: an animated overlay plays at its own speed.</span>
                                         </div>
                                     </div>
                                 </div>
@@ -3552,22 +3553,22 @@
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field">
                                             <label class="ui-label" for="param-thankYouTitle">Thank you title</label>
-                                            <input type="text" id="param-thankYouTitle" class="ui-input" placeholder="e.g., Thank You! ☀️" maxlength="100">
+                                            <input type="text" id="param-thankYouTitle" class="ui-input" placeholder="Thank You! ☀️" maxlength="100">
                                             <span class="ui-help">Title of the thank you screen</span>
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="param-thankYouSubtitle">Thank you subtitle</label>
                                             <input type="text" id="param-thankYouSubtitle" class="ui-input" placeholder="e.g., Your feedback makes a difference" maxlength="200">
-                                            <span class="ui-help">Shown instead of the message when the message is empty</span>
+                                            <span class="ui-help">Takes the place of the message below when that one is empty</span>
                                         </div>
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-thankYouMessage">Thank you message</label>
-                                            <textarea id="param-thankYouMessage" class="ui-input pa-textarea" placeholder="Main thank you message..." maxlength="500" rows="3"></textarea>
-                                            <span class="ui-help">Main message under the title</span>
+                                            <textarea id="param-thankYouMessage" class="ui-input pa-textarea" placeholder="Your feedback has been recorded and a new leaf has been added to our digital tree!" maxlength="500" rows="3"></textarea>
+                                            <span class="ui-help">Under the title. After a sign off the kiosk writes the earned badge there instead, so visitors do not see this text or the subtitle at the moment</span>
                                         </div>
                                         <div class="ui-field ui-field-wide">
                                             <label class="ui-label" for="param-thankYouFooter">Thank you footer</label>
-                                            <textarea id="param-thankYouFooter" class="ui-input pa-textarea" placeholder="Thank you message..." maxlength="500" rows="3"></textarea>
+                                            <textarea id="param-thankYouFooter" class="ui-input pa-textarea" placeholder="Thank you for contributing to our sustainability journey at Republic Polytechnic!" maxlength="500" rows="3"></textarea>
                                             <span class="ui-help">Last message at the bottom of the screen</span>
                                         </div>
                                     </div>
@@ -3578,10 +3579,10 @@
 
                             <!-- Step 8: Email (was the Email Content tab, with the two email switches) -->
                             <section class="ui-card pa-group" id="pa-group-email" data-pa-group="email" data-pa-name="Email" hidden>
-                                <div class="ui-card-header"><div><h3>Step 8 of 8: Email</h3><p>The photo email a visitor gets after finishing.</p></div></div>
+                                <div class="ui-card-header"><div><h3>Step 8 of 8: Email</h3><p>The email a visitor gets after finishing.</p></div></div>
                                 <div class="ui-card-body" id="email-tab">
                                     <div class="pa-settings">
-                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Photo thank you email</strong><small>Send the visitor photo email after the feedback is saved</small></span><span class="ui-switch"><input type="checkbox" id="flag-thankYouEmailEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Photo thank you email</strong><small>Put the visitor's photo into the email. Off: the email goes out without the photo, or not at all when the badge details are off too</small></span><span class="ui-switch"><input type="checkbox" id="flag-thankYouEmailEnabled"><span class="ui-switch-track"></span></span></label>
                                         <label class="pa-setting"><span class="pa-setting-text"><strong>Badge details in the email</strong><small>Include the earned badge in the combined thank you email</small></span><span class="ui-switch"><input type="checkbox" id="flag-badgeEmailEnabled"><span class="ui-switch-track"></span></span></label>
                                     </div>
                                     <div class="ui-form-grid pa-form">
@@ -3609,7 +3610,7 @@
                                             <input type="text" id="param-footerNote" class="ui-input" maxlength="220">
                                         </div>
                                     </div>
-                                    <p class="ui-note">The badge message itself is in <button type="button" class="ui-link" onclick="showPage('badge-email-templates')">Badge Emails</button>.</p>
+                                    <p class="ui-note">The kiosk writes the badge part itself. Visitors do not see the texts of <button type="button" class="ui-link" onclick="showPage('badge-email-templates')">Badge Emails</button> at the moment.</p>
                                 </div>
                             </section>
 
@@ -3670,7 +3671,7 @@
 
                             <!-- Behind the scenes: Smart campaign mode (was part of the Consent & Pledge Text tab) -->
                             <section class="ui-card pa-group" id="pa-group-campaign" data-pa-group="campaign" data-pa-name="Smart campaign mode" hidden>
-                                <div class="ui-card-header"><div><h3>Behind the scenes: Smart campaign mode</h3><p>When it is on, the kiosk uses the campaign pledge examples, tree subtitle, pulse goal and campaign alerts on the dashboard.</p></div></div>
+                                <div class="ui-card-header"><div><h3>Behind the scenes: Smart campaign mode</h3><p>When it is on, the 2D tree, the pulse page, the dashboard alerts and the School Impact Report use the campaign. The campaign cycle and the pledge examples are saved, but shown nowhere at the moment.</p></div></div>
                                 <div class="ui-card-body">
                                     <div class="pa-settings">
                                         <label class="pa-setting">
@@ -3794,7 +3795,6 @@
                                     <div class="pa-device"><div class="pa-screen"><div class="pa-screen-card">
                                         <h4 class="pa-screen-title">Make Your Pledge</h4>
                                         <p class="pa-screen-text" data-pa-text="pledge"></p>
-                                        <div class="pa-screen-coach"><strong data-pa-text="coach"></strong><span>Make your pledge easier to act on</span></div>
                                         <div class="pa-screen-field"><span>Your pledge <em data-pa-text="pledge-need"></em></span><i data-pa-text="pledge-rule"></i></div>
                                         <p class="pa-screen-small" data-pa-show="pledge-topic">A topic must be picked</p>
                                         <span class="pa-screen-btn">Next</span>
@@ -3820,10 +3820,10 @@
                                     <div class="pa-device"><div class="pa-screen"><div class="pa-screen-card">
                                         <span class="pa-screen-icon" data-fb-icon="tree"></span>
                                         <h4 class="pa-screen-title pa-screen-green" data-pa-text="thanks-title"></h4>
-                                        <p class="pa-screen-text pa-screen-green" data-pa-text="thanks-message"></p>
+                                        <p class="pa-screen-text pa-screen-green">Your feedback has been recorded. You earned Feedback Contributor, and your name will appear on the digital tree as a classic feedback leaf.</p>
                                         <p class="pa-screen-small" data-pa-text="thanks-footer"></p>
                                     </div></div></div>
-                                    <p class="pa-preview-note" data-pa-show="thanks-subtitle">The message is empty, so the subtitle is shown in its place.</p>
+                                    <p class="pa-preview-note">The kiosk writes the earned badge under the title. Your message and subtitle are not seen there at the moment.</p>
                                 </div>
 
                                 <div class="pa-preview-block" data-pa-preview="email" hidden>
@@ -3832,12 +3832,13 @@
                                         <p class="pa-mail-from">From <span data-pa-text="mail-from"></span></p>
                                         <p data-pa-text="mail-greeting"></p>
                                         <p data-pa-text="mail-intro"></p>
-                                        <div class="pa-mail-photo">Your photo</div>
+                                        <div class="pa-mail-photo" data-pa-show="mail-photo">Your photo</div>
                                         <p class="pa-mail-badge" data-pa-show="mail-badge">Badge earned: Feedback Contributor</p>
                                         <p data-pa-text="mail-closing"></p>
                                         <p class="pa-mail-footer" data-pa-text="mail-footer"></p>
                                     </div></div>
-                                    <p class="pa-preview-note" data-pa-show="mail-off">The photo thank you email is off, so visitors do not get this email.</p>
+                                    <p class="pa-preview-note" data-pa-show="mail-off">The photo thank you email and the badge details are off, so visitors get no email.</p>
+                                    <p class="pa-preview-note" data-pa-show="mail-no-photo">The photo thank you email is off, so the email goes out without the visitor's photo. An introduction in your own words is sent as it is: take out what it says about a photo.</p>
                                     <p class="pa-preview-note" data-pa-show="mail-on">Shown for a sample visitor called Alex. Empty boxes use the kiosk's default text.</p>
                                 </div>
 
