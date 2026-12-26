@@ -19,6 +19,7 @@ const HISTORY_TYPES = {
     hibernate: ['Hibernated the PC (Stop button)', 'warn', 'power'],
     off: ['Off hours started (recorded)', 'warn', 'schedule'], on: ['On hours started', 'ok', 'schedule'],
     start: ['Starting the kiosk', 'muted', 'schedule'], 'start-ok': ['Kiosk started', 'ok', 'schedule'], 'start-failed': ['Kiosk start failed', 'down', 'schedule'],
+    opened: ['Kiosk page opened', 'ok', 'schedule'], closed: ['Kiosk page closed', 'warn', 'schedule'],
     mode: ['Mode changed', 'muted', 'schedule'], history: ['Older History not readable', 'warn', 'schedule']
 };
 

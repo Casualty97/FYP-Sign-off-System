@@ -190,20 +190,20 @@ jobs:
         id: tests
         run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
 
-  # The same tests on Windows, the system of the kiosk PC. On a pull request only when it touches the servers or the tests
+  # The same tests on Windows, the system of the kiosk PC. They start at once: waiting for the list of changed areas made
+  # them the last ones of nearly every run
   unit-windows:
-    needs: [changes]
-    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     runs-on: windows-latest
     timeout-minutes: 15
     outputs:
       part1: ${{ steps.tests.outputs.part1 }}
       part2: ${{ steps.tests.outputs.part2 }}
       part3: ${{ steps.tests.outputs.part3 }}
+      part4: ${{ steps.tests.outputs.part4 }}
     steps:
       - uses: actions/checkout@v7
         with:

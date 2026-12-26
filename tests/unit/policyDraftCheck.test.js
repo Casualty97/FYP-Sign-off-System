@@ -77,7 +77,7 @@ test('Manual mode and an automation that is off never warn', () => {
     const change = { kind: 'toggle', id: 1, is_active: false };
     const manual = check(saved, change, { ...AUTO, readMode: () => 'manual' });
     assert.equal(manual.closesNow, false);
-    assert.equal(manual.manual, true);
+    assert.equal(manual.mode, 'manual');
     assert.equal(manual.days, null);
     assert.equal(check(saved, change, { ...AUTO, env: { KIOSK_AUTOMATION: 'off' } }).closesNow, false);
 });
