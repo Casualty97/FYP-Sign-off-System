@@ -110,9 +110,10 @@ const maintenanceImpact = (() => {
     // the end. A sign off that was saved, or a path check that passed, shows that the database answered by then.
     function unseen(a, signOffsKnown, looked, soFar, ctx) {
         const out = [], by = ', so the database answered again by then.', time = ' in ' + looked + ' after the last failed check (' + ctx.clock(Date.parse(a.end)) + ')' + soFar + '.';
-        const pass = a.walksKnown ? a.firstPassedOldSave || a.firstPassedCheck : null, sign = proofIn(a, signOffsKnown);
+        const pass = a.walksKnown ? a.firstPassedOldSave || a.firstPassedCheck : null, sign = signOffsKnown ? a.firstSignOff : null;
         // without the time it was saved only the time it came in is known
         if (sign) out.push(a.savedAt ? 'A visitor sign off was saved ' + ctx.at(Date.parse(a.savedAt)) + by : 'A visitor sign off that came in ' + ctx.at(Date.parse(sign.at)) + ' was saved, so the database answered again.');
+        else if (a.alone) out.push(plural(a.alone, 'visitor sign off') + be(a.alone) + ' saved' + time);
         else if (signOffsKnown) out.push(none(a.alone !== null, 'saved visitor sign off') + time + missed(a));
         if (pass) out.push('The visitor path check passed ' + ctx.at(Date.parse(pass.at)) + by);
         else if (a.walksKnown) out.push('No passed visitor path check is recorded' + time);
@@ -121,8 +122,6 @@ const maintenanceImpact = (() => {
     }
 
     const missed = (a) => (a.alone === null ? ' The saved feedback could not be read, so one can be missing here.' : '');
-    // the first proof, when it can be told. The proof of a saved feedback stands also when the journeys of this hour are not known
-    const proofIn = (a, known) => (known || (a.firstSignOff && a.firstSignOff.alone) ? a.firstSignOff : null);
 
     // The sign offs before the first proof that were neither proof nor a failed save, as one more sentence each. They also
     // stand behind "no sign off was saved ...", which only speaks of sign offs that were answered in time
@@ -146,14 +145,15 @@ const maintenanceImpact = (() => {
         const signOffsKnown = a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok';
         if (a.endKnown === false) return unseen(a, signOffsKnown, fresh ? 'the first minute' : looked, hour ? '' : ' so far', ctx);
         // "The first" only when nothing else can have been first
-        const f = proofIn(a, signOffsKnown), The = a.savedOnlyBefore || a.unknownBefore || a.alone || a.alone === null ? 'A' : 'The first', more = between(a, f), ends = (fresh ? ' yet since it ended.' : ' in ' + looked + ' after it ended' + (hour ? '' : ' so far') + '.');
-        if ((signOffsKnown || f) && r.server === 'kiosk') {
+        const f = signOffsKnown ? a.firstSignOff : null, The = a.savedOnlyBefore || a.unknownBefore || a.alone || a.alone === null ? 'A' : 'The first', more = between(a, f);
+        const time = fresh ? ' since it ended' : ' in ' + looked + ' after it ended' + (hour ? '' : ' so far'), ends = (fresh ? ' yet' : '') + time + '.';
+        if (signOffsKnown && r.server === 'kiosk') {
             // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again
             const failed = a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed before it.' : '', clean = a.savedOnlyBefore ? ' without a problem' : '';
             if (f && f.via === 'wall') out.push('A visitor\'s leaf reached a wall screen ' + after(f) + '. The wall screens load their leaves from the kiosk server.' + failed + more);
             else if (f) out.push(The + ' sign off through the kiosk server was saved ' + after(f) + '.' + failed + more);
-            else out.push((a.unknownBefore && !clean ? 'No sign off is known to have gone through the kiosk server or reached a wall screen' : none(a.alone !== null, 'sign off through the kiosk server' + clean + ' and no new leaf on a wall screen')) + ends + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more +
-                (a.alone ? ' ' + plural(a.alone, 'sign off') + be(a.alone) + ' saved in that time, but through which server is not on record.' : missed(a)));
+            // whether the leaf of such a sign off reached a wall screen is not looked up here, so nothing is said about it
+            else out.push((a.alone ? plural(a.alone, 'sign off') + be(a.alone) + ' saved' + time + ', but through which server is not on record.' : (a.unknownBefore && !clean ? 'No sign off is known to have gone through the kiosk server or reached a wall screen' : none(a.alone !== null, 'sign off through the kiosk server' + clean + ' and no new leaf on a wall screen')) + ends + missed(a)) + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
         } else if (r.server !== 'kiosk' && (signOffsKnown || a.firstAlone)) {
             if (f) {
                 const mail = f.email === 'sent' ? ', and the thank you email was sent' : f.email === 'failed' ? ', but the thank you email failed' : '';

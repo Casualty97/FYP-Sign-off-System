@@ -3,10 +3,10 @@
 // The impact receipt of an incident (section 5 of the incident file, sent as file.impact by
 // GET /api/admin/maintenance/incident-file/:id): what visitors met while the incident was open, and what proves the
 // kiosk worked again after it closed. It only counts what was recorded, from the same saved rows the live twin plays
-// back (playback.js): the feedback submissions (submission_traces), the saved feedback that has no such row
-// (trace/bothSides.js), the snapshots of the opening state and the tablets (maintenance_snapshots) and the visitor path
-// check walks (maintenance_checks). It never guesses how many visitors would have come: a quiet stretch and a broken one
-// both save nothing, so a "missed visitors" number would be a guess.
+// back (playback.js): the feedback submissions (submission_traces), the snapshots of the opening state and the tablets
+// (maintenance_snapshots) and the visitor path check walks (maintenance_checks). It never guesses how many visitors
+// would have come: a quiet stretch and a broken one both save nothing, so a "missed visitors" number would be a guess.
+// A saved feedback that has no such row is counted as well (trace/bothSides.js).
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
 const { saveState } = require('../trace/saveState');
@@ -196,13 +196,6 @@ function proofOf(r, kioskOnly, anySave = false) {
     return kioskAt !== null && (wallAt === null || kioskAt <= wallAt) ? { at: kioskAt, via: 'kiosk', row: r } : { at: wallAt, via: 'wall', row: r };
 }
 
-// The two things that a saved feedback without a journey proves (rows of bothSides.savedAlone). After a kiosk server incident:
-// a wall screen loaded its leaf from the kiosk server. A load from before the save is of an older sign off with this number.
-// After a database outage whose end nobody saw: the database saved again. In general it proves nothing about the visitor,
-// because nobody knows whether the answer came
-const aloneProofs = (f, kioskOnly, anySave) => (kioskOnly ? f.walls.filter((at) => at >= f.t).map((at) => ({ at, via: 'wall' })) : anySave ? [{ at: f.t, via: null }] : [])
-    .map((p) => ({ ...p, row: { committed_at: f.t }, alone: f }));
-
 // when the save test of a walk ran (saveCheck.js testedAt, carried by checksLog.js and playback.js); null for a walk
 // saved before that was recorded
 const testedAtOf = (walk) => {
@@ -225,7 +218,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
     const inWindow = (t) => t >= win.from && t <= win.to;
     // a read that reached its limit before it got to this time says nothing about it. The saved side is read newest first
     const journeys = data && Array.isArray(data.journeys) && !(data.journeysCut && data.journeysCut < win.from) ? data.journeys : null;
-    const saved = journeys && data.saved && !(data.saved.cut > win.to) ? data.saved : null;
+    const kept = journeys && data.saved && !(data.saved.cut > win.to) ? data.saved : null;
     const walks = data && Array.isArray(data.walks) ? data.walks : [];
     const readable = visitorsState(journeys, recordedFrom, win.from, now);
     const noRows = (test) => !journeys.some((r) => test(r.t));
@@ -249,8 +242,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         // null unless the visitors state is 'ok'
         during: known ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
         // the same stretch counted from both tables (bothSides.stretch), whatever the visitors state is. null: one was not read
-        both: saved ? { ...stretch(journeys, saved.rows, win.from, win.to, { waiting: notRecorded, now: tracing ? now : null }),
-            cut: Boolean((data.journeysCut && data.journeysCut <= win.to) || (saved.cut && saved.cut >= win.from)) } : null,
+        both: kept && { ...stretch(journeys, kept.rows, win.from, win.to, { waiting: notRecorded, now: tracing ? now : null }),
+            cut: Boolean((data.journeysCut && data.journeysCut <= win.to) || (kept.cut && kept.cut >= win.from)) },
         // sign offs on top of these that could not be recorded, and whether there may be more of them
         notRecorded: known ? notRecorded : 0,
         databaseDown: known && databaseDown,
@@ -269,14 +262,14 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const later = (t) => t > end && t <= win.afterTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
         const readableAfter = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
-        const lateSaved = data && (data.savedAfter === undefined ? data.saved : data.savedAfter);
-        const alone = journeys && lateSaved ? aloneOf(journeys, lateSaved.rows).sort((a, b) => a.t - b.t) : null;
-        const proofs = (readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)) : []).concat((alone || []).flatMap((f) => aloneProofs(f, kioskOnly, !endKnown)));
-        const firstSaved = proofs.filter((p) => p && later(p.at)).sort((a, b) => a.at - b.at)[0] || null;
-        const aloneAfter = alone && alone.filter((f) => later(f.t) && !(firstSaved && (f === firstSaved.alone || f.t >= firstSaved.at)));
+        const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
+        const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
+        // saved without a journey after the end and before the first proof, oldest first. null: it was not read
+        const late = data && (data.savedAfter === undefined ? data.saved : data.savedAfter);
+        const alone = journeys && late && !(late.cut > end) ? aloneOf(journeys, late.rows).filter((f) => later(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t) : null;
         // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
         // The same when one that came before the proof is not in the records: it may be the first
-        const signOffsKnown = readableAfter && Boolean((firstSaved && !firstSaved.alone) || !data.afterCut) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
+        const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
@@ -289,10 +282,10 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok' && reached(w)).sort((a, b) => a.t - b.t) : [];
         const firstPass = walksKnown ? passes.find((w) => savedAfter(w, end)) || null : null;
         const oldSave = passes.find((w) => !savedAfter(w, end) && (!firstPass || w.t < firstPass.t)) || null;
-        const savedMs = firstSaved ? msOf(firstSaved.row.committed_at) : null;
+        const saved = firstSaved ? msOf(firstSaved.row.committed_at) : null;
         out.after = {
             end: new Date(end).toISOString(),
-            ...(endKnown ? {} : { endKnown: false, savedAt: savedMs === null ? null : new Date(savedMs).toISOString() }),
+            ...(endKnown ? {} : { endKnown: false, savedAt: saved === null ? null : new Date(saved).toISOString() }),
             lookedMs: win.afterTo - end,
             // whether the path check part was recorded at all, so "none passed" can be told from "not known"
             walksKnown,
@@ -302,12 +295,10 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             unknownBefore: before(unknownRow),
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
             savedOnlyBefore: before((r) => savedOnly(r) && !(firstSaved && r === firstSaved.row)),
-            // saved without a journey after the end and before the first proof: how many, and the first of them. null: not read
-            alone: aloneAfter && aloneAfter.length,
-            firstAlone: aloneAfter && aloneAfter.length ? { at: new Date(aloneAfter[0].t).toISOString(), afterMs: aloneAfter[0].t - end } : null,
-            // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen). alone: the
-            // proof is a saved feedback without a journey, so it stands also when the journeys of this hour are not known
-            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via, alone: Boolean(firstSaved.alone) } : null,
+            alone: alone && alone.length,
+            firstAlone: alone && alone.length ? { at: new Date(alone[0].t).toISOString(), afterMs: alone[0].t - end } : null,
+            // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
+            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null,
             // a pass before that one whose save test ran before the end (testedAt), or at a time not recorded (null)
             firstPassedOldSave: oldSave ? { at: new Date(oldSave.t).toISOString(), afterMs: oldSave.t - end, testedAt: testedAtOf(oldSave) === null ? null : new Date(testedAtOf(oldSave)).toISOString() } : null

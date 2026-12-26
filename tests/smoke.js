@@ -194,6 +194,10 @@ async function archiveStep(cookie) {
     const [vipUser] = await conn.query('INSERT INTO users (name, visit_count, created_at, last_visit) VALUES (?, 1, ?, ?)', [vipName, old, old]);
     vipUserId = vipUser.insertId;
     const [vipFeedback] = await conn.query("INSERT INTO feedback (user_id, comment, metadata, data_retention, created_at, is_active) VALUES (?, ?, '{}', 'longterm', ?, 1)", [vipUserId, `Vip smoke pledge ${stamp}`, old]);
+    // the file of an incident of that minute counts both saved ones: this one has no journey, and the journey of the first one is of today
+    const [past] = await conn.query("INSERT INTO incidents (fingerprint, detector, kind, subject, severity, status, title, opened_at, last_seen_at, resolved_at) VALUES ('smoke', 'path', 'step', 'save', 'warning', 'resolved', 'Smoke', ?, ?, ?)", [new Date(old - 60000), old, new Date(+old + 60000)]);
+    await expect('GET /api/admin/maintenance/incident-file/:id counts the saved feedback without a journey', `${BASE}/api/admin/maintenance/incident-file/${past.insertId}`, (r) => r.body && r.body.success === true && !!r.body.file.impact.both && r.body.file.impact.both.alone === 2 || `impact=${JSON.stringify(r.body && r.body.file && r.body.file.impact).slice(0, 300)}`, { headers: { cookie } });
+    await conn.query('DELETE FROM incidents WHERE id = ?', [past.insertId]);
 
     // running totals before the delete: the deleted rows go into deleted_record_counts, so the kiosk count must not drop
     const tallyOf = async () => Object.fromEntries((await conn.query('SELECT kind, SUM(record_count) AS n FROM deleted_record_counts GROUP BY kind'))[0].map((t) => [t.kind, Number(t.n)]));

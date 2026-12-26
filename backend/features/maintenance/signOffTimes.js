@@ -232,8 +232,7 @@ async function forStretch(incident, receipt, data, win, {
     // the read stopped at its row limit, some sign offs are not in the records, or rows that waited for the database can be
     // lost, so not all of them were timed: a usual time of the others rules nothing out
     const untimed = base.cut ? ' The read stopped at its row limit, so the later sign offs were not timed.'
-        : receipt.notRecorded || (receipt.both && receipt.both.alone) ? ' Some sign offs are not in the records, so they were not timed.'
-            : receipt.both === null ? ' Not all records of this time could be read, so some sign offs may be missing here, and those were not timed.'
+        : receipt.notRecorded ? ' Some sign offs are not in the records, so they were not timed.'
             : receipt.databaseDown ? ' The database was down in this time, so some sign offs may be missing here, and those were not timed.' : '';
     const unseen = { 'ruled-out': 'not-checked', 'not-widespread': 'not-widespread' };
     if (untimed) causes = causes.map((c) => (unseen[c.verdict] ? { ...c, verdict: unseen[c.verdict], because: c.because + untimed } : c));

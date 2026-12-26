@@ -20,21 +20,16 @@ const whole = (ms) => Math.floor(ms / SEC) * SEC; // created_at has whole second
 // The saved feedback of a stretch that has no journey of its own, newest first. The two last conditions of the first bracket are
 // sameSignOff() in signOffNow.js: a journey of another time belongs to an older sign off with the same number. Rows of the test
 // data script have no metadata until an admin approves the pledge (pledgeboard/routes.js), and a real one never begins with that key
-const ALONE_SQL = `SELECT f.id, f.created_at, t.received_at AS other_at, t.wall2d_at, t.wall3d_at,
-        CASE WHEN f.metadata IS NULL OR f.metadata LIKE '{"pledgeStatus"%' THEN 'none' WHEN f.metadata LIKE '%"device":"save-check"%' THEN 'check' ELSE 'visitor' END AS meta
+const ALONE_SQL = `SELECT f.id, f.created_at, CASE WHEN f.metadata IS NULL OR f.metadata LIKE '{"pledgeStatus"%' THEN 'none' WHEN f.metadata LIKE '%"device":"save-check"%' THEN 'check' ELSE 'visitor' END AS meta
     FROM feedback f LEFT JOIN submission_traces t ON t.feedback_id = f.id
     WHERE f.created_at BETWEEN ? AND ?
       AND (t.received_at IS NULL OR f.created_at > t.committed_at + INTERVAL 2 SECOND OR f.created_at <= t.received_at - INTERVAL 1 DAY)
     ORDER BY f.created_at DESC, f.id DESC LIMIT ?`;
 
-// Gives { rows: [{ id, t, walls }], cut }. walls: when a wall screen loaded its leaf (wallWatch.js writes that also without a
-// journey). cut: null, or how far back a read that reached its limit got
+// Gives { rows: [{ id, t }], cut }. cut: null, or how far back a read that reached its limit got
 async function savedAlone(from, to, run) {
     const rows = await run(ALONE_SQL, [new Date(whole(from)), new Date(to), MAX]);
-    return {
-        rows: rows.filter((r) => r.meta === 'visitor').map((r) => ({ id: r.id, t: +r.created_at, walls: r.other_at ? [] : [r.wall2d_at, r.wall3d_at].filter(Boolean).map(Number) })),
-        cut: rows.length >= MAX ? +rows[rows.length - 1].created_at : null
-    };
+    return { rows: rows.filter((r) => r.meta === 'visitor').map((r) => ({ id: r.id, t: +r.created_at })), cut: rows.length >= MAX ? +rows[rows.length - 1].created_at : null };
 }
 
 // A late save writes its row and then deletes the older one without a number (traceStore.savedLate). When that delete is lost, one
