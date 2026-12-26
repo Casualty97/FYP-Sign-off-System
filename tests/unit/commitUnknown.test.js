@@ -80,7 +80,7 @@ function save(how, ...answers) {
 }
 
 // A clock that stands still while the code works and jumps to the next timer when all of it waits, so a time is exact on any
-// computer. Gives run(promise): the end of the promise
+// computer. An answer has to come at once, inside query(). Gives run(promise): the end of the promise
 function standingClock(t) {
     let now = 0;
     const timers = new Set();
@@ -184,33 +184,38 @@ test('a row with another mark belongs to another visitor who got the same id aft
     assert.equal(await commitCheck.find(() => { throw new Error('no socket'); }, MINE, { forMs: 20, everyMs: 5, askMs: 20 }), null);
 });
 
-test('however many are not known, the server has one question open at a time and forgets none', async () => {
+test('however many are not known, the server has one question open at a time and forgets none', async (t) => {
+    const run = standingClock(t), wait = (ms) => run(new Promise((resolve) => { setTimeout(resolve, ms); }));
+    commitCheck.LIMITS.later = { ...KIOSK.later };
     let away = true, open = 0, most = 0;
     const connect = () => {
         most = Math.max(most, ++open);
-        return { on() {}, query(sql, [id], callback) { if (!away) setImmediate(callback, null, [{ metadata: `{"saveId":"m-${id}"}` }]); }, stream: { destroy() { open--; } } };
+        return { on() {}, query(sql, [id], callback) { if (!away) callback(null, [{ metadata: `{"saveId":"m-${id}"}` }]); }, stream: { destroy() { open--; } } };
     };
-    commitCheck.LIMITS.later.askMs = 5;
-    const all = Array.from({ length: 30 }, (_, i) => commitCheck.follow(connect, { feedbackId: i + 1, saveId: 'm-' + (i + 1) }));
     let ended = 0;
-    for (const commit of all) commit.end.then(() => { ended++; });
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    const thirty = () => Array.from({ length: 30 }, async (_, i) => {
+        const answer = await commitCheck.follow(connect, { feedbackId: i + 1, saveId: 'm-' + (i + 1) }).end;
+        ended++;
+        return answer;
+    });
+    const all = Promise.all(thirty());
+    await wait(10 * 60 * 1000);
     assert.deepEqual([most, ended], [1, 0]);
     away = false;
-    assert.deepEqual(await Promise.all(all.map((commit) => commit.end)), Array(30).fill('saved'));
+    assert.deepEqual(await run(all), Array(30).fill('saved'));
     assert.deepEqual([most, open], [1, 0]);
-    // and each one ends by itself when MySQL never comes back
+    // and each one ends by itself when MySQL never comes back: at its first question after 15 minutes, and one round of
+    // 30 questions without an answer takes 5 minutes and 2 seconds
     away = true;
-    commitCheck.LIMITS.later.forMs = 20;
-    assert.deepEqual(await Promise.all(all.map((commit, i) => commitCheck.follow(connect, { feedbackId: i + 1, saveId: 'm-' + (i + 1) }).end)), Array(30).fill(null));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    const from = performance.now();
+    assert.deepEqual(await run(Promise.all(thirty())), Array(30).fill(null));
+    const minutes = (performance.now() - from) / 60000;
+    assert.ok(minutes >= 15 && minutes < 20.1, minutes + ' minutes');
     assert.deepEqual([most, open], [1, 0]);
     // and nothing runs on when nobody is left
-    const { setTimeout: real } = global, made = [];
-    global.setTimeout = (fn, ms, ...more) => { made.push(ms); return real(fn, ms, ...more); };
-    await new Promise((resolve) => real(resolve, 40));
-    global.setTimeout = real;
-    assert.deepEqual(made, []);
+    const made = setTimeout.mock.callCount();
+    await wait(60 * 60 * 1000);
+    assert.equal(setTimeout.mock.callCount(), made + 1, 'only the timer of this wait');
 });
 
 test('whoever finds the answer first tells it, and each question gives its own answer', async (t) => {

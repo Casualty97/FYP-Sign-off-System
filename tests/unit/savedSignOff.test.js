@@ -613,6 +613,13 @@ test('a second write that hangs counts as not in the records until it is in', as
     end();
     await second;
     assert.equal(count(), 0);
+    // a note that only adds to a row leaves the sign off in the records, and a row after it counts again
+    const note = write(() => new Promise((resolve) => { end = resolve; }), true);
+    assert.equal(count(), 0);
+    end();
+    await note;
+    write(() => new Promise(() => {}));
+    assert.equal(count(), 1);
 });
 
 test('a row whose write fails is kept and written once, and its email comes after it', async () => {
@@ -715,6 +722,8 @@ test('one row that MySQL never takes does not hold up the others, and the memory
     for (let i = 0; i < 1000; i++) rowFor(at(9000))(async () => { throw new Error('away'); });
     await settle(1100);
     assert.equal(unrecorded(1, 9999), MAX_WAITING + 1000, 'that list has a limit too');
+    assert.equal(await rowFor(at(20000))(async () => { throw new Error('away'); }, true), false);
+    assert.equal(unrecorded(20000, 20000), 0, 'a note without a place is lost, and its sign off is still in the records');
     void bad;
 });
 
