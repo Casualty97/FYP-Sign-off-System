@@ -8,7 +8,8 @@
 //  - At the next start the server works out why the last run ended: the stop note when there is one, otherwise what
 //    Windows wrote in its System event log (powerEvents.js: power lost, shut down, restarted), otherwise "the program
 //    was ended". The stop and the new start go into the History list of the Server Schedule page.
-//  - A "still alive" that comes much too late means the PC was asleep or hibernating in between: also recorded.
+//  - A "still alive" that comes much too late means the programs were paused: also recorded, as a sleep only when Windows
+//    recorded one. The uptime of the PC, which goes on counting in a sleep, tells a pause from a clock that was set.
 //  - When startAll.js started the admin server again after it ended by itself (core/starter.js), the stop note says
 //    so. The new run records its start as a start by startAll.js and hands the restart to the anomaly detection
 //    (aiops/starterRestarts.js), which files it as an incident that is already over.
@@ -25,6 +26,7 @@ const { spawn } = require('child_process');
 const paths = require('../../core/paths');
 const { writeJsonAtomic } = require('../../core/jsonFile');
 const stopNote = require('../../core/stopNote');
+const clockCheck = require('../../core/clockCheck');
 const { withoutVisitor } = require('../../core/log');
 const control = require('./control');
 const policies = require('./policies');
@@ -35,10 +37,11 @@ const openState = require('./openState');
 const STATE_FILE = paths.dataFile('run-state.json');
 const BEAT_MS = 20 * 1000;
 const GAP_MS = 90 * 1000;            // a "still alive" this late means the programs were paused (sleep, hibernation)
-const MARGIN_MS = 2 * 60 * 1000;     // events are read from a little before the last "still alive"
+const MARGIN_MS = 2 * 60 * 1000;     // events are read from a little before the last "still alive"; a sleep begins at most this long after it
 const LATE_MS = 3 * 60 * 1000;       // a shutdown this long after the last "still alive" did not end the run
 const NOTE_BEFORE_MS = 30 * 1000;    // a stop note belongs to a run when it was written at that run's end:
 const NOTE_AFTER_MS = 60 * 1000;     // from just before its last "still alive" to a minute after it
+const SLEEP_AGAIN_MS = 15 * 1000;    // the event of a sleep is looked for once more this long after the PC woke up
 const KIOSK_WAIT_MS = 90 * 1000;     // startAll.js starts the kiosk server too; give it this long before starting one
 const KIOSK_WATCH_MS = 60 * 1000;
 
@@ -117,18 +120,23 @@ function stopDetail(cause, { note, summary }) {
     case 'crash': return `The server stopped on an error${note && note.detail ? `: ${note.detail}` : '.'}`;
     case 'exit': return `The server ended by itself${note && note.detail ? ` (${note.detail})` : ''}. The server log says why.`;
     case 'ended': return 'The program was ended without a normal stop, for example with End task in Task Manager. The PC itself stayed on.';
-    default: return 'The cause is not known: the program left no stop note, and the event log of the system could not be read.';
+    default: return `The cause is not known: the program left no stop note, and ${summary ? 'the clock of the PC was changed in between, so the events of Windows do not tell it' : 'the event log of the system could not be read'}.`;
     }
 }
 
 // Why the last run ended. state: the record of that run (readState); note: the stop note; summary: powerEvents.summarize
 // of the events since that run's last "still alive", or null when they could not be read; bootMs: when this PC started
-// according to its uptime (the only sign of a restart without the event log). Returns null on a first start.
-function classifyStop({ state, note = null, summary = null, bootMs = null }) {
+// according to its uptime (the only sign of a restart without the event log). upMs and nowMs: the uptime and the clock now.
+// The state holds the uptime of its "still alive" too (up): a smaller one now proves a start of the PC, also with a wrong
+// clock, and "the PC stayed on" is only said when clock and uptime went on by the same time. Returns null on a first start.
+function classifyStop({ state, note = null, summary = null, bootMs = null, upMs = null, nowMs = null }) {
     if (!state || !valid(state.aliveAt)) return null;
     const aliveMs = ms(state.aliveAt);
     const started = summary ? summary.started : null;
-    const pcWasOff = started ? true : summary ? false : (bootMs !== null && bootMs > aliveMs + MARGIN_MS);
+    const upKnown = Number.isFinite(state.up) && upMs !== null;
+    const restarted = upKnown && upMs < state.up;
+    const clockMoved = nowMs !== null && (upKnown ? Math.abs(nowMs - aliveMs - (upMs - state.up)) > MARGIN_MS : nowMs < aliveMs);
+    const pcWasOff = started || restarted ? true : summary ? false : (bootMs !== null && bootMs > aliveMs + MARGIN_MS);
     // a note from another moment belongs to another stop: an older one, or a start in between that failed
     const fresh = note && valid(note.at) && ms(note.at) >= aliveMs - NOTE_BEFORE_MS && ms(note.at) <= aliveMs + NOTE_AFTER_MS ? note : null;
     const stopMs = fresh ? ms(fresh.at) : aliveMs;
@@ -152,7 +160,7 @@ function classifyStop({ state, note = null, summary = null, bootMs = null }) {
         cause = pcCause;
     } else {
         // no note, and the PC stayed on (or went off only long after). Without the events even that much is not known
-        cause = summary || pcCause ? 'ended' : 'unknown';
+        cause = (summary && !clockMoved) || pcCause ? 'ended' : 'unknown';
     }
     let detail = stopDetail(cause, { note: fresh, summary });
     // what startAll.js did after that end (core/starter.js), for example that it stopped both servers
@@ -273,11 +281,11 @@ function recover({ url, openTarget = (page) => page, deps, kioskWasUp, env = pro
 }
 
 // ---------------------------------------------------------------- the running server
-const run = { begun: false, startedAt: null, lastBeat: 0, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE };
+const run = { begun: false, startedAt: null, lastBeat: 0, lastUp: null, clock: null, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE };
 
 function writeState(nowMs) {
     try {
-        writeJsonAtomic(run.stateFile, { pid: process.pid, startedAt: run.startedAt.toISOString(), aliveAt: new Date(nowMs).toISOString(), kioskUp: run.kioskUp });
+        writeJsonAtomic(run.stateFile, { pid: process.pid, startedAt: run.startedAt.toISOString(), aliveAt: new Date(nowMs).toISOString(), kioskUp: run.kioskUp, up: run.lastUp, clock: run.clock });
         run.beatFailed = false;
     } catch (error) {
         if (!run.beatFailed) console.error(`⚠️ Could not write ${run.stateFile}: ${error.message}`);
@@ -285,24 +293,37 @@ function writeState(nowMs) {
     }
 }
 
-// The programs were paused from fromMs to toMs: Windows says whether that was sleep or hibernation
-function recordPause(fromMs, toMs, deps) {
+// The programs were paused for pausedMs after the "still alive" at fromMs. Only Windows can say that this was a sleep: it
+// began in that time. Its event can come a moment after the PC woke up, so an answer without it is asked for once more
+function recordPause(fromMs, toMs, pausedMs, deps, again = deps.againMs) {
     deps.readEvents(new Date(fromMs - MARGIN_MS), (events) => {
-        const summary = events ? powerEvents.summarize(events, fromMs - MARGIN_MS) : null;
-        const kind = summary && summary.sleep ? summary.sleep.kind : null;
-        if (events && !kind) {
-            deps.record('pause', `The kiosk programs did not run for ${duration(toMs - fromMs)}. Windows recorded no sleep in that time: the PC was frozen, or its clock was changed.`, false, { at: new Date(fromMs).toISOString() });
-            return;
+        const sleep = events && powerEvents.summarize(events.filter((event) => ms(event.at) <= fromMs + pausedMs), fromMs - MARGIN_MS).sleep;
+        const began = sleep && ms(sleep.at) > fromMs + MARGIN_MS ? ms(sleep.at) : fromMs;
+        const at = { at: new Date(began).toISOString() };
+        if (sleep) {
+            deps.record('sleep', `The PC went into ${sleep.kind}. The kiosk programs were paused, not closed.`, false, at);
+            deps.record('wake', `The PC woke up after ${duration(fromMs + pausedMs - began)} and the kiosk programs carried on.`, false, { at: new Date(toMs).toISOString() });
+        } else if (events && again) {
+            setTimeout(() => recordPause(fromMs, toMs, pausedMs, deps, 0), again);
+        } else {
+            deps.record('pause', `The kiosk programs did not run for ${duration(pausedMs)}. ${events ? 'Windows recorded no sleep in that time: the PC was frozen, or its clock was changed.' : 'Why is not known, because the Windows event log could not be read.'}`, false, at);
         }
-        deps.record('sleep', `The PC went into ${kind || 'sleep or hibernation'}. The kiosk programs were paused, not closed.`, false, { at: new Date(fromMs).toISOString() });
-        deps.record('wake', `The PC woke up after ${duration(toMs - fromMs)} and the kiosk programs carried on.`, false, { at: new Date(toMs).toISOString() });
     });
 }
 
 function beat(deps) {
     const nowMs = deps.now().getTime();
-    if (run.lastBeat && nowMs - run.lastBeat > GAP_MS) recordPause(run.lastBeat, nowMs, deps);
+    const upMs = deps.up ? deps.up() : null;
+    if (run.lastBeat) {
+        const wentOn = nowMs - run.lastBeat;
+        const passed = upMs === null || run.lastUp === null ? wentOn : upMs - run.lastUp;
+        const moved = wentOn - passed;
+        if (passed > GAP_MS) recordPause(run.lastBeat, nowMs, passed, deps);
+        else if (Math.abs(moved) > GAP_MS) deps.record('clock', `The clock of the PC was set ${moved > 0 ? 'ahead' : 'back'} by ${duration(Math.abs(moved))}. The kiosk programs kept running.`, false, { at: new Date(nowMs).toISOString() });
+    }
     run.lastBeat = nowMs;
+    run.lastUp = upMs;
+    if (upMs !== null) run.clock = clockCheck.look(run.clock, nowMs, upMs);
     writeState(nowMs);
 }
 
@@ -357,6 +378,8 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
         openUrl,
         kioskOpen: () => openState.work({ env }).open,
         bootMs: () => Date.now() - os.uptime() * 1000, // when Windows started, by its uptime
+        up: () => Math.round(os.uptime() * 1000), // goes on counting while the PC sleeps
+        againMs: SLEEP_AGAIN_MS,
         parentPid: () => process.ppid,
         bornMs: () => Date.now() - process.uptime() * 1000, // when this program started
         // a restart by startAll.js becomes an incident that is already over; a failure there never stops the start
@@ -376,7 +399,9 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
     stopNote.clear(noteFile);
     const restart = ownRestart(note, { parentPid: deps.parentPid(), bornMs: deps.bornMs() });
     run.startedAt = deps.now();
+    run.clock = clockCheck.lookOf(state, deps.up ? deps.up() : 0);
     beat(deps);
+    const upMs = run.lastUp; // the uptime at this start: the answer about the events comes later
     if (!given.noTimers) {
         noteExits();
         run.timers.push(setInterval(() => beat(deps), BEAT_MS));
@@ -390,7 +415,7 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
     const finish = (events) => {
         const afterMs = state ? ms(state.aliveAt) - MARGIN_MS : 0;
         const summary = events ? powerEvents.summarize(events, afterMs) : null;
-        const stop = classifyStop({ state, note, summary, bootMs: deps.bootMs() });
+        const stop = classifyStop({ state, note, summary, bootMs: deps.bootMs(), upMs, nowMs: run.startedAt.getTime() });
         if (stop) deps.record('stopped', stop.detail, false, { at: stop.at, cause: stop.cause });
         const start = describeStart({ stop, summary, startedBy, restart, startedMs: run.startedAt.getTime() });
         deps.record('started', start.detail, false, { at: run.startedAt.toISOString(), cause: start.cause });
@@ -414,7 +439,7 @@ function begin({ port, https = true, host, startedBy = process.argv.includes('--
 // for the tests: forget the run, so begin can be called again
 function reset() {
     run.timers.forEach((timer) => { clearTimeout(timer); clearInterval(timer); });
-    Object.assign(run, { begun: false, startedAt: null, lastBeat: 0, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE });
+    Object.assign(run, { begun: false, startedAt: null, lastBeat: 0, lastUp: null, clock: null, kioskUp: null, beatFailed: false, timers: [], stateFile: STATE_FILE });
 }
 
 module.exports = {

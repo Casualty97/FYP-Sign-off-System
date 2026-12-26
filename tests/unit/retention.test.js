@@ -587,6 +587,8 @@ async function runsSince() {
 function mockTimers(t) {
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: NOW });
+    require('../../backend/core/clockCheck').reset();
+    t.mock.method(os, 'uptime', () => Date.now() / 1000); // the PC counts on with the clock
 }
 
 test('the server cleans 5 and 10 seconds after it started, then every 6 hours and every 24 hours', async (t) => {
