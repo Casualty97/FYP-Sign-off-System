@@ -16,6 +16,7 @@ function prepareQuestionsPage() {
     const pageEl = document.getElementById('questions-page');
     pageEl.addEventListener('input', renderQuestionPreview);
     pageEl.addEventListener('change', renderQuestionPreview);
+    pageEl.addEventListener('input', showWordingChoice);
     // an option marked empty loses its red edge as soon as something is typed in it
     pageEl.addEventListener('input', (event) => {
         if (event.target.getAttribute('aria-invalid') === 'true' && event.target.value.trim()) event.target.removeAttribute('aria-invalid');
@@ -71,13 +72,69 @@ function questionRowHtml(question) {
 // One card is open at a time: Add or one Edit. A card with typed changes stays open and says why, so a list reload
 // or another card never wipes what was typed.
 function questionEditIsDirty() {
-    const form = document.getElementById('edit-question-form');
-    const saved = form && window.questionsDataMap.get(Number(form.dataset.questionId));
-    if (!saved) return false;
-    return document.getElementById('edit-question-text').value !== String(saved.question_text ?? '')
-        || (parseInt(document.getElementById('edit-display-order').value) || 0) !== (Number(saved.display_order) || 0)
-        || (document.getElementById('edit-is-required').value === '1') !== Boolean(saved.is_required)
-        || document.getElementById('edit-is-active').checked !== Boolean(saved.is_active);
+    if (!document.getElementById('edit-question-form')) return false;
+    const typed = questionEditValues();
+    return Object.keys(typed).some((key) => !sameQuestionField(key, typed[key], questionEditSeen[key]));
+}
+
+// A question as this page had read it. Save and Delete send it along, so an older page never takes back what somebody
+// else changed. The open Edit card keeps the one it was opened with, also when the list behind it is loaded again
+const questionSeen = (question) => ({ question_text: String(question.question_text ?? ''), display_order: Number(question.display_order) || 0, is_required: Boolean(question.is_required), is_active: Boolean(question.is_active) });
+let questionEditSeen = null;
+
+const questionEditValues = () => ({
+    question_text: document.getElementById('edit-question-text').value,
+    display_order: parseInt(document.getElementById('edit-display-order').value) || 0,
+    is_required: document.getElementById('edit-is-required').value === '1',
+    is_active: document.getElementById('edit-is-active').checked
+});
+
+function fillQuestionEdit(values) {
+    document.getElementById('edit-question-text').value = values.question_text;
+    document.getElementById('edit-display-order').value = values.display_order;
+    document.getElementById('edit-is-required').value = values.is_required ? '1' : '0';
+    document.getElementById('edit-is-active').checked = values.is_active;
+    showWordingChoice();
+}
+
+// one more space or line break in the text is no other wording (the server goes by the same rule)
+function sameQuestionField(key, a, b) {
+    const plain = (value) => (key === 'question_text' ? value.replace(/\s+/g, ' ').trim() : value);
+    return plain(a) === plain(b);
+}
+
+// new words can be a new question or a repair, and only the person who types them knows which: ask as soon as they differ
+function showWordingChoice() {
+    if (!document.getElementById('edit-question-form')) return;
+    const reworded = !sameQuestionField('question_text', questionEditValues().question_text, questionEditSeen.question_text);
+    document.getElementById('edit-question-wording').hidden = !reworded;
+    document.getElementById('edit-question-note').hidden = reworded;
+}
+
+// the second choice: old answers show the new text too
+const questionIsSameButBetter = () => !document.getElementById('edit-question-wording').hidden && document.getElementById('edit-wording-same').checked;
+
+// what somebody else changed since this page read the question, in words
+function questionNews(was, now) {
+    const news = [];
+    if (was.question_text !== now.question_text) news.push(`it says "${now.question_text}" now`);
+    if (was.display_order !== now.display_order) news.push(`its display order is ${now.display_order} now`);
+    if (was.is_required !== now.is_required) news.push(`it is ${now.is_required ? 'required' : 'optional'} now`);
+    if (was.is_active !== now.is_active) news.push(`it is turned ${now.is_active ? 'on' : 'off'} now`);
+    return news.join(', ');
+}
+
+// Somebody else saved first. The list is loaded again and the card stays open: what was typed stays, and every field that
+// was not touched shows what is saved now, so the next Save does not take it back by accident
+async function questionChangedMeanwhile(now) {
+    const was = questionEditSeen, typed = questionEditValues();
+    await loadQuestionManagementData();
+    if (!document.getElementById('edit-question-form')) return setQuestionStatus('error', 'Nothing was saved: somebody else deleted this question.');
+    Object.keys(typed).forEach((key) => { if (sameQuestionField(key, typed[key], was[key])) typed[key] = now[key]; });
+    questionEditSeen = now;
+    fillQuestionEdit(typed);
+    renderQuestionPreview();
+    showQuestionCardHint('edit-question-error', 'edit-question-text', `Nothing was saved. Somebody else changed this question while you had it open: ${questionNews(was, now)}. What you typed is still here. Save again to use it, or press Cancel to keep theirs.`);
 }
 
 function questionAddIsDirty() {
@@ -156,10 +213,9 @@ function updateQuestionManagementTable(questionsData) {
     const openEdit = document.getElementById('edit-question-form');
     const carried = openEdit ? {
         id: Number(openEdit.dataset.questionId),
-        text: document.getElementById('edit-question-text').value,
-        order: document.getElementById('edit-display-order').value,
-        required: document.getElementById('edit-is-required').value,
-        active: document.getElementById('edit-is-active').checked,
+        typed: questionEditIsDirty() ? questionEditValues() : null, // nothing typed: the card shows what is saved now
+        seen: questionEditSeen,
+        same: questionIsSameButBetter(),
         focused: openEdit.contains(document.activeElement),
         scroll: document.scrollingElement.scrollTop
     } : null;
@@ -182,10 +238,11 @@ function updateQuestionManagementTable(questionsData) {
     container.innerHTML = questionsData.map(questionRowHtml).join('');
     if (carried && window.questionsDataMap.has(carried.id)) {
         editQuestionById(carried.id);
-        document.getElementById('edit-question-text').value = carried.text;
-        document.getElementById('edit-display-order').value = carried.order;
-        document.getElementById('edit-is-required').value = carried.required;
-        document.getElementById('edit-is-active').checked = carried.active;
+        if (carried.typed) {
+            questionEditSeen = carried.seen;
+            fillQuestionEdit(carried.typed);
+            document.getElementById('edit-wording-same').checked = carried.same;
+        }
         if (!carried.focused) document.activeElement.blur();
         document.scrollingElement.scrollTop = carried.scroll;
     }
@@ -481,6 +538,7 @@ function editQuestion(questionId, currentQuestionText, questionType, isRequired,
     const row = document.querySelector(`#questions-container .qs-row[data-question-id="${id}"]`);
     const slot = row && row.querySelector('.qs-edit-slot');
     if (!slot) return;
+    questionEditSeen = questionSeen(window.questionsDataMap.get(id));
     row.classList.add('is-editing');
     slot.innerHTML = `
         <form id="edit-question-form" class="qs-form" data-question-id="${id}" onsubmit="handleEditQuestion(event, ${id})" novalidate>
@@ -516,7 +574,16 @@ function editQuestion(questionId, currentQuestionText, questionType, isRequired,
                     </label>
                 </div>
             </div>
-            <p class="ui-help qs-note">Old answers keep the question as it was. A change only applies to new answers.</p>
+            <p id="edit-question-note" class="ui-help qs-note">When you change the text, you choose here what happens to the answers given so far.</p>
+            <fieldset id="edit-question-wording" class="users-role-cards" hidden>
+                <legend class="ui-label">You changed the text. How should it be saved?</legend>
+                ${[['new', 'As a new question', 'The answers given so far stay under the old text. The old question is turned off.'],
+                    ['same', 'As the same question in better words', 'The answers given so far will show the new text too. Pick this only for a typo or a clearer sentence.']].map(([key, name, result]) => `
+                <label class="users-role-card">
+                    <input type="radio" name="edit-question-wording" id="edit-wording-${key}"${key === 'new' ? ' checked' : ''}>
+                    <span class="users-role-card-text"><span class="users-role-card-name">${name}</span><span class="users-role-card-lead">${result}</span></span>
+                </label>`).join('')}
+            </fieldset>
             <div id="edit-question-error" class="qs-error" role="alert" style="display: none;"></div>
             <div class="qs-form-actions">
                 <button type="button" class="ui-btn ui-btn-secondary" onclick="closeEditQuestionModal()">Cancel</button>
@@ -534,15 +601,13 @@ function editQuestion(questionId, currentQuestionText, questionType, isRequired,
 async function handleEditQuestion(event, questionId) {
     event.preventDefault();
     
-    const questionText = document.getElementById('edit-question-text').value;
-    const displayOrder = parseInt(document.getElementById('edit-display-order').value) || 0;
-    const isRequired = document.getElementById('edit-is-required').value === '1';
-    const isActive = document.getElementById('edit-is-active').checked;
+    const form = event.target, values = questionEditValues(), same = questionIsSameButBetter(); // <Jun Kai/>
+    if (form.dataset.saving) return; // <Jun Kai/> a double click would save two new questions
     const errorDiv = document.getElementById('edit-question-error');
     
     errorDiv.style.display = 'none';
     
-    if (!questionText.trim()) {
+    if (!values.question_text.trim()) {
         errorDiv.textContent = 'Question text is required';
         errorDiv.style.display = 'block';
         return;
@@ -555,6 +620,7 @@ async function handleEditQuestion(event, questionId) {
         return;
     }
     
+    form.dataset.saving = '1'; // <Jun Kai/>
     try {
         const response = await fetch(`/api/admin/questions/${questionId}`, {
             method: 'PUT',
@@ -562,20 +628,22 @@ async function handleEditQuestion(event, questionId) {
                 'Content-Type': 'application/json',
                 'x-username': username
             },
-            body: JSON.stringify({
-                question_text: questionText,
-                display_order: displayOrder,
-                is_required: isRequired,
-                is_active: isActive
-            })
+            body: JSON.stringify({ ...values, same_question: same, seen: questionEditSeen }) // <Jun Kai/>
         });
         
         const data = await response.json();
         
         if (data.success) {
             closeEditQuestionModal();
-            if (await loadQuestionManagementData()) setQuestionStatus('success', 'Question saved. Old answers keep the question as it was.'); // <Jun Kai/> after the reload
+            // <Jun Kai start> after the reload
+            const saved = data.replaced ? `Saved as a new question${values.is_active ? '' : ', which is turned off'}. The old one is turned off and keeps its answers.`
+                : same ? 'Question saved. The answers given so far show the new text too.' : 'Question saved.';
+            if (await loadQuestionManagementData()) setQuestionStatus('success', saved);
+        } else if (data.now) {
+            await questionChangedMeanwhile(data.now);
+            // <Jun Kai end>
         } else {
+            if (response.status === 404) form.dataset.gone = '1'; // <Jun Kai/> Cancel then loads the list again
             errorDiv.textContent = data.error || 'Failed to update question';
             errorDiv.style.display = 'block';
         }
@@ -583,6 +651,8 @@ async function handleEditQuestion(event, questionId) {
         console.error('Error updating question:', error);
         errorDiv.textContent = 'Error updating question: ' + error.message;
         errorDiv.style.display = 'block';
+    } finally {
+        delete form.dataset.saving; // <Jun Kai/>
     }
 }
 
@@ -595,6 +665,7 @@ function closeEditQuestionModal() {
     if (row) row.classList.remove('is-editing');
     form.parentElement.innerHTML = '';
     renderQuestionPreview();
+    if (form.dataset.gone) loadQuestionManagementData();
     // <Jun Kai end>
 }
 
@@ -611,6 +682,7 @@ async function deleteQuestion(questionId) {
         showQuestionCardHint('edit-question-error', 'edit-question-text', 'Save or cancel the question you are editing before deleting another question.');
         return;
     }
+    const seen = questionSeen(window.questionsDataMap.get(questionId));
     // <Jun Kai end>
     
     if (await uiConfirm({ title: 'Delete this question?', message: 'If visitors already answered it, it is turned off instead, so their answers are kept.', confirmText: 'Delete', danger: true })) { // <Jun Kai/> a kit window instead of the browser's box
@@ -624,8 +696,10 @@ async function deleteQuestion(questionId) {
             const response = await fetch(`/api/admin/questions/${questionId}`, {
                 method: 'DELETE',
                 headers: {
+                    'Content-Type': 'application/json',
                     'x-username': username
-                }
+                },
+                body: JSON.stringify({ seen }) // <Jun Kai/>
             });
             
             const data = await response.json();
@@ -637,6 +711,10 @@ async function deleteQuestion(questionId) {
                     setQuestionStatus(turnedOff ? 'info' : 'success', turnedOff
                         ? 'The question already has answers, so it was turned off instead of deleted. Its answers are kept.'
                         : 'Question deleted.');
+                }
+            } else if (data.now || response.status === 404) { // somebody else was first: show the list as it is now
+                if (await loadQuestionManagementData()) {
+                    setQuestionStatus('error', data.now ? `Not deleted. Somebody else changed this question in the meantime: ${questionNews(seen, data.now)}.` : 'Somebody else had already deleted this question.');
                 }
                 // <Jun Kai end>
             } else {

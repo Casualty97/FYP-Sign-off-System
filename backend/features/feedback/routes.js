@@ -1391,7 +1391,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
 
     // Save question answers (nested)
     function saveQuestionAnswers(userId, feedbackId, userData, callback) {
-        const getQuestionsQuery = 'SELECT id, question_type FROM questions WHERE is_active = 1';
+        const getQuestionsQuery = 'SELECT id, question_type FROM questions'; // <Jun Kai/> the turned off ones too: a form that was open while staff changed a question sends the old id
         console.debug('📝 Saving answers for feedback:', feedbackId);
         
         tx.all(getQuestionsQuery, [], (err, questions) => {

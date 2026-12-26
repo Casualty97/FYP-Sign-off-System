@@ -1,0 +1,272 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for a changed question (backend/features/admin/questionChange.js, the sign off in feedback/routes.js and the
+// Edit card in frontend/admin/js/questions.js): an old answer keeps the question it was given to. The real routes run on a
+// small table in memory. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { create, request } = require('./helpers/kioskRoutes');
+
+const ADMIN = { user: { id: 1, username: 'mei', role: 'system_admin' } };
+const table = { questions: [], options: [], answers: [], role: 'system_admin', fail: null, log: [] };
+const byId = (id) => table.questions.find((q) => q.id === Number(id));
+// what the database says to a statement of the question routes and of the sign off
+function answer(sql, p) {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (table.fail && table.fail.test(s)) return Object.assign(new Error('told to fail'), { code: 'ER_X' });
+    if (/^SELECT \* FROM admin_users WHERE username/.test(s)) return [{ id: 1, username: p[0], role: table.role }];
+    if (/questions|question_options|feedback_answers/.test(s)) table.log.push(s);
+    if (/^SELECT \* FROM questions WHERE id = \?/.test(s)) return byId(p[0]) ? [{ ...byId(p[0]) }] : [];
+    if (/^SELECT COUNT\(\*\) as answer_count/.test(s)) return [{ answer_count: table.answers.filter((a) => a.question_id === Number(p[0])).length }];
+    if (/^SELECT id, question_type FROM questions/.test(s)) return table.questions.filter((q) => !/is_active = 1/.test(s) || q.is_active).map((q) => ({ ...q }));
+    const insert = /^INSERT INTO questions \(([^)]*)\)/.exec(s);
+    if (insert) {
+        const id = Math.max(0, ...table.questions.map((q) => q.id)) + 1;
+        table.questions.push({ id, ...Object.fromEntries(insert[1].split(', ').map((name, i) => [name, p[i]])) });
+        return { insertId: id, affectedRows: 1 };
+    }
+    if (/^INSERT INTO question_options .* SELECT/.test(s)) {
+        const from = table.options.filter((o) => o.question_id === p[1]);
+        table.options.push(...from.map((o, i) => ({ ...o, id: 100 * p[0] + i, question_id: p[0] })));
+        return { affectedRows: from.length };
+    }
+    if (/^INSERT INTO feedback_answers/.test(s)) { table.answers.push({ question_id: p[1], answer_value: p[2] }); return { insertId: 1, affectedRows: 1 }; }
+    if (/^UPDATE questions SET is_active = 0/.test(s)) { byId(p[0]).is_active = 0; return { affectedRows: 1 }; }
+    const update = /^UPDATE questions SET (.*) WHERE id = \?$/.exec(s);
+    if (update) { update[1].split(', ').forEach((part, i) => { byId(p[p.length - 1])[part.split(' ')[0]] = p[i]; }); return { affectedRows: 1 }; }
+    if (/^DELETE FROM questions WHERE id/.test(s)) { table.questions = table.questions.filter((q) => q.id !== Number(p[0])); return { affectedRows: 1 }; }
+    return undefined;
+}
+
+const kiosk = create({ answer });
+kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
+test.after(() => kiosk.remove());
+for (const say of ['log', 'debug', 'error']) console[say] = () => {};
+
+const OLD = 'Would you come back?', NEW = 'Was anything broken today?';
+test.beforeEach(() => {
+    Object.assign(table, { role: 'system_admin', fail: null, log: [], answers: [{ question_id: 7, answer_value: 'Yes, definitely' }, { question_id: 8, answer_value: 'The wall' }] });
+    table.questions = [
+        { id: 7, question_text: OLD, question_type: 'text', display_order: 2, is_required: 1, is_active: 1 },
+        { id: 8, question_text: 'Which part did you like?', question_type: 'choice', display_order: 3, is_required: 0, is_active: 1 }
+    ];
+    table.options = [{ id: 41, question_id: 8, option_label: 'The wall', display_order: 1 }, { id: 42, question_id: 8, option_label: 'The games', display_order: 2 }];
+});
+const fields = ({ question_text, display_order, is_required, is_active }) => ({ question_text, display_order, is_required, is_active });
+const seenOf = (id) => fields(byId(id));
+const put = async (id, change, seen = seenOf(id), session = ADMIN) => request(kiosk, 'PUT', `/api/admin/questions/${id}`, { body: { ...fields(byId(id) || {}), ...change, seen }, session });
+const remove = (id, seen) => request(kiosk, 'DELETE', `/api/admin/questions/${id}`, { body: { seen }, session: ADMIN });
+const line = (id) => { const q = byId(id); return q && [q.question_text, q.question_type, q.display_order, Number(q.is_required), Number(q.is_active)]; };
+
+test('new words are a new question, and the old one keeps its words, its answers and is turned off', async () => {
+    const { status, body } = await put(7, { question_text: `  ${NEW} ` });
+    assert.deepEqual([status, body.success, body.replaced, body.questionId, body.changes], [200, true, true, 9, 1]);
+    assert.deepEqual(line(7), [OLD, 'text', 2, 1, 0]);
+    assert.deepEqual(line(9), [NEW, 'text', 2, 1, 1], 'the place, the type and Required of the old one');
+    assert.deepEqual(table.answers.map((a) => a.question_id), [7, 8], 'no answer moves');
+    assert.ok(table.log.some((s) => /FROM questions WHERE id = \? FOR UPDATE$/.test(s)), 'a second save at the same moment waits');
+});
+
+test('it is a new question too when nobody has answered yet, because a visitor can have the form open', async () => {
+    table.answers = [];
+    assert.equal((await put(7, { question_text: NEW })).body.replaced, true);
+    assert.deepEqual([line(7)[0], line(7)[4]], [OLD, 0]);
+});
+
+test('the new question of a choice has a copy of the options, and the old options stay', async () => {
+    const { body } = await put(8, { question_text: 'Which part was boring?', display_order: 5, is_required: 1 });
+    assert.deepEqual(line(body.questionId), ['Which part was boring?', 'choice', 5, 1, 1]);
+    const labels = (id) => table.options.filter((o) => o.question_id === id).map((o) => `${o.display_order} ${o.option_label}`);
+    assert.deepEqual(labels(body.questionId), ['1 The wall', '2 The games']);
+    assert.deepEqual(labels(8), ['1 The wall', '2 The games']);
+});
+
+test('the same question in better words changes the words of the row, only when the page says so', async () => {
+    const { body } = await put(7, { question_text: 'Would you come back again?', same_question: true });
+    assert.deepEqual([body.replaced, body.questionId, table.questions.length, line(7)[0], line(7)[4]], [false, 7, 2, 'Would you come back again?', 1]);
+    for (const same_question of ['true', 1, 'false', {}, null]) {
+        const before = table.questions.length;
+        assert.equal((await put(8, { question_text: `Other words ${before}`, same_question })).body.replaced, true, JSON.stringify(same_question));
+        byId(8).is_active = 1;
+    }
+});
+
+test('the order, Required and Active change in place, and so does a space more', async () => {
+    const { body } = await put(7, { question_text: 'Would  you\ncome back? ', display_order: 9, is_required: 0, is_active: 0 });
+    assert.deepEqual([body.replaced, table.questions.length], [false, 2]);
+    assert.deepEqual(line(7).slice(1), ['text', 9, 0, 0]);
+    assert.equal((await put(7, { question_text: 'would you come back?' })).body.replaced, true, 'another letter is another wording');
+});
+
+test('the type and the options of a question are not changed, and nobody is told that they were', async () => {
+    for (const change of [{ question_type: 'rating' }, { options: [{ option_label: 'Yes' }] }, { question_type: 'rating', question_text: NEW }]) {
+        const { status, body } = await put(7, change);
+        assert.deepEqual([status, body.success, /type and the options/.test(body.error), table.questions.length], [400, false, true, 2]);
+    }
+    assert.equal((await put(7, { question_type: 'text' })).status, 200, 'the type that it has');
+    for (const question_text of ['', '  \n ', undefined, null, 5]) assert.equal((await put(7, { question_text })).status, 400);
+    assert.deepEqual(line(7), [OLD, 'text', 2, 1, 1]);
+});
+
+test('an older page changes and deletes nothing, and hears what is saved now', async () => {
+    const seen = seenOf(7);
+    assert.equal((await put(7, { is_required: 0 })).status, 200); // the first admin
+    for (const later of [await put(7, { question_text: NEW }, seen), await put(7, { question_text: NEW, same_question: true }, seen), await remove(7, seen)]) {
+        assert.deepEqual([later.status, later.body.success, later.body.now], [409, false, { question_text: OLD, display_order: 2, is_required: false, is_active: true }]);
+    }
+    for (const [key, value] of [['question_text', 'x'], ['display_order', 1], ['is_active', 0]]) assert.equal((await put(7, {}, { ...seenOf(7), [key]: value })).status, 409, key);
+    for (const nothing of [null, 'older', 0]) {
+        assert.match((await put(7, { question_text: NEW }, nothing)).body.error, /older than the last update/);
+        assert.equal((await remove(7, nothing)).status, 409);
+    }
+    assert.deepEqual([line(7), table.questions.length], [[OLD, 'text', 2, 0, 1], 2]);
+});
+
+test('two admins who reword the same question make one new one, and the second is told', async () => {
+    const seen = seenOf(7);
+    const both = [await put(7, { question_text: NEW }, seen), await put(7, { question_text: 'Third words' }, seen)];
+    assert.deepEqual([both.map((r) => r.status), table.questions.length, both[1].body.now.is_active], [[200, 409], 3, false]);
+});
+
+test('a question that is gone is not saved and not called saved', async () => {
+    const seen = seenOf(7);
+    table.answers = [];
+    assert.equal((await remove(7, seen)).status, 200);
+    for (const later of [await put(7, { question_text: NEW }, seen), await remove(7, seen)]) assert.deepEqual([later.status, later.body.success], [404, false]);
+    assert.equal(table.questions.length, 1);
+});
+
+test('a save that fails in the middle is rolled back and says so', async () => {
+    for (const step of [/^SELECT \* FROM questions/, /^INSERT INTO questions/, /^INSERT INTO question_options/, /^UPDATE questions SET is_active = 0/]) {
+        const before = [kiosk.commits, kiosk.rollbacks];
+        table.fail = step;
+        const { status, body } = await put(8, { question_text: NEW });
+        assert.deepEqual([status, body.success, kiosk.commits - before[0], kiosk.rollbacks - before[1]], [500, false, 0, 1], String(step));
+        table.fail = null;
+    }
+    table.fail = /^SELECT \* FROM questions/;
+    assert.equal((await remove(7, seenOf(7))).status, 500, 'could not be read is not "gone"');
+    table.fail = null;
+    table.role = 'IT_staff';
+    assert.equal((await put(7, { question_text: NEW })).status, 403, 'an account that was lowered since the sign in');
+    assert.deepEqual(line(7), [OLD, 'text', 2, 1, 1]);
+});
+
+test('a form that was open during the change signs off, and its answers stand under the question on its screen', async () => {
+    const { body } = await put(7, { question_text: NEW });
+    const [preset] = kiosk.config.contentSettings.pledgePresets;
+    const signOff = (answers) => request(kiosk, 'POST', '/api/feedback/submit-feedback', { body: { device: 'kiosk', theme: 'nature', retention: 'longterm', userData: { name: 'Mei Lin', email: 'mei@example.test', pledge: preset.text, pledgePresetIds: [preset.id], pledgeTopics: [preset.topic], photoSkipped: true, answers } } });
+    table.answers = [];
+    const old = await signOff({ 7: 'Yes, I would love to', 8: 'The games' });
+    assert.deepEqual([old.status, table.answers], [200, [{ question_id: 7, answer_value: 'Yes, I would love to' }, { question_id: 8, answer_value: 'The games' }]]);
+    table.answers = [];
+    assert.equal((await signOff({ [body.questionId]: 'No', 99: 'a question that is not there' })).status, 200);
+    assert.deepEqual(table.answers, [{ question_id: body.questionId, answer_value: 'No' }]);
+});
+
+// ---------------------------------------------------------------- the Edit card
+const source = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/questions.js'), 'utf8').replace(/\r\n/g, '\n');
+const one = (name) => new RegExp(`const ${name} = [\\s\\S]*?;\\n`).exec(source)[0];
+const pick = (name) => { const found = new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`).exec(source); assert.ok(found, name); return found[0]; };
+// the page code on stand ins for the few parts it reads; server: the list the page loads next, reply: the answer to a save
+function editCard(saved) {
+    const parts = {};
+    const part = (id) => (parts[id] = parts[id] || { id, hidden: true, checked: false, value: '', style: {}, dataset: {}, textContent: '', focus() {}, scrollIntoView() {} });
+    const page = vm.createContext({
+        document: { getElementById: (id) => (id === 'edit-question-form' && !page.open ? null : part(id)) }, sessionStorage: { getItem: () => 'mei' }, console: { error() {} },
+        open: true, sent: [], told: [], loads: 0, part,
+        renderQuestionPreview() {}, closeEditQuestionModal() { page.open = false; }, setQuestionStatus: (type, text) => page.told.push([type, text]),
+        loadQuestionManagementData: async () => { page.loads++; if (page.deleted) page.open = false; return true; },
+        fetch: async (url, options) => { page.sent.push(JSON.parse(options.body)); await page.wait; return { status: page.reply.status || 200, json: async () => page.reply }; }
+    });
+    vm.runInContext([/const questionSeen = .*\nlet questionEditSeen = null;/.exec(source)[0], one('questionEditValues'), one('questionIsSameButBetter'), ...['questionEditIsDirty', 'fillQuestionEdit', 'sameQuestionField', 'showWordingChoice', 'questionNews', 'questionChangedMeanwhile', 'showQuestionCardHint', 'handleEditQuestion'].map(pick)].join('\n'), page);
+    page.saved = saved;
+    vm.runInContext('questionEditSeen = questionSeen(saved); fillQuestionEdit(questionEditSeen);', page);
+    page.type = (text) => { part('edit-question-text').value = text; page.showWordingChoice(); };
+    page.values = () => plain(vm.runInContext('questionEditValues()', page));
+    page.save = () => page.handleEditQuestion({ preventDefault() {}, target: part('edit-question-form') }, 7);
+    return page;
+}
+const SAVED = { id: 7, question_text: OLD, display_order: 2, is_required: 1, is_active: 1 };
+const plain = (value) => JSON.parse(JSON.stringify(value)); // from the page's own world
+
+test('the choice stands on the card as soon as the words differ, and the default keeps the old answers', async () => {
+    const page = editCard(SAVED), choice = page.part('edit-question-wording'), note = page.part('edit-question-note');
+    const shown = () => [choice.hidden, note.hidden, page.questionEditIsDirty()];
+    assert.deepEqual(shown(), [true, false, false]);
+    page.type(`${OLD} `);
+    assert.deepEqual(shown(), [true, false, false], 'a space');
+    page.type(NEW);
+    assert.deepEqual(shown(), [false, true, true]);
+    page.reply = { success: true, replaced: true };
+    await page.save();
+    assert.deepEqual(plain(page.sent), [{ question_text: NEW, display_order: 2, is_required: true, is_active: true, same_question: false, seen: { question_text: OLD, display_order: 2, is_required: true, is_active: true } }]);
+    assert.deepEqual(plain(page.told), [['success', 'Saved as a new question. The old one is turned off and keeps its answers.']]);
+});
+
+test('the second choice is sent only while it is on the card, and each save says what it did', async () => {
+    const page = editCard(SAVED);
+    page.type('Would you come back again?');
+    page.part('edit-wording-same').checked = true;
+    page.reply = { success: true, replaced: false };
+    await page.save();
+    page.open = true;
+    page.type(OLD);
+    page.part('edit-display-order').value = '4';
+    await page.save();
+    assert.deepEqual(page.sent.map((s) => [s.same_question, s.display_order]), [[true, 2], [false, 4]]);
+    page.open = true;
+    page.type(NEW);
+    page.part('edit-wording-same').checked = false;
+    page.part('edit-is-active').checked = false;
+    page.reply = { success: true, replaced: true };
+    await page.save();
+    assert.deepEqual(page.told.map((t) => t[1]), ['Question saved. The answers given so far show the new text too.', 'Question saved.', 'Saved as a new question, which is turned off. The old one is turned off and keeps its answers.']);
+});
+
+test('a double click saves once, and the card can be saved again after an answer', async () => {
+    const page = editCard(SAVED);
+    let go;
+    page.wait = new Promise((resolve) => { go = resolve; });
+    page.reply = { success: false, error: 'Database error: x' };
+    page.type(NEW);
+    const both = [page.save(), page.save()];
+    go();
+    await Promise.all(both);
+    assert.equal(page.sent.length, 1);
+    assert.equal(page.part('edit-question-error').textContent, 'Database error: x');
+    await page.save();
+    assert.equal(page.sent.length, 2);
+});
+
+test('somebody else was first: nothing typed is lost, what was not touched shows what is saved, and the page says what changed', async () => {
+    const page = editCard(SAVED), now = { question_text: 'Will you visit us again?', display_order: 5, is_required: false, is_active: false };
+    page.part('edit-display-order').value = '3';
+    page.reply = { status: 409, success: false, error: 'x', now };
+    await page.save();
+    assert.deepEqual(page.values(), { ...now, display_order: 3 });
+    assert.equal(page.part('edit-question-error').textContent, 'Nothing was saved. Somebody else changed this question while you had it open: it says "Will you visit us again?" now, its display order is 5 now, it is optional now, it is turned off now. What you typed is still here. Save again to use it, or press Cancel to keep theirs.');
+    assert.deepEqual([page.loads, page.open, page.part('edit-question-wording').hidden], [1, true, true]);
+    page.reply = { success: true, replaced: false };
+    await page.save();
+    assert.deepEqual(plain(page.sent[1]), { ...now, display_order: 3, same_question: false, seen: now }, 'the next save knows what is saved');
+});
+
+test('a question that was deleted meanwhile keeps the typed words on the card, and Cancel loads the list', async () => {
+    const page = editCard(SAVED);
+    page.type(NEW);
+    page.reply = { status: 404, success: false, error: 'This question was deleted in the meantime, so nothing was saved.' };
+    await page.save();
+    assert.deepEqual([page.part('edit-question-error').textContent, page.part('edit-question-form').dataset.gone, page.part('edit-question-text').value, page.told.length], [page.reply.error, '1', NEW, 0]);
+    // and when it goes away between the answer and the new list
+    const late = editCard(SAVED);
+    late.type(NEW);
+    late.deleted = true;
+    late.reply = { status: 409, success: false, now: { ...late.values(), question_text: 'x' } };
+    await late.save();
+    assert.deepEqual(plain(late.told), [['error', 'Nothing was saved: somebody else deleted this question.']]);
+});
+// <Jun Kai end>
