@@ -45,6 +45,27 @@ The School Impact Report on the Data Export page measures the pledges of this mo
 | POST | `/api/admin/retention-cleanup/run` | backend/features/admin/routes.js |
 | POST | `/api/admin/verify-photo-access` | backend/features/admin/routes.js |
 
+## What each file and list holds (26 Dec 2026)
+
+Every CSV file is made by `backend/core/csv.js` (`toCsv` and `listToCsv`), so all of them open in Excel with their Chinese, Tamil, curly quotes and emoji right. The file starts with the mark for UTF-8 (U+FEFF). A text that a spreadsheet would run as a formula, or that Excel would turn into another value (1-2 became 1 February, the class 3E5 became 300000, 0123 lost its 0), gets a ' in front. A text that Excel only shows a little differently, such as 5.5% as 5.50%, 24:00 as 24:00:00 or true as TRUE, is left alone. So is a time such as 10:30: it looks the same, and Excel stores it as a time.
+
+| File or list | What it holds | What it says about a limit |
+|---|---|---|
+| School impact report, PDF and CSV | the sign offs that are in Feedback now | says that archived and deleted ones are not counted. Pledges with a flagged word are counted and never printed, and their number is given. A pledge that staff rejected or still has to judge (a pledge waits when its tone is negative, or when the online check calls it unclear) is not printed either, also when the pledge board and Pulse show it again because its words read well. Lists that are cut say so: the newest 10 pledges and the 12 classes with the most pledges |
+| Full feedback data | every sign off, archived or not | no limit. Records the Visitor Data Archive deleted stand in its zip files |
+| Feedback, not archived and archived | the sign offs of that kind | no limit |
+| Photos: all, not archived, archived | the photos that are on the disk | readme.txt counts what is in the zip and names each missing photo with the reason |
+| Audit log | every row of the log | no limit |
+| Lost & Found, Export CSV | every report, whatever its age, with the contact | no limit |
+| Lost & Found, the list | every report that is not resolved, and the newest 500 resolved ones | the line under the table gives the number that is not listed. The numbers on the chips count those too |
+| Lost & Found, the tiles | the sign offs in Feedback now, and every report | the first tile says "in Feedback now" |
+| The zip of the Visitor Data Archive | the records of that run | its manifest names every entry, and the zip is read back before anything is deleted |
+| POST download-excel, download-archive-excel and download-photos under /api/admin | older downloads that no page uses | no limit |
+
+The PDF of the school report is written by exportRoutes.js without a library. Its built in font only has the letters of Western Europe, so `pdfText.js` draws a line with other letters (Chinese, Tamil, emoji) as a small picture with the fonts of Windows. On a PC without those fonts, and for other languages, the line says that the text stands in the CSV file. A text in such a picture cannot be searched or copied in the PDF. The flagged word check knows English words only.
+
+Tests: tests/unit/exportFiles.test.js, csv.test.js and lostFoundList.test.js.
+
 ## Visitor Data Archive (task-sheet point 2)
 
 **Where the code is**
@@ -159,6 +180,7 @@ A kiosk save always goes before a delete. The kiosk thanks the visitor first and
 - What else keeps data from the retention clean up: a photo stays while another sign off that is not expired shows it, the email stays while the visitor has a sign off that is not expired, a sign off without a date never expires by itself, and nothing is cleaned while the settings file with the number of days cannot be read or the number in it is none. The log tells how many photos and emails were cleared, and gives the feedback id (never the file name) of a photo that could not be deleted and of a sign off without a date.
 - Fixed in November 2026: auto-archive (the 90-day soft archive) never ran on a PC that hibernates every night (old 6466-6487, a 24-hour interval that only counted uptime). It is now checked 2 minutes after the server starts and every 15 minutes, runs once per Singapore day and catches up after hibernation (last run in backend/data/auto-archive-state.json). New installs start with it off; an existing install keeps the setting it was last saved with (the old shipped default was on), so where it is on, the first check after the update moves every pledge older than the chosen age into Archived Feedback, off the Pledgeboard, Pulse's lists and the kiosk passport. A setting the page does not offer (for example 7 days, typed into the file) makes the check skip with a log line instead of stopping the server. "Run Archive Update Now" (POST /api/admin/archive/update-status) now needs a system admin login, like the Parameters page it sits on; it had no login check.
 - Fixed 19 Nov 2026: CSV export turned 0 into a blank, had no formula neutralisation and printed raw Date strings. Every cell goes through `csvCell` in backend/core/csv.js now: 0 is kept, a date is YYYY-MM-DD HH:mm:ss in Singapore time, and text that starts with = + - @ gets a ' in front. POST /api/admin/data-export/unlock asks for a sign-in and checks the signed-in admin's own password.
+- Fixed 26 Dec 2026: only the CSV files in the archive zip had the mark for UTF-8, so Excel showed Chinese, Tamil and curly quotes in the eight other CSV files as signs nobody can read. The school report printed approved pledges with a flagged word (Pulse and the tree hide them), ran long lines off the page, could not print Chinese or Tamil, showed "Not provided" as the class of everybody, left the rejected pledges out of the PDF, and one damaged topic in one row stopped both files. The readme of the photo zip counted the photos in the database, also those that are gone from the disk, and a photo download that was stopped left its zip open.
 - /archive/delete-selected and the data-export downloads answer 401 on a wrong password; the page now only logs out on the auth middleware's 401, but 403 would be the right status.
 
 ---

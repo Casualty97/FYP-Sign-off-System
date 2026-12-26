@@ -11,6 +11,8 @@
 
 Visitors report a lost item from the kiosk (with a photo); admins list, export and update the reports. Reports older than the keep period (12 months by default, set on the Visitor Data Archive page, optionally only resolved ones) are saved to the archive zip with their item photos, contact details encrypted, and then deleted (docs/features/archive.md).
 
+The list holds every report that is not resolved, whatever its age, and the newest 500 resolved ones (`RESOLVED_LISTED` in store.js). When older resolved ones are left out, the line under the table says how many, and that the search does not look in them. The numbers on the status chips are the listed reports and the older resolved ones that the database counted. With a search typed they count the listed reports only. Export CSV holds every report. Until 26 Dec 2026 the list, the CSV file and the numbers stopped at the newest 500 reports without a word, so an old report that was still open disappeared behind newer resolved ones. With 5,000 open reports the page takes about 2 seconds to draw the list. With 5,000 reports of which 40 are open it draws 540 rows and stays quick.
+
 **Routes** (from tests/contracts/routes.snapshot.txt)
 
 | Method | Path | Registered in |

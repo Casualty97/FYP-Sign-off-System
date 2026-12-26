@@ -385,12 +385,13 @@ test('archive file names and photo entry names are made by the server', () => {
 test('CSV cells are quoted, formulas are neutralised and the file starts with a BOM', () => {
     assert.equal(files.csvCell('plain'), '"plain"');
     assert.equal(files.csvCell('say "hi"'), '"say ""hi"""');
-    for (const risky of ['=1+1', '+65 1234', '-2', '@SUM(A1)', '\tx', '\rx']) assert.equal(files.csvCell(risky), `"'${risky}"`, JSON.stringify(risky));
+    for (const risky of ['=1+1', '+65 1234', '-2+1', '@SUM(A1)', '\tx', '\rx']) assert.equal(files.csvCell(risky), `"'${risky}"`, JSON.stringify(risky));
     assert.equal(files.csvCell(0), '"0"');
     assert.equal(files.csvCell(-5), '"-5"', 'numbers are not text, so they stay numbers');
+    assert.equal(files.csvCell('-2'), '"-2"', 'a plain number is no formula, as in the other CSV files');
     assert.equal(files.csvCell(null), '""');
     assert.equal(files.csvCell(undefined), '""');
-    assert.equal(files.csvCell(new Date('2026-11-09T06:32:00Z')), '"2026-11-09T06:32:00.000Z"');
+    assert.equal(files.csvCell(new Date('2026-11-09T06:32:00Z')), '"2026-11-09 14:32:00"', 'in Singapore time, as in the other CSV files');
     assert.equal(files.toCsv(['ID', 'Pledge'], [[1, '=cmd'], [2, 'ok']]), '\uFEFF"ID","Pledge"\r\n"1","\'=cmd"\r\n"2","ok"\r\n');
 });
 
