@@ -8443,6 +8443,17 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 
 /* sidebar: stays in view while a long page scrolls, and scrolls by itself when every group is unfolded */
 /* no overscroll-behavior: contain, because Chrome then stops the mouse wheel over a sidebar that has little or nothing to scroll, and the page behind stays put */
+/* the way past the menu for the keyboard, out of sight until it is reached; the heading it leads to shows a ring */
+.nav-skip { position: fixed; top: 12px; left: 12px; z-index: 5000; }
+.nav-skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+.page.active:focus, .page.active :is(h1, h2)[tabindex="-1"]:focus { outline: none; }
+.page.active:focus-visible, .page.active :is(h1, h2)[tabindex="-1"]:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 4px; border-radius: 4px; }
+/* a field that gets the keyboard stops above the Save bar of its page or window, not behind it. The bar takes 74 px of the window,
+   109 with a second row, up to 168 in a narrow window, and 225 while it asks for the password */
+html:has(.page.active :is(.pa-savebar, .va-savebar:not([hidden]))) { scroll-padding-bottom: 128px; }
+html:has(.page.active .va-savebar:not([hidden]) .va-savebar-confirm:not([hidden])) { scroll-padding-bottom: 240px; }
+@media (max-width: 640px) { html:has(.page.active :is(.pa-savebar, .va-savebar:not([hidden]))) { scroll-padding-bottom: 184px; } }
+.policy-modal:has(.policy-modal-footer) { scroll-padding-bottom: 88px; }
 .sidebar { position: sticky; top: 14px; align-self: flex-start; flex-shrink: 0; box-sizing: border-box; width: 248px; max-height: calc(100vh - 106px); margin: 14px 0 14px 14px; padding: 14px 0 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(100, 116, 139, 0.45) transparent; border: 1px solid var(--l3-edge); border-radius: 20px; background: var(--l3-nav); box-shadow: var(--l3-shadow); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
 .sidebar-section { margin-bottom: 4px; }
 .sidebar-section[hidden], .sidebar-section.nav-section-miss { display: none; }
