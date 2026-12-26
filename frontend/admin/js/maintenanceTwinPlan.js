@@ -185,7 +185,7 @@ const maintenanceTwinPlan = (() => {
     }
 
     // What came after the save, as the server recorded it: the thank you email and the wall screens loading the leaf.
-    // item.email is { state: 'sent' | 'failed' | '', text, slow } and item.walls a list of { kind: '2d' | '3d', text,
+    // item.email is { state: 'sent' | 'failed' | 'going' | '', text, slow } ('going' only at a past moment, see asOf) and item.walls a list of { kind: '2d' | '3d', text,
     // slow } for the walls that were timed. The email is sent by the server that took the feedback, so a sent email from
     // the admin server runs along its email link; the kiosk server has no link to the email part, so its email is only a
     // ring on that part. A failed email never reached the email part, so it is a red ring on the server instead.
@@ -202,10 +202,10 @@ const maintenanceTwinPlan = (() => {
         const from = item.server === 'kiosk' ? 'kiosk' : 'admin';
         const out = [];
         const em = item.email || {};
-        if ((em.state === 'sent' || em.state === 'failed') && !seen.has('email')) {
+        if (['sent', 'failed', 'going'].includes(em.state) && !seen.has('email')) {
             const sent = em.state === 'sent';
             out.push({ kind: 'email', from, via: sent && from === 'admin' ? 'adminEmail' : null, at: sent ? 'email' : from,
-                tone: sent ? stepTone(em) : 'bad', text: stepText(em) });
+                tone: em.state === 'failed' ? 'bad' : stepTone(em), text: stepText(em) });
         }
         const walls = (Array.isArray(item.walls) ? item.walls : []).filter((w) => w && (w.kind === '2d' || w.kind === '3d') && !seen.has('wall' + w.kind));
         if (walls.length) {
@@ -280,11 +280,29 @@ const maintenanceTwinPlan = (() => {
         return [Object.assign(dotRun(item), { slot, delay: 0, label: String(label || '') })];
     }
 
+    // One feedback as far as it had come at a past moment: only the parts that had ended by then (at, from rfDotItem), so
+    // the same moment reads the same later on. A part without a time is left out. The answer had not gone out by then when
+    // one of its times is later, or when the visitor's screen left and nobody ever got one
+    const MAIL_TRY_MS = 150 * 1000; // no try of the email lasts longer (signOffNow.js EMAIL_TRY_MS)
+    function asOf(item, until) {
+        const by = (at) => Number.isFinite(at) && at <= until, after = (at) => Number.isFinite(at) && at > until;
+        const end = item.end || {}, em = item.email || {};
+        const stages = (item.stages || []).map((s) => (by(s.at) ? s : { ...s, ms: null }));
+        const waiting = item.left || after(item.savedAt) || (item.stages || []).some((s) => after(s.at));
+        const sending = by(em.from) && (em.state ? after(em.at) : em.due && until - em.from < MAIL_TRY_MS);
+        return {
+            ...item, stages,
+            end: by(end.at) ? end : by(item.savedAt) ? { kind: 'ok', saved: true, text: 'Saved' } : { kind: '', saved: null, text: waiting ? 'No answer by then' : 'When it ended is not recorded' },
+            email: by(em.at) ? em : sending ? { state: 'going', text: 'Email on its way' } : { state: '' },
+            walls: (item.walls || []).filter((w) => w && by(w.at))
+        };
+    }
+
     // the feedback of one saved moment in the playback: the same dots, the last three received, oldest first, one slot
-    // each, the playback having stopped every other dot. label(item) gives each chip's first text.
-    function past(items, label) {
+    // each, the playback having stopped every other dot. label(item) gives each chip's first text. until: that moment
+    function past(items, label, until) {
         const list = (Array.isArray(items) ? items : []).filter((it) => it && it.id !== null && it.id !== undefined).slice(-DOTS);
-        return list.map((it, i) => Object.assign(dotRun(it), { slot: i, delay: i * DOT_GAP_MS, label: String(typeof label === 'function' ? label(it) : label || '') }));
+        return list.map((it, i) => Object.assign(dotRun(Number.isFinite(until) ? asOf(it, until) : it), { slot: i, delay: i * DOT_GAP_MS, label: String(typeof label === 'function' ? label(it) : label || '') }));
     }
 
     // The coloured lines of the live twin move only on real events. events() compares what the page has now with what

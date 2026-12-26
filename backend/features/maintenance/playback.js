@@ -8,7 +8,9 @@
 // <Jun Kai start>
 const db = () => require('../../core/db');
 const { isTest } = require('../aiops/fixes');
-const { actualEpisodes } = require('../aiops/episodes');
+const { actualEpisodes, timeOf } = require('../aiops/episodes');
+const { STEP_TIMEOUT_MS } = require('./probes');
+const { GUARD_MS } = require('./saveCheck');
 const twinFeed = require('../trace/twinFeed');
 
 const MIN = 60000;
@@ -24,7 +26,7 @@ const MAX_HEALTH = 8000;
 const MAX_WALKS = 2000;
 const MAX_INCIDENTS = 500;
 // an incident has an opened event plus a reopened and a resolved one for each time it came back (14 at most on the
-// kiosk PC by 16 Dec 2026), so 20 for each of the 500 incidents
+// kiosk PC by 16 Dec 2026) and one or two when it got worse, so 20 for each of the 500 incidents
 const MAX_EPISODE_EVENTS = 10000;
 // the server PC readings (hardware_samples) go out as one average a minute, so a day is at most 1,440 rows
 const MAX_LOAD = 1600;
@@ -57,9 +59,10 @@ const stepsOf = (text) => String(text || '').split(',').map((pair) => {
     return key ? { key, state: state || 'unknown' } : null;
 }).filter(Boolean);
 
-// JSON text from a column, or null when it is missing or cannot be read
+// JSON from a column, or null when it is missing or cannot be read. A column of the type JSON can come as an object already
 function parse(text) {
     if (text === null || text === undefined) return null;
+    if (typeof text === 'object') return text;
     try { return JSON.parse(text); } catch { return null; }
 }
 
@@ -96,6 +99,41 @@ function withReasons(steps, detail) {
     });
 }
 
+// When the answer of a visitor path check was there: its row has the time it began, and its steps ran one after another. A
+// step saved without a time never ran or answered at once (the mail step, a save check used again). Only one that is down
+// ran into its limit (runner.js). A check saved without any times counts each step for as long as it may take
+function walkKnownAt(t, steps, detail) {
+    const took = new Map((Array.isArray(detail) ? detail : []).filter((d) => d && d.key).map((d) => [d.key, d.ms]));
+    return steps.reduce((at, s) => {
+        const ran = took.get(s.key);
+        if (Number.isFinite(ran)) return at + ran;
+        if (s.state === 'skipped' || (ran === null && s.state !== 'down')) return at;
+        return at + (s.key === 'save' ? GUARD_MS : STEP_TIMEOUT_MS + 1000);
+    }, t);
+}
+
+// What the events of an incident said at the time, one entry for each time it opened: its title and severity then, and when
+// it got worse. The row only keeps the worst and the newest. An outage, a restart or an update that was put back is written
+// down after it was over (past). foundAt: a database outage was found when a check reached the database again, the others
+// at a later check that no event names (null). spansOf decides when it was open, this only gives the words
+function stretchesOf(events) {
+    const out = [];
+    let open = null;
+    for (const e of [...(events || [])].sort((a, b) => a.id - b.id || 0)) {
+        const d = e.detail || {};
+        if (open && e.type === 'severity' && d.to) open.worse = (open.worse || []).concat({ at: e.t, severity: d.to });
+        else if (open && e.type === 'resolved') {
+            open.to = Math.max(open.from, e.t);
+            if (open.past) open.foundAt = d.reason !== 'database-back' ? null : d.endKnown === false ? timeOf(d.answeredBy) : open.to;
+            open = null;
+        } else if (!open && (e.type === 'opened' || e.type === 'reopened')) {
+            open = { from: e.t, to: null, title: d.title || null, severity: d.severity || null, ...(d.past === true ? { past: true, foundAt: null } : {}) };
+            out.push(open);
+        }
+    }
+    return out;
+}
+
 // The stretches an incident was really open, oldest first, as [from, to] pairs (to is null while it is still open),
 // from its opened, reopened and resolved events. A reopened incident keeps its first opening time and only its last
 // closing time on the incidents row, so without these the playback shows it open through the hours it was resolved.
@@ -107,18 +145,18 @@ function spansOf(events, closedAt) {
     return out.length ? out : null;
 }
 
-// the opened, reopened and resolved events of the incidents read, by incident id. When the cap is reached the last
-// incident read may have lost some of its events, so it gets none and falls back to its row's times
+// the events of the incidents read that open, worsen or close one, by incident id, without who closed it and the note. When
+// the cap is reached the last incident read may have lost some of its events, so it gets none and falls back to its row
 async function episodeEvents(ids) {
     if (!ids.length) return { byId: new Map(), capped: false };
-    const rows = await all("SELECT id, incident_id, UNIX_TIMESTAMP(at) * 1000 AS t, type FROM incident_events WHERE incident_id IN (?) AND type IN ('opened', 'reopened', 'resolved') ORDER BY incident_id, at, id LIMIT ?", [ids, MAX_EPISODE_EVENTS]);
+    const rows = await all("SELECT id, incident_id, UNIX_TIMESTAMP(at) * 1000 AS t, type, JSON_REMOVE(detail, '$.by', '$.note') AS detail FROM incident_events WHERE incident_id IN (?) AND type IN ('opened', 'reopened', 'severity', 'resolved') ORDER BY incident_id, at, id LIMIT ?", [ids, MAX_EPISODE_EVENTS]);
     const capped = rows.length >= MAX_EPISODE_EVENTS;
     const cut = capped && rows.length ? rows[rows.length - 1].incident_id : null;
     const byId = new Map();
     rows.forEach((r) => {
         if (r.incident_id === cut) return;
         if (!byId.has(r.incident_id)) byId.set(r.incident_id, []);
-        byId.get(r.incident_id).push({ id: Number(r.id), t: ms(r.t), type: r.type });
+        byId.get(r.incident_id).push({ id: Number(r.id), t: ms(r.t), type: r.type, detail: parse(r.detail) });
     });
     return { byId, capped };
 }
@@ -129,8 +167,9 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
         all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
         all('SELECT id, fingerprint, detector, kind, subject, severity, title, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) ORDER BY opened_at DESC LIMIT ?', [new Date(to), new Date(from), MAX_INCIDENTS]),
-        // a sample can be up to 10 minutes apart (the Hardware page setting); a table that cannot be read only loses the bars
-        all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null),
+        // a sample can be up to 10 minutes apart (the Hardware page setting); a table that cannot be read only loses the bars.
+        // The average of a minute holds its last sample, so it has the time of that one
+        all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, UNIX_TIMESTAMP(MAX(sampled_at)) * 1000 AS last, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null),
         // the feedback received in the stretch, read on the twin feed's own small pool; null when it cannot be read, so
         // the page can tell "none received" from "not known"
         Promise.resolve().then(() => journeys(from, to)).catch(() => null),
@@ -154,17 +193,20 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
         from,
         to,
         health: health.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' })),
-        walks: walks.map((r) => ({ t: ms(r.t), state: r.state, trigger: r.run_trigger, steps: withReasons(stepsOf(r.steps), detailAt.get(ms(r.t))) })),
+        walks: walks.map((r) => {
+            const t = ms(r.t), steps = stepsOf(r.steps), detail = detailAt.get(t);
+            return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
+        }),
         snaps: snaps === null ? null : snaps.map(snapOf),
         incidents: shown.map((r) => {
             const out = {
                 id: r.id, detector: r.detector, kind: r.kind, subject: r.subject, severity: r.severity, title: r.title,
                 openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t)
             };
-            const spans = episodes ? spansOf(episodes.byId.get(r.id), out.closedAt) : null;
-            return spans ? { ...out, spans } : out;
+            const events = episodes ? episodes.byId.get(r.id) : null, spans = spansOf(events, out.closedAt);
+            return spans ? { ...out, spans, stretches: stretchesOf(events) } : out;
         }),
-        load: load === null ? null : load.map((r) => ({ t: Number(r.m) * MIN, cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
+        load: load === null ? null : load.map((r) => ({ t: ms(r.last), cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
         journeys: fb,
         journeysCut: cut,
         capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS || Boolean(episodes && episodes.capped)
