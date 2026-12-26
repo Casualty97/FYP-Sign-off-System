@@ -21,9 +21,10 @@ const open = new Map(); // hash of the visitor -> { words, visitorNumber, trace,
 const hash = (parts) => crypto.createHmac('sha256', key).update(JSON.stringify(parts)).digest('base64');
 const small = (value) => String(value || '').trim().toLowerCase();
 
-// The visitor is the email and the name, as in the save
-function hashesOf({ email, name, pledge, answers, q1, q2, q3 }) {
-    const words = hash([pledge, ...[q1, q2, q3, ...Object.entries(answers || {}).flat()].map((value) => answerText(value))]);
+// The visitor is the email and the name, as in the save. The words also say whether there is a photo: a visitor who took it
+// out must not read that this version is saved. Its name says nothing, because the page saves the photo again at every tap
+function hashesOf({ email, name, pledge, answers, q1, q2, q3, photoId, processedPhotoId }) {
+    const words = hash([Boolean(photoId || processedPhotoId), pledge, ...[q1, q2, q3, ...Object.entries(answers || {}).flat()].map((value) => answerText(value))]);
     return { words, visitor: hash([small(email), small(name)]) };
 }
 

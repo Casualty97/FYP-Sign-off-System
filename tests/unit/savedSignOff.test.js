@@ -68,8 +68,8 @@ const form = (kiosk, more = {}) => {
     const [preset] = kiosk.config.contentSettings.pledgePresets;
     return { userData: { name: 'Siti', email: EMAIL, pledge: preset.text, pledgeTopic: preset.topic, photoSkipped: true, ...more } };
 };
-async function signOff(kiosk, { ip = TABLET, ...more } = {}) {
-    const answer = await request(kiosk, 'POST', '/api/feedback/submit-feedback', { ip, body: form(kiosk, more) });
+async function signOff(kiosk, { ip = TABLET, session, ...more } = {}) {
+    const answer = await request(kiosk, 'POST', '/api/feedback/submit-feedback', { ip, session, body: form(kiosk, more) });
     await settle(60);
     return answer;
 }
@@ -422,6 +422,21 @@ test('found saved, and the visitor sends other words: a sign off of its own, nev
     await until(() => kiosk.table.length);
     assert.equal((await signOff(kiosk, { answers: { 2: 'something else' } })).status, 200);
     assert.deepEqual([kiosk.commits, kiosk.mails.length], [2, 1]);
+});
+
+test('a photo that the visitor took out, or added, makes it another sign off: nobody is thanked for a version that is not saved', async () => {
+    const session = { ownUploads: ['photos/one.png', 'photos/two.png', 'processed/one.gif'] };
+    const WITH = { session, photoSkipped: false, photoId: 'one.png' }, WITHOUT = { session, photoId: null, processedPhotoId: null };
+    // the page sends its photo again before every tap, so the same photo has a new name each time
+    for (const [first, second, commits] of [[WITH, WITHOUT, 2], [WITHOUT, WITH, 2], [WITH, { ...WITH, photoId: 'two.png' }, 1], [WITH, { ...WITH, photoId: null, processedPhotoId: 'one.gif' }, 1]]) {
+        const kiosk = open();
+        cut(kiosk);
+        assert.match((await signOff(kiosk, first)).body.message, GONE);
+        kiosk.look = HERE;
+        assert.equal((await signOff(kiosk, second)).status, 200);
+        const photos = kiosk.queries.filter(({ sql }) => /^INSERT INTO feedback \(/.test(sql)).map(({ params }) => Boolean(params[3] || params[4]));
+        assert.deepEqual([kiosk.commits, photos], [commits, commits === 2 ? [Boolean(first.photoId), Boolean(second.photoId)] : [true]]);
+    }
 });
 
 test('found saved, and staff deleted it before the second tap: the tap is saved, and nobody is thanked for nothing', async () => {
