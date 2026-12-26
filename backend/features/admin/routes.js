@@ -2089,57 +2089,6 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
     });
 });
 
-// Sentiment AI analysis of feedback answers (added by Yu Kang)
-router.get('/feedback-sentiment-analysis', auth.requireAuth, auth.requireAdmin, async (req, res) => { // <Jun Kai/> system admins only
-    // <Jun Kai start> the Xenova model is a local AI model too
-    if (!aiSettings.on('reportModels')) return res.status(409).json({ success: false, error: LOCAL_AI_OFF_TEXT, localAiOff: true }); // <Jun Kai/>
-    // <Jun Kai end>
-    console.debug('🧠 Running LOCAL AI sentiment analysis...');
-
-    const query = `
-        SELECT answer_value
-        FROM feedback_answers
-        WHERE answer_value IS NOT NULL AND answer_value != ''
-    `;
-
-    db.all(query, [], async (err, answers) => {
-        if (err) {
-            return res.status(500).json({ success: false, error: err.message });
-        }
-
-        try {
-            const model = await getModel();
-
-            let positive = 0, neutral = 0, negative = 0;
-
-            for (const answer of answers) {
-                const text = answer.answer_value;
-
-                const result = await model(text);
-                const label = result[0].label;
-
-                if (label.includes('5') || label === 'POSITIVE') positive++;
-                else if (label.includes('1') || label === 'NEGATIVE') negative++;
-                else neutral++;
-            }
-
-            res.json({
-                success: true,
-                sentiment: {
-                    positive,
-                    neutral,
-                    negative,
-                    total: answers.length
-                }
-            });
-
-        } catch (error) {
-            console.error('❌ AI Error:', error);
-            res.status(500).json({ success: false, error: error.message });
-        }
-    });
-});
-
 // ==================== 8. ARCHIVE MANAGEMENT ROUTES ====================
 
 // Get archived feedback (older than 3 months)

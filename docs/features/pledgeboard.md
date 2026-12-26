@@ -39,7 +39,7 @@ Public list of pledges with likes and a search box; phones reach it after submit
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
-- Phones are always bounced off /pledgeboard: server.js 150 needs a session flag that nothing sets.
+- Fixed 26 Dec 2026: on the address of the admin server, phones and Android tablets were sent from /pledgeboard back to the kiosk page. Both servers show the board to every device now.
 - Unlimited likes: the identity is a browser-made string sent in the body (Pledgeboard.js 65, routes 161). The three like routes take only a text of at most 255 characters as the identity, anything else gives status 400.
 - Fixed: the public /pledges API returned every visitor's survey answers and photo ids. It now returns only id, name, pledge, created_at and like_count, which is all that Pledgeboard.js and the thank you page (feedback/js/navigation.js) read. The admin's list still has the whole row.
 - One check-like request per pledge on every search keystroke (Pledgeboard.js 386).
