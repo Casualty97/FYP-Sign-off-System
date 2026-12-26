@@ -20,6 +20,7 @@ const LOOK_MS = 60 * 1000;
 const GAP_MS = 3 * 60 * 1000;
 const JUMP_MS = 30 * 1000;
 const READ_MS = 5 * 1000;
+const SURE_MS = 5 * 1000; // many pages can ask at the same moment
 // a wall that was used in this time is one that staff expect. After that nothing is said about it
 const IN_USE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -123,7 +124,21 @@ function createWatch({ read, facts, now = Date.now, mono = () => performance.now
         const passed = tick - last.mono, rows = last.rows && last.rows.map((row) => ({ ...row, age_ms: isNumber(row.age_ms) ? Number(row.age_ms) + passed : null }));
         return judge({ ...facts(), rows, watchedMs: last.fine ? tick - last.since : 0, provedMs: last.proved === null ? 0 : tick - last.proved, upMs: tick - startTick, openedAt, ranLong: ranLongAt !== null && at - ranLongAt < IN_USE_MS, now: at });
     }
-    return { look, state };
+    // A wall that would be said to have stopped is read once more first, or one that somebody has just opened again is blamed
+    // until the next look. Only a page that runs becomes a look: nothing else that this finds may change what the looks proved
+    let asked = { tick: -Infinity, done: null };
+    async function again() {
+        const rows = await read().catch(() => null), page = rows && newestOf(rows);
+        if (page && page.age < LIMIT_MS) await look();
+    }
+    async function sure() {
+        if (['silent', 'not-seen', 'unused'].includes(state().state)) {
+            if (mono() - asked.tick >= SURE_MS) asked = { tick: mono(), done: again() };
+            await asked.done;
+        }
+        return state();
+    }
+    return { look, state, sure };
 }
 
 // ---- on the server ----
@@ -168,5 +183,5 @@ function start() {
     if (timer.unref) timer.unref();
 }
 
-module.exports = { judge, createWatch, treeShown, start, state: watch.state, LIMIT_MS, ASK_MS, GAP_MS, JUMP_MS, IN_USE_MS };
+module.exports = { judge, createWatch, treeShown, start, state: watch.state, sure: watch.sure, LIMIT_MS, ASK_MS, GAP_MS, JUMP_MS, IN_USE_MS };
 // <Jun Kai end>

@@ -254,6 +254,8 @@ const logWrongPassword = (err, username, req) => { if (err && loginLimit.isWrong
 const auth = require('../../core/auth');
 // <Jun Kai start>
 const rememberMe = require('../../core/rememberMe');
+const clockCheck = require('../../core/clockCheck'); // <Jun Kai/> nothing is archived by itself while the clock is not sure
+const { untilAnswered } = require('../../core/untilAnswered'); // <Jun Kai/>
 const adminSessions = require('../../core/adminSessions'); // <Jun Kai/> ends the sign-ins of a deleted or changed account
 const { forLog } = require('../../core/log'); // <Jun Kai/> request values are printed without line breaks
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
@@ -982,11 +984,15 @@ router.post('/login', (req, res, next) => {
     // looked at, so it also holds for tries that arrive together, and it settles each try once. The lines of the audit
     // log are written when the password was looked at, so a try that took too long for the page has its lines too. A try
     // while the database is down has none: nobody looked at the password, and such tries are not limited
-    const look = (answer) => auth.loginUser(username, password, (err, user) => {
-        const locked = answer(err, user);
-        if (err && loginLimit.isWrongPassword(err)) logAudit('LOGIN_FAILED', username, null, null, req);
-        if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
-    });
+    let place; // before the account is read: a change of the account from then on ends this sign-in (adminSessions.js)
+    const look = (answer) => {
+        place = adminSessions.place();
+        auth.loginUser(username, password, (err, user) => {
+            const locked = answer(err, user);
+            if (err && loginLimit.isWrongPassword(err)) logAudit('LOGIN_FAILED', username, null, null, req);
+            if (locked) logAudit('LOGIN_LOCKED', username, null, null, req);
+        });
+    };
     loginLimit.signIn(username, req.ip, look).then(({ blocked, retryAfterMs, byAddress, late, err, user }) => {
         if (blocked) return res.status(429).json({ error: loginLimit.message(retryAfterMs, byAddress) });
         if (late) return res.status(503).json({ success: false, error: loginLimit.LATE_TEXT });
@@ -1011,7 +1017,7 @@ router.post('/login', (req, res, next) => {
             username: user.username,
             role: user.role
         };
-        adminSessions.stamp(req.session); // <Jun Kai/> when this sign-in was made
+        adminSessions.stamp(req.session, place); // <Jun Kai/> when this sign-in was made
         
         logAudit('LOGIN', username, null, null, req);
         // <Jun Kai start> "Keep me signed in for 1 day": a token cookie for this browser (backend/core/rememberMe.js)
@@ -5488,8 +5494,9 @@ function runAutoArchiveIfEnabled(now = new Date()) {
 }
 
 setTimeout(() => {
-  setInterval(() => runAutoArchiveIfEnabled(), 15 * 60 * 1000).unref();
-  runAutoArchiveIfEnabled();
+  const check = untilAnswered(() => runAutoArchiveIfEnabled(), undefined, clockCheck.waitMs); // every minute while the clock is not sure
+  setInterval(check, 15 * 60 * 1000).unref();
+  check();
 }, 2 * 60 * 1000).unref();
 // <Jun Kai end>
 

@@ -405,7 +405,7 @@ function vaRenderSummary() {
     vaSetText('va-auto-value', vaScheduleText({ ...schedule, enabled: !!auto.enabled }));
     const failing = !!auto.enabled && !!auto.failingSince;
     document.getElementById('va-auto-value').parentElement.classList.toggle('is-problem', failing);
-    const next = !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${new Date(auto.nextDueAt) - Date.now() < 60000 ? 'within 15 minutes' : vaDateTime(auto.nextDueAt)}` : 'Next run not planned yet';
+    const next = !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${new Date(auto.nextDueAt) - Date.now() < 60000 ? 'within 15 minutes' : vaDateTime(auto.nextDueAt)}${auto.waitsForClock ? ' at the earliest. The PC was off or its clock was changed, so the time is checked first.' : ''}` : 'Next run not planned yet';
     vaSetText('va-auto-hint', failing ? `Not working since ${vaDateTime(auto.failingSince)}. ${vaSentence((auto.lastResult || {}).error || 'The records were not archived')} ${next}` : next);
 
     const last = d.lastRun;
@@ -1019,7 +1019,7 @@ function vaRenderNextRun() {
     const auto = vaData.automatic || {};
     let next = 'Switched off';
     if (vaScheduleEdited()) next = document.getElementById('va-auto-enabled').checked ? 'Worked out when you save' : 'Switched off when you save';
-    else if (auto.enabled) next = auto.nextDueAt ? vaDateTime(auto.nextDueAt) : 'Not planned yet';
+    else if (auto.enabled) next = auto.nextDueAt ? `${vaDateTime(auto.nextDueAt)}${auto.waitsForClock ? ' at the earliest' : ''}` : 'Not planned yet';
     vaSetText('va-next-run', next);
     const result = auto.lastResult;
     let last = 'None yet';
