@@ -188,6 +188,12 @@ async function makeAdmin(conn) {
     return account;
 }
 
+/* global document */ // signIn runs in the browser
+function signIn(name, word) {
+    document.getElementById('username').value = name;
+    document.getElementById('password').value = word;
+    document.getElementById('login-form').requestSubmit();
+}
 async function openAdminPage(page, name, account) {
     await page.start({ url: `https://127.0.0.1:${PORT}/admin`, width: 1440, height: 900, scale: ADMIN_SCALE });
     keepToHalf(await page.processes());
@@ -196,8 +202,7 @@ async function openAdminPage(page, name, account) {
 async function enterAdminPage(page, name, account) {
     if (!await page.until("!!document.getElementById('login-form') && typeof handleLogin === 'function'", 60000)) throw new Error('the sign in card did not show');
     await sleep(1500);
-    await page.evaluate(`(() => { document.getElementById('username').value = ${JSON.stringify(account.username)}; document.getElementById('password').value = ${JSON.stringify(account.word)};
-        document.getElementById('login-form').requestSubmit(); })()`);
+    await page.run(signIn, account.username, account.word);
     if (!await page.until("!!sessionStorage.getItem('loggedUser')", 60000)) throw new Error('the sign in did not work');
     await sleep(3000);
     if (name === 'maintenance' || name === 'twin') await page.evaluate("showPage('maintenance')");

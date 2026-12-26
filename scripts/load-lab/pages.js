@@ -170,7 +170,7 @@ class Page {
         if (message.id) {
             const wait = this.waiting.get(message.id);
             this.waiting.delete(message.id);
-            if (wait) wait(message);
+            if (typeof wait === 'function') wait(message);
             return;
         }
         const { method, params } = message;
@@ -204,6 +204,13 @@ class Page {
 
     async evaluate(expression) {
         const answer = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true });
+        if (answer.exceptionDetails) throw new Error((answer.exceptionDetails.exception && answer.exceptionDetails.exception.description) || 'page error');
+        return answer.result.value;
+    }
+    // a function that runs in the page with these values: they travel beside the text of the function and never inside it
+    async run(work, ...values) {
+        const { result } = await this.send('Runtime.evaluate', { expression: 'globalThis', objectGroup: 'lab' });
+        const answer = await this.send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: String(work), arguments: values.map((value) => ({ value })), returnByValue: true, awaitPromise: true, userGesture: true });
         if (answer.exceptionDetails) throw new Error((answer.exceptionDetails.exception && answer.exceptionDetails.exception.description) || 'page error');
         return answer.result.value;
     }
