@@ -6,9 +6,15 @@
 const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
+const paths = require('../../core/paths');
 const parametersConfigStore = require('../parameters/store');
 
-const drop = (file) => { try { fs.unlinkSync(file); } catch { /* it was not made, or another program has it open */ } };
+// Deletes a picture, and only one below the folder of the pictures
+function drop(file) {
+    const full = path.resolve(file);
+    if (!full.startsWith(path.resolve(paths.ASSETS) + path.sep)) return;
+    try { fs.unlinkSync(full); } catch { /* it was not made, or another program has it open */ }
+}
 
 // A disk storage of multer that waits until the picture is really on the disk and removes one that it could not write whole
 function pictureStorage(options) {

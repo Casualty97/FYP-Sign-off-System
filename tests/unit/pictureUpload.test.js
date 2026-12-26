@@ -95,6 +95,16 @@ test('a picture whose setting cannot be saved is removed again, a saved one stay
     }
 });
 
+test('only a picture below the folder of the pictures is ever deleted', (t) => {
+    t.mock.method(settings, 'writeParametersConfig', () => false);
+    const beside = `${paths.ASSETS}-other.png`, up = path.join(paths.ASSETS, '..', 'up.png'), own = path.join(paths.ASSETS, 'own.png');
+    for (const one of [beside, up, own]) {
+        fs.writeFileSync(one, 'x');
+        assert.equal(require('../../backend/features/admin/pictureUpload').saveWithPicture({}, { path: one }), false);
+    }
+    assert.deepEqual([beside, up, own].map((one) => fs.existsSync(one)), [true, true, false]);
+});
+
 test('an empty file from an earlier upload is not offered in a list', async () => {
     for (const [, , folder, list, name] of PLACES.filter((place) => place[3])) {
         const there = path.join(paths.ASSETS, folder);
