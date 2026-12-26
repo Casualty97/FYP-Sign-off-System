@@ -272,6 +272,7 @@ function answers(tables, spoil = {}) {
         const part = /submission_traces/.test(sql) ? 'journey' : /GROUP_CONCAT/.test(sql) ? (params[0].length === 1 ? 'texts' : 'their texts') : /audit_logs/.test(sql) ? 'audit' : /visitor_archives/.test(sql) ? 'runs'
             : /FROM archived_leaves WHERE/.test(sql) ? 'kept' : /archived_leaves/.test(sql) ? 'kept leaves' : /WHERE id = \?/.test(sql) ? 'record' : 'newest';
         run.asked.push(part);
+        assert.equal(sql.split('?').length - 1, params.length, 'a value for each question mark: ' + sql);
         if (spoil[part]) return spoil[part]();
         if (part === 'journey') return t.journeys;
         if (part === 'record') return t.rows.filter((r) => r.id === params[0]);
