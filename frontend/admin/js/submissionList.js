@@ -39,6 +39,10 @@ function submissionDateText(feedback) {
     return date.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+// the journey of a sign off is kept for 30 days (KEEP_DAYS in backend/features/trace/traceStore.js), so an older one has no link
+const SUBMISSION_JOURNEY_DAYS = 30;
+const submissionJourneyGone = (feedback) => Date.now() - new Date(feedback.date).getTime() > SUBMISSION_JOURNEY_DAYS * 86400000;
+
 function submissionKeptBadge(feedback) {
     const retention = feedback.data_retention || 'longterm';
     return retention === '7days' || retention === '7day'
@@ -269,7 +273,7 @@ function makeSubmissionList(cfg) {
             <div>
                 <h3 id="${p}-title" tabindex="-1">${escapeHtmlSafe(name)}</h3>
                 <p>Submitted ${escapeHtmlSafe(submissionDateText(feedback))}</p>
-                <a class="ui-link fb-journey" href="#signoff=${id}">What happened to this sign off</a>
+                ${submissionJourneyGone(feedback) ? '' : `<a class="ui-link fb-journey" href="#signoff=${id}">What happened to this sign off</a>`}
             </div>
             <button type="button" class="ui-btn ui-btn-icon" onclick="${cfg.name}.close()" title="Close" aria-label="Close this submission">${uiIcon('close', 16)}</button>
         </header>
@@ -298,7 +302,7 @@ function makeSubmissionList(cfg) {
                 <dt>Submitted</dt><dd>${escapeHtmlSafe(submissionDateText(feedback))}</dd>
             </dl>
         </div>
-        <footer class="ui-sidepanel-foot">
+        <footer class="ui-sidepanel-foot fb-foot">
             ${canDelete() ? `<button type="button" class="ui-btn ui-btn-danger" onclick="${cfg.name}.removeOpen()">${uiIcon('trash', 15)}Delete this submission</button>` : '<span class="ui-muted">View only</span>'}
             <span class="ui-spacer"></span>
             <button type="button" class="ui-btn ui-btn-secondary" onclick="${cfg.name}.step(-1)"${index <= 0 ? ' disabled' : ''}>Previous</button>
