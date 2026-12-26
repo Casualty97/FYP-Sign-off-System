@@ -138,13 +138,14 @@ How a typed value is told apart from a loaded one: the page keeps a list of what
 - A load that ends late puts the saved values only where nobody typed. What was typed in the meantime goes back on top of them (`unsavedAfter`, and `unsavedFill` for the functions that fill many fields at once). The load and save functions of the 2D and 3D tree are watched from outside and not changed (`unsavedAround`).
 - While a save is on its way the values are not saved yet, so leaving asks. `unsavedSent()` notes what a save sends. Only when the server says yes is that the new list. What is typed after the click on Save stays a change.
 - The forms that fill themselves again after a save are locked until it ends: Visitor Data Archive, the drawers of Maintenance and System Hardware, and the name of a tablet.
+- A save of Kiosk Settings that finds no change puts the fields back, and then nothing is asked. That is the case after a space at the end of a text, or after a number was emptied.
 - The page that is open already just stays when its menu link is clicked again. Before, that loaded it again and dropped what was typed.
 
 | Page | What is compared |
 |---|---|
 | Kiosk Settings, Photo Timer, Start Screen Text, Feedback QR Code, Mail Account, the AI cache choice, the VIP name, the name of a tablet, the name of a theme | the fields |
 | Badge Emails | the texts of every badge, also of the ones that are not open |
-| Tree Settings | the sections, as its Save bar names them, and the places of the boxes on the wall |
+| Tree Settings | the sections, as its Save bar names them, the places of the boxes on the wall, the name for a new view and a file address for the wall. A title that differs only in capital letters is a change. Before, the Save bar did not see it, so it could not be saved |
 | Style & Theme | the colours that every page shows with these settings |
 | Questions, Photo Overlays, Visitor Data Archive, Asset settings, the drawers of Maintenance and System Hardware | their own check of the form |
 | Windows with a form (users, assets, the policy) | the fields. The menu is out of reach while one is open, so this counts for a refresh, a closed tab and "Sign out now" |
