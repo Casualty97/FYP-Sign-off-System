@@ -24,7 +24,7 @@ function refusal(row, seen) {
 // done: { status, error } is a refusal, any other error comes from the database
 function answerNo(res, done) {
     if (!done.status) console.error('❌ Error changing a question:', done);
-    const { status = 500, error = 'Database error: ' + done.message, now } = done;
+    const { status = 500, error = done.commitUnknown ? 'It is not known whether this was saved. Load the page again to see.' : 'Database error: ' + done.message, now } = done;
     res.status(status).json({ success: false, error, now });
 }
 
@@ -42,7 +42,7 @@ async function change(tx, id, body, text) {
     const values = [text, body.display_order || 0, body.is_required ? 1 : 0, body.is_active ? 1 : 0];
     if (body.same_question === true || plain(text) === plain(row.question_text)) {
         await ask(tx, 'run', 'UPDATE questions SET question_text = ?, display_order = ?, is_required = ?, is_active = ? WHERE id = ?', [...values, row.id]);
-        return { questionId: row.id, replaced: false };
+        return { questionId: row.id, replaced: false, reworded: plain(text) !== plain(row.question_text) };
     }
     const { lastID } = await ask(tx, 'run', 'INSERT INTO questions (question_text, display_order, is_required, is_active, question_type) VALUES (?, ?, ?, ?, ?)', [...values, row.question_type]);
     await ask(tx, 'run', 'INSERT INTO question_options (question_id, option_label, display_order) SELECT ?, option_label, display_order FROM question_options WHERE question_id = ? ORDER BY id', [lastID, row.id]);

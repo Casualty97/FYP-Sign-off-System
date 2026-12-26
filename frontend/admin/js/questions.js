@@ -17,6 +17,11 @@ function prepareQuestionsPage() {
     pageEl.addEventListener('input', renderQuestionPreview);
     pageEl.addEventListener('change', renderQuestionPreview);
     pageEl.addEventListener('input', showWordingChoice);
+    // while a Save is on its way its card is locked, so nothing typed after it gets lost and Cancel promises nothing
+    for (const type of ['click', 'mousedown', 'keydown', 'beforeinput']) pageEl.addEventListener(type, (event) => {
+        const form = event.target.closest('#edit-question-form');
+        if (form && questionsSaving.has(Number(form.dataset.questionId)) && event.key !== 'Tab') { event.preventDefault(); event.stopPropagation(); }
+    }, true);
     // an option marked empty loses its red edge as soon as something is typed in it
     pageEl.addEventListener('input', (event) => {
         if (event.target.getAttribute('aria-invalid') === 'true' && event.target.value.trim()) event.target.removeAttribute('aria-invalid');
@@ -76,6 +81,7 @@ function questionEditIsDirty() {
     const form = document.getElementById('edit-question-form');
     const saved = form && window.questionsDataMap.get(Number(form.dataset.questionId));
     if (!saved) return false;
+    if (questionsSaving.has(saved.id)) return true; // its answer is not there yet
     return document.getElementById('edit-question-text').value !== String(saved.question_text ?? '')
         || (parseInt(document.getElementById('edit-display-order').value) || 0) !== (Number(saved.display_order) || 0)
         || (document.getElementById('edit-is-required').value === '1') !== Boolean(saved.is_required)
@@ -119,8 +125,6 @@ function showWordingChoice() {
     if (choice.hidden) document.getElementById('edit-wording-new').checked = true; // the next new text starts at the first choice again
 }
 
-const questionIsSameButBetter = () => document.getElementById('edit-wording-same').checked;
-
 // what changed since this page read the question, in words. It can be the own Save whose answer was lost, so it names nobody
 const questionNews = (was, now) => 'This question was changed in the meantime: ' + [
     was.question_text !== now.question_text && `it says "${now.question_text}" now`,
@@ -135,12 +139,12 @@ async function questionChangedMeanwhile(id, was, now) {
     await loadQuestionManagementData();
     if (!questionCardIsOpen(id)) return setQuestionStatus('error', `The change of "${was.question_text}" was not saved. ${questionNews(was, now)}`);
     const typed = questionEditValues();
-    const isThere = [...window.questionsDataMap.values()].some((q) => q.id !== id && q.is_active && sameQuestionField('question_text', q.question_text, typed.question_text));
+    const isThere = !sameQuestionField('question_text', typed.question_text, was.question_text) && [...window.questionsDataMap.values()].some((q) => q.id !== id && Boolean(q.is_active) === typed.is_active && sameQuestionField('question_text', q.question_text, typed.question_text));
     Object.keys(typed).forEach((key) => { if (sameQuestionField(key, typed[key], was[key])) typed[key] = now[key]; });
     questionEditSeen = now;
     fillQuestionEdit(typed);
     renderQuestionPreview();
-    showQuestionCardHint('edit-question-error', 'edit-question-text', `Nothing was saved. ${questionNews(was, now)} ${isThere ? 'Another question in the list has your text already, so press Cancel.' : 'What you typed is still here. Save again to use it, or press Cancel to leave the question as it is now.'}`);
+    showQuestionCardHint('edit-question-error', 'edit-question-text', `Nothing was saved. ${questionNews(was, now)} ${isThere ? 'Another question in the list has your text already, so press Cancel.' : 'Check the card and save again, or press Cancel to leave the question as it is now.'}`);
 }
 
 function questionAddIsDirty() {
@@ -221,7 +225,7 @@ function updateQuestionManagementTable(questionsData) {
         id: Number(openEdit.dataset.questionId),
         typed: questionEditIsDirty() ? questionEditValues() : null, // nothing typed: the card shows what is saved now
         seen: questionEditSeen,
-        same: questionIsSameButBetter(),
+        same: document.getElementById('edit-wording-same').checked,
         focused: openEdit.contains(document.activeElement),
         scroll: document.scrollingElement.scrollTop
     } : null;
@@ -608,8 +612,7 @@ function editQuestion(questionId, currentQuestionText, questionType, isRequired,
 async function handleEditQuestion(event, questionId) {
     event.preventDefault();
     
-    if (questionsSaving.has(questionId)) return; // <Jun Kai/> a double click would save two new questions
-    const same = questionIsSameButBetter(), seen = questionEditSeen; // <Jun Kai/>
+    const same = document.getElementById('edit-wording-same').checked, seen = questionEditSeen; // <Jun Kai/>
     const questionText = document.getElementById('edit-question-text').value;
     const displayOrder = parseInt(document.getElementById('edit-display-order').value) || 0;
     const isRequired = document.getElementById('edit-is-required').value === '1';
@@ -631,7 +634,7 @@ async function handleEditQuestion(event, questionId) {
         return;
     }
     
-    questionsSaving.add(questionId); // <Jun Kai/>
+    questionsSaving.add(questionId); event.target.setAttribute('aria-busy', 'true'); // <Jun Kai/> locks the card, see prepareQuestionsPage
     try {
         const response = await fetch(`/api/admin/questions/${questionId}`, {
             method: 'PUT',
@@ -651,10 +654,10 @@ async function handleEditQuestion(event, questionId) {
         const data = await response.json();
         
         if (data.success) {
-            // <Jun Kai start> a slow answer can come after Cancel, when the card of another question is open. The message comes after the reload
+            // <Jun Kai start> the card can be gone or another one by now. The message comes after the reload
             if (questionCardIsOpen(questionId)) closeEditQuestionModal();
             const saved = (data.replaced ? 'Saved as a new question. The old one is turned off and keeps its answers.' : same ? 'Question saved. The answers given so far show the new text too.' : 'Question saved.')
-                + (isActive ? ' Tablets show it after their page is loaded again.' : ` The ${data.replaced ? 'new ' : ''}question is turned off, so visitors do not see it.`);
+                + (isActive ? ' Tablets show it after their page is loaded again.' : ` The ${data.replaced ? 'new ' : ''}question is turned off.`);
             if (await loadQuestionManagementData()) setQuestionStatus('success', saved);
         } else if (data.now) {
             await questionChangedMeanwhile(questionId, seen, data.now);
@@ -669,8 +672,8 @@ async function handleEditQuestion(event, questionId) {
         errorDiv.textContent = 'Error updating question: ' + error.message;
         errorDiv.style.display = 'block';
     } finally {
-        questionsSaving.delete(questionId); // <Jun Kai/>
-        if (!errorDiv.isConnected && errorDiv.style.display === 'block') setQuestionStatus('error', `The change of "${seen.question_text}" was not saved. ${errorDiv.textContent}`); // <Jun Kai/> its card is gone
+        questionsSaving.delete(questionId); event.target.removeAttribute('aria-busy'); // <Jun Kai/>
+        if (!errorDiv.isConnected && errorDiv.style.display === 'block') setQuestionStatus('error', `Load this page again to see whether the change of "${seen.question_text}" was saved. ${errorDiv.textContent}`); // <Jun Kai/> its card was drawn again
     }
 }
 

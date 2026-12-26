@@ -3307,6 +3307,7 @@ html[data-theme="dark"] #asset-page .asset-status-pill.offline { background: rgb
 html[data-theme="dark"] #questions-page { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 #questions-page .ui-page-header .ui-btn svg { flex-shrink: 0; }
 .qs-status { margin: 0 0 12px; }
+.qs-form[aria-busy="true"] { opacity: 0.6; cursor: progress; }
 .qs-status .ui-pill { border-radius: 14px; white-space: normal; overflow-wrap: anywhere; }
 .qs-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .qs-list-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; max-width: 900px; }

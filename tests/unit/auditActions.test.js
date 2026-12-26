@@ -163,6 +163,7 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }, 'ADD_QUESTION question 31');
     await leaves('PUT /api/admin/questions/8', { question_text: 'How was it?', seen: QUESTION }, 'EDIT_QUESTION question 8');
     await leaves('PUT /api/admin/questions/9', { question_text: 'How?', seen: QUESTION }, 'EDIT_QUESTION question:new text is question 31 9');
+    await leaves('PUT /api/admin/questions/10', { question_text: 'How?', same_question: true, seen: QUESTION }, 'EDIT_QUESTION question:same question in better words 10');
     await leaves('DELETE /api/admin/questions/8', { seen: QUESTION }, 'DELETE_QUESTION question 8');
     await leaves('PUT /api/admin/countdown-management', { countdown_seconds: 5 }, 'COUNTDOWN_UPDATED countdown_seconds 5');
     await leaves('PUT /api/admin/feedback-analysis-cache-storage', { storageMode: 'json' }, 'ANALYSIS_STORAGE_UPDATED analysis_storage:json');

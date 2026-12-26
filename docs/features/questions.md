@@ -20,13 +20,15 @@ An answer only holds the id of its question. Every list, report and export reads
 - As soon as the text differs, the Edit card offers a second choice for a typo: "As the same question in better words". Then the text of the row changes, and the answers given so far show the new text too. The rules that find good and bad answers read the text of the question as well, so Feedback Reports and the Dashboard alerts can judge old answers in another way after it. A second space or a line break between two words is not a new text.
 - The display order, Required and Active change in place. The type and the options cannot be changed, and the server refuses a request that tries it.
 - A tablet that has the old form open signs off as usual. It sends the id of the question on its screen, and the sign off also saves an answer to a question that is turned off by now. The tablet reads the questions only when its form page loads, not between two visitors. So its answers stand under the old question until the page is loaded again, for example when the kiosk is closed and opened again or when the server starts again.
-- Delete turns a question with answers off. A question without answers is really gone, and a tablet that still has it on its form then signs off without that answer. So wait with the Delete of an old question until the tablets have loaded the new form. The Delete window says so.
+- Delete turns a question with answers off. A question without answers is really gone, and a tablet that still has it on its form then signs off without that answer. The Delete window says so. So wait with the Delete of an old question until the tablets have loaded the new form. An answer that is just being saved while Delete is pressed is kept, and the question is not deleted then.
+- When one person saves a question with answers and another one deletes it in the same moment, both are told that it worked: the new text is kept and the question is turned off.
 - A report over the change has both questions, each with its own answers: two headings in Data Export, two texts in Feedback Reports and in the archive files.
 - To go back to the old text, turn the old question on again and the new one off.
 - Save and Delete send what the page had read. When the question was changed since, by somebody else or by an own Save whose answer was lost, nothing is saved, the page says what changed, and what was typed stays on the card. When another active question has the typed text already, the page says that too.
-- The audit log has one row for a new text, with the numbers of the old and of the new question.
+- While a Save is on its way its card is locked, so nothing that is typed after it gets lost.
+- The audit log has one row for a new text: with the numbers of the old and of the new question, or with "same question in better words".
 
-What cannot be repaired: before this change every new text replaced the old one, and no table and no audit row kept the old text. Answers that were given before such a change stay under the newest text. Only files that were made before such a change can still have the old text: a downloaded Data Export, a file of the Visitor Data Archive, or a copy of the database that an update of the kiosk made.
+What cannot be repaired: before this change every new text replaced the old one, and no table and no audit row kept the old text. Answers that were given before such a change stay under the newest text. Only files that were made before such a change can still have the old text: a downloaded Data Export, a file of the Visitor Data Archive, or a copy of the database (from an update of the kiosk or from an export of its data).
 
 **Routes** (from tests/contracts/routes.snapshot.txt)
 

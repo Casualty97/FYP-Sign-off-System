@@ -150,7 +150,7 @@ const AUDIT_SENTENCES = {
     DELETE_OVERLAY: 'deleted overlay {id}',
     DELETE_QUESTION: 'deleted question {id}',
     ADD_QUESTION: 'added question {id}',
-    EDIT_QUESTION: 'edited question {id} "{text}"', // <Jun Kai/> the text only after a new wording
+    EDIT_QUESTION: 'edited question {id} "{text}"', // <Jun Kai/> the text only when the words changed
     SAVE_THEME: 'saved theme {id}',
     UPDATE_THEME: 'updated theme {id}',
     ACTIVATE_THEME: 'switched to theme {id}',
