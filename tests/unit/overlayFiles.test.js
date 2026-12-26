@@ -21,6 +21,7 @@ paths.CACHE = path.join(HOME, 'cache');
 paths.dataFile = (name) => path.join(HOME, name);
 const DESKTOP = path.join(paths.ASSETS, 'overlays', 'DesktopOverlay'), MOBILE = path.join(paths.ASSETS, 'overlays', 'MobileOverlay');
 
+const NOW = 1798282800000; // part of the name of a new picture
 let frames, deleteFails;
 function ask(sql, params) {
     if (/FROM admin_users/.test(sql)) return { id: 1, username: params[0], role: 'system_admin' };
@@ -68,7 +69,8 @@ test.after(async () => {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(HOME, { recursive: true, force: true });
 });
-test.beforeEach(() => {
+test.beforeEach((t) => {
+    t.mock.method(Date, 'now', () => NOW);
     fs.rmSync(path.join(HOME, 'deep'), { recursive: true, force: true });
     for (const folder of [DESKTOP, MOBILE]) fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(DESKTOP, 'oceanThemeDesktop.png'), 'live desktop');
@@ -95,17 +97,17 @@ async function add(theme, { desktop = 'new desktop', mobile = 'new mobile', idLa
     return { status: res.status, answer: await res.json() };
 }
 
-test('a new frame gets its two files under its theme id, and the answer names them', async () => {
+test('a new frame gets two files of its own, never under the name of one that comes with the kiosk, and the answer names them', async () => {
     const { status, answer } = await add('forest');
     assert.equal(status, 200);
     assert.equal(answer.overlay.id, 10);
-    assert.equal(answer.overlay.desktop_filename, '/assets/overlays/DesktopOverlay/forestThemeDesktop.png');
-    assert.equal(answer.overlay.mobile_filename, '/assets/overlays/MobileOverlay/forestThemeMobile.png');
-    assert.deepEqual(all(), { ...LIVE, 'DesktopOverlay/forestThemeDesktop.png': 'new desktop', 'MobileOverlay/forestThemeMobile.png': 'new mobile' });
+    assert.equal(answer.overlay.desktop_filename, '/assets/overlays/DesktopOverlay/forestThemeDesktop-1798282800000.png');
+    assert.equal(answer.overlay.mobile_filename, '/assets/overlays/MobileOverlay/forestThemeMobile-1798282800000.png');
+    assert.deepEqual(all(), { ...LIVE, 'DesktopOverlay/forestThemeDesktop-1798282800000.png': 'new desktop', 'MobileOverlay/forestThemeMobile-1798282800000.png': 'new mobile' });
 });
 test('the theme id may come after the pictures, and a GIF keeps its ending', async () => {
     assert.equal((await add('forest', { idLast: true, gif: true })).status, 200);
-    assert.deepEqual(all(), { ...LIVE, 'DesktopOverlay/forestThemeDesktop.gif': 'new desktop', 'MobileOverlay/forestThemeMobile.gif': 'new mobile' });
+    assert.deepEqual(all(), { ...LIVE, 'DesktopOverlay/forestThemeDesktop-1798282800000.gif': 'new desktop', 'MobileOverlay/forestThemeMobile-1798282800000.gif': 'new mobile' });
 });
 test('a theme id that exists is refused, and the frame in use keeps its files', async () => {
     const { status, answer } = await add('ocean');
@@ -129,11 +131,11 @@ test('two admins add the same theme id at the same moment: one frame, with the p
     const both = await Promise.all([add('forest', { desktop: 'A', mobile: 'A' }), add('forest', { desktop: 'B', mobile: 'B' })]);
     assert.deepEqual(both.map((one) => one.status === 200).sort(), [false, true]);
     const winner = both[0].status === 200 ? 'A' : 'B';
-    assert.deepEqual(all(), { ...LIVE, 'DesktopOverlay/forestThemeDesktop.png': winner, 'MobileOverlay/forestThemeMobile.png': winner });
+    assert.deepEqual(all(), { ...LIVE, 'DesktopOverlay/forestThemeDesktop-1798282800000.png': winner, 'MobileOverlay/forestThemeMobile-1798282800000.png': winner });
     assert.equal(frames.length, 2);
 });
 test('pictures that cannot be put in place take the frame back, and the answer says what stands in the list', async () => {
-    fs.mkdirSync(path.join(MOBILE, 'forestThemeMobile.png', 'x'), { recursive: true }); // the second move fails
+    fs.mkdirSync(path.join(MOBILE, 'forestThemeMobile-1798282800000.png', 'x'), { recursive: true }); // the second move fails
     const { status, answer } = await add('forest');
     assert.equal(status, 500);
     assert.match(answer.error, /was not added/);
