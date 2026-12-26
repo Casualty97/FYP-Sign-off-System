@@ -948,6 +948,7 @@ function initThemeSettings() {
 // after the next sign in. The note beside them says which saved theme they sit on (null: none) and whether they were saved
 // by hand (own) or are only a copy of that theme.
 let themeRead = '{}'; // the colours as this page last read or wrote them
+let themeWrites = 0; // how often this page wrote them
 
 const themeAccount = () => sessionStorage.getItem('userId') || sessionStorage.getItem('loggedUser');
 
@@ -957,14 +958,17 @@ function themeNote(note) {
     try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 
+// false: the storage holds no colours that can be used, so the page has the default ones
 function loadThemeSettings() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(`adminThemeSettings_user_${themeAccount()}`)); } catch (error) { console.error('The saved colours could not be read:', error); }
+    if (!(saved && saved.global && saved.global.colors)) saved = null;
     themeSettings = saved || getDefaultThemeSettings();
     if (saved) migrateOldColors();
     loadIndividualPageSettings();
     for (const id of ['global', 'admin-dashboard']) themeAdoptGlassFrame(themeSettings[id] && themeSettings[id].colors);
     themeRead = JSON.stringify(themeSettings);
+    return Boolean(saved);
 }
 
 // Another tab can have saved since this page read the colours: what was changed here goes on top of what is kept now
@@ -983,13 +987,17 @@ function themeKeep(note) {
     saveIndividualPageSettings();
     themeNote(note);
     themeRead = JSON.stringify(themeSettings);
+    themeWrites += 1;
 }
 
-// the saved theme in use: null when there is none, undefined when the server does not say
+// the saved theme in use: null when there is none, undefined when the server does not say or speaks of another account, which
+// signed in in another tab (signedInAs.js)
 async function themeInUse() {
     try {
         const response = await fetch('/api/admin/saved-themes/active', { credentials: 'include' });
-        return response.ok ? (await response.json()).theme || null : undefined;
+        const whose = response.headers.get('X-Signed-In-As'), page = sessionStorage.getItem('accountId');
+        if (!response.ok || (whose && page && !whose.startsWith(`${page}.`))) return undefined;
+        return (await response.json()).theme || null;
     } catch { return undefined; }
 }
 
@@ -1247,8 +1255,10 @@ function saveThemeSettings() {
         updateSavedThemesUI();
         // another browser can have picked a theme since: this save is the newer choice
         themeInUse().then((theme) => {
-            const note = themeNote();
-            if (theme !== undefined && note && note.own) themeNote({ ...note, theme: theme && theme.id });
+            const note = themeNote(), id = theme && theme.id;
+            if (theme === undefined || !note || !note.own || note.theme === id) return;
+            themeNote({ ...note, theme: id });
+            loadSavedThemes(); // the cards say which one is in use
         });
         // <Jun Kai end>
 
@@ -2760,11 +2770,10 @@ async function refreshSavedThemes() {
 // <Jun Kai start> The colours after a sign in: the theme in use, unless the account saved colours on top of it in this browser.
 // When the server does not say which theme is in use, the page shows what this browser has and changes nothing.
 async function loadActiveThemeOnLogin() {
-    const theme = await themeInUse();
-    if (themeUnsaved) return; // core.js calls this twice, and somebody can have picked a colour in between
+    const writes = themeWrites, theme = await themeInUse();
+    if (themeUnsaved || writes !== themeWrites) return; // core.js calls this twice, and somebody can have picked, saved or applied something in between
     try {
-        loadThemeSettings();
-        const note = themeNote();
+        const note = loadThemeSettings() && themeNote();
         if (theme && !(note && note.own && note.theme === theme.id)) applyThemeData(theme.theme_data, theme.id);
         else if (theme === null && note && !note.own) applyThemeData(getDefaultThemeSettings()); // a copy of a theme that is not in use any more
         applyThemeSettings();
