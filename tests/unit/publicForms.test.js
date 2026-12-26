@@ -217,14 +217,19 @@ test('a list of answers is not read as answers by number', async () => {
 
 test('the save itself survives a pledge that is a list, also without the check in the route', async () => {
     const kiosk = kioskWith();
+    let written;
     const result = await new Promise((resolve) => {
         const tx = {
             all: (sql, params, callback) => setImmediate(() => callback(null, [])),
-            run: (sql, params, callback) => setImmediate(() => callback.call({ lastID: 5 }, null))
+            run: (sql, params, callback) => {
+                if (/^\s*INSERT INTO feedback /.test(sql)) written = JSON.parse(params[2]);
+                setImmediate(() => callback.call({ lastID: 5 }, null));
+            }
         };
         kiosk.feedback.saveFeedbackToDatabase(tx, { name: 'Ann', email: 'ann@example.com', pledge: ['I pledge to recycle'] }, 'desktop', 'nature', 'longterm', false, (error, saved) => resolve({ error, saved }));
     });
-    assert.deepEqual(result, { error: null, saved: { userId: 5, feedbackId: 5 } });
+    assert.match(written.saveId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(result, { error: null, saved: { userId: 5, feedbackId: 5, saveId: written.saveId } }, 'the mark that the row got');
 });
 
 test('the photo routes save a photo with a name of any length and refuse one that is not text', async () => {
@@ -368,7 +373,7 @@ async function visit({ settings, ip, device, name = 'Siti Nurhaliza', email = 's
     const sent = page.browser.sent.at(-1);
     assert.equal(sent.url, SUBMIT);
     const [row] = savedFeedback(kiosk);
-    const { badgeKeys, pledgeSentiment, pledgeSentimentConfidence, pledgeSentimentSource, pledgeStatus, ...metadata } = row.metadata; // eslint-disable-line no-unused-vars
+    const { saveId, badgeKeys, pledgeSentiment, pledgeSentimentConfidence, pledgeSentimentSource, pledgeStatus, ...metadata } = row.metadata; // eslint-disable-line no-unused-vars
     return { kiosk, page, data, sent: sent.body, row, metadata, answers: savedAnswers(kiosk), user: savedUsers(kiosk)[0] };
 }
 
