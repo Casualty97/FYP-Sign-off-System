@@ -107,16 +107,16 @@ test('only the first try of the MySQL setup may fail without ending its job, and
     assert.ok(jobs.smoke.lines.some((line) => line.trim() === "- if: steps.mysql-first-try.outcome == 'failure'"));
 });
 
-test('the unit tests run in parts that together are the whole, and every part passes on what it ran', () => {
-    for (const name of ['unit', 'unit-windows']) {
+test('the unit tests and the power cuts run in parts that together are the whole, and every part passes on what it ran', () => {
+    for (const [name, step, command] of [['unit', 'tests', 'run: npm run test:unit -- --part'], ['unit-windows', 'tests', 'run: npm run test:unit -- --part'], ['power-cut', 'cuts', '.\\tests\\install\\power-cut.test.ps1 -Part']]) {
         const lines = jobs[name].lines.map((line) => line.trim());
         const parts = JSON.parse(lines.find((line) => line.startsWith('part: ')).slice(6));
         assert.deepEqual(parts, parts.map((_, i) => i + 1));
         assert.ok(lines.includes('fail-fast: false'));
-        assert.deepEqual(lines.filter((line) => /^part\d+: /.test(line)), parts.map((n) => `part${n}: \${{ steps.tests.outputs.part${n} }}`));
-        assert.ok(lines.includes('id: tests'));
+        assert.deepEqual(lines.filter((line) => /^part\d+: /.test(line)), parts.map((n) => `part${n}: \${{ steps.${step}.outputs.part${n} }}`));
+        assert.ok(lines.includes(`id: ${step}`));
         // the number of parts comes from the matrix, so it cannot be another one than the parts there are
-        assert.ok(lines.includes('run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}'));
+        assert.ok(lines.includes(`${command} \${{ matrix.part }}/\${{ strategy.job-total }}`));
     }
     assert.ok(jobs['unit-windows'].lines.some((line) => line.trim() === 'runs-on: windows-latest'));
     assert.equal(require('../../package.json').scripts['test:unit'], 'node tests/run-unit.js');
@@ -164,8 +164,11 @@ test('the checks run with their full command, in a step without a condition that
         ['code-scan', ['run: node .github/scripts/scan-report.js codeql codeql-results']],
         ['installer-checks', ['.\\tests\\install\\kiosk-data.test.ps1', EXIT]],
         ['installer-checks', ['.\\tests\\install\\installer-checks.test.ps1', EXIT]],
+        ['power-cut', ['.\\tests\\install\\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}', EXIT]],
         ['package', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
         ['package', ['.\\tests\\install\\package-flow.ps1 -Dist C:\\rpkb\\dist', EXIT]],
+        ['put-back', ['run: node scripts/install/build-package.js --out C:\\rpkb']],
+        ['put-back', ['.\\tests\\install\\put-back.ps1 -Dist C:\\rpkb\\dist', EXIT]],
         ['ci-summary', ['run: node .github/scripts/ci-summary.js required']],
         ['scan-summary', ['run: node .github/scripts/ci-summary.js scans']],
     ];
@@ -185,6 +188,7 @@ test('a step with a condition, and a command that may fail, are only the ones li
         'app-scan: if: always()', 'app-scan: if: always()',
         "ci-summary: if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')",
         'package: if: always()', 'package: if: failure()', 'package: if: failure()',
+        'put-back: if: failure()', 'put-back: if: failure()',
         'smoke: if: always()', "smoke: if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'",
         "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
     ]);
@@ -232,7 +236,9 @@ const FINGERPRINTS = {
         'app-scan': 'de30434f31e3',
         'installer-checks': '07d78bb4ce20',
         'package': '36e557376e37',
-        'ci-summary': '06cfd03816d8',
+        'power-cut': 'cde85074a01a',
+        'put-back': '47427d21c07f',
+        'ci-summary': '35843f109d90',
         'scan-summary': 'b08f647e51e7',
     },
     'release.yml': {

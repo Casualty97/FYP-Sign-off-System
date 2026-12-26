@@ -38,6 +38,19 @@ function Test-Marker([string]$R) {
     & (Get-Node $R) (Join-Path $PSScriptRoot 'kiosk-check.js') marker has (Join-Path $R 'app') | Out-Null
     return ($LASTEXITCODE -eq 0)
 }
+# One line for each table (rows and a hash of their contents), its structure and the photos. The lines are printed, so a
+# pass shows what was compared; $null when it could not be read or when a table that must hold rows is empty
+function Get-Contents([string]$R) {
+    $lines = @(& (Get-Node $R) (Join-Path $PSScriptRoot 'kiosk-check.js') contents (Join-Path $R 'app'))
+    $good = $LASTEXITCODE -eq 0
+    $lines | ForEach-Object { Write-Host "     = $_" }
+    if (-not $good) { return $null }
+    return ($lines -join "`n")
+}
+function Test-Check([string]$R, [string]$What, [string]$Action) {
+    & (Get-Node $R) (Join-Path $PSScriptRoot 'kiosk-check.js') $What $Action (Join-Path $R 'app') | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
 function Get-Info([string]$R) { return (Get-InstallInfo $R) }
 # The window "Restart application" on the admin page leaves: restart-app.bat runs "cmd /k node startAll.js" in the
 # app folder, so that window keeps the folder as its current folder. An update or uninstall must still get through.
@@ -163,6 +176,7 @@ try {
     Set-Content -LiteralPath (Join-Path $Root 'app\assets\backgrounds\ci-uploaded.png') -Value 'uploaded on the admin page'
     & (Get-Node $Root) (Join-Path $PSScriptRoot 'kiosk-check.js') marker add (Join-Path $Root 'app')
     Test-That 'a visitor row can be written and read back' (Test-Marker $Root) 'no marker'
+    Test-That 'a whole visitor with answers, a report and a locked email can be written, and the email opens' ((Test-Check $Root 'visitor' 'add') -and (Test-Check $Root 'visitor' 'opens')) 'not written'
 
     Write-Part 'The MySQL service stops and starts again (as after a restart of the PC)'
     Stop-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -241,6 +255,7 @@ try {
     & (Join-Path $Root 'app\kiosk-cert.cmd') show 2>&1 | ForEach-Object { Write-Host "     | $_" }
     Test-That 'kiosk-cert.cmd show reads the certificate the kiosk made on this PC' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
     $export = Join-Path $work 'moved.rpxkdata'
+    $exported = Get-Contents $Root
     # PowerShell runs a .cmd through cmd.exe and quotes it right (cmd /c "..." with several quoted paths loses quotes)
     & (Join-Path $Root 'app\export-data.cmd') -OutFile $export -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_" }
     Test-That 'export-data.cmd makes the locked data file' ($LASTEXITCODE -eq 0 -and (Test-Path $export)) "exit $LASTEXITCODE"
@@ -277,6 +292,9 @@ try {
     $laptop = 'C:\RPXK2'
     $code = Invoke-Ps (Join-Path $pkg 'installer\Install-Kiosk.ps1') @('-InstallDir', $laptop, '-Role', 'Laptop', '-NoService', '-ImportData', $export, '-NonInteractive')
     Test-That 'the laptop install with the moved data finishes (exit 0)' ($code -eq 0) "exit $code"
+    $moved = Get-Contents $laptop
+    Test-That 'every compared table, the structure and the photos of the export are on the laptop' ($exported -and $moved -ceq $exported) 'the lines marked = differ from the ones before the export, or could not be read'
+    Test-That 'the moved email opens with the key that came with it' (Test-Check $laptop 'visitor' 'opens') 'it does not open'
     $info2 = Get-Info $laptop
     Test-That 'MySQL runs as a program, no service was made' ($info2.mode -eq 'process' -and -not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) -and @(Get-KioskProcesses $laptop @('mysqld.exe')).Count -ge 1) "$($info2.mode)"
     Test-That 'a laptop gets no firewall rule and no shortcuts' (@(Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue).Count -eq 0 -and -not (Test-Path $StartupLink)) 'made'

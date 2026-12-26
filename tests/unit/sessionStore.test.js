@@ -8,11 +8,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { spawnSync } = require('child_process');
 const express = require('express');
 const session = require('express-session');
 const sessionStore = require('../../backend/core/sessionStore');
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // a server that starts a session for every browser, as the photo of a visitor does, and how many sessions it holds
 async function serve(t, store, maxAge) {
@@ -29,30 +28,42 @@ async function serve(t, store, maxAge) {
     return { ask, held: () => Object.keys(store.sessions).length };
 }
 
+// The clock stands still until a test moves it, so a slow computer cannot let a session run out in between
+const MIN = 60 * 1000;
+const clock = (t) => t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 11, 26, 4) });
+
 test('the store of express-session keeps the session of a browser that never comes back', async (t) => {
-    const { ask, held } = await serve(t, new session.MemoryStore(), 40);
+    clock(t);
+    const { ask, held } = await serve(t, new session.MemoryStore(), 30 * MIN);
     for (let i = 0; i < 5; i++) await ask();
-    await sleep(120);
+    t.mock.timers.tick(24 * 60 * MIN);
     assert.equal(held(), 5, 'the reason for this file is gone: the store cleans up by itself now');
 });
 
 test('our store drops the sessions that ran out, and only those', async (t) => {
-    const store = sessionStore.create({ every: 30 });
-    const phones = await serve(t, store, 1500); // long enough for five answers on a slow computer
-    for (let i = 0; i < 5; i++) await phones.ask();
-    assert.equal(phones.held(), 5);
-    // a tablet of the same store, whose session lasts longer
-    const tablet = await serve(t, store, 60000);
-    const { cookie } = await tablet.ask();
-    for (let i = 0; i < 100 && Object.keys(store.sessions).length > 1; i++) await sleep(50);
-    assert.equal(store.sessions && Object.keys(store.sessions).length, 1);
-    assert.equal((await tablet.ask(cookie)).photos, 2, 'the tablet kept its session');
+    clock(t);
+    const store = sessionStore.create();
+    const { ask, held } = await serve(t, store, 30 * MIN);
+    const tablet = await ask();
+    for (let i = 0; i < 5; i++) await ask();
+    t.mock.timers.tick(29 * MIN);
+    assert.equal(held(), 6, 'nobody is dropped before the 30 minutes are over');
+    assert.equal((await ask(tablet.cookie)).photos, 2);
+    t.mock.timers.tick(11 * MIN);
+    assert.equal(held(), 1, 'the five phones are gone, the tablet that came back is not');
+    assert.equal((await ask(tablet.cookie)).photos, 3, 'the tablet kept its session');
+});
+
+test('a program that made the store can still end by itself', () => {
+    const file = path.join(__dirname, '..', '..', 'backend', 'core', 'sessionStore.js');
+    const run = spawnSync(process.execPath, ['-e', 'require(process.argv[1]).create()', file], { timeout: 20000 });
+    assert.equal(run.status, 0, 'its timer kept the program alive');
 });
 
 test('both servers use this store', () => {
     for (const file of ['server.js', 'kioskServer.js']) {
         const text = fs.readFileSync(path.join(__dirname, '..', '..', 'backend', file), 'utf8').split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
-        assert.match(text, /store: require\(\S+core\/sessionStore'\)\.create\(\),/, file);
+        assert.equal(text.split("core/sessionStore').create()").length, 2, file);
         assert.equal(text.split('session({').length, 2, `${file} makes its sessions in one place`);
     }
 });

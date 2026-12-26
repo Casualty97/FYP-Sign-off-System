@@ -33,9 +33,9 @@ starts at once                         starts when "changes" is done (about 15 s
   pr-rules                               smoke (Linux, Windows)
   secret-scan                            installer-checks    only when the installer is touched
   static (ESLint, contracts)             package             only when the installer is touched
-  unit (2 parts, Linux)                  app-scan            only when the servers are touched
-  unit-windows (4 parts)
-  dependency-audit
+  unit (2 parts, Linux)                  put-back            only when the installer is touched
+  unit-windows (4 parts)                 power-cut (3 parts) only when the installer is touched
+  dependency-audit                       app-scan            only when the servers are touched
   code-scan (CodeQL, 2 languages)
         |                                      |
         +---> ci-summary: the only check a merge needs (all jobs above but the two scans)
