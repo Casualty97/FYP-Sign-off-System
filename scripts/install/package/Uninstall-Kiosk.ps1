@@ -97,7 +97,8 @@ function Invoke-Uninstall {
         return $ExitRefused
     }
     $app = Join-Path $root 'app'
-    $keptOnly = [bool]$info.kept
+    # an install over the kept data that was cut off can have put MySQL, and its service, next to it again
+    $keptOnly = [bool]$info.kept -and -not @(@('mysql', 'mysql.new') | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) }).Count
     if ($keptOnly -and -not $RemoveData) {
         Write-Ok "the kiosk is already removed from $root; only its kept data is there. Add -RemoveData to delete it."
         return $ExitOk

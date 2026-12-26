@@ -151,7 +151,8 @@ function Invoke-MachineRemove($Root, $Rules, $All) {
 function Invoke-Machine($What) {
     if ("$What" -like '*Remove*') { return (Invoke-MachineRemove $root '' $false) }
     if ($script:admin -eq 'no') { return [pscustomobject]@{ ok = $false; refused = $true; error = 'administrator rights were not given' } }
-    if (-not (Get-MySqlVersion $root)) { Add-MySql "$root\mysql" 'old' -Halfway; Write-MySqlIni $root 3307 }
+    if (-not (Get-MySqlVersion $root)) { [void](Remove-Tree "$root\mysql.new"); Add-MySql "$root\mysql.new" 'old' -Halfway; [void](Remove-Tree "$root\mysql"); Move-Folder "$root\mysql.new" "$root\mysql" }
+    Write-MySqlIni $root 3307
     [void](Remove-Tree "$root\mysql.old")
     return [pscustomobject]@{ ok = $true; refused = $false; mysql = 'kept'; mysqlVersion = (Get-MySqlVersion $root); items = @([pscustomobject]@{ type = 'service'; id = $ServiceName; text = 'the MySQL service' }) }
 }
@@ -288,7 +289,7 @@ function Test-Uninstall([string]$Where, [string]$State, [string[]]$People) {
         if ($all) { if ($code -ne 0 -or (Test-Path -LiteralPath $root)) { Add-Bad "$Where | an uninstall with -RemoveData ends with $code"; continue } }
         elseif ($code -eq 3) { if (@([IO.Directory]::GetFiles($root, '*', 'AllDirectories')).Count -ne $before) { Add-Bad "$Where | a refused uninstall deleted something" } }
         elseif ($code -ne 0 -or -not (Test-Own "$root\data\kept\app") -or @($People | Where-Object { $_ -like 'Visitor*' -and -not (Test-Path "$root\data\kept\app\uploads\$_.jpg") }).Count) { Add-Bad "$Where | an uninstall that keeps the data ends with $code and lost photos or keys" }
-        elseif (Test-Path "$root\mysql") { Add-Bad "$Where | an uninstall that keeps the data leaves MySQL" }
+        elseif ((Test-Path "$root\mysql") -or (Test-Path "$root\mysql.new")) { Add-Bad "$Where | an uninstall that keeps the data leaves MySQL" }
     }
     [void][IO.Directory]::CreateDirectory($root)
 }
@@ -742,17 +743,17 @@ try {
     Test-That 'an uninstall that removes everything is cut off anywhere: the second try leaves nothing of a visitor' ($count -gt 5 -and $wrong.Count -eq 0) "$count cuts, $($wrong -join ' / ')"
     # ---- a new install over the data that an uninstall kept, also when that uninstaller was an older one that did not know
     # the note of a stopped update: the database it kept is half changed then
-    foreach ($note in @($false, $true)) {
-        $kept = Join-Path $work "kept-$note"
+    foreach ($kind in @('', ', with a note', ', MySQL as a service')) {
+        $kept = Join-Path $work "kept$kind"; $note = $kind -like '*note'; $service = $kind -like '*service'
         New-Root; $migration = 'works'
         if ($note) { $script:migration = 'fails half way'; $cut = 0; [void](Invoke-Update); $steps = $n; for ($c = 1; $c -le $steps -and $at -ne 'half a change'; $c++) { New-Root; $cut = $c; [void](Invoke-Update) }; Use-Copy $frozen; $migration = 'works' }
         & { function Get-UnfinishedUpdate { return $null }; $InstallDir = $root; $RemoveData = $false; $NonInteractive = $true; [void](Invoke-Uninstall 6>$null) }
         Copy-Folder $root $kept
-        Test-That "an uninstall kept the data$(if ($note) { ', and a database that is half changed' })" ((Test-Own "$root\data\kept\app") -and -not (Test-Path "$root\app") -and (Test-Path (Get-UnfinishedFile $root)) -eq $note -and (Read-Db).EndsWith('half') -eq $note) (Read-Db)
+        Test-That "an uninstall kept the data$(if ($note) { ', and a database that is half changed' } else { $kind })" ((Test-Own "$root\data\kept\app") -and -not (Test-Path "$root\app") -and (Test-Path (Get-UnfinishedFile $root)) -eq $note -and (Read-Db).EndsWith('half') -eq $note) (Read-Db)
         $overKept = $true; $cut = 0; $n = 0; $loads = 0; $end = Invoke-Repair; $count = $n; $before = $states
         $fault = Get-Fault $end @('Ann', 'Ben')
         Test-That '   a new install uses it again, with everybody in it' (-not $fault -and (Get-Build) -eq 8 -and $loads -eq [int]$note) "$end, $(Read-Db), backup loaded $loads time(s) $fault"
-        if (-not $note) {
+        if (-not $kind) {
             Use-Copy $kept
             & { function Save-InstallInfo($Root, $Info) { if (Test-Path "$root\app") { throw 'there is not enough space on the disk' } }; $script:end = Invoke-Repair }
             Test-That '   the record cannot be saved at the very end: the photos and the key are back in data\kept' ($end -eq 'STOP:1' -and (Test-Own "$root\data\kept\app")) $end
@@ -777,14 +778,14 @@ try {
             $end = 'done'
         }
         for ($c = 1; $c -le $count; $c++) {
-            if (-not (Test-Mine "install over kept data $note $c")) { continue }
+            if (-not (Test-Mine "install over kept data$kind $c")) { continue }
             Use-Copy $kept; $n = 0; $cut = $c
             [void](Invoke-Repair)
             $first = $at
             Use-Copy $frozen
-            Test-Cut "new install over kept data, note $note, off after $c '$first'" @('Ann', 'Ben') 1
+            Test-Cut "new install over kept data$kind, off after $c '$first'" @('Ann', 'Ben') 1
         }
-        Write-Host "     new install over kept data$(if ($note) { ' with a note' }): $count operations, $($states - $before) different states"
+        Write-Host "     new install over kept data${kind}: $count operations, $($states - $before) different states"
     }
     Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states -gt 60) "part ${Part}: $($mine.Count) of $($cuts.Count) cuts, $states states, $bad bad, $lost visitors lost, $refused refused for ever, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
 } catch {
