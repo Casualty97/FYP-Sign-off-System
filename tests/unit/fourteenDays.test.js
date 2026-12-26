@@ -38,6 +38,7 @@ test('fourteen days: every daily job runs once a day, and no timer, event or fil
     for (const name of ['log', 'warn', 'error', 'debug']) t.mock.method(console, name, (...parts) => { printed.push(parts.map(String).join(' ')); });
     t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+    t.mock.method(os, 'uptime', () => 3600 + (Date.now() - START) / 1000); // goes on with the clock: else the clean ups wait, as after a clock that was set
 
     // every timer that is set and neither ran nor was stopped
     const open = new Set();
@@ -61,7 +62,8 @@ test('fourteen days: every daily job runs once a day, and no timer, event or fil
     const record = control.recordEvent;
     t.mock.method(control, 'recordEvent', (type, ...rest) => { events.push({ type, at: Date.now() }); kept = null; return record(type, ...rest); });
 
-    // the measurements of the PC, without reading the PC
+    // the measurements of the PC, without reading the PC (os.cpus can take 18 ms on a busy Windows, and is asked 20,000 times)
+    t.mock.method(os, 'cpus', () => { const ran = Date.now() - START; return [{ times: { user: ran / 4, nice: 0, sys: 0, idle: ran * 3 / 4, irq: 0 } }]; });
     const collect = require('../../backend/features/hardware/collect');
     t.mock.method(collect, 'detectGpu', async () => ({ source: 'none', name: null }));
     t.mock.method(collect, 'gpu', async () => null);
