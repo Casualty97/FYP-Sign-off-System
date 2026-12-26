@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
+const { writeJsonAtomic } = require('../../core/jsonFile'); // <Jun Kai/>
 
 const db = require('../../core/db');
 
@@ -186,7 +187,7 @@ function writeStorageMode(mode) {
             updatedAt: mysqlDate()
         };
 
-        fs.writeFileSync(CACHE_SETTINGS_FILE, JSON.stringify(payload, null, 2), 'utf8');
+        writeJsonAtomic(CACHE_SETTINGS_FILE, payload, { flush: true }); // <Jun Kai/> a stop in the middle keeps the old file
         return true;
     } catch (error) {
         console.error('❌ Failed to save feedback analysis cache settings:', error.message);
