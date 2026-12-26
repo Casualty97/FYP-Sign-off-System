@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { writeAtomic } = require('../../backend/core/jsonFile');
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'mail-account-'));
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
@@ -36,11 +37,15 @@ const FILE = at('emailConfig.json');
 const account = (name) => ({ provider: 'custom', senderEmail: `${name}@example.test`, custom: { host: 'mail.example.test', port: 587, secure: false, user: name, pass: `made up ${name}` } });
 const text = (name) => JSON.stringify(account(name));
 // a save by the other server: this process hears nothing of it
-let nr = 0;
-function otherServerSaves(content) {
-    const temp = `${FILE}.${++nr}.tmp`;
-    fs.writeFileSync(temp, content);
-    fs.renameSync(temp, FILE);
+const otherServerSaves = (content) => writeAtomic(FILE, content);
+// a program that writes into the same file. Two writes inside one tick of the clock look like one, so this waits for the next tick
+function writtenInPlace(content) {
+    const changedAt = () => fs.statSync(FILE, { bigint: true }).ctimeNs;
+    const before = changedAt();
+    do {
+        fs.writeFileSync(FILE, content);
+        fs.utimesSync(FILE, 1000, 1000); // it always has the same time of writing: only the time of the last change tells
+    } while (changedAt() === before);
 }
 otherServerSaves(text('first'));
 const service = require('../../backend/features/email/service');
@@ -86,16 +91,12 @@ test('the login is not read again while the file is the same one', async (t) => 
 });
 
 test('a sender address changed in place is a change too, with the same length', async () => {
-    fs.writeFileSync(FILE, text('first').replace('first@example', 'other@example'));
+    writtenInPlace(text('first').replace('first@example', 'other@example'));
     await visitor();
-    assert.deepEqual(sent, ['first > other@example.test']);
     // and when the file has the time of the save before again
-    fs.utimesSync(FILE, 1000, 1000);
+    writtenInPlace(text('first').replace('first@example', 'third@example'));
     await visitor();
-    fs.writeFileSync(FILE, text('first').replace('first@example', 'third@example'));
-    fs.utimesSync(FILE, 1000, 1000);
-    await visitor();
-    assert.equal(sent.pop(), 'first > third@example.test');
+    assert.deepEqual(sent, ['first > other@example.test', 'first > third@example.test']);
 });
 
 test('two saves inside one tick of the clock are two changes', async (t) => {
