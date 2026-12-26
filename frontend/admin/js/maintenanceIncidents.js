@@ -222,11 +222,14 @@ const miIsPutBack = (inc) => !!inc && inc.detector === 'services' && inc.kind ==
 const miBuild = (value, other) => (value ? 'build ' + String(value) : other);
 
 // the box on the map an incident belongs to, or null
+// the sign off itself is saved, and the folders of the photos take no file (saveCheck.js)
+const miIsPhoto = (inc) => inc.detector === 'path' && miStepOf(inc) === 'save' && miEv(inc).state === 'warn';
 function miPartOf(inc) {
     const step = miStepOf(inc);
     if (inc.detector === 'path' && inc.subject === 'wall') return 'tree';
     if (miIsKiosk(inc)) return 'kiosk';
     if (miIsRestart(inc)) return 'admin';
+    if (miIsPhoto(inc)) return 'pc'; // photos go onto its disk and not into the database
     if (step) return maintenanceVerdict.PART[step] || 'database';
     if (inc.detector === 'tablets') return 'tablets';
     if (MI_PC.includes(inc.detector)) return 'pc';
@@ -480,6 +483,7 @@ function miEffect(inc) {
     const e = miEv(inc), d = inc.detector, step = miStepOf(inc);
     const title = miSentence(incidentText(String(inc.title || 'Something needs a look')));
     if (d === 'path' && inc.subject === 'wall') return ['The page on the wall does not load its leaves. Visitors do not need it to sign off.', 'The page on the wall did not load its leaves. Visitors do not need it to sign off.'];
+    if (miIsPhoto(inc)) return ['Visitors with a photo may not be able to sign off. Without one it works.', 'Visitors with a photo may not have been able to sign off. Without one it worked.'];
     if (d === 'path' && e.state === 'warn') {
         const st = maintenanceVerdict.STEP[inc.subject];
         return [st && st.warn ? st.warn : title, title];

@@ -146,13 +146,13 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         // the clock was an hour ahead at the save
         [{ loaded: own, savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known, because the clock of the server was put back since then.'],
         // a wall had it in that hour and stopped since: that load is no sign that it runs now
-        [{ savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN, loaded: { kind: '3d', at: NOW + 55 * MIN + 6 * SEC }, ...wall('running', 5) }, 'wall-late: The 3D wall loaded it at 11:14 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am.'],
+        [{ savedAt: NOW + 55 * MIN, from: NOW + 55 * MIN, loaded: { kind: '3d', at: NOW + 55 * MIN + 6 * SEC }, ...wall('running', 5) }, 'wall-late: The 3D wall loaded it at 11:14 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am. Whether a wall page runs now is not known.'],
         [wall('no-tree', 12), NO_TREE],
         [{ year: 2025 }, 'last-year: Not on the wall, which shows the leaves of 2026. It is on the tree of 2025, which the Year Review of the wall can show.'],
         // a wall that stopped comes before the newer leaves, because none of them reaches it
         [{ ...wall('silent', 14), ...room }, 'wall-away: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall has not loaded its leaves since 10:05 am, so its page may be closed or frozen.'],
-        [wall('running', 5), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am.'],
-        [wall('waiting', 12), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:07 am.'],
+        [wall('running', 5), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:14 am. Whether a wall page runs now is not known.'],
+        [wall('waiting', 12), 'wall-late: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The wall asks for its leaves every few minutes, but the last time that is recorded was at 10:07 am. Whether a wall page runs now is not known.'],
         [{ ...wall('unused', null), loaded: { kind: '3d', at: NOW - 8 * DAY }, savedAt: NOW - 8 * DAY - 6 * SEC }, 'wall-away: The 3D wall loaded it on 17 Dec, 10:19 am, 6.0 s after the save. No wall page has loaded its leaves in the last 7 days.'],
         [wall('closed', 12), 'was-on: The 3D wall loaded it at 10:02 am, 6.0 s after the save. The kiosk is closed now, so the wall may be off.'],
         [wall('off', null), 'wall-unsure: The 3D wall loaded it at 10:02 am, 6.0 s after the save. Whether a wall page runs now is not known.'],
@@ -249,7 +249,7 @@ test('what became of the email', () => {
         [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
-        [{}, { outcome: 'error' }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
+        [{}, { outcome: 'error' }, 'not-started: None was sent, because the server hit an error right after the save.'],
         [{}, { outcome: 'save_unknown', saved: 'unknown', ...unread }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
         [{}, { outcome: 'error', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved.'],
         [{}, { outcome: 'daily_limit', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved. Its email address had reached the daily limit.']
@@ -310,7 +310,8 @@ const LITTER = 'I pledge to bin my litter.';
 const trace = (more) => ({ id: 9, feedback_id: 25, outcome: 'saved', received_at: date(T - 50), committed_at: date(T), save_ms: 40, email_state: 'sent', email_ms: 4000, wall2d_at: null, wall3d_at: date(T + 4000), ...more });
 const rowsOf = (n = 40) => Array.from({ length: n }, (_, i) => ({ id: i + 1, is_active: 1, comment: LITTER, answers: ['Fine', '5'], archive_status: 'not_archived', created_at: date(T + (i - 24) * MIN), email_sent_at: null }));
 // as MySQL: a row has only the columns that the question names, and a column that the table does not have is an error
-const only = (sql, rows) => rows.map((row) => Object.fromEntries(sql.slice(7, sql.search(/\sFROM\s/)).split(/,\s*(?![^(]*\))/).map((column) => {
+const ADDRESS = "EXISTS (SELECT 1 FROM users u WHERE u.id = feedback.user_id AND u.email_encrypted != '')"; // is an address stored
+const only = (text, rows, sql = text.replace(ADDRESS, 'address')) => rows.map(({ address = 1, ...rest }) => ({ address, ...rest })).map((row) => Object.fromEntries(sql.slice(7, sql.search(/\sFROM\s/)).split(/,\s*(?![^(]*\))/).map((column) => {
     const [, from, name] = /^(?:al\.)?(.+?)(?: AS (\w+))?$/.exec(column.trim());
     const value = /^GROUP_CONCAT/.test(from) ? row.answers.join(' ').slice(0, 1024) : /^JSON_ARRAYAGG/.test(from) ? row.answers : row[from];
     if (value === undefined) throw new Error('Unknown column ' + from);
@@ -322,7 +323,7 @@ function answers(tables, spoil = {}) {
     // each filter and each order only works when the text of the question has it, so a condition that is lost turns a test red
     const run = async (sql, params) => {
         const has = (text) => sql.replace(/\s+/g, ' ').includes(text), when = (text, keep) => (has(text) ? keep : () => true);
-        const part = /submission_traces/.test(sql) ? 'journey' : /GROUP_CONCAT/.test(sql) ? (params[0].length === 1 ? 'texts' : 'their texts') : /audit_logs/.test(sql) ? 'audit' : /visitor_archives/.test(sql) ? 'runs'
+        const part = /submission_traces/.test(sql) ? 'journey' : /GROUP_CONCAT/.test(sql) ? (params[0].length === 1 ? 'texts' : 'their texts') : /RESEND_/.test(sql) ? 'resent' : /audit_logs/.test(sql) ? 'audit' : /visitor_archives/.test(sql) ? 'runs'
             : /FROM archived_leaves WHERE/.test(sql) ? 'kept' : /archived_leaves/.test(sql) ? 'kept leaves' : /WHERE id = \?/.test(sql) ? 'record' : 'newest';
         run.asked.push(part);
         assert.equal(sql.split('?').length - 1, params.length, 'a value for each question mark: ' + sql);
@@ -336,6 +337,7 @@ function answers(tables, spoil = {}) {
         if (part === 'kept leaves') return only(sql, sorted(t.kept.filter(from).filter(to).filter(when('NOT EXISTS (SELECT 1 FROM feedback f WHERE f.id = al.feedback_id)', (k) => !t.rows.some((r) => r.id === k.feedback_id))), 'al.feedback_id').slice(0, params[2]));
         if (part === 'kept') return only(sql, t.kept.filter((k) => k.feedback_id === params[0]));
         if (part === 'audit') return only(sql, t.audit.filter(from).filter((a) => has(`'${a.action}'`) || !has('action IN (')).filter(when("(action != 'DELETE_FEEDBACK' OR target_id = ?)", (a) => a.action !== 'DELETE_FEEDBACK' || a.target_id === params[1])));
+        if (part === 'resent') return only(sql, t.audit.filter(from).filter((a) => has(`'${a.action}'`)).filter(when('target_id = ?', (a) => a.target_id === params[1])));
         const done = (r) => ['failed', 'cleaning'].every((s) => r.status !== s || !has("status = 'done'")) && (!has('finished_at >= ?') || r.finished_at >= params[0]);
         return only(sql, t.runs.filter(when('delete_records = 1', (r) => r.delete_records !== 0)).filter((r) => done(r) || (has("OR status = 'cleaning')") && r.status === 'cleaning')));
     };
@@ -511,6 +513,112 @@ test('the leaves are counted over the connections of the saves: only one count i
     } finally {
         if (was) require.cache[path] = was; else delete require.cache[path];
     }
+});
+
+test('what became of the email that staff sent again: from its record or the Audit Logs, also after the page was loaded again', async () => {
+    const FAILED = 'Nothing confirmed that it was sent. The try ended after 4.0 s.', BACK = ' Staff tried to send it at 10:17 am, but nothing confirmed that it went out.';
+    const press = (min, action = 'RESEND_VISITOR_EMAIL_FAILED', target_id = 25) => ({ action, target_id, created_at: date(NOW - min * MIN) }), rows = rowsOf(39);
+    const email = async (audit, more = {}, spoil, own = rows) => { const run = answers({ rows: own, audit }, spoil), is = (await ask(run, { trace: trace({ email_state: 'failed', ...more }) })).email; return [is.key, is.text, is.tried, run.asked.includes('resent')]; };
+    assert.deepEqual(await email([]), ['failed', FAILED, undefined, true]);
+    assert.deepEqual(await email([press(9), press(2)]), ['failed', FAILED + BACK, NOW - 2 * MIN, true], 'the last try');
+    assert.deepEqual(await email([press(2, undefined, 26), press(18)]), ['failed', FAILED, undefined, true], 'the try of another sign off, and one from before this save');
+    // it went out, but the record could not be written: the Audit Logs still know it
+    assert.equal((await email([press(2, 'RESEND_VISITOR_EMAIL'), press(1)]))[1].slice(0, 42), 'The mail server last took one at 10:17 am.');
+    // the record and the Audit Logs: the newer one is told
+    const written = rows.map((r) => (r.id === 25 ? { ...r, email_sent_at: date(NOW - MIN) } : r));
+    assert.match((await email([press(5, 'RESEND_VISITOR_EMAIL')], {}, {}, written))[1], /^The mail server last took one at 10:18 am\./);
+    assert.deepEqual(await email([], {}, { resent: () => { throw new Error('down'); } }), ['failed', FAILED + ' Whether staff sent it again could not be read.', undefined, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None was sent, because the server hit an error right after the save.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([], { email_state: null }), ['not-recorded', 'Nothing is recorded about it, so it is not known whether one was sent.', undefined, true]);
+    for (const email_state of ['sent', 'none']) assert.equal((await email([press(2)], { email_state }))[3], false, 'nobody can send that one again from here');
+    // a number that another sign off has now: its emails say nothing about this one
+    assert.doesNotMatch((await email([press(2)], {}, {}, rows.map((r) => (r.id === 25 ? { ...r, created_at: date(NOW - 3 * MIN) } : r))))[1], /Staff/);
+});
+
+test('only a wall that is known to have stopped sends somebody to look at it', () => {
+    const look = (more) => { const { key, look: go } = leafNow(facts(more)); return key + ' ' + !!go; }, own = { loaded: null }, room = { place: 'made-room', roomAt: NOW - 5 * MIN };
+    const old = { savedAt: NOW - 9 * DAY, loaded: { kind: '3d', at: NOW - 8 * DAY } };
+    for (const state of ['silent', 'not-seen', 'unused']) assert.deepEqual([look({ ...old, ...wall(state, 30) }), look({ ...own, ...wall(state, 30) }), look({ ...own, ...room, ...wall(state, 30) })], ['wall-away true', 'wall-behind true', 'wall-missed true'], state);
+    for (const [state, min] of [['closed', 30], ['waiting', 30], ['no-hours', 30], ['brief', 30], ['running', 19]]) assert.deepEqual([look({ ...own, ...wall(state, min) }), look({ ...own, ...room, ...wall(state, min) })], ['wall-behind false', 'wall-missed false'], state);
+});
+
+test('Feedback Reports is only named when it has a row of this sign off with the word', async () => {
+    const listed = async (more) => { const { leaf } = await ask(answers({ rows: rowsOf(39).map((r) => (r.id === 25 ? { ...r, ...more } : r)) })); return [leaf.key, leaf.listed]; };
+    assert.deepEqual(await listed({ comment: 'This is terrible.' }), ['flagged', true]);
+    assert.deepEqual(await listed({ answers: ['Fine', 'terrible'] }), ['flagged', true]);
+    assert.deepEqual(await listed({ comment: 'This is terrible.', archive_status: 'archived' }), ['flagged', undefined], 'that page leaves archived ones out');
+    assert.deepEqual(await listed({ answers: ['we shut', 'up the shop'] }), ['flagged', undefined], 'the tree joins the answers, that page reads each one alone');
+    assert.deepEqual(await listed({}), ['on-tree', undefined]);
+});
+
+const line = (run, more = {}) => signOffNow.treeLine({ run, now: () => NOW, wall: () => RUNNING, settings: settings(), ...more });
+test('the line about the newest leaves: each thing it can say, and nothing when a part is not sure', async (t) => {
+    const rows = rowsOf(40), run = answers({ rows }), NEWEST = 'The tree has room for the newest 15 leaves. The oldest of them now is from 10:03 am.';
+    assert.equal(await line(run), NEWEST);
+    assert.deepEqual([...run.asked].sort(), ['kept leaves', 'newest', 'their texts'], 'it never reads the whole tree');
+    const say = (more, tables = { rows }, spoil) => line(answers(tables, spoil), more), at = (state, min) => ({ wall: () => wall(state, min).wall }), few = { rows: rowsOf(40).slice(0, 14) };
+    const cases = [
+        [{ settings: settings({ noTree: true }) }, 'The saved layout of the wall has no tree.'], [at('no-tree', 1), 'The saved layout of the wall has no tree.'],
+        [{ settings: settings({ hidden: true }) }, 'The wall shows no leaves, because "Show a leaf for each feedback on the 3D tree" is switched off in the tree settings.'],
+        [{ settings: settings({ treeStage: 0 }) }, 'The tree shows no leaves now, because its growth stage is 0.'],
+        [at('unused', null), 'No wall page has loaded its leaves in the last 7 days.'],
+        [at('silent', 20), 'The wall has not loaded its leaves since 9:59 am, so its page may be closed or frozen.'], [at('not-seen', 20), 'The wall has not loaded its leaves since 9:59 am, so its page may be closed or frozen.'],
+        // it is about the saved leaves, so it stays true while the kiosk is closed. Else it is only said while a wall is known to ask for them
+        [at('closed', 20), NEWEST], [at('running', 4), NEWEST], ...[at('running', 5), at('waiting', 20), at('no-hours', 20), at('brief', 20), at('off', null), at('unread', null)].map((one) => [one, null, 'whether a wall runs is not known']),
+        [{ settings: settings({ leafFallThreshold: 2 }) }, null], [{ settings: settings({ leafFallThreshold: 3 }) }, 'The tree has room for the newest 3 leaves. The oldest of them now is from 10:15 am.'],
+        [{ now: () => NOW - 2 * HOUR }, null, 'the clock of the server was put back']
+    ];
+    for (const [more, want, why] of cases) assert.equal(await say(more), want, why || want);
+    assert.equal(await say({}, few), 'The tree still has room, so it keeps every leaf of this year.');
+    assert.equal(await say({}, { rows: [] }), 'The tree has no leaf of this year.');
+    // 14 leaves were found, and older ones were not read
+    const found = (until) => signOffNow.treeText({ now: NOW, max: 15, bare: false, leaves: { list: few.rows.map((r) => ({ id: r.id, createdAt: +r.created_at, sure: true })), until }, ...wall('running', 1) });
+    assert.deepEqual([found(0), found(NOW - HOUR)], ['The tree still has room, so it keeps every leaf of this year.', null]);
+    // one reading serves everybody who asks within 2 seconds
+    let tick = 1000;
+    const clock = t.mock.method(performance, 'now', () => tick), again = answers({ rows }), readings = async (ms) => { tick += ms; await line(again); return again.asked.filter((part) => part === 'newest').length; };
+    assert.deepEqual([await readings(0), await readings(1999), await readings(1)], [1, 1, 2]);
+    clock.mock.restore();
+    // in Auto the stage comes from the number of leaves. Where only a count of the whole tree could tell it, nothing is said
+    const auto = { settings: settings({ treeStageMode: 'auto', leafThresholds: { stage1: 10, stage2: 20, stage3: 30, stage4: 40 } }, () => { throw new Error('counted'); }) };
+    assert.equal(await say(auto), NEWEST);
+    assert.equal(await say(auto, { rows: rowsOf(120).map((r) => ({ ...r, comment: 'terrible', created_at: date(NOW - r.id * SEC) })) }), null);
+    // 25 leaves are enough for the place of the newest 15, but not to know the stage
+    const half = rowsOf(120).map((r) => ({ ...r, comment: r.id > 25 ? 'terrible' : LITTER, created_at: date(NOW - r.id * SEC) }));
+    assert.equal(await say({ settings: { ...auto.settings, read: () => ({ ...auto.settings.read(), leafThresholds: { stage1: 30, stage2: 40, stage3: 50, stage4: 60 } }) } }, { rows: half }), null);
+    assert.match(await say({}, { rows: half }), /^The tree has room for the newest 15 leaves\./);
+    for (const part of ['newest', 'their texts', 'kept leaves']) await assert.rejects(say({}, { rows }, { [part]: () => { throw new Error('down'); } }), /down/, part);
+});
+
+test('the line about the newest leaves agrees with the line of every single leaf', async () => {
+    const LONG = 'fine '.repeat(220) + 'terrible', words = ['Fine', 'terrible', LONG], kinds = new Set();
+    let seed = 7, told = 0, compared = 0;
+    const random = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    for (let round = 0; round < 160; round++) {
+        const max = 3 + random(5), spread = 1 + random(4), many = round % 4 === 0, bad = random(3) * 3, size = many ? 100 + random(40) : random(60); // many: more than one reading takes
+        const rows = rowsOf(size).map((r) => ({ ...r, created_at: date(NOW - (1 + random(40 * spread)) * 10 * SEC), answers: [many ? words[random(40) ? 1 : 0] : random(10) < bad ? words[1 + random(2)] : words[0]] }));
+        const kept = Array.from({ length: random(many ? 20 : 6) }, (_, i) => ({ feedback_id: 900 + i, created_at: date(NOW - (1 + random(80 * spread)) * 10 * SEC), archived_at: date(NOW - SEC) }));
+        const tables = { rows, kept }, own = settings({ leafFallThreshold: max }), text = await line(answers(tables), { settings: own });
+        const all = [...rows.filter((r) => r.answers[0] !== 'terrible'), ...kept].sort((a, b) => b.created_at - a.created_at || (b.id ?? b.feedback_id) - (a.id ?? a.feedback_id));
+        kinds.add(text === null ? 'nothing' : text.split(/[ .,]/).slice(0, 4).join(' '));
+        if (text === null) continue;
+        // what the wall shows, worked out from the whole tables
+        if (/no leaf/.test(text)) assert.equal(all.length, 0);
+        if (/still has room/.test(text)) assert.ok(all.length > 0 && all.length < max, String(all.length));
+        if (!/^The tree has room/.test(text)) continue;
+        told += 1;
+        const oldest = all[max - 1];
+        assert.equal(text, `The tree has room for the newest ${max} leaves. The oldest of them now is from ${/from (.*)\.$/.exec(text)[1]}.`);
+        assert.equal(/from (.*)\.$/.exec(text)[1], new Date(oldest.created_at).toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit', hour12: true }), JSON.stringify([round, max]));
+        for (const i of [max - 1, max]) { // the last one that has room, and the first one that has none
+            const one = all[i];
+            if (!one || one.feedback_id || one.answers[0] !== 'Fine') continue;
+            compared += 1;
+            const is = (await ask(answers(tables), { settings: own, trace: trace({ feedback_id: one.id, received_at: one.created_at, committed_at: one.created_at, wall3d_at: date(+one.created_at + 5 * SEC) }) })).leaf;
+            assert.equal(['made-room', 'room-soon'].includes(is.key), i >= max, JSON.stringify([round, i, max, is.text]));
+        }
+    }
+    assert.ok(told > 40 && compared > 40 && kinds.size === 4, JSON.stringify([told, compared, [...kinds]]));
 });
 
 test('each part that cannot be read costs only its own sentence, also when the database hangs', async (t) => {

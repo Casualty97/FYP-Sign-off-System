@@ -106,8 +106,9 @@ function codeql(folder) {
     done(rows.length);
 }
 
-// ZAP_PAGES holds one "name=address" a line, the same list the scan step works through. Next to <name>.json the step leaves
-// <name>.exit (how the program ended) and, once before the first scan, the file "started" (the time in milliseconds).
+// ZAP_PAGES holds one "name=address" a line, the same list scan-pages.js works through. Next to <name>.json it leaves
+// <name>.exit (how ZAP ended), <name>.first (how its first try ended, when that gave no answer and the page was scanned once
+// more) and, once before the first scan, the file "started" (the time in milliseconds).
 function zap(folder) {
     const pages = (process.env.ZAP_PAGES || '').split('\n').map((line) => /^\s*([a-z0-9-]+)=(https?:\/\/\S+)\s*$/.exec(line)).filter(Boolean).map(([, name, url]) => ({ name, url }));
     const text = (file) => { try { return fs.readFileSync(path.join(folder, file), 'utf8').trim(); } catch (e) { return ''; } };
@@ -115,11 +116,14 @@ function zap(folder) {
     say('### Scan of the running servers (OWASP ZAP baseline)');
     if (!pages.length) problems.push('ZAP_PAGES names no page, so nobody knows which reports to expect');
     if (!(started > 0)) problems.push('the time the scans started was not written down, so an old report could not be told from a new one');
-    const alerts = new Map(), risk = ['info', 'low', 'medium', 'high'];
+    const alerts = new Map(), risk = ['info', 'low', 'medium', 'high'], again = [];
     for (const { name, url } of pages) {
-        const file = `${name}.json`, before = problems.length, raw = text(file), exit = text(`${name}.exit`), report = readJson(path.join(folder, file)) || {};
-        if (exit !== '0') problems.push(`${name}: the scan failed to run (${exit ? `ZAP ended with code ${cell(exit)}` : 'it did not get to its end'})`);
-        const site = Array.isArray(report.site) ? report.site.find((s) => s && s['@name'] === new URL(url).origin) : null;
+        const file = `${name}.json`, before = problems.length, raw = text(file), exit = text(`${name}.exit`), first = text(`${name}.first`), report = readJson(path.join(folder, file)) || {};
+        if (exit !== '0') problems.push(`${name}: the scan failed to run${first ? ' twice' : ''} (${exit ? `ZAP ended with code ${cell(exit)}` : 'it did not get to its end'})`);
+        if (first) again.push(`${name}: the first try gave no report (ZAP ended with code ${cell(first)}), so the page was scanned a second time.`);
+        // these codes are an answer, and scanning until the answer is a better one is no check
+        if (['0', '1', '2'].includes(first)) problems.push(`${name}: it was scanned again although its first try had ended with code ${first}`);
+        const tried = first ? ' (second try)' : '', site = Array.isArray(report.site) ? report.site.find((s) => s && s['@name'] === new URL(url).origin) : null;
         const opened = (Array.isArray(report.insights) ? report.insights : []).find((i) => i && i.key === 'insight.endpoint.total' && i.site === new URL(url).origin);
         const count = Number(opened && opened.statistic);
         if (report.unreadable) problems.push(`${name}: no usable report: ${report.unreadable}`);
@@ -127,8 +131,8 @@ function zap(folder) {
         else if (!(Date.parse(report.created) >= started)) problems.push(`${name}: its report was not made in this run (made ${cell(report.created) || 'at an unknown time'})`);
         else if (!site || !Array.isArray(site.alerts) || !(count > 0)) problems.push(`${name}: its report does not show that ${new URL(url).origin} was opened`);
         seen.set(raw, name);
-        if (problems.length > before) { rows.push(`| ${name} | ${url} | ${report.unreadable ? 'failed to run' : 'not complete'} | | |`); continue; }
-        rows.push(`| ${name} | ${url} | ${site.alerts.length ? 'completed with findings' : 'completed, nothing found'} | ${count} | ${site.alerts.length} |`);
+        if (problems.length > before) { rows.push(`| ${name} | ${url} | ${report.unreadable ? 'failed to run' : 'not complete'}${tried} | | |`); continue; }
+        rows.push(`| ${name} | ${url} | ${site.alerts.length ? 'completed with findings' : 'completed, nothing found'}${tried} | ${count} | ${site.alerts.length} |`);
         for (const alert of site.alerts) {
             const key = `${alert.pluginid}|${alert.name}`;
             if (!alerts.has(key)) alerts.set(key, { name: alert.name, risk: Number(alert.riskcode), cwe: alert.cweid, urls: new Set(), fix: alert.solution });
@@ -137,6 +141,8 @@ function zap(folder) {
     }
     for (const file of files) if (!pages.some((page) => file === `${page.name}.json`)) problems.push(`${file} is a report nobody asked for`);
     if (rows.length) say(['| Page | Address | State | Addresses opened | Kinds of finding |', '| --- | --- | --- | --- | --- |', ...rows, ''].join('\n'));
+    for (const text of again) { say(`- ${text}`); console.log(`::warning::${text}`); }
+    if (again.length) say('What ZAP wrote in the first try stands in the log of the step before and in the download.\n');
     const list = [...alerts.values()].sort((a, b) => b.risk - a.risk || a.name.localeCompare(b.name));
     const tally = list.reduce((t, a) => { t[risk[a.risk]] = (t[risk[a.risk]] || 0) + 1; return t; }, {});
     say(`${rows.length} page(s) expected, ${rows.filter((row) => row.includes('| completed')).length} scanned to the end, ${list.length} kind(s) of finding${list.length ? ': ' + ['high', 'medium', 'low', 'info'].filter((k) => tally[k]).map((k) => `${tally[k]} ${k}`).join(', ') : ''}. The full reports are in the run's "zap-reports" download.`);

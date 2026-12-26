@@ -84,6 +84,12 @@ test('a scan that ended with an error does not count, even when it left a report
     isNotDone(zap(zapFiles(undefined, { 'admin-tree.exit': null })), /admin-tree: the scan failed to run \(it did not get to its end\)/);
 });
 
+test('a second try is named, and only a first try without an answer may have one', () => {
+    isDone(zap(zapFiles(undefined, { 'admin-tree.first': '3\n' })), /admin-tree \| \S+ \| completed with findings \(second try\)[\s\S]*- admin-tree: the first try gave no report \(ZAP ended with code 3\)/);
+    isNotDone(zap(zapFiles(undefined, { 'admin-tree.first': '3\n', 'admin-tree.exit': '3\n', 'admin-tree.json': null })), /failed to run \(second try\)[\s\S]*- admin-tree: the scan failed to run twice \(ZAP ended with code 3\)/);
+    for (const code of ['0', '1', '2']) isNotDone(zap(zapFiles(undefined, { 'admin-tree.first': `${code}\n` })), new RegExp(`admin-tree: it was scanned again although its first try had ended with code ${code}`));
+});
+
 test('the list of pages decides: no list, or a report for a page that is not on it, is not a finished scan', () => {
     isNotDone(zap(zapFiles(), {}), /ZAP_PAGES names no page/);
     isNotDone(zap(zapFiles(undefined, { 'another.json': zapReport('admin-tree', { opened: '7' }) })), /another\.json is a report nobody asked for/);

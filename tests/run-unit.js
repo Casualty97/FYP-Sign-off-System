@@ -2,6 +2,7 @@
 // Runs the unit tests and proves that nothing was left out.
 //   node tests/run-unit.js              every test file (npm run test:unit)
 //   node tests/run-unit.js --part 1/2   one of two parts, the way CI runs them on two runners at the same time
+// The environment variable TEST_FILES sets by hand how many files run at the same time.
 // Node finds the test files and deals them out to the parts by itself (--test-shard), so a new file needs no list. This
 // script looks for the files a second time on its own. A file that did not run, has no test or only skipped its tests
 // fails the run (skipped tests only in CI). In CI each part passes on what it ran, and .github/scripts/ci-summary.js checks that the parts together
@@ -71,11 +72,21 @@ function readPart(args) {
     return { index, total };
 }
 
+// How many test files run at the same time. A runner of CI has nothing else to do, so a part takes one file for each core.
+// On a PC Node would take all cores but one: a single file where there are two cores, and nearly the whole PC where there
+// are many. Most files wait more than they work, so a small PC takes more files than cores, and a big one half of its cores
+const MIN_FILES = 4;
+function filesAtOnce(part, cores, byHand = process.env.TEST_FILES) {
+    if (byHand && !/^[1-9]\d?$/.test(byHand)) throw new Error('TEST_FILES has to be a number from 1 to 99');
+    if (byHand) return Number(byHand);
+    return part.total > 1 ? cores : Math.max(MIN_FILES, Math.ceil(cores / 2));
+}
+
 // the arguments for Node; out: the file for the reporter
 const nodeArgs = (part, out, cores = os.availableParallelism()) => ['--require', './tests/unit/consoleToStderr.js', '--test',
     `--test-timeout=${FILE_LIMIT_MS}`,
-    // a runner of CI has nothing else to do, so it takes one file for each core. A PC in use keeps one core free (Node's own choice)
-    ...(part.total > 1 ? [`--test-shard=${part.index}/${part.total}`, `--test-concurrency=${cores}`] : []),
+    `--test-concurrency=${filesAtOnce(part, cores)}`,
+    ...(part.total > 1 ? [`--test-shard=${part.index}/${part.total}`] : []),
     `--test-reporter=${process.stdout.isTTY ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout',
     '--test-reporter=./tests/run-unit.js', `--test-reporter-destination=${out}`, 'tests/unit/**/*.test.js'];
 
@@ -104,6 +115,6 @@ function main() {
 }
 
 module.exports = reporter;
-Object.assign(module.exports, { check, digest, findTests, misnamed, nodeArgs, readPart });
+Object.assign(module.exports, { check, digest, filesAtOnce, findTests, misnamed, nodeArgs, readPart });
 if (require.main === module) main();
 // <Jun Kai end>

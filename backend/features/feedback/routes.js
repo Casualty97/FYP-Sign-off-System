@@ -256,6 +256,8 @@ const sharp = require('sharp');
 // Ensure upload directories exist
 const uploadsDir = path.join(paths.UPLOADS, 'photos');
 const processedDir = path.join(paths.UPLOADS, 'processed');
+// <Jun Kai/> the page shows it above its Submit button, and the answers and the pledge are still there
+const PHOTO_NOT_SAVED = 'Your photo could not be saved, but your answers are still here. Go back and continue without a photo, or ask a staff member.'; // <Jun Kai/>
 const lostFoundUploadsDir = path.join(paths.UPLOADS, 'lost-found'); // Lost & Found item photos (DONE BY NICK)
 if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
@@ -469,6 +471,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const filepath = insideUploads(`photos/${filename}`); // <Jun Kai/> never a path out of the uploads folder
 
         // Save the file
+        fs.mkdirSync(uploadsDir, { recursive: true }); // <Jun Kai/> somebody can have deleted the folder since the start
         fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/> on the disk before the sign off is saved: a power cut must not leave a row with an empty photo
 
         console.debug(`Photo saved (${buffer.length} bytes)`); // <Jun Kai/> its name holds the name of the visitor
@@ -483,7 +486,7 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         });
     } catch (error) {
         console.error('Error saving photo:', error);
-        res.status(500).json({ error: 'Failed to save photo' });
+        res.status(500).json({ error: PHOTO_NOT_SAVED }); // <Jun Kai/>
     }
 });
 
@@ -552,6 +555,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         const filepath = insideUploads(`processed/${filename}`); // <Jun Kai/>
 
         // Save the processed file
+        fs.mkdirSync(processedDir, { recursive: true }); // <Jun Kai/>
         fs.writeFileSync(filepath, buffer, { flush: true }); // <Jun Kai/>
 
         console.debug(`Processed photo saved (${buffer.length} bytes)`); // <Jun Kai/>
@@ -567,7 +571,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
         });
     } catch (error) {
         console.error('Error saving processed photo:', error);
-        res.status(500).json({ error: 'Failed to save processed photo' });
+        res.status(500).json({ error: PHOTO_NOT_SAVED }); // <Jun Kai/>
     }
 });
 
@@ -875,7 +879,14 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
 });
 
 // Retry sending email for feedback entry
-router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => { // <Jun Kai/> signed-in admins only
+// <Jun Kai start> signed-in admins only. "Send the email again" on the journey sheet (frontend/admin/js/maintenanceSignOff.js)
+// refused: nothing was sent, and error is a sentence for staff. Without it nobody knows whether it was sent, and error is what
+// the mail server said, which can hold the address of the visitor
+const sendingAgain = new Set(); // the records whose email is on its way or went out in the last 2 minutes, so a second press or a second PC does not send another one
+const AGAIN_MS = 2 * 60 * 1000;
+router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
+    const refuse = (status, why) => res.status(status).json({ success: false, refused: true, error: `${why}, so nothing was sent.` });
+    // <Jun Kai end>
     const { id } = req.params;
     
     const query = `
@@ -886,13 +897,11 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     `;
     
     db.get(query, [id], async (err, feedback) => {
-        if (err || !feedback) {
-            return res.status(404).json({ error: 'Feedback not found' });
-        }
-        
-        if (!feedback.email_encrypted) {
-            return res.status(400).json({ error: 'No email address' });
-        }
+        // <Jun Kai start>
+        if (err) return refuse(500, 'The record could not be read');
+        if (!feedback) return refuse(404, 'The record is not there any more');
+        if (!feedback.email_encrypted) return refuse(400, 'No email address is stored');
+        // <Jun Kai end>
         
         // Decrypt email for sending
         let email;
@@ -900,8 +909,13 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             email = auth.decryptEmail(feedback.email_encrypted);
         } catch (error) {
             console.error('❌ Failed to decrypt email:', error);
-            return res.status(500).json({ error: 'Failed to decrypt email' });
+            return refuse(500, 'The stored address could not be read'); // <Jun Kai/>
         }
+        // <Jun Kai start>
+        if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'Another try is running, or one went out in the last 2 minutes, so it was not sent a second time.' });
+        sendingAgain.add(feedback.id);
+        let wentOut = false;
+        // <Jun Kai end>
         
         const photoFilename = feedback.processed_photo_path 
             ? feedback.processed_photo_path.split('/').pop()
@@ -952,6 +966,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 }
             );
             
+            wentOut = emailResult.success; // <Jun Kai/>
             if (emailResult.success) {
                 db.run(
                     'UPDATE feedback SET email_sent = 1, email_sent_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -967,14 +982,21 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             } else {
                 res.json({
                     success: false,
-                    error: emailResult.error
+                    refused: Boolean(emailResult.refused || emailResult.switchedOff), // <Jun Kai/> the limit of the kiosk, or both emails are switched off
+                    error: emailResult.refused || emailResult.switchedOff ? emailResult.error : 'Nothing confirmed that it was sent.' // <Jun Kai/> the words of the mail server can hold the address
                 });
             }
         } catch (error) {
+            console.error('❌ The email could not be sent again:', error.code || error.name); // <Jun Kai/> its text can hold the address
             res.status(500).json({
                 success: false,
-                error: error.message
+                error: 'The email could not be made.' // <Jun Kai/>
             });
+        } finally {
+            // <Jun Kai start>
+            if (wentOut) setTimeout(() => sendingAgain.delete(feedback.id), AGAIN_MS).unref();
+            else sendingAgain.delete(feedback.id);
+            // <Jun Kai end>
         }
     });
 });

@@ -9,12 +9,11 @@
 // - A script rule in Content-Security-Policy on the kiosk pages. They load face filters, models and 3D files from
 //   several CDNs, so each of those files needs its own entry first.
 //
-// The admin pages (admin.html and recovery.html) do get a script rule: scripts only from this server and the one
-// Chart.js file on the CDN, which also carries an integrity hash in admin.html. 'unsafe-inline' is still in it
-// because the admin page has about 340 onclick="..." handlers; what the rule stops is a script from any other site.
+// The admin pages (admin.html and recovery.html) do get a script rule: scripts only from this server, Chart.js included
+// (frontend/admin/vendor). 'unsafe-inline' is still in it because the admin page has about 340 onclick="..." handlers;
+// what the rule stops is a script from any other site.
 const BASE_POLICY = "frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none'";
-const CHART_JS = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js';
-const ADMIN_POLICY = `${BASE_POLICY}; script-src 'self' 'unsafe-inline' ${CHART_JS}`;
+const ADMIN_POLICY = `${BASE_POLICY}; script-src 'self' 'unsafe-inline'`;
 const isAdminPage = (urlPath) => urlPath === '/admin' || urlPath === '/admin/' || /^\/admin\/[^/]+\.html$/i.test(urlPath);
 
 function securityHeaders(req, res, next) {

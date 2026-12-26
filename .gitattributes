@@ -5,6 +5,10 @@
 
 *.pdf binary
 
+# Chart.js is stored and checked out byte for byte: admin.html names its hash, and one changed line end makes the
+# browser refuse the file, so every graph of the admin page would stay empty
+frontend/admin/vendor/*.js -text
+
 # Shell scripts and git hooks must keep LF endings even when checked out on Windows
 .githooks/* text eol=lf
 *.sh text eol=lf

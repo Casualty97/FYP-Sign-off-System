@@ -196,5 +196,5 @@ Commits so far: `a03bbeb` CI-flagged fixes, `02240df` dotenv, `4609ec9` admin ba
 
 ## Standing reminders
 
-- Keep local copies of the CDN libraries (Chart.js, model-viewer, font-awesome, face-api, MediaPipe) before the centre runs without internet.
+- Keep local copies of the libraries that the visitors' page still loads from the internet (font-awesome, face-api, MediaPipe and its models) before the centre runs without internet. The admin page needs none any more: Chart.js is in `frontend/admin/vendor`.
 - Tablet HTTPS certificate, the wall-PC runbook and seed data are planned, not bugs.
