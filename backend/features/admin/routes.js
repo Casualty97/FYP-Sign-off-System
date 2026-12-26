@@ -4217,7 +4217,7 @@ router.post('/questions', auth.requireAuth, auth.requireAdmin, (req, res) => { /
 });
 
 // Delete question with soft-delete logic when answers exist
-router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
+router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, require('./questionChange').sameAsSeen, (req, res) => { // <Jun Kai/> system admins only, and not from an older page
     const { id } = req.params;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
 
@@ -4267,7 +4267,7 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) 
                 });
             } else {
                 // No answers safe to hard delete (question and options)
-                db.withTransaction((tx, finish) => {
+                db.withTransaction(require('./questionChange').untouched(req, (tx, finish) => { // <Jun Kai/>
                     tx.run('DELETE FROM question_options WHERE question_id = ?', [id], (optionErr) => {
                         if (optionErr) return finish(optionErr);
                         tx.run('DELETE FROM questions WHERE id = ?', [id], function(questionErr) {
@@ -4275,7 +4275,8 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) 
                             finish(null, this.changes);
                         });
                     });
-                }, (err, changes) => {
+                }), (err, changes) => { // <Jun Kai/>
+                    if (err && err.status) return require('./questionChange').answerNo(res, err); // <Jun Kai/>
                     if (err) {
                         console.error('❌ Error deleting question:', err);
                         return res.status(500).json({ error: 'Database error: ' + err.message });
@@ -4294,7 +4295,6 @@ router.delete('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) 
 
 router.put('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => { // <Jun Kai/> system admins only
     const { id } = req.params;
-    const { question_text, display_order, is_required, is_active } = req.body;
     const username = req.session.user.username; // <Jun Kai/> the signed-in admin, not a name the browser sends
     
     console.debug('✏️ Safe editing question ID:', forLog(id)); // <Jun Kai/>
@@ -4312,33 +4312,7 @@ router.put('/questions/:id', auth.requireAuth, auth.requireAdmin, (req, res) => 
             return res.status(403).json({ error: 'Insufficient permissions. System Admin required.' });
         }
         
-        // Only allow safe fields to be updated
-        const updateQuery = `
-            UPDATE questions 
-            SET question_text = ?, display_order = ?, is_required = ?, is_active = ?
-            WHERE id = ?
-        `;
-        
-        db.run(updateQuery, [
-            question_text,
-            display_order || 0,
-            is_required ? 1 : 0,
-            is_active ? 1 : 0,
-            id
-        ], function(err) {
-            if (err) {
-                console.error('❌ Error updating question:', err);
-                return res.status(500).json({ error: 'Database error: ' + err.message });
-            }
-            
-            console.debug('✅ Question updated safely:', { changes: this.changes, id });
-            
-            res.json({
-                success: true,
-                message: 'Question updated successfully (safe edit)',
-                changes: this.changes
-            });
-        });
+        require('./questionChange').save(req, res); // <Jun Kai/> a new wording is a new question, so old answers keep theirs
     });
 });
 
