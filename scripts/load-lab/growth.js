@@ -105,12 +105,15 @@ function judge(readings, { smallest = 0, matters = Infinity } = {}) {
     const rises = all.slope - all.within > 0, higher = out.lastThird - out.middleThird > swing, still = late.slope > all.slope / 3;
     const big = all.slope * out.hours > smallest;
     if (rises && big && !step && higher && still) return say('grows', '', { inDay: all.slope * 24, inDays: all.slope * 24 * DAYS });
+    // it changed in the beginning and the second half is level: then the second half says what could still be hidden
+    const change = out.lastThird - points[0][1], noise = Math.sqrt(late.sse / Math.max(1, points.length / 2 - 2));
+    const settled = !step && Math.abs(change) > Math.max(smallest, 3 * noise) && Math.abs(late.slope) * out.hours / 2 < 0.25 * Math.abs(change);
     if (step) say('', `one step of ${step.jump > 0 ? '+' : ''}${Math.round(step.jump * 100) / 100} and level before and after it`);
-    else if (rises && big) say('', 'it rose at first and then stayed level');
+    else if (settled) say('', `it ${change > 0 ? 'rose' : 'fell'} at first and then stayed level`);
     // what a level line could still hide, over 14 days
-    const couldHide = step || (rises && big) ? Math.max(late.slope + late.within, smallest / out.hours, 0) : hidden;
+    const couldHide = step || settled ? Math.max(late.slope + late.within, smallest / out.hours, 0) : hidden;
     out.hiddenPerHour = couldHide;
-    if (couldHide * 24 * DAYS > matters) return say('not measurable', 'the readings swing too much, or the run is too short, to rule out a growth that matters');
+    if (couldHide * 24 * DAYS > matters) return say('not measurable', `${swing < smallest / 4 ? 'level all the time, but the run is too short' : 'the readings swing too much'} to rule out a growth that matters`);
     return say('none seen');
 }
 
