@@ -153,9 +153,13 @@ window.loadFeedbackQuestions = askForQuestions;
 
 // ==================== THE THANK YOU PAGE ====================
 // finalSubmit() (navigation.js) calls this when the sign off is saved: the page goes back to the start by itself like
-// every other page, with the same warning.
-function signOffSent() {
+// every other page, with the same warning. It speaks of a photo only when the email has one (the server attaches the framed
+// one, else the raw one) and of an email only when the server sends one.
+function signOffSent(submissionData) {
     startInactivityTimer();
+    const photo = userData.processedPhotoId || userData.photoId;
+    document.getElementById('email-sent-title').style.display = photo ? '' : 'none';
+    document.querySelector('.success-notice').style.display = submissionData.emailQueued ? '' : 'none';
 }
 
 // The browser's Back from the pledge board can bring this page back as it was left, with its timers stopped.

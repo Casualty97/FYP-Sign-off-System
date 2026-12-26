@@ -100,7 +100,7 @@ const translations = {
 
         thankYouTitle: "Thank You! ☀️",
         thankYouMessage: "Your feedback has been recorded and a new leaf has been added to our digital tree!",
-        emailSentTitle: "Your RP memory photo has been sent to your email!",
+        emailSentTitle: "Your RP memory photo will be sent to your email!", // <Jun Kai/>
         emailSentDescription: "Please check your inbox within the next minute",
         thankYouFooter: "Thank you for contributing to our sustainability journey at Republic Polytechnic!",
         submitAnother: "Submit Another Feedback"
@@ -198,7 +198,7 @@ const translations = {
 
         thankYouTitle: "Terima Kasih! ☀️",
         thankYouMessage: "Maklum balas anda telah direkodkan dan daun baharu telah ditambah pada pokok digital kami!",
-        emailSentTitle: "Foto memori RP anda telah dihantar ke e-mel anda!",
+        emailSentTitle: "Foto memori RP anda akan dihantar ke e-mel anda!", // <Jun Kai/>
         emailSentDescription: "Sila semak peti masuk anda dalam masa seminit",
         thankYouFooter: "Terima kasih kerana menyumbang kepada perjalanan kelestarian kami di Republic Polytechnic!",
         submitAnother: "Hantar Maklum Balas Lagi"
@@ -296,7 +296,7 @@ const translations = {
 
         thankYouTitle: "谢谢您！☀️",
         thankYouMessage: "您的反馈已被记录，我们的数字树上新增了一片叶子！",
-        emailSentTitle: "您的RP回忆照片已发送到您的电子邮件！",
+        emailSentTitle: "您的RP回忆照片将发送到您的电子邮件！", // <Jun Kai/>
         emailSentDescription: "请在一分钟内检查您的收件箱",
         thankYouFooter: "感谢您为Republic Polytechnic的可持续发展之旅作出贡献！",
         submitAnother: "再次提交反馈"
@@ -394,7 +394,7 @@ const translations = {
 
         thankYouTitle: "நன்றி! ☀️",
         thankYouMessage: "உங்கள் பின்னூட்டம் பதிவு செய்யப்பட்டுள்ளது மற்றும் எங்கள் டிஜிட்டல் மரத்தில் ஒரு புதிய இலை சேர்க்கப்பட்டுள்ளது!",
-        emailSentTitle: "உங்கள் RP நினைவு புகைப்படம் உங்கள் மின்னஞ்சலுக்கு அனுப்பப்பட்டுள்ளது!",
+        emailSentTitle: "உங்கள் RP நினைவு புகைப்படம் உங்கள் மின்னஞ்சலுக்கு அனுப்பப்படும்!", // <Jun Kai/>
         emailSentDescription: "அடுத்த ஒரு நிமிடத்திற்குள் உங்கள் இன்பாக்ஸைச் சரிபார்க்கவும்",
         thankYouFooter: "Republic Polytechnic இன் நிலைத்தன்மை பயணத்திற்கு நீங்கள் வழங்கிய பங்களிப்பிற்கு நன்றி!",
         submitAnother: "மற்றொரு பின்னூட்டத்தை சமர்ப்பிக்கவும்"

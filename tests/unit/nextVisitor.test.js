@@ -217,7 +217,7 @@ test('the thank you page warns after 9 and a half minutes and goes back to the s
     const page = openPage();
     page.run("showFlowPage('thankyou-page')");
     visitorA(page);
-    page.run('signOffSent()');
+    page.run('signOffSent({})');
     await page.pass(9.5 * 60000 - 1);
     assert.notEqual(page.get('idle-timeout-modal').style.display, 'flex');
     await page.pass(1);
@@ -231,7 +231,7 @@ test('the thank you page warns after 9 and a half minutes and goes back to the s
 
 test('a touch starts the idle time of the thank you page again', async () => {
     const page = openPage();
-    page.run("showFlowPage('thankyou-page'); signOffSent()");
+    page.run("showFlowPage('thankyou-page'); signOffSent({})");
     await page.pass(9 * 60000);
     page.run('resetInactivityTimer()');
     await page.pass(9 * 60000);
@@ -251,6 +251,25 @@ test('the visitor passport that comes late is not shown to the next visitor', as
     page.run("showFlowPage('thankyou-page'); userData.email = 'b@example.com'; refreshVisitorPassportHistory({})");
     await page.pass(3000);
     assert.match(page.get('passport-title').textContent, /Visitor A/); // the same answer is shown to the visitor who asked for it
+});
+
+test('the thank you page speaks of a photo only when the email has one, and of an email only when one is sent', () => {
+    for (const [photo, emailQueued, title, notice] of [["photoId: 'a.png'", true, '', ''], ["processedPhotoId: 'a.png'", true, '', ''], ['', true, 'none', ''], ["photoId: 'a.png'", false, '', 'none'], ['', false, 'none', 'none']]) {
+        const page = openPage();
+        page.run(`userData = { ${photo} }; signOffSent({ emailQueued: ${emailQueued} })`);
+        assert.equal(page.get('email-sent-title').style.display, title, `photo "${photo}"`);
+        assert.equal(page.get('.success-notice').style.display, notice, `email ${emailQueued}`);
+    }
+});
+
+test('the email with the photo is announced in every language, not reported as sent', () => {
+    const page = openPage();
+    const ready = { en: 'will be sent to your email', ms: 'akan dihantar ke e-mel anda', zh: '将发送到您的电子邮件', ta: 'உங்கள் மின்னஞ்சலுக்கு அனுப்பப்படும்' };
+    for (const [language, words] of Object.entries(ready)) {
+        assert.ok(page.run(`translations.${language}.confirmEmailPhotoReady`).toLowerCase().includes(words), language); // the same words as on the last check
+        assert.ok(page.run(`translations.${language}.emailSentTitle`).includes(words), language);
+        assert.ok(page.run(`translations.${language}.emailSentTitle`).includes('RP'), language);
+    }
 });
 
 test('a sign off that is saved starts the idle time of the thank you page', async () => {

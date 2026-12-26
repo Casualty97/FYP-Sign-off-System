@@ -208,7 +208,7 @@ function finalSubmit() {
         submitBtn.disabled = false;
         document.body.classList.remove('submitting-feedback');
         setRpBearMood(null);
-        signOffSent(); // <Jun Kai/> nextVisitor.js
+        signOffSent(submissionData); // <Jun Kai/> nextVisitor.js
     })
     .catch(error => {
         console.error('Error submitting feedback:', error);
