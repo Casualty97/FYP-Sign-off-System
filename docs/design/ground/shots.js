@@ -67,7 +67,10 @@ async function open(browser, opt) {
     await ctx.addInitScript(([session, dark]) => {
         // the preview frames of the page have no storage
         try {
-            if (session && !sessionStorage.getItem('loggedUser')) Object.entries(session).forEach(([k, v]) => sessionStorage.setItem(k, v));
+            localStorage.setItem('adminLastActivity', String(Date.now())); // else the page signs out after half an hour
+            // only once in a tab: a page that was signed out would load again and again
+            if (window === top && session && window.name !== 'ground' && !sessionStorage.getItem('loggedUser')) Object.entries(session).forEach(([k, v]) => sessionStorage.setItem(k, v));
+            if (window === top) window.name = 'ground';
             localStorage.setItem('adminColorScheme', dark ? 'dark' : 'light');
         } catch { /* no storage */ }
     }, [kept ? kept.session : null, !!opt.dark]);
@@ -92,6 +95,7 @@ async function signIn(browser) {
 async function needSession(browser) {
     if (json(KEEP)) {
         const ctx = await open(browser, { w: 800, h: 600 });
+        await room(ctx);
         const answer = await ctx.request.get(ADMIN + '/api/admin/aiops/settings');
         await ctx.close();
         if (answer.ok()) return;
@@ -99,6 +103,15 @@ async function needSession(browser) {
     }
     const { ctx } = await signIn(browser);
     await ctx.close();
+}
+
+// The server takes 1000 requests a minute from one address, and a page needs about 35. Before the limit this waits
+async function room(ctx) {
+    const answer = await ctx.request.get(ADMIN + '/admin'), said = answer.headers().ratelimit || '';
+    const left = Number((said.match(/remaining=(\d+)/) || [])[1]), reset = Number((said.match(/reset=(\d+)/) || [])[1]);
+    if (answer.status() !== 429 && !(left < 260)) return;
+    console.log('  note: near the limit of 1000 requests a minute, waiting ' + (reset || 60) + ' s');
+    await pause(((reset || 60) + 1) * 1000);
 }
 
 // ---------- a page with the look ----------
@@ -180,7 +193,10 @@ async function calm(page) {
 async function twin(page) {
     if (!await page.evaluate(() => mtHasWebGL())) throw new Error('mtHasWebGL() is false: this browser has no 3D');
     await page.evaluate(() => mtSetView('twin'));
-    await page.waitForFunction(() => mt.twinDead || (mt.twin && mt.twin.isShown() && document.getElementById('mt-twin-canvas').width > 300), null, { timeout: 20000 });
+    await page.waitForFunction(() => mt.twinDead || (mt.twin && mt.twin.isShown() && document.getElementById('mt-twin-canvas').width > 300), null, { timeout: 20000 }).catch(async () => {
+        const hides = await page.evaluate(() => { for (let e = document.getElementById('mt-twin-canvas'); e; e = e.parentElement) if (getComputedStyle(e).display === 'none') return (e.id ? '#' + e.id : e.className) + ' is not displayed'; return 'the scene did not start in 20 s'; });
+        throw new Error('The live twin is not on the page: ' + hides);
+    });
     const note = await page.evaluate(() => (mt.twinDead ? document.getElementById('mt-twin-note').textContent : ''));
     if (note) throw new Error('The live twin stopped: ' + note);
     await page.waitForFunction(() => !mt.twin.tracesBusy() && !mt.twin.dotsBusy(), null, { timeout: 15000 }).catch(() => {});
@@ -243,6 +259,7 @@ async function shoot(browser, p) {
     loading++;
     const ctx = await open(browser, p);
     try {
+        await room(ctx);
         const page = await ctx.newPage(), errors = [];
         page.on('pageerror', (e) => { if (!/sandboxed/.test(e.message)) errors.push(e.message); });
         // the other pages do not say the whole state, so the Maintenance page is asked first
@@ -330,6 +347,8 @@ async function prepare() {
     // the kept storage holds the name of the tablet, so a new start is the same tablet
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, timezoneId: 'Asia/Singapore', storageState: json(TABLET) || undefined });
     const tablet = await ctx.newPage();
+    // Its endless animation takes a whole processor core without a graphics card, and the admin page then shows that load
+    tablet.on('load', () => tablet.addStyleTag({ content: '*, *::before, *::after { animation: none !important; transition: none !important; }' }).catch(() => {}));
     await tablet.goto(ADMIN + '/feedback/');
     await tablet.waitForFunction(() => localStorage.getItem('kioskDeviceId'));
     const id = await tablet.evaluate(() => localStorage.getItem('kioskDeviceId'));
@@ -339,7 +358,7 @@ async function prepare() {
     await browser.close();
 }
 
-module.exports = { chromium, open, signIn, needSession, ready, putLook, lookFile, stateOf, calm, parse, SETS, KEEP, ADMIN, HERE, ROOT, NO3D, WITH3D };
+module.exports = { chromium, open, signIn, needSession, room, ready, putLook, lookFile, stateOf, calm, parse, SETS, KEEP, ADMIN, HERE, ROOT, NO3D, WITH3D };
 
 if (require.main === module) {
     const [what, ...rest] = process.argv.slice(2);

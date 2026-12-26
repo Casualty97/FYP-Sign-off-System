@@ -52,7 +52,8 @@ async function side(list, work, most = 6) {
 async function page(browser, { state, size, theme = 'light', look = LOOK, name = 'maintenance', still = false }) {
     const ctx = await s.open(browser, { ...SIZES[size], dark: theme === 'dark', still });
     const p = await ctx.newPage();
-    if (!LIVE) {
+    if (LIVE) await s.room(ctx);
+    else {
         const snap = JSON.parse(fs.readFileSync(path.join(SNAPS, 'snap-' + state + '.json'), 'utf8'));
         await p.clock.install({ time: snap.at });
         await p.route('**/api/**', (r) => {
@@ -272,6 +273,7 @@ const light = (c) => { const [r, g, b] = c.map((v) => { const x = v / 255; retur
 const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
 const read = (c) => { const n = (c.match(/[\d.]+%?/g) || []).map(parseFloat); return /^rgb/.test(c) ? { c: n.slice(0, 3), a: n[3] === undefined ? 1 : n[3] } : null; };
 const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+const cut2 = (v) => (Math.floor(v * 100) / 100).toFixed(2); // 4.499 is not 4.50
 const mix = (top, a, under) => top.map((v, i) => v * a + under[i] * (1 - a));
 
 // ---------- the points ----------
@@ -317,7 +319,8 @@ async function point7(b, states) {
                 if (done.has(x.id)) continue;
                 const seen = colours(img, x.rects.flatMap((r) => inside(img, r))), fg = read(x.color);
                 if (!seen.length) continue;
-                const ground = seen[0].c, ink = fg && fg.a * x.opacity > 0 ? mix(fg.c, fg.a * x.opacity, ground) : seen.map((q) => q.c).sort((q, w) => contrast(w, ground) - contrast(q, ground))[0];
+                // over a gradient the letters can be the most frequent colour; then the next one is the ground
+                const over = fg ? seen.find((q) => q.share > 0.5 || contrast(q.c, fg.c) > 1.15) : null, ground = (over || seen[0]).c, ink = fg && fg.a * x.opacity > 0 ? mix(fg.c, fg.a * x.opacity, ground) : seen.map((q) => q.c).sort((q, w) => contrast(w, ground) - contrast(q, ground))[0];
                 done.set(x.id, { ...x, ratio: contrast(ink, ground), ink: hex(ink), ground: hex(ground), first: y === 0 });
             }
             for (const x of m) {
@@ -351,12 +354,12 @@ async function point7(b, states) {
     got.forEach(({ j, t, m, l }) => {
         const small = t.filter((x) => x.size < 11.95), low = t.filter((x) => x.ratio < 4.5), mark = m.filter((x) => x.ratio < 3), line = l.filter((x) => x.ratio < 3);
         const first = (list) => list.length + (list.length ? ' (' + list.filter((x) => x.first).length + ' first)' : '');
-        rows.push([j.state, j.theme, j.size, t.length, Math.min(...t.map((x) => x.size)).toFixed(1), first(small), Math.min(...t.map((x) => x.ratio)).toFixed(2), first(low), m.length, mark.length, l.length, line.length]);
+        rows.push([j.state, j.theme, j.size, t.length, Math.min(...t.map((x) => x.size)).toFixed(1), first(small), cut2(Math.min(...t.map((x) => x.ratio))), first(low), m.length, mark.length, l.length, line.length]);
         const where = [j.state, j.theme, j.size].join(' ');
         small.forEach((x) => bad.push([where, 'size ' + x.size.toFixed(1), x.part, x.at, '"' + x.text.slice(0, 44) + '"']));
-        low.forEach((x) => bad.push([where, 'contrast ' + x.ratio.toFixed(2), x.part, x.at + ' ' + x.ink + ' on ' + x.ground + (x.off ? ' (button switched off)' : ''), '"' + x.text.slice(0, 44) + '"']));
-        mark.forEach((x) => bad.push([where, 'mark ' + x.ratio.toFixed(2), x.part, x.at + ' ' + x.ink + ' on ' + x.ground, x.state]));
-        line.forEach((x) => bad.push([where, 'line ' + x.ratio.toFixed(2), 'drawing', x.at + ' ' + x.ink + ' on ' + x.ground, '']));
+        low.forEach((x) => bad.push([where, 'contrast ' + cut2(x.ratio), x.part, x.at + ' ' + x.ink + ' on ' + x.ground + (x.off ? ' (button switched off)' : ''), '"' + x.text.slice(0, 44) + '"']));
+        mark.forEach((x) => bad.push([where, 'mark ' + cut2(x.ratio), x.part, x.at + ' ' + x.ink + ' on ' + x.ground, x.state]));
+        line.forEach((x) => bad.push([where, 'line ' + cut2(x.ratio), 'drawing', x.at + ' ' + x.ink + ' on ' + x.ground, '']));
     });
     table(rows);
     console.log('  "first": on the first screen, without scrolling');
@@ -461,7 +464,9 @@ async function point10() {
     const head = await side(menu, async (m) => {
         // a page of its own, outside the admin page: the stylesheet is not on it
         if (!m.id) return { ...m, own: true };
-        const p = await (await s.open(b, { ...SIZES['1440x900'], still: true })).newPage();
+        const ctx = await s.open(b, { ...SIZES['1440x900'], still: true });
+        await s.room(ctx);
+        const p = await ctx.newPage();
         try {
             await p.goto(s.ADMIN + '/admin#' + m.id);
             await s.ready(p, m.id);
