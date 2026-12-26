@@ -159,16 +159,16 @@ function createStarter({
             return stopBoth();
         }
         if (!admin) {
-            state.kioskRuns = false; // from now on a kiosk server can only be one that the admin server started
+            state.kioskRuns = false; // from now on it can be one that the admin server started, until one of its own answers
             if (!state.kioskAnswered && state.kioskStarts < KIOSK_AGAIN_MS.length) {
                 const delayMs = KIOSK_AGAIN_MS[state.kioskStarts++];
                 log(`Process ended: ${scriptName} ${how}, before it ever answered. Starting it again in ${delayMs / 1000} seconds.`);
                 state.kioskTimer = timers.set(() => {
                     state.kioskTimer = null;
                     if (state.stopping) return;
-                    state.kioskRuns = true;
                     log(`Starting ${scriptName} again.`);
-                    restart(scriptName);
+                    // Windows can refuse to make a process at all. That counts like a server that ended at once
+                    try { restart(scriptName); } catch (error) { ended(scriptName, error.code || 1, null); }
                 }, delayMs);
                 return true;
             }
@@ -210,7 +210,7 @@ function createStarter({
     }
 
     // a server says that its port is open (startAll.js hands the message on)
-    const answered = (scriptName) => { if (scriptName === KIOSK) state.kioskAnswered = true; };
+    const answered = (scriptName) => { if (scriptName === KIOSK) state.kioskAnswered = state.kioskRuns = true; };
 
     return { beginStop, ended, answered, onPurpose: () => state.onPurpose, stopping: () => state.stopping, waiting: () => state.timer !== null };
 }

@@ -37,9 +37,10 @@ async function sampleOpens({ all = defaultAll, decrypt = auth.tryDecryptEmail, s
     let rows;
     let timer;
     try {
+        const asked = all(`SELECT email_encrypted FROM users WHERE email_encrypted IS NOT NULL AND email_encrypted <> '' ORDER BY id DESC LIMIT ${Number(size)}`, []);
         rows = await Promise.race([
-            all(`SELECT email_encrypted FROM users WHERE email_encrypted IS NOT NULL AND email_encrypted <> '' ORDER BY id DESC LIMIT ${Number(size)}`, []),
-            new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), timeoutMs); })
+            asked,
+            new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT', asked })), timeoutMs); })
         ]);
     } catch (error) {
         return { state: 'unknown', checked: 0, opened: 0, error };

@@ -46,7 +46,7 @@ const path = require('path');
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json'); // <Jun Kai/> the number of days is in it
 const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
-const { comesBack } = require('../../core/dbErrors'); // <Jun Kai/>
+const { comesBack, errorText } = require('../../core/dbErrors'); // <Jun Kai/>
 const { untilAnswered } = require('../../core/untilAnswered'); // <Jun Kai/>
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
@@ -317,12 +317,15 @@ function initializeCleanup() {
 // Manual cleanup function triggered by admin
 function runManualCleanup() {
     console.log('\n🔧 Manual cleanup triggered by admin');
-    cleanupExpiredData();
+    // <Jun Kai start> somebody waits for this run and is sent to the log, so a database that does not answer is told here
+    const notDone = (error) => { if (error) console.error('❌ Manual cleanup: the database did not answer, so it could not be finished:', errorText(error)); };
+    cleanupExpiredData().then(notDone);
     
     // Run audit log cleanup after feedback cleanup
     setTimeout(() => {
-        cleanupAuditLogs();
+        cleanupAuditLogs(notDone);
     }, 2000);
+    // <Jun Kai end>
 }
 
 // =================== 4. MODULE EXPORTS =================== 

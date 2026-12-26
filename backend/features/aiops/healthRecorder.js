@@ -220,7 +220,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         if (slowDatabase(entry) && state.followUps < MAX_FOLLOW_UPS && now() + FOLLOW_UP_MS < state.nextRunAt) {
             state.followUps++;
             schedule(FOLLOW_UP_MS, followUp);
-        } else schedule(Math.max(0, state.nextRunAt - now()));
+        } else schedule(Math.min(state.every * 1000, Math.max(0, state.nextRunAt - now()))); // a clock that was set back meanwhile
     }
 
     // A follow-up whose timer fires late (the PC slept in between) gives way to the round that is due by then, so the

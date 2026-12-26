@@ -33,11 +33,12 @@ const standIn = (name, exports) => {
 let account; // the one row of admin_users
 let statements = [];
 let answers = 'normal'; // or 'an error', or 'nothing'
+const held = []; // the questions that got nothing
 const db = {
     // a condition that is missing in the statement is not applied, as in MySQL
     get(sql, params, callback) {
         statements.push(`${sql} ${JSON.stringify(params)}`);
-        if (answers === 'nothing') return;
+        if (answers === 'nothing') { held.push(callback); return; }
         if (answers === 'an error') { setImmediate(() => callback(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }))); return; }
         let row = account && account.username.toLowerCase() === String(params[0]).toLowerCase() ? { ...account } : undefined;
         if (row && /is_active = 1/.test(sql) && !row.is_active) row = undefined;
@@ -296,7 +297,12 @@ test('when MySQL comes later than the look of the start, the look is taken again
     again[0]();
     await until(() => again.length === 2);
     answers = 'nothing'; // it takes the connection and never answers
+    held.length = 0;
     again[1]();
+    await until(() => held.length === 1);
+    await new Promise((resolve) => real(resolve, 50)); // the time limit of the look is over
+    assert.equal(again.length, 2, 'no new question while MySQL holds this one: each would take a connection of the pool');
+    held[0](Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' }));
     await until(() => again.length === 3);
     assert.deepEqual(said, []);
     answers = 'normal';

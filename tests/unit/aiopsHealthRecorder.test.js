@@ -343,6 +343,20 @@ test('a follow-up that fires late, after the PC slept, gives way to the full rou
     });
 });
 
+test('the PC clock is set back 2 hours while a follow-up waits: the next round comes after one interval, not after 2 hours', async () => {
+    await withTimers(async (timers, fireLast) => {
+        const readings = [820, 15];
+        const { recorder, calls, advance } = fakes({ settings: { healthEverySeconds: 300 }, latency: () => readings.shift() });
+        recorder.start();
+        advance(FIRST_RUN_DELAY_MS);
+        await fireLast();
+        advance(FOLLOW_UP_MS - 2 * 60 * 60 * 1000);
+        await fireLast();
+        assert.equal(calls.database, 1);
+        assert.equal(timers[timers.length - 1].ms, 300000);
+    });
+});
+
 test('a failed mail login is tried again 5 minutes later with a new login, at most twice', async () => {
     let mail = LOGIN_FAILED;
     const { recorder, calls, advance } = fakes({ email: () => mail });

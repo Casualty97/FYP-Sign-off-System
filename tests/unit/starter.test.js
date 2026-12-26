@@ -184,15 +184,26 @@ test('a stop on purpose while a kiosk server waits for its next start: nothing i
     assert.equal(gaveUp.waits.length, 0, 'so the kiosk server is not started any more');
 });
 
-test('a kiosk server that startAll.js has started again is its own: a stop on purpose looks for no other one', () => {
-    const lookupsAfter = (ends) => {
+test('a stop on purpose looks for the kiosk server of the admin page until one of startAll.js has answered', () => {
+    const lookupsAfter = (ends, answers) => {
         const s = standIn();
-        fs.writeFileSync(s.pidFile, '5150'); // an old id, the file is never deleted
+        fs.writeFileSync(s.pidFile, '5150');
         for (let i = 0; i < ends; i++) { s.starter.ended(KIOSK, 1, null); s.runWaits(); }
+        if (answers) s.starter.answered(KIOSK);
         s.starter.beginStop('ctrl-c');
         return s.lookups;
     };
-    assert.deepEqual([lookupsAfter(1), lookupsAfter(2), lookupsAfter(3)], [[], [], [5150]], 'after the third end none of its own runs');
+    assert.deepEqual([lookupsAfter(1), lookupsAfter(3)], [[5150], [5150]], 'the fix can have started one while the new one did not answer');
+    assert.deepEqual([lookupsAfter(0), lookupsAfter(2, true)], [[], []], 'the kiosk server that answers is the one of startAll.js');
+});
+
+test('Windows refuses to make the second kiosk server: that is one more failed start, and startAll.js goes on', () => {
+    const s = standIn((t) => ({ restart: (scriptName) => { if (t.restarted.push(scriptName) === 1) throw Object.assign(new Error('spawn EPERM'), { code: 'EPERM' }); } }));
+    s.starter.ended(KIOSK, 1, null);
+    s.runWaits();
+    assert.equal(last(s.lines), 'Process ended: backend/kioskServer.js (code EPERM), before it ever answered. Starting it again in 30 seconds.');
+    s.runWaits();
+    assert.deepEqual([s.restarted, s.waits.length], [[KIOSK, KIOSK], 0]);
 });
 
 test('a clock that is set during a start changes no decision: a server that ended at once stays a failed start', () => {

@@ -72,7 +72,8 @@ test('a PC that slept or a clock that was set at any look changes nothing: the w
 });
 
 test('every fault that goes away by itself is waited for: taken connections, a stop, a network that is not up yet', () => {
-    for (const code of ['ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_SERVER_SHUTDOWN', 'PROTOCOL_CONNECTION_LOST', 'ENETDOWN', 'ECONNABORTED']) {
+    for (const code of ['ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_SERVER_SHUTDOWN', 'PROTOCOL_CONNECTION_LOST', 'ENETDOWN', 'ECONNABORTED', 'EPIPE', 'ER_USER_LIMIT_REACHED',
+        'ER_OUT_OF_RESOURCES', 'ER_CANT_CREATE_THREAD', 'ER_SERVER_OFFLINE_MODE', 'EADDRNOTAVAIL', 'ENOBUFS', 'EMFILE']) {
         const run = startDb({ answers: [[code, 30]] });
         assert.deepEqual([run.tries, run.exitCode], [31, 0], code + run.text.slice(-400));
     }
@@ -92,6 +93,10 @@ test('the 6 tries begin when MySQL answers, and begin again when it went away in
     assert.deepEqual([run.tries, run.exitCode], [46, 1], 'a wrong login after a long wait still gets its 6 tries, and then ends the server');
     run = startDb({ answers: [[LOGIN, 5], [AWAY, 1], [LOGIN, 5], ['ER_CON_COUNT_ERROR', 1], [LOGIN, 5]] });
     assert.deepEqual([run.tries, run.exitCode], [18, 0], 'tries from before MySQL went away do not count');
+    // a MySQL that changes between the two kinds of fault for a long time: 5 and 3 lines, one more for the 12th wait, and the last try
+    run = startDb({ answers: [...Array(20).fill([[LOGIN, 5], [AWAY, 1]]).flat(), [LOGIN, 6]] });
+    assert.deepEqual([run.tries, run.exitCode], [126, 1]);
+    assert.deepEqual([run.lines('Error connecting'), run.lines('Still waiting'), run.lines('attempt 6/6'), run.lines('Please check:')], [9, 1, 1, 1], run.text.slice(-900));
 });
 
 test('a script that only loads db.js can end while MySQL does not answer', () => {
@@ -235,6 +240,9 @@ function runStartAll(act, args = []) {
             const server = new EventEmitter();
             server.script = argv[0]; server.args = argv.slice(1); server.killed = false;
             server.kill = () => { server.killed = true; return true; };
+            // a message of a server only arrives over the channel that startAll.js asks for
+            const hear = server.on;
+            server.on = (name, fn) => (name === 'message' && !options.stdio.includes('ipc') ? server : hear.call(server, name, fn));
             servers.push(server);
             return server;
         };

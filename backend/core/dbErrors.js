@@ -6,9 +6,11 @@
 const NOT_ANSWERING = ['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST',
     'ER_SERVER_SHUTDOWN'];
 
-// The same faults, and the others that go away without anybody changing a setting: MySQL takes no more connections for now,
-// or the network of this PC is not up yet. A server that starts waits as long as it gets one of these (db.js).
-const COMES_BACK = [...NOT_ANSWERING, 'ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED', 'ECONNABORTED', 'EPIPE', 'ENETDOWN'];
+// The same faults, and the others that go away without anybody changing a setting: MySQL takes no more connections for now
+// or is short of memory, or the network of this PC is not up yet or has no IPv6 (the first address of "localhost").
+// A server that starts waits as long as it gets one of these (db.js).
+const COMES_BACK = [...NOT_ANSWERING, 'ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED', 'ECONNABORTED', 'EPIPE', 'ENETDOWN',
+    'ER_OUT_OF_RESOURCES', 'ER_CANT_CREATE_THREAD', 'ER_SERVER_OFFLINE_MODE', 'EADDRNOTAVAIL', 'ENOBUFS', 'EMFILE'];
 const comesBack = (error) => !!error && COMES_BACK.includes(error.code);
 
 // The words of a database error. A refused connection to "localhost" tries IPv6 and IPv4, and Node joins the two

@@ -58,9 +58,10 @@ function accountsIn(sql) {
 function activeAccount(username) {
     const db = require('./db');
     let timer;
+    const asked = new Promise((resolve, reject) => db.get(ACTIVE, [username], (error, row) => (error ? reject(error) : resolve(row))));
     return Promise.race([
-        new Promise((resolve, reject) => db.get(ACTIVE, [username], (error, row) => (error ? reject(error) : resolve(row)))),
-        new Promise((resolve, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), ASK_TIMEOUT_MS); })
+        asked,
+        new Promise((resolve, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT', asked })), ASK_TIMEOUT_MS); })
     ]).finally(() => clearTimeout(timer));
 }
 

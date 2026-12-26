@@ -16,9 +16,10 @@ function untilAnswered(work, againMs = AGAIN_MS) {
         let error;
         try { error = await work(); } catch (thrown) { error = thrown; }
         if (!comesBack(error)) return;
-        clearTimeout(waiting);
-        waiting = setTimeout(run, againMs);
-        waiting.unref();
+        // error.asked: the question of a look that has a time limit. MySQL may still hold it, for example behind a locked
+        // table, and a new one every minute would take one connection of the pool after the other: the wait begins at its end
+        const wait = () => { clearTimeout(waiting); waiting = setTimeout(run, againMs); waiting.unref(); };
+        if (error.asked) error.asked.then(wait, wait); else wait();
     };
 }
 

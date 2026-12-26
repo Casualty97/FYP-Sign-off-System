@@ -107,6 +107,7 @@ const answers = () => guardReads().answers();
 const TRY_EVERY_MS = 5000;
 const { comesBack, errorText } = require('./dbErrors');
 let reached = false; // the database has taken a connection since this server started
+let refusals = 0; // told so far. A MySQL that changes between the two kinds of fault for hours does not fill the log
 function testConnection(waited = 0, refused = 0) {
     pool.getConnection((err, connection) => {
         if (!err) {
@@ -124,7 +125,7 @@ function testConnection(waited = 0, refused = 0) {
             // a script that has nothing else to do may end meanwhile, a server has its port open
             return setTimeout(testConnection, TRY_EVERY_MS, waited + 1, 0).unref();
         }
-        console.error(`❌ Error connecting to MySQL database (attempt ${refused + 1}/6):`, errorText(err));
+        if (refused === 5 || refusals++ < 5) console.error(`❌ Error connecting to MySQL database (attempt ${refused + 1}/6):`, errorText(err));
         if (refused < 5) return setTimeout(testConnection, TRY_EVERY_MS, waited, refused + 1);
         // <Jun Kai end>
         console.error('   Please check:');
