@@ -9,8 +9,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
-const { readPages, scanPages } = require('../../.github/scripts/scan-pages');
+const { spawn, spawnSync } = require('child_process');
+const { readPages, scanPages, opens } = require('../../.github/scripts/scan-pages');
 
 const REPORT = path.join(__dirname, '..', '..', '.github', 'scripts', 'scan-report.js');
 const PAGES = ['one', 'two', 'three', 'four'].map((name, i) => `${name}=http://localhost:${4000 + i}/${name}`).join('\n');
@@ -37,12 +37,12 @@ else if (what === 'inspect') console.log('{"ExitCode":3,"OOMKilled":false}');
 else note(what + ' ' + args.at(-1));
 `;
 
-async function run(plan, docker) {
+async function run(plan, { docker, answers = () => true, pages = PAGES } = {}) {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-pages-')), file = (name) => path.join(folder, name), said = [];
     try {
         fs.writeFileSync(file('docker.js'), STAND_IN); fs.writeFileSync(file('plan.json'), JSON.stringify(plan)); fs.writeFileSync(file('calls.txt'), '');
         const reports = file('zap');
-        await scanPages({ pages: readPages(PAGES), reports, work: file('work'), docker: docker || [process.execPath, file('docker.js'), file('plan.json'), file('calls.txt')], say: (text) => said.push(text) });
+        await scanPages({ pages: readPages(pages), reports, work: file('work'), docker: docker || [process.execPath, file('docker.js'), file('plan.json'), file('calls.txt')], say: (text) => said.push(text), ...(answers && { answers }) });
         const r = spawnSync(process.execPath, [REPORT, 'zap', reports], { encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: '', ZAP_PAGES: PAGES } });
         const calls = fs.readFileSync(file('calls.txt'), 'utf8').split('\n').filter(Boolean);
         return { code: r.status, words: r.stdout, said: said.join('\n'), calls, starts: (name) => calls.filter((line) => line === `run ${name}`).length, row: (name) => r.stdout.split('\n').find((line) => line.startsWith(`| ${name} |`)), left: fs.readdirSync(reports).sort() };
@@ -88,6 +88,30 @@ test('a page that gives no answer twice stays red, and nobody tries a third time
     assert.match(r.words, /4 page\(s\) expected, 3 scanned to the end/);
 });
 
+test('a page that does not open any more is not scanned again, and stays red', async () => {
+    const asked = [], r = await run({ two: [[3, false], [0, true]], three: [[3, false], [0, true]] }, { answers: (url) => { asked.push(url); return !url.endsWith('/two'); } });
+    assert.equal(r.code, 1);
+    assert.deepEqual(['one', 'two', 'three', 'four'].map(r.starts), [1, 1, 2, 1]);
+    assert.deepEqual(asked.sort(), ['http://localhost:4001/two', 'http://localhost:4002/three']);
+    assert.match(r.said, /::error::two: the first try gave no report \(code 3\) and the page does not answer any more, so it is not scanned again/);
+    assert.match(r.row('two'), /\| failed to run \| \| \|$/);
+    assert.match(r.row('three'), /\(second try\)/);
+});
+
+test('the page itself is asked before a second try: an error page and a closed port are no answer', async () => {
+    const server = spawn(process.execPath, ['-e', "const s = require('http').createServer((q, a) => { a.statusCode = q.url === '/good' ? 200 : 500; a.end('x'); }).listen(0, '127.0.0.1', () => console.log(s.address().port))"], { stdio: ['ignore', 'pipe', 'inherit'] });
+    try {
+        const at = `http://127.0.0.1:${Number(await new Promise((ok) => { server.stdout.once('data', ok); }))}`;
+        assert.deepEqual([opens(`${at}/good`), opens(`${at}/broken`)], [true, false]);
+        const again = [[3, false], [0, true]], r = await run({ one: again, two: again }, { answers: null, pages: `one=${at}/good\ntwo=${at}/broken` });
+        assert.deepEqual([r.starts('one'), r.starts('two')], [2, 1]);
+        const gone = new Promise((ok) => { server.once('exit', ok); });
+        server.kill();
+        await gone;
+        assert.equal(opens(`${at}/good`), false);
+    } finally { server.kill(); }
+});
+
 test('an answer is never asked for a second time: the codes 0 to 2, and every scan with a report', async () => {
     const r = await run({ one: [[1, 'findings'], [0, true]], two: [[2, false], [0, true]], three: [[3, 'findings'], [0, true]], four: [[0, false], [0, true]] });
     assert.equal(r.code, 1);
@@ -98,7 +122,7 @@ test('an answer is never asked for a second time: the codes 0 to 2, and every sc
 });
 
 test('without docker every page is red after its second try, and the script itself comes to its end', async () => {
-    const r = await run({}, [path.join(os.tmpdir(), 'there-is-no-such-program')]);
+    const r = await run({}, { docker: [path.join(os.tmpdir(), 'there-is-no-such-program')] });
     assert.equal(r.code, 1);
     assert.match(r.words, /4 page\(s\) expected, 0 scanned to the end/);
     assert.match(r.words, /one: the scan failed to run twice \(ZAP ended with code ENOENT\)/);

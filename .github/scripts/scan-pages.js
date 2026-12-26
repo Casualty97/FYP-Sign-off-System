@@ -4,9 +4,11 @@
 // For each page it leaves <name>.json, <name>.html and <name>.exit (the code ZAP ended with), which scan-report.js reads.
 // Now and then ZAP stops before it has looked at anything: code 3, no report, and the other pages are fine. Such a page
 // is scanned once more, alone, after the others, and <name>.first keeps the code of its first try. The codes 0 to 2 and
-// every report are an answer about the page, so a page that has one is never scanned a second time.
+// every report are an answer about the page, so a page that has one is never scanned a second time. A page that does not
+// open any more is not scanned again either, because then the server is what is broken.
 // <Jun Kai start>
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
@@ -42,7 +44,10 @@ function showLog(name, own, box, docker, say) {
     say([`::group::${name}: the last ${LOG_LINES} lines of zap.log`, ...lines.slice(-LOG_LINES), '::endgroup::'].join('\n'));
 }
 
-async function scanPages({ pages, reports, work, docker = ['docker'], say = console.log }) {
+// the same question ci.yml asks each page before the first scan
+const opens = (url) => spawnSync('curl', ['-skfL', '--max-time', '20', '-o', os.devNull, url]).status === 0;
+
+async function scanPages({ pages, reports, work, docker = ['docker'], say = console.log, answers = opens }) {
     const noAnswer = ({ code, report }) => ![0, 1, 2].includes(code) && !report;
     const once = async (page, title) => {
         const own = path.join(work, title), box = `zap-${title}`;
@@ -64,13 +69,14 @@ async function scanPages({ pages, reports, work, docker = ['docker'], say = cons
         }
     }));
     for (const [page, first] of again) {
+        if (!answers(page.url)) { say(`::error::${page.name}: the first try gave no report (code ${first.code}) and the page does not answer any more, so it is not scanned again`); continue; }
         say(`${page.name}: the first try gave no report (code ${first.code}), so this page is scanned once more`);
         fs.writeFileSync(path.join(reports, `${page.name}.first`), `${first.code}\n`);
         await once(page, `${page.name}-second-try`);
     }
 }
 
-module.exports = { readPages, scanPages };
+module.exports = { readPages, scanPages, opens };
 if (require.main === module) {
     const [reports, work] = process.argv.slice(2), pages = readPages(process.env.ZAP_PAGES);
     if (!reports || !work || !pages.length) { console.error('usage: ZAP_PAGES="name=address" scan-pages.js <folder for the reports> <folder for the work>'); process.exit(2); }
