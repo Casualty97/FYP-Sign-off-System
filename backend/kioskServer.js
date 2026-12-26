@@ -237,6 +237,7 @@ app.use(
     secret: process.env.SESSION_SECRET || 'your-secret-key-change-in-production',
     resave: true,
     saveUninitialized: false,
+    store: require('./core/sessionStore').create(), // <Jun Kai/> drops the sessions that ran out
     rolling: true,
     cookie: {
       // <Jun Kai start> this server listens on plain http (http.createServer below), and a "secure" cookie is never
