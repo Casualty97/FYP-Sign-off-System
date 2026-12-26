@@ -42,9 +42,33 @@ starts at once                         starts when "changes" is done (about 15 s
         +---> scan-summary: code-scan and app-scan
 ```
 
-The unit tests always run on both systems. The smoke test of a pull request only runs on Windows when the change touches the
-servers, the database, the tests, the scripts, the packages or the installer (the lists are in the job `changes`). A push to
-main runs everything.
+The unit tests always run on both systems. The job `changes` compares the changed files with two lists, and that decides about the
+jobs that cost most:
+
+| Run | Smoke test on Windows, page scan (list `backend`) | Installer jobs (list `install`) |
+| --- | --- | --- |
+| pull request | when a changed file is in the list | when a changed file is in the list |
+| by hand on a branch | always | when a changed file is in the list, or always with the scope "everything" |
+| push to main, by hand on main or on a tag | always | always |
+
+- A file outside the areas that the line `unknown` names counts for both lists. So a new kind of file runs everything until
+  somebody has looked what it can reach.
+- The list `install` holds the programs that an install starts and every file they load. A unit test follows their `require` calls and names a
+  file that is missing.
+- All jobs on a branch: `gh workflow run ci.yml --ref <branch> -f scope=everything`, or the choice on the page of GitHub. The list of the
+  runs shows the scope of each run by hand. A branch without any change against main runs everything too.
+
+Until December 2026 a run by hand on a branch did everything and took about 10 minutes. Of 150 such runs in 26 hours, 109 could not
+reach the installer, and the installer jobs are 58 of the about 75 runner minutes of a whole run. Such a run now does the jobs of a pull request.
+
+What stays open: all of `backend/` and `frontend/` is packed into the offline package, and only a few of these files stand in the list. When one of
+the others breaks an install, neither the run by hand nor the pull request shows it, and the push to main does, after the merge.
+A red run of main makes no release. Choose "everything" for a change that could do that, for example at the start of the
+servers, the sign in or the pages that `tests/install/kiosk-check.js` asks for.
+
+No run counts as the proof for another one, not even for the same files. Only 19 of those 150 runs had the files that main got in the
+end, so it would save little. And in one week six jobs turned red on files that had been green before. One of them showed
+a real fault, a certificate that no program could read.
 
 Until December 2026 the smoke test, the page scan and the package waited for `static` (ESLint, contracts and unit
 tests, about 2 minutes), although they use nothing of it. The waiting saved runner time when `static` failed, and that

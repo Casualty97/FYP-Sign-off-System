@@ -4,13 +4,17 @@
 // areas the job "changes" found. So a job that is skipped by mistake, cancelled or missing turns the check red.
 //   node .github/scripts/ci-summary.js required   the jobs that can stop a merge (the only required check)
 //   node .github/scripts/ci-summary.js scans      the two scans that cannot stop a merge
-// Reads NEEDS (toJSON(needs)), EVENT, ACTOR and, for the state of the scans, RUN_ID, RUN_ATTEMPT and GITHUB_TOKEN.
+// Reads NEEDS (toJSON(needs)), EVENT, ACTOR, REF, SCOPE and, for the state of the scans, RUN_ID, RUN_ATTEMPT and GITHUB_TOKEN.
 // <Jun Kai start>
 const fs = require('fs');
 const crypto = require('crypto');
 
 const always = () => true;
 const area = (name) => (run) => run.event !== 'pull_request' || run.areas[name] === 'true';
+// The installer jobs may also be left out of a run by hand on a branch, when no changed file can reach them. Only a run by
+// hand has a scope
+const byHandOnBranch = (run) => run.scope === 'change' && String(run.ref).startsWith('refs/heads/') && run.ref !== 'refs/heads/main';
+const installer = [(run) => !(run.event === 'pull_request' || byHandOnBranch(run)) || run.areas.install === 'true', 'the change does not touch the installer'];
 // Every job of ci.yml and when it has to run, with the reason that is shown when it does not
 const JOBS = {
     required: {
@@ -18,10 +22,7 @@ const JOBS = {
         'pr-rules': [(run) => run.event === 'pull_request' && run.actor !== 'dependabot[bot]', 'only for a pull request of a person'],
         'secret-scan': [always], static: [always], unit: [always], 'unit-windows': [always], smoke: [always],
         'dependency-audit': [always],
-        'installer-checks': [area('install'), 'the change does not touch the installer'],
-        package: [area('install'), 'the change does not touch the installer'],
-        'power-cut': [area('install'), 'the change does not touch the installer'],
-        'put-back': [area('install'), 'the change does not touch the installer'],
+        'installer-checks': installer, package: installer, 'power-cut': installer, 'put-back': installer,
     },
     scans: { changes: [always], 'code-scan': [always], 'app-scan': [area('backend'), 'the change does not touch the servers'] },
 };
@@ -60,7 +61,7 @@ function review(group, needs, run) {
     run = { ...run, areas: changes.outputs || {} };
     if (!run.event) problems.push('the kind of run is not known');
     // without the changed areas nobody can say which jobs had to run
-    if (run.event === 'pull_request') for (const name of ['backend', 'install']) if (!['true', 'false'].includes(run.areas[name])) problems.push(`the job changes did not say whether the area "${name}" changed`);
+    for (const name of run.event === 'pull_request' ? ['backend', 'install'] : byHandOnBranch(run) ? ['install'] : []) if (!['true', 'false'].includes(run.areas[name])) problems.push(`the job changes did not say whether the area "${name}" changed`);
     for (const [name, [expects, why]] of Object.entries(JOBS[group])) {
         const [state, fine] = judge(expects(run), (needs[name] || {}).result, why);
         rows.push([name, state]);
@@ -108,9 +109,10 @@ function describeScans(jobs, run) {
 async function main() {
     const group = process.argv[2];
     if (!JOBS[group]) { console.error('usage: ci-summary.js required|scans'); process.exit(2); }
-    const needs = JSON.parse(process.env.NEEDS || '{}'), run = { event: process.env.EVENT, actor: process.env.ACTOR };
+    const needs = JSON.parse(process.env.NEEDS || '{}'), run = { event: process.env.EVENT, actor: process.env.ACTOR, ref: process.env.REF, scope: process.env.SCOPE };
     const { rows, problems, units } = review(group, needs, run), lines = [];
     lines.push(group === 'required' ? '### Required checks' : '### Scans that are not part of the required check', '', '| Job | State |', '| --- | --- |', ...rows.map(([name, state]) => `| ${name} | ${state} |`), '');
+    if (group === 'required' && byHandOnBranch(run)) lines.push('This run by hand had the scope "change": like a pull request, it leaves the installer jobs out when no changed file can reach them. The push to main runs them always.', '');
     if (units.length) lines.push(...units.map((line) => `- ${line}`), '');
     if (problems.length) lines.push('**Not passed:**', '', ...problems.map((problem) => `- ${problem}`), '');
     else lines.push(group === 'required' ? 'Every job that can stop a merge passed, or was not needed for this change.' : 'Both scans did their work, or were not needed for this change. What they found stands in their own summaries.', '');
@@ -124,6 +126,6 @@ async function main() {
     process.exitCode = problems.length ? 1 : 0;
 }
 
-module.exports = { JOBS, review, unitParts, describeScans };
+module.exports = { JOBS, review, unitParts, describeScans, byHandOnBranch };
 if (require.main === module) main();
 // <Jun Kai end>

@@ -4,8 +4,12 @@
 # No job waits for another one unless it uses something of it: the jobs with "needs: changes" read which areas changed.
 # .github/scripts/ci-summary.js knows when each job has to run. A new job needs its line there, and a test checks that
 # (tests/unit/ciWorkflow.test.js). CONTRIBUTING.md explains the whole of it.
+# A pull request, and a run by hand on a branch, leave the installer jobs out when no changed file can reach them. That case is
+# written out in the "if:" of these jobs. Every other run (a push to main, by hand on main or with "everything") has them.
 # <Jun Kai end>
 name: CI
+# <Jun Kai/> a run by hand shows what it was asked to do in the list of runs. Any other run keeps the name GitHub gives it
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('CI by hand on {0}, scope {1}', github.ref_name, inputs.scope) || '' }}
 
 on:
   pull_request:
@@ -14,9 +18,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    # <Jun Kai start>
+    inputs:
+      scope:
+        description: What to run on a branch. "change" leaves the installer jobs out when no changed file can reach them. On main everything runs
+        type: choice
+        options: [change, everything]
+        default: change
+    # <Jun Kai end>
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }} # <Jun Kai/> a run by hand must not cancel the run of a push
+  group: ci-${{ github.event_name }}-${{ inputs.scope }}-${{ github.event.pull_request.number || github.sha }} # <Jun Kai/> a run by hand must not cancel the run of a push, or one with everything
   cancel-in-progress: true
 
 permissions:
@@ -41,14 +53,21 @@ jobs:
       pull-requests: read
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
-      install: ${{ steps.filter.outputs.install }} # <Jun Kai/>
+      install: ${{ steps.filter.outputs.any == 'true' && steps.filter.outputs.install || 'true' }} # <Jun Kai/> without any changed file, or without an answer, everything runs
     steps:
       - uses: actions/checkout@v7
         env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
       - id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4, pinned to the commit
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }} # <Jun Kai/> the commit of this run, not what the branch holds by now
+          # <Jun Kai/> "unknown" is every file outside the areas that this line names. It counts for both lists below, so a new
+          # kind of file runs everything until somebody has looked what it can reach
           filters: |
+            any:
+              - '**'
+            unknown: &unknown
+              - '!{frontend/**,backend/**,docs/**,tests/unit/**,tests/contracts/**,tests/smoke.js,scripts/load-lab/**,scripts/load-lab.js,.github/CODEOWNERS,.github/pull_request_template.md,*.md}'
             backend:
               - 'backend/**'
               - 'database/**'
@@ -62,6 +81,7 @@ jobs:
               - '.github/scripts/scan-report.js' # <Jun Kai/>
               - '.github/scripts/ci-summary.js' # <Jun Kai/>
               - '.github/scripts/scan-pages.js' # <Jun Kai/>
+              - *unknown # <Jun Kai/>
             # <Jun Kai start> what the offline package and its install test depend on
             install:
               - 'scripts/install/**'
@@ -82,6 +102,19 @@ jobs:
               - 'backend/features/maintenance/probes.js'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
+              # what these programs load, and what the install and its test read (tests/unit/ciWorkflow.test.js follows the require calls)
+              - 'backend/core/starter.js'
+              - 'backend/core/starterPolicy.js'
+              - 'backend/core/stopNote.js'
+              - 'backend/core/httpsCert.js'
+              - 'backend/core/paths.js'
+              - 'backend/core/jsonFile.js'
+              - 'backend/core/dbErrors.js'
+              - 'backend/core/readGuard.js'
+              - 'backend/core/traceContext.js'
+              - 'backend/.env.example'
+              - 'backend/features/assets/bluetooth.js'
+              - *unknown
             # <Jun Kai end>
 
   # ------------------------------------------------------------------ PR title, forbidden files, size
@@ -518,7 +551,7 @@ jobs:
   # temp folder and never look at the finished package, so they run beside the package job and not in the middle of it.
   installer-checks:
     needs: [changes]
-    if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -541,7 +574,7 @@ jobs:
   # builds the package itself, so it waits for no other job. ci-summary proves that the parts together did every section.
   package:
     needs: [changes]
-    if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
     strategy:
       fail-fast: false
       matrix:
@@ -606,7 +639,7 @@ jobs:
   # three, one part had so little room left that a slow download made it run into its limit of 15 minutes.
   power-cut:
     needs: [changes]
-    if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
     strategy:
       fail-fast: false
       matrix:
@@ -634,7 +667,7 @@ jobs:
   # three parts and with a package of its own for each, like the job "package".
   put-back:
     needs: [changes]
-    if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
     strategy:
       fail-fast: false
       matrix:
@@ -702,6 +735,8 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
+          REF: ${{ github.ref }}
+          SCOPE: ${{ inputs.scope }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
