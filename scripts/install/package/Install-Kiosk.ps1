@@ -606,7 +606,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
             if ($firewallWanted) { $helper += '-Firewall' }
             $r = Invoke-Machine $helper
             if ($r.refused) {
-                if (Get-ServiceState) { Stop-Here 'an uninstall that stopped half way left the MySQL service, and only an administrator can change it. Run install.cmd again and allow it' $ExitNeedsAdmin }
+                if ("$((Get-InstallInfo $root).mode)" -eq 'service' -and (Get-ServiceState)) { Stop-Here 'the MySQL service of the earlier install is still there, and only an administrator can change it. Run install.cmd again and allow it' $ExitNeedsAdmin }
                 Write-Note 'administrator rights were not given: MySQL runs as a normal program of this user instead of a service'
                 if ($firewallWanted) { Write-Note 'the firewall rule is skipped too, so tablets cannot reach this PC until install.cmd runs again with administrator rights' }
                 $Plan.Mode = 'process'
@@ -796,7 +796,7 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
             Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath (Get-InstallFile $root) -Force -ErrorAction SilentlyContinue
         }
-        if (Test-Path -LiteralPath $root) { Write-Note "kept in $root : the data of the earlier install (data\kept and mysql-data)$(if (Test-Path -LiteralPath (Get-UnfinishedFile $root)) { '. Its database can be half changed: the next run of install.cmd loads the backup from before that first' })" }
+        if (Test-Path -LiteralPath $root) { Write-Note "kept in $root : the data of the earlier install (data\kept and mysql-data)$(if (Test-Path -LiteralPath (Get-UnfinishedFile $root)) { '. Its database can be half changed: the next run of install.cmd looks at that first' })" }
         else { Write-Ok "nothing of the install is left ($root is gone)" }
     } catch { Write-Bad "undo: $($_.Exception.Message)" }
 }
@@ -971,7 +971,7 @@ function Install-Update($Plan, $Pkg, $Info) {
             Undo-Update $root $note
             Save-UpdateNote $root $app 'put-back' $checkFrom $Pkg.build $checkStarted $reason $migrated ([bool]$note)
         } catch {
-            if ("$($_.Exception.Message)" -match '^STOP:(\d+)$') { $code = [int]$Matches[1] } else { Write-Bad "putting the previous version back failed: $($_.Exception.Message)" }
+            if ("$($_.Exception.Message)" -match '^STOP:(\d+)$') { $code = [int]$Matches[1] } else { Write-Bad "putting the previous version back failed: $($_.Exception.Message). Run install.cmd again: it goes on from here" }
             if (-not (Test-Path -LiteralPath (Get-UnfinishedFile $root))) {
                 # nothing has to be put back any more, so the kiosk is not left closed: this is what the next run would do
                 try { Repair-Leftovers $root } catch { if ("$($_.Exception.Message)" -notmatch '^STOP:') { Write-Bad "$($_.Exception.Message). Run install.cmd again" } }

@@ -332,9 +332,10 @@ files, so they do not wait for the package.
 
 CI job `power-cut` (three runners that share the cuts, at the same time): `tests/install/power-cut.test.ps1` cuts an update, an
 uninstall and an install over kept data off after every single file operation, on made up folders with stand ins for MySQL
-and the servers. After each cut it starts the kiosk, lets a visitor sign off, and runs the installer again. With `-Twice`
-every repair is cut off once more, which takes much longer, so CI does not do it. `ci-summary` proves that the three parts
-together did every cut.
+and the servers. After each cut it starts the kiosk, lets a visitor sign off, tries the uninstall, and runs the installer
+again, always through `Invoke-Install` and `Invoke-Uninstall`, the functions behind `install.cmd` and `uninstall.cmd`. With
+`-Twice` every repair is cut off once more, which takes much longer, so CI does not do it. `ci-summary` proves that the
+three parts together did every cut.
 
 CI job `package` (another Windows runner, at the same time): builds the package, then runs
 `tests/install/package-flow.ps1`: the one command install from a download, the MySQL service stopped and started

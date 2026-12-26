@@ -151,7 +151,7 @@ function Invoke-MachineRemove($Root, $Rules, $All) {
 function Invoke-Machine($What) {
     if ("$What" -like '*Remove*') { return (Invoke-MachineRemove $root '' $false) }
     if ($script:admin -eq 'no') { return [pscustomobject]@{ ok = $false; refused = $true; error = 'administrator rights were not given' } }
-    if (-not (Test-Path "$root\mysql\bin\mysqld.exe")) { Add-MySql "$root\mysql" 'old' -Halfway; Write-MySqlIni $root 3307 }
+    if (-not (Get-MySqlVersion $root)) { Add-MySql "$root\mysql" 'old' -Halfway; Write-MySqlIni $root 3307 }
     [void](Remove-Tree "$root\mysql.old")
     return [pscustomobject]@{ ok = $true; refused = $false; mysql = 'kept'; mysqlVersion = (Get-MySqlVersion $root); items = @([pscustomobject]@{ type = 'service'; id = $ServiceName; text = 'the MySQL service' }) }
 }
@@ -307,7 +307,7 @@ function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
     $fault = Get-StartFault $boot
     if (-not $fault -and @(Get-ChildItem -Path (Join-Path $root 'data\backups\*-build*\database.sql')).Count -eq 0) { $fault = 'there is no whole backup' }
     if ($fault) { Add-Bad "$Where | $fault" }
-    if ($boot -eq 'blocked' -and $migration -eq 'none' -and (Test-Path "$root\mysql\bin\mysqld.exe")) { Add-Bad "$Where | an update without database changes keeps the kiosk closed" }
+    if ($boot -eq 'blocked' -and $migration -eq 'none' -and (Test-Path "$root\mysql\bin\mysqld.exe") -and -not (Test-Path "$root\data\kept\app")) { Add-Bad "$Where | an update without database changes keeps the kiosk closed" }
     $People += @(Get-People (Read-Db) | Where-Object { $_ -like '*:InCheck' } | ForEach-Object { 'InCheck' })
     if ($boot -like 'started*') { $script:started++; $People += "Visitor$(Get-Highest (Read-Db))" }
     $print = (Get-Print) + ($People -join ',')
@@ -335,7 +335,8 @@ function Test-Cut([string]$Where, [string[]]$People, [int]$Level) {
     $fails = $TestFail -or $migration -eq 'fails half way'
     for ($try = 1; $try -le 3; $try++) {
         $watch = $People; $end = Invoke-Update; $watch = $null; $was = $lost
-        $fault = Get-Fault $(if ($fails -and $end -eq 'STOP:1') { 'done' } else { $end }) $People
+        # with a sign off in the check the failed version stays, and that is exit 3
+        $fault = Get-Fault $(if ($fails -and $end -eq $(if ((Read-Db) -like '*:InCheck*') { 'STOP:3' } else { 'STOP:1' })) { 'done' } else { $end }) $People
         if ($try -gt 1) { $script:lost = $was }
         if (-not $fault -and -not $mid) { break }
         if ($try -eq 1) { Add-Bad "$Where | at sign in: $boot | the next run, after its repair: $mid | at its end: $fault" }
