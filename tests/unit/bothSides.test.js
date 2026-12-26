@@ -61,7 +61,7 @@ test('one saved in the hour after the end is named, and is not called the first 
     assert.match(file([], []).after, /^The records show no saved visitor sign off in the hour after it ended\./);
     // the file says nothing while some sign offs of that hour wait in the memory of the server, unless one is seen as saved
     assert.doesNotMatch(file([], [], { waiting: [END + MIN] }).after, /sign off/);
-    assert.match(file([], [alone(END + 12 * MIN)], { waiting: [END + MIN] }).after, /^A visitor sign off was saved 12 min/);
+    for (const rows of [[], [row(END + 20 * MIN)]]) assert.match(file(rows, [alone(END + 12 * MIN)], { waiting: [END + MIN] }).after, /^A visitor sign off was saved 12 min/);
     const failed = file([row(END + MIN, 'error'), row(END + 2 * MIN, 'save_unknown')], [alone(END + 12 * MIN)]).after;
     assert.match(failed, /whether the visitor got the answer\. 1 sign off failed in that time\. For 1 other sign off it is not known/);
 });
