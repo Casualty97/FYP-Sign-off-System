@@ -68,6 +68,9 @@ test('the first stop of the admin page leads past the menu', () => {
     assert.deepEqual(it.focused, ['title']);
     const css = read('admin.css');
     assert.match(css, /\.nav-skip:not\(:focus\) \{[^}]*clip-path: inset\(50%\)/, 'out of sight until the keyboard is on it');
+    // the browser knows whether a key or the mouse led there (focus-visible)
+    assert.match(css, /\n\.page\.active:focus, [^{]*\[tabindex="-1"\]:focus \{ outline: none; \}/);
+    assert.match(css, /\n\.page\.active:focus-visible, [^{]*\[tabindex="-1"\]:focus-visible \{ outline: 2px solid/);
 });
 
 test('a page or a window with a bar at its lower edge keeps a focused field above it', () => {
@@ -81,5 +84,14 @@ test('a page or a window with a bar at its lower edge keeps a focused field abov
     // what the bars were measured at, with 16 px under them
     assert.ok(Number(narrow[1]) > 168 && narrow[0].includes('.va-savebar'), 'a narrow window, where the buttons stand under the text');
     assert.ok(room.some(([name, px]) => name.includes('.va-savebar-confirm') && px > 225), 'the bar that asks for the password');
+});
+
+test('a bar that comes up with the first change does not cover the changed field', () => {
+    const source = /\nfunction vaUpdateDirty\(\) \{[\s\S]*?\n\}/.exec(read('js/visitorArchive.js'))[0], seen = [];
+    const bar = { hidden: true, contains: () => false }, field = { scrollIntoView: (how) => { seen.push([bar.hidden, how.block]); } };
+    const world = vm.createContext({ dirty: true, vaIsDirty: () => world.dirty, vaFileNeedsSave: () => false, vaSetText() {}, vaAnnounce() {}, vaRenderNextRun() {}, vaRenderExpiring() {}, vaEndConfirm() {}, vaSaveConfirm: null, document: { activeElement: field, getElementById: (id) => (id === 'va-savebar' ? bar : {}) } });
+    vm.runInContext(source, world);
+    for (const dirty of [true, true, false]) { world.dirty = dirty; world.vaUpdateDirty(); }
+    assert.deepEqual(seen, [[false, 'nearest']], 'once, when the bar is there');
 });
 // <Jun Kai end>
