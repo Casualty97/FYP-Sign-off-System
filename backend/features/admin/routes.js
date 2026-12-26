@@ -1012,7 +1012,10 @@ router.post('/login', (req, res, next) => {
         
         logAudit('LOGIN', username, null, null, req);
         // <Jun Kai start> "Keep me signed in for 1 day": a token cookie for this browser (backend/core/rememberMe.js)
-        if (req.body.remember !== true) return res.json({ success: true, user: user, message: 'Login successful' });
+        if (req.body.remember !== true) {
+            rememberMe.revoke(req, res); // an older "keep me signed in" of this browser, maybe of another account, ends too
+            return res.json({ success: true, user: user, message: 'Login successful' });
+        }
         rememberMe.issue(req, res, user, (rememberErr, rememberUntil) => {
             if (rememberErr) console.warn(`Could not keep ${user.username} signed in: ${rememberErr.message}`);
             res.json({ success: true, user: user, message: 'Login successful', rememberUntil: rememberUntil || null });
@@ -6570,7 +6573,7 @@ router.post('/retention-cleanup/run', auth.requireAdmin, (req, res) => {
 // ==================== 22. EMAIL MANAGEMENT ====================
 // Get/Update SMTP config (Gmail / Outlook / Custom) without restarting server
 
-router.get('/email-config', auth.requireAuth, (req, res) => {
+router.get('/email-config', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     // Optional: return safe config (no real passwords)
     const safe = emailConfigStore.getSafeEmailConfig
