@@ -20,6 +20,8 @@ const JOBS = {
         'dependency-audit': [always],
         'installer-checks': [area('install'), 'the change does not touch the installer'],
         package: [area('install'), 'the change does not touch the installer'],
+        'power-cut': [area('install'), 'the change does not touch the installer'],
+        'put-back': [area('install'), 'the change does not touch the installer'],
     },
     scans: { changes: [always], 'code-scan': [always], 'app-scan': [area('backend'), 'the change does not touch the servers'] },
 };
@@ -33,8 +35,9 @@ function judge(expected, result, why) {
     return [`did not finish (${result})`, false];
 }
 
-// The parts of the unit tests: each one says which files it ran and which files there are
-function unitParts(outputs, title = 'Unit tests', system = 'linux') {
+// The parts of the unit tests: each one says which files it ran and which files there are. The parts of the power cut test
+// say the same about their cuts
+function unitParts(outputs, title = 'Unit tests', system = 'linux', what = 'test file') {
     const problems = [], parts = [];
     for (const [key, value] of Object.entries(outputs || {})) {
         if (!/^part\d+$/.test(key)) continue;
@@ -43,12 +46,12 @@ function unitParts(outputs, title = 'Unit tests', system = 'linux') {
     const total = parts.length ? parts[0].of : 0, files = parts.flatMap((part) => part.files);
     for (let i = 1; i <= total; i++) if (parts.filter((part) => part.part === i).length !== 1) problems.push(`part ${i} of ${total} left no record`);
     if (!parts.length) problems.push('no part left a record');
-    if (parts.some((part) => part.of !== total || part.all !== parts[0].all)) problems.push('the parts did not see the same test files');
+    if (parts.some((part) => part.of !== total || part.all !== parts[0].all)) problems.push(`the parts did not see the same ${what}s`);
     if (parts.some((part) => part.system !== system)) problems.push(`a part did not run on ${system}`);
-    if (new Set(files).size !== files.length) problems.push('a test file ran in more than one part');
-    if (parts.length && crypto.createHash('sha256').update([...files].sort().join('\n')).digest('hex') !== parts[0].all) problems.push(`the parts ran ${files.length} test files and there are ${parts[0].found}`);
+    if (new Set(files).size !== files.length) problems.push(`a ${what} ran in more than one part`);
+    if (parts.length && crypto.createHash('sha256').update([...files].sort().join('\n')).digest('hex') !== parts[0].all) problems.push(`the parts ran ${files.length} ${what}s and there are ${parts[0].found}`);
     const sum = (key) => parts.reduce((n, part) => n + part[key], 0);
-    return { all: parts.length ? parts[0].all : '', problems: problems.map((problem) => `${title}: ${problem}`), line: parts.length ? `${title}: ${files.length} of ${parts[0].found} test files ran in ${parts.length} part(s), ${sum('tests')} tests, ${sum('passed')} passed, ${sum('skipped')} skipped.` : '' };
+    return { all: parts.length ? parts[0].all : '', problems: problems.map((problem) => `${title}: ${problem}`), line: parts.length ? `${title}: ${files.length} of ${parts[0].found} ${what}s ran in ${parts.length} part(s), ${sum('tests')} tests, ${sum('passed')} passed, ${sum('skipped')} skipped.` : '' };
 }
 
 function review(group, needs, run) {
@@ -74,6 +77,11 @@ function review(group, needs, run) {
             if (line) { units.push(line); lists.add(all); }
         }
         if (lists.size > 1) problems.push('Linux and Windows did not see the same test files');
+        if ((needs['power-cut'] || {}).result === 'success') {
+            const { problems: missing, line } = unitParts(needs['power-cut'].outputs, 'Power cuts during an update', 'win32', 'cut');
+            problems.push(...missing);
+            if (line) units.push(line);
+        }
     }
     return { rows, problems, units };
 }

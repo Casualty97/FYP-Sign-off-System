@@ -583,6 +583,73 @@ jobs:
           path: install-logs
           retention-days: 7
           if-no-files-found: ignore
+
+  # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. In one
+  # piece it took 6 and 11 minutes, so three runners share the cuts, and ci-summary proves that they did all of them.
+  power-cut:
+    needs: [changes]
+    if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      part1: ${{ steps.cuts.outputs.part1 }}
+      part2: ${{ steps.cuts.outputs.part2 }}
+      part3: ${{ steps.cuts.outputs.part3 }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Every state a power cut can leave (no install)
+        id: cuts
+        shell: powershell
+        run: |
+          .\tests\install\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # Updates whose database change fails or is killed, and the backup that is loaded back (tests/install/put-back.ps1). It
+  # builds the package a second time: that takes less than two minutes, and waiting behind the job above about nine.
+  put-back:
+    needs: [changes]
+    if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the build number is the number of commits
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Cache the Node.js, MySQL and Python downloads
+        uses: actions/cache@v6
+        with:
+          path: C:\rpkb\cache
+          key: kiosk-runtime-${{ hashFiles('scripts/install/runtime.js') }}
+      - name: Build the offline package
+        run: node scripts/install/build-package.js --out C:\rpkb
+      - name: A database change that fails or is killed, and the backup loaded back
+        shell: powershell
+        run: |
+          .\tests\install\put-back.ps1 -Dist C:\rpkb\dist
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # the test puts its logs into this folder before it removes its kiosk. Only logs are taken: a settings file never is
+      - name: Collect the install logs
+        if: failure()
+        shell: powershell
+        run: |
+          $to = Join-Path $env:GITHUB_WORKSPACE 'install-logs'
+          New-Item -ItemType Directory -Path $to -Force | Out-Null
+          Copy-Item -Path "$env:TEMP\rp-xperience-kiosk\*.log", "$env:TEMP\rp-xperience-kiosk\*.err" -Destination $to -Force -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: put-back-logs
+          path: install-logs
+          retention-days: 7
+          if-no-files-found: ignore
   # <Jun Kai end>
 
   # ------------------------------------------------------------------ the one required check
@@ -591,7 +658,7 @@ jobs:
   # although it had to run turns this check red. code-scan and app-scan are not part of it: a merge does not wait for them.
   ci-summary:
     if: ${{ !cancelled() }}
-    needs: [changes, pr-rules, secret-scan, static, unit, unit-windows, smoke, dependency-audit, installer-checks, package]
+    needs: [changes, pr-rules, secret-scan, static, unit, unit-windows, smoke, dependency-audit, installer-checks, package, power-cut, put-back]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

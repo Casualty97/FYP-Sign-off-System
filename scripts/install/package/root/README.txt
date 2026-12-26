@@ -26,7 +26,13 @@ ONE COMMAND INSTALL (downloads this same package and runs this same install.cmd)
 UPDATE (all data is kept)
   Run install.cmd or update.cmd of a newer package, or C:\RPXperienceKiosk\app\update.cmd (downloads the newest).
   It backs up the database and settings first (C:\RPXperienceKiosk\data\backups). If any step fails, the previous
-  version and the database are put back. Running the same package again repairs the install.
+  version and the database are put back. The new version stays when a visitor has already signed off with it, or when
+  the database from before cannot be put back safely. The last lines on the screen say so.
+  Running the same package again repairs the install.
+  If the PC goes off during an update, run install.cmd or update.cmd again: it repairs first. When the database was
+  being changed at that moment, the kiosk stays closed until then and says so in a window. No sign off gets lost: a
+  database in which newer ones than in the backup are found is never replaced. Any other one is copied into the backup
+  folder first (before-put-back.sql). Without that copy it is only replaced when nobody signed off since the backup.
 
 UNINSTALL
   C:\RPXperienceKiosk\app\uninstall.cmd, or uninstall.cmd in this folder.
@@ -75,8 +81,8 @@ OPTIONS OF install.cmd
   -DryRun                  prints every step it would take; changes nothing
   -NonInteractive          no questions: options and defaults only
   -AllowDowngrade          allows going back to an older build
-  Exit codes: 0 done, 1 failed (what it made is undone), 2 an administrator step is missing, 3 refused or a check
-  failed (nothing changed).
+  Exit codes: 0 done, 1 failed, 2 an administrator step is missing, 3 refused, or a developer has to decide. The last
+  lines on the screen say what is there now.
 
 WHAT IS INSTALLED
   C:\RPXperienceKiosk\app          the kiosk with its own Node.js and Python, plus start-kiosk.cmd,
