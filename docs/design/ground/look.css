@@ -476,7 +476,7 @@ html[data-look="ground"][data-look] .mt-twin-stage.compact .lab, html[data-look=
 html[data-look="ground"][data-look] .mt-twin-stage.compact .lab > b { font-size: 14px; }
 /* the legend is one quiet line at the foot */
 html[data-look="ground"][data-look] .mt-twin-foot { gap: 4px 16px; min-height: 44px; padding: 0 32px; font-size: 13px; color: var(--gl-soft); }
-html[data-look="ground"][data-look] .mt-twin-legend { gap: 2px 14px; }
+html[data-look="ground"][data-look] .mt-twin-legend { flex: 1 1 0; min-width: 0; gap: 2px 14px; }
 html[data-look="ground"][data-look] .mt-twin-legend-cap { font-weight: 400; color: var(--gl-soft); opacity: 1; }
 html[data-look="ground"][data-look] :is(.mt-play-open, .mt-play-live) { height: 32px; padding: 0 12px; border: 1px solid var(--gl-edge); border-radius: 6px; background: transparent; color: var(--gl-ink); font-size: 14px; font-weight: 600; }
 html[data-look="ground"][data-look] :is(.mt-play-open, .mt-play-live):hover { border-color: var(--gl-ink); background: transparent; }
@@ -488,8 +488,8 @@ html[data-look="ground"][data-look] .mt-play-range { accent-color: var(--gl-ok);
 html[data-look="ground"][data-look] .mt-play-tag { border-radius: 4px; font-size: 13px; font-weight: 600; }
 html[data-look="ground"][data-look] .mt-play-inc button { height: 28px; border-color: var(--gl-edge); border-radius: 6px; background: transparent; color: var(--gl-ink); }
 html[data-look="ground"][data-look] .mt-play-inc button[aria-pressed="true"] { border-color: var(--gl-ok); }
-html[data-look="ground"][data-look] #mt-fault-slot[data-edge] .mt-fault[data-live] { border-radius: 0 4px 4px 4px; box-shadow: inset 6px 0 0 var(--gl-cut); }
-html[data-look="ground"][data-look] #mt-fault-slot[data-edge] .mt-fault[data-tone="amber"][data-live] { box-shadow: inset 6px 0 0 var(--gl-cut-warn); }
+html[data-look="ground"][data-look] #mt-fault-slot[data-edge]:not([data-first]) .mt-fault[data-live] { border-radius: 0 4px 4px 4px; box-shadow: inset 6px 0 0 var(--gl-cut); }
+html[data-look="ground"][data-look] #mt-fault-slot[data-edge]:not([data-first]) .mt-fault[data-tone="amber"][data-live] { box-shadow: inset 6px 0 0 var(--gl-cut-warn); }
 
 /* the larger view: the line on top, the twin at the left, the help at the right, the legend at the foot */
 html[data-look="ground"][data-look] .va-dialog.mt-twin-large { border: 0; border-radius: 6px; background: var(--gl-deep); box-shadow: none; }
@@ -511,6 +511,17 @@ html[data-look="ground"][data-look] .gl-side .mt-fault :is(.mt-todo, .mt-fault-h
 html[data-look="ground"][data-look] .gl-side .mt-fault[data-fix] .mt-todo { grid-row: 1; padding-right: 24px; }
 html[data-look="ground"][data-look] .gl-side .mt-fault[data-fix] .mt-fault-head { margin-top: 20px; padding: 0; }
 html[data-look="ground"][data-look] .gl-side .mt-fault::after { content: none !important; }
+@media (max-width: 1100px) {
+    html[data-look="ground"][data-look] .mt-twin-foot { font-size: 12px; }
+    html[data-look="ground"][data-look] .mt-twin-legend { gap: 2px 10px; }
+}
+/* a narrow window has no room at the side: the help stands under the twin and scrolls with it */
+@media (max-width: 900px) {
+    html[data-look="ground"][data-look] .mt-twin-large .va-dialog-inner { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(440px, 1fr) auto; overflow-y: auto; }
+    html[data-look="ground"][data-look] .gl-row { display: none; }
+    html[data-look="ground"][data-look] .gl-side { grid-column: 1; overflow: visible; }
+    html[data-look="ground"][data-look] .gl-side #mt-fault-slot .mt-fault:not([hidden]) { width: auto; }
+}
 
 /* ---- the incident file ---- */
 
@@ -581,6 +592,7 @@ html[data-look="ground"][data-look] .mt-file-foot > span { font-size: 13px; colo
     html[data-look="ground"][data-look] .mt-band .mt-band-text { min-height: 0; }
     html[data-look="ground"][data-look] .gl-view { align-self: flex-start; margin: 8px 0 -34px; z-index: 1; }
     html[data-look="ground"][data-look] .gl-scene { margin-top: 10px; }
+    html[data-look="ground"][data-look] #maintenance-page:has(.gl-scene[data-view="twin"]) .gl-view { margin: 4px 0 0; }
     html[data-look="ground"][data-look] :is(#mt-fault-slot, #mt-part-slot) .mt-fault { padding-top: 16px; padding-bottom: 14px; }
     html[data-look="ground"][data-look] .mt-fault[data-fix][data-live]:not(:has(.mt-proc[open]))::after { bottom: 50px; }
     html[data-look="ground"][data-look] .mt-go .mt-btns { margin-top: 12px; }
@@ -605,6 +617,7 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
 /* the phone: everything from top to bottom, one row for each station */
 @media (max-width: 760px) {
     html[data-look="ground"][data-look] .gl-scene[data-view="twin"] :is(.mt-step, .gl-wall, .gl-entry) { display: none; }
+    html[data-look="ground"][data-look] .mt-twin-legend { flex-basis: 100%; }
     html[data-look="ground"][data-look] .mt-twin-foot { gap: 4px 12px; padding: 4px 16px 8px; font-size: 12px; }
     html[data-look="ground"][data-look] .mt-twin-stage .lab, html[data-look="ground"][data-look] .mt-twin-stage.compact .lab { padding: 2px 6px 3px; }
     html[data-look="ground"][data-look] .mt-twin-stage .lab > b, html[data-look="ground"][data-look] .mt-twin-stage.compact .lab > b { gap: 5px; font-size: 13px; }
@@ -626,6 +639,7 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
     html[data-look="ground"][data-look] .nav-menu-btn b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     html[data-look="ground"][data-look] .nav-menu-badge:not([hidden]) { top: 0; right: 0; min-width: 18px; height: 18px; }
     html[data-look="ground"][data-look] .sidebar:is(.is-menu-open, .is-searching) .nav-top { padding: 12px 4px; }
+    html[data-look="ground"][data-look] .sidebar:is(.is-menu-open, .is-searching) .nav-search { flex: 1 1 auto; }
     html[data-look="ground"][data-look] .admin-content { min-height: calc(100vh - 52px); }
 
     html[data-look="ground"][data-look] #maintenance-page.mt-page.active { padding: 8px 16px 40px; }
@@ -663,6 +677,11 @@ html[data-look="ground"][data-look] #mt-fault-slot[data-first] .mt-fault[data-fi
     html[data-look="ground"][data-look] .gl-fold strong { font-family: var(--gl-sign); font-size: 17px; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; }
     html[data-look="ground"][data-look] .gl-fold::after { content: ""; position: absolute; right: 0; width: 16px; height: 16px; background: var(--gl-soft); -webkit-mask: var(--gl-go) center / contain no-repeat; mask: var(--gl-go) center / contain no-repeat; rotate: 90deg; transition: rotate 240ms var(--gl-ease); }
     html[data-look="ground"][data-look] .gl-fold[aria-expanded="true"]::after { rotate: -90deg; }
+    /* open: every station has its own row again, so only the arrow stays at the end of the first one */
+    html[data-look="ground"][data-look] .gl-scene .gl-fold[aria-expanded="true"] { left: auto; right: 12px; z-index: 1; width: 44px; }
+    html[data-look="ground"][data-look] .gl-fold[aria-expanded="true"]::after { right: 14px; }
+    html[data-look="ground"][data-look] .gl-fold[aria-expanded="true"] > * { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    html[data-look="ground"][data-look] .gl-fold[aria-expanded="true"] > .gl-mark { display: none; }
     /* the two walls stand side by side on their twig */
     html[data-look="ground"][data-look] .gl-scene .gl-wall, html[data-look="ground"][data-look] .gl-scene[data-form="fault"] .gl-wall:not([data-gl="fault"], [data-gl="warn"], [data-gl="expected"]) { --gl-d: 26px; grid-template-columns: 28px minmax(0, 1fr); grid-template-rows: 24px 24px; gap: 0 5px; width: var(--w); height: 48px; margin: 0; text-align: left; }
     html[data-look="ground"][data-look] .gl-scene .gl-wall > svg { display: none; }

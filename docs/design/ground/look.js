@@ -95,7 +95,7 @@
     function planRow(width, fault) {
         const left = 32, w = Math.min(width - 64, WIDEST), right = left + w, x = { tablets: left + 10 }, y = { tablets: 42 }, first = left + Math.round(w * 0.135), step = (right - 60 - first) / 6;
         [...PATH, ...WALLS].forEach((id, i) => { x[id] = Math.round(first + i * step); y[id] = 42; });
-        const more = isTall() ? Math.max(0, Math.min(innerHeight - 900, fault ? 40 : 130)) : 0, high = (isTall() ? (fault ? 424 : 466) : fault ? 372 : 440) + more;
+        const more = isTall() ? Math.max(0, Math.min(innerHeight - 900, fault ? 40 : 130)) : 0, high = (isTall() ? (fault ? 424 : 466) : fault ? 340 : 440) + more;
         return { f: { ground: HEAD, block: high, size: 0, pc: high, high }, x, y, left, right, width, row: true, tight: w < 850 };
     }
     // a phone has no room for the row, the answer stands over the twin anyway
