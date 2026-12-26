@@ -402,6 +402,35 @@ test('a sign off that never got an answer ends with its visitor: the next one se
     }
 });
 
+test('a sign off that gets no answer leaves the screen like every other page, with the name on it', async () => {
+    const page = openPage();
+    page.answer = () => new Promise(() => {});
+    page.run("userData.name = 'Visitor A'; showFlowPage('confirmation-page'); startInactivityTimer()");
+    await page.pass(5 * 60000);
+    page.run('finalSubmit()');
+    await page.pass(9 * 60000);
+    assert.equal(page.shown(), 'confirmation-page');
+    await page.pass(40000);
+    assert.equal(page.get('idle-timeout-modal').style.display, 'flex');
+    await page.pass(20000);
+    assert.deepEqual([page.shown(), page.run('userData.name')], ['start', undefined]);
+});
+
+test('the start page is there at once, also when the server does not answer, with or without the QR code as before', async () => {
+    for (const [saved, shown, hidden] of [[true, 'land-page-qrcode', 'land-page-no-qrcode'], [false, 'land-page-no-qrcode', 'land-page-qrcode'], [null, 'land-page-no-qrcode', 'land-page-qrcode']]) {
+        const page = openPage();
+        page.answer = async () => { if (saved === null) throw new Error('no server'); return { ok: true, json: async () => ({ showLandingPageQRCode: saved }) }; };
+        page.run('applyFormUIConfig()');
+        await settle();
+        for (const answer of [async () => { throw new Error('no server'); }, () => new Promise(() => {})]) {
+            page.answer = answer;
+            page.run("hideLandingPages(); showFlowPage('thankyou-page'); submitAnother()");
+            await settle();
+            assert.deepEqual([page.get(shown).style.display, page.get(hidden).style.display], ['block', 'none'], String(saved));
+        }
+    }
+});
+
 test('the closed screen ends the visit behind it, its camera too', async () => {
     const page = openPage();
     const camera = await atCamera(page);
@@ -445,6 +474,19 @@ test('the visitor number of the thank you page before does not come up on the on
 });
 
 // ---------------------------------------------------------------- photos that end late
+test('a photo that is saved late, after its visitor chose to go on without one, is not sent', async () => {
+    const page = openPage();
+    let late = null;
+    page.answer = (url) => (url.endsWith('/save-photo') ? new Promise((resolve) => { late = () => resolve({ ok: true, json: async () => ({ success: true, photoId: 'late.jpg' }) }); }) : Promise.reject(new Error('gone')));
+    page.run("photoData = 'a photo'; userData.processedPhoto = 'framed'; showFlowPage('confirmation-page'); finalSubmit()");
+    await settle();
+    assert.equal(page.get('confirmation-form-alert').textContent, 'gone');
+    page.run("goBackToStyle(); currentDevice = 'mobile'; retakePhotoFromStyle(); goBackToPledge(); skipPhoto()");
+    late();
+    await settle();
+    assert.deepEqual([page.shown(), page.run('userData.photoSkipped'), page.run('userData.photoId')], ['confirmation-page', true, null]);
+});
+
 test('a photo that is still being saved does not end in the sign off of the next visitor', async () => {
     for (const [save, key, before] of [['saveOriginalPhoto()', 'photoId', "photoData = 'photo of A'"], ['saveProcessedPhoto()', 'processedPhotoId', "userData.processedPhoto = 'photo of A'"]]) {
         for (const leaves of [true, false]) {

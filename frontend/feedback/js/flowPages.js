@@ -26,6 +26,7 @@ function showLandingPages() {
     closeLostFoundModal();
     updateRpBearCompanion(null);
     updateLostFoundShortcut(null);
+    showStartPage(startPageWithQr); // <Jun Kai/> at once: the settings can come late, or not at all
     applyFormUIConfig();
     loadLandingVisitorCount(); // Refresh live visitor count on start screen (DONE BY NICK)
 }

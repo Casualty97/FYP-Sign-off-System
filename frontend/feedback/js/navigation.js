@@ -163,6 +163,7 @@ function finalSubmit() {
         clearTimeout(inactivityTimer);
         inactivityTimer = null;
     }
+    startInactivityTimer(); // <Jun Kai/> a sign off that gets no answer does not keep the name on the screen for ever
     
     // Save photos and submit data only when user confirms
     Promise.all([
