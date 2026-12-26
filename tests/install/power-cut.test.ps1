@@ -8,11 +8,10 @@
 # The folders are made up ones in the temp folder. MySQL, the setup program and the servers are stand ins (the "database"
 # is one text file), so nothing is installed or started. put-back.ps1 does the same with the real package on a runner.
 #   powershell -File tests\install\power-cut.test.ps1 [-Twice]      -Twice: a second cut in every repair, takes much longer
-#   ... -Part 1/3      every third cut, the way CI runs them on three runners at the same time. The cases without a cut run in every part
+#   ... -Part 1/4      a quarter of the work, the way CI runs it on four runners at the same time (parts.ps1)
 # <Jun Kai start>
 param([switch]$Twice, [ValidatePattern('^[1-9]/[1-9]$')][string]$Part = '1/1')
-$partNo, $partCount = @($Part -split '/' | ForEach-Object { [int]$_ })
-if ($partNo -gt $partCount) { throw "there is no part $Part" }
+. (Join-Path $PSScriptRoot 'parts.ps1')
 $src = (Resolve-Path (Join-Path $PSScriptRoot '..\..\scripts\install\package')).Path
 $work = Join-Path $env:TEMP ('rpk-cut-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $fails = 0
@@ -299,11 +298,14 @@ function Test-Uninstall([string]$Where, [string]$State, [string[]]$People) {
     }
     [void][IO.Directory]::CreateDirectory($root)
 }
-# Every cut has a name, and each one belongs to one part. .github/scripts/ci-summary.js proves that the parts together did all
-$cuts = New-Object 'Collections.Generic.List[string]'; $mine = New-Object 'Collections.Generic.List[string]'
-function Test-Mine([string]$Name) {
-    $cuts.Add($Name)
-    if (($cuts.Count - 1) % $partCount -ne $partNo - 1) { return $false }
+# Every cut has a name and belongs to one part. The cases without a cut are one piece of work: they take as long as about
+# 110 cuts. Every piece goes to the part that has the least to do so far, so all parts end at about the same time
+[int[]]$load = @(0) * $partCount
+function Test-Mine([string]$Name, [int]$Cost = 1) {
+    $pieces.Add($Name)
+    $to = [Array]::IndexOf($load, [int]($load | Measure-Object -Minimum).Minimum)
+    $load[$to] += $Cost
+    if ($to -ne $partNo - 1) { return $false }
     $mine.Add($Name)
     return $true
 }
@@ -356,6 +358,8 @@ try {
     [void][IO.Directory]::CreateDirectory($work)
     [IO.File]::WriteAllText($driver, $driverJs)
 
+    # (the lines of this block are not indented)
+    if (Test-Mine 'every case without a cut' 110) {
     # ---- an update that fails by itself, and one that works
     foreach ($case in @(@('none', ''), @('none', 'after-start'), @('fails half way', ''), @('works', 'after-migrations'), @('works', 'after-start'), @('works', ''))) {
         New-Root; $migration = $case[0]; $TestFail = $case[1]
@@ -737,6 +741,7 @@ try {
     $admin = 'yes'; $fault = Get-Fault (Invoke-Update) @('Ann', 'Ben'); $service = $false
     Test-That 'the MySQL service is left and the person says No to Windows again: nothing is installed without it, and Yes finishes it' ($code -eq 2 -and $end -eq 'STOP:2' -and $kept -and -not $fault) "uninstall $code, install $end, data kept $kept $fault"
 
+    } # the end of the cases without a cut
     # ---- off after every operation, and off again after every operation of the repair
     foreach ($case in @(@('works', ''), @('fails half way', ''), @('works', 'after-start'), @('works', 'after-start', '', 'a sign off in the check'), @('none', ''), @('none', 'after-start'), @('none', '', '8.4.12'))) {
         New-Root; $migration = $case[0]; $TestFail = $case[1]; if ($case[2]) { $mysqlInPackage = $case[2] }; $signOffInCheck = [bool]$case[3]; $cut = 0; [void](Invoke-Update); $count = $n
@@ -840,19 +845,14 @@ try {
         }
         Write-Host "     new install over kept data${kind}: $count operations, $($states - $before) different states"
     }
-    Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states -gt 60) "part ${Part}: $($mine.Count) of $($cuts.Count) cuts, $states states, $bad bad, $lost visitors lost, $refused refused for ever, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
+    Test-That "the PC goes off after every operation$(if ($Twice) { ', and again after every operation of the repair' }): every next run leaves one whole kiosk with everybody in it" ($bad -eq 0 -and $states -gt 60) "part ${Part}: $($mine.Count) of $($pieces.Count) pieces of work, $states states, $bad bad, $lost visitors lost, $refused refused for ever, the kiosk started after $started cuts, $uninstalls uninstalls tried, $([int]$sw.Elapsed.TotalSeconds) s, PowerShell $($PSVersionTable.PSVersion)"
 } catch {
     Write-Host "FAIL the test itself stopped: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"
     $fails++
 } finally {
     [IO.Directory]::Delete($work, $true)
 }
-if ($fails -eq 0 -and $env:GITHUB_OUTPUT) {
-    $all = $cuts.ToArray(); [Array]::Sort($all, [StringComparer]::Ordinal)
-    $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($all -join "`n"))).Replace('-', '').ToLower()
-    $record = @{ system = 'win32'; part = $partNo; of = $partCount; found = $all.Count; all = $hash; files = $mine; tests = $states; passed = $states; skipped = 0 } | ConvertTo-Json -Compress
-    [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "part$partNo=$record`n")
-}
+if ($fails -eq 0) { Write-PartRecord $states }
 Write-Host "$fails failure(s)"
 exit $fails
 # <Jun Kai end>

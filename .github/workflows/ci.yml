@@ -54,6 +54,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/scripts/scan-report.js' # <Jun Kai/>
               - '.github/scripts/ci-summary.js' # <Jun Kai/>
+              - '.github/scripts/scan-pages.js' # <Jun Kai/>
             # <Jun Kai start> what the offline package and its install test depend on
             install:
               - 'scripts/install/**'
@@ -412,7 +413,7 @@ jobs:
   # Scan 3 of 3, the running servers: both servers are started on the runner and OWASP ZAP (a web security
   # scanner) opens the pages a visitor or an attacker can reach without signing in. It only reads the answers
   # (missing security headers, weak cookies, leaked details); it sends no attacks. Listed in the run summary,
-  # full reports in the "zap-reports" download. ZAP_PAGES is the one list of the pages: the scan step works through it and
+  # full reports in the "zap-reports" download. ZAP_PAGES is the one list of the pages: scan-pages.js works through it and
   # scan-report.js expects exactly one new report for each of them.
   app-scan:
     needs: [changes]
@@ -471,25 +472,13 @@ jobs:
           done
           cat logs/scan-server.log
           echo "::error::the servers did not start within 2 minutes"; exit 1
-      # Three scans at a time. Each one gets a folder of its own, because ZAP writes its plan (zap.yaml) next to the report.
-      # -m 2: the search for links may take up to 2 minutes, so a scan that shares the runner is not cut short
+      # Three scans at a time. A page whose scan ended without an answer is scanned once more (scan-pages.js says when)
       - name: Scan the pages that need no sign-in
         run: |
           docker pull --quiet ghcr.io/zaproxy/zaproxy:stable
-          scan() { # name=address
-            name="${1%%=*}"; url="${1#*=}"; own="$PWD/zap-work/$name"
-            mkdir -p "$own"; chmod 777 "$own"
-            code=0
-            docker run --rm --user root --network host -v "$own:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
-              zap-baseline.py -t "$url" -m 2 -I -J "$name.json" -r "$name.html" > "$own/output.log" 2>&1 || code=$?
-            mv "$own/$name.json" "$own/$name.html" zap/ || true
-            echo "$code" > "zap/$name.exit"
-          }
-          export -f scan
           # a page that does not answer would leave a report without findings, so each page is opened once first
           for page in $ZAP_PAGES; do curl -skfL --max-time 20 -o /dev/null "${page#*=}" || { echo "::error::${page%%=*} does not answer"; exit 1; }; done
-          date +%s%3N > zap/started
-          echo "$ZAP_PAGES" | grep = | xargs -P 3 -I{} bash -c 'scan "$1"' _ {}
+          node .github/scripts/scan-pages.js zap zap-work
           for log in zap-work/*/output.log; do echo "::group::$log"; cat "$log"; echo "::endgroup::"; done
       - name: List the findings
         if: always()
@@ -502,7 +491,8 @@ jobs:
             zap/*.html
             zap/*.json
             zap/*.exit
-            zap-work/*/output.log
+            zap/*.first
+            zap-work/*/*.log
             logs/scan-server.log
           retention-days: 14
           if-no-files-found: ignore
@@ -532,11 +522,21 @@ jobs:
   # everything back, a refused older package, an export, an uninstall that keeps the data, a reinstall that finds
   # it, a full uninstall, a laptop install that loads the exported data, and a failed fresh install. After every
   # uninstall it checks that no folder, service, firewall rule, shortcut, scheduled task or program is left.
+  # On one runner this took up to 10 minutes, so three share the sections (the script says which part does what). Each part
+  # builds the package itself, so it waits for no other job. ci-summary proves that the parts together did every section.
   package:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 75
+    outputs:
+      part1: ${{ steps.flow.outputs.part1 }}
+      part2: ${{ steps.flow.outputs.part2 }}
+      part3: ${{ steps.flow.outputs.part3 }}
     env:
       KIOSK_ADMIN_PASSWORD: ci-only-admin-password # gitleaks:allow
     steps:
@@ -555,9 +555,10 @@ jobs:
       - name: Build the offline package
         run: node scripts/install/build-package.js --out C:\rpkb
       - name: Install, update, failed updates, uninstall, nothing left
+        id: flow
         shell: powershell
         run: |
-          .\tests\install\package-flow.ps1 -Dist C:\rpkb\dist
+          .\tests\install\package-flow.ps1 -Dist C:\rpkb\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Package size
         if: always()
@@ -579,26 +580,27 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: install-logs
+          name: install-logs-${{ matrix.part }}
           path: install-logs
           retention-days: 7
           if-no-files-found: ignore
 
   # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. In one
-  # piece it took 6 and 11 minutes, so three runners share the cuts, and ci-summary proves that they did all of them.
+  # piece it takes about 20 minutes, so four runners share the work, and ci-summary proves that they did all of it.
   power-cut:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     runs-on: windows-latest
     timeout-minutes: 15
     outputs:
       part1: ${{ steps.cuts.outputs.part1 }}
       part2: ${{ steps.cuts.outputs.part2 }}
       part3: ${{ steps.cuts.outputs.part3 }}
+      part4: ${{ steps.cuts.outputs.part4 }}
     steps:
       - uses: actions/checkout@v7
       - name: Every state a power cut can leave (no install)
@@ -608,13 +610,21 @@ jobs:
           .\tests\install\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-  # Updates whose database change fails or is killed, and the backup that is loaded back (tests/install/put-back.ps1). It
-  # builds the package a second time: that takes less than two minutes, and waiting behind the job above about nine.
+  # Updates whose database change fails or is killed, and the backup that is loaded back (tests/install/put-back.ps1). In
+  # three parts and with a package of its own for each, like the job "package".
   put-back:
     needs: [changes]
     if: github.event_name != 'pull_request' || needs.changes.outputs.install == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      part1: ${{ steps.back.outputs.part1 }}
+      part2: ${{ steps.back.outputs.part2 }}
+      part3: ${{ steps.back.outputs.part3 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -631,9 +641,10 @@ jobs:
       - name: Build the offline package
         run: node scripts/install/build-package.js --out C:\rpkb
       - name: A database change that fails or is killed, and the backup loaded back
+        id: back
         shell: powershell
         run: |
-          .\tests\install\put-back.ps1 -Dist C:\rpkb\dist
+          .\tests\install\put-back.ps1 -Dist C:\rpkb\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}
           if ($LASTEXITCODE -ne 0) { exit 1 }
       # the test puts its logs into this folder before it removes its kiosk. Only logs are taken: a settings file never is
       - name: Collect the install logs
@@ -646,7 +657,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: put-back-logs
+          name: put-back-logs-${{ matrix.part }}
           path: install-logs
           retention-days: 7
           if-no-files-found: ignore
