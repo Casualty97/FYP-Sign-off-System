@@ -6,6 +6,7 @@
 // parts is null when it could not be read. Only the list itself has to be there.
 const { OUTAGE_FINGERPRINT, PUTBACK_FINGERPRINT, RESTART_FINGERPRINT } = require('../aiops/incidents');
 const { episodesOf } = require('../aiops/reliability');
+const { EMAIL_TRY_MS } = require('./signOffNow');
 const { KEEP_DAYS, tracingOn } = require('./traceStore');
 const twinFeed = require('./twinFeed');
 
@@ -130,7 +131,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     const date = (ms) => new Date(ms), start = near ? q.at : q.last ? q.last.at : q.from;
     // a clock that was put back leaves rows that are later than now
     const list = Promise.all([read(ONWARDS_SQL, date(start), date(near ? nowMs + DAY_MS : q.to), date(start), q.last ? q.last.id : 0, PAGE + 1), near ? read(BACK_SQL, date(q.at), PAGE + 1) : []]);
-    const pageOf = (rows) => ({ at, traces: rows.slice(0, PAGE), next: rows.length > PAGE ? `${+rows[PAGE - 1].received_at}-${rows[PAGE - 1].id}` : null });
+    const pageOf = (rows) => ({ at, email_try_ms: EMAIL_TRY_MS, traces: rows.slice(0, PAGE), next: rows.length > PAGE ? `${+rows[PAGE - 1].received_at}-${rows[PAGE - 1].id}` : null });
     if (q.last) return pageOf((await list)[0]);
 
     const part = (work) => work().catch((error) => { twinFeed.reportOnce(error); return null; });
@@ -149,7 +150,7 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
     ];
     const [later, earlier] = await list, [count, seen, snaps] = await inTime(parts);
     const apart = (row) => Math.abs(row.received_at - q.at), time = (row) => (row ? +row.received_at : null);
-    const page = near ? { at, traces: [...later, ...earlier].sort((a, b) => apart(a) - apart(b)).slice(0, PAGE), before: time(earlier[0]), after: time(later[0]) } : pageOf(later);
+    const page = near ? { ...pageOf([]), traces: [...later, ...earlier].sort((a, b) => apart(a) - apart(b)).slice(0, PAGE), before: time(earlier[0]), after: time(later[0]) } : pageOf(later);
     // the stretches without a record stand between the rows of the list, so none is told that lies outside of it
     const times = near ? page.traces.map(time) : [], known = seen && seen.rounds.some((t) => t <= q.from);
     const holes = seen && holesOf({ ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));

@@ -15,6 +15,7 @@ const pools = new Set(), dbPath = require.resolve('../../backend/core/db');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { sidePool: (name) => ({ promise: () => ({ query: async (sql, params) => { pools.add(name); return [await answer(sql, params)]; } }) }) } };
 const { find, holesOf } = require('../../backend/features/trace/findSignOffs');
 const twinFeed = require('../../backend/features/trace/twinFeed');
+const { EMAIL_TRY_MS } = require('../../backend/features/trace/signOffNow');
 
 const MIN = 60000, DAY = 1440 * MIN;
 const T = (h, m, s = 0) => Date.parse('2026-12-25T16:00:00Z') + (h * 3600 + m * 60 + s) * 1000; // a time of 26 Dec in Singapore
@@ -63,6 +64,7 @@ test('the nearest sign offs come first, however many there are, and the count is
     assert.deepEqual(all.traces.map((t) => t.outcome), ['daily_limit', 'error']);
     // none near it: the nearest on both sides, on whatever day, and the window ends now
     const none = await ask({ at: T(10, 40) }, { rows: [T(10, 0), T(-30, 0)] });
+    assert.equal(none.email_try_ms, EMAIL_TRY_MS);
     assert.deepEqual([none.count, none.before, none.after, none.from, none.to, times(none)], [0, T(10, 0), null, T(10, 25), NOW, [T(10, 0), T(-30, 0)]]);
 });
 
@@ -77,6 +79,7 @@ test('a stretch comes oldest first in pages of 20, each sign off once', async ()
             if (!page.next) break;
             page = await ask({ from: T(9, 0), to: T(10, 0), after: page.next }, w);
             assert.deepEqual([page.count, page.recording], [undefined, undefined], 'only the first page asks for more than its rows');
+            assert.equal(page.email_try_ms, EMAIL_TRY_MS, 'every row needs it for its colour');
         }
         assert.deepEqual(seen, list(n, (i) => T(9, 0) + i * 1000), `${n} rows`);
     }
