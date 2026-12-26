@@ -39,9 +39,9 @@ async function askAgain(userData) {
 // the first try when it is saved and these are the same words. Throws commitUnknown while it is not known, also for an entry
 // that is younger than the question
 function firstTry(userData, asked) {
-    if (!open.size) return null;
+    if (!asked && !open.size) return null;
     const { visitor, words } = hashesOf(userData);
-    const entry = open.get(visitor);
+    const entry = open.get(visitor) || asked?.entry; // it can end while this tap waits in the line
     if (!entry) return null;
     const answer = entry === asked?.entry ? asked.answer : null;
     if (answer === 'not-saved' || (answer === 'saved' && entry.words !== words)) return null;

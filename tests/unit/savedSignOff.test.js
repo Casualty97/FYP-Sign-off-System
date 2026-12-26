@@ -342,6 +342,15 @@ test('each tap counts only the answer to its own question, never an older one', 
     remember(tap, commit(8));
     assert.throws(() => firstTry(tap, asked), { commitUnknown: true });
     assert.throws(() => firstTry(tap, undefined), { commitUnknown: true });
+    // and one that ends while this tap waits in the line still gives its answer, or the tap is saved a second time
+    const late = { name: 'Tan', email: 'tan@example.com' };
+    let end;
+    remember(late, { later: { feedbackId: 9, look: async () => 'saved', end: new Promise((resolve) => { end = resolve; }) } });
+    const before = await askAgain(late);
+    end(null);
+    await settle();
+    assert.equal(firstTry(late, undefined), null, 'it is forgotten');
+    assert.equal(firstTry(late, before).feedbackId, 9);
 });
 
 // the server looks by itself only once in a long time, so what is found out is found by the tap of the visitor
