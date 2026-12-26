@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // The pages of the long run lab (scripts/long-run.js): the screens that stay open at the centre, each in its own headless
-// Chrome, driven through the DevTools protocol with the WebSocket that Node has. One browser for each page, because the
+// Chrome, driven through the DevTools protocol over two pipes of its process. One browser for each page, because the
 // memory is counted for each process and a page that dies must not take the others with it.
 // What is read once a minute: the page's memory after a forced collection, its DOM nodes and listeners, its timers and live
 // connections, the graphics objects of a 3D page, the frames it drew, its requests, and the memory of its processes.
@@ -109,6 +109,21 @@ function inPage(LEAK, GAP) {
     }, 1000);
 }
 
+// every message of the browser ends with a zero byte, and a long one comes in many parts
+function messages(stream, each) {
+    let parts = [];
+    stream.on('data', (part) => {
+        let from = 0;
+        for (let at = part.indexOf(0); at !== -1; at = part.indexOf(0, from)) {
+            parts.push(part.subarray(from, at));
+            each(Buffer.concat(parts).toString('utf8'));
+            parts = [];
+            from = at + 1;
+        }
+        if (from < part.length) parts.push(part.subarray(from));
+    });
+}
+
 // One Chrome with one page. onGone is called once when the page or its browser ends by itself.
 class Page {
     constructor(name) {
@@ -126,7 +141,7 @@ class Page {
     async start({ url, width, height, scale = 1, gapMs = 100, leak = false }) {
         this.profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
         this.chrome = spawn(findChrome(), [
-            '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
+            '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${this.profile}`, `--window-size=${width},${height}`,
             '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-component-update', '--disable-background-networking',
             '--disable-sync', '--mute-audio', '--hide-scrollbars',
             // the page is always the one in front, as on a real screen
@@ -135,20 +150,21 @@ class Page {
             '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
             '--ignore-certificate-errors', // the kiosk makes its own certificate
             'about:blank',
-        ], { stdio: 'ignore', windowsHide: true });
+        ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
         this.chrome.on('exit', (code) => { this.gone = this.gone || `its browser ended (code ${code})`; this.fail('the browser ended'); });
-        const file = path.join(this.profile, 'DevToolsActivePort');
-        let address = null;
-        for (let i = 0; i < 150 && !address && !this.gone; i++) {
-            await sleep(200);
-            try { const [port, route] = fs.readFileSync(file, 'utf8').trim().split('\n'); if (route) address = `ws://127.0.0.1:${port}${route.trim()}`; } catch { /* starting */ }
+        this.chrome.on('error', (error) => { this.gone = this.gone || error.message; this.fail('the browser did not start'); });
+        // the lab and its browser talk over two pipes of the process, so no port is opened for it
+        const [, , , toChrome, fromChrome] = this.chrome.stdio;
+        this.pipe = toChrome;
+        for (const end of [toChrome, fromChrome]) end.on('error', () => { /* the browser ended: its exit says so */ });
+        messages(fromChrome, (text) => this.heard(JSON.parse(text)));
+        let first = null;
+        for (let i = 0; i < 100 && !first; i++) {
+            const { targetInfos } = await this.browser('Target.getTargets');
+            first = targetInfos.find((t) => t.type === 'page') || (await sleep(200));
         }
-        if (!address) throw new Error(`Chrome for ${this.name} did not start (${this.gone || 'no port'})`);
-        this.socket = new WebSocket(address);
-        await new Promise((resolve, reject) => { this.socket.addEventListener('open', resolve); this.socket.addEventListener('error', () => reject(new Error('no DevTools connection'))); });
-        this.socket.addEventListener('message', (event) => this.heard(JSON.parse(event.data)));
-        const { targetInfos } = await this.browser('Target.getTargets');
-        const { targetId } = targetInfos.find((t) => t.type === 'page');
+        if (!first) throw new Error(`Chrome for ${this.name} opened no page`);
+        const { targetId } = first;
         this.session = (await this.browser('Target.attachToTarget', { targetId, flatten: true })).sessionId;
         await this.send('Page.enable');
         await this.send('Inspector.enable');
@@ -189,14 +205,14 @@ class Page {
 
     call(method, params, sessionId, waitMs = CALL_MS) {
         return new Promise((resolve, reject) => {
-            if (!this.socket || this.socket.readyState !== 1) return reject(new Error(this.gone || 'no connection to the page'));
+            if (!this.pipe || !this.pipe.writable) return reject(new Error(this.gone || 'no connection to the page'));
             const id = ++this.next;
             const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error(`${method} had no answer in ${waitMs / 1000} s`)); }, waitMs);
             this.waiting.set(id, (message) => {
                 clearTimeout(timer);
                 if (message.error) reject(new Error(`${method}: ${message.error.message}`)); else resolve(message.result);
             });
-            this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+            this.pipe.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
         });
     }
     browser(method, params = {}) { return this.call(method, params); }
@@ -302,5 +318,5 @@ class Page {
     }
 }
 
-module.exports = { Page, inPage, PROFILE_PREFIX };
+module.exports = { Page, inPage, messages, PROFILE_PREFIX };
 // <Jun Kai end>

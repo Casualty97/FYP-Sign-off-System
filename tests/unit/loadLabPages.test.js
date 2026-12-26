@@ -4,7 +4,19 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { inPage } = require('../../scripts/load-lab/pages');
+const { inPage, messages } = require('../../scripts/load-lab/pages');
+
+test('the messages of the browser arrive whole, however the pipe cuts them', () => {
+    const sent = ['{"id":1}', '{"text":"\u4e2d\u6587"}', '', 'x'.repeat(5000)], bytes = Buffer.from(sent.map((one) => `${one}\0`).join(''));
+    for (const size of [1, 3, 7, 4096, bytes.length]) {
+        const pipe = new (require('node:events'))(), got = [];
+        messages(pipe, (text) => got.push(text));
+        for (let at = 0; at < bytes.length; at += size) pipe.emit('data', bytes.subarray(at, at + size));
+        assert.deepEqual(got, sent, `cut every ${size} bytes`);
+        pipe.emit('data', Buffer.from('{"half":'));
+        assert.equal(got.length, sent.length, 'a message without its end waits');
+    }
+});
 
 // a window with a clock, timers and 60 frames a second
 function madeUpWindow(t) {
