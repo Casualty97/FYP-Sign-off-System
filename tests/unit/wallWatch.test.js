@@ -157,6 +157,23 @@ test('a screen that stopped asking for longer than AWAY_MS starts again, without
     assert.deepEqual(seen().map((write) => write[2]), [2, 4]);
 });
 
+test('a PC clock that is put back does not stop the writing until it has caught up', () => {
+    const { watch, writes, clock, seen } = watcher(), screens = () => writes.splice(0).filter((write) => write[0] === 'screen').map((write) => write[2]);
+    watch.saw(asked('/tree'), [leaf(1)], true);
+    clock.at += 30 * 1000;
+    watch.saw(asked('/tree'), [leaf(1)], true);
+    assert.deepEqual(screens(), [true, false]);
+    clock.at -= SLACK_MS;
+    watch.saw(asked('/tree'), [leaf(1)], true);
+    assert.deepEqual(screens(), [], 'a small correction is no new start');
+    clock.at -= 22 * 60 * 1000;
+    watch.saw(asked('/tree'), [leaf(1), leaf(2)], true);
+    assert.deepEqual([seen(), screens()], [[], [true]], 'its times from before the change say nothing any more');
+    clock.at += 60 * 1000;
+    watch.saw(asked('/tree'), [leaf(1), leaf(2), leaf(3)], true);
+    assert.deepEqual([seen().map((write) => write[2]), screens()], [[3], [false]]);
+});
+
 test('a leaf made in the last 15 seconds is stamped even on a first load, since no screen can have shown it for long', () => {
     const { watch, writes, clock, seen } = watcher();
     const ago = (ms) => new Date(clock.at - ms).toISOString();

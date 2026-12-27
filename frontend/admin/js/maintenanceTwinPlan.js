@@ -284,7 +284,7 @@ const maintenanceTwinPlan = (() => {
     // the same moment reads the same later on. A part without a time is left out. The answer had not gone out by then when
     // one of its times is later, or when the visitor's screen left and nobody ever got one. slow is left out: it is only known
     // for a feedback whose journey somebody opened, and the same moment has to read the same for everybody
-    const MAIL_TRY_MS = 150 * 1000; // no try of the email lasts longer (signOffNow.js EMAIL_TRY_MS)
+    const MAIL_TRY_MS = 630 * 1000; // no try of the email lasts longer (EMAIL_TRY_MS in email/service.js)
     function asOf(item, until) {
         const by = (at) => Number.isFinite(at) && at <= until, after = (at) => Number.isFinite(at) && at > until;
         const end = item.end || {}, em = item.email || {};
