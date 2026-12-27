@@ -16,6 +16,7 @@ const dashboardWidgets = (function () {
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     // the server counts its days in Singapore time, so "today" and "this month" are taken there too
     const sgtNow = () => new Date(Date.now() + 8 * 3600 * 1000);
+    const sgtDay = (ms) => Math.floor((ms + 8 * 3600 * 1000) / 86400000);
 
     // ---------- the numbers ----------
     // One entry per request. A widget names the entries it needs; an entry is loaded when a widget on the board or in
@@ -67,7 +68,7 @@ const dashboardWidgets = (function () {
     // Loads the named entries that are not loaded yet, or all of them again with again = true. The board is told as
     // each one arrives. While an entry loads again, the widgets keep showing the numbers they have. A quiet load (the
     // refresh every 30 seconds) keeps the last numbers when it fails, and tells the board only about numbers that
-    // changed. Resolves to false when one of the loads failed.
+    // changed, and once on a new day, because some widgets write words like "today" or "tomorrow". Resolves to false when one of the loads failed.
     function load(names, again, quiet) {
         const jobs = [];
         new Set(names).forEach((name) => {
@@ -75,7 +76,7 @@ const dashboardWidgets = (function () {
             const entry = held[name] || (held[name] = { status: 'loading', value: null, pending: null, at: 0, good: 0, failed: false });
             if (!entry.pending && (again || entry.status !== 'ok')) {
                 entry.pending = request(name).then((value) => {
-                    const same = quiet && entry.status === 'ok' && !entry.failed && JSON.stringify(value) === JSON.stringify(entry.value);
+                    const same = quiet && entry.status === 'ok' && !entry.failed && sgtDay(entry.good) === sgtDay(Date.now()) && JSON.stringify(value) === JSON.stringify(entry.value);
                     entry.status = 'ok';
                     entry.value = value;
                     entry.failed = false;

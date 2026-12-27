@@ -20,10 +20,12 @@ function fakeDb(users, { columns = 3 } = {}) {
         || !u.email_lookup_iv || u.email_lookup_iv !== String(u.email_encrypted).slice(0, 32);
     const conn = {
         async query(sql, params = []) {
+            // like MySQL: an UPDATE that does not name last_visit moves it to now
+            const moved = /last_visit = last_visit/.test(sql) ? {} : { last_visit: 'now' };
             if (/information_schema/.test(sql)) return [[{ n: columns }]];
             if (/^\s*UPDATE users SET email_lookup = NULL/.test(sql)) {
                 for (const u of users) {
-                    if (!u.email_encrypted && u.email_lookup) Object.assign(u, { email_lookup: null, email_lookup_iv: null, email_lookup_key: null });
+                    if (!u.email_encrypted && u.email_lookup) Object.assign(u, moved, { email_lookup: null, email_lookup_iv: null, email_lookup_key: null });
                 }
                 return [{ affectedRows: 0 }];
             }
@@ -36,7 +38,7 @@ function fakeDb(users, { columns = 3 } = {}) {
                 const [value, fp, id, encrypted] = params;
                 const u = users.find((x) => x.id === id && x.email_encrypted === encrypted);
                 if (!u) return [{ affectedRows: 0 }];
-                Object.assign(u, { email_lookup: value, email_lookup_iv: u.email_encrypted.slice(0, 32), email_lookup_key: fp });
+                Object.assign(u, moved, { email_lookup: value, email_lookup_iv: u.email_encrypted.slice(0, 32), email_lookup_key: fp });
                 return [{ affectedRows: 1 }];
             }
             throw new Error(`unexpected query: ${sql}`);
@@ -93,6 +95,7 @@ test('the sweep fills every row once, marks emails this key cannot open and refi
         { id: 3, email_encrypted: 'not-an-encrypted-value' },
         { id: 4, email_encrypted: null, email_lookup: 'f'.repeat(64), email_lookup_iv: 'a'.repeat(32), email_lookup_key: 'k' },
     ];
+    for (const u of users) u.last_visit = `visit ${u.id}`;
     const fake = fakeDb(users);
     const mod = loadWith(fake);
     assert.deepStrictEqual(await mod.sweep(), { filled: 1, undecryptable: 2 });
@@ -114,6 +117,19 @@ test('the sweep fills every row once, marks emails this key cannot open and refi
     // rows filled under another key are filled again for this one
     for (const u of users) if (u.email_lookup_key) u.email_lookup_key = 'another-key-0000';
     assert.deepStrictEqual(await mod.sweep(), { filled: 1, undecryptable: 2 });
+    assert.deepStrictEqual(users.map((u) => u.last_visit), ['visit 1', 'visit 2', 'visit 3', 'visit 4'], 'a fill is no visit');
+});
+
+test('each UPDATE of a visitor says what becomes of last_visit, because MySQL moves it to now else', () => {
+    const { readdirSync, readFileSync } = require('fs'), path = require('path'), root = path.join(__dirname, '../..'), found = [];
+    // not scripts/setup: an old database may not have the column yet
+    for (const folder of ['backend', 'database']) for (const name of readdirSync(path.join(root, folder), { recursive: true })) {
+        if (!name.endsWith('.js') || name.includes('node_modules')) continue;
+        for (const [sql] of readFileSync(path.join(root, folder, name), 'utf8').matchAll(/UPDATE (?:users|\$\{table\}) SET[^`'"]*/g)) found.push([path.basename(name), /last_visit = |\$\{keep\}/.test(sql)]);
+    }
+    assert.ok(found.length > 5, String(found.length));
+    assert.deepStrictEqual(found.filter(([, said]) => !said), []);
+    assert.match(String(require('../../database/rotate-encryption-key').COLUMNS.find(({ table }) => table === 'users').keep), /last_visit = last_visit/);
 });
 
 test('a row changed between the read and the write is left for the next sweep', async () => {
