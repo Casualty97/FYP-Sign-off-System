@@ -182,16 +182,26 @@ test('the stretches come from the tables: the rounds of one check, and each time
     // its end is not written down yet: nobody can tell until when
     const half = past(1, [[T(9, 0), T(9, 6)]]);
     assert.deepEqual((await at({ from: T(8, 30), to: NOW }, { ...half, events: half.events.slice(0, 1) })).recording.holes, []);
-    // a sign off in the middle of a gap proves that the kiosk was on, also one that is not in the list: more came nearer, or it
-    // came before the stretch. One at the edge of the gap proves nothing, and a gap with a reason keeps it
-    const odd = { rounds: every5(T(8, 0), NOW, [T(9, 0), T(9, 40), T(10, 20)]) }, many = list(30, (i) => T(10, 30) + i), whys = async (query, more) => (await at(query, { ...odd, ...more })).recording.holes.map((h) => [h.from, h.why]);
-    assert.deepEqual(await whys({ at: T(10, 30) }, { rows: [T(9, 10), T(10, 17), ...many] }), [[T(10, 15), 'check']]);
-    assert.deepEqual(await whys({ from: T(10, 21), to: T(10, 40) }, { rows: [T(10, 17), ...many] }), [[T(10, 15), 'check']]);
-    assert.deepEqual(await whys({ from: T(8, 30), to: NOW }, { rows: [T(8, 55), T(9, 5), { received_at: T(9, 40), outcome: 'error' }, T(10, 15), T(10, 25)] }), [[T(8, 55), 'nothing'], [T(9, 35), 'check'], [T(10, 15), 'nothing']]);
+    // a sign off in the middle of a gap proves that the kiosk was on at that moment, so the gap is cut there. Also at one that is not
+    // in the list: more came nearer, or it came before the stretch. One at the edge changes nothing, and a gap with a reason stays whole
+    const odd = { rounds: every5(T(8, 0), NOW, [T(9, 0), T(9, 40), T(10, 20)]) }, many = list(30, (i) => T(10, 30) + i), whys = async (query, more) => (await at(query, { ...odd, ...more })).recording.holes.map((h) => [h.from, h.to, h.why]);
+    assert.deepEqual(await whys({ at: T(10, 30) }, { rows: [T(9, 10), T(10, 17), ...many] }), [[T(10, 17), T(10, 25), 'nothing']]);
+    assert.deepEqual(await whys({ from: T(10, 21), to: T(10, 40) }, { rows: [T(10, 17), ...many] }), [[T(10, 17), T(10, 25), 'nothing']]);
+    assert.deepEqual(await whys({ from: T(8, 30), to: NOW }, { rows: [T(8, 55), T(9, 5), { received_at: T(9, 40), outcome: 'error' }, T(10, 15), T(10, 25)] }), [[T(8, 55), T(9, 5), 'nothing'], [T(10, 15), T(10, 25), 'nothing']], 'two pieces of 5 minutes are no gap');
     assert.deepEqual((await at({ from: T(10, 0), to: T(10, 40) }, { rows: [T(10, 27)], ...past(1, [[T(10, 25), T(10, 33)]]) })).recording.holes, [{ from: T(10, 25), to: T(10, 33), why: 'database' }]);
     // off from 6 pm to 8:10 am: the rounds on both sides are needed, also when they are more than 12 hours away
     const night = { rounds: [...every5(T(-8, 0), T(-6, 0)), ...every5(T(8, 10), NOW)] };
     for (const query of [{ at: T(7, 30) }, { from: T(7, 15), to: T(7, 45) }]) assert.deepEqual((await at(query, night)).recording, { holes: [{ from: T(-6, 0), to: T(8, 10), why: 'nothing' }], known: true });
+    // one sign off right after the last check does not take the reason away from the rest of the night, and what lies between two that
+    // came shortly after each other is no gap
+    const cut = async (rows, query = { from: T(-8, 0), to: T(10, 0) }) => (await ask(query, { ...night, rows })).recording, piece = (from, to) => ({ from, to, why: 'nothing' });
+    assert.deepEqual(await cut([T(-6, 0, 40)]), { holes: [piece(T(-6, 0, 40), T(8, 10))], known: true });
+    assert.deepEqual((await cut([T(-6, 0, 40), T(3, 0), T(3, 7), T(8, 9)])).holes, [piece(T(-6, 0, 40), T(3, 0)), piece(T(3, 7), T(8, 9))]);
+    // so many that not all are read: then it is not known. The ones outside of the gaps do not count
+    const crowd = (n) => list(n, (i) => T(3, 0) + i);
+    assert.equal(await cut(crowd(3001)), null);
+    assert.deepEqual((await cut(crowd(3000))).holes, [piece(T(-6, 0), T(3, 0)), piece(T(3, 0) + 2999, T(8, 10))]);
+    assert.deepEqual((await cut(list(3001, (i) => T(8, 30) + i))).holes, [piece(T(-6, 0), T(8, 10))]);
     // only what lies between the rows that are listed, or around the moment
     const later = both(past(1, [[T(9, 25), T(9, 28)]]), past(2, [[T(10, 20), T(10, 23)]]));
     assert.deepEqual((await at({ at: T(9, 0) }, { rows: [T(9, 40)], ...later })).recording.holes, [{ from: T(9, 25), to: T(9, 28), why: 'database' }]);
@@ -278,13 +288,13 @@ test('a part that cannot be read is null and the list still comes, but without t
         // without the rounds nobody knows how long a snapshot holds
         assert.deepEqual(parts(await ask({ at: T(10, 30) }, { rows, fail: table })), whole.map((part, i) => (i === at || (at === 2 && i === 3) ? null : part)), String(table));
     }
-    // whether a sign off came in the middle of a gap could not be read, so nobody knows what the gap means
-    const gap = { rows, rounds: every5(T(8, 0), NOW, [T(10, 30)]) }, INSIDE = /EXISTS\(SELECT 1 FROM submission_traces WHERE/;
+    // the sign offs in the middle of a gap could not be read, so nobody knows how far it goes
+    const gap = { rows, rounds: every5(T(8, 0), NOW, [T(10, 30)]) }, CAME = /SELECT received_at FROM submission_traces/;
     assert.deepEqual(parts(await ask({ at: T(10, 30) }, gap))[2].holes, [{ from: T(10, 25), to: T(10, 35), why: 'nothing' }]);
-    assert.deepEqual(parts(await ask({ at: T(10, 30) }, { ...gap, fail: INSIDE })), [2, 2, null, null]);
+    assert.deepEqual(parts(await ask({ at: T(10, 30) }, { ...gap, fail: CAME })), [2, 2, null, null]);
     const quiet = world({ rows });
     await ask({ at: T(10, 30) }, quiet);
-    assert.ok(!quiet.asked.some((sql) => INSIDE.test(sql)), 'without a gap nothing is asked');
+    assert.ok(!quiet.asked.some((sql) => CAME.test(sql)), 'without a gap nothing is asked');
     for (const tablets of ['[{', 'null', '{}', '[null]']) assert.deepEqual(parts(await ask({ at: T(10, 30) }, { rows, snaps: [{ taken_at: T(10, 20), tablets_online: 0, tablets_known: 1, tablets }] })), [2, 2, { holes: [], known: true }, null], 'a damaged snapshot: ' + tablets);
     for (const query of [{ at: T(10, 30) }, { from: T(10, 0), to: T(10, 40) }]) await assert.rejects(ask(query, { rows, fail: /ORDER BY t\.received_at/ }), { code: 'ECONNREFUSED' });
     await assert.rejects(ask({ at: T(10, 30) }, { rows, fail: /DESC, t\.id DESC/ }), { code: 'ECONNREFUSED' }, 'half a list is none');
