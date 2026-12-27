@@ -54,6 +54,7 @@ const GATE = /^INSERT INTO visitor_save_gate/;
 test('no answer to one question of a sign off: this visitor is told to try again, nothing is committed, and the next one is saved', async () => {
     for (const [name, mute] of [
         ['the visitors with this email', /^SELECT id, name, email_encrypted/],
+        ['how often this visitor was here today', /^SELECT COUNT.* FROM feedback WHERE user_id IN/],
         ['the start of the transaction', /^START TRANSACTION/],
         ['the visitor', /^SELECT \* FROM users/],
         ['the new visitor', /^INSERT INTO users/],
@@ -61,7 +62,8 @@ test('no answer to one question of a sign off: this visitor is told to try again
         ['an answer', /^INSERT INTO feedback_answers/]
     ]) {
         const kiosk = open();
-        Object.assign(kiosk.mysql, { mute, times: 1 });
+        const users = name.startsWith('how often') ? [{ id: 9, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail('siti0@example.com'), visit_count: 1 }] : [];
+        Object.assign(kiosk.mysql, { mute, times: 1, users });
         const { status, text, hung } = await kiosk.signOff();
         assert.deepEqual([hung, status, kiosk.count(COMMIT), kiosk.mysql.tells.length], [undefined, 500, 0, 1], name + ' ' + text);
         assert.match(text, /could not be submitted/, name);
@@ -110,16 +112,18 @@ test('the gate gives no answer: for a minute the saves do not ask it, so only on
     assert.equal(kiosk.count(GATE), 1);
 });
 
-test('no answer to the ROLLBACK after a write that failed: the visitor is told so, and the next one is saved', async () => {
-    const kiosk = open();
-    const rows = kiosk.mysql.rows;
-    kiosk.mysql.rows = (text) => (/^INSERT INTO feedback \(/.test(text) ? { code: 1406, message: 'Data too long' } : rows(text));
-    kiosk.mysql.mute = /^ROLLBACK/;
-    const { status, hung } = await kiosk.signOff();
-    assert.deepEqual([status, hung], [500, undefined]);
-    Object.assign(kiosk.mysql, { mute: null, rows });
-    assert.equal((await kiosk.signOff()).status, 200);
-    assert.equal(kiosk.count(COMMIT), 1);
+test('no answer to the ROLLBACK after a write or a COMMIT that MySQL refused: the visitor is told so, and the next one is saved', async () => {
+    for (const refused of ['INSERT INTO feedback (', 'COMMIT']) {
+        const kiosk = open();
+        const rows = kiosk.mysql.rows;
+        kiosk.mysql.rows = (text) => (text.startsWith(refused) ? { code: 1180, message: 'Got error 28' } : rows(text));
+        kiosk.mysql.mute = /^ROLLBACK/;
+        const { status, hung, text } = await kiosk.signOff();
+        assert.deepEqual([status, hung], [500, undefined], refused);
+        assert.match(text, /could not be submitted/);
+        Object.assign(kiosk.mysql, { mute: null, rows });
+        assert.equal((await kiosk.signOff()).status, 200, refused);
+    }
 });
 
 test('ten COMMITs without an answer: the next sign off ends before its own, as not saved, until one of them is known', async () => {
