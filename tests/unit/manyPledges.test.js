@@ -51,7 +51,7 @@ test('a sentence that many visitors chose is judged once, and the details of a p
 });
 
 test('whether a leaf is flagged is answered without making its texts ready to be shown', async () => {
-    const texts = [null, undefined, '', '  ', 'It was  fun', 'terrible\n\n tour', 'not bad at all', 'pick up rubbish', 0, 7, 'st\u200bupid', 'ｈａｔｅ'];
+    const texts = [null, undefined, '', '  ', 'It was  fun', 'terrible\n\n tour', 'not bad at all', 'What rubbish', 0, 7, 'st\u200bupid', 'ｈａｔｅ'];
     const cleaned = await calls(String.prototype, 'replace', (self, [pattern]) => String(pattern) === '/\\s+/g', () => { for (const text of texts) isFeedbackFlagged([text, text, text]); });
     assert.equal(cleaned, 0);
     for (const pledge of texts) for (const answer of texts) {
