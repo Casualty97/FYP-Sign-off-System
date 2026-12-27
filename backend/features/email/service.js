@@ -995,7 +995,8 @@ let account = null; // <Jun Kai/> the login in use: { transporter, senderEmail, 
 
 // <Jun Kai start> a visitor email ends in a known time, also when the mail server never comes to an end. "Send the email again" needs
 // that, or the visitor gets two (trace/signOffNow.js). So long as the library waits for a silent mail server, because one that took
-// the whole email may need up to 10 minutes for its answer (RFC 5321, 4.5.3.2.6). A shorter wait would send it twice
+// the whole email may need up to 10 minutes for its answer (RFC 5321, 4.5.3.2.6). A shorter wait would send it twice more often. The
+// minutes count from the start of the try, so the time that the sending itself takes is in them
 const SENDING_MS = 10 * 60 * 1000;
 const EMAIL_TRY_MS = SENDING_MS + 30 * 1000; // from the save until the end of its email is written down: with the count of visitorLimit.js
 // <Jun Kai end>

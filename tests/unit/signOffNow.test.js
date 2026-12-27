@@ -250,6 +250,8 @@ test('what became of the email', () => {
         [{ state: 'queued' }, { savedAt: NOW - 20 * MIN }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'queued' }, { savedAt: NOW - 29 * SEC }, 'on-its-way: On its way to the mail server.'],
         ...[30, 629].map((s) => [{ state: 'queued' }, { savedAt: NOW - s * SEC }, 'on-its-way: On its way to the mail server. The end of the try is not recorded yet.']),
+        // the server was started again since staff tried, so the wait after a second tap begins once more
+        [{ state: 'queued', tried: NOW - 2 * MIN }, { outcome: 'error', savedAt: NOW - 30 * MIN }, 'on-its-way: On its way to the mail server. The end of the try is not recorded yet. Staff tried to send it at 10:17 am, but nothing confirmed that it went out.'],
         [{ state: 'queued' }, { savedAt: NOW - 630 * SEC }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'something new' }, { savedAt: NOW - 29 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 29 * SEC }, 'not-yet: Nothing is recorded about it yet.'],
@@ -617,6 +619,9 @@ test('"Send the email again" is refused while the first try can run, and when on
     assert.equal(await says(first('queued', NOW - MIN, { committed_at: null }), young), RUNS, 'without the time of the save its arrival counts');
     for (const state of ['failed', 'none', null]) assert.equal(await says(first(state, NOW - MIN), young), null, String(state));
     assert.equal(await says(null), null, 'the recording was off, or the row is older than 30 days');
+    // the feedback table was emptied, and its numbers start again: what staff sent to an older visitor says nothing about this one
+    const since = (ms) => noResend({ id: 7, created_at: date(T), email_sent_at: null }, { now: () => T + 60 * MIN, run: async (sql, [from]) => (/audit_logs/.test(sql) ? [{ action: 'RESEND_VISITOR_EMAIL', created_at: date(ms) }].filter((r) => r.created_at >= from) : []) });
+    assert.deepEqual([await since(T - 3 * 24 * 60 * MIN), (await since(T + MIN))[0]], [null, 409]);
     // any that went out by now was sent by somebody else, or the first one came late
     const TOOK = '409 The mail server already took one at 10:16 am', went = NOW - 3 * MIN;
     assert.deepEqual([await says(null), await says(null, { own: { email_sent_at: date(went) } })], [null, TOOK]);
