@@ -258,6 +258,7 @@ test('"search again" asks the same again and goes back to the top, where a new o
     p.inner.scrollTop = 300;
     await p.press('[data-rf="fresh"]');
     assert.deepEqual([p.asks.length, p.last().url, p.inner.scrollTop, p.focused()], [n + 1, asked, 0, 'h4']);
+    assert.match(p.html(), /data-rf="fresh" aria-disabled="true">/);
     await p.last().ok(near(T(10, 45), [T(10, 46), T(10, 40)]));
     assert.match(p.found(), /^Nearest to 10:45 am 2 within 15 minutes 10:46:00 am /);
     assert.equal(p.focused(), 'h4');
@@ -361,6 +362,7 @@ test('how many of them are shown is always said, up to 200 rows', async () => {
         const heads = [p.found().split(' 10:15:00 am')[0]];
         for (let from = 20; p.html().includes('data-rf="more"'); from += 20) {
             p.inner.scrollTop = 700;
+            assert.ok(p.found().endsWith('Show ' + Math.min(20, n - from) + ' more'), p.found().slice(-40));
             await p.press('[data-rf="more"]');
             assert.match(p.html(), /data-rf="more" aria-disabled="true">Reading…/);
             assert.equal(p.last().url, `/api/admin/twin/find?from=${T(10, 15)}&to=${T(10, 45)}&after=n${from}`);
@@ -450,6 +452,12 @@ test('the checks were missing for hours while visitors came: that is told once a
     await p.press('[data-rf="more"]');
     await p.last().ok({ at: iso(NOW), next: 'n5', traces: early.slice(3) });
     assert.deepEqual([/[0-9]+ stretches .*? min/.exec(p.found())[0], drawn(p).length], ['4 stretches between 7:00 am and 7:48 am have no record, the longest of 12 min', 1]);
+    // a whole stretch has no moment that was asked about
+    p.run(`rfFindAsk('all', { from: ${T(7, 0)}, to: ${NOW} })`);
+    await p.last().ok({ ...known, ...more, at: iso(NOW), from: T(7, 0), to: NOW, count: 20, next: null, traces: [...times].reverse().map((t, i) => row(i + 1, t)) });
+    assert.deepEqual(drawn(p), ['9:01 am to 9:03 am', '9:48 am to 10:00 am']);
+    p.run(`rfFindAsk('all', { from: ${T(7, 0)}, to: ${NOW} })`);
+    await p.last().ok({ ...known, ...more, at: iso(NOW), from: T(7, 0), to: NOW, count: 20, next: 'n5', traces: early });
     p.type('2026-12-24', '');
     await p.pass(500);
     assert.ok(p.found().includes('4 stretches between 26 Dec, 7:00 am and 26 Dec, 7:48 am have'), 'half a time stands there, so it tells its day like the rows');
