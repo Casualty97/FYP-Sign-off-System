@@ -131,8 +131,8 @@ const maintenancePlayback = (() => {
     // the faults known to be open, over the ones that had just ended, and reasons says why a part has no answer
     function stateAt(data, t, { known = false } = {}) {
         const d = data || {}, sure = known ? SURE_MS : 0, round = known ? WRITE_MS : 0;
-        // a check that had begun by t, and nobody knows whether its answer was there
-        const running = (items, late) => items.some((it) => num(it.t) <= t && knownOf(it) + late > t);
+        // a check that had begun by t, and nobody knows whether its answer was there. A row has whole seconds, rounded
+        const running = (items, late) => items.some((it) => num(it.t) <= t + 500 && knownOf(it) + late > t);
         const byKey = {};
         list(d.health).forEach((r) => { if (r && r.key) (byKey[r.key] = byKey[r.key] || []).push(r); });
         const health = [], missing = [];

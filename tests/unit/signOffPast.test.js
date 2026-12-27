@@ -758,6 +758,9 @@ test('in words, a check of about the same moment is named in the first part and 
     assert.deepEqual(after.slice(0, -1), ['Kiosk server | A check failed. No fault was open for it then.', 'Visitor path | A check failed at "Saving a sign off". No fault was open for it then.']);
     const alone = await words({ ...steady(), health: looks('kiosk', [-0.2]) });
     assert.equal(alone.said['Kiosk server'], 'The only check of that time ran at about the same moment, so nobody knows whether its answer was there.');
+    // a row has whole seconds, and the database rounds: half a second after the moment can be a check that began before it
+    const rounded = async (sec) => (await words({ ...steady(), walks: [step(at(-4), 'down', 400), step(at(0, sec), 'ok', 400)] })).said['Visitor path'].endsWith(SAME_MOMENT);
+    assert.deepEqual([await rounded(0.5), await rounded(0.6)], [true, false]);
     const before = await words({ ...steady(), health: [...steady().health, ...looks('kiosk', [-5])], walks: [step(at(-4), 'down', 400)] });
     assert.equal(before.after.length, 1, 'a check that was known stands in the first part only');
     const skipped = await words({ ...steady(), walks: [walk(at(-4), 'down', ['db', 'down', 30], ['questions', 'skipped', null], ['save', 'skipped', null])] });
