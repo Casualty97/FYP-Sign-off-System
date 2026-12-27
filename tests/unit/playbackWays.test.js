@@ -32,7 +32,7 @@ function pageAt(now, answer) {
         ${['maintenanceVerdict', 'maintenanceTwinPlan', 'maintenanceLanes', 'maintenancePlayback', 'signOffWords', 'maintenanceSubmissions', 'maintenanceIncidents', 'maintenance'].map(read).join('\n;\n')}
         ;Object.assign(globalThis, { mt, pb: maintenancePlayback, clock: mtPlayClock, can: mtPlayCan });`, page);
     const part = (name, more) => el(name, { hidden: false, ...more }), { mt } = page;
-    const P = Object.fromEntries(['open', 'legend', 'when', 'gaps', 'marks', 'range', 'say', 'live', 'incName'].map((k) => [k, part(k)]));
+    const P = Object.fromEntries(['open', 'legend', 'when', 'gaps', 'marks', 'range', 'say', 'all', 'live', 'incName'].map((k) => [k, part(k)]));
     P.box = el('box');
     P.inc = el('inc', { querySelector: (s) => keys[/data-stop="(\w+)"/.exec(s)[1]] });
     mt.el = { play: P, twin: el('twin', { querySelector: () => el('stage') }), turn: el('turn'), note: el('note'), views: el('views'), view: { map: part('map'), twin: part('twin button') } };
